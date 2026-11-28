@@ -17097,13 +17097,19 @@ is where a schema meets it.
   matches are the items that begin with the word** (`line.slice(range.from, range.to)`),
   **compared exactly, case included**, as readline does by default; a provider that
   wants `de` to find `Deploy` offers the word it wants inserted. One match is the
-  completion; several are completed to their longest common prefix (by code point, so
-  a pair is not cut), and if that is no longer than what is typed there is nothing to
+  completion; several are completed to their longest common prefix (by grapheme cluster, so neither a pair nor a letter and its
+  accent is cut), and if that is no longer than what is typed there is nothing to
   insert and the popup stays. **An item that does not begin with the word is a fuzzy
   match: it is listed in the popup, is never inserted and does not count** -- `dpl`
   lists `deploy` and Tab does nothing, and `sta` with `stat`, `status` and `sweat`
   offered completes to `stat`, where counting `sweat` would have agreed on `s`, which
-  is behind what is typed. **Tab takes a row only after the user has put one under the
+  is behind what is typed. **The word as typed is a match too** when the provider offers it: `deploy` and
+  `deploy-all` on offer for `deploy` agree on `deploy`, so Tab adds nothing and no `-all`
+  is suggested -- the offered word is dropped from the list (offering what is typed
+  helps nobody) but counted. **Tab completes an empty word after a space, as bash does,
+  and no suggestion is drawn before it**, because a suggestion needs something typed and
+  one on every space is noise; the popup shows the choice there. (First review round
+  of the Tab rule.) **Tab takes a row only after the user has put one under the
   highlight with Down or Up** (`active >= 0`); the default no longer chooses for them.
   **The dim suggestion is the same function's answer**, so it is drawn for one match
   and for an extension and not where several agree on nothing more, which is the one

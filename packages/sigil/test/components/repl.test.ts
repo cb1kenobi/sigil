@@ -604,10 +604,40 @@ describe('completion', () => {
 
       // `stat` and `status` begin with `sta` and agree on `stat`; `sweat` is only a
       // fuzzy neighbour, and if it counted they would agree on `s`
-      await term.press(...'sta', KEYS.tab, KEYS.end);
+      await term.press(...'sta', KEYS.tab);
       await term.press(KEYS.enter);
 
-      expect(ran).toEqual(['status']);
+      // `stat` is itself one of the matches now, beside `status`, so that is as far as
+      // they agree
+      expect(ran).toEqual(['stat']);
+    });
+
+    it('should count the word as typed as a match when another begins with it', async () => {
+      const { term, ran } = await start({
+        completer: (line) => ({ from: 0, items: ['deploy', 'deploy-all'], to: line.length }),
+      });
+
+      // `deploy` and `deploy-all` agree on `deploy`: there is nothing to add, and no
+      // suggestion of `-all` that Tab would then take
+      await term.press(...'deploy', KEYS.tab, KEYS.right, KEYS.enter);
+
+      expect(ran).toEqual(['deploy']);
+    });
+
+    it('should not cut a character apart where the words agree', async () => {
+      const { term, ran } = await start({
+        completer: (line, cursor) => ({
+          from: cursor,
+          items: ['e\u0301a', 'ea'],
+          to: line.length,
+        }),
+      });
+
+      // after a space, `e` is all that `\u00e9a` and `ea` share by code point, and it is
+      // not a character of the first: nothing is inserted
+      await term.press('x', ' ', KEYS.tab, KEYS.enter);
+
+      expect(ran).toEqual(['x ']);
     });
 
     it('should match exactly, case included', async () => {

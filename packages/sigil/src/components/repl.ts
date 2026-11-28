@@ -58,7 +58,7 @@ import { createEffect } from '../renderer/index.js';
 import { State, untrack } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { errorMessage } from '../util/error-message.js';
-import { stringWidth } from '../width/index.js';
+import { graphemes, stringWidth } from '../width/index.js';
 import type { AutocompleteRangeSource } from './autocomplete.js';
 import { captureConsole, createLogRing, type LogEntry } from './console-capture.js';
 import {
@@ -235,16 +235,17 @@ const CONTROL = /\p{Cc}/gu;
 const QUEUE_LIMIT = 10_000;
 
 /**
- * How much of the front the texts share, by code point so a pair is never cut.
+ * How much of the front the texts share, by grapheme cluster so that neither a pair nor a
+ * base and its combining mark is cut.
  *
  * @param texts - At least one.
  * @returns The longest prefix every one of them has.
  */
 function commonPrefix(texts: readonly string[]): string {
-  const first = [...(texts[0] as string)];
+  const first = graphemes(texts[0] as string);
   let shared = first.length;
   for (const text of texts.slice(1)) {
-    const next = [...text];
+    const next = graphemes(text);
     let at = 0;
     while (at < shared && at < next.length && next[at] === first[at]) {
       at++;
@@ -318,6 +319,12 @@ export function createRepl(props: ReplProps): ReplController {
   let draft: { held: string[]; value: string } | undefined;
   let search: Search | undefined;
   let offers: Offer[] = [];
+  /**
+   * Whether the provider also offered the word exactly as typed, which is not listed
+   * -- offering a word you have typed is no help -- but is a match all the same: with
+   * `deploy` and `deploy-all` on offer, `deploy` is two words that agree on `deploy`.
+   */
+  let exact = false;
   /** The range the offers replace, in the line being edited. */
   let range = { from: 0, to: 0 };
   let active = -1;
@@ -473,7 +480,9 @@ export function createRepl(props: ReplProps): ReplController {
     }
     const typed = value.get().slice(range.from, range.to);
     const matches = offers.filter((offer) => offer.text.startsWith(typed));
-    if (matches.length === 0) {
+    if (matches.length === 0 || exact) {
+      // the word itself is one of the matches, and the others begin with it: they
+      // agree on exactly what is typed
       return undefined;
     }
     if (matches.length === 1) {
@@ -483,7 +492,12 @@ export function createRepl(props: ReplProps): ReplController {
     return shared.length > typed.length ? shared : undefined;
   }
 
-  /** What the dim suggestion shows: what Tab would insert, after what is typed. */
+  /**
+   * What the dim suggestion shows: what Tab would insert, after what is typed -- once
+   * something is, and where the caret is at the end of the line. Tab also completes an
+   * empty word after a space, as bash does, with no suggestion drawn before it: a ghost
+   * on every space is noise, and the popup is what shows the choice there.
+   */
   function ghost(): { text: string } | undefined {
     const line = value.get();
     if (
@@ -732,6 +746,7 @@ export function createRepl(props: ReplProps): ReplController {
     controller?.abort();
     controller = undefined;
     offers = [];
+    exact = false;
     active = -1;
     top = 0;
     forced = false;
@@ -799,6 +814,7 @@ export function createRepl(props: ReplProps): ReplController {
       | { from: number; items: readonly (Choice<string> | string)[]; to: number }
       | undefined;
     offers = [];
+    exact = false;
     active = -1;
     if (result === undefined || result === null) {
       return;
@@ -831,6 +847,7 @@ export function createRepl(props: ReplProps): ReplController {
       }
       const text = String(promptValue(choice));
       if (text === replaced) {
+        exact = true;
         continue;
       }
       offers.push({
