@@ -25,6 +25,9 @@ ship beside it, and every section below links to them:
 - [docs/testing.md](../../docs/testing.md): the test helpers, with recipes.
 - [docs/telemetry.md](../../docs/telemetry.md): usage telemetry from the
   `afterRun` and `beforeError` hooks.
+- [docs/agent-friendly.md](../../docs/agent-friendly.md): making a CLI safe for
+  a coding agent to run, with input schemas, annotations, prompts that never
+  wait, a generated skill, and an MCP server.
 - [docs/agents.md](../../docs/agents.md): the short block an app's `AGENTS.md`
   carries. This skill agrees with it and goes further.
 
