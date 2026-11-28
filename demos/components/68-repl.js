@@ -16,6 +16,12 @@
  * reads and appends to without losing a line. The footer is a function of the line: it
  * says what a `deploy` line wants.
  *
+ * The commands check their own arguments, by hand -- a parser's errors are what
+ * `commandRepl()` will bring -- and **throw** when one is missing or wrong: `deploy` alone
+ * is `missing <env>`, `deploy mars` names the environments there are, `destroy prod`
+ * wants `--force`, and `rollback abc` wants a number. A command that throws is the Repl's
+ * own case, and what it does is write the message to stderr and draw the prompt again.
+ *
  * Ctrl-C clears the line and a second one on an empty line leaves, as does Ctrl-D,
  * which is what `node` does. What `console.log()` prints while the line is up goes
  * above it, and `status` below logs from a timer to show it.
@@ -51,12 +57,35 @@ const word = wordCompleter(WORDS);
 const commandName = (line, cursor, signal) =>
   /^\s*\S*$/.test(line.slice(0, cursor)) ? word(line, cursor, signal) : undefined;
 
+/** The environments there are. */
+const ENVS = ['dev', 'staging', 'prod'];
+
 /** What each command wants after it, for the footer. */
 const USAGE = {
-  deploy: 'deploy <env> [--dry-run]',
-  destroy: 'destroy <env> --force',
+  deploy: 'deploy <dev|staging|prod> [--dry-run]',
+  destroy: 'destroy <dev|staging|prod> --force',
   rollback: 'rollback [steps]',
 };
+
+/**
+ * Checks an environment argument, by hand.
+ *
+ * What a schema's parser would say is `commandRepl()`'s to say; this is a REPL with no
+ * parser behind it, so the demo's commands check their own arguments and **throw**.
+ * Throwing is what a failing command does here: `repl()` writes the message to stderr
+ * and the prompt comes back, which is the behaviour being shown.
+ *
+ * @param {string} command
+ * @param {string | undefined} env
+ */
+function checkEnv(command, env) {
+  if (env === undefined) {
+    throw new Error(`${command}: missing <env>`);
+  }
+  if (!ENVS.includes(env)) {
+    throw new Error(`${command}: unknown env "${env}" (dev, staging or prod)`);
+  }
+}
 
 /** The footer: the usage of the command the line starts with. */
 const footer = (line) => USAGE[line.trim().split(/\s+/)[0]];
@@ -69,13 +98,25 @@ const footer = (line) => USAGE[line.trim().split(/\s+/)[0]];
 let print = (text) => console.log(text);
 
 /**
- * Runs a line. `quit` ends the session; `status` logs from a timer, which lands
+ * Runs a line. A command with a missing or bad argument throws, and `quit` ends the session; `status` logs from a timer, which lands
  * above the prompt that is up by then -- `console.log()` while a line is up is
  * written above it, which is what this shows, and why the piped run's own
  * output goes through `process.stdout` and not the console it would be caught by.
  */
 function onSubmit(line, { exit }) {
-  const [command] = line.trim().split(/\s+/);
+  const [command, ...args] = line.trim().split(/\s+/);
+  const operands = args.filter((arg) => !arg.startsWith('--'));
+  if (command === 'deploy') {
+    checkEnv(command, operands[0]);
+  } else if (command === 'destroy') {
+    checkEnv(command, operands[0]);
+    if (!args.includes('--force')) {
+      throw new Error('destroy: --force is required');
+    }
+  } else if (command === 'rollback' && operands[0] !== undefined && !/^\d+$/.test(operands[0])) {
+    throw new Error(`rollback: steps must be a number, not "${operands[0]}"`);
+  }
+
   if (command === 'quit') {
     exit();
   } else if (command === 'status') {
@@ -89,7 +130,8 @@ function onSubmit(line, { exit }) {
 }
 
 /**
- * Prints the screen as it is now.
+ * Prints the bottom of the screen as it is now: the last ten rows, which is where the
+ * prompt and what the last line did are, and keeps a growing session readable.
  *
  * @param {string} title
  * @param {import('@ttylabs/sigil/testing').TestTerminal} ui
@@ -98,7 +140,7 @@ function show(title, ui) {
   // not `console.log()`: the REPL has the console while its line is up, and would
   // draw what is printed onto the very screen being printed
   process.stdout.write(`\n-- ${title}\n`);
-  for (const line of ui.lines) {
+  for (const line of ui.lines.slice(-10)) {
     process.stdout.write(`${line.trimEnd()}\n`);
   }
 }
@@ -140,6 +182,20 @@ try {
 
     await ui.press(KEYS.enter);
     show('run: the line stays in the scrollback and the prompt comes back', ui);
+
+    // a command that throws: the Repl writes its message to stderr -- the faked
+    // terminal's, which is on this screen -- and the prompt comes back
+    await ui.press(...'deploy', KEYS.enter);
+    show('"deploy" alone: the command threw "missing <env>", and the prompt is back', ui);
+
+    await ui.press(...'deploy mars', KEYS.enter);
+    show('"deploy mars": an environment it does not know, and the ones it does', ui);
+
+    await ui.press(...'destroy prod', KEYS.enter);
+    show('"destroy prod": --force is required', ui);
+
+    await ui.press(...'rollback abc', KEYS.enter);
+    show('"rollback abc": steps must be a number', ui);
 
     await ui.press('s', 't', KEYS.down, KEYS.tab, KEYS.enter);
     await new Promise((resolve) => setTimeout(resolve, 60));

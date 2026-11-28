@@ -852,7 +852,7 @@ comes to at each level.
 after the caret, which Right takes; Tab takes the highlighted item, Down moves in
 the popup and Escape puts it away. Up and Down walk the lines already run, Ctrl-R
 searches them, and they are kept in a file a second REPL reads and appends to. The
-footer is a function of the line. Ctrl-C clears the line and a second one on an
+footer is a function of the line, and the commands check their own arguments and throw -- `deploy` alone, `deploy mars`, `destroy prod` without `--force` -- which the Repl writes to stderr before it draws the prompt again. Ctrl-C clears the line and a second one on an
 empty line leaves, as does Ctrl-D, as `node` does. What `console.log()` prints while
 the line is up lands above it -- `status` logs from a timer to show it -- and the
 submitted line stays in the scrollback with the terminal free for the command, which
