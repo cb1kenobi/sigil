@@ -106,7 +106,7 @@
         "type": "InputStream"
       },
       {
-        "description": "Whether the best completion is shown dim after the caret, for Right or End to accept. Defaults to `true`.",
+        "description": "Whether what Tab would insert is shown dim after the caret, for Right or End to take: the one word that begins with what is typed, or as far as several agree, and nothing where they agree on nothing more. Defaults to `true`.",
         "default": "`true`",
         "name": "suggest",
         "optional": true,

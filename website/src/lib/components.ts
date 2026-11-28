@@ -194,7 +194,7 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     registry: 'repl',
     lede: 'Each submitted line stays in the scrollback and the terminal is free for the command; `Repl` is the same editor as an element for a full-screen layout.',
     example: {
-      steps: [{ text: 'de' }, 'tab', { text: ' prod' }],
+      steps: [{ text: 'dep' }, 'tab', { text: ' prod' }],
       accessibleSteps: [{ text: 'status' }, 'enter'],
       // a session that has no one answer: each probe is a fresh run that is left up,
       // and a REPL left up is one more reader of the console and of stdin

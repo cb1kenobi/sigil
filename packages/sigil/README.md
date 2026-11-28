@@ -4070,7 +4070,7 @@ still works.
 | Key        | Does                                                                      |
 | ---------- | ------------------------------------------------------------------------- |
 | Enter      | Runs the line, or takes the highlighted completion; see `isContinued`     |
-| Tab        | Takes the highlighted completion, or the first; with no popup, asks       |
+| Tab        | Completes as bash does (below), or takes the row you moved to with Down   |
 | Down, Up   | Move in the popup once it has a highlight, and walk the history otherwise |
 | Right, End | Take the dim suggestion when the caret is at the end of the line          |
 | Escape     | Puts the popup and the suggestion away until the next edit                |
@@ -4088,8 +4088,21 @@ replaces. It is asked after every edit, and `signal` is **aborted the moment the
 changes**, so an answer that arrives late is thrown away whether or not the provider
 honoured it. A provider that answers at once is applied at once; one that returns a
 promise has the popup closed until it lands. `wordCompleter(words)` is one over a
-fixed list, ranked with `rankBy()`; anything with a parser behind it is written
-against the same signature.
+fixed list, ranked with `rankBy()`, and completes whichever word the caret is in -- wrap
+it to complete only the first (`(line, cursor, signal) => /^\s*\S*$/.test(line.slice(0,
+cursor)) ? words(line, cursor, signal) : undefined`); anything with a parser behind it
+is written against the same signature.
+
+**Tab completes the way bash does.** The items that begin with what is typed -- compared
+exactly, case included -- are the matches. With **one**, Tab completes it. With
+**several**, it completes as far as they agree: `dep` becomes `deploy`, while `de`
+stays `de` when `deploy` and `destroy` both begin with it, and Tab then leaves the popup
+open for you to choose. Tab takes a row only once you have moved to one with Down or Up
+(Enter takes it too, and does not submit). The dim suggestion is exactly what Tab would
+insert, so it is not drawn where the matches agree on nothing more. An item that does
+not begin with the word -- a fuzzy match -- is listed in the popup and is never inserted
+and never counted. No space is added after a unique completion; a provider that wants
+one puts it in the item's `value`.
 
 ```js
 completer: async (line, cursor, signal) => {

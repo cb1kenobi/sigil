@@ -4,13 +4,17 @@
  *   node demos/components/68-repl.js          <- a prompt, in a terminal
  *   node demos/components/68-repl.js | cat    <- plays the keys itself, and prints the screen
  *
- * One `repl()` over `wordCompleter()`: type `de` and the popup lists `deploy` and
- * `destroy` under the start of the word with `deploy` dim after the caret, which
- * Right (or End) takes; Tab takes the highlighted item, Down moves in the popup,
- * Escape puts it away. Up and Down walk the lines already run, Ctrl-R searches
- * them, and the history is a file under the XDG state directory -- here a
- * temporary one -- that a second REPL reads and appends to without losing a line.
- * The footer is a function of the line: it says what a `deploy` line wants.
+ * One `repl()` over `wordCompleter()`, wrapped so that only the first word is completed
+ * -- `deploy deploy` is nothing to suggest, and `wordCompleter()` itself stays a plain
+ * word list, which is right where words may repeat. Tab completes the way bash does:
+ * `d` offers `deploy` and `destroy` in the popup and Tab leaves it alone, `dep` and Tab
+ * is `deploy`, and the dim text after the caret is only ever what Tab would insert -- so
+ * there is none after `de`, where the two disagree. Down moves into the popup and Tab
+ * then takes the row it is on; Right (or End) takes the dim text; Escape puts the popup
+ * away. Up and Down walk the lines already run, Ctrl-R searches them, and the history is
+ * a file under the XDG state directory -- here a temporary one -- that a second REPL
+ * reads and appends to without losing a line. The footer is a function of the line: it
+ * says what a `deploy` line wants.
  *
  * Ctrl-C clears the line and a second one on an empty line leaves, as does Ctrl-D,
  * which is what `node` does. What `console.log()` prints while the line is up goes
@@ -35,6 +39,17 @@ const WORDS = [
   { hint: 'go back one', label: 'rollback' },
   { hint: 'leave', label: 'quit' },
 ];
+
+/**
+ * Completes the command name and nothing after it.
+ *
+ * `wordCompleter()` completes whichever word the caret is in, which is right for a list
+ * of tags and wrong for a command line, where what follows a command is an argument.
+ * So it is asked only while the caret is in the first word.
+ */
+const word = wordCompleter(WORDS);
+const commandName = (line, cursor, signal) =>
+  /^\s*\S*$/.test(line.slice(0, cursor)) ? word(line, cursor, signal) : undefined;
 
 /** What each command wants after it, for the footer. */
 const USAGE = {
@@ -93,7 +108,7 @@ const historyFile = join(dir, 'history');
 
 try {
   const options = {
-    completer: wordCompleter(WORDS),
+    completer: commandName,
     footer,
     historyFile,
     onSubmit,
@@ -111,18 +126,24 @@ try {
     await tick();
     show('opened', ui);
 
-    await ui.press('d', 'e');
-    show('after "de": the popup under the word, the rest of the best match dim', ui);
+    await ui.press('d', 'e', KEYS.tab);
+    show('"de" and Tab: deploy and destroy both begin with it, so the popup stays', ui);
 
-    await ui.press(KEYS.right, ' ', 'p', 'r', 'o', 'd');
-    show('Right took "deploy", and the footer reads the line', ui);
+    await ui.press('p');
+    show('"dep": one word begins with it, and the dim text is what Tab would add', ui);
+
+    await ui.press(KEYS.tab, ' ');
+    show('Tab completed "deploy", and nothing is offered after a command', ui);
+
+    await ui.press('p', 'r', 'o', 'd');
+    show('the footer reads the line', ui);
 
     await ui.press(KEYS.enter);
     show('run: the line stays in the scrollback and the prompt comes back', ui);
 
-    await ui.press('s', 't', KEYS.tab, KEYS.enter);
+    await ui.press('s', 't', KEYS.down, KEYS.tab, KEYS.enter);
     await new Promise((resolve) => setTimeout(resolve, 60));
-    show('"status": Tab completed it, and a timer logged above the prompt', ui);
+    show('"st", Down, Tab took the highlighted row; a timer logged above the prompt', ui);
 
     await ui.press(ctrl('r'), 'd', 'e', 'p');
     show('Ctrl-R, "dep": the newest line holding it', ui);

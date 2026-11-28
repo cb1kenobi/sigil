@@ -526,20 +526,112 @@ describe('completion', () => {
     await term.press(...'run de');
 
     const rows = screen(term);
-    expect(rows[0]).toBe('> run deploy');
+    // two begin with `de`, so there is no suggestion to draw after it
+    expect(rows[0]).toBe('> run de');
     // the pointer takes two columns and the labels start under the word, at column 6
     const popup = rows.slice(1);
     expect(popup.map((row) => row.trimStart())).toEqual(['deploy', 'destroy']);
     expect(popup[0]?.indexOf('deploy')).toBe('> run '.length);
   });
 
-  it('should take the highlighted item on Tab, and the first when none is', async () => {
-    const { term } = await start({ completer: wordCompleter(WORDS) });
+  describe('Tab, by the rule bash completes by', () => {
+    const TABBED = ['install', 'instance', 'instant', 'deploy', 'destroy'];
 
-    await term.press(...'de');
-    await term.press(KEYS.tab);
+    it('should complete the one word that begins with what is typed', async () => {
+      const { term } = await start({ completer: wordCompleter(WORDS) });
 
-    expect(screen(term)).toEqual(['> deploy']);
+      await term.press(...'dep', KEYS.tab);
+
+      expect(screen(term)).toEqual(['> deploy']);
+    });
+
+    it('should leave `de` alone when `deploy` and `destroy` both begin with it, and keep the popup', async () => {
+      const { term } = await start({ completer: wordCompleter(WORDS) });
+
+      await term.press(...'de', KEYS.tab);
+
+      const rows = screen(term);
+      expect(rows[0]).toBe('> de');
+      expect(rows.slice(1).map((row) => row.trim())).toEqual(['deploy', 'destroy']);
+    });
+
+    it('should complete as far as the words that begin with it agree, and no further', async () => {
+      const { term } = await start({ completer: wordCompleter(TABBED) });
+
+      await term.press('i', 'n', KEYS.tab);
+      expect(screen(term)[0]).toBe('> insta');
+      // the popup narrowed to what still begins with it
+      expect(
+        screen(term)
+          .slice(1)
+          .map((row) => row.trim())
+      ).toEqual(['install', 'instant', 'instance']);
+
+      // and that is as far as they agree: Tab again changes nothing
+      await term.press(KEYS.tab);
+      expect(screen(term)[0]).toBe('> insta');
+      expect(screen(term)).toHaveLength(4);
+    });
+
+    it('should take a row only after the user has highlighted one', async () => {
+      const { term } = await start({ completer: wordCompleter(TABBED) });
+      await term.press('i', 'n', KEYS.tab);
+
+      await term.press(KEYS.down, KEYS.down, KEYS.tab);
+
+      // the second of the rows, which is `instant` by the ranking
+      expect(screen(term)).toEqual(['> instant']);
+    });
+
+    it('should not count a fuzzy match as one, or insert it', async () => {
+      const { term } = await start({ completer: wordCompleter(WORDS) });
+
+      // `dpl` ranks `deploy` in and does not begin it
+      await term.press(...'dpl', KEYS.tab);
+
+      expect(screen(term)[0]).toBe('> dpl');
+      expect(
+        screen(term)
+          .slice(1)
+          .map((row) => row.trim())
+      ).toEqual(['deploy']);
+    });
+
+    it('should count only the words that begin with it, with a fuzzy neighbour listed beside them', async () => {
+      const { term, ran } = await start({
+        completer: (line) => ({ from: 0, items: ['stat', 'sweat', 'status'], to: line.length }),
+      });
+
+      // `stat` and `status` begin with `sta` and agree on `stat`; `sweat` is only a
+      // fuzzy neighbour, and if it counted they would agree on `s`
+      await term.press(...'sta', KEYS.tab, KEYS.end);
+      await term.press(KEYS.enter);
+
+      expect(ran).toEqual(['status']);
+    });
+
+    it('should match exactly, case included', async () => {
+      const { term } = await start({ completer: wordCompleter(['Deploy']) });
+
+      await term.press(...'dep', KEYS.tab);
+
+      // the provider offered `Deploy`, which does not begin with `dep`
+      expect(screen(term)[0]).toBe('> dep');
+    });
+
+    it('should add nothing after a unique completion unless the provider put it in the value', async () => {
+      const { term, ran } = await start({
+        completer: (line) => ({
+          from: 0,
+          items: [{ label: 'deploy', value: 'deploy ' }],
+          to: line.length,
+        }),
+      });
+
+      await term.press('d', KEYS.tab, KEYS.enter);
+
+      expect(ran).toEqual(['deploy ']);
+    });
   });
 
   it('should move through the popup with Down, take that item on Enter, and not submit it', async () => {
@@ -586,10 +678,11 @@ describe('completion', () => {
     const { term } = await start({ completer: wordCompleter(WORDS) });
 
     await term.press(...'run de now');
-    await term.press(KEYS.left, KEYS.left, KEYS.left, KEYS.left, KEYS.left);
+    await term.press(KEYS.left, KEYS.left, KEYS.left, KEYS.left);
     await term.press('s');
     await term.press(KEYS.tab);
 
+    // `des` begins one word, and `now` is left where it was
     expect(screen(term)[0]).toBe('> run destroy now');
   });
 
@@ -731,6 +824,16 @@ describe('completion', () => {
   });
 
   describe('the inline suggestion', () => {
+    it('should show how far the several agree, and take that on Right', async () => {
+      const { term } = await start({ completer: wordCompleter(['install', 'instance']) });
+
+      await term.press('i', 'n');
+      expect(screen(term)[0]).toBe('> instance'.replace('instance', 'insta'));
+
+      await term.press(KEYS.right);
+      expect(screen(term)[0]).toBe('> insta');
+    });
+
     it('should show the rest of the best match and take it on Right', async () => {
       const { term, ran } = await start({ completer: wordCompleter(WORDS) });
 
@@ -1266,9 +1369,14 @@ describe('Repl() in a layout', () => {
 
     await term.press(...'de');
     await settle();
-    expect(picture().filter((row) => row !== '')).toEqual(['> deploy', '  deploy', '  destroy']);
+    expect(picture().filter((row) => row !== '')).toEqual(['> de', '  deploy', '  destroy']);
 
+    // two begin with `de`: Tab leaves it, and the popup stays
     await term.press(KEYS.tab);
+    await settle();
+    expect(picture().filter((row) => row !== '')).toEqual(['> de', '  deploy', '  destroy']);
+
+    await term.press(KEYS.down, KEYS.tab);
     await settle();
     expect(picture().filter((row) => row !== '')).toEqual(['> deploy']);
 
@@ -1371,6 +1479,22 @@ describe('Repl() in a layout', () => {
     asked[1]?.({ from: 0, items: ['deploy'], to: 2 });
     await settle();
     expect(picture().filter(Boolean)).toEqual(['> deploy', '  deploy']);
+  });
+
+  it('should draw no suggestion where Tab would insert nothing', async () => {
+    const { element, input, term } = layout({ completer: wordCompleter(WORDS) });
+    const root = element.parent as Element;
+
+    // `deploy` and `destroy` both begin with `de` and agree on nothing more
+    await term.press('d', 'e');
+    await settle();
+    const drawn = renderToString(root, { cascade: themedCascade(), colorLevel: 1, width: 40 });
+
+    // the caret is inverse and nothing is dim: a dim run would be a suggestion
+    expect(drawn).toContain(`${ESC}[7m`);
+    expect(drawn).not.toContain(`${ESC}[2;7m`);
+    expect(drawn).not.toContain(`${ESC}[2m`);
+    input.stop();
   });
 
   it('should draw the typed part plain and the suggestion dim, caret on its first letter', async () => {

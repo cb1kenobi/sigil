@@ -102,6 +102,14 @@ export interface ReplProps {
   /**
    * What is on offer for the word at the caret.
    *
+   * Every item is listed in the popup, ranked as the provider ranked it. Which of them
+   * **Tab** completes is bash's rule over the ones that begin with the word, compared
+   * exactly: one is the completion, several are completed as far as they agree, and if
+   * that adds nothing Tab leaves the word and the popup alone. An item that does not
+   * begin with it -- a fuzzy match -- is listed and never inserted by Tab, and never
+   * counts towards "one" or "as far as they agree". No space is added; put one in an
+   * item's value for a completion that wants it.
+   *
    * Asked after every edit with the line, the caret and a signal that is aborted
    * the moment the line changes again, so a slow provider never has its answer
    * applied to a line it was not asked about. A provider that answers at once is
@@ -169,8 +177,9 @@ export interface ReplProps {
   /** Whether a blank line is submitted. Defaults to `false`. */
   submitBlank?: boolean;
   /**
-   * Whether the best completion is shown dim after the caret, for Right or End to
-   * accept. Defaults to `true`.
+   * Whether what Tab would insert is shown dim after the caret, for Right or End to
+   * take: the one word that begins with what is typed, or as far as several agree, and
+   * nothing where they agree on nothing more. Defaults to `true`.
    */
   suggest?: boolean;
   /**
@@ -224,6 +233,26 @@ const CONTROL = /\p{Cc}/gu;
 
 /** How much type-ahead is kept while a line cannot take it. */
 const QUEUE_LIMIT = 10_000;
+
+/**
+ * How much of the front the texts share, by code point so a pair is never cut.
+ *
+ * @param texts - At least one.
+ * @returns The longest prefix every one of them has.
+ */
+function commonPrefix(texts: readonly string[]): string {
+  const first = [...(texts[0] as string)];
+  let shared = first.length;
+  for (const text of texts.slice(1)) {
+    const next = [...text];
+    let at = 0;
+    while (at < shared && at < next.length && next[at] === first[at]) {
+      at++;
+    }
+    shared = at;
+  }
+  return first.slice(0, shared).join('');
+}
 
 /** The columns a popup row's pointer takes, in front of its label. */
 const POINTER = 2;
@@ -295,7 +324,7 @@ export function createRepl(props: ReplProps): ReplController {
   let top = 0;
   /** Whether Escape has put the popup away until the next edit. */
   let dismissed = false;
-  /** Whether Tab asked, so a lone answer is taken rather than listed. */
+  /** Whether Tab asked, so the answer is completed by Tab's rule rather than only listed. */
   let forced = false;
   let controller: AbortController | undefined;
   let armed = false;
@@ -423,8 +452,39 @@ export function createRepl(props: ReplProps): ReplController {
   /** A piece of the line as it is drawn: no control character. */
   const clean = (part: string): string => part.replaceAll(CONTROL, '');
 
-  /** The best completion, as the text after the caret that Right would add. */
-  function ghost(): { offer: Offer; text: string } | undefined {
+  /**
+   * What Tab puts where the word is, by the rule bash completes by.
+   *
+   * The items that **begin with what is typed**, compared exactly -- case included, as
+   * readline does by default -- are the matches. One is the completion; several are
+   * completed as far as they agree, and if that is no further than what is typed there
+   * is nothing to put and Tab leaves the choice to the popup. An item the provider
+   * ranked in without beginning with the word (a fuzzy match) is listed in the popup and
+   * is never inserted and never counted: `dpl` offers `deploy` for the user to pick, and
+   * a Tab on it does not guess. No space is added after a unique completion, as bash
+   * adds one for a command and not for a directory: a provider that wants one puts it in
+   * the item's value, and it is then inside the range's replacement like the rest.
+   *
+   * @returns The text for `line.slice(range.from, range.to)`, or `undefined` for none.
+   */
+  function tabInsert(): string | undefined {
+    if (offers.length === 0) {
+      return undefined;
+    }
+    const typed = value.get().slice(range.from, range.to);
+    const matches = offers.filter((offer) => offer.text.startsWith(typed));
+    if (matches.length === 0) {
+      return undefined;
+    }
+    if (matches.length === 1) {
+      return (matches[0] as Offer).text;
+    }
+    const shared = commonPrefix(matches.map((offer) => offer.text));
+    return shared.length > typed.length ? shared : undefined;
+  }
+
+  /** What the dim suggestion shows: what Tab would insert, after what is typed. */
+  function ghost(): { text: string } | undefined {
     const line = value.get();
     if (
       !suggest ||
@@ -437,9 +497,9 @@ export function createRepl(props: ReplProps): ReplController {
       return undefined;
     }
     const typed = line.slice(range.from, range.to);
-    const offer = offers[0] as Offer;
-    return typed !== '' && offer.text.startsWith(typed) && offer.text !== typed
-      ? { offer, text: offer.text.slice(typed.length) }
+    const insert = tabInsert();
+    return typed !== '' && insert !== undefined && insert !== typed
+      ? { text: insert.slice(typed.length) }
       : undefined;
   }
 
@@ -680,7 +740,7 @@ export function createRepl(props: ReplProps): ReplController {
   /**
    * Asks the provider about the line as it is now.
    *
-   * @param force - Whether Tab asked: a lone answer is then taken at once.
+   * @param force - Whether Tab asked: the answer is then completed by Tab's rule.
    */
   function ask(force: boolean): void {
     controller?.abort();
@@ -780,9 +840,10 @@ export function createRepl(props: ReplProps): ReplController {
         text,
       });
     }
-    if (forced && offers.length === 1) {
+    if (forced) {
+      // Tab asked: the answer is what Tab does with it, which is the rule above
       forced = false;
-      accept(0);
+      applyTab();
     }
   }
 
@@ -805,6 +866,21 @@ export function createRepl(props: ReplProps): ReplController {
     const next = line.slice(0, range.from) + offer.text + line.slice(range.to);
     closeOffers();
     put({ cursor: range.from + offer.text.length, value: next });
+    edited();
+  }
+
+  /** Tab's insertion, where there is one. Nothing is put otherwise, and the popup stays. */
+  function applyTab(): void {
+    const insert = tabInsert();
+    if (insert === undefined) {
+      return;
+    }
+    const line = value.get();
+    closeOffers();
+    put({
+      cursor: range.from + insert.length,
+      value: line.slice(0, range.from) + insert + line.slice(range.to),
+    });
     edited();
   }
 
@@ -874,7 +950,13 @@ export function createRepl(props: ReplProps): ReplController {
   /** Tab. */
   function complete(): boolean {
     if (popupOpen()) {
-      accept(active >= 0 ? active : 0);
+      // a row the user moved to is theirs to take; with none, Tab completes by the rule
+      // and does not choose for them
+      if (active >= 0) {
+        accept(active);
+      } else {
+        applyTab();
+      }
       return true;
     }
     dismissed = false;
@@ -945,11 +1027,10 @@ export function createRepl(props: ReplProps): ReplController {
 
   /** Right and End: take the suggestion, where there is one and the caret is past its end. */
   function acceptGhost(): boolean {
-    const g = ghost();
-    if (g === undefined) {
+    if (ghost() === undefined) {
       return false;
     }
-    accept(0);
+    applyTab();
     return true;
   }
 

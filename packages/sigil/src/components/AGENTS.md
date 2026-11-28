@@ -17083,14 +17083,38 @@ is where a schema meets it.
 - **Keys.** Up and Down walk the history unless a popup is open and has a row
   highlighted -- Down enters it, Up out of its first row leaves it -- so a user who
   has typed a prefix is not made to press Escape to reach the history. Enter takes a
-  highlighted row and otherwise submits the line as typed; Tab takes the highlighted
-  row or the first, and with no popup asks the provider and takes a lone answer at
-  once; Escape puts the popup and the suggestion away until the next edit and is not
+  highlighted row and otherwise submits the line as typed; Tab is bash's (below),
+  and with no popup asks the provider and then does the same; Escape puts the popup and the suggestion away until the next edit and is not
   the REPL's when there is nothing to put away. Right and End take the dim
   suggestion only where the caret is at the end of the line and there is one, and
-  otherwise move. The suggestion is the first item when the typed part of the range
-  is a prefix of it, drawn dim after the caret with the caret on its first letter --
-  the placeholder's trick. It is on unless `suggest: false`.
+  otherwise move. The suggestion is exactly what Tab would insert, drawn dim after
+  the caret with the caret on its first letter -- the placeholder's trick. It is on
+  unless `suggest: false`.
+- **Tab is bash's rule, decided by Chris after the first demo (SIG-712).** It took the
+  highlighted row or the first, so `de` + Tab took `deploy` though `destroy` also
+  begins with it, and the dim suggestion offered `deploy` too -- the first item is what
+  the provider ranked best, not what is certain. `tabInsert()` is the whole rule. **The
+  matches are the items that begin with the word** (`line.slice(range.from, range.to)`),
+  **compared exactly, case included**, as readline does by default; a provider that
+  wants `de` to find `Deploy` offers the word it wants inserted. One match is the
+  completion; several are completed to their longest common prefix (by code point, so
+  a pair is not cut), and if that is no longer than what is typed there is nothing to
+  insert and the popup stays. **An item that does not begin with the word is a fuzzy
+  match: it is listed in the popup, is never inserted and does not count** -- `dpl`
+  lists `deploy` and Tab does nothing, and `sta` with `stat`, `status` and `sweat`
+  offered completes to `stat`, where counting `sweat` would have agreed on `s`, which
+  is behind what is typed. **Tab takes a row only after the user has put one under the
+  highlight with Down or Up** (`active >= 0`); the default no longer chooses for them.
+  **The dim suggestion is the same function's answer**, so it is drawn for one match
+  and for an extension and not where several agree on nothing more, which is the one
+  case where showing the first would have been a promise Tab does not keep. **No space
+  follows a unique completion**: bash adds one for a command and none for a directory,
+  and this has no way to tell which the provider meant, so it is the provider's -- an
+  item whose `value` ends in a space inserts it, inside the range's replacement like
+  the rest, and the popup and the next ask see the line with it. `wordCompleter()` is
+  unchanged and completes whichever word the caret is in; a command line wraps it to
+  the first (`demos/components/68-repl.js`), which was kept out of the helper because a
+  list of tags is a use where words repeat.
 - **Ctrl-R is `less`'s smart case and does not run what it finds.** The newest
   entry holding the query, a second Ctrl-R for the next older, Backspace to widen;
   the match is shown as the line under a `(search: query)` prompt with the caret on
