@@ -92,6 +92,7 @@ export const GUIDE_SLUGS = [
   'getting-started',
   'full-screen-apps',
   'testing',
+  'telemetry',
   'agent-friendly',
   'parser',
 ] as const;
