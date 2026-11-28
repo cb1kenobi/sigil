@@ -36,7 +36,11 @@ import { detectVersion, registerVersion } from './version.js';
 const { log } = debug('sigil:parser');
 
 const optionGroupRE = /^-(\w{2,})$/;
-const optionLikeRE = /^--?\w/;
+/**
+ * What reads as an option: a dash or two and a word character. Exported for the
+ * REPL's walk (SIG-713), which has to read a typed line the way this reads argv.
+ */
+export const optionLikeRE: RegExp = /^--?\w/;
 const optionNoSpaceRE = /^([^'"]*)(['"])(.*)\2$/;
 const negatedRE = /^--no-/;
 const unknownOptionRE = /^(?:--(\w[\w-]*)|-(\w))$/;
@@ -138,32 +142,17 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
       cmd: undefined,
       // the root context is built from a copy of the schema, never by writing
       // a default name onto the caller's object
-      contexts: [
-        // `baseDir` is the schema's own: an inline declaration has no file to
-        // be relative to, so this is the only way its relative paths can mean
-        // what the build already takes them to mean
-        await initCommand({ ...schema, name: schema.name ?? 'global' }, undefined, schema.baseDir),
-      ],
+      contexts: [await initRootCommand(schema)],
       env,
       schema,
       // the schema's and the call's, merged into a new object: see `resolveSettings()`
       settings: resolveSettings(schema, opts.settings),
     };
 
-    const handles = await registerHelp(state.contexts[0], schema);
-    const versionHandles = await registerVersion(state.contexts[0], schema.version);
-    const quietHandles = await registerQuiet(state.contexts[0], schema.quiet);
-    // nothing is *detected* for it, because a command needs no detecting:
-    // `--help` and `--version` are flags, and something has to decide that a
-    // flag meant argv was asking a question rather than for work. What
-    // `completion` does need is the other half of what `state.help` buys --
-    // a missing required value is not an error for a command that answers out
-    // of the schema -- and it carries `needsNoValues` for that, which the two
-    // validators below read
-    await registerCompletion(state.contexts[0], schema);
-    // the same shape for the same reason: the document is printed out of the
-    // schema, so it carries `needsNoValues` too (SIG-717)
-    await registerSchemaCommand(state.contexts[0], schema);
+    const { handles, quietHandles, versionHandles } = await registerParserOwned(
+      state.contexts[0],
+      schema
+    );
 
     await initArgv(state);
     await parseArgv(state);
@@ -225,6 +214,60 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
 }
 
 export default parse;
+
+/**
+ * The root command a parse starts from: the schema's own, before anything the
+ * parser adds to it.
+ *
+ * Its own function, with {@link registerParserOwned} beside it, because two
+ * callers build a root: `parse()`, once per run, and `commandRepl()`, once per
+ * session, for the tree it completes against (SIG-713). A REPL that built its
+ * root a second way would complete against a tree the run does not have -- a
+ * `help` it lacks, or a `--version` nobody added.
+ *
+ * @param schema - The schema, already checked by whoever asks.
+ * @returns The root context.
+ */
+export async function initRootCommand(schema: Schema): Promise<InternalCommand> {
+  // `baseDir` is the schema's own: an inline declaration has no file to be
+  // relative to, so this is the only way its relative paths can mean what the
+  // build already takes them to mean. The root is built from a copy of the
+  // schema, never by writing a default name onto the caller's object
+  return initCommand({ ...schema, name: schema.name ?? 'global' }, undefined, schema.baseDir);
+}
+
+/**
+ * Adds what the parser gives every root -- `--help` and `help`, `--version`,
+ * `--quiet`, `completion` and the schema command -- where the app left room.
+ *
+ * @param root - The root context, from {@link initRootCommand}.
+ * @param schema - The schema.
+ * @returns The handles `detectHelp()`, `detectVersion()` and `detectQuiet()` read.
+ */
+export async function registerParserOwned(
+  root: InternalCommand,
+  schema: Schema
+): Promise<{
+  handles: Awaited<ReturnType<typeof registerHelp>>;
+  quietHandles: Awaited<ReturnType<typeof registerQuiet>>;
+  versionHandles: Awaited<ReturnType<typeof registerVersion>>;
+}> {
+  const handles = await registerHelp(root, schema);
+  const versionHandles = await registerVersion(root, schema.version);
+  const quietHandles = await registerQuiet(root, schema.quiet);
+  // nothing is *detected* for it, because a command needs no detecting:
+  // `--help` and `--version` are flags, and something has to decide that a
+  // flag meant argv was asking a question rather than for work. What
+  // `completion` does need is the other half of what `state.help` buys -- a
+  // missing required value is not an error for a command that answers out of
+  // the schema -- and it carries `needsNoValues` for that, which the two
+  // validators read
+  await registerCompletion(root, schema);
+  // the same shape for the same reason: the document is printed out of the
+  // schema, so it carries `needsNoValues` too (SIG-717)
+  await registerSchemaCommand(root, schema);
+  return { handles, quietHandles, versionHandles };
+}
 
 async function initArgv(state: ParseState): Promise<void> {
   const argv = state.$orig;
@@ -319,12 +362,14 @@ function append<T>(to: T[], from: readonly T[]): void {
 /**
  * Finds an option by name across the entire context chain, innermost context
  * first, so that a subcommand can use the options its parents declared.
+ * Exported for the REPL's walk (SIG-713), which resolves a typed option the way
+ * a parse does.
  *
  * @param contexts - The context chain, innermost first.
- * @param name - The option name to look for.
+ * @param name - The option name to look for, as it is spelled: `--port`, `-p`.
  * @returns The option, if any context declares it.
  */
-function findOption(contexts: InternalCommand[], name?: string): InternalOption | undefined {
+export function findOption(contexts: InternalCommand[], name?: string): InternalOption | undefined {
   for (const ctx of contexts) {
     const option = ctx[Internal].options.find(name);
     if (option) {

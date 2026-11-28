@@ -47,6 +47,9 @@ type Ask = (ui: ScreenHarness, signal: AbortSignal) => Promise<unknown>;
 
 /** What answers with a promise and takes a signal and is still not a prompt, and why. */
 const EXEMPT = {
+  commandRepl:
+    "repl()'s session over a schema, which ends as repl() does: an abort is pinned in " +
+    'command-repl.test.ts',
   decrypt:
     'an animation rather than a question: an abort erases it and resolves, which ' +
     'decrypt.test.ts pins, where a prompt rejects with the reason',

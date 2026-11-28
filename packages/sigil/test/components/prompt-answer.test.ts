@@ -46,6 +46,7 @@ const EXEMPT = {
   date:
     'its field is the answer and is reserved, so the question wraps to keep it beside, ' +
     'and under the question where the cap would cut it -- SIG-210, in date.test.ts',
+  commandRepl: "repl()'s session over a schema, which leaves its lines as repl() does",
   decrypt: 'an animation rather than a question, as in prompt-signal.test.ts',
   directoryTree: 'answers with an absolute path, so its picture is in tree.test.ts',
   editor: 'spawns an editor before it settles, so its picture is in editor.test.ts',

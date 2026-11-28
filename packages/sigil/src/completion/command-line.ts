@@ -1,0 +1,687 @@
+/**
+ * A typed command line read against an app's command tree: what it names, what
+ * can be typed at the cursor, and the usage of the command it is in (SIG-713).
+ *
+ * This is the half of `commandRepl()` that knows the parser. The facade in
+ * `components/command-repl.ts` reaches it with `await import()`, so the
+ * components entry stays free of the parser, which `dist.test.ts` holds it to.
+ *
+ * ## One level at a time, and only the levels the line names
+ *
+ * `completionSpec()` imports every command module because it runs once, at
+ * install time. Doing that per keystroke is wrong twice over: it is slow, and a
+ * module may do things at top level. So the walk here is the rule argv parsing
+ * already follows. A word that names a command is looked up in its parent's
+ * registry -- whose names come from placeholders, a routed directory's listing
+ * and its `commands.json` -- and only that command's module is imported, and
+ * only once the user has paused on it (`PAUSE_MS`). `db migrate` imports
+ * `db/migrate.js` and nothing beside it. A sibling in a menu is listed by what
+ * its placeholder knows, which is what help does for a command it has not read.
+ *
+ * A load is asked once per placeholder however many keystrokes ask, and what it
+ * produced takes the placeholder's place in its parent's registry through
+ * `replace()`, as a parse does, so the next walk finds the loaded command there.
+ * A module that throws is remembered as broken and the walk stops at it: the line
+ * offers nothing past a command that cannot load, and the error is the run's to
+ * report, with the run's words, when somebody presses Enter.
+ *
+ * ## Read the way a parse reads it
+ *
+ * Commands resolve against the innermost command, options across the whole
+ * chain, an option that takes a value takes the next word unless that word is a
+ * declared option -- even when it spells a command -- and `--` ends it all. Those
+ * are `parseArgv()`'s rules and the walk asks `findOption()` and `optionLikeRE`
+ * from `parse.ts` rather than copying them. Where it is looser it is looser in
+ * one direction: a short option group (`-abc`) is read as one option with no
+ * value, and the colon form of a path (`db:migrate`) is not walked, which is the
+ * shell script's own limit.
+ */
+
+import debug from '../debug/index.js';
+import { __ } from '../i18n/index.js';
+import { writeOut } from '../output.js';
+import { argSpelling } from '../parser/argument/spelling.js';
+import { useModuleImporter, withModuleImports } from '../parser/command/import-module.js';
+import { initCommand } from '../parser/command/init-command.js';
+import { loadCommand } from '../parser/command/load-command.js';
+import { findOption, initRootCommand, optionLikeRE, registerParserOwned } from '../parser/parse.js';
+import {
+  Internal,
+  type InternalArgument,
+  type InternalCommand,
+  type InternalOption,
+  type ParseState,
+  type Schema,
+} from '../types.js';
+import { errorMessage } from '../util/error-message.js';
+import { escapeControls } from '../util/escape-controls.js';
+import { topicSeparator } from '../util/topic.js';
+import {
+  type CompletionOption,
+  offeredChild,
+  oneLine,
+  optionsOf,
+  sortedChildren,
+  valuesFor,
+} from './typed.js';
+import { quoteWord, splitWords, wordAt, type WordAt, type WordQuote } from './words.js';
+
+const { log } = debug('sigil:repl');
+
+/**
+ * How long the line has to rest on a command before its module is imported.
+ *
+ * Long enough that typing through `db migrate up` does not import `db` on the
+ * way past -- a word is only looked up once a space follows it anyway -- and
+ * short enough that a popup or a footer waiting on it is not noticed.
+ */
+export const PAUSE_MS = 80;
+
+/** A command a line names whose module has not been read. */
+export interface Pending {
+  readonly child: InternalCommand;
+  readonly parent: InternalCommand;
+}
+
+/** What the word under the cursor is, as the walk reads it. */
+export type Slot =
+  /** After `--`: nothing is offered. */
+  | { readonly kind: 'extra' }
+  /** A dash word: an option's spelling. */
+  | { readonly kind: 'option'; readonly option?: InternalOption }
+  /** The value of an option, after it or after its `=`. */
+  | { readonly kind: 'value'; readonly option: InternalOption; readonly prefix: string }
+  /** A bare word: a subcommand, or the positional argument at `arg`. */
+  | { readonly kind: 'word'; readonly arg?: InternalArgument };
+
+/** A line, read. */
+export interface Reading {
+  /** The word under the cursor, or the empty word at it. */
+  readonly at: WordAt;
+  /** The commands the words before the cursor reach, innermost first, the root last. */
+  readonly chain: readonly InternalCommand[];
+  /**
+   * The chain options resolve against: `chain`, then the innermost command's
+   * default subcommand, last -- at a parent with one, the parent's spelling wins
+   * and the default's is the last resort, which is the order the shell script
+   * measured.
+   */
+  readonly options: readonly InternalCommand[];
+  /** The first command the line names whose module has not been read, if any. */
+  readonly pending?: Pending;
+  /** What the word under the cursor is. */
+  readonly slot: Slot;
+}
+
+/** One part of a usage line, and whether the cursor is on it. */
+export interface UsagePart {
+  readonly current: boolean;
+  readonly text: string;
+}
+
+/** What the footer says about the command a line is in. */
+export interface Usage {
+  /** The usage line, without the program's name: a REPL's lines do not start with it. */
+  readonly parts: readonly UsagePart[];
+  /** The command's description, on one line. */
+  readonly desc?: string;
+  /** The option or argument the cursor is on, and what it is for. */
+  readonly detail?: { readonly desc?: string; readonly label: string };
+}
+
+/** A candidate for the word under the cursor. */
+export interface Candidate {
+  /** A line about it, from its declaration. */
+  readonly hint?: string;
+  /** What is shown, and what is ranked: the token itself. */
+  readonly label: string;
+  /** What replaces the range: the token quoted for where it goes, and a space. */
+  readonly value: string;
+}
+
+/** What `complete()` answers: `AutocompleteRange`'s shape, with no import of it. */
+export interface Completion {
+  readonly from: number;
+  readonly items: readonly Candidate[];
+  /** The text the items were matched against, the word as typed to the cursor. */
+  readonly typed: string;
+  readonly to: number;
+}
+
+export interface CommandLineOptions {
+  /** How the app's own modules are imported, as `main()` is told. */
+  importModule?: (url: string) => Promise<unknown>;
+  /** How long to wait on a command before importing it. Defaults to {@link PAUSE_MS}. */
+  pause?: number;
+  /** The schema, with whatever the REPL added to it. */
+  schema: Schema;
+  /**
+   * The session the REPL's own commands act on, which adds them to the root the
+   * line is read against: no parse runs over that root, so the `beforeParse`
+   * hook {@link withReplCommands} adds them with never fires there.
+   */
+  session?: ReplSession;
+}
+
+/** A command tree a line is read against, built once per session. */
+export interface CommandLine {
+  /**
+   * Completes the word under the cursor, waiting on any module the line names.
+   *
+   * Answers at once where nothing has to be loaded, which is what lets the popup
+   * draw on the same frame as the key.
+   */
+  complete(
+    line: string,
+    cursor: number,
+    signal: AbortSignal
+  ): Completion | undefined | Promise<Completion | undefined>;
+  /** Reads a line against what is loaded now. */
+  read(line: string, cursor: number): Reading;
+  /** The root the line is read from. */
+  readonly root: InternalCommand;
+  /**
+   * The usage of the command the cursor is in, from what is loaded now, and the
+   * command whose module has to be read before it can say more.
+   */
+  usage(line: string, cursor: number): { pending?: Pending; usage?: Usage };
+  /** Loads a pending command after the pause; settles when it is in the tree or broken. */
+  wait(pending: Pending, signal: AbortSignal): Promise<void>;
+}
+
+/**
+ * Builds the root the line is read against and returns its reader.
+ *
+ * The root is `parse()`'s own -- `initRootCommand()` and then
+ * `registerParserOwned()` -- so `help`, `--help`, `--version` and `completion`
+ * are in it exactly where a run would have them.
+ *
+ * @param opts - The schema, and how to import.
+ * @returns The reader.
+ */
+export async function openCommandLine(opts: CommandLineOptions): Promise<CommandLine> {
+  const { importModule, schema } = opts;
+  const pause = opts.pause ?? PAUSE_MS;
+  const imports = <T>(body: () => Promise<T>): Promise<T> =>
+    withModuleImports(() => {
+      useModuleImporter(importModule);
+      return body();
+    });
+
+  const root = await imports(async () => {
+    const cmd = await initRootCommand(schema);
+    await registerParserOwned(cmd, schema);
+    if (opts.session !== undefined) {
+      await addReplCommands(cmd, opts.session);
+    }
+    return cmd;
+  });
+
+  /** A load in flight or done, per placeholder, so many asks make one. */
+  const loads = new Map<InternalCommand, Promise<void>>();
+  /** What a placeholder loaded to, for where `replace()` left it alone. */
+  const loaded = new Map<InternalCommand, InternalCommand>();
+  /** Placeholders whose module threw. */
+  const broken = new Set<InternalCommand>();
+
+  /**
+   * The command a registry entry is for the walk, or why it is not one yet.
+   *
+   * An inline command has no module, so it is read as declared, without a load:
+   * its registry and its options are already whole. What that skips is a
+   * `subcommandLoaded` hook replacing it, which the run still fires.
+   */
+  function settled(child: InternalCommand): InternalCommand | 'broken' | 'pending' {
+    const internal = child[Internal];
+    if (internal.loaded || !(internal.load || internal.path || internal.dir)) {
+      return loaded.get(child) ?? child;
+    }
+    return broken.has(child) ? 'broken' : 'pending';
+  }
+
+  function load(pending: Pending): Promise<void> {
+    const { child, parent } = pending;
+    let running = loads.get(child);
+    if (running === undefined) {
+      running = imports(() => loadCommand(child, parent)).then(
+        (cmd) => {
+          if (cmd !== child) {
+            parent[Internal].commands.replace(child, cmd);
+          }
+          loaded.set(child, cmd);
+        },
+        (error: unknown) => {
+          // the run reports it, with the run's words; a popup has nowhere to
+          broken.add(child);
+          log(`Could not load "${child.name}" to complete it: ${errorMessage(error)}`);
+        }
+      );
+      loads.set(child, running);
+    }
+    return running;
+  }
+
+  async function wait(pending: Pending, signal: AbortSignal): Promise<void> {
+    if (!loads.has(pending.child)) {
+      await sleep(pause, signal);
+      if (signal.aborted) {
+        return;
+      }
+    }
+    await load(pending);
+  }
+
+  function read(line: string, cursor: number): Reading {
+    const at = wordAt(line, cursor);
+    const before = splitWords(line)
+      .words.filter((word) => word.end < at.start)
+      .map((word) => word.value);
+
+    const chain: InternalCommand[] = [root];
+    let pending: Pending | undefined;
+    let stopped = false;
+    let positional = 0;
+    let terminated = false;
+    /** The valued option the word before the cursor left waiting for its value. */
+    let waiting: InternalOption | undefined;
+
+    for (let i = 0; i < before.length && !stopped; i++) {
+      const word = before[i] as string;
+      if (terminated) {
+        continue;
+      }
+      if (word === '--') {
+        terminated = true;
+        continue;
+      }
+      if (optionLikeRE.test(word)) {
+        const eq = word.indexOf('=');
+        const option = findOption(chain, eq > 0 ? word.slice(0, eq) : word);
+        if (option !== undefined && !option[Internal].isFlag && eq < 0) {
+          const next = before[i + 1];
+          if (next === undefined) {
+            waiting = option;
+          } else if (!(optionLikeRE.test(next) && findOption(chain, next))) {
+            // taken, so it is never read as a word of its own: a value that
+            // spells a command name does not then match the command
+            i++;
+          }
+        }
+        continue;
+      }
+      const found = chain[0]![Internal].commands.find(word);
+      if (found === undefined) {
+        positional++;
+        continue;
+      }
+      const cmd = settled(found);
+      if (cmd === 'pending') {
+        pending = { child: found, parent: chain[0]! };
+        stopped = true;
+      } else if (cmd === 'broken') {
+        stopped = true;
+      } else {
+        chain.unshift(cmd);
+      }
+    }
+
+    const leaf = chain[0]!;
+    let fallback: InternalCommand | undefined;
+    const declared = leaf[Internal].commands.default;
+    if (!stopped && declared !== undefined && !declared.hidden) {
+      const cmd = settled(declared);
+      if (cmd === 'pending') {
+        pending ??= { child: declared, parent: leaf };
+      } else if (cmd !== 'broken' && !cmd.hidden) {
+        fallback = cmd;
+      }
+    }
+    const options = fallback ? [...chain, fallback] : chain;
+
+    let slot: Slot;
+    if (stopped && pending === undefined) {
+      // past a command that could not load there is nothing to say
+      slot = { kind: 'extra' };
+    } else if (terminated) {
+      slot = { kind: 'extra' };
+    } else if (
+      waiting !== undefined &&
+      !(optionLikeRE.test(at.value) && findOption(options as InternalCommand[], at.value))
+    ) {
+      slot = { kind: 'value', option: waiting, prefix: '' };
+    } else if (at.quote === undefined && at.before.startsWith('-')) {
+      const eq = at.before.indexOf('=');
+      const named = findOption(
+        options as InternalCommand[],
+        eq > 0 ? at.before.slice(0, eq) : at.value
+      );
+      slot =
+        eq > 0 && named !== undefined && !named[Internal].isFlag
+          ? { kind: 'value', option: named, prefix: at.before.slice(0, eq + 1) }
+          : { kind: 'option', option: named };
+    } else {
+      // the positionals belong to the command that will run: the default, where
+      // the line names no subcommand of a parent that has one
+      const args = (fallback ?? leaf)[Internal].args;
+      const last = args.at(-1);
+      slot = { kind: 'word', arg: args[positional] ?? (last?.multiple ? last : undefined) };
+    }
+
+    return { at, chain, options, pending, slot };
+  }
+
+  function candidates(reading: Reading, cursor: number): Completion | undefined {
+    const { at, slot } = reading;
+    if (slot.kind === 'extra') {
+      return undefined;
+    }
+
+    const typed = slot.kind === 'value' ? at.before.slice(slot.prefix.length) : at.before;
+    const quote = slot.kind === 'value' && slot.prefix !== '' ? undefined : at.quote;
+    const prefix = slot.kind === 'value' ? slot.prefix : '';
+    const items: Candidate[] = [];
+    const add = (token: string, hint?: string): void => {
+      items.push({ hint, label: token, value: prefix + inserted(token, quote) });
+    };
+
+    if (slot.kind === 'value') {
+      for (const value of valuesFor(slot.option.type, slot.option.choices) ?? []) {
+        add(value);
+      }
+    } else if (slot.kind === 'option') {
+      for (const option of optionsOf(reading.options)) {
+        add(spellingFor(option, typed), option.desc);
+      }
+    } else {
+      const leaf = reading.chain[0]!;
+      for (const child of sortedChildren(leaf)) {
+        const offered = offeredChild(leaf, child);
+        if (offered === undefined || offered.listed.length === 0) {
+          continue;
+        }
+        // one row per command: the name, or the published alias the typed word
+        // begins and the name does not, so `rm` still completes to `rm`
+        const token =
+          offered.listed.find((spelling) => spelling.startsWith(typed) && typed !== '') ??
+          offered.listed[0]!;
+        add(token, oneLine(child.desc));
+      }
+      if (slot.arg !== undefined) {
+        for (const value of valuesFor(slot.arg.type, slot.arg.choices) ?? []) {
+          add(value);
+        }
+      }
+    }
+
+    // to the cursor: what follows it stays, as readline leaves it
+    return { from: at.from, items, to: cursor, typed };
+  }
+
+  function complete(
+    line: string,
+    cursor: number,
+    signal: AbortSignal
+  ): Completion | undefined | Promise<Completion | undefined> {
+    const reading = read(line, cursor);
+    if (reading.pending === undefined) {
+      return candidates(reading, cursor);
+    }
+    return (async () => {
+      let next = reading;
+      while (next.pending !== undefined) {
+        await wait(next.pending, signal);
+        if (signal.aborted) {
+          return undefined;
+        }
+        next = read(line, cursor);
+      }
+      return candidates(next, cursor);
+    })();
+  }
+
+  function usage(line: string, cursor: number): { pending?: Pending; usage?: Usage } {
+    if (line.trim() === '') {
+      return {};
+    }
+    const reading = read(line, cursor);
+    const { at, slot } = reading;
+    let { pending } = reading;
+    let chain = reading.chain;
+
+    // the word the cursor is in names a command: the footer is about that one,
+    // which is how it follows the line as the command is typed
+    let onName = false;
+    if (slot.kind === 'word' && at.value !== '' && pending === undefined) {
+      const found = chain[0]![Internal].commands.find(at.value);
+      if (found !== undefined) {
+        const cmd = settled(found);
+        if (cmd === 'pending') {
+          pending = { child: found, parent: chain[0]! };
+        } else if (cmd !== 'broken') {
+          chain = [cmd, ...chain];
+          onName = true;
+        }
+      }
+    }
+
+    const target = chain[0]!;
+    if (chain.length === 1 && target[Internal].args.length === 0 && !target.run) {
+      // the root of an app that is all subcommands, with none named yet
+      return { pending };
+    }
+
+    const optionChain = onName ? chain : reading.options;
+    const reachable = optionsOf(optionChain);
+    const children = sortedChildren(target).filter((child) => offeredChild(target, child));
+    const fallback = target[Internal].commands.default;
+    const args = (
+      !onName && reading.options.length > reading.chain.length
+        ? (reading.options.at(-1) as InternalCommand)
+        : target
+    )[Internal].args;
+    const onOption = !onName && (slot.kind === 'option' || slot.kind === 'value');
+    const onArg = !onName && slot.kind === 'word' ? slot.arg : undefined;
+
+    const parts: UsagePart[] = [];
+    const path = chain
+      .slice(0, -1)
+      .reverse()
+      .map((cmd) => cmd.name);
+    if (path.length > 0) {
+      parts.push({ current: false, text: path.join(topicSeparator(schema)) });
+    }
+    if (reachable.length > 0) {
+      parts.push({ current: onOption, text: __`[options]` });
+    }
+    if (children.length > 0) {
+      parts.push({ current: false, text: fallback ? __`[command]` : __`<command>` });
+    }
+    for (const arg of args) {
+      parts.push({ current: arg === onArg, text: argSpelling(arg) });
+    }
+
+    let detail: Usage['detail'];
+    const option =
+      slot.kind === 'value' ? slot.option : slot.kind === 'option' ? slot.option : undefined;
+    if (onOption && option !== undefined) {
+      const described = reachable.find((entry) =>
+        entry.spellings.some(
+          (spelling) => option[Internal].long.has(spelling) || option[Internal].short.has(spelling)
+        )
+      );
+      if (described !== undefined) {
+        detail = {
+          desc: described.desc,
+          label: described.spellings.join(', '),
+        };
+      }
+    } else if (onArg !== undefined) {
+      detail = { desc: oneLine(onArg.desc), label: argSpelling(onArg) };
+    }
+
+    return { pending, usage: { desc: oneLine(target.desc), detail, parts } };
+  }
+
+  return { complete, read, root, usage, wait };
+}
+
+/**
+ * The spelling of an option to offer for what is typed: the one the word begins,
+ * so `-v` completes `-v`, and otherwise its first, which is a long one.
+ *
+ * @param option - The option, as a menu sees it.
+ * @param typed - The word as typed.
+ * @returns The spelling.
+ */
+function spellingFor(option: CompletionOption, typed: string): string {
+  return (
+    (typed.length > 1
+      ? option.spellings.find((spelling) => spelling.startsWith(typed))
+      : undefined) ?? option.spellings[0]!
+  );
+}
+
+/**
+ * A token as it goes into the line: quoted for where the cursor is, the quote
+ * closed, and a space after it -- a completed word is a finished word, which is
+ * what bash does for a command, and the space is in the value so that the REPL's
+ * Tab rule sees it like any other character.
+ *
+ * @param token - The token.
+ * @param quote - The quote the word opened with and the cursor is inside, if any.
+ * @returns The text.
+ */
+function inserted(token: string, quote: WordQuote | undefined): string {
+  if (quote === undefined) {
+    return `${quoteWord(token)} `;
+  }
+  return `${quoteWord(token, quote)}${quote === "$'" ? "'" : quote} `;
+}
+
+/**
+ * Waits, or stops waiting when the signal aborts.
+ *
+ * @param ms - How long.
+ * @param signal - What cuts it short.
+ */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted || ms <= 0) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(done, ms);
+    function done(): void {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+/** What the REPL's own commands need of the session they are in. */
+export interface ReplSession {
+  /** Ends the session once the command that asked returns. */
+  exit(): void;
+  /** The lines entered so far, oldest first. */
+  history(): readonly string[];
+}
+
+/**
+ * A copy of the schema whose root also has the REPL's own commands: `exit`,
+ * with `quit` as its alias, and `history [count]`. `help` is the parser's.
+ *
+ * Real commands, added to the root's registry by a wrapped `beforeParse` hook --
+ * which fires once the parser has added `help` and `completion` and before argv
+ * is walked -- so they complete, show their usage and answer `--help` like
+ * everything else. They are added only under a name the app left free, asked of
+ * `find()`, which answers for aliases too: the app's own `exit` or `history`
+ * wins, the way an app's own `completion` keeps `registerCompletion()` from
+ * adding one. Where the app has a `quit` and no `exit`, `exit` is added alone,
+ * and the other way round.
+ *
+ * The app's own `beforeParse` runs first, so a command it adds is the app's
+ * too. A hook that is not a function is left where it is for `parse()` to
+ * refuse, in `parse()`'s words.
+ *
+ * @param schema - The app's schema, which is not written to.
+ * @param session - The session the commands act on.
+ * @returns The copy.
+ */
+export function withReplCommands(schema: Schema, session: ReplSession): Schema {
+  const own = schema.hooks?.beforeParse;
+  if (own !== undefined && typeof own !== 'function') {
+    return schema;
+  }
+  return {
+    ...schema,
+    hooks: {
+      ...schema.hooks,
+      async beforeParse(state: ParseState): Promise<void> {
+        await own?.(state);
+        await addReplCommands(state.contexts.at(-1) as InternalCommand, session);
+      },
+    },
+  };
+}
+
+/**
+ * Adds the REPL's commands under whichever of their names are free.
+ *
+ * @param root - The root command.
+ * @param session - The session they act on.
+ */
+async function addReplCommands(root: InternalCommand, session: ReplSession): Promise<void> {
+  const { commands } = root[Internal];
+  const leave = ['exit', 'quit'].filter((name) => commands.find(name) === undefined);
+  if (leave.length > 0) {
+    const cmd = await initCommand({
+      desc: __`Leave the REPL`,
+      // a name string rather than the `alias` property, because `quit` is one to
+      // publish: help and the popup list a name-string alias and not a property one
+      name: leave.join(', '),
+      run(): void {
+        session.exit();
+      },
+    });
+    cmd[Internal].builtIn = true;
+    commands.add(cmd);
+  }
+
+  if (commands.find('history') === undefined) {
+    const cmd = await initCommand({
+      args: [{ desc: __`How many of the newest to list`, name: '[count]', type: 'int' }],
+      desc: __`List the lines entered so far`,
+      name: 'history',
+      run(state: ParseState): void {
+        writeOut(historyLines(session.history(), state.argv.count as number | undefined));
+      },
+    });
+    cmd[Internal].builtIn = true;
+    commands.add(cmd);
+  }
+}
+
+/**
+ * The history as `history` prints it: numbered from the oldest, as bash does,
+ * with a line of a multiline entry under the first and every piece escaped --
+ * the file is the user's and another process's, so what it holds is not trusted
+ * to be inert.
+ *
+ * @param entries - The lines, oldest first.
+ * @param count - How many of the newest to list, or all of them.
+ * @returns The text, a line per row, or nothing for an empty history.
+ */
+export function historyLines(entries: readonly string[], count?: number): string {
+  const shown = count === undefined ? entries : entries.slice(entries.length - Math.max(0, count));
+  const first = entries.length - shown.length + 1;
+  const width = String(entries.length).length;
+  const indent = ' '.repeat(width + 2);
+  return shown
+    .map((entry, i) => {
+      const lines = entry.split('\n').map((piece) => escapeControls(piece));
+      return `${String(first + i).padStart(width)}  ${lines.join(`\n${indent}`)}\n`;
+    })
+    .join('');
+}
