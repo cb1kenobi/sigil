@@ -439,6 +439,7 @@ says what to pass, exactly as a run without a terminal gets.
 | [`components/66-diff-view.js`](components/66-diff-view.js)                               | A diff that scrolls, with a cursor on its hunks and a hunk written back to stage    |
 | [`components/67-treemap.js`](components/67-treemap.js)                                   | A treemap of a bundle: divided, gathered, picked, hovered and zoomed by the app     |
 | [`components/68-repl.js`](components/68-repl.js)                                         | A REPL over a word list: history, a completion popup, a suggestion and a footer     |
+| [`components/69-command-repl.js`](components/69-command-repl.js)                         | An app's own commands as a REPL: completed from the parser, the usage in the footer |
 
 `20-key-help.js` is a footer that is `router.bindings()` rather than a string
 somebody typed: each key is described where it is bound, the footer follows the
@@ -860,6 +861,18 @@ may ask a prompt or take the screen. Piped there is nobody to type, so a scripte
 keyboard plays all of that through `createTestTerminal()` and prints the screen after
 each step. Lines piped _in_ are the other no-terminal case and are not this demo's:
 `echo status | node my-repl.js` reads them with no editing, popup or prompt.
+
+`69-command-repl.js` is `commandRepl()` over a small schema, so the parser does what
+`68-repl.js` does by hand: a line is split as a shell would split it and run through
+`main()`, Tab and the popup offer the subcommands, the options once a `-` is typed and
+an argument's or an option's `choices` at its value, and the footer is the usage of the
+command being typed -- `deploy [options] <env>` -- with the part under the cursor picked
+out and described. `deploy mars` is the parser's own refusal, and the prompt comes back.
+`stats` is declared with `load`, so its module is read only once a line names it and
+rests there, and its `--since` completes from what was read. `help`, `exit` (`quit`) and
+`history` are commands like the rest. Piped, the keys are played through
+`createTestTerminal()` again, and the run sets `errorHandler: false` so that a refused
+line's message lands on that screen rather than on this process's stderr.
 
 ### Try them without a terminal
 

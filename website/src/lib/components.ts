@@ -202,6 +202,22 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     },
   },
   {
+    slug: 'command-repl',
+    name: 'commandRepl()',
+    family: 'prompts',
+    exports: ['commandRepl'],
+    description:
+      "An app's own commands as a REPL, completed from the parser, with the usage in the footer.",
+    lede: "Each line is split as a shell would and run through `main()`, so a mistake is the parser's message and the prompt comes back; `help`, `exit` and `history` are commands too.",
+    example: {
+      steps: [{ text: 'dep' }, 'tab'],
+      accessibleSteps: [{ text: 'status' }, 'enter'],
+      // a session that has no one answer, for the reason `repl()`'s is not probed
+      probe: false,
+    },
+    related: ['repl'],
+  },
+  {
     slug: 'autocomplete-multiselect',
     name: 'autocompleteMultiselect()',
     family: 'prompts',

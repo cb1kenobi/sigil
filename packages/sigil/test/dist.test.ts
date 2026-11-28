@@ -1089,6 +1089,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/collapsible': [419, 214_437],
   // added when SIG-309 gave every component one colour-level rule
   'components/color-level': [17, 8_371],
+  // SIG-713, measured when it was added: `repl()`'s graph and the facade over it, which
+  // reaches the parser and `main()` only through `await import()` -- 312,195 B over 60
+  'components/command-repl': [610, 312_195],
   // added when SIG-310 split the ring and the console patch out of the overlay
   'components/console-capture': [4, 1_573],
   'components/control': [347, 177_632],

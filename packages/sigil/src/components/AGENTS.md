@@ -17258,3 +17258,117 @@ is where a schema meets it.
   inside one line (the held lines are above and cannot be edited), and a `disabled`
   condition: none was asked for, and each is a decision to make with a caller in
   hand.
+
+### An app's own commands as a REPL (SIG-713)
+
+`commandRepl()` in `command-repl.ts` is `repl()` over a schema, and it is a facade:
+the walk over a typed line, the module loading and the REPL's own commands are
+`src/completion/command-line.ts`, and the run is `main()`. The "what can be typed
+here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
+
+- **It is a subpath of its own, `components/command-repl`, rather than the `repl` one
+  the ticket named.** `component-subpaths.test.ts` holds every module here to a subpath
+  that re-exports that module and nothing else, and `repl.ts` is an ejectable registry
+  entry, so putting `commandRepl()` inside it would put the parser's dynamic imports in
+  a file an app copies into its own tree. One import line more for the reader.
+- **The facade reaches the parser only through `await import()`.** It is on the
+  components barrel, which `should not drag the parser in to import the components` in
+  `dist.test.ts` holds to having no `parse()` on its static graph. So `command-line.ts` and `main()` are dynamic imports, and the
+  facade's static imports are the line editor, the history, the splitter and the
+  element tree it draws the footer with. Measured as of this change, against a `main`
+  build beside it: `components/command-repl` is 312,195 B over 60 modules, `components/repl` moved
+  152 B, and the barrel went from 727,220 B over 170 modules to 734,084 B over 174; the root entry's code is unchanged, but
+  `settings` and `words` became shared chunks of their own because the new dynamic
+  imports use them too, which is 21,419 B over 12 to 21,638 B over 14 -- import
+  preamble, under the 26 KiB ceiling. Re-derive with `staticGraph()` rather than
+  reading these. One thing that moved is visible in a built app: the chunk holding
+  `main()` is now reached from the root entry alone, so `sigil build` inlines it into
+  the app's entry, and its `node:async_hooks` import with it -- the same module loaded
+  at the same moment, from a different file. Two tests in `packages/cli`'s
+  `bundle.test.ts` read every bare import of the entry as a dependency or a chunk, and
+  now leave a `node:` builtin out of both, since it is neither.
+- **A line is split by `splitWords()` and run by a fresh `main()`.** Fresh, rather
+  than an initialized schema kept between lines, because `main()` is the only thing
+  that knows how to run a line -- help, `--version`, formats, `afterRun`, the error
+  handler -- and a second dispatcher would be the copy of it that drifts. What that
+  costs is initializing the schema per line, which for a routed tree is one `readdir`
+  of the root level; nobody types fast enough to notice. What it buys is that nothing
+  a hook does to a registry on one line reaches the next, because `init*()` copies --
+  `should not carry what a hook did to one line into the next` adds an option from a
+  `parse` hook on the first line and finds it gone on the second.
+- **The tree a line is completed against is built once, through `parse()`'s own
+  root.** `initRootCommand()` and `registerParserOwned()` were lifted out of
+  `parse()` for it, so `help`, `--help`, `--version`, `--quiet`, `completion` and the
+  schema command are in the REPL's tree exactly where a run has them. It is a separate
+  tree from any run's, so it grows as the user types -- a loaded command takes its
+  placeholder's place through `replace()`, as a parse does -- and never sees what a
+  run's hooks did, which is the same isolation from the other side.
+- **Only the commands a line names are imported, after a pause, once each.** That
+  is the rule argv parsing follows, and the opposite of `completionSpec()`'s, which
+  imports every module because it runs once at install time. A word is looked up only
+  once a space follows it, its module is imported once the line has rested on it for
+  `PAUSE_MS` (80 ms) with the completer's signal live, and the load is shared by every
+  ask that waits on it. A sibling in the popup is listed by what its placeholder knows,
+  as help lists a command it has not read. An inline command has no module, so it is
+  read as declared without a load -- the one thing that skips is a `subcommandLoaded`
+  hook replacing it, which the run still fires. A module that throws is remembered as
+  broken and the line offers nothing past it: the run reports the error, in the run's
+  words, when somebody presses Enter. The footer cannot wait, so it asks for the load
+  and redraws when it lands, through a `State` it reads.
+- **The walk reads a line the way `parseArgv()` reads argv**, through `findOption()`
+  and `optionLikeRE` exported from `parse.ts` rather than copies of them: commands
+  against the innermost command, options across the chain, a valued option takes the
+  next word unless that word is a declared option -- even when it spells a command --
+  and `--` ends it. The positional the cursor is on is counted over the whole line and
+  belongs to the command that will run, which is a default subcommand where the line
+  names none of a parent that has one; a default's options come last, as the shell
+  script measured. Where it is looser it is looser in one direction: a short option
+  group is one option with no value, and the colon form of a path is not walked, which
+  is the shell script's own limit.
+- **One row per command, and an alias only where the typed word asks for it.** A
+  menu that listed `remove` and `rm` would be two rows for one command; listing the
+  name and putting a published alias in its place when the typed word begins the alias
+  and not the name keeps one row and still completes `rm`. A property alias is never
+  offered, which is SIG-229's rule, read from `listedTokens()`. Options are ranked
+  with their dashes off, so `-` and `--` keep the nearest-first order: ranked as typed,
+  `rankBy()`'s length tie-break put `--help` ahead of a command's own options.
+- **A completed word is quoted for where it goes and followed by a space**, in the
+  item's `value`, which is where SIG-712's Tab rule says a provider puts one. Inside a
+  quote the user opened the range starts after it and the value closes it.
+- **`exit` (`quit`) and `history` are commands on a copy of the schema, and the app's
+  own win.** Added by a wrapped `beforeParse`, the documented schema hook, which fires
+  after the parser has added `help` and before argv is walked -- not `init`, which fires
+  on the root only because the root is built from the schema and is not on
+  `Schema['hooks']`. Added only where `find()`, which answers for aliases too, says the
+  name is free, the rule `registerCompletion()` keeps. `quit` is in the name string
+  rather than the `alias` property, because it is a spelling to publish and help lists
+  only a name-string alias. `help` is the parser's: an app with `help: false` has none
+  in its REPL either, which is that setting taken at its word. The three descriptions
+  are user-facing, so they are `__` keys, and `loadCatalog()` runs once before the
+  tree is built, since no `main()` has loaded one by then.
+- **The exit code of the last command is what `commandRepl()` resolves with, and
+  `process.exitCode` is put back.** Every line clears it before `main()` and reads it
+  after, so a failure on one line is not the next line's, and the session ends with the
+  process's code as it found it. What the session exits with is the caller's to say;
+  bash exits with its last command's status, `node` with zero, and neither is this
+  component's to pick. With `errorHandler: false` the error reaches the REPL, which
+  writes its message and goes on, and the code is `errorExitCode()`'s.
+- **`process.exit()` in a command ends the process, and that is documented rather
+  than intercepted.** Intercepting means patching a global for the length of a session,
+  which every other module in the process would see, and the module that calls it is
+  saying it is done.
+- **A quote left open continues the line.** `isContinued` defaults to asking
+  `splitWords()` whether the text ends inside a quote or after a lone backslash, which
+  is what a shell does; a caller's own `isContinued` wins.
+- **The nested `main()` defect does not reach the REPL's own loop, and does reach a
+  command that composes.** The loop calls `main()` once per line and never inside
+  another, so a line's error fires `beforeError` once. Called from an app's own `repl`
+  command, each line _is_ a nested `main()` -- inside the outer one that is running
+  `repl` -- and the inner one handles its own error unless `errorHandler: false`, in
+  which case the REPL catches it rather than letting it reach the outer handler. A
+  command a line runs that itself calls `main()` and lets the error escape is the known
+  defect in the root `AGENTS.md`, unchanged.
+- **How an app exposes it is the function, and nothing else yet.** A `repl` command
+  scaffolded by `sigil new`, or a `settings.repl` that opens it on a bare invocation,
+  were the other two options in the ticket and each is a decision about every app; the
+  function is the least to commit to, and the other two can be built on it.

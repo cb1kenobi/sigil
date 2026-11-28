@@ -97,6 +97,10 @@
       "types": "./dist/components/color-level.d.mts",
       "default": "./dist/components/color-level.mjs"
     },
+    "./components/command-repl": {
+      "types": "./dist/components/command-repl.d.mts",
+      "default": "./dist/components/command-repl.mjs"
+    },
     "./components/console-capture": {
       "types": "./dist/components/console-capture.d.mts",
       "default": "./dist/components/console-capture.mjs"

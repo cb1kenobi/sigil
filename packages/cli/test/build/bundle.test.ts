@@ -437,9 +437,13 @@ describe('bundling an app', () => {
     // static imports, read off the bytes, so the graph rolldown reports and the
     // file node loads have to agree
     const parsed = parseModule(bin, readFileSync(bin, 'utf-8'));
-    const imported = parsed.module.staticImports.map((one) =>
-      join(dirname(bin), one.moduleRequest.value)
-    );
+    // a builtin is not a chunk: the runtime's own `node:async_hooks` is imported
+    // from wherever rolldown put the module that holds it, which since SIG-713
+    // split two shared chunks out of the root entry is the app's entry itself
+    const imported = parsed.module.staticImports
+      .map((one) => one.moduleRequest.value)
+      .filter((specifier) => !specifier.startsWith('node:'))
+      .map((specifier) => join(dirname(bin), specifier));
     const named = (chunk: BuiltChunk) => join(out, chunk.name);
 
     expect(imported.length).toBeGreaterThan(0);
@@ -455,7 +459,9 @@ describe('bundling an app', () => {
     // the zero-dependency promise: what a built app ships is the app plus the
     // runtime, and nothing it has to find at run time
     const source = readFileSync(bin, 'utf-8');
-    expect(source).not.toMatch(/from\s*["'][^."'][^"']*["']/);
+    // a `node:` builtin is not something to find: it is the platform's
+    const bare = [...source.matchAll(/from\s*["']([^."'][^"']*)["']/g)].map((match) => match[1]);
+    expect(bare.filter((specifier) => !specifier!.startsWith('node:'))).toEqual([]);
   });
 
   it('should report a non-zero exit code from a command that failed', () => {

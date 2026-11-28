@@ -133,8 +133,14 @@ export interface Usage {
 export interface Candidate {
   /** A line about it, from its declaration. */
   readonly hint?: string;
-  /** What is shown, and what is ranked: the token itself. */
+  /** What is shown: the token itself. */
   readonly label: string;
+  /**
+   * What is ranked against `typed`: the token, or an option's spelling with its
+   * dashes off, so that `-` and `--` keep the nearest-first order rather than a
+   * ranking by length putting `--help` ahead of a command's own options.
+   */
+  readonly match: string;
   /** What replaces the range: the token quoted for where it goes, and a space. */
   readonly value: string;
 }
@@ -143,7 +149,7 @@ export interface Candidate {
 export interface Completion {
   readonly from: number;
   readonly items: readonly Candidate[];
-  /** The text the items were matched against, the word as typed to the cursor. */
+  /** What the items' `match` is ranked against: the word as typed to the cursor. */
   readonly typed: string;
   readonly to: number;
 }
@@ -377,11 +383,12 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     }
 
     const typed = slot.kind === 'value' ? at.before.slice(slot.prefix.length) : at.before;
+    const undashed = (text: string): string => text.replace(/^-+/, '');
     const quote = slot.kind === 'value' && slot.prefix !== '' ? undefined : at.quote;
     const prefix = slot.kind === 'value' ? slot.prefix : '';
     const items: Candidate[] = [];
-    const add = (token: string, hint?: string): void => {
-      items.push({ hint, label: token, value: prefix + inserted(token, quote) });
+    const add = (token: string, hint?: string, match: string = token): void => {
+      items.push({ hint, label: token, match, value: prefix + inserted(token, quote) });
     };
 
     if (slot.kind === 'value') {
@@ -390,7 +397,8 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
       }
     } else if (slot.kind === 'option') {
       for (const option of optionsOf(reading.options)) {
-        add(spellingFor(option, typed), option.desc);
+        const spelling = spellingFor(option, typed);
+        add(spelling, option.desc, undashed(spelling));
       }
     } else {
       const leaf = reading.chain[0]!;
@@ -414,7 +422,12 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     }
 
     // to the cursor: what follows it stays, as readline leaves it
-    return { from: at.from, items, to: cursor, typed };
+    return {
+      from: at.from,
+      items,
+      to: cursor,
+      typed: slot.kind === 'option' ? undashed(typed) : typed,
+    };
   }
 
   function complete(

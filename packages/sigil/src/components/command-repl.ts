@@ -4,7 +4,7 @@
  * footer.
  *
  * ```js
- * import { commandRepl } from '@ttylabs/sigil/components/repl';
+ * import { commandRepl } from '@ttylabs/sigil/components/command-repl';
  * import { replHistoryFile } from '@ttylabs/sigil/components/repl-history';
  *
  * const { exitCode } = await commandRepl({ schema, historyFile: replHistoryFile('mycli') });
@@ -215,7 +215,7 @@ function ranked(completion: Completion | undefined): AutocompleteRange | undefin
   }
   return {
     from: completion.from,
-    items: rankBy(completion.typed, completion.items, (item) => item.label).map(({ item }) => item),
+    items: rankBy(completion.typed, completion.items, (item) => item.match).map(({ item }) => item),
     to: completion.to,
   };
 }

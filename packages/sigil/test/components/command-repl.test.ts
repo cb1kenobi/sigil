@@ -203,6 +203,15 @@ describe('commandRepl()', () => {
     await until(() => expect(screen(term).join('\n')).toContain('staging'));
   });
 
+  it("should list a command's own options first after a bare dash, and rank by name after more", async () => {
+    const { term } = await start();
+    await term.press(...'deploy -');
+    // nearest first, as declared, where a ranking by length would put --help ahead
+    await until(() => expect(screen(term)[1]?.trim()).toMatch(/^--dry-run/));
+    await term.press('-', 'h');
+    await until(() => expect(screen(term)[1]?.trim()).toMatch(/^--help/));
+  });
+
   it('should show the usage of the command being typed, with the argument picked out', async () => {
     const { term } = await start();
     await term.press(...'deploy ');
