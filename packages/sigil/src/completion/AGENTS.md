@@ -1976,3 +1976,19 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   through every context, and `quoteWord()`'s output is also run through bash and
   zsh when they are installed, since the model and the diff share an author and
   an assumption wrong in both would pass.
+
+### What can be typed here, asked by the shell scripts and the REPL alike (SIG-713)
+
+- **`typed.ts` is the half of `spec.ts` that answers "what can be typed here", and
+  `commandRepl()` asks it too.** Which tokens reach a subcommand, which of them a menu
+  lists, an option's spellings and the values a slot takes, what nobody can type at
+  all, and which subcommands a level offers (`offeredChild()`, lifted out of the
+  spec's walk with its three refusals unchanged). The two callers differ only in the
+  walk: `completionSpec()` imports every module because it runs once at install time,
+  and the REPL's `command-line.ts` imports only the commands a line names. Moved
+  rather than copied, and `spec.ts` re-exports what it exported before, so every test
+  of shell completion and of the command surface is unchanged and still passes --
+  which is the claim the ticket asked to be held. Nothing in `typed.ts` loads a
+  command, so the REPL's facade could import it statically; it does not need to, and
+  reaches it with the rest of the walk behind an `await import()`. The REPL's own
+  decisions are under "An app's own commands as a REPL" in `src/components`.

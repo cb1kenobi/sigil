@@ -8,7 +8,7 @@
 /**
  * Every message the framework itself can print, keyed on its English.
  *
- * 312 keys, which is what a catalog has to carry to translate sigil's own
+ * 315 keys, which is what a catalog has to carry to translate sigil's own
  * output whole. `sigil check` reads this to say which of them an app's
  * catalogs are missing -- and the other way round, so a reworded English
  * sentence shows up as one missing key and one orphan rather than as silence.
@@ -88,6 +88,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'Failed to read {0}: {1}',
   'Fill in every blank',
   'Global options:',
+  'How many of the newest to list',
   'In {0}',
   'Input ended before the prompt was answered',
   'Install {0} completion for {1}?',
@@ -125,6 +126,8 @@ export const SIGIL_KEYS: readonly string[] = [
   'It will remove {0}',
   'It will replace {0}',
   'It will write {0}',
+  'Leave the REPL',
+  'List the lines entered so far',
   'Loading',
   'Missing required arguments: {0}',
   'Missing required options: {0}',

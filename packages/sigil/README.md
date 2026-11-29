@@ -4145,6 +4145,57 @@ a stdin that is not a terminal, and no history is kept. This is the one place it
 from the prompts, which refuse a stdin that is not a terminal: a prompt would read the
 pipe as its answers, and a REPL over a pipe is the point.
 
+#### A REPL over the app's own commands
+
+```js
+import { commandRepl } from '@ttylabs/sigil/components/command-repl';
+import { replHistoryFile } from '@ttylabs/sigil/components/repl-history';
+
+const { exitCode } = await commandRepl({ schema, historyFile: replHistoryFile('mycli') });
+process.exitCode = exitCode;
+```
+
+`repl()` with the app's parser behind it: each line is split the way a shell would
+split it -- quotes and backslashes, and nothing expanded -- and run through `main()`
+as the program's argv. A mistake is the parser's message, `main()` renders it and the
+prompt comes back. It takes everything `repl()` takes but `onSubmit`, and `settings`,
+`locale` and `importModule` as `main()` does; the prompt defaults to the program's
+name.
+
+**It completes from the schema.** Tab and the popup offer the subcommands of the
+command the line is in, and the aliases they publish in their name string -- never one
+given only by the `alias` property, which help leaves out too -- the options of the
+whole chain once a `-` is typed, nearest first, and the `choices` of an option or an
+argument once the cursor is on its value (`true`/`false` and `yes`/`no` for a `bool`
+and a `yesno`). Nothing `hidden` is offered. A completed word is quoted for where it
+goes and followed by a space.
+
+**The footer is the usage of the command being typed**, without the program's name:
+`deploy [options] <env>`, the command's description under it, and the argument or
+option the cursor is on picked out and described. It follows the line as it is
+typed, before the space after a command's name.
+
+**It imports only what the line names.** A command's options live in its module, and
+a module may do things at top level, so a command is imported once a line names it and
+has rested there a moment -- `db migrate` imports `db/migrate.js` and nothing beside it,
+which is the rule argv parsing follows. The other commands of a level are listed by what
+the parser knows without loading them: a placeholder's name and `desc`, and a routed
+directory's `commands.json`.
+
+**`help`, `exit` and `history` are commands.** `help [command]` is the parser's own,
+`exit` (or `quit`) ends the session, and `history [count]` lists the lines entered so far.
+They go on a copy of the schema, so they complete, show their usage and answer `--help`
+like the rest -- and an app's own command of any of those names wins, so they are only
+added where it left the name free. A quote left open, or a backslash at the end of a
+line, goes on to the next line, as it does in a shell.
+
+**Each line is a fresh `main()`**, so what a hook did to a registry on one line is gone
+on the next, and `--help` and `--version` print and come back to the prompt. A command
+that calls `process.exit()` ends the process, REPL and all -- nothing intercepts it.
+`process.exitCode` is put back to what it was before the session when it ends, and the
+last command's exit code is what `commandRepl()` resolves with, for the caller to make
+the process's or not.
+
 #### A list
 
 ```js

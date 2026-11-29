@@ -240,6 +240,8 @@ export const FRAMEWORK_CSS = `
  *   .sigil-repl-after  .sigil-repl-popup  .sigil-repl-item  .sigil-repl-pointer
  *   .sigil-repl-label  .sigil-repl-match  .sigil-repl-hint  .sigil-repl-notice
  *   .sigil-repl-footer  .sigil-repl-footer-text  .sigil-repl-keys
+ *   .sigil-repl-usage-box  .sigil-repl-usage  .sigil-repl-usage-current
+ *   .sigil-repl-usage-desc  .sigil-repl-usage-detail  .sigil-repl-usage-label
  *   .sigil-button  .sigil-button-bracket  .sigil-button-label
  *   .sigil-checkbox  .sigil-checkbox-pointer  .sigil-checkbox-mark
  *   .sigil-checkbox-label
