@@ -53,7 +53,7 @@ export interface ChartOptions extends StyledOptions {
   /**
    * Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and
    * `platform`, since block elements and braille are not safe where box drawing is
-   * not.
+   * not. A label cut short then ends in `...` rather than `…`.
    */
   ascii?: boolean;
   /** The environment to read the terminal from. Defaults to `process.env`. */
@@ -859,7 +859,7 @@ function horizontalBars(bars: Bars, opts: BarChartOptions): Row[] {
   const role = roleOf(opts);
 
   return data.map((datum, i) => {
-    const label = truncate(labels[i] as string, labelWidth, 'ellipsis');
+    const label = truncate(labels[i] as string, labelWidth, 'ellipsis', { ascii: plain });
     const ratio = isPlottable(datum.value) ? barRatioOf(datum.value, low, high) : 0;
     const bar = barAcross(ratio, room, plain);
     const row: Segment[] = [];
@@ -1041,7 +1041,7 @@ function verticalBars(bars: Bars, opts: BarChartOptions): Row[] {
   const line = (texts: readonly string[]): Row[] => [
     texts.flatMap((value, i) => [
       ...(i > 0 ? [{ text: gap }] : []),
-      { text: pad(truncate(value, column, 'ellipsis'), column, 'center') },
+      { text: pad(truncate(value, column, 'ellipsis', { ascii: plain }), column, 'center') },
     ]),
   ];
 
@@ -1575,7 +1575,7 @@ function lineDrawing(list: readonly PlotSeries[], layout: LineLayout): Drawing {
 
     const [start, end] = layout.xLabels ?? ['', ''];
     if (start !== '' || end !== '') {
-      const firstLabel = truncate(labelLine(start), plotWidth, 'ellipsis');
+      const firstLabel = truncate(labelLine(start), plotWidth, 'ellipsis', { ascii: plain });
       // the end label is dropped where it would run into the start one
       const last =
         stringWidth(firstLabel) + 1 + stringWidth(labelLine(end)) <= plotWidth
@@ -1649,7 +1649,7 @@ function legendRow(
     if (!whole && left < 2) {
       break;
     }
-    const label = whole ? series.label : truncate(series.label, left, 'ellipsis');
+    const label = whole ? series.label : truncate(series.label, left, 'ellipsis', { ascii: plain });
     if (gap > 0) {
       row.push({ role: 'sigil-chart-legend', text: '  ' });
     }
@@ -1994,7 +1994,11 @@ export class Series {
 
 /** What every live chart takes. */
 export interface ChartElementProps {
-  /** Draw with ASCII only. Defaults to what `unicodeSupported()` says. */
+  /**
+   * Draw with ASCII only. Defaults to what `unicodeSupported()` says. A label cut
+   * short then ends in `...` rather than `…`; a line chart's readout is cut as its
+   * bubble is drawn, by the crosshair's own `ascii` where it has one.
+   */
   ascii?: boolean;
   /** Extra classes for the chart, beside `sigil-chart` and its kind's. */
   class?: string;
@@ -2595,7 +2599,9 @@ export function LineChart(props: LineChartProps): Element {
         if (widest(words) > cap) {
           words = words
             .split('\n')
-            .map((line) => truncate(line, cap, 'ellipsis'))
+            // cut as the bubble it is drawn in is drawn: the crosshair's own
+            // `ascii`, then the chart's, which is what the tooltip is handed
+            .map((line) => truncate(line, cap, 'ellipsis', { ascii: crosshair?.ascii ?? ascii }))
             .join('\n');
         }
       }
