@@ -3,6 +3,7 @@
  *
  *   node demos/components/67-treemap.js      <- point, click, arrows, h/j/k/l, Enter, Backspace
  *   node demos/components/67-treemap.js 1    <- the same map at 16 colors; 2 is 256, 0 is none
+ *   node demos/components/67-treemap.js ascii  <- in ASCII only, as where blocks cannot be drawn
  *   node demos/components/67-treemap.js | cat
  *
  * One `Treemap` over the modules of a web app's bundle, sized in kilobytes and
@@ -36,9 +37,15 @@
  * reply may raise the level the environment named but never lower it; piped, the
  * argument is not read. The footer is `keyHelp()` over `describeTreemap()`.
  *
+ * With `ascii`, or by default on a terminal `unicodeSupported()` says cannot draw
+ * block characters, the map is laid out in whole rows and drawn in ASCII: `#` for
+ * one item and `.` for many, `|`, `-` and `+` for the edges and the outline, and
+ * `...` where a name is cut. Clicks, arrows and the pointer pick the tile shown.
+ *
  * Piped, there is nobody to type or point, so a scripted keyboard and pointer
  * drive the same app on a test terminal and the demo prints the screen after each
- * step, then what each kind's color comes to at each level.
+ * step, then the same map in ASCII, then what each kind's color comes to at each
+ * level.
  */
 import { runApp, useApp } from '@ttylabs/sigil/app';
 import { palette, rgb, rgbChannels } from '@ttylabs/sigil/canvas';
@@ -157,8 +164,12 @@ const kb = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} MB` : `${n.toFixed(1)} 
 const parentOf = (path) =>
   path === '' ? undefined : path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
-/** The whole app: a heading, the map, two lines about it, and the footer. */
-function TreemapDemo() {
+/**
+ * The whole app: a heading, the map, two lines about it, and the footer.
+ *
+ * @param ascii - Draw the map in ASCII only; by default, what the terminal can draw.
+ */
+function TreemapDemo(ascii) {
   const app = useApp();
   const input = app.input;
   const { byPath, tree } = bundle();
@@ -189,6 +200,7 @@ function TreemapDemo() {
   pointer.setText('onHover     the pointer is not on the map');
 
   const map = Treemap({
+    ...(ascii === undefined ? {} : { ascii }),
     children: (node) => node.children,
     color: (node, level) => colorOf(node.kind, level),
     current,
@@ -257,10 +269,11 @@ function TreemapDemo() {
 }
 
 if (live) {
-  const level = ['0', '1', '2', '3'].includes(process.argv[2])
-    ? Number(process.argv[2])
-    : undefined;
-  const app = runApp(TreemapDemo, {
+  const args = process.argv.slice(2);
+  const named = args.find((arg) => ['0', '1', '2', '3'].includes(arg));
+  const level = named === undefined ? undefined : Number(named);
+  const ascii = args.includes('ascii') ? true : undefined;
+  const app = runApp(() => TreemapDemo(ascii), {
     // a level named here is drawn at as it is: the terminal's reply to the probe
     // `runApp()` sends does not raise it
     ...(level === undefined ? {} : { colorLevel: level }),
@@ -272,7 +285,8 @@ if (live) {
   const WIDTH = 80;
   const HEIGHT = 22;
   const term = createTestTerminal({ colorLevel: 0, columns: WIDTH, rows: HEIGHT });
-  const app = runApp(TreemapDemo, {
+  // the half-block map, whatever the environment says: the ASCII one is its own run
+  const app = runApp(() => TreemapDemo(false), {
     // the console is the demo's own output here, not something to keep off a screen
     console: false,
     detect: false,
@@ -339,6 +353,27 @@ if (live) {
 
   app.exit(0);
   await app.exited;
+
+  // the same app with `ascii: true`, which is what a terminal that cannot draw a
+  // block gets by default: whole rows, `#` and `.`, and lines for the edges
+  const plain = createTestTerminal({ colorLevel: 0, columns: WIDTH, rows: HEIGHT });
+  const asciiApp = runApp(() => TreemapDemo(true), {
+    console: false,
+    detect: false,
+    mouse: { motion: true },
+    terminal: plain.terminal,
+  });
+  await frame(asciiApp);
+  const showPlain = async (label) => {
+    await frame(asciiApp);
+    const screen = plain.viewport.map((line) => line.trimEnd()).join('\n');
+    console.log(`-- ${label}\n${screen}\n`);
+  };
+  await showPlain('ascii: true: the same bundle in whole rows, one item # and many .');
+  await plain.press(KEYS.right, KEYS.down);
+  await showPlain('ascii: true, Right then Down: the outline is drawn in +, - and |');
+  asciiApp.exit(0);
+  await asciiApp.exited;
 
   // what the map paints each kind's tile with, at each level: the app's answer,
   // degraded by the library's quantizer, which is what the paint does with it
