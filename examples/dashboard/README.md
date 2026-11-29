@@ -50,9 +50,10 @@ a row to tick or a button, and a double click on a row opens its menu.
   red when it is not, so a falling error rate is green -- the figure it changed
   from, and a sparkline of the days. The last card is about now rather than a
   range: the projects that are not paused, the degraded ones in its badge.
-- **The table pages the whole list, not one page at a time.** A sort by a
-  heading orders every project and the page is cut from that, so page two carries
-  on from page one. The search narrows the same list, and goes back to page one.
+- **The table pages the whole list, not one page at a time.** It is handed
+  every project and a paginator, so a sort by a heading orders every project and
+  the page is cut from that, and page two carries on from page one. The search
+  narrows the same list, and goes back to page one.
   Ticks are kept by project, so rows ticked on two pages are still ticked on a
   third, the bar under the table counts them, and the row menu's Ticked submenu
   pauses, resumes or deletes all of them.
@@ -83,7 +84,7 @@ a row to tick or a button, and a double click on a row opens its menu.
 | `src/cards.tsx`    | The four cards and their badges                                                 |
 | `src/traffic.tsx`  | The chart and its range                                                         |
 | `src/projects.tsx` | The table, the bar under it, and the row menu                                   |
-| `src/model.ts`     | `createDashboard()`: every signal the screen reads, and the sort, search, pages |
+| `src/model.ts`     | `createDashboard()`: every signal the screen reads, the search, and a paginator |
 | `src/metrics.ts`   | The cards' arithmetic and how a figure is written, as plain functions           |
 | `src/data.ts`      | The made-up traffic and projects                                                |
 | `src/themes.ts`    | Light and dark                                                                  |
@@ -93,10 +94,6 @@ a row to tick or a button, and a double click on a row opens its menu.
 
 Each is marked in the source.
 
-- **The table is sorted and paged before `DataTable` sees it.** The table sorts
-  the rows it is handed and has no pages, so `src/model.ts` sorts the whole list
-  with the table's own comparator, `cellOrder()`, over the sort the table writes,
-  and hands it one page.
 - **A card's badge follows its figure.** Each card hands `Badge` the label and the
   variant as functions over one `Computed`, and the badge rewrites its own text and
   classes when the figure moves.

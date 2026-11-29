@@ -10,7 +10,7 @@ import {
   verdict,
   windows,
 } from '../src/metrics.ts';
-import { createDashboard, matches, sortProjects } from '../src/model.ts';
+import { createDashboard, matches, statusRank } from '../src/model.ts';
 import { createRoot } from '@ttylabs/sigil/renderer';
 import { flush } from '@ttylabs/sigil/signals';
 import { describe, expect, it } from 'vitest';
@@ -148,37 +148,32 @@ describe('the dashboard state', () => {
     expect(matches(p, `${p.owner} nowhere`)).toBe(false);
   });
 
-  it('should sort every project before cutting a page, so the pages run on from each other', () => {
+  it('should sort a status by how much it needs looking at, not by its spelling', () => {
+    const [first, ...rest] = [...projects()].sort((a, b) => statusRank(b) - statusRank(a));
+    expect(first?.status).toBe('degraded');
+    expect(rest.at(-1)?.status).toBe('healthy');
+  });
+
+  it('should hand the table every project the search leaves, in the order they came', () => {
     const { d, dispose } = make();
+    // the table sorts them and cuts the page, so the model leaves both alone
     d.sort.set({ column: 'name' });
-    const names = d.visible.get().map((p) => p.name);
-    expect(names).toStrictEqual([...names].sort());
-    const first = d.page.get().map((p) => p.name);
-    d.pager.next();
-    const second = d.page.get().map((p) => p.name);
-    // the second page starts where the first stopped, in the one order
-    expect([...first, ...second]).toStrictEqual(names.slice(0, first.length + second.length));
+    expect(d.visible.get()).toStrictEqual(d.projects.get());
+    d.query.set('no such project');
+    expect(d.visible.get()).toStrictEqual([]);
     dispose();
   });
 
-  it('should sort a status by how much it needs looking at, not by its spelling', () => {
-    const sorted = sortProjects(projects(), { column: 'status', descending: true });
-    expect(sorted[0]?.status).toBe('degraded');
-    expect(sorted.at(-1)?.status).toBe('healthy');
-  });
-
-  it('should go back to the first page on a new search, and keep the page in range as the results shrink', () => {
+  it('should go back to the first page on a new search', () => {
     const { d, dispose } = make();
+    // the table writes the total, and there is no table here
+    d.pager.total = d.visible.get().length;
     d.pager.last();
-    expect(d.pager.page).toBe(d.pager.pages - 1);
+    expect(d.pager.page).toBeGreaterThan(0);
     // an effect runs on the microtask after the write that wakes it
     d.query.set('a');
     flush();
     expect(d.pager.page).toBe(0);
-    d.query.set('no such project');
-    flush();
-    expect(d.page.get()).toStrictEqual([]);
-    expect(d.pager.pages).toBe(1);
     dispose();
   });
 

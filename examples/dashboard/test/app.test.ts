@@ -456,6 +456,19 @@ describe('the search', () => {
     expect(s.screen()).toContain('No project matches the search');
   });
 
+  it('should go back to the first page of what it found, and count its pages', async () => {
+    const s = mount();
+    await s.toTable();
+    await s.press(']', ']');
+    expect(s.screen()).toContain('Page 3 of 5');
+    await s.press('/');
+    await s.type('mara');
+    const found = Number(/(\d+) of 46 match/.exec(s.screen())?.[1]);
+    // the table writes the pager's total, so the bar follows the search
+    expect(s.screen()).toContain(`Page 1 of ${Math.max(1, Math.ceil(found / 10))}`);
+    expect(s.rows().length).toBe(Math.min(10, found));
+  });
+
   it('should keep q as a letter while the search has the focus', async () => {
     const s = mount();
     await s.press('/', 'q');

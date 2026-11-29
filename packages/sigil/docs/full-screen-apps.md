@@ -376,8 +376,10 @@ columns. The digits 1 to 9 sort by the column with that number, and a click
 on a heading sorts by that column.
 When the rows update, the cursor stays where it is on screen by default, as it
 does in `htop`, since a table sorted by a live column re-sorts on every update.
-Pass `follow: true` to keep it on its row instead, wherever that row goes. The
-log browser's pods and the [dashboard](../../../examples/dashboard)'s projects
+Pass `follow: true` to keep it on its row instead, wherever that row goes.
+Pass a `paginator` from `createPaginator()` to show the rows a page at a time:
+the table sorts every row and shows one page of them. The log browser's pods
+and the [dashboard](../../../examples/dashboard)'s projects, which are paged,
 are tables.
 
 **A diff.** [`DiffView`](../src/components/diff-view.ts) shows a diff, from two
