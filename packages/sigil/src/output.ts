@@ -238,11 +238,47 @@ export function writeTo(
  * use in place of `process.stdout.write()` when the document is data -- a
  * cut-off JSON file that exited 0 fails somewhere else, later.
  *
+ * Inside a `main()` call that was handed a `stdout`, it writes there instead, so a
+ * command that prints its result through this is captured with the rest of the
+ * run by a host that asked for it (SIG-745). A bare `process.stdout.write()` is
+ * not, which is the reason to prefer this.
+ *
  * @param text - The text.
  * @throws When part of the text did not land.
  */
 export function writeOut(text: string): void {
-  writeTo(process.stdout, text);
+  writeTo(runStream('stdout'), text);
+}
+
+/**
+ * The key `run-output.ts` publishes the running call's sinks under. A symbol on
+ * `globalThis` rather than an import, because this module is a subpath held to
+ * `node:fs` alone and the slot is an `AsyncLocalStorage` (SIG-745).
+ */
+const RUN_OUTPUT = Symbol.for('@ttylabs/sigil.runOutput');
+
+/**
+ * Where output goes for the `main()` call this runs inside: the sink its caller
+ * handed it, or the process's own stream (SIG-745).
+ *
+ * `writeOut()` asks it, and so do the error handler and the update notice, so
+ * that everything the framework writes on a run's behalf goes to one place. A
+ * program that never calls `main()`, or a call that named no sink, gets
+ * `process.stdout` and `process.stderr` exactly as before.
+ *
+ * @param name - Which stream.
+ * @returns The stream to write to.
+ */
+export function runStream(name: 'stderr' | 'stdout'): {
+  readonly fd?: unknown;
+  write(text: string): unknown;
+} {
+  const lookup = (globalThis as unknown as Record<symbol, unknown>)[RUN_OUTPUT] as
+    | (() =>
+        | { stderr?: { write(text: string): unknown }; stdout?: { write(text: string): unknown } }
+        | undefined)
+    | undefined;
+  return lookup?.()?.[name] ?? process[name];
 }
 
 /**

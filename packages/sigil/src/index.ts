@@ -8,6 +8,7 @@ import { guardOutput, writeOut } from './output.js';
 import { useModuleImporter, withModuleImports } from './parser/command/import-module.js';
 import { resolveSettings, salvagedErrorHandler } from './parser/settings.js';
 import { fireAfterRun } from './run-hooks.js';
+import { useOutput, withOutput } from './run-output.js';
 import {
   type AppOptions,
   type InternalCommand,
@@ -57,7 +58,7 @@ export function main(opts: AppOptions = {}): Promise<ParseState | unknown> {
   // in a slot of its own, so that every module this call imports for the app --
   // from the parse, from help, from completion -- reads the `importModule` this
   // call was given, and a nested call reads its own. See `import-module.ts`
-  return inCall(() => withModuleImports(() => runMain(opts)));
+  return inCall(() => withModuleImports(() => withOutput(() => runMain(opts))));
 }
 
 /**
@@ -79,6 +80,12 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
     // listener is an uncaught exception. Once per stream however many `main()`s
     // run, and it rethrows what is not the reader leaving. See `output.ts`
     guardOutput();
+
+    // where this call's output goes, read before every other option (SIG-745): a host
+    // running the app inside a screen of its own captures what `main()` writes on the
+    // run's behalf, and a refusal of a bad `settings` or `importModule` is something it
+    // writes, so the sinks have to be in place before anything can be refused
+    useOutput(opts.stdout, opts.stderr);
 
     // the schema's settings and the call's, merged once and here: this function
     // reads `assertCwd` and `errorHandler` itself and `parse()` reads the rest, and
