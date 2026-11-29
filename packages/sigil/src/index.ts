@@ -81,6 +81,12 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
     // run, and it rethrows what is not the reader leaving. See `output.ts`
     guardOutput();
 
+    // where this call's output goes, read before every other option (SIG-745): a host
+    // running the app inside a screen of its own captures what `main()` writes on the
+    // run's behalf, and a refusal of a bad `settings` or `importModule` is something it
+    // writes, so the sinks have to be in place before anything can be refused
+    useOutput(opts.stdout, opts.stderr);
+
     // the schema's settings and the call's, merged once and here: this function
     // reads `assertCwd` and `errorHandler` itself and `parse()` reads the rest, and
     // each of the three asking for its own would be how a schema's setting reached
@@ -91,10 +97,6 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
     // read here rather than where the slot is opened, so that a value that is
     // not a function is refused through the error path like any other option
     useModuleImporter(opts.importModule);
-
-    // the same, for where this call's output goes (SIG-745): a host running the app
-    // inside a screen of its own captures what `main()` writes on the run's behalf
-    useOutput(opts.stdout, opts.stderr);
 
     if (settings.assertCwd !== false) {
       assertCwd();

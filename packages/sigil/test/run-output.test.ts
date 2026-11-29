@@ -181,6 +181,17 @@ describe('main({ stdout, stderr })', () => {
     expect(stderr).toEqual([]);
   });
 
+  it('should render a refusal of any other option to the stderr it was given', async () => {
+    // the sinks are read first, so a host's screen is not written over by a mistake
+    // in the options beside them
+    for (const opts of [{ settings: null as never }, { importModule: 'no' as never }]) {
+      const err = sink();
+      await main({ argv: ['print'], schema: app(), stderr: err, ...opts });
+      expect(err.text()).toMatch(/Expected (settings|importModule)/);
+    }
+    expect(stderr).toEqual([]);
+  });
+
   it('should not start an update check whose notice would land in a sink', async () => {
     let reason: string | undefined;
     const schema = app({
