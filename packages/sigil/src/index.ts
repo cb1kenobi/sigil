@@ -8,6 +8,7 @@ import { guardOutput, writeOut } from './output.js';
 import { useModuleImporter, withModuleImports } from './parser/command/import-module.js';
 import { resolveSettings, salvagedErrorHandler } from './parser/settings.js';
 import { fireAfterRun } from './run-hooks.js';
+import { useOutput, withOutput } from './run-output.js';
 import {
   type AppOptions,
   type InternalCommand,
@@ -57,7 +58,7 @@ export function main(opts: AppOptions = {}): Promise<ParseState | unknown> {
   // in a slot of its own, so that every module this call imports for the app --
   // from the parse, from help, from completion -- reads the `importModule` this
   // call was given, and a nested call reads its own. See `import-module.ts`
-  return inCall(() => withModuleImports(() => runMain(opts)));
+  return inCall(() => withModuleImports(() => withOutput(() => runMain(opts))));
 }
 
 /**
@@ -90,6 +91,10 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
     // read here rather than where the slot is opened, so that a value that is
     // not a function is refused through the error path like any other option
     useModuleImporter(opts.importModule);
+
+    // the same, for where this call's output goes (SIG-745): a host running the app
+    // inside a screen of its own captures what `main()` writes on the run's behalf
+    useOutput(opts.stdout, opts.stderr);
 
     if (settings.assertCwd !== false) {
       assertCwd();

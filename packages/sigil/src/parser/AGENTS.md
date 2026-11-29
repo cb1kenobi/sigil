@@ -2909,6 +2909,61 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
   in-process ones in `test/output.test.ts` and `test/output-main.test.ts` run on
   every platform and replace `writeSync()` for the short write itself.
 
+### A run's output goes where `main()` was told (SIG-745)
+
+`main({ stdout, stderr })`. `src/run-output.ts` is the slot, `runStream()` in
+`src/output.ts` is the reader, and `writeOut()`, `errorHandler()` and the update
+notice ask it.
+
+- **For a host that runs commands inside a screen of its own.** `main()` wrote help,
+  `--version`, a formatted result and a rendered error to `process.stdout` and
+  `process.stderr` whatever was running it, and `runApp()` catches the console and not
+  a bare stream write, so a full-screen shell over an app's commands (SIG-714) had its
+  alternate screen written over by `help`. The host hands `main()` a sink per line and
+  draws what it caught.
+- **A sink is anything with `write(text)`, which `writeTo()` already took.** Only
+  `process.stdout` and `process.stderr` get the file-descriptor path that refuses a
+  cut-off write, so a host's object is written to as it is and its own `write()` is
+  what decides what a failure means. `guardOutput()` still guards the process's two
+  streams and not a host's, which is the host's to listen to. A value with no
+  `write()` is a `TypeError`, read inside `main()`'s `try` the way `importModule` is,
+  so it is reported rather than rejected -- and each sink is taken on its own, so a
+  good `stderr` beside a bad `stdout` is where that refusal goes.
+- **Per call, in an `AsyncLocalStorage`, and a nested call inherits.** Two calls in
+  flight must each write where their own call said, which is `importModule`'s reason
+  for a slot. Where it parts from `importModule` is nesting: a `main()` a command runs
+  inside a captured call writes where the outer call was writing unless it names a
+  sink of its own, stream by stream, because what a command prints by running another
+  app is part of the run the host captured. An importer is the other way round on
+  purpose -- a nested app can come from another package. "Inside" is the async
+  context, so a call started from a listener made outside the outer call inherits
+  nothing.
+- **`output.ts` reads the slot through a `Symbol.for()` key on `globalThis`, not an
+  import.** It is a subpath `dist.test.ts` holds to `node:fs` alone, and the slot is
+  `node:async_hooks`. `run-output.ts` publishes its reader under the key when it is
+  first imported, which `main()` does, so a program that never calls `main()` -- or a
+  call that names no sink -- writes to the process's streams as before. The slot itself
+  is under a second key, so two copies of the module loaded at once share one.
+- **`writeOut()` follows the sink, so a command can be captured.** It is the published
+  way to print a document, and a host that captures a run wants a command's result
+  as much as its help -- SIG-714's simulated commands print through it. A command's own
+  `console.log()` and `process.stdout.write()` are not redirected: the first is the
+  console's, which `captureConsole()` is for, and the second is a write nothing in the
+  framework is in the path of.
+- **The update notice is not written into a sink, and is not fetched for one.** The
+  check's `stderr` defaults to the run's, and `skipReason()` asks whether that is a
+  terminal before anything is started. A host's object is not, so a captured run
+  checks nothing -- the notice is for a person at a terminal, and a host's transcript
+  is not that.
+- **What it did not reach, by audit.** The interactive completion installer writes to
+  `process.stderr` and draws its prompts on a terminal there, as a prompt does: it is
+  an interaction, not run output, and it needs a terminal a sink is not. `DEBUG` logs
+  are the developer's and go where `debug` sends them. The update worker is a child
+  process. Each is left as it was.
+- **Cost, measured with `staticGraph()` against a build of `main` beside it:** the root
+  entry went from 21,638 B over 14 modules to 22,402 B over the same 14 (+764 B: the slot and `runStream()`), and `output.mjs` is still
+  itself and `node:fs` alone. Re-derive rather than read these.
+
 ### Type inference
 
 - **`src/infer.ts` is `initOption()` and `initArg()` written again in the type

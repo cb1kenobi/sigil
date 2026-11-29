@@ -1,0 +1,140 @@
+/**
+ * Where one `main()` call's output goes, when its caller said (SIG-745).
+ *
+ * `main()` writes help, `--version`, a formatted result and a rendered error on
+ * the program's behalf, and those went to `process.stdout` and `process.stderr`
+ * whatever was running it. A host that runs commands inside a screen of its own
+ * -- a full-screen shell over an app's commands -- had nowhere to send them, and
+ * `runApp()` catches only the console, so `help` wrote over the alternate screen.
+ * `main({ stdout, stderr })` is the answer, and this is the slot the two live in
+ * for the length of the call.
+ *
+ * ## Per call, the way `importModule` is
+ *
+ * An `AsyncLocalStorage` rather than a module variable, for the reason
+ * `parser/command/import-module.ts` gives: two calls in flight at once, or a
+ * timer a command started, must each write where their own call said. A slot is
+ * opened around every `main()` by {@link withOutput}, and {@link useOutput}
+ * fills it from the options **inside** `main()`'s own `try`, so a sink that is
+ * not one is refused through the error path like any other bad option -- and
+ * that refusal is rendered to whatever the slot held before, since the bad sink
+ * was never put in it.
+ *
+ * ## A nested call inherits, which is where this parts from `importModule`
+ *
+ * A call that names no sink writes where the call around it was writing. What a
+ * command prints by running another app's `main()` is part of the run a host
+ * captured, so sending it to the terminal instead would put it on the very screen
+ * the host was protecting. An importer is the other way round on purpose -- a
+ * nested app can come from another package with a resolution of its own -- and
+ * that reason has no counterpart for output. Each stream is inherited on its own,
+ * so a nested call that names only `stderr` still writes its help to the outer
+ * call's `stdout`. "Around it" means the async context, so a `main()` started
+ * from a listener created outside the outer call inherits nothing.
+ *
+ * ## Read by `output.ts` through a shared symbol, not an import
+ *
+ * `writeOut()` is the reader that matters, and `output.ts` is a subpath of its
+ * own that `dist.test.ts` holds to `node:fs` alone: importing this module would
+ * put `node:async_hooks` on it. So the slot's reader is published on
+ * `globalThis` under a `Symbol.for()` key, the way `output.ts` already shares its
+ * progress observers, and `output.ts` asks it when it is there. It is there once
+ * anything has imported this module, which `main()` does; a program that never
+ * calls `main()` writes to `process.stdout` as it always did.
+ */
+
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+/** Anything output can be written to: a Node stream, or an object of the host's. */
+export interface OutputSink {
+  write(text: string): unknown;
+}
+
+/** One call's sinks, where it named them. */
+export interface RunOutput {
+  stderr?: OutputSink;
+  stdout?: OutputSink;
+}
+
+/** The key `output.ts` reads the slot by; one value however many copies are loaded. */
+const LOOKUP = Symbol.for('@ttylabs/sigil.runOutput');
+
+/** The slot itself, shared through `globalThis` for the same reason. */
+const SLOT = Symbol.for('@ttylabs/sigil.runOutputSlot');
+
+const shared = globalThis as unknown as Record<symbol, unknown>;
+const slots = (shared[SLOT] ??= new AsyncLocalStorage<RunOutput>()) as AsyncLocalStorage<RunOutput>;
+shared[LOOKUP] ??= (): RunOutput | undefined => slots.getStore();
+
+/**
+ * Runs one call with a slot of its own, starting from the sinks of the call
+ * around it.
+ *
+ * @param body - The call.
+ * @returns What it resolved with.
+ */
+export function withOutput<T>(body: () => Promise<T>): Promise<T> {
+  const outer = slots.getStore();
+  return slots.run({ stderr: outer?.stderr, stdout: outer?.stdout }, body);
+}
+
+/**
+ * Puts the sinks a call was given in its slot.
+ *
+ * Read where `main()` reads its other options, inside its `try`, so a value that
+ * is not a sink is a `TypeError` on the error path rather than a rejection.
+ * `undefined` leaves what the slot inherited. Each is taken on its own, so a good
+ * one beside a bad one is in the slot before the bad one is refused.
+ *
+ * @param stdout - Where help, `--version` and a formatted result go.
+ * @param stderr - Where a rendered error and the update notice go.
+ * @throws If either is given and has no `write()`.
+ */
+export function useOutput(stdout: unknown, stderr: unknown): void {
+  const slot = slots.getStore();
+  let refused: unknown;
+  // each on its own, and the good one kept: a refusal of one is rendered to the
+  // other, so a host that handed a good `stderr` beside a bad `stdout` is told
+  for (const [name, value] of [
+    ['stderr', stderr],
+    ['stdout', stdout],
+  ] as const) {
+    try {
+      const checked = sink(value, name);
+      if (checked !== undefined && slot !== undefined) {
+        slot[name] = checked;
+      }
+    } catch (error) {
+      refused ??= error;
+    }
+  }
+  if (refused !== undefined) {
+    throw refused;
+  }
+}
+
+/**
+ * A sink, checked.
+ *
+ * @param value - What the option held.
+ * @param name - Which option, for the message.
+ * @returns The sink, or nothing for `undefined`.
+ * @throws If it is something other than an object with a `write()`.
+ */
+function sink(value: unknown, name: string): OutputSink | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (
+    value === null ||
+    typeof value !== 'object' ||
+    typeof (value as OutputSink).write !== 'function'
+  ) {
+    throw new TypeError(
+      `Expected ${name} to be a stream or an object with a write() method, got ${
+        value === null ? 'null' : typeof value
+      }`
+    );
+  }
+  return value as OutputSink;
+}

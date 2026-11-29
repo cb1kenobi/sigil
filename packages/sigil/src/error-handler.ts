@@ -1,7 +1,7 @@
 import debug from './debug/index.js';
 import { assertSerialized, formatFor, type SerializedError } from './format.js';
 import { __ } from './i18n/index.js';
-import { isStreamGone, writeTo } from './output.js';
+import { isStreamGone, runStream, writeTo } from './output.js';
 import type { ErrorContext, ErrorHandlerOptions } from './types.js';
 import { errorMessage, readString } from './util/error-message.js';
 import { safeLog as safeLogTo } from './util/safe-log.js';
@@ -194,7 +194,9 @@ export function errorExitCode(err: unknown, fallback: number = defaultExitCode):
  */
 export function errorHandler(err: unknown, opts: ErrorHandlerOptions = {}): void {
   const render = opts.render ?? renderError;
-  const stderr = opts.stderr ?? process.stderr;
+  // the running call's sink where `main()` was handed one (SIG-745), so a host that
+  // captured the run gets its error too
+  const stderr = opts.stderr ?? runStream('stderr');
   const ctx: ErrorContext = { state: opts.state };
 
   // the full error, stack and all, is one `DEBUG=sigil:error` away
