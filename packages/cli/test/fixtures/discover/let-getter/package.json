@@ -1,0 +1,7 @@
+{
+  "name": "let-getter",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

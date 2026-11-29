@@ -2,7 +2,7 @@ import { appKeys, checkCatalogs, findKeys, readAppCatalogs } from '../src/build/
 import { __, __n, loadCatalog, templateKey } from '@ttylabs/sigil/i18n';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -359,6 +359,38 @@ describe('reading an app`s catalogs', () => {
       }
     );
 
+    it.each([
+      [
+        'two exported literals',
+        `export default { locales: { ${loader('de')} } };\nexport const schema = { locales: { ${loader('fr')} } };\n`,
+      ],
+      [
+        'an export and what main() is given',
+        `import { main } from '@ttylabs/sigil';\nexport default { locales: { ${loader('de')} } };\nawait main({ locales: { ${loader('fr')} } });\n`,
+      ],
+    ])(
+      'should check no catalogs when %s each declare locales, rather than the first (SIG-737)',
+      async (_what, source) => {
+        // `readAppCommands()` reads nothing over two schemas; this checked whichever
+        // came first in the source, which may not be the one the app runs
+        const read = await withSchema(source);
+
+        expect(read.declared).toBe(true);
+        expect(read.catalogs).toEqual([]);
+        // at the second of them, as `readAppCommands()` points
+        expect(read.diagnostics).toEqual([
+          expect.objectContaining({
+            line: source.split('\n').length - 1,
+            message:
+              'found 2 schemas in this module that declare "locales", so the catalogs are not checked: which of them the app runs cannot be told without running it',
+            severity: 'warning',
+          }),
+        ]);
+        // the clean guard keeps what either may import
+        expect(read.files.map((file) => basename(file)).sort()).toEqual(['de.json', 'fr.json']);
+      }
+    );
+
     it('should read the schema`s locales and not a helper that has a getter of the name (review)', async () => {
       const read = await withSchema(
         `const i = { get locales() { return ['en']; } };\nconsole.log(i.locales);\nexport default { locales: { ${loader('fr')} } };\n`
@@ -396,14 +428,18 @@ describe('reading an app`s catalogs', () => {
       ]);
     });
 
-    it('should keep reading a base the build cannot show is only spread as the first schema, as it did', async () => {
+    it('should keep counting a base the build cannot show is only spread as a schema, and check neither (SIG-737)', async () => {
       // SIG-728. An exported base may be changed by whoever imports it, so it is not
-      // a part of the schema and the first of the two literals is what is read
+      // a part of the schema and is a second schema. The first of the two literals was
+      // read until SIG-737, which was checking by source order
       const read = await withSchema(
         `export const base = { locales: { ${loader('de')} } };\nexport default { ...base, locales: { ${loader('fr')} } };\n`
       );
 
-      expect(read.catalogs.map((c) => c.locale)).toEqual(['de']);
+      expect(read.catalogs).toEqual([]);
+      expect(read.diagnostics.map((d) => d.message)).toEqual([
+        expect.stringContaining('found 2 schemas in this module that declare "locales"'),
+      ]);
     });
   });
 
