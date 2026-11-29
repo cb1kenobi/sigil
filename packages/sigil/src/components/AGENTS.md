@@ -17395,7 +17395,13 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   session -- a REPL's context, an app's `exit()` -- and `history` on whatever holds its
   lines, so they are added only when the caller says what those are, and a bare
   `commandLine()` runs the app's commands and `help`. `run(line, { stdout, stderr })`
-  passes SIG-745's sinks to `main()` and resolves with the exit code.
+  passes SIG-745's sinks to `main()` and resolves with the exit code. **`lastExitCode`
+  is the code a line left even when it rejected**: under `errorHandler: false` a command
+  that sets `process.exitCode = 3` and throws rejects `run()`, whose `finally` has put
+  the process's code back by the time a caller's `catch` runs, so the 3 was lost and
+  `commandRepl()` reported 1 -- a regression from SIG-713 the built-in review found. It
+  is read in `run()`'s own `catch`, before the restore, and `commandRepl()` takes it
+  first and `errorExitCode()` second, as it did.
 - **How an app exposes it is the function, and nothing else yet.** A `repl` command
   scaffolded by `sigil new`, or a `settings.repl` that opens it on a bare invocation,
   were the other two options in the ticket and each is a decision about every app; the

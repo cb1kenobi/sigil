@@ -128,6 +128,14 @@ export interface CommandLine {
   /** Stops waiting on any module a place asked for. */
   dispose(): void;
   /**
+   * The exit code the last line left, `0` before any has run -- what
+   * `process.exitCode` said when `main()` returned or threw, so it is there for a
+   * line that rejected too, where `run()` has no code to resolve with: a command
+   * that sets `process.exitCode = 3` and then throws under `errorHandler: false`
+   * left a 3, and the rejection alone would say 1.
+   */
+  readonly lastExitCode: number;
+  /**
    * Whether a line is not finished: a quote left open, or a backslash at the end,
    * as a shell reads it. `Repl`'s `isContinued`.
    */
@@ -189,6 +197,7 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
   // so that an effect calling it runs again with no key behind it
   const revision = new State(0);
   let waiting: { child: InternalCommand; control: AbortController } | undefined;
+  let last = 0;
 
   function wait(pending: Pending | undefined): void {
     if (pending?.child === waiting?.child) {
@@ -237,6 +246,9 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
       waiting = undefined;
     },
     isContinued: (text: string): boolean => splitWords(text).open !== undefined,
+    get lastExitCode(): number {
+      return last;
+    },
     async run(line: string, output: CommandLineOutput = {}): Promise<number> {
       const saved = process.exitCode;
       process.exitCode = undefined;
@@ -250,7 +262,13 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
           stderr: output.stderr,
           stdout: output.stdout,
         });
-        return codeOf(process.exitCode);
+        last = codeOf(process.exitCode);
+        return last;
+      } catch (error) {
+        // read before the `finally` puts the process's back, which is the one
+        // moment the code this line left is still there to read
+        last = codeOf(process.exitCode);
+        throw error;
       } finally {
         process.exitCode = saved;
       }
@@ -347,7 +365,7 @@ export async function commandRepl(opts: CommandReplOptions): Promise<CommandRepl
         } catch (error) {
           // `errorHandler: false`: the error is the REPL's to report, which it
           // does by writing the message and going on
-          exitCode = errorExitCode(error);
+          exitCode = line.lastExitCode || errorExitCode(error);
           throw error;
         } finally {
           context = undefined;

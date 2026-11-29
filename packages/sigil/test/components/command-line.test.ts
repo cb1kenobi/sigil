@@ -188,6 +188,22 @@ describe('commandLine()', () => {
     expect(process.exitCode).toBe(9);
   });
 
+  it('should keep the exit code a line left when it rejected', async () => {
+    const schema = app();
+    (schema.commands as Record<string, unknown>).halt = {
+      run(): void {
+        process.exitCode = 3;
+        throw new Error('halted');
+      },
+    };
+    const line = await commandLine({ schema, settings: { errorHandler: false } });
+    expect(line.lastExitCode).toBe(0);
+    await expect(line.run('halt')).rejects.toThrow('halted');
+    expect(line.lastExitCode).toBe(3);
+    expect(await line.run('deploy dev')).toBe(0);
+    expect(line.lastExitCode).toBe(0);
+  });
+
   it('should add exit and history only for a session, and act on it', async () => {
     const bare = await commandLine({ schema: app() });
     expect(bare.at('ex', 2).contexts.map((cmd) => cmd.name)).toEqual(['ops']);

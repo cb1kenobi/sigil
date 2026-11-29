@@ -4248,7 +4248,8 @@ const pane = (text, cursor) => helpView({ contexts: [...line.at(text, cursor).co
 the `usage` the inline footer draws. Called in an effect, it runs again when a module
 the line named has been read. `run(line, { stdout, stderr })` runs the line through
 `main()` with its output sent where it is told -- see `stdout` under `main(opts)` -- and
-resolves with the exit code. `session` adds `exit` (`quit`) and `history`, acting on
+resolves with the exit code; `lastExitCode` keeps the one a line left even when it
+rejected, which it does only where `errorHandler` is `false`. `session` adds `exit` (`quit`) and `history`, acting on
 it; without one a line runs the app's commands and `help`. `commandRepl()` is
 `repl()` over this, so the two cannot come to disagree.
 
