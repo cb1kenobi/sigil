@@ -84,6 +84,17 @@ function parentOf(path: string): string | undefined {
 
 const UP = { ...READ, parent: parentOf };
 
+// a map draws in ASCII where `unicodeSupported()` says no, which a Windows
+// runner's environment does: every test but the ASCII ones is about half blocks,
+// so the environment says yes, as the disk usage example's tests have it say
+beforeEach(() => {
+  vi.stubEnv('TERM', 'xterm-256color');
+  vi.stubEnv('WT_SESSION', '1');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 function layout(root: Node, w: number, h: number): TreemapLayout<Node, string> {
   return layoutTreemap(root, w, h, READ);
 }
@@ -607,7 +618,8 @@ function paint(
   mark?: TreemapBox,
   colors?: readonly number[]
 ): { rows: string[]; style: (x: number, y: number) => Style | undefined } {
-  const height = Math.ceil(map.height / 2);
+  // a whole-cell layout's units are rows, and a half-block one's half rows
+  const height = map.ascii === true ? map.height : Math.ceil(map.height / 2);
   const canvas = createCanvas({ height, width: map.width });
   canvas.paint((painter) =>
     paintTreemap(painter, 0, 0, map, {
@@ -2245,5 +2257,253 @@ describe('Treemap, with a tooltip at the tile under the pointer (SIG-500)', () =
         tooltip: { input: {} as InputRouter } as never,
       })
     ).toThrow(/tooltip text/);
+  });
+});
+
+describe('Treemap in ASCII (SIG-509)', () => {
+  /** Whether every cell of a screen is printable ASCII. */
+  const printable = (rows: readonly string[]): boolean =>
+    rows.every((row) => /^[\x20-\x7e]*$/.test(row));
+
+  /** One of each kind of tile: a leaf, an item drawn whole, and a rest, with a long name. */
+  const MIXED = branch(ROOT, [
+    leaf(ROOT, 'a-name-far-too-long-for-its-tile', 900),
+    branch(
+      `${ROOT}/many`,
+      Array.from({ length: 120 }, (_, i) => leaf(`${ROOT}/many`, `m${i}`, 3, 'b'))
+    ),
+    leaf(ROOT, 'mid', 200, 'c'),
+    ...Array.from({ length: 40 }, (_, i) => leaf(ROOT, `s${i}`, 2, 'd')),
+  ]);
+
+  it('should lay out in whole cells, squarified as a cell is shaped', () => {
+    // 16 by 10 cells is 16 by 20 pixels: taller than wide on the screen, so the
+    // two halves are stacked, where a layout that took a cell for square would
+    // have put them side by side
+    const map = layoutTreemap(PAIR, 16, 10, READ, { ascii: true });
+    expect(map.ascii).toBe(true);
+    expect(map.tiles.map((t) => [t.item.name, t.x, t.y, t.w, t.h])).toStrictEqual([
+      ['a', 0, 0, 16, 5],
+      ['b', 0, 5, 16, 5],
+    ]);
+    expect(layoutTreemap(PAIR, 16, 20, READ).ascii).toBe(false);
+  });
+
+  it('should lay no two tiles over each other, and every one inside the box', () => {
+    for (const [w, h] of [
+      [40, 12],
+      [23, 7],
+      [80, 22],
+      [9, 3],
+    ] as const) {
+      const map = layoutTreemap(MIXED, w, h, READ, { ascii: true });
+      expect(map.tiles.length, `${w}x${h}`).toBeGreaterThan(0);
+      for (const [i, tile] of map.tiles.entries()) {
+        expect(tile.x >= 0 && tile.y >= 0 && tile.x + tile.w <= w && tile.y + tile.h <= h).toBe(
+          true
+        );
+        for (const other of map.tiles.slice(i + 1)) {
+          expect(overlap(tile, other), `${w}x${h}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('should still count the sizes it asks about in half cells', () => {
+    // a row of ten cells is twenty pixels, which is room for two halves of ten,
+    // and a row of eight is sixteen, which is not: had a cell been counted as one
+    // pixel, neither would have had room
+    const kinds = (w: number) =>
+      layoutTreemap(PAIR, w, 1, READ, { ascii: true }).tiles.map((t) => t.kind);
+    expect(kinds(10)).toStrictEqual(['leaf', 'leaf']);
+    expect(kinds(8)).toStrictEqual(['rest']);
+  });
+
+  it('should draw every cell in printable ASCII, at every colour level', async () => {
+    for (const colorLevel of [0, 1, 2, 3] as const) {
+      const m = await mount(
+        {
+          ...PAIR_PROPS,
+          ascii: true,
+          color: (node, level) =>
+            level === 1 ? palette(node.kind === 'b' ? 2 : 4) : rgb(90, 140, 220),
+          current: `${ROOT}/mid`,
+          root: MIXED,
+        },
+        { colorLevel, columns: 40, rows: 12 }
+      );
+      const rows = m.term.viewport;
+      expect(printable(rows), `${colorLevel}:\n${rows.join('\n')}`).toBe(true);
+      // what each kind of tile is drawn with, which the colours are not needed to read
+      const screen = rows.join('\n');
+      expect(screen).toContain('|');
+      expect(screen).toContain('-');
+      expect(screen).toContain('+');
+      expect(screen).toContain('...');
+      expect(screen).toMatch(/more|\+40/);
+      if (colorLevel === 0) {
+        expect(screen).toContain('#');
+        expect(screen).toMatch(/\.\.\.\.\./);
+      }
+      m.app.exit(0);
+    }
+  });
+
+  it('should say an empty map in printable ASCII, cut with three dots', async () => {
+    const m = await mount(
+      { ...PAIR_PROPS, ascii: true, empty: 'nothing at all to show here', root: undefined },
+      { columns: 10, rows: 3 }
+    );
+    expect(printable(m.term.viewport)).toBe(true);
+    expect(m.screen()).toContain('nothi...');
+  });
+
+  it('should cut a name with three dots, and clip one with no room for them', async () => {
+    const long = { ...PAIR_PROPS, ascii: true, label: () => 'abcdefghijkl', root: LONE };
+    const wide = await mount(long, { columns: 8, rows: 3 });
+    expect(wide.term.viewport[0]).toBe('abc...#|');
+    expect(wide.term.viewport[2]).toBe('-------+');
+    const narrow = await mount(long, { columns: 5, rows: 3 });
+    expect(narrow.term.viewport[0]).toBe('abc#|');
+  });
+
+  it('should draw a tile of one item solid and a tile of many dotted, edged in lines', async () => {
+    const m = await mount(
+      { ...PAIR_PROPS, ascii: true, label: () => '', root: PAIR },
+      { columns: 20, rows: 4 }
+    );
+    expect(m.term.viewport).toStrictEqual([
+      '#########|#########|',
+      '#########|#########|',
+      '#########|#########|',
+      '---------+---------+',
+    ]);
+  });
+
+  it('should outline the current tile in lines, hollow at level 0', async () => {
+    const m = await mount(
+      { ...PAIR_PROPS, ascii: true, current: `${ROOT}/b`, label: () => '', root: PAIR },
+      { columns: 20, rows: 5 }
+    );
+    expect(m.term.viewport).toStrictEqual([
+      '#########|+-------+|',
+      '#########||       ||',
+      '#########||       ||',
+      '#########|+-------+|',
+      '---------+---------+',
+    ]);
+  });
+
+  it('should put the outline on the terminal background, over a tile of colour', async () => {
+    const map = layoutTreemap(PAIR, 20, 5, READ, { ascii: true });
+    for (const level of [1, 2, 3] as const) {
+      const { rows, style } = paint(map, level, map.byKey.get(`${ROOT}/b`));
+      expect(rows[0]?.[10], `level ${level}`).toBe('+');
+      expect(style(10, 0)?.bg, `level ${level}`).toBe(DEFAULT_COLOR);
+      expect(style(10, 0)?.fg, `level ${level}`).not.toBe(DEFAULT_COLOR);
+      // inside it the tile keeps its colour, which level 0 has none of to keep
+      expect(style(12, 2)?.bg, `level ${level}`).not.toBe(DEFAULT_COLOR);
+      // and an edge between two tiles is the terminal's own, as in half blocks
+      expect([rows[1]?.[9], style(9, 1)?.bg], `level ${level}`).toEqual(['|', DEFAULT_COLOR]);
+    }
+  });
+
+  it('should pick, by a click and by the pointer, the tile whose box the cell is in', async () => {
+    // 12 by 9 cells: `a` has rows 0 to 4, the last of them its edge, and `b` rows
+    // 5 to 8. In half blocks row 4 would be half each, and its lower half `b`'s
+    const picked: string[] = [];
+    const hovered: (string | undefined)[] = [];
+    const m = await mount(
+      {
+        ...PAIR_PROPS,
+        ascii: true,
+        onHover: (key) => hovered.push(key),
+        onPick: (key) => picked.push(key),
+        root: PAIR,
+      },
+      { columns: 12, motion: true, rows: 9 }
+    );
+    expect(m.term.viewport[4]).toBe('-----------+');
+    expect(m.term.viewport[5]?.startsWith('b')).toBe(true);
+    await m.move(3, 4);
+    await m.move(3, 5);
+    await m.move(11, 2);
+    expect(hovered).toStrictEqual([`${ROOT}/a`, `${ROOT}/b`, `${ROOT}/a`]);
+    await m.click(3, 4);
+    await m.click(11, 8);
+    expect(picked).toStrictEqual([`${ROOT}/a`, `${ROOT}/b`]);
+  });
+
+  it('should move by arrow to the tile drawn beside, and outline it there', async () => {
+    const current = new State<string | undefined>(`${ROOT}/a`);
+    const m = await mount(
+      { ...PAIR_PROPS, ascii: true, current, label: () => '', root: PAIR },
+      { columns: 20, rows: 5 }
+    );
+    expect(m.term.viewport[0]).toBe('+-------+|#########|');
+    await m.term.press(KEYS.tab, KEYS.right);
+    await frame(m.app);
+    expect(current.get()).toBe(`${ROOT}/b`);
+    expect(m.term.viewport[0]).toBe('#########|+-------+|');
+  });
+
+  it("should point the tooltip at the tile's whole rows", async () => {
+    const root = branch(ROOT, [leaf(ROOT, 'top', 1), leaf(ROOT, 'bottom', 1)]);
+    // nine rows of a whole-cell map: `top` has rows 0 to 4 and `bottom` 5 to 8,
+    // so `bottom`'s bubble above it ends on row 4, where a half-block map's
+    // ended on row 3 over the row the two shared
+    expect(
+      layoutTreemap(root, 12, 9, READ, { ascii: true }).tiles.map((t) => [t.item.name, t.y, t.h])
+    ).toStrictEqual([
+      ['top', 0, 5],
+      ['bottom', 5, 4],
+    ]);
+    const term = createTestTerminal({ colorLevel: 0, columns: 12, rows: 9 });
+    const app = runApp(
+      () =>
+        Treemap<Node, string>({
+          ...PAIR_PROPS,
+          ascii: true,
+          props: { 'flex-grow': 1 },
+          root,
+          tooltip: {
+            ascii: true,
+            delay: 0,
+            input: useApp().input as InputRouter,
+            side: 'top',
+            text: (key, item) => item.name,
+          },
+        }),
+      { detect: false, mouse: { motion: true }, terminal: term.terminal }
+    );
+    apps.push(app);
+    await frame(app);
+    await term.press('\u001b[<35;2;2M');
+    await frame(app);
+    expect(term.viewport.findIndex((row) => row.includes('| top |'))).toBe(6);
+    await term.press('\u001b[<35;11;8M');
+    await frame(app);
+    expect(term.viewport.findIndex((row) => row.includes('| bottom |'))).toBe(3);
+  });
+
+  it('should draw in ASCII by default where unicodeSupported() says no', async () => {
+    // no environment variable that `unicodeSupported()` trusts, on any platform
+    vi.stubEnv('TERM', 'dumb');
+    for (const name of [
+      'WT_SESSION',
+      'TERMINUS_SUBLIME',
+      'ConEmuTask',
+      'TERM_PROGRAM',
+      'TERMINAL_EMULATOR',
+    ]) {
+      vi.stubEnv(name, '');
+    }
+    const plain = await mount({ ...PAIR_PROPS, root: PAIR }, { columns: 20, rows: 4 });
+    expect(printable(plain.term.viewport)).toBe(true);
+    expect(plain.screen()).toContain('#');
+    vi.stubEnv('TERM', 'xterm-256color');
+    vi.stubEnv('WT_SESSION', '1');
+    const blocks = await mount({ ...PAIR_PROPS, root: PAIR }, { columns: 20, rows: 4 });
+    expect(blocks.screen()).toMatch(/[█▀▄]/);
   });
 });

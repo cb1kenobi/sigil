@@ -6108,6 +6108,14 @@ so neighbours meet with no gap and no overlap.
   `describeTreemap(input, ...maps)` describes the keys for a footer, and takes the
   same options as `describeListView()` after the maps. `vim: true` adds `h`, `j`,
   `k` and `l`, moving as Left, Down, Up and Right do, as it does on a list.
+- **`ascii: true` draws with printable ASCII only**, for a terminal that cannot
+  draw block characters, and is the default where `unicodeSupported()` says so,
+  as for the charts, the collapsible and the tooltip. The map is laid out in whole
+  rows then, so a click, an arrow, `onHover` and the tooltip pick the tile the
+  cell shows. One item is `#` and many are `.` at level 0, and above it a tile is
+  its colour with many dotted in the second; each tile's last column and row are
+  `|` and `-`, meeting in `+`, the outline is `+`, `-` and `|`, and a name cut
+  short ends in `...`. Your names are drawn as you give them.
 
 #### A paginator
 
