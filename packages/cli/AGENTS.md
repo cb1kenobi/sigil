@@ -1178,7 +1178,14 @@ makes it testable with a fixture directory and no bundler at all.
     catalog from, and the bundle imports whichever loaders the schema it runs
     holds, so dropping them with the check would make the clean guard forget a
     catalog it kept before. Keeping more than one schema's files errs towards
-    refusing to clean, which is the safe side.
+    refusing to clean, which is the safe side. **A helper literal with a plain
+    `locales` key counts as a candidate**, an `Intl` options object such as
+    `{ locales: ['en-US'] }` at the top level included, so one beside the schema
+    gets this warning; the `commands` reader has always counted a helper with a
+    plain `commands` the same way, and before this the check read whichever came
+    first, which for a helper above the schema was the helper, and then said its
+    `locales` were computed. Moving the key into the call that uses it, or
+    renaming it, is the way out.
   - **Followed now (SIG-738):** a computed accessor written as a string, `get
     ['commands']() {}`, and a spread of a literal written in place,
     `...{ get commands() {} }` -- `spellsAccessor()` reads `flatten()`'s list, the
