@@ -1419,6 +1419,62 @@ describe('Repl() in a layout', () => {
     input.stop();
   });
 
+  it('should open the popup above the line, with the first item next to the word (SIG-746)', async () => {
+    const { input, picture, submitted, term } = layout({
+      completer: wordCompleter(WORDS),
+      popup: 'above',
+    });
+
+    await term.press(...'de');
+    await settle();
+    expect(picture().filter((row) => row !== '')).toEqual(['  destroy', '  deploy', '> de']);
+
+    // Up points from the line into it, so it enters on the row next to the word
+    await term.press(KEYS.up);
+    await settle();
+    const entered = picture().filter((row) => row !== '');
+    expect(entered[1]).toMatch(/^\S deploy$/);
+    expect(entered[0]).toBe('  destroy');
+
+    await term.press(KEYS.tab, KEYS.enter);
+    await settle();
+    expect(submitted).toEqual(['deploy']);
+    input.stop();
+  });
+
+  it('should move away from the line with Up and back with Down, and leave from the first row', async () => {
+    const { input, picture, term } = layout({ completer: wordCompleter(WORDS), popup: 'above' });
+
+    await term.press(...'de', KEYS.up, KEYS.up);
+    await settle();
+    expect(picture().filter((row) => row !== '')[0]).toMatch(/^\S destroy$/);
+
+    await term.press(KEYS.down);
+    await settle();
+    expect(picture().filter((row) => row !== '')[1]).toMatch(/^\S deploy$/);
+
+    // the first row is the last stop: Down leaves the popup open with nothing highlighted
+    await term.press(KEYS.down);
+    await settle();
+    expect(picture().filter((row) => row !== '')).toEqual(['  destroy', '  deploy', '> de']);
+    input.stop();
+  });
+
+  it('should walk the history with Up where no popup is open above', async () => {
+    const { input, picture, term } = layout({ completer: wordCompleter(WORDS), popup: 'above' });
+
+    await term.press(...'status', KEYS.enter);
+    await settle();
+    await term.press(KEYS.up);
+    await settle();
+    expect(
+      picture()
+        .filter((row) => row !== '')
+        .at(-1)
+    ).toBe('> status');
+    input.stop();
+  });
+
   it('should leave Ctrl-D and a second Ctrl-C to the app unless it gave onExit', async () => {
     const { input, term } = layout();
     const reached: string[] = [];
@@ -1575,6 +1631,7 @@ describe('Repl() in a layout', () => {
     expect(() => Repl({ maxItems: 0, onSubmit: () => {} })).toThrow(TypeError);
     expect(() => Repl({ onSubmit: () => {}, value: 3 as never })).toThrow(TypeError);
     expect(() => Repl({ onSubmit: () => {}, width: -1 })).toThrow(TypeError);
+    expect(() => Repl({ onSubmit: () => {}, popup: 'up' as never })).toThrow(TypeError);
   });
 
   it('should be told apart from its controller: settle() freezes it', async () => {

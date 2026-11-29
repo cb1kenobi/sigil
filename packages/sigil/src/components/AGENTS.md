@@ -17253,11 +17253,26 @@ is where a schema meets it.
   stderr and goes on, unless `onError` says otherwise: a typo in a command is not
   the end of a session. `exit()` on the context ends it once the command returns,
   and `signal` rejects with its reason, as every prompt does.
-- **Not done, and why.** A history search that is incremental in the scrollback, a
-  popup that opens above the line when there is no room below, multiline editing
-  inside one line (the held lines are above and cannot be edited), and a `disabled`
-  condition: none was asked for, and each is a decision to make with a caller in
-  hand.
+- **A popup above the line is `popup: 'above'`, and the element does not choose it
+  (SIG-746).** SIG-714's shell has a help pane under its prompt, so a popup below would
+  push the pane down on every keystroke. The popup is put before the held lines rather
+  than between them and the line, so a block being written over several rows is never
+  split by it. **The first item is the row next to the word** in either place, so the
+  list reads outward from what is being completed, and the keys mirror rather than keep
+  their compass meaning: Up is the key into a popup above and moves away from the line,
+  and Down moves back and leaves it from the first row, as Down and Up do below. The
+  cost is the mirror of one below: there, Down with the popup open enters it, so walking
+  the history forward needs Escape first; here it is Up, so the first Up after typing a
+  prefix goes into the popup and not to the history, and Escape is how to reach it. Once a
+  history entry is loaded the popup is closed and Up walks on. **`'auto'` is not
+  offered**: which side has room is the layout's to know and not the element's, and an
+  app that knows can pass whichever. **The inline `repl()` takes no `popup`**: its region
+  grows downward from where it started, so a popup above would move the line down every
+  time it opened.
+- **Not done, and why.** A history search that is incremental in the scrollback,
+  multiline editing inside one line (the held lines are above and cannot be edited), and
+  a `disabled` condition: none was asked for, and each is a decision to make with a
+  caller in hand. The rest of what was left out is SIG-743's list.
 
 ### An app's own commands as a REPL (SIG-713)
 
