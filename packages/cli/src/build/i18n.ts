@@ -26,8 +26,8 @@ import {
   calleeName,
   importBindings,
   reachable,
-  schemasWith,
   sealedResolver,
+  soleSchemaWith,
   spellingIn,
   unwrap,
 } from './bindings.ts';
@@ -49,7 +49,7 @@ import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { type Catalog, templateKey } from '@ttylabs/sigil/i18n';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import type { Expression, TaggedTemplateExpression } from 'oxc-parser';
+import type { Expression, ObjectExpression, TaggedTemplateExpression } from 'oxc-parser';
 
 /** The module the tag and the plural are imported from. */
 export const KEY_MODULE = '@ttylabs/sigil/i18n';
@@ -392,7 +392,7 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
   const files: string[] = [];
   const file = displayPath(schemaFile);
 
-  const schemas = schemasWith(parsed, 'locales');
+  const { schema, schemas } = soleSchemaWith(parsed, 'locales');
 
   if (!schemas.length) {
     return { catalogs, declared: false, diagnostics, files };
@@ -401,10 +401,33 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
   // through the spreads the build can resolve, as `readAppCommands()` reads
   // `commands`: a sealed base's `locales` are the schema's (SIG-728)
   const resolver = sealedResolver(parsed);
-  const own = lastPlain(schemas[0]!, 'locales', resolver);
+
+  if (!schema) {
+    // which of them the app runs cannot be told without running it, and checking
+    // the first by source order is checking by accident -- so nothing is checked,
+    // as `readAppCommands()` reads no commands (SIG-737). The files every one of
+    // them names are still the app's: the bundle imports whichever loaders the
+    // schema it runs holds, and the clean guard must not empty them
+    const { column, line } = position(parsed.source, schemas[1]!.start);
+    diagnostics.push({
+      column,
+      file,
+      line,
+      message: `found ${schemas.length} schemas in this module that declare "locales", so the catalogs are not checked: which of them the app runs cannot be told without running it`,
+      severity: 'warning',
+    });
+    for (const candidate of schemas) {
+      const own = lastPlain(candidate, 'locales', resolver);
+      files.push(...loaderFiles(own && objectLiteral(own.value), dirname(schemaFile)));
+    }
+
+    return { catalogs, declared: true, diagnostics, files: [...new Set(files)] };
+  }
+
+  const own = lastPlain(schema, 'locales', resolver);
   const declared = own && objectLiteral(own.value);
 
-  const spelling = spellingIn(parsed, schemas[0]!, 'locales');
+  const spelling = spellingIn(parsed, schema, 'locales');
   if (own && (spelling.replaced || spelling.shadowedBy)) {
     // the catalogs the app loads are the last `locales` spelled, which a spread
     // after this one may be, and an accessor of the key is (SIG-728, SIG-730)
@@ -419,7 +442,7 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
   }
 
   if (!declared) {
-    const { column, line } = position(parsed.source, schemas[0]!.start);
+    const { column, line } = position(parsed.source, schema.start);
     diagnostics.push({
       column,
       file,
@@ -491,6 +514,31 @@ export function readAppCatalogs(app: DiscoveredApp): AppCatalogs {
   }
 
   return { catalogs, declared: true, diagnostics, files };
+}
+
+/**
+ * The files a `locales` literal's loaders import, for a schema whose catalogs are
+ * not checked but whose files the bundle may still read (SIG-737).
+ *
+ * The same two questions the check asks of each loader, in the same order --
+ * `loaderSpecifier()`, then `resolveSpecifier()` -- so what the clean guard keeps
+ * cannot differ from what a checked schema would have kept.
+ *
+ * @param declared - The `locales` object literal, when it is one.
+ * @param entryDir - The directory the specifiers are relative to.
+ * @returns The files that exist.
+ */
+function loaderFiles(declared: ObjectExpression | undefined, entryDir: string): string[] {
+  const found: string[] = [];
+  for (const property of declared?.properties ?? []) {
+    const specifier =
+      property.type === 'Property' ? loaderSpecifier(property.value as Expression) : undefined;
+    const read = specifier === undefined ? undefined : resolveSpecifier(entryDir, specifier);
+    if (read !== undefined) {
+      found.push(read);
+    }
+  }
+  return found;
 }
 
 /**

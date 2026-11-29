@@ -403,12 +403,24 @@ function findCommands(
     // `commands` builds in silence, and without this one the layout
     // `sigil new --layout single` scaffolds cannot be built at all.
     if (!declared.found && !declared.root) {
-      diagnostics.push({
-        file: schemaModule(app.entry),
-        message:
-          'no "commands" found in this module; pass --entry to name the one declaring the schema, or --commands to name a command directory',
-        severity: 'error',
-      });
+      // a getter or a method of `commands` in a shape the build does not take for
+      // the schema -- a `let`, a two-argument wrapper -- is said to be there and not
+      // read, rather than nothing being found in a module that spells them (SIG-738)
+      diagnostics.push(
+        declared.accessor
+          ? {
+              ...declared.accessor,
+              message:
+                'no "commands" found that the build reads as the schema\'s: this getter or method of "commands" is not in an object it takes for the schema, and a getter or a method cannot be read at build time in any case; write the schema\'s "commands" as an object literal or a path, pass --entry to name the module declaring the schema, or --commands to name a command directory',
+              severity: 'error',
+            }
+          : {
+              file: schemaModule(app.entry),
+              message:
+                'no "commands" found in this module; pass --entry to name the one declaring the schema, or --commands to name a command directory',
+              severity: 'error',
+            }
+      );
     }
     return { commands: [], root: declared.root };
   }

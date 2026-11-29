@@ -2242,6 +2242,94 @@ export default { baseDir: import.meta.dirname, commands: { stale: './commands/a.
         expect(messages(diagnostics)[0]).toContain('"commands" is written before');
       });
 
+      it.each([
+        [
+          'a computed key written as a string',
+          `export default { baseDir: import.meta.dirname, get ['commands']() { return {}; } };\n`,
+        ],
+        [
+          'a spread of a literal written in place',
+          `export default { baseDir: import.meta.dirname, ...{ get commands() { return {}; } } };\n`,
+        ],
+        [
+          'a base spread two levels deep',
+          `const inner = { get commands() { return {}; } };\nconst outer = { ...inner, name: 'x' };\nexport default { ...outer, baseDir: import.meta.dirname };\n`,
+        ],
+        [
+          'a base spread three levels deep',
+          `const a = { get commands() { return {}; } };\nconst b = { ...a };\nconst c = { ...b };\nexport default { ...c };\n`,
+        ],
+      ])(
+        'claimed the getter of commands in %s, which the schema reads (SIG-738)',
+        async (_what, source) => {
+          // each was `no "commands" found`: `['commands']` is `commands` wherever else the
+          // build reads a key, and the runtime copies a base's members at every level
+          const { accessor, diagnostics, found } = await read(source);
+
+          expect(messages(diagnostics)).toEqual([
+            expect.stringContaining('"commands" is an accessor or a method'),
+          ]);
+          expect(diagnostics[0]).toMatchObject({ severity: 'error' });
+          expect(found).toBe(true);
+          expect(accessor).toBeUndefined();
+        }
+      );
+
+      it('did not loop over consts that spread each other', async () => {
+        // a cycle is a `ReferenceError` when the module runs, and the walk still has to end
+        const { found } = await read(
+          `const a = { ...b, get commands() { return {}; } };\nconst b = { ...a };\nexport default { ...b };\n`
+        );
+
+        expect(found).toBe(true);
+      });
+
+      it('did not claim a deeper base once a nearer one spells commands plainly', async () => {
+        // the plain spelling is the one that runs, as for the first level
+        const { commands, diagnostics } = await read(
+          `const inner = { get commands() { return {}; } };\nconst outer = { ...inner, commands: { x: './commands/a.js' } };\nexport default { ...outer, baseDir: import.meta.dirname };\n`
+        );
+
+        expect(messages(diagnostics).filter((m) => m.includes('accessor or a method'))).toEqual([]);
+        expect(commands?.kind).toBe('inline');
+      });
+
+      it.each([
+        [
+          'a schema exported through a let',
+          `let schema = { get commands() { return {}; } };\nexport default schema;\n`,
+          { column: 16, line: 1 },
+        ],
+        [
+          'a wrapper called with two arguments',
+          `const opts = {};\nexport default wrap(opts, { get commands() { return {}; } });\n`,
+          { column: 29, line: 2 },
+        ],
+        [
+          'a spread of a conditional',
+          `export default { ...(on ? { get commands() { return {}; } } : {}) };\n`,
+          { column: 29, line: 1 },
+        ],
+      ])(
+        'did not claim the getter of commands in %s, and said where it is (SIG-738)',
+        async (_what, source, at) => {
+          // not followed: a `let` can be reassigned before the module runs, and which of
+          // a wrapper's arguments is the schema is the wrapper's business. `accessor` is
+          // what turns `no "commands" found` into an error that points at it
+          const { accessor, diagnostics, found } = await read(source);
+
+          expect(diagnostics).toEqual([]);
+          expect(found).toBe(false);
+          expect(accessor).toMatchObject(at);
+        }
+      );
+
+      it('said where no getter is, when there is none', async () => {
+        const { accessor } = await read(`export default { name: 'x' };\n`);
+
+        expect(accessor).toBeUndefined();
+      });
+
       it('warned about nothing for a spread of a const that something reads, which visibly holds no commands', async () => {
         // the const is not sealed -- a member of it is read -- and cannot hold a `commands`
         const { diagnostics } = await read(
