@@ -2928,7 +2928,11 @@ notice ask it.
   streams and not a host's, which is the host's to listen to. A value with no
   `write()` is a `TypeError`, read inside `main()`'s `try` the way `importModule` is,
   so it is reported rather than rejected -- and each sink is taken on its own, so a
-  good `stderr` beside a bad `stdout` is where that refusal goes.
+  good `stderr` beside a bad `stdout` is where that refusal goes. **They are read
+  before every other option**, `settings` and `importModule` included, because a
+  refusal of either is something `main()` writes, and written before the sinks were in
+  place it would land on the very screen the host handed them to protect (found by the
+  built-in review).
 - **Per call, in an `AsyncLocalStorage`, and a nested call inherits.** Two calls in
   flight must each write where their own call said, which is `importModule`'s reason
   for a slot. Where it parts from `importModule` is nesting: a `main()` a command runs
