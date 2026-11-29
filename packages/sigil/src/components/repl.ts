@@ -149,6 +149,18 @@ export interface ReplProps {
   isContinued?: (line: string) => boolean | Promise<boolean>;
   /** How many completions the popup lists at once. Defaults to 8. */
   maxItems?: number;
+  /**
+   * Where the popup opens: `'below'` the line, the default, or `'above'` it (SIG-746).
+   *
+   * Above is for a layout whose line has room over it and something of its own under
+   * it -- a prompt over a help pane, where a popup below would push the pane down. The
+   * first item is the one next to the line in either place, so it reads outward from
+   * the word, and the keys mirror: Up enters a popup above and moves away from the line,
+   * Down moves back and leaves it from the first row, as Down and Up do below. The
+   * inline `repl()` takes no `popup`, because its region grows downward from where it
+   * started and a popup above would move the line every time it opened.
+   */
+  popup?: 'above' | 'below';
   /** Called with the line after every edit that changed it. */
   onChange?: (line: string) => void;
   /**
@@ -295,6 +307,11 @@ export function createRepl(props: ReplProps): ReplController {
   if (props.width !== undefined && !(Number.isInteger(props.width) && props.width > 0)) {
     throw new TypeError('Expected a REPL width to be a positive whole number');
   }
+  if (props.popup !== undefined && props.popup !== 'above' && props.popup !== 'below') {
+    throw new TypeError(`Expected a REPL popup to be "above" or "below"`);
+  }
+  /** Whether the popup opens over the line rather than under it (SIG-746). */
+  const above = props.popup === 'above';
 
   const history = props.history ?? createHistory();
   const prompt = props.prompt ?? '> ';
@@ -422,9 +439,9 @@ export function createRepl(props: ReplProps): ReplController {
   });
   host.addClass('sigil-repl');
   host.append(
-    heldBox,
-    row,
-    popup,
+    // above the held lines and not between them and the line, so a block being
+    // written over several rows is never split by it
+    ...(above ? [popup, heldBox, row] : [heldBox, row, popup]),
     noticeNode,
     footerSlot,
     ...(helpRow === undefined ? [] : [helpRow])
@@ -658,8 +675,10 @@ export function createRepl(props: ReplProps): ReplController {
       while (popup.children.length > 0) {
         popup.removeChild(popup.children[0] as Element);
       }
-      for (const [i, offer] of visible.entries()) {
-        popup.append(offerRow(offer, top + i === active, typed));
+      const rowsOut = visible.map((offer, i) => offerRow(offer, top + i === active, typed));
+      // above the line the first item is the bottom row, the one next to the word
+      for (const built of above ? rowsOut.reverse() : rowsOut) {
+        popup.append(built);
       }
     }
     return `${margin}|${said}`;
@@ -981,22 +1000,43 @@ export function createRepl(props: ReplProps): ReplController {
     return true;
   }
 
-  /** Up. */
+  /** Up: into a popup above, back out of one below, and otherwise the history. */
   function up(): boolean {
-    if (popupOpen() && active >= 0) {
-      active -= 1;
-      return true;
-    }
-    return step(-1);
+    return above ? intoPopup(-1) : outOfPopup(-1);
   }
 
-  /** Down. */
+  /** Down: into a popup below, back out of one above, and otherwise the history. */
   function down(): boolean {
+    return above ? outOfPopup(1) : intoPopup(1);
+  }
+
+  /**
+   * The key that points from the line into the popup: it enters an open popup and
+   * moves away from the line through it, and walks the history when there is none.
+   *
+   * @param history - Which way the same key walks the history.
+   */
+  function intoPopup(history: -1 | 1): boolean {
     if (popupOpen()) {
       active = Math.min(offers.length - 1, active + 1);
       return true;
     }
-    return step(1);
+    return step(history);
+  }
+
+  /**
+   * The key that points from the popup back to the line: it moves towards the line
+   * through a popup with a row highlighted and leaves it from the first, and walks
+   * the history otherwise.
+   *
+   * @param history - Which way the same key walks the history.
+   */
+  function outOfPopup(history: -1 | 1): boolean {
+    if (popupOpen() && active >= 0) {
+      active -= 1;
+      return true;
+    }
+    return step(history);
   }
 
   /** One step through the history. */
@@ -1504,7 +1544,7 @@ export interface ReplOptions
   extends
     Omit<MountOptions, 'quiet'>,
     AccessibleOptions,
-    Omit<ReplProps, 'onExit' | 'onSubmit' | 'props' | 'submitBlank' | 'value' | 'width'> {
+    Omit<ReplProps, 'onExit' | 'onSubmit' | 'popup' | 'props' | 'submitBlank' | 'value' | 'width'> {
   /**
    * The file lines are kept in, shared with every REPL that names it. See
    * `replHistoryFile()` for where an app's belongs. Without one, history lasts as
