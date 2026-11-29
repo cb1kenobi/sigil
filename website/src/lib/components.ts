@@ -205,7 +205,7 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     slug: 'command-repl',
     name: 'commandRepl()',
     family: 'prompts',
-    exports: ['commandRepl'],
+    exports: ['commandRepl', 'commandLine'],
     description:
       "An app's own commands as a REPL, completed from the parser, with the usage in the footer.",
     lede: "Each line is split as a shell would and run through `main()`, so a mistake is the parser's message and the prompt comes back; `help`, `exit` and `history` are commands too.",

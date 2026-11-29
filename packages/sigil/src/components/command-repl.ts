@@ -27,20 +27,236 @@
  * `AGENTS.md` has the reasons under "An app's own commands as a REPL".
  */
 
-import type { Completion, Pending, Usage } from '../completion/command-line.js';
+import type { Completion, LinePlace, Pending, Usage } from '../completion/command-line.js';
 import { splitWords } from '../completion/words.js';
 import { box, type Element, paragraph, text as textNode, type TextRun } from '../element/index.js';
 import { errorExitCode } from '../error-handler.js';
 import { loadCatalog } from '../i18n/index.js';
 import { State } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
-import type { AppOptions, InternalCommand, Schema } from '../types.js';
+import type {
+  AppOptions,
+  InternalArgument,
+  InternalCommand,
+  InternalOption,
+  Schema,
+} from '../types.js';
 import { errorMessage } from '../util/error-message.js';
 import { programName } from '../util/program-name.js';
-import type { AutocompleteRange } from './autocomplete.js';
+import type { AutocompleteRange, AutocompleteRangeSource } from './autocomplete.js';
 import { rankBy } from './fuzzy.js';
 import { createHistory } from './repl-history.js';
 import { repl, type ReplContext, type ReplFooter, type ReplOptions } from './repl.js';
+
+export type { Usage, UsagePart } from '../completion/command-line.js';
+
+/** What `commandLine()` is given. */
+export interface CommandLineOptions extends Pick<
+  AppOptions,
+  'importModule' | 'locale' | 'settings'
+> {
+  /**
+   * The app's schema. It is not written to: the REPL's own commands, where there
+   * are any, go on a copy, and each line is a fresh `main()` over that copy.
+   */
+  schema: Schema;
+  /**
+   * Adds `exit` (with `quit`) and `history [count]` as commands, acting on this
+   * session: `exit` calls `exit()`, and `history` lists what `history()` hands
+   * back. They are added only under names the app left free. Without it, a line
+   * runs the app's commands and the parser's `help` and nothing else.
+   */
+  session?: CommandLineSession;
+}
+
+/** What the REPL's own commands act on. */
+export interface CommandLineSession {
+  /** Ends the session, once the command that asked returns. */
+  exit(): void;
+  /** The lines entered so far, oldest first. */
+  history(): readonly string[];
+}
+
+/**
+ * Where a line's cursor is, read against the command tree: what a footer or a
+ * help pane draws.
+ */
+export interface CommandLinePlace {
+  /** The positional argument the cursor is on, if it is on one. */
+  readonly argument?: InternalArgument;
+  /**
+   * The commands the line reaches, innermost first and the root last, which is
+   * what `helpView({ contexts })` from `@ttylabs/sigil/help` describes. With the
+   * command the cursor's word names, once it names one, so it follows the line
+   * as a command is typed.
+   */
+  readonly contexts: readonly InternalCommand[];
+  /** The option the cursor is on, or is giving a value to. */
+  readonly option?: InternalOption;
+  /** The usage line for the innermost command, where there is one to show. */
+  readonly usage?: Usage;
+  /** Whether the cursor is on the option's value rather than on its spelling. */
+  readonly value: boolean;
+}
+
+/** Where a run's output goes. */
+export interface CommandLineOutput {
+  /** Where a rendered error goes. Defaults to `process.stderr`. */
+  readonly stderr?: { write(text: string): unknown };
+  /** Where help, `--version` and a command's `writeOut()` go. Defaults to `process.stdout`. */
+  readonly stdout?: { write(text: string): unknown };
+}
+
+/** An app's commands as a line to type, complete, describe and run. */
+export interface CommandLine {
+  /**
+   * `Repl`'s completer: subcommands and the aliases they publish, options once a
+   * `-` is typed, and `choices` at a value. A command's module is imported once a
+   * line names it and has rested there, and nothing beside it is.
+   */
+  readonly completer: AutocompleteRangeSource;
+  /**
+   * Where the cursor is. Call it in an effect -- a footer, a help pane -- and it is
+   * called again when a module the line was waiting on lands, so what it says
+   * follows the tree as it is read.
+   *
+   * @param line - The line.
+   * @param cursor - Where the cursor is in it.
+   * @returns The place.
+   */
+  at(line: string, cursor: number): CommandLinePlace;
+  /** Stops waiting on any module a place asked for. */
+  dispose(): void;
+  /**
+   * Whether a line is not finished: a quote left open, or a backslash at the end,
+   * as a shell reads it. `Repl`'s `isContinued`.
+   */
+  isContinued(line: string): boolean;
+  /**
+   * Splits a line the way a shell would and runs it through `main()`.
+   *
+   * `process.exitCode` is cleared before and put back after, so one line's failure
+   * is not the next line's. Rejects only where `main()` does, which is where
+   * `errorHandler` is `false` or a handler of the app's throws.
+   *
+   * @param line - The line.
+   * @param output - Where the run's output goes, for a host that captures it.
+   * @returns The exit code the line left.
+   */
+  run(line: string, output?: CommandLineOutput): Promise<number>;
+}
+
+/**
+ * The pieces `commandRepl()` is built from, for an app that places `Repl()` in a
+ * layout of its own (SIG-747): a completer, where the cursor is, and a run.
+ *
+ * ```js
+ * const line = await commandLine({ schema });
+ * Repl({
+ *   completer: line.completer,
+ *   footer: (text, cursor) => describe(line.at(text, cursor)),
+ *   isContinued: line.isContinued,
+ *   onSubmit: (text) => line.run(text, { stdout, stderr }),
+ * });
+ * ```
+ *
+ * The tree a line is read against is built once, through `parse()`'s own root, and
+ * grows as lines name commands; each run is a fresh `main()`.
+ *
+ * @param opts - The schema, and how to run it.
+ * @returns The line.
+ */
+export async function commandLine(opts: CommandLineOptions): Promise<CommandLine> {
+  const { importModule, locale, schema, session, settings } = opts ?? ({} as CommandLineOptions);
+  if (!schema || typeof schema !== 'object') {
+    throw new TypeError('Expected a schema');
+  }
+
+  const [{ openCommandLine, withReplCommands }, { main }] = await Promise.all([
+    import('../completion/command-line.js'),
+    import('../index.js'),
+  ]);
+
+  const replSchema = session === undefined ? schema : withReplCommands(schema, session);
+
+  // what `main()` does first, done once here too: the REPL's own commands are
+  // described in the app's locale, and the tree they are read from is built
+  // before any `main()` has loaded a catalog
+  await loadCatalog(schema.locales, process.env, locale, schema.defaultLocale);
+  const reader = await openCommandLine({ importModule, schema: replSchema, session });
+
+  // bumped when a module a place was waiting on lands, which is what `at()` reads
+  // so that an effect calling it runs again with no key behind it
+  const revision = new State(0);
+  let waiting: { child: InternalCommand; control: AbortController } | undefined;
+
+  function wait(pending: Pending | undefined): void {
+    if (pending?.child === waiting?.child) {
+      return;
+    }
+    waiting?.control.abort();
+    waiting = undefined;
+    if (pending === undefined) {
+      return;
+    }
+    const control = new AbortController();
+    waiting = { child: pending.child, control };
+    reader.wait(pending, control.signal).then(
+      () => {
+        if (!control.signal.aborted) {
+          revision.set(revision.get() + 1);
+        }
+      },
+      () => undefined
+    );
+  }
+
+  return {
+    at(line: string, cursor: number): CommandLinePlace {
+      revision.get();
+      const place: LinePlace = reader.place(line, cursor);
+      wait(place.pending);
+      return {
+        argument: place.argument,
+        contexts: place.chain,
+        option: place.option,
+        usage: place.usage,
+        value: place.value,
+      };
+    },
+    completer(
+      text: string,
+      cursor: number,
+      signal: AbortSignal
+    ): AutocompleteRange | undefined | Promise<AutocompleteRange | undefined> {
+      const answer = reader.complete(text, cursor, signal);
+      return answer instanceof Promise ? answer.then(ranked) : ranked(answer);
+    },
+    dispose(): void {
+      waiting?.control.abort();
+      waiting = undefined;
+    },
+    isContinued: (text: string): boolean => splitWords(text).open !== undefined,
+    async run(line: string, output: CommandLineOutput = {}): Promise<number> {
+      const saved = process.exitCode;
+      process.exitCode = undefined;
+      try {
+        await main({
+          argv: splitWords(line).words.map((word) => word.value),
+          importModule,
+          locale,
+          schema: replSchema,
+          settings,
+          stderr: output.stderr,
+          stdout: output.stdout,
+        });
+        return codeOf(process.exitCode);
+      } finally {
+        process.exitCode = saved;
+      }
+    },
+  };
+}
 
 export interface CommandReplOptions
   extends Omit<ReplOptions, 'onSubmit'>, Pick<AppOptions, 'importModule' | 'locale' | 'settings'> {
@@ -65,6 +281,9 @@ export interface CommandReplResult {
 /**
  * Reads lines and runs each one as a command of the schema, until the user ends
  * the session -- `exit`, Ctrl-D, or Ctrl-C twice.
+ *
+ * It is `repl()` over {@link commandLine}: the completer, the footer from `at()`'s
+ * usage, the continuation, and `run()` for each line.
  *
  * Where nobody is typing -- `echo 'deploy prod' | mycli repl` -- each line is run
  * with no editing, popup or footer, which is `repl()`'s own rule.
@@ -99,105 +318,44 @@ export async function commandRepl(opts: CommandReplOptions): Promise<CommandRepl
   let context: ReplContext | undefined;
   let exitCode = 0;
 
-  const [{ openCommandLine, withReplCommands }, { main }] = await Promise.all([
-    import('../completion/command-line.js'),
-    import('../index.js'),
-  ]);
-
-  const session = {
-    exit: (): void => context?.exit(),
-    history: (): readonly string[] => history.entries,
-  };
-  const replSchema = withReplCommands(schema, session);
-
-  // what `main()` does first, done once here too: the REPL's own commands are
-  // described in the app's locale, and the tree they are read from is built
-  // before any `main()` has loaded a catalog
-  await loadCatalog(schema.locales, process.env, locale, schema.defaultLocale);
-  const line = await openCommandLine({ importModule, schema: replSchema, session });
-
-  // bumped when a module the footer was waiting on lands, which is what the
-  // footer reads to be drawn again with no key behind it
-  const revision = new State(0);
-  let waiting: { child: InternalCommand; control: AbortController } | undefined;
-
-  function wait(pending: Pending | undefined): void {
-    if (pending?.child === waiting?.child) {
-      return;
-    }
-    waiting?.control.abort();
-    waiting = undefined;
-    if (pending === undefined) {
-      return;
-    }
-    const control = new AbortController();
-    waiting = { child: pending.child, control };
-    line.wait(pending, control.signal).then(
-      () => {
-        if (!control.signal.aborted) {
-          revision.set(revision.get() + 1);
-        }
-      },
-      () => undefined
-    );
-  }
-
-  function footer(text: string, cursor: number): ReplFooter {
-    revision.get();
-    const { pending, usage } = line.usage(text, cursor);
-    wait(pending);
-    return usage === undefined ? undefined : usageView(usage);
-  }
-
-  function completer(
-    text: string,
-    cursor: number,
-    signal: AbortSignal
-  ): AutocompleteRange | undefined | Promise<AutocompleteRange | undefined> {
-    const answer = line.complete(text, cursor, signal);
-    return answer instanceof Promise ? answer.then(ranked) : ranked(answer);
-  }
+  const line = await commandLine({
+    importModule,
+    locale,
+    schema,
+    session: {
+      exit: (): void => context?.exit(),
+      history: (): readonly string[] => history.entries,
+    },
+    settings,
+  });
 
   try {
     await repl({
-      completer,
-      footer,
-      // a quote left open, or a backslash at the end, is a line to go on with,
-      // as it is in a shell
-      isContinued: (text) => splitWords(text).open !== undefined,
+      completer: line.completer,
+      footer: (text: string, cursor: number): ReplFooter => {
+        const { usage } = line.at(text, cursor);
+        return usage === undefined ? undefined : usageView(usage);
+      },
+      isContinued: line.isContinued,
       prompt: `${programName(schema.name)}> `,
       ...withoutUndefined(options),
       history,
       async onSubmit(text, ctx) {
         context = ctx;
-        const saved = process.exitCode;
-        process.exitCode = undefined;
-        let threw = false;
         try {
-          await main({
-            argv: splitWords(text).words.map((word) => word.value),
-            importModule,
-            locale,
-            schema: replSchema,
-            settings,
-          });
+          exitCode = await line.run(text);
         } catch (error) {
           // `errorHandler: false`: the error is the REPL's to report, which it
           // does by writing the message and going on
-          threw = true;
-          exitCode = codeOf(process.exitCode) || errorExitCode(error);
+          exitCode = errorExitCode(error);
           throw error;
         } finally {
-          if (!threw) {
-            exitCode = codeOf(process.exitCode);
-          }
-          process.exitCode = saved;
           context = undefined;
         }
       },
     });
   } finally {
-    waiting?.control.abort();
+    line.dispose();
   }
 
   return { exitCode };

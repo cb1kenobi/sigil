@@ -1,0 +1,217 @@
+import { commandLine } from '../../src/components/command-repl.js';
+import { Repl } from '../../src/components/repl.js';
+import { box, renderToLines } from '../../src/element/index.js';
+import { renderHelp } from '../../src/help/index.js';
+import { createInput } from '../../src/input/index.js';
+import { flush } from '../../src/signals/index.js';
+import { createTestTerminal, KEYS } from '../../src/testing/index.js';
+import { themedCascade } from '../../src/theme/index.js';
+import type { ParseState, Schema } from '../../src/types.js';
+import { removeTempDirs, tempDir } from '../temp.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+
+afterAll(removeTempDirs);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  process.exitCode = undefined;
+});
+
+/** What each command ran with. */
+let ran: string[] = [];
+
+function app(): Schema {
+  ran = [];
+  return {
+    commands: {
+      boom: {
+        run(): void {
+          throw new Error('it broke');
+        },
+      },
+      deploy: {
+        args: [{ choices: ['dev', 'staging', 'prod'], desc: 'Where to', name: '<env>' }],
+        desc: 'Ship a build',
+        options: { '--region [r]': { choices: ['us', 'eu'], desc: 'Which region' } },
+        run(state: ParseState): void {
+          ran.push(`deploy ${String(state.argv.env)}`);
+        },
+      },
+      fail: {
+        run(): void {
+          process.exitCode = 3;
+        },
+      },
+    },
+    completion: false,
+    name: 'ops',
+    schema: false,
+  };
+}
+
+/** A sink that keeps what it was given. */
+function sink(): { text(): string; write(text: string): boolean } {
+  const chunks: string[] = [];
+  return {
+    text: () => chunks.join(''),
+    write(text: string): boolean {
+      chunks.push(text);
+      return true;
+    },
+  };
+}
+
+/** Lets a key act, and the effect that draws its consequence run. */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setImmediate(resolve));
+  flush();
+}
+
+describe('commandLine()', () => {
+  it("should complete for a Repl() placed in a layout of the app's own", async () => {
+    const line = await commandLine({ schema: app() });
+    const term = createTestTerminal({ columns: 40, rows: 10 });
+    const element = Repl({ completer: line.completer, onSubmit: () => undefined });
+    const root = box({ 'flex-direction': 'column', height: 10, width: 40 }, element);
+    const input = createInput({ root, terminal: term.terminal });
+    input.focus.focus(element);
+    const picture = (): string[] =>
+      renderToLines(root, { cascade: themedCascade(), colorLevel: 0, width: 40 })
+        .map((row) => row.trimEnd())
+        .filter((row) => row !== '');
+
+    await term.press('d', 'e', 'p', KEYS.tab);
+    await settle();
+    expect(picture()[0]).toBe('> deploy');
+    // the popup lists the environments at the argument, under the word
+    expect(picture().map((row) => row.trim())).toContain('staging');
+    input.stop();
+    line.dispose();
+  });
+
+  it('should say where the cursor is: the chain, the argument, and the usage', async () => {
+    const line = await commandLine({ schema: app() });
+    const at = line.at('deploy pr', 9);
+    expect(at.contexts.map((cmd) => cmd.name)).toEqual(['deploy', 'ops']);
+    expect(at.argument?.name).toBe('env');
+    expect(at.option).toBeUndefined();
+    expect(at.value).toBe(false);
+    expect(at.usage?.parts.find((part) => part.current)?.text).toBe('<env>');
+    line.dispose();
+  });
+
+  it('should say which option the cursor is giving a value to', async () => {
+    const line = await commandLine({ schema: app() });
+    const at = line.at('deploy --region ', 16);
+    expect(at.option?.name).toBe('region');
+    expect(at.option?.choices).toEqual(['us', 'eu']);
+    expect(at.value).toBe(true);
+    line.dispose();
+  });
+
+  it('should hand a help pane the chain helpView() describes', async () => {
+    const line = await commandLine({ schema: app() });
+    const at = line.at('deploy ', 7);
+    const help = renderHelp({ contexts: [...at.contexts] }, { name: 'ops', width: 60 });
+    expect(help).toContain('Usage: ops deploy [options] <env>');
+    expect(help).toContain('Which region');
+    // an empty line is the program's own help
+    expect(line.at('', 0).contexts.map((cmd) => cmd.name)).toEqual(['ops']);
+    line.dispose();
+  });
+
+  it('should be asked again in an effect when a module it waited on lands', async () => {
+    const dir = tempDir('sigil-command-line-');
+    mkdirSync(join(dir, 'commands'));
+    writeFileSync(
+      join(dir, 'commands', 'deploy.mjs'),
+      "export default { desc: 'Ship a build', options: { '--force': {} }, run() {} };\n"
+    );
+    const line = await commandLine({
+      schema: {
+        baseDir: dir,
+        commands: './commands',
+        completion: false,
+        help: false,
+        schema: false,
+      },
+    });
+    const term = createTestTerminal({ columns: 40, rows: 10 });
+    const element = Repl({
+      footer: (text, cursor) =>
+        line
+          .at(text, cursor)
+          .usage?.parts.map((part) => part.text)
+          .join(' '),
+      onSubmit: () => undefined,
+    });
+    const root = box({ 'flex-direction': 'column', height: 10, width: 40 }, element);
+    const input = createInput({ root, terminal: term.terminal });
+    input.focus.focus(element);
+    const picture = (): string[] =>
+      renderToLines(root, { cascade: themedCascade(), colorLevel: 0, width: 40 })
+        .map((row) => row.trimEnd())
+        .filter((row) => row !== '');
+
+    await term.press(...'deploy ');
+    await settle();
+    // nothing to say until the module is read
+    expect(picture()).toEqual(['> deploy']);
+
+    await vi.waitFor(
+      async () => {
+        await settle();
+        expect(picture()).toContain('deploy [options]');
+      },
+      { interval: 10, timeout: 2000 }
+    );
+    input.stop();
+    line.dispose();
+  });
+
+  it('should run a line, capture what it printed, and answer with its exit code', async () => {
+    const line = await commandLine({ schema: app() });
+    const out = sink();
+    const err = sink();
+    process.exitCode = 9;
+
+    expect(await line.run('deploy dev', { stderr: err, stdout: out })).toBe(0);
+    expect(ran).toEqual(['deploy dev']);
+    expect(await line.run('--help', { stderr: err, stdout: out })).toBe(0);
+    expect(out.text()).toContain('Usage: ops');
+    expect(await line.run('boom', { stderr: err, stdout: out })).toBe(1);
+    expect(err.text()).toContain('it broke');
+    expect(await line.run('fail', { stderr: err, stdout: out })).toBe(3);
+    // and the process's is put back each time
+    expect(process.exitCode).toBe(9);
+  });
+
+  it('should add exit and history only for a session, and act on it', async () => {
+    const bare = await commandLine({ schema: app() });
+    expect(bare.at('ex', 2).contexts.map((cmd) => cmd.name)).toEqual(['ops']);
+    expect(await bare.run('exit', { stderr: sink(), stdout: sink() })).toBe(2);
+
+    const exit = vi.fn();
+    const withSession = await commandLine({
+      schema: app(),
+      session: { exit, history: () => ['deploy dev'] },
+    });
+    const out = sink();
+    expect(await withSession.run('quit', { stdout: out })).toBe(0);
+    expect(exit).toHaveBeenCalledTimes(1);
+    await withSession.run('history', { stdout: out });
+    expect(out.text()).toBe('1  deploy dev\n');
+  });
+
+  it('should read a line left inside a quote as one to go on with', async () => {
+    const line = await commandLine({ schema: app() });
+    expect(line.isContinued("deploy 'pr")).toBe(true);
+    expect(line.isContinued('deploy prod')).toBe(false);
+  });
+
+  it('should refuse a missing schema', async () => {
+    await expect(commandLine({} as never)).rejects.toThrow('Expected a schema');
+  });
+});

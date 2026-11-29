@@ -159,13 +159,13 @@ describe('openCommandLine() completing', () => {
 describe('openCommandLine() and the usage', () => {
   it('should say nothing for an empty line, or at the root of an app that is all subcommands', async () => {
     const reader = await openCommandLine({ schema: inline(), session });
-    expect(reader.usage('', 0).usage).toBeUndefined();
-    expect(reader.usage('zz', 2).usage).toBeUndefined();
+    expect(reader.place('', 0).usage).toBeUndefined();
+    expect(reader.place('zz', 2).usage).toBeUndefined();
   });
 
   it('should follow the command being typed, before the space after it', async () => {
     const reader = await openCommandLine({ schema: inline(), session });
-    const { usage } = reader.usage('deploy', 6);
+    const { usage } = reader.place('deploy', 6);
     expect(usage?.parts.map((part) => part.text)).toEqual(['deploy', '[options]', '<env>']);
     expect(usage?.desc).toBe('Ship a build');
     expect(usage?.parts.some((part) => part.current)).toBe(false);
@@ -173,26 +173,26 @@ describe('openCommandLine() and the usage', () => {
 
   it('should pick out the argument the cursor is on, and say what it is for', async () => {
     const reader = await openCommandLine({ schema: inline(), session });
-    const { usage } = reader.usage('deploy pr', 9);
+    const { usage } = reader.place('deploy pr', 9);
     expect(usage?.parts.find((part) => part.current)?.text).toBe('<env>');
     expect(usage?.detail).toEqual({ desc: 'Where to', label: '<env>' });
   });
 
   it('should pick out [options] on an option, and describe the option', async () => {
     const reader = await openCommandLine({ schema: inline(), session });
-    const { usage } = reader.usage('deploy --region ', 16);
+    const { usage } = reader.place('deploy --region ', 16);
     expect(usage?.parts.find((part) => part.current)?.text).toBe('[options]');
     expect(usage?.detail).toEqual({ desc: 'Which region', label: '--region' });
   });
 
   it('should name the whole path, and the subcommands a namespace holds', async () => {
     const reader = await openCommandLine({ schema: inline(), session });
-    expect(reader.usage('db ', 3).usage?.parts.map((part) => part.text)).toEqual([
+    expect(reader.place('db ', 3).usage?.parts.map((part) => part.text)).toEqual([
       'db',
       '[options]',
       '<command>',
     ]);
-    expect(reader.usage('db migrate 3', 12).usage?.parts.map((part) => part.text)).toEqual([
+    expect(reader.place('db migrate 3', 12).usage?.parts.map((part) => part.text)).toEqual([
       'db migrate',
       '[options]',
       '[steps]',
@@ -282,12 +282,14 @@ describe('openCommandLine() over a routed tree', () => {
   it('should hand the footer what it waits on, and say more once it has it', async () => {
     const { imported, schema } = routed();
     const reader = await openCommandLine({ pause: 0, schema, session });
-    const first = reader.usage('deploy ', 7);
+    const first = reader.place('deploy ', 7);
     expect(first.pending?.child.name).toBe('deploy');
     await reader.wait(first.pending!, new AbortController().signal);
     expect(imported).toEqual(['deploy']);
-    expect(reader.usage('deploy ', 7)).toEqual({
-      pending: undefined,
+    const second = reader.place('deploy ', 7);
+    expect(second.pending).toBeUndefined();
+    expect(second.chain.map((cmd) => cmd.name)).toEqual(['deploy', 'global']);
+    expect({ usage: second.usage }).toEqual({
       usage: {
         desc: 'Ship a build',
         detail: undefined,

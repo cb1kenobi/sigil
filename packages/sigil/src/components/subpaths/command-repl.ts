@@ -1,1 +1,13 @@
-export { commandRepl, type CommandReplOptions, type CommandReplResult } from '../command-repl.js';
+export {
+  commandLine,
+  type CommandLine,
+  type CommandLineOptions,
+  type CommandLineOutput,
+  type CommandLinePlace,
+  type CommandLineSession,
+  commandRepl,
+  type CommandReplOptions,
+  type CommandReplResult,
+  type Usage,
+  type UsagePart,
+} from '../command-repl.js';

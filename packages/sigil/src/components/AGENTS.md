@@ -17377,6 +17377,25 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   which case the REPL catches it rather than letting it reach the outer handler. A
   command a line runs that itself calls `main()` and lets the error escape is the known
   defect in the root `AGENTS.md`, unchanged.
+- **`commandLine()` is what `commandRepl()` is built from, and is published for a
+  layout (SIG-747).** A full-screen app places `Repl()` itself, so it could not use the
+  inline facade, and the completer, the place and the run were not published -- the
+  example that needed them (SIG-714) would otherwise have been a second implementation,
+  which is what it exists to disprove. `commandRepl()` is now `repl()` over
+  `commandLine()`, so there is one. Three decisions. **What `at()` hands back is the
+  chain and the slot, not an element**: the chain is what `helpView({ contexts })`
+  takes, so a pane can draw the full help, and the slot -- the argument or option under
+  the cursor, and whether it is on the value -- is the app's to pick out however its
+  pane draws, where an element would be one picture of it. `InternalCommand`,
+  `InternalArgument` and `InternalOption` were public types already. The usage line the
+  inline footer draws comes with it, as data. **`at()` reads a signal**, so a footer or a
+  pane calling it in an effect is drawn again when a module the line named lands; the
+  wait that used to be the facade's lives here now, with `dispose()` to stop it.
+  **The built-ins need a `session`**: `exit` acts on whatever ends the caller's
+  session -- a REPL's context, an app's `exit()` -- and `history` on whatever holds its
+  lines, so they are added only when the caller says what those are, and a bare
+  `commandLine()` runs the app's commands and `help`. `run(line, { stdout, stderr })`
+  passes SIG-745's sinks to `main()` and resolves with the exit code.
 - **How an app exposes it is the function, and nothing else yet.** A `repl` command
   scaffolded by `sigil new`, or a `settings.repl` that opens it on a bare invocation,
   were the other two options in the ticket and each is a decision about every app; the
