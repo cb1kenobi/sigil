@@ -6582,6 +6582,25 @@ hidden column's digit does nothing until it is back. `columns` may be a `State`:
 app hides a column, adds one, reorders them, or changes a width, a format or an
 alignment by replacing the array, and the rows in view are redrawn for it.
 
+**Pages.** Handed a `paginator`, what `createPaginator()` returns, the table shows
+its rows a page at a time: it sorts **every** row and then shows the paginator's
+page of them, so page two carries on from page one and a sort by a heading orders
+every page rather than the one in view. The table writes the paginator's `total` as
+the rows come and go -- which keeps the page in range when the list gets shorter --
+and the app turns the page and draws where it is with the paginator's own calls:
+
+```js
+const pages = createPaginator({ perPage: 10 });
+const table = DataTable({ rows: results, key: (r) => r.id, columns, paginator: pages });
+paginatorView(pages.state, { style: 'numeric' }); // beside it: 2/5
+input.bind(']', () => pages.next());
+```
+
+The selection is by key, so a row ticked on one page is still ticked after a page
+turn; **Ctrl-A** ticks the rows on the page shown, and unticks them where they all
+are, leaving what is ticked on other pages alone. Column widths are measured over
+every row, so a page turn moves no column.
+
 **A row coloured by its state**, as k9s draws a crashing pod red across every
 column, is `rowClass`: `(pod) => (pod.status === 'CrashLoopBackOff' ? 'sigil-error' :
 undefined)` puts the role on the row's box and every cell takes its colour from

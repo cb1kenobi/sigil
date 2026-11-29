@@ -15284,9 +15284,56 @@ the probes and the sabotage pass are in
   `examples/dashboard`'s `Card` badge and `buildTraffic()` build `Computed`s over the
   dashboard model that are never disposed, and live as long as the app does.
 
+- **Pages are a `paginator`, what `createPaginator()` returns, and the table sorts
+  every row before it cuts one (SIG-458).** The dashboard had to sort its whole list
+  with `cellOrder()` and hand the table one page, because a table sorts what it is
+  handed and a page sorted on its own stops at its edge. The ticket offered `page`
+  and `pageSize` props; one prop holding the paginator was taken instead, because
+  the paginator already **is** the page arithmetic -- reads clamp, a shorter `total`
+  writes the page back, a new `perPage` keeps the first row on screen -- and
+  `paginatorView()` reads its signals, so two props would have been a second copy
+  of that state with the app still needing a paginator for its own buttons. The
+  root file's one-definition rule. A documented model helper, the ticket's other
+  option, would have left every paging app wiring the sort the table owns back out
+  of it, which is the defect.
+
+  `sorted` is unchanged and `paged` is a `Computed` over it that cuts the page with
+  `pageBounds()`, **by the length of the rows it is cutting** rather than by the
+  paginator's `total`. The table writes `total` from an effect over the rows -- it
+  knows how many there are and the app does not, so an app does not write it -- and
+  that effect runs a step behind: cut by `total`, a list that lost its last page
+  showed the old last page, empty, until the effect ran, and an Enter in the same
+  read activated nothing. `should cut the page by the rows as they are, when Enter
+  comes before the total is written` fails with the bounds taken from `total`.
+  `paged` is disposed with the table, for SIG-530's reason, and is `sorted` itself
+  where there is no paginator.
+
+  **The selection is by key and outlives a page turn**, because the list never
+  prunes `selected`: a row ticked on page one is ticked when the reader comes back.
+  **Ctrl-A ticks the page shown**, not every row, and a second press unticks that
+  page and leaves the other pages' ticks. That is `toggleAll()` unchanged, over the
+  list's items, which are the page -- and it is the right answer rather than only
+  the free one: what Ctrl-A acts on is what the reader can see, and ticking rows on
+  pages nobody has looked at, ahead of a bulk delete in a row menu, is the
+  direction that loses work. shadcn's table, over TanStack's
+  `toggleAllPageRowsSelected()`, ticks the page too. An app that wants every row
+  writes its `selected` State from its own key.
+
+  **Widths are measured over every row**, as before, not over the page, so a page
+  turn moves no column; `should measure the columns over every row` fails with
+  `measure()` handed the page. **A new sort keeps the page**: the table writes the
+  paginator's `total` and nothing else, so going back to page one on a sort or a
+  search is the app's (the dashboard does it on a search). **The cursor on a page
+  turn is `follow`'s**: by default it keeps its place on screen and takes the row
+  there, and `follow: true` hands it to the row that took its place, since its own
+  row has gone from the list. **No key turns the page**: the paginator's rule, and
+  Page Down stays the list's move within the page.
+
 **Not done:** a cell cursor and Left/Right, which `selectRow()` refused for the
 reason it gives; type-to-find, for the digits; dragging a column's edge; a
-horizontal axis, above; a range selection, the list's; and moving
+horizontal axis, above; a range selection, the list's; `reveal()` turning to the
+page a key is on, where it is not on the one shown; `tail` over pages, which
+follows the last row of the page shown rather than turning to the last; and moving
 `examples/system-monitor` onto it, which is a change to that app's behaviour (it
 keeps the selection on a **row position** on purpose, its README says so) and
 belongs to whoever owns it.

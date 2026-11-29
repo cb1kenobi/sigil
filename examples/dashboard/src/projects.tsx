@@ -2,11 +2,11 @@
  * The projects table: sorting by a heading or a digit, ticking rows, a page at a
  * time, and a menu on each row.
  *
- * `DataTable` draws one page, which `src/model.ts` has already sorted and cut:
- * the table writes the sort when a heading is clicked and the model reads it, so
- * the order spans every page. Under it is the bar shadcn's table has -- how many
- * are ticked, how many rows a page holds, which page this is, and the buttons
- * that turn it.
+ * `DataTable` is handed every project the search leaves and the model's pager as
+ * its `paginator`, and draws one page: it sorts the whole list by the heading
+ * clicked and cuts the page from that, so the order spans every page. Under it is
+ * the bar shadcn's table has -- how many are ticked, how many rows a page holds,
+ * which page this is, and the buttons that turn it, all over that one pager.
  *
  * Enter, or a double click, opens the row's menu under the row. With rows ticked
  * the menu also offers to act on all of them, wherever they are: the selection
@@ -15,7 +15,7 @@
 
 import type { Project, Status } from './data.ts';
 import { compact, percent } from './metrics.ts';
-import { type Dashboard, PAGE_SIZES, SORT_VALUES } from './model.ts';
+import { type Dashboard, PAGE_SIZES, statusRank } from './model.ts';
 import { useApp } from '@ttylabs/sigil/app';
 import { Button } from '@ttylabs/sigil/components/button';
 import {
@@ -123,7 +123,7 @@ export function buildProjects(d: Dashboard, input: InputRouter): ProjectsView {
       header: 'Status',
       key: 'status',
       priority: 2,
-      value: SORT_VALUES.status,
+      value: statusRank,
       width: 10,
     },
     { header: 'Region', key: 'region', priority: -1 },
@@ -154,8 +154,9 @@ export function buildProjects(d: Dashboard, input: InputRouter): ProjectsView {
     key: (p) => p.id,
     multiple: true,
     onActivate: () => menu(),
+    paginator: d.pager,
     props: { class: 'projects-table' },
-    rows: d.page,
+    rows: d.visible,
     // a page is short and the bar under it says where it is, so the scrollbar
     // would only ever be a full-height thumb
     scrollbar: false,
@@ -253,7 +254,7 @@ export function buildProjects(d: Dashboard, input: InputRouter): ProjectsView {
 
   menu = (): void => {
     const id = control.selection.current.get();
-    const p = d.page.get().find((each) => each.id === id);
+    const p = d.visible.get().find((each) => each.id === id);
     if (p === undefined) {
       return;
     }
