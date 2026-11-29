@@ -136,3 +136,28 @@ reopen travelling with its word.
   cannot reopen, an OSC 8 hyperlink, travels in front of the word after a break
   (the entry in the root file) and a restart at the word leaves it behind; the
   stream wrapper has cleaned those away before it wraps, so it never meets one.
+
+### An ASCII marker: `truncate()` and `cutAt()` take `{ ascii }` (SIG-509)
+
+A component that draws in ASCII only -- the treemap first -- has to mark a cut
+with something a legacy console can draw, and `…` is not that. `ascii: true` on
+`truncate()` and `cutAt()` marks it with `ASCII_ELLIPSIS`, `...`.
+
+- **In `cutAt()`, so there is one arithmetic.** The treemap first wrote a
+  `cutLine()` of its own, `truncate()`'s `clip` plus the dots, which is a second
+  answer to where each mode's columns go; the decrypt component reads `cutAt()`
+  for exactly the reason that answer must be one. The marker's columns are kept
+  back where the one column of `…` was, so `ellipsis-middle` still gives the head
+  the odd column of what is left.
+- **A width of exactly the marker is the marker alone, and a narrower one is
+  clipped.** It is the rule a width of one already followed for `…`, said for a
+  marker of any width: there the dots are all that fits, and below that there is
+  no room to mark the cut at all, so the text is clipped, the one answer that
+  keeps the result no wider than asked for.
+- **An option, not a mode.** `TruncateMode` says where the mark goes and this says
+  what it is, so the two multiply rather than adding three modes; and an option
+  rather than a marker string, because a caller choosing glyphs is choosing
+  between the two `unicodeSupported()` decides between, and an arbitrary string
+  would ask `cutAt()` to measure it.
+- **The charts still mark with `…` under `ascii: true`.** Moving them is a
+  ticket of its own rather than part of the change that gave them the option.

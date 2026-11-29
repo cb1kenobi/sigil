@@ -17016,15 +17016,14 @@ the tooltip's rule, read through the one `unicodeSupported()` in `note.ts`.
   line reads as the emphasis it is, and drawing the outline on the edges instead
   would have to reach into the neighbours' cells and has no left or top edge at the
   map's own.
-- **A name cut short ends in `...`, and that is the map's own `cutLine()`, not
-  `truncate()`'s.** The ticket says `...` "matches what `truncate()` does elsewhere
-  in ASCII", and it does not: `truncate()` always marks with `ELLIPSIS`, and the
-  charts draw `…` even with `ascii: true`. `cutLine()` is `truncate()`'s `clip`
-  plus the dots, so the walk over clusters is still the one in `wrap`; a width of
-  three or less has no room for a letter and the dots and is clipped unmarked. An
-  ASCII marker in `truncate()` or `cutAt()` itself is the place for this once a
-  second component needs it, and the charts do (recorded for Chris). The empty
-  message is cut the same way.
+- **A name cut short ends in `...`, which is `truncate()`'s `ascii` option.** The
+  ticket said `...` "matches what `truncate()` does elsewhere in ASCII", and it did
+  not: `truncate()` always marked with `ELLIPSIS`. The map first wrote its own
+  `cutLine()`, which was a second definition of where a cut falls, so `truncate()`
+  and `cutAt()` take `{ ascii }` instead (the entry in `src/wrap`), and the map
+  and its empty message pass it. Three columns are the dots alone, as one column
+  is `…` alone. The charts still draw `…` under `ascii: true`, which is a ticket
+  of its own.
 - **The names are the app's, drawn as given.** `ascii` is about the map's glyphs;
   a label with a non-ASCII letter in it is the app's to spell, as a chart's is.
 - **The half-block tests say which environment they are about.** With the default

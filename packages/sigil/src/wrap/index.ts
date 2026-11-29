@@ -563,6 +563,22 @@ export type TruncateMode = 'clip' | 'ellipsis' | 'ellipsis-start' | 'ellipsis-mi
 export const ELLIPSIS = '…';
 
 /**
+ * What a cut line is marked with where only ASCII may be drawn: three columns,
+ * for a terminal that `unicodeSupported()` says cannot be trusted with `…`.
+ */
+export const ASCII_ELLIPSIS = '...';
+
+/** How a line is cut, beyond where the mark goes. */
+export interface TruncateOptions {
+  /**
+   * Mark the cut with `...` rather than `…`, for a component drawing in ASCII
+   * only. The three dots are kept back from the width as the one column of `…`
+   * is, so a width of three is the dots alone and a narrower one is clipped.
+   */
+  ascii?: boolean;
+}
+
+/**
  * Cuts text down to a width, in columns, marking where it was cut.
  *
  * By grapheme cluster rather than by character: slicing in the middle of a
@@ -574,14 +590,21 @@ export const ELLIPSIS = '…';
  *
  * `clip` cuts and marks nothing, which is the CSS default and what a caller
  * wants when the edge itself says there is more. The other three keep one column
- * back for the ellipsis, so a width of one is the ellipsis alone.
+ * back for the ellipsis, so a width of one is the ellipsis alone -- or with
+ * `ascii`, three columns for `...`.
  *
  * @param text - The text.
  * @param width - The most columns it may take.
  * @param mode - Where the mark goes. `ellipsis` by default.
+ * @param opts - `ascii` to mark the cut with `...`.
  * @returns The text, no wider than `width`.
  */
-export function truncate(text: string, width: number, mode: TruncateMode = 'ellipsis'): string {
+export function truncate(
+  text: string,
+  width: number,
+  mode: TruncateMode = 'ellipsis',
+  opts: TruncateOptions = {}
+): string {
   // `NaN` fails every comparison below, so it walked straight through and handed
   // back the whole string with an ellipsis on the end -- wider than any width
   // and marked as cut. A width that is not a number is not a width
@@ -592,7 +615,7 @@ export function truncate(text: string, width: number, mode: TruncateMode = 'elli
     return text;
   }
 
-  const { head, marker, tail } = cutAt(width, mode);
+  const { head, marker, tail } = cutAt(width, mode, opts);
 
   return cut(tokenize(text), head, marker, tail);
 }
@@ -632,38 +655,47 @@ export interface Cut {
  * catches.
  *
  * `clip` cuts and marks nothing, which is CSS's default and what a caller wants
- * when the edge itself says there is more. The other three keep one column back
- * for the ellipsis, so a width of one is the ellipsis alone -- and a width that is
- * no width keeps nothing at all, which is what makes this safe to ask before
- * anything has checked.
+ * when the edge itself says there is more. The other three keep the marker's
+ * columns back -- one for `…`, three for `ascii`'s `...` -- so a width of exactly
+ * the marker is the marker alone, a narrower one has no room to mark the cut and
+ * is clipped, and a width that is no width keeps nothing at all, which is what
+ * makes this safe to ask before anything has checked.
  *
  * @param width - The most columns the line may take.
  * @param mode - Where the mark goes. `ellipsis` by default.
+ * @param opts - `ascii` to mark the cut with `...`.
  * @returns How to divide the budget.
  */
-export function cutAt(width: number, mode: TruncateMode = 'ellipsis'): Cut {
+export function cutAt(
+  width: number,
+  mode: TruncateMode = 'ellipsis',
+  opts: TruncateOptions = {}
+): Cut {
   // `NaN` fails every comparison, so it is asked about first rather than falling
   // through to a head of `NaN` columns: the rule `truncate()` already records
   if (!(width > 0)) {
     return { head: 0, marker: '', tail: 0 };
   }
-  if (mode === 'clip') {
+  const marker = opts.ascii === true ? ASCII_ELLIPSIS : ELLIPSIS;
+  // every character of either marker is one column
+  const room = width - marker.length;
+  if (mode === 'clip' || room < 0) {
     return { head: width, marker: '', tail: 0 };
   }
-  if (width === 1) {
-    return { head: 0, marker: ELLIPSIS, tail: 0 };
+  if (room === 0) {
+    return { head: 0, marker, tail: 0 };
   }
   if (mode === 'ellipsis-start') {
-    return { head: 0, marker: ELLIPSIS, tail: width - 1 };
+    return { head: 0, marker, tail: room };
   }
   if (mode === 'ellipsis-middle') {
     // the head keeps the odd column, because the beginning of a path or an
     // identifier is what says which one it is
-    const tail = Math.floor((width - 1) / 2);
-    return { head: width - 1 - tail, marker: ELLIPSIS, tail };
+    const tail = Math.floor(room / 2);
+    return { head: room - tail, marker, tail };
   }
 
-  return { head: width - 1, marker: ELLIPSIS, tail: 0 };
+  return { head: room, marker, tail: 0 };
 }
 
 /**

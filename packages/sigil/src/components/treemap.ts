@@ -1094,7 +1094,9 @@ export function paintTreemap<T, K>(
     if (end - start < 3) {
       continue;
     }
-    const label = cutLine(formatLine(opts.label, tile, end - start), end - start, ascii);
+    const label = truncate(formatLine(opts.label, tile, end - start), end - start, 'ellipsis', {
+      ascii,
+    });
     if (stringWidth(label) === 0) {
       continue;
     }
@@ -1277,18 +1279,6 @@ function paintAsciiCells<T, K>(
 }
 
 /**
- * A line cut to a width, as `truncate()` cuts it -- and with `ascii`, ending in
- * `...` rather than `…`. A width of three or less has no room for the dots and a
- * letter, so there the line is clipped and nothing marks it.
- */
-function cutLine(text: string, width: number, ascii: boolean): string {
-  if (!ascii || stringWidth(text) <= width) {
-    return truncate(text, width);
-  }
-  return width > 3 ? `${truncate(text, width - 3, 'clip')}...` : truncate(text, width, 'clip');
-}
-
-/**
  * Each tile's colour as the app names it, in `tiles` order: an item's own, and
  * for a tile of gathered items the colour covering the most size among them, the
  * first of them winning a tie -- which, largest first, is the largest item's.
@@ -1420,7 +1410,9 @@ export function Treemap<T, K = T>(props: TreemapProps<T, K>): Element {
       if (i >= box.height) {
         break;
       }
-      const cut = cutLine(formatLine(String, line), Math.max(0, box.width - 2), ascii);
+      const cut = truncate(formatLine(String, line), Math.max(0, box.width - 2), 'ellipsis', {
+        ascii,
+      });
       const left = box.x + Math.max(1, Math.floor((box.width - stringWidth(cut)) / 2));
       painter.text(left, top + i, cut, { fg: DEFAULT_COLOR });
     }

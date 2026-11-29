@@ -1,5 +1,11 @@
 import { stringWidth } from '../../src/width/index.js';
-import { cutAt, ELLIPSIS, truncate, type TruncateMode } from '../../src/wrap/index.js';
+import {
+  ASCII_ELLIPSIS,
+  cutAt,
+  ELLIPSIS,
+  truncate,
+  type TruncateMode,
+} from '../../src/wrap/index.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -194,5 +200,48 @@ describe('cutAt()', () => {
         }
       }
     }
+  });
+});
+
+describe('truncate() and cutAt() with an ASCII marker (SIG-509)', () => {
+  const MODES: readonly TruncateMode[] = ['ellipsis', 'ellipsis-start', 'ellipsis-middle'];
+
+  it('should mark the cut with three dots, kept back from the width', () => {
+    expect(truncate('abcdefgh', 6, 'ellipsis', { ascii: true })).to.equal('abc...');
+    expect(truncate('abcdefgh', 6, 'ellipsis-start', { ascii: true })).to.equal('...fgh');
+    expect(truncate('abcdefgh', 6, 'ellipsis-middle', { ascii: true })).to.equal('ab...h');
+    expect(cutAt(6, 'ellipsis-middle', { ascii: true })).to.deep.equal({
+      head: 2,
+      marker: ASCII_ELLIPSIS,
+      tail: 1,
+    });
+  });
+
+  it('should leave text that fits, and clip as it always does', () => {
+    expect(truncate('abc', 3, 'ellipsis', { ascii: true })).to.equal('abc');
+    expect(truncate('abcdef', 4, 'clip', { ascii: true })).to.equal('abcd');
+    // and `ascii: false` is the one-column ellipsis
+    expect(truncate('abcdef', 4, 'ellipsis', { ascii: false })).to.equal('abc…');
+  });
+
+  it('should be the dots alone at three columns, and clip what has no room for them', () => {
+    for (const mode of MODES) {
+      expect(truncate('abcdef', 3, mode, { ascii: true }), mode).to.equal('...');
+      expect(truncate('abcdef', 2, mode, { ascii: true }), mode).to.equal('ab');
+      expect(truncate('abcdef', 1, mode, { ascii: true }), mode).to.equal('a');
+    }
+    expect(truncate('abcdef', 0, 'ellipsis', { ascii: true })).to.equal('');
+  });
+
+  it('should never be wider than the width, nor carry anything but ASCII it was not handed', () => {
+    for (const mode of MODES) {
+      for (let width = 0; width <= 12; width++) {
+        const cut = truncate('abcdefghijkl-mn', width, mode, { ascii: true });
+        expect(stringWidth(cut), `${mode} at ${width}`).toBeLessThanOrEqual(width);
+        expect(cut, `${mode} at ${width}`).toMatch(/^[\x20-\x7e]*$/);
+      }
+    }
+    // a wide cluster that straddles the edge is dropped, as with the ellipsis
+    expect(truncate('ab漢字cd', 6, 'ellipsis', { ascii: true })).to.equal('ab...');
   });
 });

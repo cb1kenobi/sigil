@@ -2358,13 +2358,14 @@ describe('Treemap in ASCII (SIG-509)', () => {
     expect(m.screen()).toContain('nothi...');
   });
 
-  it('should cut a name with three dots, and clip one with no room for them', async () => {
+  it("should cut a name with truncate()'s three dots, alone where there are three columns", async () => {
     const long = { ...PAIR_PROPS, ascii: true, label: () => 'abcdefghijkl', root: LONE };
     const wide = await mount(long, { columns: 8, rows: 3 });
     expect(wide.term.viewport[0]).toBe('abc...#|');
     expect(wide.term.viewport[2]).toBe('-------+');
     const narrow = await mount(long, { columns: 5, rows: 3 });
-    expect(narrow.term.viewport[0]).toBe('abc#|');
+    // three columns are the dots alone, as one column is `…` alone
+    expect(narrow.term.viewport[0]).toBe('...#|');
   });
 
   it('should draw a tile of one item solid and a tile of many dotted, edged in lines', async () => {
