@@ -8,6 +8,7 @@
 
 import debug from '../debug/index.js';
 import { __ } from '../i18n/index.js';
+import { runStream } from '../output.js';
 import { cache } from '../paths.js';
 import { getQuiet } from '../style/output.js';
 import type { Schema } from '../types.js';
@@ -42,7 +43,12 @@ function on(value: string | undefined): boolean {
  * @returns The reason, for the debug log.
  */
 export function skipReason(environment: UpdateEnvironment = {}): string | undefined {
-  const { env = process.env, stderr = process.stderr } = environment;
+  // the running call's sink where `main()` was handed one (SIG-745): a host's sink is
+  // no terminal, so a captured run fetches nothing and writes no notice into it
+  const {
+    env = process.env,
+    stderr = runStream('stderr') as UpdateEnvironment['stderr'] & object,
+  } = environment;
 
   if (stderr.isTTY !== true) {
     return 'stderr is not a terminal';
@@ -168,7 +174,8 @@ export async function beginUpdateCheck(
       log(`Update check failed: ${errorMessage(err)}`);
       return undefined;
     });
-    const stderr = environment.stderr ?? process.stderr;
+    const stderr =
+      environment.stderr ?? (runStream('stderr') as NonNullable<UpdateEnvironment['stderr']>);
 
     return async (): Promise<void> => {
       try {

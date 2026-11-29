@@ -60,6 +60,25 @@ export type AppOptions = {
   locale?: string;
   schema?: Schema;
   settings?: Settings;
+  /**
+   * Where this call writes a rendered error and the update notice, in place of
+   * `process.stderr` (SIG-745). See `stdout`.
+   */
+  stderr?: { write(text: string): unknown };
+  /**
+   * Where this call writes help, `--version`, a formatted result and anything a
+   * command prints through `writeOut()`, in place of `process.stdout` (SIG-745).
+   *
+   * For a host that runs commands inside a screen of its own -- a full-screen
+   * shell over the app -- and has to capture what the run printed. A Node stream
+   * or anything with a `write(text)` method. Held for the length of the call, the
+   * way `importModule` is, and inherited by a `main()` nested inside it that names
+   * none. What it does not catch is the command's own `console.log()` or
+   * `process.stdout.write()`, which are the command's to send somewhere; a host
+   * captures the console with `captureConsole()`. A value with no `write()` is a
+   * `TypeError` on the error path.
+   */
+  stdout?: { write(text: string): unknown };
 };
 
 /**

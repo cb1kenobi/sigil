@@ -875,7 +875,9 @@ makes it testable with a fixture directory and no bundler at all.
     exported `const`, a name bound twice, one assigned, passed to a call, captured
     or read by a member -- **is still a schema of its own**, and a module with it
     and a second literal still says `found 2 schemas` and reads nothing. The
-    catalog check still takes the first literal, which is the base.
+    catalog check took the first literal, which is the base, until SIG-737 gave it
+    the same rule: it says `found 2 schemas` too and checks nothing (the entry on
+    SIG-737 and SIG-738 below).
   - **A const that is only spread but whose content is not read** -- an object
     literal under `commands`, an accessor -- is left out when it is spread inside
     a literal that has the key **and every spread of it is inside a literal
@@ -1101,8 +1103,9 @@ makes it testable with a fixture directory and no bundler at all.
     spread, **only where the schema spells no plain key of its own** (a base with a
     getter under a schema that writes `commands` after it was a second schema, and
     the plain one is what runs). **Not followed:** a two-argument wrapper, a `let`,
-    a second spread level, a spread of a literal written in place or of a
-    conditional, a wrapped base, and a computed `['commands']`. A plain `commands: x`
+    a spread of a conditional and a wrapped base; a second spread level, a spread of
+    a literal written in place and a computed `['commands']` were followed by
+    SIG-738, the entry below. A plain `commands: x`
     is claimed wherever a literal writes one, and the first version claimed an
     accessor the same way -- review found that a helper `{ commands() {} }` read by
     a member, or a getter in a literal nested in a `run`, turned a working app into
@@ -1156,6 +1159,68 @@ makes it testable with a fixture directory and no bundler at all.
   `discover/shared-base`. Each was sabotaged: removing the claim fails the first
   two groups and the getter's build test, and emptying `writtenKeys()` fails
   all of the third.
+
+  **Two schemas mean neither for the catalogs as for the commands, and a getter of
+  `commands` is followed as far as the runtime reads it without guessing (SIG-737,
+  SIG-738).** Follow-ups of the entry above, from its review.
+
+  - **`soleSchemaWith()` in `bindings.ts` is the one rule: a schema only where
+    there is exactly one (SIG-737).** `readAppCommands()` already warned over two
+    and read nothing, while `readAppCatalogs()` checked `schemas[0]`, so a module
+    with two exported literals holding `locales` -- or an export and what `main()`
+    is given -- checked whichever came first in the source. Both ask the one
+    function now. The catalog warning is `found 2 schemas in this module that
+    declare "locales", so the catalogs are not checked`, at the second, as the
+    commands one is, with `declared` `true` and no catalogs. It names no flag,
+    because there is none that picks a schema's catalogs. **The files are still
+    collected, from every candidate**, through the loader reads the check itself
+    makes: `files` is what stops `--out` emptying a directory the bundle imports a
+    catalog from, and the bundle imports whichever loaders the schema it runs
+    holds, so dropping them with the check would make the clean guard forget a
+    catalog it kept before. Keeping more than one schema's files errs towards
+    refusing to clean, which is the safe side. **A helper literal with a plain
+    `locales` key counts as a candidate**, an `Intl` options object such as
+    `{ locales: ['en-US'] }` at the top level included, so one beside the schema
+    gets this warning; the `commands` reader has always counted a helper with a
+    plain `commands` the same way, and before this the check read whichever came
+    first, which for a helper above the schema was the helper, and then said its
+    `locales` were computed. Moving the key into the call that uses it, or
+    renaming it, is the way out.
+  - **Followed now (SIG-738):** a computed accessor written as a string, `get
+    ['commands']() {}`, and a spread of a literal written in place,
+    `...{ get commands() {} }` -- `spellsAccessor()` reads `flatten()`'s list, the
+    one definition of what an object literal spells, under which `['path']` was
+    already `path` -- and a base **any number of levels deep**: `exportedParts()`
+    walks the bases of a base with the first level's condition at each, that what
+    spreads it spells no plain key, and a set of what it has visited ends a cycle
+    of consts spreading each other (a `ReferenceError` from source, and a walk that
+    has to end anyway).
+  - **Not followed, on purpose:** a `let`, which can be reassigned before the
+    module runs -- the rule `export default cmd` already has for the `desc` lift --
+    and a wrapper called with two arguments, since which of them is the schema is
+    the wrapper's business and the unwrap stops at exactly one argument for that
+    reason. A spread of a conditional and a wrapped base stay as they were, a
+    conditional because literals are read and expressions are not evaluated.
+  - **What stays unfollowed is pointed at rather than called absent.**
+    `unclaimedAccessor()` finds the first getter or method of `commands` in the
+    module when no schema with `commands` was found, `readAppCommands()` returns
+    where it is as `accessor`, and `sigil check` and `sigil build` give the `no
+    "commands" found` error **there**, saying the getter is not in an object the
+    build takes for the schema and could not be read at build time if it were. A
+    helper with a method of that name gets the same sentence, which is true of it
+    too. It is a different message only where the old one fired, so no app gains
+    or loses an error by it: a single-command app with a `run` still says nothing,
+    and the `locales` reader gained no such hint, since a module with no `locales`
+    at all and a helper with a getter of the name is a working app, and a new
+    warning there is the review finding SIG-734 was rewritten for.
+
+  Covered by `claimed the getter of commands in ...` and `did not claim the getter
+  of commands in ..., and said where it is` in `test/build/discover.test.ts`,
+  `should check no catalogs when ... each declare locales` in `test/i18n.test.ts`,
+  and through `sigil check` by `should point at a getter of commands it did not take
+  for the schema` over `discover/let-getter`. Each was sabotaged: reading
+  `schemas[0]` in `soleSchemaWith()`, `object.properties` in `spellsAccessor()`, one
+  level in `exportedParts()` and no `unclaimedAccessor()` each fail their tests.
 
   **A known divergence, not a rule: a built app carries none of the rest of what
   a placeholder declares.** The runtime reads every property off a placeholder

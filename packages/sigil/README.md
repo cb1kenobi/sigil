@@ -113,6 +113,8 @@ await main({
   settings?: Settings,
   importModule?: (url: string) => Promise<unknown>, // defaults to node's import()
   input?: Record<string, unknown>, // values by destination, given as data
+  stdout?: { write(text: string): unknown }, // defaults to process.stdout
+  stderr?: { write(text: string): unknown }, // defaults to process.stderr
 });
 ```
 
@@ -145,6 +147,27 @@ a `default` for its destination.
 ```js
 await main({ argv: ['go'], input: { n: -5, port: 8080 }, schema });
 ```
+
+`stdout` and `stderr` are where this call writes what `main()` writes on the run's
+behalf: help, `--version`, a formatted result and anything a command prints through
+[`writeOut()`](#sigiloutput) on `stdout`, and a rendered error on `stderr`. They are
+for a host that runs commands inside a screen of its own -- a full-screen shell over
+an app's commands, where a write to `process.stdout` would land on the alternate
+screen -- and need to capture what a line printed. Either is a Node stream or
+anything with a `write(text)` method:
+
+```js
+const lines = [];
+await main({ argv, schema, stdout: { write: (text) => lines.push(text) } });
+```
+
+They hold for the length of the call, as `importModule` does, and a `main()` nested
+inside it that names none writes where it was writing, so what a command prints by
+running another app is captured too. They do not catch a command's own
+`console.log()` or `process.stdout.write()`, which are its to send somewhere --
+capture the console with `captureConsole()`. The update notice is not written into
+one: it needs a terminal to be shown on, so a run handed a `stderr` sink does not
+check for updates at all.
 
 ### `errorHandler`, `renderError`, `errorExitCode`, `errorMessage`
 
