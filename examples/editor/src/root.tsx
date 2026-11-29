@@ -40,6 +40,7 @@ export const stylesheet = `
   .palette-row { flex-direction: row; column-gap: 2 }
   .palette-title { flex-direction: row; flex-grow: 1; min-width: 0 }
   .palette-keys { flex-shrink: 0 }
+  .go-to-line { flex-direction: column; row-gap: 1 }
 `;
 
 /**

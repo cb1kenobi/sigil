@@ -1350,6 +1350,29 @@ below with the measurements.
   into the line, so a character of two code units counts two. Without the
   `caret` prop nineteen tests fail.
 
+- **"Go to line" is Ctrl-G, and it is a write to the document's `caret`
+  (SIG-519).** A palette command and a chord ask for a line number in a dialog
+  (`src/go-to-line.ts`) and write `{ line, col: 0 }` to the document's `caret`.
+  The area does the rest -- clamps it, collapses the selection onto it, scrolls it
+  into view -- and the footer reads the same state, so nothing else is told. Ctrl-G
+  because it is VS Code's and Sublime's, and because nothing in the editor had it:
+  the text area reads no Ctrl-G, the root's `onKey` hears only `q` and Escape, and
+  the app's chords were Ctrl-S, Ctrl-W, Ctrl-P and Ctrl-PageUp and PageDown. The
+  field takes a whole number and nothing else; Go, the dialog's default, refuses
+  until it holds one, so Enter on `x` leaves the dialog open rather than closing it
+  having gone nowhere. A number past the last line goes to the last, as VS Code
+  does and as the area would with a caret written past its value. The column is
+  the first, not the one the caret was on: a line is gone to from its start. The
+  focus goes to the area afterwards, which matters only from the tree -- from the
+  area the dialog hands it back anyway -- because a line is gone to to work on it.
+  `line:col` is not read: the ticket asked for a line, and it is one more parse
+  for a reader to learn. The palette calls it "Go to line number" rather than "Go
+  to line" because `rankBy()` breaks a tie by the shorter title, and every query
+  starting `go` ties it with the "Go to <file>" entry of each open tab: the short
+  title ranked first and took the row `should move over the ranking the typing made
+  when an arrow is in the same read` moves Down from, which failed it. `test/go-to-line.test.ts` covers it; dropping the chord,
+  the `disabled`, the clamp or the focus each fails a named test there.
+
 - **One tab row for the life of the editor, over the labels as a function
   (SIG-467).** The first version built a new row whenever a label changed -- a
   file opened or closed, a dirty mark coming or going -- because `tabRowView()`
@@ -1498,8 +1521,7 @@ below with the measurements.
   the Escape the old way, use the same helper now.
 
 - **Not done:** undo, which the area does not have; a new file, a rename and a
-  delete from the tree; a search; reading a file changed on disk again; and
-  a "go to line", which `caret` now makes a few lines of the palette's.
+  delete from the tree; a search; and reading a file changed on disk again.
 
 ### A disk space visualizer, a size-sorted tree beside a treemap (SIG-474)
 

@@ -17,6 +17,7 @@ import {
   shownPath,
   tabLabels,
 } from './documents.ts';
+import { askLine, lineCount } from './go-to-line.ts';
 import { type Command, openPalette } from './palette.ts';
 import { WorkspaceContext } from './workspace.ts';
 import { useApp } from '@ttylabs/sigil/app';
@@ -384,6 +385,41 @@ export function createEditor(): Editor {
     }
   };
 
+  /**
+   * Asks for a line and puts the caret at the start of it, in the file showing,
+   * and gives that file's area the focus: a line is gone to in order to work on
+   * it. Writing the document's `caret` is the whole of the move -- the area clamps
+   * it, collapses the selection onto it and scrolls it into view (SIG-466) -- so
+   * the footer's `Ln x, Col y` follows with nothing else to update.
+   */
+  const goToLine = async (): Promise<void> => {
+    if (busy) {
+      return;
+    }
+    const doc = untrack(current);
+    if (doc === undefined) {
+      status.set('Open a file to go to a line in it');
+      return;
+    }
+    busy = true;
+    let line: number | undefined;
+    try {
+      line = await askLine(
+        { app, input },
+        {
+          line: untrack(() => doc.caret.get()).line + 1,
+          lines: lineCount(untrack(() => doc.value.get())),
+        }
+      );
+    } finally {
+      busy = false;
+    }
+    if (line !== undefined) {
+      doc.caret.set({ col: 0, line: line - 1 });
+      focusSource();
+    }
+  };
+
   /** What the palette offers, worked out when it opens: the open tabs change. */
   const commands = (): Command[] => {
     const list: Command[] = [
@@ -392,6 +428,10 @@ export function createEditor(): Editor {
       { id: 'close', keys: 'ctrl+w', run: () => void close(), title: 'Close tab' },
       { id: 'next', keys: 'ctrl+pagedown', run: () => step(1), title: 'Next tab' },
       { id: 'previous', keys: 'ctrl+pageup', run: () => step(-1), title: 'Previous tab' },
+      // "number" is not decoration: a tie in the ranking goes to the shorter title,
+      // so a bare "Go to line" would rank above the "Go to <file>" entries below
+      // for every query that starts `go`, and Down from it would land on a file
+      { id: 'line', keys: 'ctrl+g', run: () => void goToLine(), title: 'Go to line number' },
       {
         id: 'preview',
         run: () => {
@@ -501,6 +541,9 @@ export function createEditor(): Editor {
     chord('ctrl+p', () => void palette(), 'commands', 7);
     chord('ctrl+pagedown', () => step(1), 'next tab', 1);
     chord('ctrl+pageup', () => step(-1), 'previous tab', 1);
+    // Ctrl-G, as VS Code and Sublime have it, and a chord nothing in the editor
+    // had: the text area reads no Ctrl-G, and neither does the root's `onKey`
+    chord('ctrl+g', () => void goToLine(), 'go to line', 1);
     off.push(
       input.describe('enter', { description: 'open', priority: 4, scope: panels.files }),
       input.describe('escape', { description: 'files', priority: 3, scope: panels.source }),
