@@ -13,8 +13,8 @@
 
 import { __ } from '../i18n/index.js';
 import { cache } from '../paths.js';
-import { run } from './spawn.js';
-import { lstat } from 'node:fs/promises';
+import { exists } from './item.js';
+import { powershell, run } from './spawn.js';
 import { join } from 'node:path';
 
 /**
@@ -395,11 +395,6 @@ export function cacheFile(base: string | undefined, hash: string): string | unde
   return base ? join(base, 'sigil', `trash-${hash.slice(0, 16)}.bin`) : undefined;
 }
 
-/** Windows PowerShell, which every Windows this runs on has, at the path it always has. */
-function powershell(): string {
-  return `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-}
-
 /**
  * Moves a file or a directory to the Recycle Bin.
  *
@@ -507,16 +502,6 @@ function constrained(said: string): boolean {
   return /\b(?:MethodInvocationNotSupportedIn|CannotCreateType)ConstrainedLanguage/.test(text);
 }
 
-/** Whether the item is still where it was: `lstat()`, so a link is asked about and not its target. */
-async function stillThere(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * `trashWindows()` with the cache named rather than found, and saying what became
  * of it -- the seam the tests use, since what is cached is the whole of the
@@ -558,7 +543,7 @@ export async function recycle(
     // none of the first's loading text, and only while the item is still where it
     // was: one that is gone was moved before the process was stopped, and asking
     // would report the move that happened as the failure
-    if (load === 'bytes' && (await stillThere(path))) {
+    if (load === 'bytes' && (await exists(path))) {
       return recycle(path, file, hash, 'compile');
     }
     throw asked;

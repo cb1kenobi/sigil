@@ -145,6 +145,20 @@ export async function mount(
   const bin = tempDir();
   const fake: Files = {
     ...createFiles({ start }),
+    async restore({ original, path }) {
+      // the library's refusal, by its shape: a message naming the path, and the
+      // reason alone as the `cause`, with its code
+      if (await fake.taken(original)) {
+        throw new Error(
+          `Could not restore ${original} from the trash: something is already there`,
+          {
+            cause: Object.assign(new Error('something is already there'), { code: 'EEXIST' }),
+          }
+        );
+      }
+      await rename(path, original);
+      return original;
+    },
     async trash(path) {
       const to = join(bin, basename(path));
       await rename(path, to);
@@ -168,6 +182,7 @@ export async function mount(
     read: counted(real.read),
     real: counted(real.real),
     remove: counted(real.remove),
+    restore: counted(real.restore),
     same: counted(real.same),
     start: real.start,
     taken: counted(real.taken),

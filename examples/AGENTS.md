@@ -1068,6 +1068,25 @@ in half blocks from the start.
   system a `trash` that renames into a directory the test made, and the library's
   own tests cover the platforms.
 
+- **`u` takes the last `t` back, once (SIG-489).** The ticket left it to be
+  decided whether the file examples offer an undo; they do, because a trash that
+  says it "can be taken back from there" and then sends the reader to another
+  program for it is half a promise. It is `restoreFromTrash({ original, path })`
+  over what `trash()` resolved with, which needs no listing and so works on macOS
+  too, where the trash cannot be listed. One step: the last item `t` moved, not a
+  history -- a stack of undos would need a redo and an answer for an undo of a
+  copy or a rename, and the trash is the only operation here the platform keeps
+  a way back from. Nothing else clears it: a rename or a delete of another entry
+  does not touch the trashed item, so `u` still means what it did. A trash that
+  answered `''` (Windows, not saying where) leaves nothing to undo rather than
+  guessing, and the toast does not offer `u`. A refused restore -- something has
+  the name again -- is a warning, as a refused rename is, and `u` stays armed, so
+  moving the newcomer aside and pressing it again works. `u` is in the footer only
+  while it would do something, by an effect that describes it while the item is
+  held, since a key that only says "nothing to take back" is noise there. The
+  fixture's `restore` refuses a taken name with the library's own error shape, so
+  the model's reading of `cause.code` is what is tested.
+
 - **A rename takes a name, never a path.** A `/` is refused everywhere and a `\`
   on Windows, where it separates too, so a rename can never move a file. A name
   that differs only in case is still a rename: on a file system that ignores case
@@ -1685,6 +1704,19 @@ about where the space went.
   scan again: `trash()` moves the item whole or leaves it, so there is nothing to
   read. The guards are the delete's -- not the root, not during a scan, and
   nothing else while it is on its way -- by being one function, `removeSelected()`.
+
+- **`u` takes the last `t` back, as the file manager's does (SIG-489).** The
+  file manager's entry says why. What differs is what comes after: the bytes
+  are back in the tree, so it scans again rather than working out where they
+  go, and the item is selected once the new scan is in the tree. That selection
+  is made in the effect that reloads the tree for a scan, right after
+  `reloadAll()`, rather than by a `pick()` once the rescan has resolved:
+  measured, that one left the cursor on the item's old neighbour, the row the
+  take-down had moved it to, because the new scan's rows are only in the tree
+  once that effect has run. `should take the last trash back on u, scan again,
+  and select what came back` fails both ways -- with that `pick()` instead, and
+  with no selection at all. The delete's guard is held while the restore runs, so
+  `r`, `d` and `t` wait for it.
 
 - **The tree's children are a function, and every scan write reloads them.**
   `TreeListView` keeps what a branch's function returned, by value, until it is

@@ -40,11 +40,11 @@ examples offer it on `t`.
   it three ways. An empty path is a `TypeError`: `resolve('')` is the working
   directory, the last thing to move by accident.
 
-- **It resolves with where the item went.** For a message, and for a test to take
-  exactly that back out. It is not a way to restore: each platform keeps where an
-  item came from in a record of its own beside it, and only its file manager
-  reads that. On Windows it can be empty, in the case the shell recycled an item
-  without handing back the new one.
+- **It resolves with where the item went.** For a message, for a test to take
+  exactly that back out, and -- with the path it was handed -- as the item
+  `restoreFromTrash()` puts back, which is an undo (SIG-489, below). On Windows it
+  can be empty, in the case the shell recycled an item without handing back the
+  new one, and then only `listTrash()` can find it.
 
 #### macOS: `NSFileManager`, not Finder and not a rename
 
@@ -466,6 +466,128 @@ it costs nothing.
   its parent's: moving it is unmounting it.
 - The optional `directorysizes` cache is not written. The spec makes it
   optional, and a file manager that wants it recomputes a missing entry.
+
+#### Taking it back: `listTrash()` and `restoreFromTrash()` (SIG-489)
+
+`listTrash()` reads what is in the trash, with where each item came from and
+when; `restoreFromTrash({ original, path })` puts one back. Both on the same
+subpath, both with the error shape `trash()` has -- the message names the path,
+the `cause` is the reason alone -- through one `failure()` in `index.ts`.
+
+- **An item is the pair of paths, and restoring takes the original from the
+  caller.** Not an id, and not "the record says where": on macOS the record is
+  out of reach (below), so the one restore that works there is moving a path the
+  caller knows back to a path the caller knows, and one shape on every platform
+  is worth more than a richer one on two. A listed item carries the original its
+  record gave; an undo passes the path `trash()` resolved with and the path it
+  handed over. The record is **not** compared with the `original` passed: the
+  freedesktop trash records the parent with its links resolved, so an app that
+  trashed `link/a.txt` would be refused its own undo for passing back what it
+  passed in.
+
+- **It has to be in a trash, beside the platform's record of it, so it is not a
+  general `rename()`.** Linux: the item in a `files/` with
+  `info/<name>.trashinfo` beside it. Windows: a `$R…` with its `$I…`. macOS: an
+  item directly in a `.Trash` or a volume's `.Trashes/<uid>`, which is where
+  `NSFileManager` puts one. The record goes **after** the move, so a move that
+  fails leaves both; one that will not go once the item is back is left -- an
+  orphan the freedesktop spec says to ignore and Explorer shows nothing for --
+  rather than reporting a failure for a restore that happened.
+
+- **Refused while anything has the original path, a dangling link included, with
+  `code` `EEXIST` on the reason.** It never writes over what is there now. The
+  check is `lstat()` and then one `rename()`, so there is a window between them:
+  POSIX `rename()` replaces a file, and libuv's on Windows passes
+  `MOVEFILE_REPLACE_EXISTING`, so a file that appears in that window is replaced.
+  `node:fs` has no `RENAME_NOREPLACE`, which is the trash side's limit too
+  (review round 1 below). The directory it goes back into is made when it has
+  gone, the way a file manager's restore makes it. One `rename()`, so an item
+  whose original is now on another device -- a drive letter that names another
+  drive, a directory that became a mount point -- stays in the trash with
+  `EXDEV`: the same never-copy rule as the move in.
+
+- **macOS: restoring works without Full Disk Access, and listing does not and
+  would not with it.** Measured as of this change on macOS 27, from a terminal
+  without the access: `readdir()` of `~/.Trash` is `EPERM`, a read of its
+  `.DS_Store` is `EPERM`, and `rename()` of a known path inside it back out
+  succeeds -- which the real-trash tests exercise on every Mac run. A trashed
+  item carries no attribute naming where it came from (`xattr -l` shows only
+  `com.apple.macl` and `com.apple.provenance`); Finder keeps that in the
+  `.DS_Store`, in its own undocumented format. So `listTrash()` throws on macOS,
+  always, with `code` `ENOTSUP`, and the message says both halves: the access is
+  needed to read the Trash, and the origins are Finder's even then. It does not
+  tell anybody to grant the access, because granting it would not make a list
+  that can say where an item goes back to -- and an empty list would say the
+  Trash is empty. Finder's put-back record for a restored item is left behind, and
+  cannot be written without the access either; Finder offers Put Back only for an
+  item still in the Trash.
+
+- **Linux: the home trash and every mount's, read with the checks the trash side
+  makes, and nothing made.** The home trash is read where it is a real
+  directory with real `files/` and `info/`. A mount's `.Trash/$uid` is read
+  where `sharedUsable()` would let `trashFreedesktop()` use it -- a real, sticky
+  `.Trash` made by someone the user can trust -- and both it and `.Trash-$uid`
+  only where they are the user's own and hold real directories; the trash side's
+  `ownDir()` makes them, the listing only asks. The mounts are
+  `/proc/self/mounts`, less the kernel's own file systems and `autofs`, whose top
+  a `lstat()` would mount. The walk up that `trashFreedesktop()` uses finds one
+  item's mount and cannot list them all, so where there is no `/proc` -- a BSD
+  without `procfs` -- only the home trash is read; that is a gap, not an error.
+  A mount whose server has gone can hang the `lstat()` of its top, which is what
+  `gio` does too. A trash reached by two paths, a bind mount, is read once, by
+  device and inode.
+
+  A record is read by the spec: only the `[Trash Info]` group, the first `Path=`
+  and `DeletionDate=` in it, the path URL-decoded and read against the directory
+  the trash is in when it is relative (`$XDG_DATA_HOME` for the home trash, the
+  top of the mount otherwise). A record with no item in `files/`, or whose path
+  does not decode, is left out, since there is nothing to put back or nowhere to
+  put it. A date that is missing or not on the calendar keeps the item, with no
+  `deleted`: it can still go back. The date is local time, built with
+  `setFullYear()` because `new Date(y, …)` reads a year under 100 as the 1900s,
+  the trap `daysInMonth()` records at the root. The optional `directorysizes`
+  cache is not touched by a restore: an entry for a name no longer there is one a
+  file manager ignores, and the trash side never writes it.
+
+- **Windows: the `$I` records, read with `node:fs`, and not the shell's Recycle
+  Bin folder.** The ticket allowed either. The shell's folder names an item by
+  its display name, which drops the extension where Explorer is set to hide them,
+  and its restore is a context-menu verb that opens a dialog when the original
+  path is taken -- the one case a restore here must refuse without asking. The
+  records are plain: eight bytes of version, the size, a `FILETIME`, then the
+  path in UTF-16 -- in a fixed field of 260 characters for version 1 (Vista to
+  8.1), after a four-byte length for version 2 (10 on). `parseRecord()` reads
+  both and nothing else. Restoring is a rename of the `$R…` and an unlink of the
+  `$I…`, which is all Explorer's own restore leaves behind.
+
+  Where the records are needs the user's SID and the drives, and both come from
+  one PowerShell run with no C# in it: `whoami /user` for the SID, and
+  `[IO.DriveInfo]::GetDrives()` for the fixed and removable drives that are
+  ready. Not every drive letter asked with `readdir()`, because a mapped network
+  drive has no bin and asking for one waits out the server's timeout, and a card
+  reader with no card is not ready. Plain text out, since a SID and a drive root
+  are ASCII whatever the code page. Under Constrained Language Mode the
+  `DriveInfo` call is refused and the listing fails with that, rather than
+  answering empty; `trash()` itself does not run there either (above). A bin that
+  is not there is a drive nothing was recycled on and is skipped; any other
+  failure to read one is thrown, for the reason macOS throws.
+
+- **Newest first,** an item with no date last and the path between two that
+  tie, so two listings of one trash agree.
+
+- **Tested without touching a real trash, except to undo what the test did.**
+  `test/trash-restore.test.ts` lists and restores over freedesktop trashes in a
+  temp directory -- the home one, a mount's `.Trash-$uid` and a sticky `.Trash`,
+  by the device function the trash side is tested with and a `mounts` seam --
+  reads `$I` records it wrote to the layout into a directory shaped like a
+  drive's bin, on every platform, and runs the public functions as Linux and as
+  macOS by stubbing the platform. On a Linux runner `listTrash()` also reads the
+  real mounts, and the test keeps only the items under its own directory. In
+  `test/trash.test.ts`, the real Trash on macOS and the real bin on Windows each
+  restore an item the test just trashed, refuse one whose name the test took back,
+  and on Windows list it -- comparing the directory through
+  `realpathSync.native()`, since the shell may record the long form of a temp path
+  node spells short -- and every one of them takes out what is left in a `finally`.
 
 #### Tested on all three, and nothing left behind
 

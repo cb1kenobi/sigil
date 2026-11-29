@@ -131,6 +131,12 @@ export function createModel(): Model {
    * back on screen when it ends.
    */
   let deleting = false;
+  /** What to select once the next scan is in the tree: what `u` took back. */
+  let reselect: string | undefined;
+  /** The last item `t` moved, while `u` can take it back: one step, and only from a trash that said where it went. */
+  const trashed = new State<{ name: string; original: string; path: string } | undefined>(
+    undefined
+  );
   onCleanup(() => {
     disposed = true;
     running?.abort();
@@ -463,6 +469,11 @@ export function createModel(): Model {
       }
       if (trashing) {
         where = await disk.trash(node.path);
+        // Windows can recycle an item without saying where it went, and an item
+        // with no path in the trash is not one `u` can name
+        trashed.set(
+          where === '' ? undefined : { name: node.name, original: node.path, path: where }
+        );
       } else {
         await disk.remove(node.path);
       }
@@ -494,7 +505,7 @@ export function createModel(): Model {
     const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
     if (trashing && (where === '' || isInside(fold(where), fold(found.root.path)))) {
       void rescan(true);
-      toast(`Moved ${node.name} to the trash`, 'success');
+      toast(movedLine(node.name), 'success');
       return;
     }
     // the cursor goes to the next item in the same directory, or the one before
@@ -516,11 +527,62 @@ export function createModel(): Model {
       status.set(
         `Moved ${printable(node.name)} to the trash: ${formatSize(freed)}, freed when it is emptied`
       );
-      toast(`Moved ${node.name} to the trash`, 'success');
+      toast(movedLine(node.name), 'success');
       return;
     }
     status.set(`Deleted ${printable(node.name)}, freed ${formatSize(freed)}`);
     toast(`Deleted ${node.name}`, 'success');
+  };
+
+  /** What a trash says once it is done, and that `u` takes it back where it can. */
+  const movedLine = (name: string): string =>
+    untrack(() => trashed.get())
+      ? `Moved ${name} to the trash: u takes it back`
+      : `Moved ${name} to the trash`;
+
+  /**
+   * Takes the last item `t` moved back out of the trash: `u`. The bytes come back
+   * into the tree, so it scans again, and the selection goes to what came back.
+   * The delete's guard covers it, so `r`, `d` and `t` wait for the disk to answer;
+   * refused, as a warning, while something has its name again, and then still
+   * `u`'s to try.
+   */
+  const undoTrash = async (): Promise<void> => {
+    const last = untrack(() => trashed.get());
+    if (deleting) {
+      return;
+    }
+    if (last === undefined) {
+      toast('Nothing to take back', 'warning');
+      return;
+    }
+    deleting = true;
+    let failure: unknown;
+    try {
+      await disk.restore(last);
+    } catch (err) {
+      failure = err;
+    } finally {
+      deleting = false;
+    }
+    if (disposed) {
+      return;
+    }
+    if (failure !== undefined) {
+      const taken =
+        ((failure as Error).cause as NodeJS.ErrnoException | undefined)?.code === 'EEXIST';
+      toast(
+        `Could not take ${last.name} back from the trash: ${reason(failure)}`,
+        taken ? 'warning' : 'error'
+      );
+      return;
+    }
+    trashed.set(undefined);
+    toast(`Took ${last.name} back from the trash`, 'success');
+    // selected once the scan that finds it has reached the tree's rows: a
+    // selection the rows do not have yet is one the list puts back on a row it has
+    reselect = last.original;
+    void rescan(true);
   };
 
   // -- keys -------------------------------------------------------------------
@@ -533,6 +595,8 @@ export function createModel(): Model {
       void removeSelected('delete');
     } else if (key.name === 't') {
       void removeSelected('trash');
+    } else if (key.name === 'u') {
+      void undoTrash();
     } else if (key.name === 'backspace') {
       zoomOut();
     } else {
@@ -558,6 +622,18 @@ export function createModel(): Model {
     say('backspace', 'map up', 2);
     say('d', 'delete', 2);
     say('t', 'trash', 2);
+    // listed only while there is something to take back, so the footer does not
+    // offer a key that would only say there is nothing to do
+    createEffect(() => {
+      if (trashed.get()) {
+        const off = input.describe('u', {
+          description: 'undo trash',
+          priority: 2,
+          scope: given.panes,
+        });
+        onCleanup(off);
+      }
+    });
     // `r` is a fallback: it comes after the focused element, so a dialog keeps
     // it, and it runs with nothing focused. `q` is the runner's
     const askedRescan = (): void => {
@@ -578,8 +654,13 @@ export function createModel(): Model {
     // delete or a rescan is a new tree under the same paths: every read is out of
     // date, and the open ones are read again over the tree as it is now
     createEffect(() => {
-      scan.get();
+      const found = scan.get();
       untrack(() => treeListControl<string>(given.tree)?.reloadAll());
+      const path = reselect;
+      if (found !== undefined && path !== undefined && findNode(found.root, path) !== undefined) {
+        reselect = undefined;
+        untrack(() => pick(path));
+      }
     });
 
     // a selection the tree does not show yet -- a click on the map, a rescan --

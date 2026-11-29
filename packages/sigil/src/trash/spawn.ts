@@ -35,3 +35,12 @@ export function run(file: string, args: string[], env?: Record<string, string>):
     );
   });
 }
+
+/**
+ * Windows PowerShell, which every Windows this runs on has, at the path it always
+ * has -- never a `PATH` lookup, since Windows searches the working directory
+ * first and a `powershell.exe` dropped there would run.
+ */
+export function powershell(): string {
+  return `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}

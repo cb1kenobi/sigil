@@ -11,7 +11,7 @@ import {
 } from './fixture.ts';
 import type { Element } from '@ttylabs/sigil/element';
 import { KEYS } from '@ttylabs/sigil/testing';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -394,6 +394,82 @@ for (const [syntax, App] of [
         expect(trashed).toStrictEqual([join(work, 'docs')]);
         expect(m.screen()).toMatch(/❯ src\//);
         expect(m.screen()).toMatch(/Moved docs to the trash/);
+        m.app.exit(0);
+      },
+      LONG
+    );
+
+    it(
+      'should take the last trash back on u, and list u only while there is one to take back',
+      async () => {
+        const { work } = workspace();
+        // wide enough for the footer to reach `u` beside a toast
+        const m = await mount(App, work, { columns: 160 });
+        await m.press('u');
+        expect(m.screen()).toMatch(/Nothing to take back/);
+        expect(m.screen()).not.toMatch(/undo trash/);
+
+        await m.press('t', KEYS.enter);
+        expect(existsSync(join(work, 'docs'))).toBe(false);
+        expect(m.screen()).toMatch(/Moved docs to the trash: u takes it back/);
+        expect(m.screen()).toMatch(/u undo trash/);
+
+        await m.press('u');
+        expect(readFileSync(join(work, 'docs', 'guide.md'), 'utf8')).toMatch(/^# Guide/);
+        // back in the directory on screen, with the cursor on it
+        expect(m.screen()).toMatch(/❯ docs\//);
+        expect(m.screen()).toMatch(/Took docs back from the trash/);
+        expect(m.screen()).not.toMatch(/undo trash/);
+
+        // one step: the trash it took back is not taken back twice
+        await m.press('u');
+        expect(m.screen()).toMatch(/Nothing to take back/);
+        m.app.exit(0);
+      },
+      LONG
+    );
+
+    it(
+      'should leave the entry in the trash and keep u when something has its name again',
+      async () => {
+        const { work } = workspace();
+        const m = await mount(App, work, { columns: 160 });
+        await m.press('t', KEYS.enter);
+        mkdirSync(join(work, 'docs'));
+
+        await m.press('u');
+        expect(m.screen()).toMatch(/Could not take docs back from the trash:/);
+        // what took the name is left alone, and the trashed one is still to come
+        expect(existsSync(join(work, 'docs', 'guide.md'))).toBe(false);
+        expect(m.screen()).toMatch(/u undo trash/);
+
+        rmSync(join(work, 'docs'), { recursive: true });
+        await m.press('u');
+        expect(existsSync(join(work, 'docs', 'guide.md'))).toBe(true);
+        m.app.exit(0);
+      },
+      LONG
+    );
+
+    it(
+      'should offer no undo for a trash that did not say where it went',
+      async () => {
+        const { work } = workspace();
+        const m = await mount(App, work, {
+          // Windows, recycling an item without handing back the new one
+          wrap: (files) => ({
+            ...files,
+            trash: async (path) => {
+              await files.trash(path);
+              return '';
+            },
+          }),
+        });
+        await m.press('t', KEYS.enter);
+        expect(existsSync(join(work, 'docs'))).toBe(false);
+        expect(m.screen()).not.toMatch(/u takes it back|undo trash/);
+        await m.press('u');
+        expect(m.screen()).toMatch(/Nothing to take back/);
         m.app.exit(0);
       },
       LONG

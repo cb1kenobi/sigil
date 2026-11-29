@@ -144,6 +144,10 @@ export function createModel(): Model {
   /** Why the directory the manager was started in could not be opened. */
   const problem = new State('');
   const clip = new State<Clip | undefined>(undefined);
+  /** The last entry `t` moved, while `u` can take it back: one step, and only from a trash that said where it went. */
+  const trashed = new State<{ name: string; original: string; path: string } | undefined>(
+    undefined
+  );
   const preview = new State<PreviewFor>({
     ...NOTHING,
     preview: { kind: 'note', note: 'Loading...' },
@@ -479,10 +483,15 @@ export function createModel(): Model {
         if (trashing) {
           // `trash()` puts the whole path in its message and the reason alone in
           // its `cause`, which is what fits beside the name
-          await files.trash(entry.path).catch((err: Error) => {
+          const where = await files.trash(entry.path).catch((err: Error) => {
             const why = err.cause instanceof Error ? err.cause.message : err.message;
             throw new Error(`Could not move ${entry.name} to the trash: ${why}`);
           });
+          // Windows can recycle an item without saying where it went, and an item
+          // with no path in the trash is not one `u` can name
+          trashed.set(
+            where === '' ? undefined : { name: entry.name, original: entry.path, path: where }
+          );
         } else {
           await files.remove(entry.path);
         }
@@ -491,10 +500,44 @@ export function createModel(): Model {
           clip.set(undefined);
           status.set('');
         }
-        return trashing ? `Moved ${entry.name} to the trash` : `Deleted ${entry.name}`;
+        if (!trashing) {
+          return `Deleted ${entry.name}`;
+        }
+        return untrack(() => trashed.get())
+          ? `Moved ${entry.name} to the trash: u takes it back`
+          : `Moved ${entry.name} to the trash`;
       },
       // a trash that was refused left the entry where it was, and the cursor on it
       () => (gone ? neighbour : entry.name)
+    );
+  };
+
+  /**
+   * Takes the last entry `t` moved back out of the trash: `u`. Refused, as a
+   * warning, while something has its name again, and then still `u`'s to try once
+   * that has moved; the cursor lands on it when it comes back into the directory
+   * on screen.
+   */
+  const undoTrash = (): void => {
+    const last = trashed.get();
+    if (!last) {
+      toast('Nothing to take back', 'warning');
+      return;
+    }
+    let back = false;
+    void act(
+      async () => {
+        await files.restore(last).catch((err: Error) => {
+          const cause = err.cause as NodeJS.ErrnoException | undefined;
+          const why = cause instanceof Error ? cause.message : err.message;
+          const message = `Could not take ${last.name} back from the trash: ${why}`;
+          throw cause?.code === 'EEXIST' ? new Refused(message) : new Error(message);
+        });
+        back = true;
+        trashed.set(undefined);
+        return `Took ${last.name} back from the trash`;
+      },
+      () => (back && dirname(last.original) === untrack(() => dir.get()) ? last.name : undefined)
     );
   };
 
@@ -547,6 +590,8 @@ export function createModel(): Model {
         void deleteEntry('delete');
       } else if (name === 't') {
         void deleteEntry('trash');
+      } else if (name === 'u') {
+        undoTrash();
       } else {
         return;
       }
@@ -592,6 +637,18 @@ export function createModel(): Model {
     say(panels.current, 'r', 'rename', 2);
     say(panels.current, 'd', 'delete', 2);
     say(panels.current, 't', 'trash', 2);
+    // listed only while there is something to take back, so the footer does not
+    // offer a key that would only say there is nothing to do
+    createEffect(() => {
+      if (trashed.get()) {
+        const off = input.describe('u', {
+          description: 'undo trash',
+          priority: 2,
+          scope: panels.current,
+        });
+        onCleanup(off);
+      }
+    });
     say(panels.preview, 'h', 'back');
     say(given.filterBar, 'enter', 'keep');
     say(given.filterBar, 'escape', 'clear');

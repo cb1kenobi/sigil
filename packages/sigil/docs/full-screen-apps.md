@@ -457,6 +457,14 @@ beside `d` for a delete. Each asks first with `confirmModal()`, which starts on
 Yes unless it is passed `initial: 'no'`. The trash's question starts on Yes and
 the delete's on No, because only the trash can be undone.
 
+**And offer the undo.** `trash()` resolves with where the item went, and that
+path with the one you handed it is what `restoreFromTrash()` takes to put the
+item back -- on every platform, macOS included, where the trash cannot be
+listed. Both examples keep the last item `t` moved and take it back on `u`,
+listing `u` in the footer only while there is something to take back. A restore
+is refused while something has the item's name again, and the item stays in the
+trash, so `u` is still there to try once it has moved.
+
 ## Which example to read
 
 The [examples](../../../examples) are complete apps built the way `hello` is,

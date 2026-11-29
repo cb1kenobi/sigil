@@ -34,6 +34,7 @@ The column you are in:
 | `r`                | Rename, in a dialog                                              |
 | `d`, Delete        | Delete, after a confirm that starts on No                        |
 | `t`                | Move to the trash, after a confirm that starts on Yes            |
+| `u`                | Take the last entry `t` moved back out of the trash              |
 
 Anywhere:
 
@@ -67,6 +68,10 @@ back to the column. The footer lists the keys of whatever has the focus.
   the freedesktop trash a Linux desktop reads -- where it can be taken back, so
   its confirm starts on Yes. Where the trash will not take it, it stays where it
   is and the reason is shown: it is never deleted instead.
+- **Undo** is `u`, once, for the last entry `t` moved: it goes back to where it
+  was. Where something has its name again, it stays in the trash, the reason is
+  shown, and `u` is still there to try once that has moved. The footer lists `u`
+  only while there is something to take back.
 - Neither a copy nor a move puts a directory inside itself.
 
 Copy and move confirm starting on Yes, because nothing they do loses anything

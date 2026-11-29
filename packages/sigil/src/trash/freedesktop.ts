@@ -15,8 +15,9 @@
  */
 
 import { __ } from '../i18n/index.js';
-import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
-import { basename, dirname, extname, join, relative, sep } from 'node:path';
+import { exists, moveBack, type TrashItem } from './item.js';
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 
 /** What {@link trashFreedesktop} is told: the parts of the environment it reads. */
 export interface FreedesktopOptions {
@@ -156,15 +157,28 @@ const STICKY = 0o1000;
  * not there, which must be a real directory and the user's own.
  */
 async function topTrash(top: string, uid: number): Promise<string | undefined> {
-  const shared = join(top, '.Trash');
-  const info = await lstat(shared).catch(() => undefined);
-  if (info?.isDirectory() && info.mode & STICKY && (await trusted(top, info.uid, uid))) {
-    const own = await ownDir(join(shared, String(uid)), uid);
+  if (await sharedUsable(top, uid)) {
+    const own = await ownDir(join(top, '.Trash', String(uid)), uid);
     if (own) {
       return own;
     }
   }
   return ownDir(join(top, `.Trash-${uid}`), uid);
+}
+
+/**
+ * Whether the administrator's `$top/.Trash` may hold the user's trash: a real
+ * directory, with the sticky bit, made by someone {@link trusted}. Asked the same
+ * way by a trash, which then makes `$uid` in it, and by a listing, which makes
+ * nothing.
+ */
+async function sharedUsable(top: string, uid: number): Promise<boolean> {
+  const info = await lstat(join(top, '.Trash')).catch(() => undefined);
+  return (
+    info?.isDirectory() === true &&
+    (info.mode & STICKY) !== 0 &&
+    (await trusted(top, info.uid, uid))
+  );
 }
 
 /**
@@ -199,8 +213,7 @@ async function ownDir(dir: string, uid: number): Promise<string | undefined> {
       return;
     }
   }
-  const info = await lstat(dir).catch(() => undefined);
-  if (!info?.isDirectory() || info.uid !== uid) {
+  if (!(await owned(dir, uid))) {
     return;
   }
   try {
@@ -210,6 +223,12 @@ async function ownDir(dir: string, uid: number): Promise<string | undefined> {
     return;
   }
   return (await realDirs(dir)) ? dir : undefined;
+}
+
+/** Whether a directory is one, rather than a link to one, and the user's own. */
+async function owned(dir: string, uid: number): Promise<boolean> {
+  const info = await lstat(dir).catch(() => undefined);
+  return info?.isDirectory() === true && info.uid === uid;
 }
 
 /**
@@ -277,16 +296,6 @@ async function move(
   }
 }
 
-/** Whether anything, even a dangling link, has this path. */
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * The name an item takes in a trash: its own, then `name.2.ext`, `name.3.ext`.
  * The number goes before the extension so the copy still opens with what the
@@ -332,4 +341,281 @@ export function deletionDate(date: Date): string {
     `${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:` +
     `${two(date.getSeconds())}`
   );
+}
+
+/** What {@link listFreedesktop} is told: the parts of the environment it reads. */
+export interface ListOptions {
+  /** `$XDG_DATA_HOME`, already read, where the home trash lives. Absolute. */
+  readonly dataHome: string;
+  /**
+   * The tops of the mounts to look for a trash at. Read from `/proc/self/mounts`
+   * by default; a test replaces it, since it cannot mount anything.
+   */
+  readonly mounts?: () => Promise<string[]>;
+  /** The user's id, which names a trash at the top of a mount. `process.getuid()` by default. */
+  readonly uid?: number;
+}
+
+/**
+ * Everything in the user's freedesktop trashes: the home trash, and the trash at
+ * the top of every mount that has one the user may use.
+ *
+ * Nothing is made, a trash that is not there is simply not read, and the checks
+ * are the ones `trashFreedesktop()` makes before it uses a trash -- a link where
+ * a directory should be, a shared `.Trash` without the sticky bit or made by
+ * someone the user cannot trust, a `.Trash-$uid` that is not theirs -- so a trash
+ * this would not put an item in is not one it reads either. An entry in `info/`
+ * with no item in `files/`, or whose `Path=` cannot be read, is left out, as the
+ * spec says: the item is what is in the trash, and the record only describes it.
+ *
+ * @param opts - The environment.
+ * @returns Newest first.
+ */
+export async function listFreedesktop(opts: ListOptions): Promise<TrashItem[]> {
+  const trashes: { base: string; dir: string }[] = [];
+  const home = join(opts.dataHome, 'Trash');
+  const homeInfo = await lstat(home).catch(() => undefined);
+  if (homeInfo?.isDirectory() && (await realDirs(home))) {
+    // a relative `Path=` in the home trash is relative to `$XDG_DATA_HOME`
+    trashes.push({ base: opts.dataHome, dir: home });
+  }
+  const uid = opts.uid ?? process.getuid?.();
+  if (uid !== undefined) {
+    const tops = await (opts.mounts ?? procMounts)();
+    const found = await Promise.all(
+      tops.map(async (top) => {
+        const dirs: { base: string; dir: string }[] = [];
+        const own = join(top, '.Trash', String(uid));
+        if ((await sharedUsable(top, uid)) && (await existing(own, uid))) {
+          dirs.push({ base: top, dir: own });
+        }
+        const mine = join(top, `.Trash-${uid}`);
+        if (await existing(mine, uid)) {
+          dirs.push({ base: top, dir: mine });
+        }
+        return dirs;
+      })
+    );
+    trashes.push(...found.flat());
+  }
+  // one trash reached by two paths -- a bind mount, or a mount under the home
+  // trash's own -- is read once
+  const seen = new Set<string>();
+  const items: TrashItem[] = [];
+  for (const trash of trashes) {
+    const { dev, ino } = await lstat(trash.dir, { bigint: true });
+    if (seen.has(`${dev}:${ino}`)) {
+      continue;
+    }
+    seen.add(`${dev}:${ino}`);
+    items.push(...(await readTrash(trash.dir, trash.base)));
+  }
+  return items.sort(newestFirst);
+}
+
+/** A trash at the top of a mount that is there already, and the user's. */
+async function existing(dir: string, uid: number): Promise<boolean> {
+  return (await owned(dir, uid)) && (await realDirs(dir));
+}
+
+/**
+ * Newest first, an item whose record gives no date last, and the path between
+ * two that tie, so that the order is the same on every call.
+ */
+export function newestFirst(a: TrashItem, b: TrashItem): number {
+  const at = a.deleted?.getTime() ?? -Infinity;
+  const bt = b.deleted?.getTime() ?? -Infinity;
+  if (at !== bt) {
+    return at < bt ? 1 : -1;
+  }
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+}
+
+/** The items in one trash. */
+async function readTrash(dir: string, base: string): Promise<TrashItem[]> {
+  const items: TrashItem[] = [];
+  for (const file of await readdir(join(dir, 'info'))) {
+    const name = file.endsWith('.trashinfo') ? file.slice(0, -'.trashinfo'.length) : '';
+    if (name === '') {
+      continue;
+    }
+    const path = join(dir, 'files', name);
+    if (!(await exists(path))) {
+      continue;
+    }
+    let text: string;
+    try {
+      text = await readFile(join(dir, 'info', file), 'utf8');
+    } catch (err) {
+      // restored or emptied between the listing and the read
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        continue;
+      }
+      throw err;
+    }
+    const record = parseTrashInfo(text);
+    if (record === undefined) {
+      continue;
+    }
+    items.push({
+      deleted: record.deleted,
+      original: isAbsolute(record.path) ? record.path : join(base, record.path),
+      path,
+    });
+  }
+  return items;
+}
+
+/**
+ * A `.trashinfo`, read: its `Path=`, URL-decoded, and its `DeletionDate=`.
+ *
+ * Only the keys in the `[Trash Info]` group are read, the first of each, and a
+ * key in another group is not this one. A record whose `Path=` is missing or
+ * holds an escape that does not decode is nothing, since there is nowhere to put
+ * the item back; one whose date is missing or unreadable keeps its path and has
+ * no date.
+ *
+ * @param text - The file's contents.
+ * @returns The path as recorded -- absolute, or relative to the directory the
+ *   trash is in -- and when, or nothing.
+ */
+export function parseTrashInfo(text: string): { deleted?: Date; path: string } | undefined {
+  let group = '';
+  let path: string | undefined;
+  let date: string | undefined;
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    if (line.startsWith('[')) {
+      group = line;
+      continue;
+    }
+    if (group !== '[Trash Info]') {
+      continue;
+    }
+    if (path === undefined && line.startsWith('Path=')) {
+      path = line.slice('Path='.length);
+    } else if (date === undefined && line.startsWith('DeletionDate=')) {
+      date = line.slice('DeletionDate='.length);
+    }
+  }
+  if (path === undefined || path === '') {
+    return;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return;
+  }
+  const deleted = date === undefined ? undefined : readDeletionDate(date);
+  return deleted === undefined ? { path: decoded } : { deleted, path: decoded };
+}
+
+/**
+ * `DeletionDate=` read back: `YYYY-MM-DDThh:mm:ss`, in local time, which is what
+ * {@link deletionDate} writes. Anything after the seconds -- a fraction, a zone
+ * some program added -- is not read. A day the calendar does not have is
+ * nothing rather than the day `Date` would roll it over to.
+ *
+ * Built with `setFullYear()` rather than `new Date(y, ...)`, which maps a year of
+ * 0 to 99 onto 1900 to 1999.
+ */
+export function readDeletionDate(text: string): Date | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(text);
+  if (!m) {
+    return;
+  }
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  if (mo < 1 || mo > 12 || d < 1 || h > 23 || mi > 59 || s > 59) {
+    return;
+  }
+  const date = new Date(0);
+  date.setFullYear(y, mo - 1, d);
+  date.setHours(h, mi, s, 0);
+  return date.getMonth() === mo - 1 && date.getDate() === d ? date : undefined;
+}
+
+/**
+ * File systems that no user keeps a trash on: the kernel's own views and the
+ * automounter, whose top a `lstat()` would mount.
+ */
+const PSEUDO = new Set([
+  'autofs',
+  'binfmt_misc',
+  'bpf',
+  'cgroup',
+  'cgroup2',
+  'configfs',
+  'debugfs',
+  'devpts',
+  'devtmpfs',
+  'efivarfs',
+  'fusectl',
+  'hugetlbfs',
+  'mqueue',
+  'nsfs',
+  'proc',
+  'pstore',
+  'rpc_pipefs',
+  'securityfs',
+  'selinuxfs',
+  'sysfs',
+  'tracefs',
+]);
+
+/**
+ * The tops of the mounts, from `/proc/self/mounts`. Nothing where there is no
+ * such file -- a BSD without `procfs` -- in which case only the home trash is
+ * read: the walk up from an item that `trashFreedesktop()` uses finds one mount,
+ * and there is no portable way to ask for all of them.
+ */
+async function procMounts(): Promise<string[]> {
+  let text: string;
+  try {
+    text = await readFile('/proc/self/mounts', 'utf8');
+  } catch {
+    return [];
+  }
+  const tops = new Set<string>();
+  for (const line of text.split('\n')) {
+    const [, at, type] = line.split(' ');
+    if (at && type && !PSEUDO.has(type)) {
+      // the kernel escapes a space, a tab, a newline and a backslash as three
+      // octal digits
+      tops.add(at.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8))));
+    }
+  }
+  return [...tops];
+}
+
+/**
+ * Moves an item out of a freedesktop trash to where it came from, then removes
+ * its `.trashinfo`.
+ *
+ * The item has to be in a trash's `files/` with its record beside it in `info/`,
+ * which is what tells a trashed item from any other path. The record goes after
+ * the move, never before: a move that fails leaves both, and the trash as it was.
+ * A record that will not go once the item has moved is left -- an orphan the spec
+ * says to ignore -- rather than reporting a failure for a restore that happened.
+ *
+ * @param path - Where the item is, in a trash's `files/`. Absolute.
+ * @param original - Where it goes. Absolute.
+ * @throws If it is not in a trash, or something is at `original` (`code` is
+ *   `EEXIST`), or the move fails. The item stays in the trash.
+ */
+export async function restoreFreedesktop(path: string, original: string): Promise<void> {
+  const files = dirname(path);
+  const info = join(dirname(files), 'info', `${basename(path)}.trashinfo`);
+  if (basename(files) !== 'files' || !(await exists(info))) {
+    throw new Error(__`the trash has no record of it`);
+  }
+  await moveBack(path, original);
+  await unlink(info).catch(() => {});
 }
