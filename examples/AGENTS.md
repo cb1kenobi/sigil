@@ -1085,7 +1085,16 @@ in half blocks from the start.
   while it would do something, by an effect that describes it while the item is
   held, since a key that only says "nothing to take back" is noise there. The
   fixture's `restore` refuses a taken name with the library's own error shape, so
-  the model's reading of `cause.code` is what is tested.
+  the model's reading of `cause.code` is what is tested. The item is read inside
+  the `act()` task, not when `u` is pressed (review round 1): the task waits
+  behind whatever is in the chain, and a trash confirmed just before `u` -- a
+  second of PowerShell on Windows -- is the one to take back, while a second `u`
+  finds nothing. Read at the key, `u` restored the trash before and dropped the
+  one after it, and a double `u` restored one item twice, failing on `ENOENT`.
+  `should take back the trash confirmed just before u, and find nothing for a
+  second u` holds the second trash open while it presses `u` twice. The disk
+  usage example has no such window: its delete guard is set before the trash is
+  awaited, so a `u` pressed while one is on its way does nothing.
 
 - **A rename takes a name, never a path.** A `/` is refused everywhere and a `\`
   on Windows, where it separates too, so a rename can never move a file. A name

@@ -452,6 +452,58 @@ for (const [syntax, App] of [
     );
 
     it(
+      'should take back the trash confirmed just before u, and find nothing for a second u',
+      async () => {
+        const { work } = workspace();
+        // the second trash is held until the test lets it go, the way PowerShell
+        // takes a second on Windows
+        let hold: Promise<void> | undefined;
+        let started!: () => void;
+        const asked = new Promise<void>((resolve) => {
+          started = resolve;
+        });
+        const m = await mount(App, work, {
+          columns: 160,
+          wrap: (files) => ({
+            ...files,
+            trash: async (path) => {
+              if (hold) {
+                started();
+                await hold;
+              }
+              return files.trash(path);
+            },
+          }),
+        });
+        await m.press('t', KEYS.enter);
+        expect(existsSync(join(work, 'docs'))).toBe(false);
+
+        let release!: () => void;
+        hold = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        // the cursor moved to src; trash it, and press u twice while that trash
+        // is still on its way
+        await m.press('t');
+        await m.term.press(KEYS.enter);
+        await asked;
+        await m.term.press('u');
+        await m.term.press('u');
+        release();
+        await m.settle();
+
+        // src came back, docs stayed in the trash, and the second u found nothing
+        expect(existsSync(join(work, 'src', 'main.ts'))).toBe(true);
+        expect(existsSync(join(work, 'docs'))).toBe(false);
+        expect(m.screen()).toMatch(/Took src back from the trash/);
+        expect(m.screen()).toMatch(/Nothing to take back/);
+        expect(m.screen()).not.toMatch(/Could not take/);
+        m.app.exit(0);
+      },
+      LONG
+    );
+
+    it(
       'should offer no undo for a trash that did not say where it went',
       async () => {
         const { work } = workspace();

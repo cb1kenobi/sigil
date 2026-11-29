@@ -517,27 +517,31 @@ export function createModel(): Model {
    * warning, while something has its name again, and then still `u`'s to try once
    * that has moved; the cursor lands on it when it comes back into the directory
    * on screen.
+   *
+   * What to take back is read when the task runs, never when the key is pressed:
+   * the task waits in the chain behind whatever was asked before it, and a trash
+   * confirmed just before `u` -- a second or so of PowerShell on Windows -- is the
+   * one it should take back, as a second `u` should find nothing left.
    */
   const undoTrash = (): void => {
-    const last = trashed.get();
-    if (!last) {
-      toast('Nothing to take back', 'warning');
-      return;
-    }
-    let back = false;
+    let back: { name: string; original: string; path: string } | undefined;
     void act(
       async () => {
+        const last = untrack(() => trashed.get());
+        if (!last) {
+          throw new Refused('Nothing to take back');
+        }
         await files.restore(last).catch((err: Error) => {
           const cause = err.cause as NodeJS.ErrnoException | undefined;
           const why = cause instanceof Error ? cause.message : err.message;
           const message = `Could not take ${last.name} back from the trash: ${why}`;
           throw cause?.code === 'EEXIST' ? new Refused(message) : new Error(message);
         });
-        back = true;
+        back = last;
         trashed.set(undefined);
         return `Took ${last.name} back from the trash`;
       },
-      () => (back && dirname(last.original) === untrack(() => dir.get()) ? last.name : undefined)
+      () => (back && dirname(back.original) === untrack(() => dir.get()) ? back.name : undefined)
     );
   };
 
