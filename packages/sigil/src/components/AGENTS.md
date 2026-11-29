@@ -17311,7 +17311,12 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   ask that waits on it. A sibling in the popup is listed by what its placeholder knows,
   as help lists a command it has not read. An inline command has no module, so it is
   read as declared without a load -- the one thing that skips is a `subcommandLoaded`
-  hook replacing it, which the run still fires. A module that throws is remembered as
+  hook replacing it, which the run still fires. The other side of that: a routed
+  command _is_ loaded by completing it, through `loadCommand()`, so its module's
+  top-level code and the parent's `subcommandLoaded` hook run while the user is only
+  typing, once, before any line has been submitted. It is the same import the run
+  would make and the reason the pause exists, and an app whose modules do work at top
+  level meets it here as it meets it at `--help`. A module that throws is remembered as
   broken and the line offers nothing past it: the run reports the error, in the run's
   words, when somebody presses Enter. The footer cannot wait, so it asks for the load
   and redraws when it lands, through a `State` it reads.
@@ -17356,7 +17361,11 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
 - **`process.exit()` in a command ends the process, and that is documented rather
   than intercepted.** Intercepting means patching a global for the length of a session,
   which every other module in the process would see, and the module that calls it is
-  saying it is done.
+  saying it is done. **Ctrl-C while a command runs is the same**: the line's region and
+  its keys have been given up so the command has the terminal, so a `SIGINT` then is
+  the process's, and with no handler of the app's it ends the session as it would end
+  the bare CLI. Catching it would mean a signal handler for the length of every
+  command, which is a decision about the app's own interrupt.
 - **A quote left open continues the line.** `isContinued` defaults to asking
   `splitWords()` whether the text ends inside a quote or after a lone backslash, which
   is what a shell does; a caller's own `isContinued` wins.
