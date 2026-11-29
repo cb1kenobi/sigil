@@ -1,6 +1,7 @@
 import {
   deletionDate,
   listFreedesktop,
+  mountTops,
   parseTrashInfo,
   readDeletionDate,
   restoreFreedesktop,
@@ -287,6 +288,29 @@ describe.runIf(FREEDESKTOP)('the freedesktop trash, read back', () => {
 
       expect(items).toHaveLength(1);
     });
+  });
+});
+
+describe('the mounts a listing looks for a trash at', () => {
+  it('should read every mount point once, unescaped, less the kernel own and the network ones', () => {
+    const mounts = [
+      '/dev/sda2 / ext4 rw,relatime 0 0',
+      'proc /proc proc rw,nosuid 0 0',
+      'sysfs /sys sysfs rw 0 0',
+      'systemd-1 /mnt/auto autofs rw 0 0',
+      '/dev/sdb1 /media/me/USB\\040Stick vfat rw 0 0',
+      'server:/export /mnt/nfs nfs4 rw,hard 0 0',
+      'old:/export /mnt/nfs3 nfs rw 0 0',
+      '//nas/share /mnt/smb cifs rw 0 0',
+      'me@host:/ /mnt/ssh fuse.sshfs rw 0 0',
+      'remote: /mnt/cloud fuse.rclone rw 0 0',
+      '/dev/sda2 / ext4 rw 0 0',
+      '',
+    ].join('\n');
+
+    // a hard-mounted share whose server has gone would hang the lstat() of its
+    // top, so a listing never asks; a USB stick is read, with its space put back
+    expect(mountTops(mounts)).toEqual(['/', '/media/me/USB Stick']);
   });
 });
 

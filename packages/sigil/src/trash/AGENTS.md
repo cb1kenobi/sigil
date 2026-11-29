@@ -533,9 +533,29 @@ the `cause` is the reason alone -- through one `failure()` in `index.ts`.
   a `lstat()` would mount. The walk up that `trashFreedesktop()` uses finds one
   item's mount and cannot list them all, so where there is no `/proc` -- a BSD
   without `procfs` -- only the home trash is read; that is a gap, not an error.
-  A mount whose server has gone can hang the `lstat()` of its top, which is what
-  `gio` does too. A trash reached by two paths, a bind mount, is read once, by
-  device and inode.
+  A trash reached by two paths, a bind mount, is read once, by device and inode.
+
+  **A network mount is not looked at** (review round 1). A hard-mounted NFS or
+  SMB share whose server has gone makes a `lstat()` of its top wait for the
+  server -- for ever, by default -- so one such mount in `/proc/self/mounts`
+  would keep `listTrash()` from ever settling, which `gio` is known for. So
+  `mountTops()` drops the types the kernel reports for network and cluster file
+  systems, and the FUSE clients of the same under the `fuse.<name>` the kernel
+  spells a FUSE subtype with: `afs`, `ceph`, `cifs`, `coda`, `davfs`,
+  `glusterfs`, `gpfs`, `lustre`, `ncpfs`, `nfs`, `nfs4`, `smb3`, `smbfs`, and
+  `fuse.davfs2`, `fuse.gcsfuse`, `fuse.glusterfs`, `fuse.rclone`, `fuse.s3fs` and
+  `fuse.sshfs` (`NETWORK` in `freedesktop.ts`). What that costs is that an item
+  trashed on a share -- `trashFreedesktop()` still uses the share's own trash,
+  since being asked to trash an item there is the share being there -- is not in
+  the list; it can still be restored with the pair of paths `trash()` handed
+  back. The home trash is always read, wherever it is, because it is the one
+  trash the user certainly has, and a home directory on NFS is the user's own
+  machine's business. Known limits: a plain `fuse` mount, or a FUSE client not
+  in the list, is still looked at, because the type alone does not say a
+  generic FUSE mount is remote and most are not; `9p` and `virtiofs` are read,
+  because they are a VM's or WSL's share of its own host's disk, which does not
+  go away under a running guest; and an unreachable **local** device can still
+  hang a listing, as it would hang anything that reads it.
 
   A record is read by the spec: only the `[Trash Info]` group, the first `Path=`
   and `DeletionDate=` in it, the path URL-decoded and read against the directory

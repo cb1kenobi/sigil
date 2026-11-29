@@ -571,6 +571,42 @@ const PSEUDO = new Set([
 ]);
 
 /**
+ * File systems a listing does not look for a trash on, because their top is
+ * on another machine: a `lstat()` of a hard-mounted share whose server has gone
+ * waits for it to come back -- for ever, by default -- and one such mount would
+ * keep `listTrash()` from ever answering, for a trash the user almost never
+ * has there. The types are the ones `/proc/self/mounts` reports for NFS, SMB
+ * and the other network and cluster file systems, and for the FUSE clients of
+ * the same -- `fuse.<name>`, as the kernel spells a FUSE mount's subtype.
+ *
+ * Only the listing skips them. `trashFreedesktop()` still uses a share's own
+ * trash for an item on it, since asking to trash that item is the share being
+ * there, and an item listed nowhere can still be restored with the paths
+ * `trash()` handed back.
+ */
+const NETWORK = new Set([
+  'afs',
+  'ceph',
+  'cifs',
+  'coda',
+  'davfs',
+  'fuse.davfs2',
+  'fuse.gcsfuse',
+  'fuse.glusterfs',
+  'fuse.rclone',
+  'fuse.s3fs',
+  'fuse.sshfs',
+  'glusterfs',
+  'gpfs',
+  'lustre',
+  'ncpfs',
+  'nfs',
+  'nfs4',
+  'smb3',
+  'smbfs',
+]);
+
+/**
  * The tops of the mounts, from `/proc/self/mounts`. Nothing where there is no
  * such file -- a BSD without `procfs` -- in which case only the home trash is
  * read: the walk up from an item that `trashFreedesktop()` uses finds one mount,
@@ -583,10 +619,23 @@ async function procMounts(): Promise<string[]> {
   } catch {
     return [];
   }
+  return mountTops(text);
+}
+
+/**
+ * The tops of the mounts a listing looks for a trash at, read from the text of
+ * `/proc/self/mounts`: every mount point once, less the kernel's own file
+ * systems ({@link PSEUDO}) and the network ones ({@link NETWORK}).
+ *
+ * @param text - One mount a line: the source, the mount point, the type, and
+ *   more, separated by spaces.
+ * @returns The mount points, in the order they were listed.
+ */
+export function mountTops(text: string): string[] {
   const tops = new Set<string>();
   for (const line of text.split('\n')) {
     const [, at, type] = line.split(' ');
-    if (at && type && !PSEUDO.has(type)) {
+    if (at && type && !PSEUDO.has(type) && !NETWORK.has(type)) {
       // the kernel escapes a space, a tab, a newline and a backslash as three
       // octal digits
       tops.add(at.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8))));
