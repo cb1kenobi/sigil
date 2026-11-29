@@ -41,9 +41,10 @@
 
 import {
   lacksResolver,
-  schemasWith,
   sealedResolver,
+  soleSchemaWith,
   spellingIn,
+  unclaimedAccessor,
   visibleLiteral,
   writtenKeys,
 } from './bindings.ts';
@@ -488,6 +489,14 @@ export function resolveSpecifier(from: string, specifier: string): string | unde
  * @returns What its schema declares, and anything reading it turned up.
  */
 export function readAppCommands(app: DiscoveredApp): {
+  /**
+   * Where a getter or a method of `commands` is written that was not taken for
+   * the schema's, when no schema with `commands` was found (SIG-738).
+   *
+   * So that the caller's `no "commands" found` can point at it and say why,
+   * rather than claim there is nothing there.
+   */
+  accessor?: { column: number; file: string; line: number };
   commands?: AppCommands;
   diagnostics: readonly Diagnostic[];
   /**
@@ -524,7 +533,7 @@ export function readAppCommands(app: DiscoveredApp): {
   const parsed = parseModule(file, readFileSync(file, 'utf-8'));
   const diagnostics: Diagnostic[] = [];
 
-  const schemas = schemasWith(parsed, 'commands');
+  const { schema, schemas } = soleSchemaWith(parsed, 'commands');
 
   if (!schemas.length) {
     // a `run` with no `commands` beside it is a single-command app, where
@@ -539,10 +548,16 @@ export function readAppCommands(app: DiscoveredApp): {
     // `commands` is a problem. So a module with two run-bearing literals needs
     // no rule of its own here.
     const root = outermostDeclaring(parsed.program as never, 'run').length > 0;
-    return { diagnostics, found: false, root };
+    const unclaimed = unclaimedAccessor(parsed, 'commands');
+    return {
+      ...(unclaimed && { accessor: locate(parsed, unclaimed.start) }),
+      diagnostics,
+      found: false,
+      root,
+    };
   }
 
-  if (schemas.length > 1) {
+  if (!schema) {
     // more than one schema in one module is a thing this cannot choose
     // between, and choosing by source order would be choosing by accident
     diagnostics.push({
@@ -557,8 +572,8 @@ export function readAppCommands(app: DiscoveredApp): {
   // and `baseDir` are what the schema has, and the last spelling is the one that
   // runs (SIG-728)
   const resolver = sealedResolver(parsed);
-  const declared = lastPlain(schemas[0]!, 'commands', resolver);
-  const commandsSpelling = spellingIn(parsed, schemas[0]!, 'commands');
+  const declared = lastPlain(schema, 'commands', resolver);
+  const commandsSpelling = spellingIn(parsed, schema, 'commands');
   if (!declared) {
     // claimed for spelling `commands` as a getter, a setter or a method, which the
     // runtime reads and a build cannot run: the app has commands and the built one
@@ -604,7 +619,7 @@ export function readAppCommands(app: DiscoveredApp): {
     // reads it. What is not known is whether a spread or a computed key the build
     // cannot read carries one, which is said as that and not as there being none
     // (SIG-729)
-    const members = flatten(schemas[0]!, resolver);
+    const members = flatten(schema, resolver);
     const spelled = members.findLastIndex(
       (member) => member.type !== 'SpreadElement' && propertyKey(member) === 'baseDir'
     );

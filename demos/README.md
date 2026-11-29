@@ -845,8 +845,11 @@ colors are asked for at the level the frame is drawn at: an RGB the map degrades
 and at 16 colors a palette index of the demo's, so four kinds stay four hues; with
 no color the map is shapes. On a terminal, a level as the argument -- `1`, `2` or
 `0` -- draws at that one. Piped, a scripted keyboard and pointer drive the same app
-on a test terminal and print the screen after each step, then what each kind's color
-comes to at each level.
+on a test terminal and print the screen after each step, then the same map with
+`ascii: true` -- whole rows, `#` for one item and `.` for many, lines for the edges
+and the outline -- which is the default on a terminal that cannot draw a block, and
+`ascii` as the argument draws it live; then what each kind's color comes to at each
+level.
 
 `68-repl.js` is one `repl()` over `wordCompleter()`: type `de` and the popup lists
 `deploy` and `destroy` under the start of the word with the rest of `deploy` dim

@@ -1190,16 +1190,19 @@ dark -- built from sigil's own components, with its own data, names and colours.
   sort, the search and the pages without a screen, and `test/app.test.ts` drives
   the same state through the keys.
 
-- **The table is sorted, searched and paged before `DataTable` sees it.** A
-  `DataTable` sorts the rows it is handed and has no pages, so a page handed to
-  it sorts as ten rows and the order stops at the page's edge. The model holds the
-  `sort` State the table writes on a heading or a digit, orders the whole list with
-  `cellOrder()` -- the table's own comparator, published from
-  `components/table` -- over `SORT_VALUES`, which the table's columns read too, and
-  cuts a page with `createPaginator()`. The table sorting that page again is a
-  no-op that agrees, and `should sort every page by a heading digit` checks that
-  page two carries on from page one. A status sorts by how much it needs looking
-  at, not by its spelling. A new search goes back to page one.
+- **The table is searched by the model, and sorted and paged by `DataTable`
+  (SIG-458).** The model's `visible` is every project the search leaves, in the
+  order they came, and the table is handed all of them with the model's
+  `createPaginator()` as its `paginator`: it sorts the whole list by the `sort`
+  State a heading or a digit writes, shows one page of it, and writes the pager's
+  `total`. The bar under the table -- the indicator, the rows-per-page dropdown and
+  the two buttons -- and `[` and `]` all read and turn that one pager. Until
+  SIG-458 the table had no pages, so the model sorted the whole list itself with
+  `cellOrder()` over a `SORT_VALUES` table and handed the table one page; both
+  went. `should sort every page by a heading digit` checks that page two carries
+  on from page one. A status sorts by how much it needs looking at, through the
+  column's `value: statusRank`, not by its spelling. A new search goes back to
+  page one, which is the model's one write to the pager.
 
 - **The selection is ids, and outlives a page.** `ListView` never prunes
   `selected`, so ticks on two pages are still there on a third and the row menu

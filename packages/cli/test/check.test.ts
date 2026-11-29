@@ -196,6 +196,17 @@ describe('sigil check', () => {
       expect(err).toContain('no "commands" found');
       expect(process.exitCode).toBe(1);
     });
+
+    it('should point at a getter of commands it did not take for the schema, and not say there is none (SIG-738)', async () => {
+      // a schema exported through a `let` is not followed, so the getter is not
+      // claimed; the module still visibly spells commands, and the error says where
+      const { err } = await sigil('check', join(fixtures, 'discover', 'let-getter'));
+
+      expect(err).toContain('index.js:6:3: error: no "commands" found that the build reads');
+      expect(err).toContain('this getter or method of "commands" is not in an object it takes');
+      expect(err).not.toContain('no "commands" found in this module');
+      expect(process.exitCode).toBe(1);
+    });
   });
 
   describe('an app that checks out', () => {

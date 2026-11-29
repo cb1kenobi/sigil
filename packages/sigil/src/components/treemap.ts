@@ -56,7 +56,7 @@ import { stringWidth } from '../width/index.js';
 import { truncate } from '../wrap/index.js';
 import { controlState, type Written } from './control.js';
 import { type DescribeListViewOptions, describedHosts } from './key-help.js';
-import { formatLine } from './note.js';
+import { formatLine, unicodeSupported } from './note.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
 import { attachTooltip, type TooltipHandle, type TooltipOptions } from './tooltip.js';
 
@@ -74,6 +74,20 @@ export interface TreemapTooltip<T, K> extends Omit<TooltipOptions, 'area' | 'tex
 }
 
 export interface TreemapProps<T, K = T> {
+  /**
+   * Draw with ASCII only, for a terminal that cannot draw block characters.
+   * Defaults to what `unicodeSupported()` says, the rule the charts, the
+   * collapsible and the tooltip keep.
+   *
+   * The map is then laid out in whole cells rather than half blocks, so a tile
+   * is whole rows and a click, an arrow, `onHover` and the tooltip pick the tile
+   * the cell shows. A tile of one item is `#` and a tile of many is `.` at colour
+   * level 0; above it, a tile is its colour, with a tile of many dotted in the
+   * second one. Each tile's last column is `|`, its last row `-` and their
+   * corner `+`, and the current item is outlined in `+`, `-` and `|`. A name cut
+   * short ends in `...`. The names are the app's, drawn as they are given.
+   */
+  ascii?: boolean;
   /**
    * An item's children, or `undefined` for an item that has none. Defaults to
    * none, which draws the root as one tile.
@@ -262,6 +276,11 @@ export interface TreemapTile<T> extends TreemapBox {
 
 /** What a tree came to at one size. */
 export interface TreemapLayout<T, K> {
+  /**
+   * Laid out in whole cells, for an ASCII map: a unit is a cell rather than the
+   * half of one a half block draws, so every tile is whole rows.
+   */
+  readonly ascii?: boolean;
   /** Each `leaf` and `whole` tile, by its item's key. */
   readonly byKey: ReadonlyMap<K, TreemapTile<T>>;
   /** Each item that was divided into its children, by key, with where it is. */
@@ -453,18 +472,29 @@ function sizedChildren<T, K>(item: T, read: TreemapReader<T, K>): Sized<T> | und
  * than a number, and a deep tree on a big screen is drawn deep. Items of no size
  * take no room at all.
  *
+ * With `ascii`, the units are whole cells, for a map drawn without half blocks:
+ * every edge falls between two rows. The rectangles are still squarified as a
+ * cell's shape makes them look, twice as tall as wide, and every size the layout
+ * asks about -- three a side, {@link TREEMAP_MIN_AREA} -- is still counted in half
+ * cells, so a tile is about as big on screen as a half-block map would draw it.
+ *
  * @param root - What to draw.
  * @param width - Pixels across, which is cells across.
- * @param height - Pixels down, which is twice the rows.
+ * @param height - Pixels down, which is twice the rows; or with `ascii`, the rows.
  * @param read - How the tree is read.
+ * @param opts - `ascii` to lay out in whole cells.
  * @returns Where everything went.
  */
 export function layoutTreemap<T, K>(
   root: T,
   width: number,
   height: number,
-  read: TreemapReader<T, K>
+  read: TreemapReader<T, K>,
+  opts: { readonly ascii?: boolean } = {}
 ): TreemapLayout<T, K> {
+  const ascii = opts.ascii === true;
+  // how many half-block pixels one unit is tall: the sizes below are pixels
+  const tall = ascii ? 2 : 1;
   const tiles: TreemapTile<T>[] = [];
   const divided = new Map<K, TreemapBox>();
   const rests = new Map<K, TreemapTile<T>>();
@@ -490,8 +520,8 @@ export function layoutTreemap<T, K>(
       sized !== undefined &&
       sized.total > 0 &&
       box.w >= MIN_SIDE &&
-      box.h >= MIN_SIDE &&
-      (largest / sized.total) * box.w * box.h >= TREEMAP_MIN_AREA;
+      box.h * tall >= MIN_SIDE &&
+      (largest / sized.total) * box.w * box.h * tall >= TREEMAP_MIN_AREA;
     if (!divisible) {
       const tile: TreemapTile<T> = {
         ...box,
@@ -509,7 +539,8 @@ export function layoutTreemap<T, K>(
     // an item directly under the map's root keeps an edge of its own, so the
     // map's first division -- which item the space went to -- reads at a glance,
     // at every colour level, where deeper ones are left to the cushion
-    const edged = depth === 1 && box.w > MIN_SIDE * 2 && box.h > MIN_SIDE * 2 ? inside(box) : box;
+    const edged =
+      depth === 1 && box.w > MIN_SIDE * 2 && box.h * tall > MIN_SIDE * 2 ? inside(box) : box;
     divide(item, sized, edged, depth, surface);
   };
 
@@ -520,7 +551,7 @@ export function layoutTreemap<T, K>(
     depth: number,
     cushion: readonly [number, number, number, number]
   ): void => {
-    const area = box.w * box.h;
+    const area = box.w * box.h * tall;
     const { items, sizes, total } = sized;
     // the children are largest first, so once one is too small the rest are
     let count = sizes.findIndex((size) => (size / total) * area < TREEMAP_MIN_AREA);
@@ -543,14 +574,21 @@ export function layoutTreemap<T, K>(
       entries.sort((a, b) => b.size - a.size);
     }
     // edges rounded, never sizes, so two neighbours round their shared edge the
-    // same way and the tiles meet with no gap and no overlap
+    // same way and the tiles meet with no gap and no overlap. Squarified in
+    // pixels, so that square means square on the screen in whole cells too, and
+    // rounded in units, so that an ASCII map's edges fall between rows
     const rects: TreemapBox[] = squarify(
       entries.map((entry) => entry.size),
-      box
+      { ...box, h: box.h * tall, y: box.y * tall }
     ).map((r) => {
       const x0 = Math.round(r.x);
-      const y0 = Math.round(r.y);
-      return { h: Math.round(r.y + r.h) - y0, w: Math.round(r.x + r.w) - x0, x: x0, y: y0 };
+      const y0 = Math.round(r.y / tall);
+      return {
+        h: Math.round((r.y + r.h) / tall) - y0,
+        w: Math.round(r.x + r.w) - x0,
+        x: x0,
+        y: y0,
+      };
     });
     for (const [i, entry] of entries.entries()) {
       const at = rects[i] as TreemapBox;
@@ -596,6 +634,7 @@ export function layoutTreemap<T, K>(
   // out the first time it is asked, and once per layout
   let gathered: Map<K, TreemapTile<T>> | undefined;
   return {
+    ascii,
     byKey,
     divided,
     get gathered(): ReadonlyMap<K, TreemapTile<T>> {
@@ -697,6 +736,9 @@ export function treemapTileAt<T, K>(
  * textured tile's second square is not drawn either -- it is the terminal's own,
  * as an edge is -- which a tile one pixel tall leaves showing the tile below.
  *
+ * A map laid out in whole cells, for ASCII, has no cell shared by two tiles, so a
+ * cell is the tile whose box it is in, its `|` and `-` edges included.
+ *
  * @param layout - The map.
  * @param x - Cell column.
  * @param y - Cell row.
@@ -710,6 +752,9 @@ export function treemapCellTile<T, K>(
   y: number,
   level: ColorLevel
 ): TreemapTile<T> | undefined {
+  if (layout.ascii === true) {
+    return treemapTileAt(layout, x, y);
+  }
   const upper = treemapTileAt(layout, x, y * 2);
   const lower = treemapTileAt(layout, x, y * 2 + 1);
   const coloured = (tile: TreemapTile<T> | undefined, py: number): boolean => {
@@ -807,12 +852,17 @@ function before(a: readonly number[], b: readonly number[]): boolean {
 
 /**
  * The cells a box of pixels covers: a cell holding half of it counts, so a box
- * starting or ending on an odd pixel row has the whole of that row of cells.
+ * starting or ending on an odd pixel row has the whole of that row of cells. A box
+ * of an ASCII map is in cells already.
  *
- * @param box - The box, in pixels.
+ * @param box - The box, in pixels, or in cells with `ascii`.
+ * @param ascii - Whether the map was laid out in whole cells.
  * @returns The cells, as the layout measures boxes.
  */
-function treemapCells(box: TreemapBox): Box {
+function treemapCells(box: TreemapBox, ascii: boolean): Box {
+  if (ascii) {
+    return { height: box.h, width: box.w, x: box.x, y: box.y };
+  }
   const top = Math.floor(box.y / 2);
   return { height: Math.ceil((box.y + box.h) / 2) - top, width: box.w, x: box.x, y: top };
 }
@@ -970,6 +1020,11 @@ export interface TreemapPaint<T> {
  * truecolor each tile is shaded as a cushion. A tile wide enough has its name on
  * its first whole row.
  *
+ * A layout made with `ascii` is painted in printable ASCII, a unit to a cell: `#`
+ * for one item and `.` for many at level 0, and above it the tile's colour with
+ * many dotted in the second; `|`, `-` and `+` for each tile's last column, last
+ * row and their corner, and for the outline; `...` where a name is cut.
+ *
  * @param painter - Where.
  * @param left - The box's first column.
  * @param top - The box's first row.
@@ -977,6 +1032,100 @@ export interface TreemapPaint<T> {
  * @param opts - The colours, the names, the level, and what to mark.
  */
 export function paintTreemap<T, K>(
+  painter: Painter,
+  left: number,
+  top: number,
+  layout: TreemapLayout<T, K>,
+  opts: TreemapPaint<T>
+): void {
+  const { level } = opts;
+  const ascii = layout.ascii === true;
+  if (ascii) {
+    paintAsciiCells(painter, left, top, layout, opts);
+  } else {
+    paintPixels(painter, left, top, layout, opts);
+  }
+
+  // a name on each tile wide enough to hold one, on its first whole row, and
+  // never over the outline or the band inside it: a label is moved off them, or
+  // cut short of them. The band is what stands the outline off whatever is under
+  // it, so a name over it would join the mark to the tile next to it. An ASCII
+  // map's outline is on the terminal's own background already, and has no band
+  const ring = opts.mark === undefined ? undefined : inside(opts.mark);
+  const band = ascii ? 0 : 1;
+  // how many units of the layout one row of cells is
+  const perRow = ascii ? 1 : 2;
+  // whether unit (x, y) is the outline or its band; `across` asks only about
+  // the two runs along the top and the bottom
+  const onRing = (x: number, y: number, across = false): boolean => {
+    if (ring === undefined) {
+      return false;
+    }
+    const right = ring.x + ring.w - 1;
+    const bottom = ring.y + ring.h - 1;
+    if (x < ring.x || x > right || y < ring.y || y > bottom) {
+      return false;
+    }
+    const edge = y <= ring.y + band || y >= bottom - band;
+    return across ? edge : edge || x <= ring.x + band || x >= right - band;
+  };
+  // a cell is two pixels, one above the other, or one unit of an ASCII map
+  const offCell = (x: number, row: number, across = false): boolean =>
+    onRing(x, row * perRow, across) || onRing(x, row * perRow + perRow - 1, across);
+  for (const [i, tile] of layout.tiles.entries()) {
+    const fill = inside(tile);
+    let row = Math.ceil(fill.y / perRow);
+    // a row the outline runs along is given up for the one under it
+    while (offCell(fill.x + 1, row, true)) {
+      row++;
+    }
+    if (row * perRow + perRow - 1 > fill.y + fill.h - 1) {
+      continue;
+    }
+    const limit = fill.x + fill.w - 1;
+    let start = fill.x;
+    while (start < limit && offCell(start, row)) {
+      start++;
+    }
+    let end = start;
+    while (end < limit && !offCell(end, row)) {
+      end++;
+    }
+    if (end - start < 3) {
+      continue;
+    }
+    const label = truncate(formatLine(opts.label, tile, end - start), end - start, 'ellipsis', {
+      ascii,
+    });
+    if (stringWidth(label) === 0) {
+      continue;
+    }
+    if (level <= 0) {
+      painter.text(left + start, top + row, label);
+    } else {
+      // the tile's flat colour rather than the pixel under the name, which the
+      // cushion shades: one ink only reads on every name of a colour when every
+      // name of it is on one colour
+      const [flat] = treemapColors(opts.colors?.[i] ?? DEFAULT_TILE, level);
+      painter.text(left + start, top + row, label, { bg: flat, fg: inkOn(flat, level) });
+    }
+  }
+}
+
+/**
+ * The outline's colour above level 0: the map's `border-color` where one is set,
+ * and bright white where none is.
+ */
+function markColor(opts: Pick<TreemapPaint<unknown>, 'outline'>, level: ColorLevel): Color {
+  return opts.outline !== undefined && opts.outline !== DEFAULT_COLOR
+    ? quantizeColor(opts.outline, level)
+    : level === 1
+      ? palette(15)
+      : quantizeColor(MARK, level);
+}
+
+/** The tiles and the outline in half blocks, two pixels to a cell. */
+function paintPixels<T, K>(
   painter: Painter,
   left: number,
   top: number,
@@ -1005,14 +1154,7 @@ export function paintTreemap<T, K>(
 
   if (opts.mark !== undefined) {
     const ring = inside(opts.mark);
-    const mark =
-      level <= 0
-        ? on
-        : opts.outline !== undefined && opts.outline !== DEFAULT_COLOR
-          ? quantizeColor(opts.outline, level)
-          : level === 1
-            ? palette(15)
-            : quantizeColor(MARK, level);
+    const mark = level <= 0 ? on : markColor(opts, level);
     // at level 0 the outline is the same "on" as everything else, so a marked
     // tile is hollow: its outline and nothing inside it
     const hollow = level <= 0 && layout.tiles.includes(opts.mark as TreemapTile<T>);
@@ -1036,65 +1178,102 @@ export function paintTreemap<T, K>(
     }
   }
 
-  // at level 0 `Pixels` draws which pixels are on, with no colour of their own
+  // at level 0 `Pixels` draws which pixels are on, with no colour of its own
   pixels.blit(painter, left, top, { colorLevel: level });
+}
 
-  // a name on each tile wide enough to hold one, on its first whole row, and
-  // never over the outline or the band inside it: a label is moved off them, or
-  // cut short of them. The band is what stands the outline off whatever is under
-  // it, so a name over it would join the mark to the tile next to it
-  const ring = opts.mark === undefined ? undefined : inside(opts.mark);
-  // whether pixel (x, y) is the outline or its band; `across` asks only about
-  // the two runs along the top and the bottom
-  const onRing = (x: number, y: number, across = false): boolean => {
-    if (ring === undefined) {
-      return false;
+/**
+ * What an ASCII map is drawn with: a tile of one item, a tile of many, a tile's
+ * last column and last row and the corner they meet in, which are the outline's
+ * three as well.
+ */
+const ASCII_MAP = { across: '-', corner: '+', down: '|', many: '.', solid: '#' } as const;
+
+/**
+ * The tiles and the outline in printable ASCII, one unit to a cell.
+ *
+ * Each cell is worked out first and written once, so the outline is on the
+ * terminal's own background rather than on the tile it is drawn over, as a half
+ * block's outline is. A cell no tile is in is not written, as `Pixels` writes no
+ * cell with nothing on: the gap a directory directly under the root keeps.
+ */
+function paintAsciiCells<T, K>(
+  painter: Painter,
+  left: number,
+  top: number,
+  layout: TreemapLayout<T, K>,
+  opts: TreemapPaint<T>
+): void {
+  const { level } = opts;
+  const { height, width } = layout;
+  const glyphs: (string | undefined)[] = Array.from({ length: width * height });
+  const fgs: Color[] = Array.from({ length: width * height }, () => DEFAULT_COLOR);
+  const bgs: Color[] = Array.from({ length: width * height }, () => DEFAULT_COLOR);
+  const put = (x: number, y: number, glyph: string, fg = DEFAULT_COLOR, bg = DEFAULT_COLOR) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+      return;
     }
-    const right = ring.x + ring.w - 1;
-    const bottom = ring.y + ring.h - 1;
-    if (x < ring.x || x > right || y < ring.y || y > bottom) {
-      return false;
-    }
-    const edge = y <= ring.y + 1 || y >= bottom - 1;
-    return across ? edge : edge || x <= ring.x + 1 || x >= right - 1;
+    const at = y * width + x;
+    glyphs[at] = glyph;
+    fgs[at] = fg;
+    bgs[at] = bg;
   };
-  // a cell is two pixels, one above the other
-  const offCell = (x: number, row: number, across = false): boolean =>
-    onRing(x, row * 2, across) || onRing(x, row * 2 + 1, across);
+
   for (const [i, tile] of layout.tiles.entries()) {
     const fill = inside(tile);
-    let row = Math.ceil(fill.y / 2);
-    // a row the outline runs along is given up for the one under it
-    while (offCell(fill.x + 1, row, true)) {
-      row++;
+    const many = tile.kind !== 'leaf';
+    const [base, alt] =
+      level <= 0
+        ? [DEFAULT_COLOR, DEFAULT_COLOR]
+        : treemapColors(opts.colors?.[i] ?? DEFAULT_TILE, level);
+    for (let y = tile.y; y < tile.y + tile.h; y++) {
+      for (let x = tile.x; x < tile.x + tile.w; x++) {
+        const right = x >= fill.x + fill.w;
+        const below = y >= fill.y + fill.h;
+        if (right || below) {
+          // the edge, in the terminal's own colours, as a half block's is
+          put(x, y, right && below ? ASCII_MAP.corner : right ? ASCII_MAP.down : ASCII_MAP.across);
+        } else if (level <= 0) {
+          put(x, y, many ? ASCII_MAP.many : ASCII_MAP.solid);
+        } else {
+          const light = level >= 3 ? lightAt(tile, x, y) : 1;
+          const lit = (color: Color): Color => (level >= 3 ? shade(color, light) : color);
+          put(x, y, many ? ASCII_MAP.many : ' ', many ? lit(alt) : DEFAULT_COLOR, lit(base));
+        }
+      }
     }
-    if (row * 2 + 1 > fill.y + fill.h - 1) {
-      continue;
+  }
+
+  if (opts.mark !== undefined) {
+    const ring = inside(opts.mark);
+    const mark = level <= 0 ? DEFAULT_COLOR : markColor(opts, level);
+    // at level 0, as in half blocks, a marked tile is hollow
+    const hollow = level <= 0 && layout.tiles.includes(opts.mark as TreemapTile<T>);
+    const right = ring.x + ring.w - 1;
+    const bottom = ring.y + ring.h - 1;
+    for (let y = ring.y; y <= bottom; y++) {
+      for (let x = ring.x; x <= right; x++) {
+        const side = x === ring.x || x === right;
+        const end = y === ring.y || y === bottom;
+        if (side || end) {
+          put(x, y, side && end ? ASCII_MAP.corner : end ? ASCII_MAP.across : ASCII_MAP.down, mark);
+        } else if (hollow) {
+          put(x, y, ' ');
+        }
+      }
     }
-    const limit = fill.x + fill.w - 1;
-    let start = fill.x;
-    while (start < limit && offCell(start, row)) {
-      start++;
-    }
-    let end = start;
-    while (end < limit && !offCell(end, row)) {
-      end++;
-    }
-    if (end - start < 3) {
-      continue;
-    }
-    const label = truncate(formatLine(opts.label, tile, end - start), end - start);
-    if (stringWidth(label) === 0) {
-      continue;
-    }
-    if (level <= 0) {
-      painter.text(left + start, top + row, label);
-    } else {
-      // the tile's flat colour rather than the pixel under the name, which the
-      // cushion shades: one ink only reads on every name of a colour when every
-      // name of it is on one colour
-      const [flat] = treemapColors(opts.colors?.[i] ?? DEFAULT_TILE, level);
-      painter.text(left + start, top + row, label, { bg: flat, fg: inkOn(flat, level) });
+  }
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = y * width + x;
+      const glyph = glyphs[at];
+      // asked before a style is built, as `Pixels.blit()` asks, so a cell off the
+      // grid or outside the clip interns nothing
+      if (glyph === undefined || !painter.inside(left + x, top + y)) {
+        continue;
+      }
+      painter.text(left + x, top + y, glyph, { bg: bgs[at], fg: fgs[at] });
     }
   }
 }
@@ -1174,6 +1353,8 @@ export function Treemap<T, K = T>(props: TreemapProps<T, K>): Element {
     throw new TypeError(`Expected treemap tooltip text to be a function`);
   }
   const keyOf = props.key ?? ((item: T) => item as unknown as K);
+  // decided once, as the charts and the collapsible decide it
+  const ascii = props.ascii ?? !unicodeSupported();
   const read: TreemapReader<T, K> = {
     children: props.children ?? (() => undefined),
     key: keyOf,
@@ -1212,7 +1393,7 @@ export function Treemap<T, K = T>(props: TreemapProps<T, K>): Element {
     ) {
       // the tree's shape is taken as fixed for a root, so what the accessors
       // read is not what the map repaints for: a new tree is a new root
-      laid = { layout: untrack(() => layoutTreemap(root, width, height, read)), root };
+      laid = { layout: untrack(() => layoutTreemap(root, width, height, read, { ascii })), root };
     }
     return laid.layout;
   };
@@ -1229,7 +1410,9 @@ export function Treemap<T, K = T>(props: TreemapProps<T, K>): Element {
       if (i >= box.height) {
         break;
       }
-      const cut = truncate(formatLine(String, line), Math.max(0, box.width - 2));
+      const cut = truncate(formatLine(String, line), Math.max(0, box.width - 2), 'ellipsis', {
+        ascii,
+      });
       const left = box.x + Math.max(1, Math.floor((box.width - stringWidth(cut)) / 2));
       painter.text(left, top + i, cut, { fg: DEFAULT_COLOR });
     }
@@ -1256,7 +1439,8 @@ export function Treemap<T, K = T>(props: TreemapProps<T, K>): Element {
           paintEmpty(painter, box);
           return;
         }
-        const layout = layoutFor(root, box.width, box.height * 2);
+        // a row of cells is two pixels of half blocks, or one unit in ASCII
+        const layout = layoutFor(root, box.width, ascii ? box.height : box.height * 2);
         const level = self.colorLevel;
         drawnAt = level;
         const marked = current.get();
@@ -1353,7 +1537,7 @@ export function Treemap<T, K = T>(props: TreemapProps<T, K>): Element {
     if (tip !== undefined && pointed !== undefined && props.tooltip !== undefined) {
       // the words first, so the bubble that moves is the one that says them
       tip.setText(props.tooltip.text(key, item, gathered));
-      pointed.set(treemapCells(tile));
+      pointed.set(treemapCells(tile, laid?.layout.ascii === true));
     }
     props.onHover?.(key, item, gathered);
   };
@@ -1391,7 +1575,9 @@ export function Treemap<T, K = T>(props: TreemapProps<T, K>): Element {
     }
     const { height, width } = laid.layout;
     const layout =
-      laid.root === root ? laid.layout : untrack(() => layoutTreemap(root, width, height, read));
+      laid.root === root
+        ? laid.layout
+        : untrack(() => layoutTreemap(root, width, height, read, { ascii }));
     const key = untrack(() => current.get());
     const from = untrack(() =>
       key === undefined || key === keyOf(root)

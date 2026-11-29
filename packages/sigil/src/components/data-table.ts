@@ -27,6 +27,16 @@
  * when the data changes, are the list's answers and not a second copy of them.
  * What the table adds is the heading, the order the rows are handed to the list
  * in, and the column widths. `AGENTS.md` has the reasons under "A data table".
+ *
+ * Handed a `paginator`, it shows the rows a page at a time: every row is sorted,
+ * and then one page of them is handed to the list, so the order runs on from one
+ * page to the next and a page is never sorted on its own.
+ *
+ * ```js
+ * const pages = createPaginator({ perPage: 10 });
+ * const projects = DataTable({ rows, columns, key: (p) => p.id, paginator: pages });
+ * const where = paginatorView(pages.state, { style: 'numeric' });
+ * ```
  */
 
 import { box, type Element, type ElementPropsWithout } from '../element/index.js';
@@ -48,6 +58,7 @@ import {
 } from './list-view.js';
 import { formatLine, unicodeSupported } from './note.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
+import { pageBounds, type Paginator } from './paginator.js';
 import type { SelectRowColumn } from './select-row.js';
 import {
   cellOrder,
@@ -173,6 +184,18 @@ export interface DataTableProps<T, K = T> {
   multiple?: boolean;
   /** Called with the current row's key and the row on Enter or a double-click. */
   onActivate?: (key: K, row: T) => void;
+  /**
+   * Shows the rows a page at a time, through what `createPaginator()` returned.
+   * Every row is sorted and then the paginator's page of them is shown, so page two
+   * carries on from page one; the app turns the page with the paginator's `next()`
+   * and `previous()`, and `paginatorView(paginator.state)` draws where it is. The
+   * table writes the paginator's `total`, as the rows come and go, and an app does
+   * not. The selection is by key and outlives a page turn, so a row ticked on one
+   * page is still ticked on the next; Ctrl-A ticks the rows on the page shown, and
+   * unticks them where they all are, leaving the other pages' ticks alone. Column
+   * widths are measured over every row, so a page turn moves no column.
+   */
+  paginator?: Paginator;
   /** The host box's own props: a height, a border, a class. */
   props?: ElementPropsWithout<'onKey' | 'onResize'>;
   /**
@@ -205,7 +228,8 @@ export interface DataTableProps<T, K = T> {
   /**
    * Follow the last row as rows are added, as `tail -f` does: `ListView`'s `tail`,
    * passed to the list the rows are drawn in. The last row is the last in the
-   * sorted order, so a table of events sorted by time follows the newest.
+   * sorted order, so a table of events sorted by time follows the newest. With a
+   * `paginator`, it is the last row of the page shown.
    */
   tail?: boolean | State<boolean>;
   /** `j`, `k`, `g` and `G`, as in a list. */
@@ -390,6 +414,15 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
       throw new TypeError(`Expected data table ${name} to be a function`);
     }
   }
+  const pager = props.paginator;
+  if (
+    pager !== undefined &&
+    !(['page', 'perPage', 'total'] as const).every(
+      (name) => typeof (pager as Partial<Paginator> | null)?.state?.[name]?.get === 'function'
+    )
+  ) {
+    throw new TypeError(`Expected data table paginator to be what createPaginator() returns`);
+  }
 
   const readRows = (): readonly T[] =>
     Array.isArray(props.rows) ? props.rows : (props.rows as ListItems<T>).get();
@@ -484,15 +517,48 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
       .sort((a, b) => order(a.value, b.value))
       .map((entry) => entry.row);
   });
-  let lastSorted: readonly T[] = [];
+
+  // -- the page of them the list is handed -----------------------------------------
+
+  // every row is sorted first and the page cut from that, so the order runs on from
+  // one page to the next. The bounds are worked out over the rows as they are now
+  // rather than over the paginator's `total`, which the effect below writes a step
+  // later: a shorter list must not show a page cut by the length it used to have
+  const paged =
+    pager === undefined
+      ? sorted
+      : new Computed<readonly T[]>(() => {
+          const all = sorted.get();
+          const { end, start } = pageBounds(
+            pager.state.page.get(),
+            pager.state.perPage.get(),
+            all.length
+          );
+          return start === 0 && end === all.length ? all : all.slice(start, end);
+        });
+  if (pager !== undefined) {
+    // the table knows how many rows there are and the app does not, so the table
+    // writes it -- which keeps the indicator, `onLastPage` and a stored page past
+    // the end in step with the rows, through the paginator's own clamping
+    createEffect(() => {
+      const total = readRows().length;
+      untrack(() => {
+        pager.total = total;
+      });
+    });
+  }
+  let lastShown: readonly T[] = [];
   /** What the list reads its items through, so a key after the table is gone relinks nothing. */
-  const sortedRows: ListItems<T> = {
-    get: () => (disposed ? lastSorted : (lastSorted = sorted.get())),
+  const shownRows: ListItems<T> = {
+    get: () => (disposed ? lastShown : (lastShown = paged.get())),
   };
   onCleanup(() => {
     disposed = true;
     specs.dispose();
     sorted.dispose();
+    if (paged !== sorted) {
+      paged.dispose();
+    }
   });
 
   // -- the widths ------------------------------------------------------------------
@@ -688,7 +754,7 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
     disabled: props.disabled,
     empty: props.empty,
     follow: props.follow ?? false,
-    items: sortedRows,
+    items: shownRows,
     key: props.key,
     multiple,
     onActivate: props.onActivate,

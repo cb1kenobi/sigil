@@ -3,16 +3,15 @@
  * or a menu makes, with no elements in it.
  *
  * The components in the `.tsx` files build the screen over this, and the tests
- * drive it directly as well as through the screen. Two things here are the
- * example's answer to something the framework leaves to the app, and both are
- * recorded in `examples/AGENTS.md`:
+ * drive it directly as well as through the screen. What the table needs is
+ * here and what it does with it is the table's, as `examples/AGENTS.md` records:
  *
- * - **The table is sorted, filtered and paged here, before it reaches
- *   `DataTable`.** The table sorts the rows it is handed, and a page is the rows
- *   it is handed -- so sorting inside it would order one page of ten and leave
- *   the rest where they were. The whole list is sorted with the table's own
- *   comparator (`cellOrder()`) over the sort the table writes, then cut to a
- *   page; the table sorting that page again is a no-op that agrees with it.
+ * - **The search is the model's, and the sort and the pages are the table's.**
+ *   `visible` is every project the search leaves, in the order they came, and
+ *   `DataTable` is handed all of them with `pager` as its `paginator`: it sorts
+ *   the whole list by the `sort` a heading writes and shows one page of it, and
+ *   writes `pager.total` as the list changes. The model only sends the pager back
+ *   to page one on a new search.
  * - **The selection outlives the page.** It is a set of project ids that
  *   `ListView` never prunes, so ticking rows on two pages and opening the menu
  *   on a third acts on all of them.
@@ -31,7 +30,6 @@ import { type Kpi, kpis } from './metrics.ts';
 import { THEMES, type ThemeChoice } from './themes.ts';
 import type { DataTableSort } from '@ttylabs/sigil/components/data-table';
 import { createPaginator, type Paginator } from '@ttylabs/sigil/components/paginator';
-import { cellOrder } from '@ttylabs/sigil/components/table';
 import { createEffect } from '@ttylabs/sigil/renderer';
 import { Computed, State, untrack } from '@ttylabs/sigil/signals';
 
@@ -68,18 +66,16 @@ const STATUS_RANK: Readonly<Record<Project['status'], number>> = {
 };
 
 /**
- * What each sortable column holds for a project, by the column's key: the value
- * the table sorts by, which the table's columns read too, so the order a page is
- * cut from and the order the table draws it in are one order.
+ * What the status column sorts by: how much a project needs looking at, rather
+ * than how its status is spelt, so the first sort -- from the top -- puts the
+ * degraded ones first.
+ *
+ * @param p - The project.
+ * @returns Its rank, higher for more trouble.
  */
-export const SORT_VALUES: Readonly<Record<string, (p: Project) => unknown>> = {
-  errorRate: (p) => p.errorRate,
-  name: (p) => p.name,
-  owner: (p) => p.owner,
-  region: (p) => p.region,
-  requests: (p) => p.requests,
-  status: (p) => STATUS_RANK[p.status],
-};
+export function statusRank(p: Project): number {
+  return STATUS_RANK[p.status];
+}
 
 /**
  * Whether a project matches what was typed into the search: every word, in any
@@ -96,33 +92,14 @@ export function matches(project: Project, query: string): boolean {
   return words.every((word) => haystack.includes(word));
 }
 
-/**
- * Orders projects as the table would order them for a sort, so a page cut from
- * the result is a page of the whole list rather than a list of the page.
- *
- * @param list - The projects.
- * @param sort - The column and the direction, or none for the order they came in.
- * @returns A sorted copy.
- */
-export function sortProjects(list: readonly Project[], sort: DataTableSort | undefined): Project[] {
-  const read = sort === undefined ? undefined : SORT_VALUES[sort.column];
-  if (sort === undefined || read === undefined) {
-    return [...list];
-  }
-  const order = cellOrder(undefined, sort.descending === true);
-  return [...list].sort((a, b) => order(read(a), read(b)));
-}
-
 /** The dashboard's state and what changes it. */
 export interface Dashboard {
   /** Every day of traffic, oldest first. */
   readonly days: readonly Day[];
   /** The four cards, for the range and the projects as they are. */
   readonly kpis: Computed<readonly Kpi[]>;
-  /** The page of the table, for the paginator. */
+  /** The table's pages: its `paginator`, which the table writes the total of. */
   readonly pager: Paginator;
-  /** The rows on the current page, sorted. */
-  readonly page: Computed<readonly Project[]>;
   /** Every project, as the row menu has left them. */
   readonly projects: State<readonly Project[]>;
   /** What the search field holds. */
@@ -145,7 +122,7 @@ export interface Dashboard {
   readonly theme: State<number>;
   /** The theme itself. */
   readonly themeNow: Computed<ThemeChoice>;
-  /** The projects the search leaves, sorted: every page of them. */
+  /** The projects the search leaves, in the order they came: the table's rows, every page of them. */
   readonly visible: Computed<readonly Project[]>;
 
   /** Takes projects out, and out of the selection. */
@@ -162,8 +139,8 @@ export interface DashboardOptions {
 }
 
 /**
- * Builds the state, under whatever owner is current: its one effect keeps the
- * paginator's total on the search's result, and goes with that owner.
+ * Builds the state, under whatever owner is current: its one effect sends the
+ * pager back to page one on a new search, and goes with that owner.
  *
  * @param opts - Where the sidebar starts, and the seed.
  * @returns The dashboard.
@@ -183,16 +160,10 @@ export function createDashboard(opts: DashboardOptions = {}): Dashboard {
 
   const visible = new Computed(() => {
     const q = query.get();
-    return sortProjects(
-      projects.get().filter((p) => matches(p, q)),
-      sort.get()
-    );
+    return projects.get().filter((p) => matches(p, q));
   });
 
-  const pager = createPaginator({ perPage: 10, total: untrack(() => visible.get().length) });
-  createEffect(() => {
-    pager.total = visible.get().length;
-  });
+  const pager = createPaginator({ perPage: 10 });
   // a new search starts at the top of what it found
   let last = untrack(() => query.get());
   createEffect(() => {
@@ -203,14 +174,6 @@ export function createDashboard(opts: DashboardOptions = {}): Dashboard {
     }
   });
 
-  const page = new Computed(() => {
-    const all = visible.get();
-    // read through the state so a page turn, a new size and a new total all redraw
-    pager.state.page.get();
-    pager.state.perPage.get();
-    return pager.slice(all);
-  });
-
   const kpiList = new Computed(() => kpis(days, rangeNow.get().days, projects.get()));
 
   return {
@@ -218,7 +181,6 @@ export function createDashboard(opts: DashboardOptions = {}): Dashboard {
     current: new State<string | undefined>(undefined),
     days,
     kpis: kpiList,
-    page,
     pager,
     projects,
     query,

@@ -15284,9 +15284,56 @@ the probes and the sabotage pass are in
   `examples/dashboard`'s `Card` badge and `buildTraffic()` build `Computed`s over the
   dashboard model that are never disposed, and live as long as the app does.
 
+- **Pages are a `paginator`, what `createPaginator()` returns, and the table sorts
+  every row before it cuts one (SIG-458).** The dashboard had to sort its whole list
+  with `cellOrder()` and hand the table one page, because a table sorts what it is
+  handed and a page sorted on its own stops at its edge. The ticket offered `page`
+  and `pageSize` props; one prop holding the paginator was taken instead, because
+  the paginator already **is** the page arithmetic -- reads clamp, a shorter `total`
+  writes the page back, a new `perPage` keeps the first row on screen -- and
+  `paginatorView()` reads its signals, so two props would have been a second copy
+  of that state with the app still needing a paginator for its own buttons. The
+  root file's one-definition rule. A documented model helper, the ticket's other
+  option, would have left every paging app wiring the sort the table owns back out
+  of it, which is the defect.
+
+  `sorted` is unchanged and `paged` is a `Computed` over it that cuts the page with
+  `pageBounds()`, **by the length of the rows it is cutting** rather than by the
+  paginator's `total`. The table writes `total` from an effect over the rows -- it
+  knows how many there are and the app does not, so an app does not write it -- and
+  that effect runs a step behind: cut by `total`, a list that lost its last page
+  showed the old last page, empty, until the effect ran, and an Enter in the same
+  read activated nothing. `should cut the page by the rows as they are, when Enter
+  comes before the total is written` fails with the bounds taken from `total`.
+  `paged` is disposed with the table, for SIG-530's reason, and is `sorted` itself
+  where there is no paginator.
+
+  **The selection is by key and outlives a page turn**, because the list never
+  prunes `selected`: a row ticked on page one is ticked when the reader comes back.
+  **Ctrl-A ticks the page shown**, not every row, and a second press unticks that
+  page and leaves the other pages' ticks. That is `toggleAll()` unchanged, over the
+  list's items, which are the page -- and it is the right answer rather than only
+  the free one: what Ctrl-A acts on is what the reader can see, and ticking rows on
+  pages nobody has looked at, ahead of a bulk delete in a row menu, is the
+  direction that loses work. shadcn's table, over TanStack's
+  `toggleAllPageRowsSelected()`, ticks the page too. An app that wants every row
+  writes its `selected` State from its own key.
+
+  **Widths are measured over every row**, as before, not over the page, so a page
+  turn moves no column; `should measure the columns over every row` fails with
+  `measure()` handed the page. **A new sort keeps the page**: the table writes the
+  paginator's `total` and nothing else, so going back to page one on a sort or a
+  search is the app's (the dashboard does it on a search). **The cursor on a page
+  turn is `follow`'s**: by default it keeps its place on screen and takes the row
+  there, and `follow: true` hands it to the row that took its place, since its own
+  row has gone from the list. **No key turns the page**: the paginator's rule, and
+  Page Down stays the list's move within the page.
+
 **Not done:** a cell cursor and Left/Right, which `selectRow()` refused for the
 reason it gives; type-to-find, for the digits; dragging a column's edge; a
-horizontal axis, above; a range selection, the list's; and moving
+horizontal axis, above; a range selection, the list's; `reveal()` turning to the
+page a key is on, where it is not on the one shown; `tail` over pages, which
+follows the last row of the page shown rather than turning to the last; and moving
 `examples/system-monitor` onto it, which is a change to that app's behaviour (it
 keeps the selection on a **row position** on purpose, its README says so) and
 belongs to whoever owns it.
@@ -16967,6 +17014,73 @@ click was two single clicks, so it picked the tile twice and activated nothing.
 - **The example needed only a test.** Its map's `onActivate` was already `map it`,
   so a double click on a tile maps the directory, as on a row.
 
+### A treemap in ASCII: whole rows, `#` and `.`, and lines for the edges (SIG-509)
+
+The map drew in half blocks only and truncated with `…`, so on a terminal that
+cannot draw a block -- a Windows console on a legacy code page, a serial or CI
+console -- it was unreadable. `ascii?: boolean` defaults to `!unicodeSupported()`,
+decided once when the map is built, which is the charts', the collapsible's and
+the tooltip's rule, read through the one `unicodeSupported()` in `note.ts`.
+
+- **Tiles are whole rows, and the layout says so.** ASCII has no half cell, so the
+  two choices were snapping a half-block layout to rows or laying out in cells.
+  `layoutTreemap(..., { ascii: true })` lays out in cells, and every size it asks
+  about is still counted in half-block pixels -- three a side, `TREEMAP_MIN_AREA`,
+  the edge a directory under the root keeps -- and the rectangles are squarified
+  in pixels, a cell two tall, then rounded in rows. So a tile is about the size it
+  is in half blocks and as square on the screen; `should lay out in whole cells,
+  squarified as a cell is shaped` fails a layout that takes a cell for square. The
+  layout carries `ascii`, and the hit test, the tooltip's cells and the paint read
+  it from the layout rather than from an argument beside it, so nothing can read a
+  layout in the wrong units.
+- **So the hit test has nothing to decide.** No cell is shared by two tiles, so a
+  cell is the tile whose box it is in, its edge included -- the rule a half-block
+  cell drawn in neither half already followed. Clicks, arrows, `onHover` and the
+  tooltip all read that one layout, so they pick the tile the screen shows: the
+  tests click and hover on a tile's `-` row and on the row below it, and point the
+  tooltip at a tile whose rows a half-block map would have split.
+- **`#` for one item and `.` for many at level 0**, the ticket's first candidates:
+  the two read furthest apart, and `.` is the light one, which is the checker's
+  meaning. Above level 0 a tile is spaces in its colour, and a tile of many is
+  dotted in the second colour (`treemapColors()`'s) -- not a checker of the two
+  colours cell by cell, which at a whole cell is a chessboard rather than a
+  texture. The cushion still shades at truecolor.
+- **Every tile's last column is `|`, its last row `-`, and their corner `+`, at
+  every level**, in the terminal's own colours as a half-block edge is. They fit
+  the layout exactly, because the edge was always the tile's own last column and
+  row. Lines at every level rather than only at 0, so the shapes are the same
+  whatever the colour, as the half-block map's are. The gap a directory directly
+  under the root keeps is not a tile and is left unwritten, which is what makes a
+  first division read as `| ` at a glance.
+- **The outline is `+`, `-` and `|` round `inside(mark)`, with no band, hollow at
+  level 0.** The half-block band is half a cell; in ASCII it would be a whole row
+  and column of every marked tile, and what the band is for -- standing the
+  outline off the colour beside it -- the cells give already: each is worked out
+  once and written once, so the outline is on the terminal's own background rather
+  than on the tile it is drawn over (`should put the outline on the terminal
+  background, over a tile of colour`). Where the outline runs beside the tile's own
+  edge, and beside a neighbour's, the lines double (`||`): accepted, since a double
+  line reads as the emphasis it is, and drawing the outline on the edges instead
+  would have to reach into the neighbours' cells and has no left or top edge at the
+  map's own.
+- **A name cut short ends in `...`, which is `truncate()`'s `ascii` option.** The
+  ticket said `...` "matches what `truncate()` does elsewhere in ASCII", and it did
+  not: `truncate()` always marked with `ELLIPSIS`. The map first wrote its own
+  `cutLine()`, which was a second definition of where a cut falls, so `truncate()`
+  and `cutAt()` take `{ ascii }` instead (the entry in `src/wrap`), and the map
+  and its empty message pass it. Three columns are the dots alone, as one column
+  is `…` alone. The charts still draw `…` under `ascii: true`, which is a ticket
+  of its own.
+- **The names are the app's, drawn as given.** `ascii` is about the map's glyphs;
+  a label with a non-ASCII letter in it is the app's to spell, as a chart's is.
+- **The half-block tests say which environment they are about.** With the default
+  following `unicodeSupported()`, a Windows runner's environment would have drawn
+  every mounted map in ASCII, so `treemap.test.ts` stubs `TERM` and `WT_SESSION`
+  the way the disk usage example's tests do, and the ASCII tests stub them back.
+- **The demo prints the same app with `ascii: true`** after its half-block steps,
+  and takes `ascii` as an argument live; its half-block run passes `ascii: false`,
+  so a piped run prints the same thing on every platform.
+
 ### A prompt answered by an option (SIG-719)
 
 `text()`, `password()`, `confirm()`, `select()` and `multiselect()` take `option`
@@ -17253,11 +17367,26 @@ is where a schema meets it.
   stderr and goes on, unless `onError` says otherwise: a typo in a command is not
   the end of a session. `exit()` on the context ends it once the command returns,
   and `signal` rejects with its reason, as every prompt does.
-- **Not done, and why.** A history search that is incremental in the scrollback, a
-  popup that opens above the line when there is no room below, multiline editing
-  inside one line (the held lines are above and cannot be edited), and a `disabled`
-  condition: none was asked for, and each is a decision to make with a caller in
-  hand.
+- **A popup above the line is `popup: 'above'`, and the element does not choose it
+  (SIG-746).** SIG-714's shell has a help pane under its prompt, so a popup below would
+  push the pane down on every keystroke. The popup is put before the held lines rather
+  than between them and the line, so a block being written over several rows is never
+  split by it. **The first item is the row next to the word** in either place, so the
+  list reads outward from what is being completed, and the keys mirror rather than keep
+  their compass meaning: Up is the key into a popup above and moves away from the line,
+  and Down moves back and leaves it from the first row, as Down and Up do below. The
+  cost is the mirror of one below: there, Down with the popup open enters it, so walking
+  the history forward needs Escape first; here it is Up, so the first Up after typing a
+  prefix goes into the popup and not to the history, and Escape is how to reach it. Once a
+  history entry is loaded the popup is closed and Up walks on. **`'auto'` is not
+  offered**: which side has room is the layout's to know and not the element's, and an
+  app that knows can pass whichever. **The inline `repl()` takes no `popup`**: its region
+  grows downward from where it started, so a popup above would move the line down every
+  time it opened.
+- **Not done, and why.** A history search that is incremental in the scrollback,
+  multiline editing inside one line (the held lines are above and cannot be edited), and
+  a `disabled` condition: none was asked for, and each is a decision to make with a
+  caller in hand. The rest of what was left out is SIG-743's list.
 
 ### An app's own commands as a REPL (SIG-713)
 

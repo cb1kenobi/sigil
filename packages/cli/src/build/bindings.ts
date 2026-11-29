@@ -549,6 +549,29 @@ export function schemasWith(parsed: ParsedModule, key: string): ObjectExpression
 }
 
 /**
+ * The schema `schemasWith()` finds when it finds exactly one, and none when it
+ * finds more (SIG-737).
+ *
+ * Two literals that each declare `key` are two answers to "which object does the
+ * app run", and the module cannot say which without being run. Reading the first
+ * by source order is choosing by accident, so neither reader reads either: the
+ * command tree warns and asks for `--commands`, and the catalog check warns and
+ * checks nothing. One rule for the two readers, since `readAppCommands()` had it
+ * and `readAppCatalogs()` took `schemas[0]`.
+ *
+ * @param parsed - The module.
+ * @param key - The property to look for.
+ * @returns The schema, where there is one, and every candidate, in source order.
+ */
+export function soleSchemaWith(
+  parsed: ParsedModule,
+  key: string
+): { schema: ObjectExpression | undefined; schemas: ObjectExpression[] } {
+  const schemas = schemasWith(parsed, key);
+  return { schema: schemas.length === 1 ? schemas[0] : undefined, schemas };
+}
+
+/**
  * Whether an object spells `key` as a getter or a method (SIG-734, SIG-735).
  *
  * The runtime reads a getter, so such a literal is a schema with the key, and the
@@ -562,14 +585,53 @@ export function schemasWith(parsed: ParsedModule, key: string): ObjectExpression
  * Asked only of `exportedParts()`, because a plain `commands` is claimed wherever a
  * literal writes one and a method named `commands` is a far commoner thing to write
  * in a helper (review).
+ *
+ * Read off `flatten()`'s list, the one definition of what an object literal
+ * spells, so `get ['commands']() {}` is a getter of `commands` as `['path']` is
+ * `path` everywhere else, and a spread of a literal written in place is what
+ * that literal holds (SIG-738).
  */
 function spellsAccessor(object: ObjectExpression, key: string): boolean {
-  return object.properties.some(
-    (member) =>
-      member.type !== 'SpreadElement' &&
-      propertyKey(member) === key &&
-      (member.kind === 'get' || member.method)
+  return flatten(object).some((member) => isAccessorOf(member, key));
+}
+
+/** Whether a member is a getter or a method of `key`; a setter is not, see above. */
+function isAccessorOf(member: ObjectExpression['properties'][number], key: string): boolean {
+  return (
+    member.type !== 'SpreadElement' &&
+    propertyKey(member) === key &&
+    (member.kind === 'get' || member.method)
   );
+}
+
+/**
+ * The first getter or method of `key` in the module that `schemasWith()` did not
+ * claim, for a reader that found no schema with `key` at all (SIG-738).
+ *
+ * An accessor is claimed only in what `exportedParts()` follows, so one in a shape
+ * it does not -- a `let`, a wrapper called with two arguments, a spread of a
+ * conditional -- left the build saying `no "commands" found` about a module that
+ * visibly spells them. Saying where it is, and that it was not taken for the
+ * schema, is what lets the author tell a helper from the schema the build missed.
+ * It names nothing more than that, since which of the two it is cannot be known
+ * here.
+ *
+ * @param parsed - The module.
+ * @param key - The property to look for.
+ * @returns The member, in source order, or `undefined` when there is none.
+ */
+export function unclaimedAccessor(parsed: ParsedModule, key: string): ObjectProperty | undefined {
+  let found: ObjectProperty | undefined;
+  walk(parsed.program, (node) => {
+    if (found) {
+      return false;
+    }
+    if (node.type === 'ObjectExpression') {
+      found = flatten(node).find((member): member is ObjectProperty => isAccessorOf(member, key));
+    }
+    return !found;
+  });
+  return found;
 }
 
 /**
@@ -587,21 +649,28 @@ function exportedParts(
   resolve: (name: string) => ObjectExpression | undefined
 ): Set<ObjectExpression> {
   const parts = new Set<ObjectExpression>();
-  for (const schema of exportedLiterals(parsed)) {
-    parts.add(schema);
+  // a base of a base is as much a part of the schema as the first, since the
+  // runtime reads what the spreads copy at every level (SIG-738); `parts` is what
+  // stops a cycle of consts spreading each other
+  const pending = exportedLiterals(parsed);
+  for (const object of pending) {
+    if (parts.has(object)) {
+      continue;
+    }
+    parts.add(object);
 
-    // a base is a part of the schema only where the schema does not spell the key
-    // plainly itself, which is the spelling that runs when it comes after
-    if (lastPlain(schema, key, resolve) !== undefined) {
+    // a base is a part of the schema only where what spreads it does not spell the
+    // key plainly itself, which is the spelling that runs when it comes after
+    if (lastPlain(object, key, resolve) !== undefined) {
       continue;
     }
 
-    for (const member of schema.properties) {
+    for (const member of object.properties) {
       const operand = member.type === 'SpreadElement' ? unwrapShallow(member.argument) : undefined;
       const base =
         operand?.type === 'Identifier' ? bindingObject(parsed, operand.name, false) : undefined;
       if (base) {
-        parts.add(base);
+        pending.push(base);
       }
     }
   }

@@ -15,6 +15,13 @@
         "type": "(item: T) => number"
       },
       {
+        "description": "Draw with ASCII only, for a terminal that cannot draw block characters. Defaults to what `unicodeSupported()` says, the rule the charts, the collapsible and the tooltip keep.",
+        "default": "what `unicodeSupported()` says",
+        "name": "ascii",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
         "description": "An item's children, or `undefined` for an item that has none. Defaults to none, which draws the root as one tile.",
         "default": "none",
         "name": "children",

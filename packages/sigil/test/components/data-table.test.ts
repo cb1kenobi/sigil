@@ -13,6 +13,7 @@ import {
 } from '../../src/components/data-table.js';
 import { keyHelp } from '../../src/components/key-help.js';
 import type { Key } from '../../src/components/keys.js';
+import { createPaginator } from '../../src/components/paginator.js';
 import {
   arrange,
   box,
@@ -861,6 +862,183 @@ describe('DataTable()', () => {
       rows.set(PROCS.filter((p) => p.pid !== 42));
       flush();
       expect(control(host).selection.current.get()).toBe(7);
+    });
+  });
+
+  describe('pages (SIG-458)', () => {
+    // seven processes in an order that is not the order of any column, so a page
+    // that was sorted on its own and a page cut from the sorted whole differ
+    const MANY: readonly Proc[] = ['kernel', 'bash', 'zsh', 'node', 'vim', 'git', 'tmux'].map(
+      (name, i) => ({ cpu: i, name, pid: i + 1, user: 'u' })
+    );
+
+    /** The names on the page as drawn, which is the last word of each row. */
+    const names = (host: Element): (string | undefined)[] =>
+      picture(host, 48)
+        .slice(1)
+        .filter((line) => line.trim() !== '')
+        .map((line) => line.trim().split(/\s+/).at(-1));
+
+    it('should sort every row before cutting a page, so each page carries on from the last', () => {
+      const pages = createPaginator({ perPage: 3 });
+      const host = procs({ paginator: pages, rows: MANY, sort: { column: 'name' } }, 4);
+      expect(names(host)).toEqual(['bash', 'git', 'kernel']);
+      expect(pages.total).toBe(7);
+      expect(pages.pages).toBe(3);
+      pages.next();
+      flush();
+      expect(names(host)).toEqual(['node', 'tmux', 'vim']);
+      pages.next();
+      flush();
+      expect(names(host)).toEqual(['zsh']);
+      // a sort by a heading orders every page, not the one in view
+      clickHeading(host, 'NAME');
+      expect(names(host)).toEqual(['bash']);
+      pages.first();
+      flush();
+      expect(names(host)).toEqual(['zsh', 'vim', 'tmux']);
+    });
+
+    it('should write the total as the rows come and go, and keep the page in range', () => {
+      const rows = new State<readonly Proc[]>(MANY);
+      const pages = createPaginator({ perPage: 3 });
+      const host = procs({ paginator: pages, rows, sort: { column: 'name' } }, 4);
+      picture(host, 48);
+      pages.last();
+      flush();
+      expect(names(host)).toEqual(['zsh']);
+      // the last page goes, and the table shows the page that is last now
+      rows.set(MANY.filter((p) => p.name !== 'zsh'));
+      flush();
+      expect(names(host)).toEqual(['node', 'tmux', 'vim']);
+      expect(pages.total).toBe(6);
+      expect(pages.page).toBe(1);
+      expect(pages.onLastPage).toBe(true);
+      // and growing again does not spring back to a page it was clamped from
+      rows.set(MANY);
+      flush();
+      expect(pages.page).toBe(1);
+      expect(names(host)).toEqual(['node', 'tmux', 'vim']);
+      // nothing at all is one page, with the empty state under the heading
+      rows.set([]);
+      flush();
+      expect(pages.pages).toBe(1);
+      expect(picture(host, 48)[1]?.trim()).toBe('Nothing to show');
+    });
+
+    it('should keep the ticks on their rows across a page turn, and activate a row of the page shown', () => {
+      const selected = new State<ReadonlySet<number>>(new Set());
+      const pages = createPaginator({ perPage: 3 });
+      const opened: number[] = [];
+      const host = procs(
+        {
+          multiple: true,
+          onActivate: (pid) => opened.push(pid),
+          paginator: pages,
+          rows: MANY,
+          selected,
+          sort: { column: 'name' },
+        },
+        4
+      );
+      picture(host, 48);
+      press(host, 'space'); // bash
+      pages.next();
+      flush();
+      press(host, 'down');
+      press(host, 'space'); // tmux
+      press(host, 'enter');
+      expect(opened).toEqual([7]);
+      const byName = (ids: Iterable<number>): string[] =>
+        [...ids].map((id) => MANY.find((p) => p.pid === id)?.name ?? '').sort();
+      expect(byName(selected.get())).toEqual(['bash', 'tmux']);
+      pages.previous();
+      flush();
+      // the tick on page one is still drawn there
+      expect(picture(host, 48)[1]).toContain('◉');
+      expect(picture(host, 48)[2]).toContain('◯');
+    });
+
+    it('should tick and untick the page shown on Ctrl-A, and leave the ticks on other pages alone', () => {
+      const selected = new State<ReadonlySet<number>>(new Set());
+      const pages = createPaginator({ perPage: 3 });
+      const host = procs(
+        { multiple: true, paginator: pages, rows: MANY, selected, sort: { column: 'name' } },
+        4
+      );
+      picture(host, 48);
+      press(host, 'space'); // bash, on page one
+      pages.next();
+      flush();
+      press(host, 'a', { ctrl: true });
+      const byName = (): string[] =>
+        [...selected.get()].map((id) => MANY.find((p) => p.pid === id)?.name ?? '').sort();
+      expect(byName()).toEqual(['bash', 'node', 'tmux', 'vim']);
+      press(host, 'a', { ctrl: true });
+      expect(byName()).toEqual(['bash']);
+    });
+
+    it('should measure the columns over every row, so turning the page moves no column', () => {
+      const pages = createPaginator({ perPage: 3 });
+      const rows = MANY.map((p) => (p.name === 'zsh' ? { ...p, user: 'a-much-longer-user' } : p));
+      const host = procs({ paginator: pages, rows, sort: { column: 'name' } }, 4);
+      const head = picture(host, 60)[0];
+      pages.last();
+      flush();
+      expect(picture(host, 60)[0]).toBe(head);
+      expect(head).toContain('USER                ');
+    });
+
+    it('should cut the page by the rows as they are, when Enter comes before the total is written', () => {
+      // the paginator's total is written by an effect, a step behind the rows; a
+      // page cut by it would be the old last page of a list that no longer has one,
+      // and an Enter in the same read would find no row to activate
+      const rows = new State<readonly Proc[]>(MANY);
+      const pages = createPaginator({ perPage: 3 });
+      const opened: string[] = [];
+      const host = procs(
+        {
+          onActivate: (_, p) => opened.push(p.name),
+          paginator: pages,
+          rows,
+          sort: { column: 'name' },
+        },
+        4
+      );
+      picture(host, 48);
+      pages.last();
+      flush();
+      rows.set(MANY.filter((p) => p.name !== 'zsh'));
+      press(host, 'enter');
+      expect(opened).toEqual(['node']);
+    });
+
+    it('should refuse a paginator that is not one', () => {
+      expect(() =>
+        DataTable({ columns: ['a'], paginator: { page: 0 } as never, rows: [] })
+      ).toThrow('Expected data table paginator to be what createPaginator() returns');
+    });
+
+    it('should let go of the paginator when it is disposed', () => {
+      const pages = createPaginator({ perPage: 3 });
+      const rows = new State<readonly Proc[]>(MANY);
+      const sinks = (source: object): number =>
+        (source as unknown as { sinks: Set<unknown> }).sinks.size;
+      for (let i = 0; i < 5; i++) {
+        let host: Element | undefined;
+        const dispose = createRoot((done) => {
+          host = procs({ paginator: pages, rows });
+          return done;
+        });
+        flush();
+        dispose();
+        press(host as Element, 'down');
+        control(host as Element).selection.index();
+        flush();
+      }
+      expect(sinks(rows)).toBe(0);
+      expect(sinks(pages.state.page)).toBe(0);
+      expect(sinks(pages.state.perPage)).toBe(0);
     });
   });
 

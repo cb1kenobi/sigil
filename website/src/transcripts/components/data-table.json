@@ -80,6 +80,12 @@
         "type": "(key: K, row: T) => void"
       },
       {
+        "description": "Shows the rows a page at a time, through what `createPaginator()` returned. Every row is sorted and then the paginator's page of them is shown, so page two carries on from page one; the app turns the page with the paginator's `next()` and `previous()`, and `paginatorView(paginator.state)` draws where it is. The table writes the paginator's `total`, as the rows come and go, and an app does not. The selection is by key and outlives a page turn, so a row ticked on one page is still ticked on the next; Ctrl-A ticks the rows on the page shown, and unticks them where they all are, leaving the other pages' ticks alone. Column widths are measured over every row, so a page turn moves no column.",
+        "name": "paginator",
+        "optional": true,
+        "type": "Paginator"
+      },
+      {
         "description": "The host box's own props: a height, a border, a class.",
         "name": "props",
         "optional": true,
@@ -111,7 +117,7 @@
         "type": "DataTableSort | State<DataTableSort | undefined>"
       },
       {
-        "description": "Follow the last row as rows are added, as `tail -f` does: `ListView`'s `tail`, passed to the list the rows are drawn in. The last row is the last in the sorted order, so a table of events sorted by time follows the newest.",
+        "description": "Follow the last row as rows are added, as `tail -f` does: `ListView`'s `tail`, passed to the list the rows are drawn in. The last row is the last in the sorted order, so a table of events sorted by time follows the newest. With a `paginator`, it is the last row of the page shown.",
         "name": "tail",
         "optional": true,
         "type": "boolean | State<boolean>"
