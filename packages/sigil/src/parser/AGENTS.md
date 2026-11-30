@@ -2367,13 +2367,15 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   that million timed out at 10 s on a CI runner about 40 times slower than a
   laptop. They are two tests now. The `shift()` one is 300,000 letters and timed,
   sized by what it guards: re-measured with the `shift()` put back, 200,000 took
-  9.5 s on a laptop, under a 10 s limit, so 200,000 would not have caught it,
-  and 300,000 took 21 s or more, while the fixed parser takes about 110 ms, so a
+  4 s to 9.5 s on a laptop, depending on its load, under a 10 s limit, so 200,000
+  would not have caught it, and 300,000 took 15 s to 37 s, while the fixed parser takes about 110 ms, so a
   runner 40 times slower has more than 2x to spare. The margin is asymmetric: a
   slow runner only makes the quadratic version fail harder, and one more than
   about twice as fast as a laptop would pass it. The spread one is **counted**,
-  at 20,000 letters: it wraps `push`, `unshift`, `splice` and `concat` and
-  asserts none was called with more than 100 arguments. A spread of the group
+  at 20,000 letters: it wraps `push`, `unshift`, `splice`, `concat` and
+  `Array.of` and asserts the widest call had fewer than 100 arguments and more
+  than none, which is what a wrapper that saw nothing would also give. A spread
+  into any other callee is not seen. A spread of the group
   puts 20,000 there, so it fails on a count and not on a stack, and at 300,000
   letters the spread passes in a worker, so the timed test cannot stand in for
   it. No limit is raised for either.

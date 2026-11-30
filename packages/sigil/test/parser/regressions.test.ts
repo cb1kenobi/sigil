@@ -3198,7 +3198,7 @@ describe('regressions', () => {
     // because this file runs in a worker whose stack is four times a main
     // thread's: 200,000 passed here against the code that threw on it in an app.
     // The same spread on a short option group's entries is counted instead, in
-    // the last two tests. See "No spread as long as argv" in
+    // the last test. See "No spread as long as argv" in
     // `src/parser/AGENTS.md`
     const n = 1_000_000;
     const values = Array.from({ length: n }, (_, i) => `f${i}`);
@@ -3222,9 +3222,9 @@ describe('regressions', () => {
 
     // a group's entries were also taken off the front of their queue with
     // `shift()`, which moves everything behind it, so this is sized by what it
-    // guards and not by the stack above. Put back, it took 9.5 s at 200,000
-    // letters and 21 s or more at 300,000 on a laptop, past the 10 s limit, and
-    // 300,000 take about 110 ms with the queue read from an index -- so a runner
+    // guards and not by the stack above. Put back, it took 4 s to 9.5 s at
+    // 200,000 letters and 15 s to 37 s at 300,000 on a laptop depending on its
+    // load, so only 300,000 is past the 10 s limit, and 300,000 take about 110 ms with the queue read from an index -- so a runner
     // 40 times slower (a macOS one took 14.5 s over a million) still has 2x to
     // spare. A slower runner only makes the quadratic version fail harder. See
     // "No spread as long as argv" in `src/parser/AGENTS.md`
@@ -3241,16 +3241,24 @@ describe('regressions', () => {
     // a group's entries were also put in their queue with `unshift(...expanded)`,
     // which is a spread as long as the token and threw at about 125,000 letters
     // in an app. Counted rather than timed or run past the stack: the largest
-    // argument list any array method was called with, over a group no longer
-    // than a worker's stack could take whole, so no machine decides it
+    // argument list `push`, `unshift`, `splice`, `concat` or `Array.of` was
+    // called with, over a group no longer than a worker's stack could take
+    // whole, so no machine decides it. A spread into any other callee is not
+    // seen
     it('should expand a short option group without spreading it onto the stack', async () => {
       const letters = 20_000;
       const widest = { count: 0 };
+      const holders = new Map<string, object>();
       const originals = new Map<string, (...args: unknown[]) => unknown>();
-      for (const name of ['push', 'unshift', 'splice', 'concat'] as const) {
-        const original = Array.prototype[name] as (...args: unknown[]) => unknown;
+      for (const name of ['push', 'unshift', 'splice', 'concat', 'of'] as const) {
+        const holder = (name === 'of' ? Array : Array.prototype) as unknown as Record<
+          string,
+          (...args: unknown[]) => unknown
+        >;
+        const original = holder[name];
+        holders.set(name, holder);
         originals.set(name, original);
-        Object.defineProperty(Array.prototype, name, {
+        Object.defineProperty(holder, name, {
           configurable: true,
           value: function (this: unknown[], ...args: unknown[]) {
             widest.count = Math.max(widest.count, args.length);
@@ -3267,13 +3275,15 @@ describe('regressions', () => {
         expect(result.argv.v).to.equal(letters);
       } finally {
         for (const [name, original] of originals) {
-          Object.defineProperty(Array.prototype, name, {
+          Object.defineProperty(holders.get(name)!, name, {
             configurable: true,
             value: original,
             writable: true,
           });
         }
       }
+      // the wrapper saw calls at all, or a count of zero proves nothing
+      expect(widest.count).toBeGreaterThan(0);
       expect(widest.count).toBeLessThan(100);
     });
   });
