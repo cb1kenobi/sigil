@@ -1957,13 +1957,16 @@ layout places as well -- and it held without a change to `Repl`.
   `plain()` strips it. An error is in the `sigil-error` role and the line it belongs to
   carries its exit code.
 
-- **Ctrl-C while a command runs is still 130, and the shell has to say so twice.**
+- **Ctrl-C while a command runs is still 130, and the library says so (SIG-752).**
   `commandLine().run()` saves `process.exitCode`, clears it, and puts it back when the
   command ends. The entry sets the code when the app ends, which is while a command that
   takes a moment is still running, so the restore was the later write and the process
-  left with `0` after an interrupt. `onSubmit()` writes the app's code again once the line
-  is done. Found by review round 1 and pinned by `test/entry.test.ts`, which interrupts
-  `compute instances stop` in both entries; an idle interrupt could not see it.
+  left with `0` after an interrupt. The shell used to write the app's code again once the
+  line was done; it does not now, because the shell disposes its line when the app ends
+  and `run()` does not put the code back for a line that was running when that happened.
+  Pinned by `test/entry.test.ts`, which interrupts `compute instances stop` in both
+  entries; an idle interrupt could not see it. The rule and what it cannot see are under
+  "A line that outlives its session" in `packages/sigil/src/components/AGENTS.md`.
 
 - **A history file that cannot be read is an entry in the transcript.** `createHistory()`
   reports it while it is being built, so what the handler reads is declared before it
