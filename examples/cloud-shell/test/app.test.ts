@@ -1,0 +1,364 @@
+import * as jsx from '../src/root.tsx';
+import * as tag from '../src/root.ui.ts';
+import { appOptions, type Environment, EnvironmentContext } from '../src/shell.ts';
+import { type App, runApp } from '@ttylabs/sigil/app';
+import { createHistory } from '@ttylabs/sigil/components';
+import type { Element } from '@ttylabs/sigil/element';
+import { provideContext } from '@ttylabs/sigil/renderer';
+import { createTestTerminal, ctrl, frame, KEYS, type TestTerminal } from '@ttylabs/sigil/testing';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+/**
+ * The shell run by `runApp()` over a test terminal, once for each syntax: the
+ * markup is the one thing the twins do not share, and a prop dropped from one of
+ * them is what this would catch. The options are the entries' own (`appOptions`),
+ * so that Ctrl-D reaches the line editor here as it does in the built app.
+ */
+
+interface Mounted {
+  app: App;
+  /** Types text as keys, one frame apiece. */
+  type(text: string): Promise<void>;
+  press(...keys: string[]): Promise<void>;
+  /** Types a line and Enter, and waits until the command has finished. */
+  submit(text: string): Promise<void>;
+  screen(): string;
+  rows(): string[];
+  settle(): Promise<void>;
+  /** Waits until the screen satisfies `test`, which it does by the time a module has loaded. */
+  until(test: (screen: string) => boolean, what: string): Promise<string>;
+  term: TestTerminal;
+}
+
+const mounted: Mounted[] = [];
+const dirs: string[] = [];
+
+afterEach(async () => {
+  for (const it of mounted.splice(0)) {
+    it.app.exit(0);
+    await it.app.exited;
+  }
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { force: true, maxRetries: 5, recursive: true });
+  }
+});
+
+/** A directory that is removed after the test. */
+function scratch(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'sigil-cloud-shell-'));
+  dirs.push(dir);
+  return dir;
+}
+
+async function mount(
+  root: { App: () => Element; stylesheet: string },
+  opts: Partial<Environment> & { columns?: number; rows?: number } = {}
+): Promise<Mounted> {
+  const term = createTestTerminal({
+    colorLevel: 0,
+    columns: opts.columns ?? 100,
+    rows: opts.rows ?? 30,
+  });
+  const env: Environment = { historyFile: undefined, latency: 0, ...opts };
+  const app = runApp(() => provideContext(EnvironmentContext, env, root.App), {
+    ...appOptions,
+    detect: false,
+    sheets: [root.stylesheet],
+    terminal: term.terminal,
+  });
+
+  // an effect, the frame it asks for, and an effect that frame wakes are each a
+  // turn of their own
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 3; i++) {
+      await frame(app);
+    }
+  };
+  const screen = (): string => term.viewport.join('\n');
+  const it: Mounted = {
+    app,
+    async press(...keys) {
+      for (const key of keys) {
+        await term.press(key);
+        await settle();
+      }
+    },
+    rows: () => term.viewport,
+    screen,
+    settle,
+    async submit(text) {
+      await it.type(text);
+      await it.press(KEYS.enter);
+      // the echo of the line is drawn at once and its exit code lands when the
+      // command is done, so wait for the row under which the output goes
+      await it.until(
+        (s) => s.includes(`cloud> ${text}`) && !s.includes(' ...'),
+        `${text} to finish`
+      );
+    },
+    term,
+    async type(text) {
+      await it.press(...text);
+    },
+    async until(test, what) {
+      for (let i = 0; i < 150; i++) {
+        await settle();
+        if (test(screen())) {
+          return screen();
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error(`Timed out waiting for ${what}. The screen:\n${screen()}`);
+    },
+  };
+  mounted.push(it);
+  await it.until((s) => s.includes('cloud>'), 'the first frame');
+  return it;
+}
+
+/** The text of the pane under the line: every row after the one the prompt is on. */
+function pane(rows: readonly string[]): string {
+  const at = rows.findLastIndex((row) => row.includes('cloud>'));
+  return rows.slice(at + 1).join('\n');
+}
+
+for (const [syntax, root] of [
+  ['JSX', jsx],
+  ['ui tag', tag],
+] as const) {
+  describe(`the shell, in ${syntax}`, () => {
+    it('should draw the header, an empty transcript, the line and a pane that says where to start', async () => {
+      const shell = await mount(root);
+
+      const rows = shell.rows();
+      expect(rows[0]).toContain('cloud-shell');
+      expect(pane(rows)).toContain('Type a command');
+      expect(pane(rows)).toContain('F1 full help');
+    });
+
+    it('should open the menu above the line, with what each candidate does beside it', async () => {
+      const shell = await mount(root);
+
+      await shell.type('compute instances c');
+      const screen = await shell.until((s) => s.includes('Create an instance'), 'the menu');
+
+      const rows = screen.split('\n');
+      const line = rows.findIndex((row) => row.includes('cloud> compute instances c'));
+      const item = rows.findIndex((row) => /\bcreate\b.*Create an instance/.test(row));
+      expect(line).toBeGreaterThan(0);
+      // above the line, so that the pane below it does not move
+      expect(item).toBeGreaterThan(0);
+      expect(item).toBeLessThan(line);
+      // and the pane is still under it
+      expect(pane(rows)).toContain('compute instances');
+    });
+
+    it('should complete the word with Tab, and say what the command takes in the pane', async () => {
+      const shell = await mount(root);
+
+      await shell.type('compute instances cre');
+      await shell.until((s) => s.includes('Create an instance'), 'the menu');
+      await shell.press(KEYS.tab);
+      await shell.type('web-3 ');
+
+      const screen = await shell.until(
+        (s) => pane(s.split('\n')).includes('Create an instance'),
+        'the pane'
+      );
+      expect(screen).toContain('cloud> compute instances create web-3');
+      const help = pane(screen.split('\n'));
+      expect(help).toContain('compute instances create');
+      expect(help).toContain('<name>');
+      expect(help).toContain('F1 full help');
+    });
+
+    it("should list an option's choices in the pane once the cursor is on its value", async () => {
+      const shell = await mount(root);
+
+      await shell.type('compute instances create web-3 --machine-type ');
+      const screen = await shell.until(
+        (s) => pane(s.split('\n')).includes('choices'),
+        'the choices'
+      );
+
+      const help = pane(screen.split('\n'));
+      expect(help).toContain('--machine-type');
+      expect(help).toContain('How big the instance is');
+      expect(help).toContain('default e2-medium');
+      expect(help).toMatch(/choices\s+e2-micro\s+e2-small\s+e2-medium\s+n2-standard-4/);
+    });
+
+    it('should say that an option is required, where it is', async () => {
+      const shell = await mount(root);
+
+      await shell.type('compute instances create web-3 --zone ');
+      const screen = await shell.until((s) => pane(s.split('\n')).includes('required'), 'the pane');
+
+      expect(pane(screen.split('\n'))).toMatch(/--zone\s+Where to create the instance\s+required/);
+      expect(pane(screen.split('\n'))).toMatch(/choices\s+us-central1-a\s+us-central1-b/);
+    });
+
+    it('should not move the line as the help changes under it', async () => {
+      const shell = await mount(root);
+      const at = (): number => shell.rows().findLastIndex((row) => row.includes('cloud>'));
+      const first = at();
+
+      await shell.type('compute instances create web-3 --zone ');
+      await shell.until((s) => pane(s.split('\n')).includes('required'), 'the pane');
+
+      expect(at()).toBe(first);
+    });
+
+    it('should draw a list command as a table and not as text', async () => {
+      const shell = await mount(root);
+
+      await shell.submit('compute instances list');
+
+      const rows = shell.rows();
+      const head = rows.findIndex((row) => /NAME\s+ZONE\s+MACHINE TYPE\s+INTERNAL IP/.test(row));
+      expect(head).toBeGreaterThan(0);
+      expect(rows[head + 1]).toMatch(/web-1\s+us-central1-a\s+e2-medium\s+10\.128\.0\.2/);
+      expect(rows[head + 3]).toMatch(/batch-1\s+europe-west1-b\s+n2-standard-4\s+10\.132\.0\.2/);
+      // the line is echoed above its answer
+      expect(rows[head - 1]).toContain('cloud> compute instances list');
+    });
+
+    it('should draw describe as a record, and --json as the JSON it asks for', async () => {
+      const shell = await mount(root, { rows: 40 });
+
+      await shell.submit('compute instances describe web-1');
+      expect(shell.screen()).toMatch(/machineType\s+e2-medium/);
+
+      await shell.submit('compute instances list --json');
+      const screen = shell.screen();
+      expect(screen).toContain('"machineType": "e2-medium"');
+      // the same answer once: JSON on stdout, and no table beside it
+      expect(screen.match(/NAME\s+ZONE/g)).toBeNull();
+    });
+
+    it('should show what went wrong and the exit code, in the transcript', async () => {
+      const shell = await mount(root);
+
+      await shell.submit('compute instances create web-3');
+
+      const screen = shell.screen();
+      expect(screen).toMatch(/cloud> compute instances create web-3\s+exit 2/);
+      expect(screen).toContain('Missing required options: --zone');
+    });
+
+    it('should show an instance it created in the list after', async () => {
+      const shell = await mount(root, { rows: 40 });
+
+      await shell.submit('compute instances create web-3 --zone asia-east1-a');
+      await shell.submit('compute instances list');
+
+      expect(shell.screen()).toMatch(/web-3\s+asia-east1-a\s+e2-medium/);
+    });
+
+    it('should show the full help behind F1, and give the line back on Escape', async () => {
+      const shell = await mount(root);
+
+      await shell.type('compute instances ');
+      await shell.until((s) => pane(s.split('\n')).includes('compute instances'), 'the pane');
+      await shell.press('\u001bOP');
+      const open = await shell.until((s) => s.includes('Usage: cloud compute instances'), 'help');
+
+      expect(open).toContain('help: compute instances');
+      expect(open).toContain('Create, inspect and stop virtual machine instances');
+      await shell.press(KEYS.escape);
+      await shell.until(
+        (s) => !s.includes('Usage: cloud compute instances'),
+        'the dialog to close'
+      );
+      // the line has the keys again, with what was typed still in it
+      await shell.type('list');
+      expect(shell.screen()).toContain('cloud> compute instances list');
+    });
+
+    it('should keep the line and its pane for a typed `q`, which is a letter and not a quit', async () => {
+      const shell = await mount(root);
+
+      await shell.type('q');
+
+      expect(shell.screen()).toContain('cloud> q');
+    });
+
+    it('should follow the transcript to the newest output, and scroll back with PageUp', async () => {
+      const shell = await mount(root, { rows: 24 });
+
+      for (let i = 0; i < 4; i++) {
+        await shell.submit('config list');
+      }
+      await shell.submit('storage buckets list');
+      const bottom = shell.screen();
+      expect(bottom).toMatch(/acme-assets\s+US/);
+      // the first of them has scrolled off
+      const commands = bottom.split('\n').filter((row) => row.includes('cloud> config list'));
+      expect(commands.length).toBeLessThan(4);
+
+      await shell.press(KEYS.pageUp);
+      await shell.press(KEYS.pageUp);
+
+      expect(
+        shell
+          .screen()
+          .split('\n')
+          .filter((row) => row.includes('cloud> config list')).length
+      ).toBeGreaterThan(commands.length);
+      await shell.press(KEYS.pageDown, KEYS.pageDown, KEYS.pageDown);
+      expect(shell.screen()).toMatch(/acme-assets\s+US/);
+    });
+
+    it('should save what was typed under the history file, and recall it in the next session', async () => {
+      const file = join(scratch(), 'cloud-shell', 'history');
+      const first = await mount(root, { historyFile: file });
+      await first.submit('config list');
+      first.app.exit(0);
+      await first.app.exited;
+      mounted.splice(mounted.indexOf(first), 1);
+
+      expect(JSON.parse(readFileSync(file, 'utf-8').trim().split('\n').at(-1) as string)).toBe(
+        'config list'
+      );
+      expect(createHistory({ file }).entries).toEqual(['config list']);
+
+      const second = await mount(root, { historyFile: file });
+      await second.press(KEYS.up);
+      expect(second.screen()).toContain('cloud> config list');
+    });
+
+    it('should list the lines of the session with `history`', async () => {
+      const shell = await mount(root);
+
+      await shell.submit('config list');
+      await shell.submit('history');
+
+      const rows = shell.rows();
+      expect(rows.some((row) => /^ 1\s+config list\s/.test(row))).toBe(true);
+      expect(rows.some((row) => /^ 2\s+history\s/.test(row))).toBe(true);
+    });
+
+    it('should end with 0 on `exit`, and on Ctrl-D at an empty line', async () => {
+      const typed = await mount(root);
+      await typed.type('exit');
+      await typed.press(KEYS.enter);
+      expect(await typed.app.exited).toBe(0);
+
+      const eof = await mount(root);
+      await eof.press(ctrl('d'));
+      expect(await eof.app.exited).toBe(0);
+      expect(eof.term.screen.alternate).toBe(false);
+    });
+
+    it('should end with 130 on Ctrl-C, which is the runner’s', async () => {
+      const shell = await mount(root);
+
+      await shell.press(ctrl('c'));
+
+      expect(await shell.app.exited).toBe(130);
+    });
+  });
+}

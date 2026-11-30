@@ -9,10 +9,11 @@ import {
   runOnTerminal,
   type TestTerminal,
 } from '@ttylabs/sigil/testing';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 /**
  * Every example under `examples/`, run the two ways a person runs it.
@@ -185,6 +186,27 @@ const KEYED: Record<string, { keys: string[]; shows: string } | undefined> = {
   settings: { keys: [KEYS.down], shows: 'Pause all' },
 };
 
+/**
+ * The keys that quit, for the examples where `q` is a letter. The contract is `q`
+ * and `runApp()`'s `quitKey` is a fallback, so a text field that takes the key keeps
+ * it -- and a shell's line editor is a text field that has the focus from the first
+ * frame, so there is no `q` to press that is not a letter of a command. `exit` is a
+ * command of the shell's own, and it ends the app with `0` through `useApp().exit()`,
+ * which is the contract's other half. Ctrl-C needs no entry here, since it is the
+ * runner's in every example. Ctrl-D is the shell's own end of input, and not here
+ * because it is `runApp()`'s `quit` option that lets it through to the editor and
+ * this harness mounts the root with the defaults: `cloud-shell`'s own tests run it
+ * with the options its entries pass.
+ */
+const QUIT: Record<string, string[] | undefined> = {
+  'cloud-shell': [...'exit', KEYS.enter],
+};
+
+/** What ends `example`, which is `q` unless it says otherwise above. */
+function quitKeys(example: string): string[] {
+  return QUIT[example] ?? ['q'];
+}
+
 const COLUMNS = 60;
 const ROWS = 16;
 
@@ -354,6 +376,22 @@ function positionals(source: string): string[] {
 const found = examples();
 
 describe('the examples', () => {
+  // an example that keeps something under the state directory -- `cloud-shell`'s
+  // history, written when a line is submitted -- writes it here and not into the
+  // home of whoever ran the suite. Before anything is mounted, and what a spawned
+  // entry inherits: the directory is read once, on first use
+  let state: string | undefined;
+  beforeAll(() => {
+    state = mkdtempSync(join(tmpdir(), 'sigil-examples-state-'));
+    process.env.XDG_STATE_HOME = state;
+  });
+  afterAll(() => {
+    delete process.env.XDG_STATE_HOME;
+    if (state !== undefined) {
+      rmSync(state, { force: true, maxRetries: 5, recursive: true });
+    }
+  });
+
   it('should have been found', () => {
     // a directory that stopped matching passes every assertion below it
     expect(found.length).toBeGreaterThan(0);
@@ -561,7 +599,7 @@ describe('the examples', () => {
           for (let i = 0; i < 4; i++) {
             await term.press(KEYS.tab);
           }
-          await term.press('q');
+          await term.press(...quitKeys(example.name));
 
           expect(await within(done, 'quitting on q')).toBe(0);
           expect(term.screen.alternate, 'the alternate screen was left').toBe(false);
@@ -588,7 +626,7 @@ describe('the examples', () => {
           for (const file of example.roots) {
             const { done, screen, term } = await mount(file);
             drawn.push(screen);
-            await term.press('q');
+            await term.press(...quitKeys(example.name));
             await within(done, 'quitting on q');
           }
           for (const screen of drawn.slice(1)) {
@@ -662,7 +700,7 @@ describe('the examples', () => {
               await running.press(...keyed.keys);
               await running.waitFor(keyed.shows);
             }
-            await running.press('q');
+            await running.press(...quitKeys(example.name));
             const ran = await running;
 
             expect(`${ran.out}${ran.err}`, 'a stack reached the output').not.toMatch(STACK);

@@ -1,0 +1,76 @@
+# Cloud shell
+
+A full-screen interactive shell in the shape of `gcloud interactive` and
+`aws-shell`. It is a transcript of what you typed and what it printed, a prompt
+under it with a completion menu that opens upward from the word, and a help pane
+under the line that follows what you are typing. The cloud is simulated, so nothing
+has to be running.
+
+```console
+$ pnpm build
+$ pnpm start        # the JSX twin, built by sigil build
+$ pnpm start:ui     # the ui-tag twin, run by plain node
+```
+
+Run these from this directory. Leave with `exit`, or Ctrl-D on an empty line, which
+end with 0, or with Ctrl-C, which ends with 130. `q` is a letter here. Without a
+terminal on both ends, `runApp()` refuses: one line on stderr, and exit 1.
+
+## Try
+
+```text
+compute instances list
+compute instances list --status TERMINATED
+compute instances list --json
+compute instances describe web-1
+compute instances create web-3 --zone europe-west1-b --machine-type e2-small
+storage buckets create my-bucket --location EU
+iam service-accounts list --all
+config set zone us-central1-b
+history
+help storage
+```
+
+A command that changes something takes about half a second, and the line is held
+until it is done. `reset` puts the cloud back as it started, and is not listed.
+
+## What the screen shows
+
+- **The transcript** keeps every line and what it printed, and follows the newest
+  output. PageUp and PageDown scroll it. A `list` is a table, a `describe` a list of
+  fields, and an error is red with the exit code beside the line that caused it.
+- **The completion menu** opens above the line, at the word being typed. Each
+  candidate has what it does beside it. Up and Down move in it, Tab completes as far
+  as the candidates agree, Escape closes it.
+- **The help pane** is five rows under the line and never moves it: the usage with the
+  part your cursor is in marked, what the command is for, the option or argument you
+  are on with what it is for and whether it is required, and its choices once you are
+  at the value.
+- **F1** opens the full help for the deepest command the line names, which scrolls.
+  Escape gives the line back.
+- **History** is kept in the state directory (`$XDG_STATE_HOME/cloud-shell/history`)
+  and shared with any other shell running, so Up recalls what you typed last week.
+
+## Keys
+
+| Key              | Does                                              |
+| ---------------- | ------------------------------------------------- |
+| Tab              | Complete the word, as far as the candidates agree |
+| Up, Down         | Walk the history, or the menu where one is open   |
+| Enter            | Run the line                                      |
+| F1               | The full help for the command the line names      |
+| PageUp, PageDown | Scroll the transcript                             |
+| Ctrl-D           | On an empty line, leave                           |
+| Ctrl-C           | Leave, with 130                                   |
+
+The line editor is `Repl()`, the same one `repl()` mounts inline, so what it does there
+-- its editing keys, its history search, a quote left open continuing the line -- it does here.
+
+## How it is made
+
+`src/cloud.ts` is the simulated cloud and a schema over it, with no screen in it: three
+levels of commands, `choices`, required arguments and a hidden command. `commandLine()`
+reads that schema and runs it, `Repl()` is the line and its menu, and `helpView()` is the
+full help. `src/shell.ts` is the glue between them and a layout, and `src/root.tsx` and
+`src/root.ui.ts` are the same markup in the two syntaxes. `examples/AGENTS.md` records
+the decisions.
