@@ -3193,11 +3193,12 @@ describe('regressions', () => {
   });
 
   describe('200,000 argv values threw RangeError', () => {
-    // `state._.push(...inputs)` and `queue.unshift(...expanded)` put every value
-    // on the call stack as an argument, and a main thread throws past about
-    // 125,000 of them. A million, because this file runs in a worker whose stack
-    // is four times a main thread's: 200,000 passed here against the code that
-    // threw on it in an app. See "No spread as long as argv" in
+    // `state._.push(...inputs)` puts every value on the call stack as an
+    // argument, and a main thread throws past about 125,000 of them. A million,
+    // because this file runs in a worker whose stack is four times a main
+    // thread's: 200,000 passed here against the code that threw on it in an app.
+    // The same spread on a short option group's entries is counted instead, in
+    // the last two tests. See "No spread as long as argv" in
     // `src/parser/AGENTS.md`
     const n = 1_000_000;
     const values = Array.from({ length: n }, (_, i) => `f${i}`);
@@ -3221,7 +3222,7 @@ describe('regressions', () => {
 
     // a group's entries were also taken off the front of their queue with
     // `shift()`, which moves everything behind it, so this is sized by what it
-    // guards and not by the stack above. Put back, it took 7.5 s at 200,000
+    // guards and not by the stack above. Put back, it took 9.5 s at 200,000
     // letters and 21 s or more at 300,000 on a laptop, past the 10 s limit, and
     // 300,000 take about 110 ms with the queue read from an index -- so a runner
     // 40 times slower (a macOS one took 14.5 s over a million) still has 2x to
@@ -3235,6 +3236,45 @@ describe('regressions', () => {
       });
       expect(result.argv.v).to.equal(letters);
       expect(result.argv.p).to.equal('pos');
+    });
+
+    // a group's entries were also put in their queue with `unshift(...expanded)`,
+    // which is a spread as long as the token and threw at about 125,000 letters
+    // in an app. Counted rather than timed or run past the stack: the largest
+    // argument list any array method was called with, over a group no longer
+    // than a worker's stack could take whole, so no machine decides it
+    it('should expand a short option group without spreading it onto the stack', async () => {
+      const letters = 20_000;
+      const widest = { count: 0 };
+      const originals = new Map<string, (...args: unknown[]) => unknown>();
+      for (const name of ['push', 'unshift', 'splice', 'concat'] as const) {
+        const original = Array.prototype[name] as (...args: unknown[]) => unknown;
+        originals.set(name, original);
+        Object.defineProperty(Array.prototype, name, {
+          configurable: true,
+          value: function (this: unknown[], ...args: unknown[]) {
+            widest.count = Math.max(widest.count, args.length);
+            return original.apply(this, args);
+          },
+          writable: true,
+        });
+      }
+      try {
+        const result = await parse({
+          argv: [`-${'v'.repeat(letters)}`, 'pos'],
+          schema: { args: ['[p]'], options: { '-v': { type: 'count' } } },
+        });
+        expect(result.argv.v).to.equal(letters);
+      } finally {
+        for (const [name, original] of originals) {
+          Object.defineProperty(Array.prototype, name, {
+            configurable: true,
+            value: original,
+            writable: true,
+          });
+        }
+      }
+      expect(widest.count).toBeLessThan(100);
     });
   });
 
