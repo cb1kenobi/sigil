@@ -30,6 +30,7 @@ Without a terminal on both ends `runApp()` refuses: one line on stderr, exit 1.
 | Ctrl-W               | anywhere      | Close the tab showing; asks first if it has unsaved changes     |
 | Ctrl-PgDn, Ctrl-PgUp | anywhere      | The next and previous tab, wrapping                             |
 | ← →, `1`-`9`         | the tab row   | Another tab                                                     |
+| Ctrl-G               | a file open   | Go to a line, asked for in a dialog                             |
 | Ctrl-P               | anywhere      | The command palette                                             |
 | `q`                  | not typing    | Quit                                                            |
 
@@ -60,11 +61,15 @@ it; Alt-Backspace still deletes a word.
   Quit or Cancel, starting on Cancel, because that is the answer that loses
   nothing.
 - **A command palette.** Ctrl-P opens a field over the commands -- save, save
-  all, close, the next and previous tab, the preview, focus, reload every folder
-  of the tree that has been read,
-  quit, and a "Go to" for each open tab -- ranked by `rankBy()` as it is typed,
+  all, close, the next and previous tab, go to line number, the preview, focus, reload
+  every folder of the tree that has been read, quit, and a "Go to" for each open tab -- ranked by `rankBy()` as it is typed,
   with what matched drawn in the accent by `highlightRuns()`. The cursor follows
   the best match; Up and Down move it without leaving the field.
+- **Go to line, by writing the caret.** Ctrl-G, or "Go to line number" in the palette,
+  asks for a line number and writes the document's `caret` state with it. The
+  area moves its caret there and scrolls it into view, and the footer's
+  `Ln 12, Col 1` follows, because both read that one state. A number past the
+  last line goes to the last.
 - **The preview.** `markdownView()` at the width its pane is given, with code
   blocks highlighted by the same lexer, rebuilt when the source changes. Its edge
   drags, and the palette hides it.
@@ -96,16 +101,17 @@ text in it changes. So the preview is drawn as it is typed up to 16 kB, after
 
 ## Layout
 
-| File               | What it is                                                                  |
-| ------------------ | --------------------------------------------------------------------------- |
-| `src/index.ts`     | The schema `sigil build` compiles: `[dir]`, `--mouse`, and `runApp()`       |
-| `src/root.tsx`     | `App`: the tree, the tabs and the areas, the preview, the footer, the sheet |
-| `src/editor.ts`    | Everything but the tree: documents, areas, saving, dialogs and keys         |
-| `src/documents.ts` | A document: its text, what was saved, dirty, its tab label                  |
-| `src/palette.ts`   | The command palette, in a dialog                                            |
-| `src/preview.ts`   | The Markdown preview, in a scroll box                                       |
-| `src/workspace.ts` | `WorkspaceContext`: the directory, and reading and writing a file           |
-| `test/`            | The editor over a test terminal, against a directory each test makes        |
+| File                | What it is                                                                  |
+| ------------------- | --------------------------------------------------------------------------- |
+| `src/index.ts`      | The schema `sigil build` compiles: `[dir]`, `--mouse`, and `runApp()`       |
+| `src/root.tsx`      | `App`: the tree, the tabs and the areas, the preview, the footer, the sheet |
+| `src/editor.ts`     | Everything but the tree: documents, areas, saving, dialogs and keys         |
+| `src/documents.ts`  | A document: its text, what was saved, dirty, its tab label                  |
+| `src/palette.ts`    | The command palette, in a dialog                                            |
+| `src/go-to-line.ts` | The dialog that asks Go to line for a line number                           |
+| `src/preview.ts`    | The Markdown preview, in a scroll box                                       |
+| `src/workspace.ts`  | `WorkspaceContext`: the directory, and reading and writing a file           |
+| `test/`             | The editor over a test terminal, against a directory each test makes        |
 
 `App` takes no props. It reaches the router and `exit()` through `useApp()`, and
 the directory through `WorkspaceContext`, so `test/editor.test.ts` runs it with
