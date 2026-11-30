@@ -17379,33 +17379,88 @@ is where a schema meets it.
   is not two -- a holder still retrying at three seconds could delete the lock its taker
   had just made. What it does **not** guarantee: a holder that stalls for three seconds
   inside the lock (a suspended process, a file system that has stopped) loses it to the next
-  waiter, which is the price of not holding a lock for ten -- and the robbed holder still
-  deletes the lock **by name** when it leaves, which is by then its taker's, so a third
-  process can enter beside the taker (reproduced with three real processes and a stalled
-  append; there is no ownership check, a nonce read before the delete would narrow the
-  window and not close it, and it is not done); the mtime is the file system's and the clock
+  waiter, which is the price of not holding a lock for ten -- and the robbed holder
+  deleted the lock **by name** when it left, which was by then its taker's, so a third
+  process could enter beside the taker (reproduced with three real processes and a stalled
+  append; SIG-756 below checks ownership, which narrows that and does not close it); the mtime is the file system's and the clock
   is this machine's, so a network directory whose server runs more than three seconds
   behind reads every lock as stale, and a two-second-granularity file system takes up to two
   of the three; a file system that refuses the
   taker's own delete for the whole of the 1.5 s left still sends that waiter to the unlocked
-  write, which is reported as it always was; and the RELEASE_WAIT half is reasoned rather
-  than tested, since no test of the suite makes a holder outlive its own release. **The
+  write, which is reported as it always was; and the RELEASE_WAIT half was reasoned rather
+  than tested until SIG-756, which tests it. **The
   takeover no longer touches the lock first.** It did, with `utimes`, so that two waiters
   that both found it stale would not both delete it -- and a refused unlink then left the
   lock with a fresh age, so a lock that could not be deleted was not stale again for
   another whole window: the gap, at the next level down, and found by the test below rather
   than by reading. The touch guarded only a waiter that looked in the microseconds between
-  the other's two calls, so two waiters can still both delete, and the second can delete the
-  first's new lock; that is a trim's worth of exclusion lost, only after a holder has died,
-  and a rename-to-a-private-name takeover would close it and is not done. Pinned by
+  the other's two calls, so two waiters could still both delete, and the second delete the
+  first's new lock -- which SIG-756 narrows with a token, and does not close. Pinned by
   `repl-history-stuck-lock.test.ts`, which forces `win32`, refuses every unlink of the lock
   for four seconds, fakes the clock and has `sleepSync()` (SIG-741 made it one function a
   test can mock) advance it: a second history gets the lock inside five seconds and reports
   nothing, where a waiter that gave up reports `Could not lock`; and a second test holds
   the lock and shows the takeover comes at three seconds and the look after, not before.
   Sabotaged: ten seconds fails both, one second fails the live-holder test, and the touch
-  put back fails the first; `RELEASE_WAIT` back at two seconds fails neither, which is the
-  untested half said above.
+  put back fails the first; `RELEASE_WAIT` back at two seconds fails neither of those two,
+  and fails the one SIG-756 added for it.
+- **A lock is deleted only by whoever made the one that is there (SIG-756).** SIG-742
+  left a holder that stalled past `STALE_LOCK` deleting its taker's lock by name when it
+  woke, so a third process could enter beside the taker. The lock now holds a token -- the
+  process id and a random number, written right after the exclusive create -- and
+  `release()` reads it back before every unlink, for the holder leaving and for a waiter
+  taking over a stale lock alike (the waiter reads the token **before** the age, so a lock
+  replaced between the two reads as young, and a lock replaced after is a different token).
+  Both retry through `untilFree()`, so a refused read or unlink on Windows re-reads the token
+  on the next try rather than deleting what appeared while it waited. **What it guarantees:**
+  a holder that was taken over, and a waiter that found a lock stale a moment before
+  somebody else took it, leave the new lock alone, which is every ordering where the
+  takeover is **complete** before the read. **What it does not:** there is no
+  compare-and-delete in a file system, so a takeover that lands in the gap between the
+  read and the unlink -- two syscalls, microseconds, a little more under a scanner -- is
+  still deleted. To lose, the lock has to cross `STALE_LOCK` inside that gap and a waiter's
+  look (twice a second) has to run its stat, read, unlink and create in it too; and the
+  loss is one trim's worth of exclusion, in a lock already three seconds old. Three designs
+  were weighed. **Renaming the stale lock aside** (the other option on the ticket) does
+  nothing for the holder: it deletes by name, the taker's new file has the same name, and
+  the rename only changes how the old file left. It does serialize two waiters, but a
+  rename names a path and not a file, so the second waiter's rename still takes the
+  first's new lock. **Releasing by renaming** the lock to a private name and reading the
+  token there has no gap when nothing was taken over, and when something was it has just
+  stolen the taker's lock and has to `link` it back, exposing it for exactly the case the
+  change is for; and a rename of a file another process is opening is `EPERM` on Windows,
+  which `untilFree()` does retry but which makes the release the call that is refused most.
+  **An inode compared before the delete** needs no write, and is wrong where it matters:
+  a file system may reuse the inode of a file it has just deleted, and ext4 commonly does at once, so the
+  taker's lock can be the holder's inode again. The token is a read and an unlink, which are
+  the two calls the Windows rules above already cover. What changed beside it: a lock that
+  cannot be written to (a full disk) is now removed and the create throws, so the append
+  reports `lock` and goes ahead without it, where an empty lock used to be made and
+  work; and a lock left by an older version is empty, its token is `''`, and a waiter
+  that finds one stale deletes it as it did. `RELEASE_WAIT` is no longer what stops a
+  retrying holder deleting its taker's lock, so it is only what bounds a release, and
+  it stays one second. **It is not injectable, and the ticket asked for that so the test
+  need not wait it out:** `STALE_LOCK` is not either, because the stuck-lock test fakes
+  the clock and `sleepSync()` advances it, so a second of retries costs nothing and the
+  constant is read where it is used; the test that was missing is the one that refuses
+  every unlink for good and asserts the holder gave up after a second, not two, which
+  `repl-history-stuck-lock.test.ts` has now. **The trim's time on Windows is unmeasured
+  here.** The machine this is written on is not Windows and has no Defender, a trim of
+  1,500 entries to 1,000 takes about 4 ms on it, and no sleep inside a rewrite stands for
+  a scanner. `packages/cli/test/repl-history.test.ts` now times the trim and prints the
+  median and the maximum, so the nine CI jobs are where the number for Windows comes
+  from -- a runner with Defender in the loop, which is as near the case as is reachable --
+  and fails if one exceeds half of `STALE_LOCK`, which is the margin the three seconds
+  were sized to. The number printed is the figure to read, not a claim made here.
+  `repl-history-takeover.test.ts` pins the ownership check by playing the takeover by hand
+  (a lock file replaced while the holder is inside it, and between a waiter's stat and its
+  delete), since one thread cannot be a holder and a waiter at once; it was not shown with
+  real processes, because the stall that races is a suspended process and `SIGSTOP` does
+  not exist on Windows, which is where the retried half runs. Sabotaged: the holder's
+  release put back to an unconditional unlink fails the holder test, the waiter's fails the
+  waiter test, and `RELEASE_WAIT` at two seconds fails the bound. The spawned
+  `TRIMMER` in the cli test keeps its own `Atomics.wait`, because `sleepSync()` is internal
+  and the script can import only what an app can; the comment there says so.
 - **The Windows trim test timed out because of its trimmer's pace, not a held lock.**
   After the lock fix the "trim while the others append" test took 5.5 s and 5.9 s on two
   Windows jobs and over ten on the third, which read as appends waiting out the five-second
