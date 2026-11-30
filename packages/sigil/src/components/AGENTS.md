@@ -17646,9 +17646,11 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   app learns which when it ends. The #765 meaning of `dispose()` is dropped rather than
   kept for compatibility, since nothing had shipped with it.
 
-  `lastExitCode` and the code `run()` resolves with are the line's own, read from the
-  process before the `finally` decides, as they were: for a line that fails after an
-  interrupt they say 1, and the process says 130. **The limit:** a host that sets a code
+  `lastExitCode` and the code `run()` resolves with are what the process said when
+  `main()` returned, read before the `finally` decides, as they were: for a line that
+  fails after an interrupt they say 1, and the process says 130, but for one that
+  succeeds after a host that wrote its own code to the process mid-line (cloud-shell's
+  entry does, with 130) they say 130 too, since a value cannot say who wrote it. **The limit:** a host that sets a code
   while a line runs and does _not_ call `end()` is still put back over, and a command that
   sets the code the host then sets to the same value is not a case, since neither is told
   apart from the other. `commandRepl()` is the other caller and stays on `dispose()`: it
