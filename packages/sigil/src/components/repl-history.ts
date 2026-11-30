@@ -39,6 +39,7 @@
 
 import { writeAtomicSync } from '../config/atomic.js';
 import { state } from '../paths.js';
+import { sleepSync } from '../util/sleep-sync.js';
 import {
   appendFileSync,
   closeSync,
@@ -166,11 +167,6 @@ function parse(text: string): string[] {
   return out;
 }
 
-/** Sleeps without spinning, which `Atomics.wait` on a private buffer does. */
-function sleep(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 /**
  * Whether a file system error is somebody else being in the way rather than a fault.
  *
@@ -193,7 +189,7 @@ function contended(error: unknown): boolean {
 /**
  * Runs `fn`, again after a moment while the system says somebody is in the way.
  *
- * By the clock and not by a count: `Atomics.wait()` for a millisecond is a Windows
+ * By the clock and not by a count: `sleepSync()` for a millisecond is a Windows
  * timer tick -- fifteen -- on some machines, so a count of tries is a different number
  * of seconds from one runner to the next.
  *
@@ -210,7 +206,7 @@ function untilFree(fn: () => void, ms = BUSY_WAIT): void {
       if (Date.now() >= until || !contended(error)) {
         throw error;
       }
-      sleep(1);
+      sleepSync(1);
     }
   }
 }
@@ -276,7 +272,7 @@ function locked(file: string, wait: number, fn: () => void): boolean {
     if (Date.now() >= until) {
       return false;
     }
-    sleep(1);
+    sleepSync(1);
   }
 }
 

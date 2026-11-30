@@ -74,6 +74,7 @@ import {
 import { type Cascade, parseStylesheet, type Stylesheet } from '../style/index.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
 import { parseTheme, themedCascade } from '../theme/index.js';
+import { sleepSync } from '../util/sleep-sync.js';
 import { trimTrailingNewlines } from '../util/trim-trailing-newlines.js';
 import { render, type Renderer, type RenderOptions } from './index.js';
 import { type Context, createContext, provideContext, useContext } from './owner.js';
@@ -436,7 +437,7 @@ function writeAll(fd: number, text: string): void {
       if ((error as NodeJS.ErrnoException).code !== 'EAGAIN' || Date.now() > deadline) {
         return;
       }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+      sleepSync(1);
     }
   }
 }

@@ -1,5 +1,6 @@
 import { escapeControls, inertError } from '../util/escape-controls.js';
 import { mkdirOwnerSync } from '../util/mkdir-owner-sync.js';
+import { sleepSync } from '../util/sleep-sync.js';
 import {
   chmodSync,
   chownSync,
@@ -587,9 +588,9 @@ export async function renameWithRetry(from: string, to: string): Promise<void> {
 /**
  * `renameWithRetry()` for a caller that cannot await, which waits by blocking.
  *
- * `Atomics.wait()` on a private buffer sleeps the thread without spinning and
- * without a dependency, which is how `renderer/app.ts` already waits in its own
- * synchronous exit path. Blocking is the point: the save an exit handler makes
+ * `sleepSync()` blocks the thread without spinning and without a dependency, which is
+ * how `renderer/app.ts` waits in its own synchronous exit path too. Blocking is the
+ * point: the save an exit handler makes
  * has nowhere to yield to, and the toolchain's runtime install is synchronous
  * all the way down.
  *
@@ -607,7 +608,7 @@ export function renameWithRetrySync(from: string, to: string): void {
       if (wait === undefined || !isBusy(e)) {
         throw e;
       }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+      sleepSync(wait);
     }
   }
 }
