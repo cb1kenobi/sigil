@@ -1900,8 +1900,10 @@ layout places as well -- and it held without a change to `Repl`.
   the hook unnecessary.
 
 - **`q` is a letter and leaving is `exit` or Ctrl-D.** The line has the focus from the
-  first frame, so `runApp()`'s `quitKey` is passed `false` -- which the contract's own
-  text already says an example that needs the letter does. `runApp()`'s default `quit`
+  first frame, so `runApp()`'s `quitKey` is passed `false`, which the contract's own
+  text says an example that needs the letter does. It is defence and not behaviour:
+  `quitKey` is a fallback and the line or a dialog always holds the focus, so under the
+  defaults a `q` never quits either (probed by review), and nothing can pin it. `runApp()`'s default `quit`
   is Ctrl-C **and Ctrl-D**, taken before any element sees the key and ending with `130`,
   so under the defaults `Repl`'s `onExit('eof')` can never be reached in a layout. The
   example hands `runApp()` a `quit` of Ctrl-C alone (`appOptions` in `shell.ts`, spread
@@ -1954,6 +1956,19 @@ layout places as well -- and it held without a change to `Repl`.
   effect, and help is written in colour wherever the process's own terminal has it, so
   `plain()` strips it. An error is in the `sigil-error` role and the line it belongs to
   carries its exit code.
+
+- **Ctrl-C while a command runs is still 130, and the shell has to say so twice.**
+  `commandLine().run()` saves `process.exitCode`, clears it, and puts it back when the
+  command ends. The entry sets the code when the app ends, which is while a command that
+  takes a moment is still running, so the restore was the later write and the process
+  left with `0` after an interrupt. `onSubmit()` writes the app's code again once the line
+  is done. Found by review round 1 and pinned by `test/entry.test.ts`, which interrupts
+  `compute instances stop` in both entries; an idle interrupt could not see it.
+
+- **A history file that cannot be read is an entry in the transcript.** `createHistory()`
+  reports it while it is being built, so what the handler reads is declared before it
+  (it was a `let` after, and the handler's own error killed the app at start). With no
+  line typed yet there is no entry to write into, so the message is one of its own.
 
 - **Which of SIG-743's four it needed: none.** Held multiline rows are never edited
   here, a forward search through the history is not asked for, a `disabled` condition

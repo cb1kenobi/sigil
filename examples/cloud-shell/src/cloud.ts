@@ -1,7 +1,7 @@
 /**
  * The simulated cloud the shell runs commands against, and the command tree over it.
  *
- * Nothing here knows about a screen. `createCloud()` is a small world -- some
+ * Nothing here knows about a screen. `createWorld()` is a small world -- some
  * instances, some buckets, a few service accounts -- and `cloudSchema()` is a
  * schema over it: three levels of commands, `choices` on options and arguments,
  * required arguments, and a hidden command. The shell hands that schema to
@@ -396,7 +396,7 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
         },
       },
       config: {
-        desc: 'The properties commands read their defaults from',
+        desc: 'The properties of the project',
         commands: {
           list: {
             desc: 'Show every property',

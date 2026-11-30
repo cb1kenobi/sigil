@@ -6,7 +6,7 @@ import { createHistory } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
 import { provideContext } from '@ttylabs/sigil/renderer';
 import { createTestTerminal, ctrl, frame, KEYS, type TestTerminal } from '@ttylabs/sigil/testing';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -278,7 +278,7 @@ for (const [syntax, root] of [
       expect(shell.screen()).toContain('cloud> compute instances list');
     });
 
-    it('should keep the line and its pane for a typed `q`, which is a letter and not a quit', async () => {
+    it('should type a `q` into the line, where it is a letter', async () => {
       const shell = await mount(root);
 
       await shell.type('q');
@@ -328,6 +328,18 @@ for (const [syntax, root] of [
       const second = await mount(root, { historyFile: file });
       await second.press(KEYS.up);
       expect(second.screen()).toContain('cloud> config list');
+    });
+
+    it('should start, and say so in the transcript, when the history file cannot be read', async () => {
+      // a directory where the file should be: a read of it fails on every platform
+      const file = join(scratch(), 'history');
+      mkdirSync(file);
+
+      const shell = await mount(root, { historyFile: file });
+
+      expect(shell.screen()).toContain('history:');
+      await shell.submit('config list');
+      expect(shell.screen()).toMatch(/project\s+acme-demo/);
     });
 
     it('should list the lines of the session with `history`', async () => {

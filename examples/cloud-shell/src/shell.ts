@@ -181,7 +181,7 @@ export function describeValue(value: unknown): Block {
     return {
       fields,
       kind: 'record',
-      width: Math.max(...fields.map(([key]) => key.length)) + 2,
+      width: Math.max(0, ...fields.map(([key]) => key.length)) + 2,
     };
   }
   return { kind: 'text', stream: 'out', text: typeof value === 'string' ? value : cellOf(value) };
@@ -221,18 +221,19 @@ export function useShell(): Shell {
   const env = useContext(EnvironmentContext);
 
   const entries = new State<readonly Entry[]>([]);
-  const history = createHistory({
-    file: env.historyFile,
-    onError: (error) =>
-      addError(`history: ${String(error instanceof Error ? error.message : error)}`),
-  });
 
+  // declared before the history, which reports a file it cannot read while it is
+  // being built, to a handler that reads these and `addError()` below
   /** Where output goes while a command runs: the entry that line made. */
   let current: Entry | undefined;
   let id = 0;
   let parts: Parts | undefined;
   let last: CommandLinePlace | undefined;
-  let lastTyped = '';
+  /** What `runApp()` ended with, once it has: see `onSubmit()`. */
+  let ended: number | undefined;
+  void app.exited.then((code) => {
+    ended = code;
+  });
 
   const add = (entry: Entry, block: Block): void => {
     const blocks = entry.blocks.get();
@@ -251,11 +252,21 @@ export function useShell(): Shell {
     }
   };
   function addError(message: string): void {
-    const entry = current ?? entries.get().at(-1);
-    if (entry !== undefined) {
-      addText(entry, 'err', message);
+    let entry = current ?? entries.get().at(-1);
+    if (entry === undefined) {
+      // nothing has been typed yet, as for a history file that could not be read:
+      // the message is an entry of its own, and no line of anybody's
+      entry = { blocks: new State<readonly Block[]>([]), code: new State(1), id: id++, line: '' };
+      entries.set([entry]);
     }
+    addText(entry, 'err', message);
   }
+
+  const history = createHistory({
+    file: env.historyFile,
+    onError: (error) =>
+      addError(`history: ${String(error instanceof Error ? error.message : error)}`),
+  });
 
   // read as the app starts, which takes a dynamic import: until it lands there
   // is no completion and the help pane says what it can without a tree
@@ -350,8 +361,7 @@ export function useShell(): Shell {
       const reading = ready.get();
       const place = reading?.at(line, cursor);
       last = place ?? last;
-      lastTyped = typedWord(line, cursor);
-      return { place, typed: lastTyped };
+      return { place, typed: typedWord(line, cursor) };
     },
     history,
     input,
@@ -366,8 +376,8 @@ export function useShell(): Shell {
       };
       entries.set([...entries.get(), entry]);
       current = entry;
-      const line = await loading;
       try {
+        const line = await loading;
         const code = await line.run(text, {
           stderr: { write: (chunk: string) => void addText(entry, 'err', chunk) },
           stdout: { write: (chunk: string) => void addText(entry, 'out', chunk) },
@@ -376,9 +386,15 @@ export function useShell(): Shell {
       } catch (error) {
         // `errorHandler` is the default, so this is a handler that threw
         addText(entry, 'err', error instanceof Error ? error.message : String(error));
-        entry.code.set(line.lastExitCode || 1);
+        entry.code.set(reader?.lastExitCode || 1);
       } finally {
         current = undefined;
+        // `run()` puts the process's exit code back as it found it, and a Ctrl-C
+        // while it was running had already set 130: the entry does that when the
+        // app ends, which is before the command has, so the restore is the later write
+        if (ended !== undefined) {
+          process.exitCode = ended;
+        }
       }
     },
     prompt: 'cloud> ',

@@ -24,7 +24,7 @@ export const stylesheet = `
   .field { flex-direction: row }
   .field-name { flex-shrink: 0 }
   .shell { flex-direction: column; padding: 0 1 }
-  .pane { flex-direction: column; height: 7; border: round; border-color: gray; padding: 0 1 }
+  .pane { flex-direction: column; overflow: hidden; height: 7; border: round; border-color: gray; padding: 0 1 }
   .pane text { white-space: nowrap }
   .parts { flex-direction: row; column-gap: 1 }
   .usage-current { font-weight: bold; text-decoration: underline }

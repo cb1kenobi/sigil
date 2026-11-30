@@ -67,5 +67,38 @@ describe('the entry', () => {
         running.kill();
       }
     }, 60_000);
+
+    it.concurrent(`should end with 130 on Ctrl-C while a command is running: ${label}`, async () => {
+      if (file.endsWith('.mjs')) {
+        expect(
+          existsSync(file),
+          `${file} is missing: run \`pnpm build\` from the repository root`
+        ).toBe(true);
+      }
+      const home = mkdtempSync(join(state, 'run-'));
+      const running = runOnTerminal({
+        columns: 100,
+        cwd: home,
+        env: { XDG_STATE_HOME: home },
+        rows: 30,
+        run: file,
+        stdin: true,
+      });
+      try {
+        await running.waitFor(/cloud>/, { timeout: 20_000 });
+        // a command that changes something takes a moment, and the line is held
+        await running.press(...'compute instances stop web-1', '\r');
+        await running.waitFor(/stop web-1\s+\.\.\./, { timeout: 20_000 });
+        await running.press(ctrl('c'));
+        const ran = await running;
+
+        // the app ended while the command had not, and `commandLine().run()` puts the
+        // process's exit code back as it found it when the command does
+        expect(ran.code, 'the interrupt, and not what the command left behind').toBe(130);
+        expect(ran.err, 'nothing on stderr').toBe('');
+      } finally {
+        running.kill();
+      }
+    }, 60_000);
   }
 });

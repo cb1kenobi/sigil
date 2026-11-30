@@ -381,12 +381,17 @@ describe('the examples', () => {
   // home of whoever ran the suite. Before anything is mounted, and what a spawned
   // entry inherits: the directory is read once, on first use
   let state: string | undefined;
+  const before = process.env.XDG_STATE_HOME;
   beforeAll(() => {
     state = mkdtempSync(join(tmpdir(), 'sigil-examples-state-'));
     process.env.XDG_STATE_HOME = state;
   });
   afterAll(() => {
-    delete process.env.XDG_STATE_HOME;
+    if (before === undefined) {
+      delete process.env.XDG_STATE_HOME;
+    } else {
+      process.env.XDG_STATE_HOME = before;
+    }
     if (state !== undefined) {
       rmSync(state, { force: true, maxRetries: 5, recursive: true });
     }
@@ -601,7 +606,7 @@ describe('the examples', () => {
           }
           await term.press(...quitKeys(example.name));
 
-          expect(await within(done, 'quitting on q')).toBe(0);
+          expect(await within(done, 'quitting')).toBe(0);
           expect(term.screen.alternate, 'the alternate screen was left').toBe(false);
           expect(term.screen.cursorHidden, 'the cursor was shown again').toBe(false);
           expect(term.stdin.rawMode, 'raw mode was put back').toBe(false);
@@ -627,7 +632,7 @@ describe('the examples', () => {
             const { done, screen, term } = await mount(file);
             drawn.push(screen);
             await term.press(...quitKeys(example.name));
-            await within(done, 'quitting on q');
+            await within(done, 'quitting');
           }
           for (const screen of drawn.slice(1)) {
             expect(screen).toStrictEqual(drawn[0]);
