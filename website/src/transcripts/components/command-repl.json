@@ -145,6 +145,22 @@
     ],
     "signature": "function commandRepl(opts: CommandReplOptions): Promise<CommandReplResult>"
   },
+  "keys": [
+    {
+      "effect": "change",
+      "keys": [
+        "down",
+        "left",
+        "home",
+        "tab",
+        "space",
+        "backspace",
+        "enter",
+        "escape",
+        "ctrlC"
+      ]
+    }
+  ],
   "source": "packages/sigil/src/components/command-repl.ts",
   "views": {
     "accessible": {

@@ -4089,9 +4089,17 @@ scrollback, and each submitted line is **left in the scrollback as typed** with 
 region given up before `onSubmit` runs -- so a command that calls `runApp()`, asks a
 prompt or spawns an editor finds the terminal free, and what it prints stays above
 the next prompt as it does in `node`. **What `console` logs while the line is up** --
-a timer, a background task -- is written above it and the line is drawn again. A bare
-`process.stdout.write()` is not the console and is not caught, which is `runApp()`'s
-rule. A command that throws has its message written to stderr and the session goes
+a timer, a background task, any code in the same process -- is captured and written
+above it, and the line is drawn again. A bare `process.stdout.write()` is not the
+console and is not caught, which is [`runApp()`'s rule](docs/full-screen-apps.md#running-it).
+So a test or demo that prints what the REPL drew must not do it with `console.log()`,
+which writes the screen back onto itself:
+
+```js
+process.stdout.write(`${screen}\n`); // not console.log(screen)
+```
+
+A command that throws has its message written to stderr and the session goes
 on; `onError` replaces that. `exit()` on the second argument ends the session once the
 command returns, and `signal` rejects with its reason, as it does for a prompt.
 

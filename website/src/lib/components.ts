@@ -196,9 +196,6 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     example: {
       steps: [{ text: 'dep' }, 'tab', { text: ' prod' }],
       accessibleSteps: [{ text: 'status' }, 'enter'],
-      // a session that has no one answer: each probe is a fresh run that is left up,
-      // and a REPL left up is one more reader of the console and of stdin
-      probe: false,
     },
   },
   {
@@ -212,8 +209,6 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     example: {
       steps: [{ text: 'dep' }, 'tab'],
       accessibleSteps: [{ text: 'status' }, 'enter'],
-      // a session that has no one answer, for the reason `repl()`'s is not probed
-      probe: false,
     },
     related: ['repl'],
   },

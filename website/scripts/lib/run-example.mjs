@@ -358,6 +358,9 @@ process.exit(0);
  * @param {readonly string[]} keys - The keys, by their names in `KEYS`.
  */
 async function probe(keys) {
+  /** How many Ctrl-C a run gets before it is left up: more than any prompt's way out takes. */
+  const GIVE_UP = 4;
+
   const { StyledScreen } = await import('./styled-screen.ts');
   const RANK = ['none', 'change', 'cancel', 'answer'];
   const probes = {};
@@ -391,11 +394,15 @@ async function probe(keys) {
         probes[key] = effect;
       }
 
-      if (run.state() === 'pending') {
-        // given up, so that the next run's prompt is the only one reading keys
+      // given up, so that the next run's prompt is the only one reading keys: Ctrl-C
+      // until it ends. A prompt ends on the first; a REPL clears its line on the
+      // first, says how to leave on the second and leaves on the third
+      for (let presses = 0; run.state() === 'pending' && presses < GIVE_UP; presses++) {
         stdin.write('\u0003');
         await advance(FRAME);
       }
+      // and what it never read is not left for the next run's prompt to find
+      while (stdin.read() !== null) {}
     }
   }
 

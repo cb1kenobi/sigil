@@ -127,6 +127,20 @@
     ],
     "signature": "function repl(opts: ReplOptions): Promise<void>"
   },
+  "keys": [
+    {
+      "effect": "change",
+      "keys": [
+        "left",
+        "home",
+        "tab",
+        "space",
+        "backspace",
+        "enter",
+        "ctrlC"
+      ]
+    }
+  ],
   "registryDescription": "A REPL: a prompt line that comes back, with history, a completion popup anchored at the word, a dim suggestion and a footer",
   "source": "packages/sigil/src/components/repl.ts",
   "views": {

@@ -119,7 +119,10 @@ clock, so the frame it keeps is the same on every machine, and the result goes
 to `src/transcripts/components/` with the options read off the built
 declarations. A component's page shows it three ways (80 columns, accessible,
 40 columns), and its Keys are what its key-help footer lists plus what pressing
-each key on the running example was seen to do. `test/component-captures.test.ts` fails when one has gone stale.
+each key on the running example was seen to do. A run still waiting when its key has been
+tried is given up with Ctrl-C until it ends -- a prompt on the first, a REPL on the third --
+and what it never read is thrown away, so an example needs no `probe: false` for
+being a session. `test/component-captures.test.ts` fails when one has gone stale.
 The list of components is `src/lib/components.ts`, and
 `test/components.test.ts` fails on an export of `@ttylabs/sigil/components`
 that is neither a component there nor a helper with a reason.
