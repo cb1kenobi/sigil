@@ -12,8 +12,9 @@
  * about fifteen, so a caller that retries bounds the retries by the clock and not by a
  * count of calls.
  *
- * A test stubs this function rather than `Atomics.wait`, which is how it observes the
- * delays without sleeping.
+ * A test observes the delays without sleeping by stubbing `Atomics.wait`, which this
+ * calls and which reaches it through a built bundle, or by mocking this module where it
+ * imports the source.
  *
  * @param ms - How long to wait.
  */

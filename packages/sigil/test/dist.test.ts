@@ -406,8 +406,9 @@ describe('what importing the package costs', () => {
     // here, in `renderer/app.ts` and in the REPL's history lock -- and is one
     // `sleepSync()` now, so `atomic.ts` and the other two share it and rolldown
     // splits it out rather than inlining it. The leaf is 90 B and imports nothing;
-    // the graph measured 44,280 B over fourteen after, with the leaf's 90 B and a
-    // few bytes of import preamble the only thing the sharing adds in weight. The root entry does not reach it, and the
+    // the graph measured 44,280 B over fourteen after. The sharing adds the leaf's 90 B and
+    // a few bytes of import preamble and nothing else: the 2.7 kB since the 41,561 B
+    // above is ordinary growth in the modules the entry already had. The root entry does not reach it, and the
     // other two sites sit in graphs whose module counts this file does not pin.
     expect([...staticGraph('config.mjs')].sort()).toHaveLength(14);
   });
@@ -443,9 +444,9 @@ describe('what importing the package costs', () => {
     // onto it does. The **measured** figure is here and in src/config/AGENTS.md
     // and nowhere else, for the reason the root entry's is: two comments
     // disagreeing about one measurement leave a later reader with no way to
-    // tell which was measured. The README carries a rounded "about 42 kB over
-    // thirteen modules" for an app author deciding whether to import it, which
-    // is a different statement and names the same thirteen
+    // tell which was measured. The README carries a rounded "about 44 kB over
+    // fourteen modules" for an app author deciding whether to import it, which
+    // is a different statement and names the same fourteen
     expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(48 * 1024);
   });
 

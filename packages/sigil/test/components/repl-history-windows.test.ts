@@ -101,7 +101,7 @@ describe('a history on Windows', () => {
     failures.unlink = 4;
 
     history.add('one');
-    // a lock left standing would make the second wait ten seconds for it to be stale
+    // a lock left standing would make the second wait for it to be stale
     const started = Date.now();
     history.add('two');
 

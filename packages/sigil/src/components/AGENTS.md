@@ -17333,7 +17333,7 @@ is where a schema meets it.
   `EACCES` on Windows as "somebody is in the way" -- the set `renameWithRetry()`
   records for its target -- and the create, the unlink and the append each wait it out
   (the create inside `locked()`'s own loop, bounded by the wait; `untilFree()` for the
-  unlink and the append, by the clock -- two seconds and a quarter -- because a
+  unlink and the append, by the clock -- a second since SIG-742 and a quarter -- because a
   millisecond sleep is a fifteen-millisecond tick on some Windows machines and a count
   of tries is a different number of seconds on each). A lock that cannot be made at all
   is reported and the line is written without it; the next entry waits a quarter of a
@@ -17374,7 +17374,14 @@ is where a schema meets it.
   is not two -- a holder still retrying at three seconds could delete the lock its taker
   had just made. What it does **not** guarantee: a holder that stalls for three seconds
   inside the lock (a suspended process, a file system that has stopped) loses it to the next
-  waiter, which is the price of not holding a lock for ten; a file system that refuses the
+  waiter, which is the price of not holding a lock for ten -- and the robbed holder still
+  deletes the lock **by name** when it leaves, which is by then its taker's, so a third
+  process can enter beside the taker (reproduced with three real processes and a stalled
+  append; there is no ownership check, a nonce read before the delete would narrow the
+  window and not close it, and it is not done); the mtime is the file system's and the clock
+  is this machine's, so a network directory whose server runs more than three seconds
+  behind reads every lock as stale, and a two-second-granularity file system takes up to two
+  of the three; a file system that refuses the
   taker's own delete for the whole of the 1.5 s left still sends that waiter to the unlocked
   write, which is reported as it always was; and the RELEASE_WAIT half is reasoned rather
   than tested, since no test of the suite makes a holder outlive its own release. **The
