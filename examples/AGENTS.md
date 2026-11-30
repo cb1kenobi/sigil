@@ -1886,19 +1886,6 @@ layout places as well -- and it held without a change to `Repl`.
   two spellings of the markup. A choice is marked where it begins with the word
   being typed, which are the ones Tab would complete.
 
-- **Tables are drawn from what a command returned, through a hook, and `--json` is
-  the output format.** `list` and `describe` declare `format: true` and return data.
-  With `--json` that is serialized to stdout and the transcript shows it as text;
-  without, the schema's `afterRun` hook hands the value to the shell, which draws an
-  array of records with `tableView()` and one record as a list of fields -- a real
-  table, with the theme's heading class, not text laid out with spaces. A
-  **serializer** would have been the more literal reading of the ticket and is not
-  taken, because a serializer is `(value) => string` and a table in a transcript is
-  an element. The hook skips a run that selected a format, so an answer is on screen
-  once. `commandLine().run()` resolves with the exit code and not the value, which is
-  why a hook is how the shell gets it; a `run()` that resolved with both would make
-  the hook unnecessary.
-
 - **`q` is a letter and leaving is `exit` or Ctrl-D.** The line has the focus from the
   first frame, so `runApp()`'s `quitKey` is passed `false`, which the contract's own
   text says an example that needs the letter does. It is defence and not behaviour:

@@ -72,6 +72,7 @@ The line editor is `Repl()`, the same one `repl()` mounts inline, so what it doe
 `src/cloud.ts` is the simulated cloud and a schema over it, with no screen in it: three
 levels of commands, `choices`, required arguments and a hidden command. `commandLine()`
 reads that schema and runs it, `Repl()` is the line and its menu, and `helpView()` is the
-full help. `src/shell.ts` is the glue between them and a layout, and `src/root.tsx` and
+full help. A command returns its data, `run()` hands that back with the exit code, and the
+shell draws it as a table or a record unless `--json` already wrote it. `src/shell.ts` is the glue between them and a layout, and `src/root.tsx` and
 `src/root.ui.ts` are the same markup in the two syntaxes. `examples/AGENTS.md` records
 the decisions.

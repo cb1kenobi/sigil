@@ -3,6 +3,7 @@ export {
   type CommandLine,
   type CommandLineOptions,
   type CommandLineOutput,
+  type CommandLineResult,
   type CommandLinePlace,
   type CommandLineSession,
   commandRepl,

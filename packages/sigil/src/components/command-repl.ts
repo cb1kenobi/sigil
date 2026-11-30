@@ -35,6 +35,7 @@ import { loadCatalog } from '../i18n/index.js';
 import { State } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import type {
+  AfterRunHook,
   AppOptions,
   InternalArgument,
   InternalCommand,
@@ -107,6 +108,28 @@ export interface CommandLineOutput {
   readonly stdout?: { write(text: string): unknown };
 }
 
+/** What a line came to: the exit code, and what the command that ran returned. */
+export interface CommandLineResult {
+  /** The exit code the line left, as `process.exitCode` said when `main()` returned. */
+  readonly exitCode: number;
+  /**
+   * The name of the output format the line selected -- `json` for `--json` -- or
+   * `undefined`. Where there is one, `main()` has already written the serialized
+   * `value` to the run's `stdout`, so a host that draws `value` as well shows the
+   * answer twice: `format === undefined` is the test for a host that presents it.
+   */
+  readonly format?: string;
+  /**
+   * What the command's `run()` returned, as `afterRun` is handed it: not
+   * `main()`'s own answer, which is the parse state for a command that returned
+   * nothing. `undefined` where no command ran -- `--help`, `--version`, a
+   * namespace, a parse error -- where the command threw, and where it returned
+   * nothing, since a hook cannot tell those two apart either. Returned whether or
+   * not a format was selected, so `format` is what says it was already written.
+   */
+  readonly value?: unknown;
+}
+
 /** An app's commands as a line to type, complete, describe and run. */
 export interface CommandLine {
   /**
@@ -167,15 +190,15 @@ export interface CommandLine {
    * ended the app while the command went on stays the process's exit whatever the
    * command did. A code a host sets while a line runs and the session goes on is not
    * told apart from the line's own, and is put back over. The code it resolves with is
-   * the line's own, as `process.exitCode` said when `main()` returned. Rejects only
-   * where `main()` does, which is where `errorHandler` is `false` or a handler of the
-   * app's throws.
+   * the line's own, as `process.exitCode` said when `main()` returned, beside what the
+   * command returned (SIG-751). Rejects only where `main()` does, which is where
+   * `errorHandler` is `false` or a handler of the app's throws.
    *
    * @param line - The line.
    * @param output - Where the run's output goes, for a host that captures it.
-   * @returns The exit code the line left.
+   * @returns The exit code the line left, and what its command returned.
    */
-  run(line: string, output?: CommandLineOutput): Promise<number>;
+  run(line: string, output?: CommandLineOutput): Promise<CommandLineResult>;
 }
 
 /**
@@ -188,7 +211,12 @@ export interface CommandLine {
  *   completer: line.completer,
  *   footer: (text, cursor) => describe(line.at(text, cursor)),
  *   isContinued: line.isContinued,
- *   onSubmit: (text) => line.run(text, { stdout, stderr }),
+ *   onSubmit: async (text) => {
+ *     const { format, value } = await line.run(text, { stdout, stderr });
+ *     if (format === undefined && value !== undefined) {
+ *       present(value);
+ *     }
+ *   },
  * });
  * ```
  *
@@ -287,22 +315,24 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
     get lastExitCode(): number {
       return last;
     },
-    async run(line: string, output: CommandLineOutput = {}): Promise<number> {
+    async run(line: string, output: CommandLineOutput = {}): Promise<CommandLineResult> {
       const saved = process.exitCode;
       const ending = endings;
+      /** What the schema's `afterRun` hook was handed, for the run this call makes. */
+      const ran: { format?: string; value?: unknown } = {};
       process.exitCode = undefined;
       try {
         await main({
           argv: splitWords(line).words.map((word) => word.value),
           importModule,
           locale,
-          schema: replSchema,
+          schema: withValueCapture(replSchema, ran),
           settings,
           stderr: output.stderr,
           stdout: output.stdout,
         });
         last = codeOf(process.exitCode);
-        return last;
+        return { exitCode: last, format: ran.format, value: ran.value };
       } catch (error) {
         // read before the `finally` puts the process's back, which is the one
         // moment the code this line left is still there to read
@@ -402,7 +432,7 @@ export async function commandRepl(opts: CommandReplOptions): Promise<CommandRepl
       async onSubmit(text, ctx) {
         context = ctx;
         try {
-          exitCode = await line.run(text);
+          ({ exitCode } = await line.run(text));
         } catch (error) {
           // `errorHandler: false`: the error is the REPL's to report, which it
           // does by writing the message and going on
@@ -471,6 +501,43 @@ function usageView(usage: Usage): Element {
     );
   }
   return box({ class: 'sigil-repl-usage-box', 'flex-direction': 'column' }, ...rows);
+}
+
+/**
+ * A copy of the schema whose `afterRun` hook also records what the command
+ * returned, which is how a run learns the value: `main()` answers with the parse
+ * state for a command that returned nothing, and has no word for a format having
+ * been written, where the hook is handed `result.value` as `run()` returned it and
+ * the state that says which format argv selected. The app's own hook, if it has
+ * one, is called after, so wrapping it changes nothing it sees -- and a copy per
+ * run rather than a slot on the line, so that two runs at once each read their own.
+ *
+ * The hook is the schema's, which fires once for the command that ran, whichever
+ * command that was, and not at all where none did: `--help`, a namespace and a
+ * parse error leave `ran` as it was.
+ *
+ * @param schema - The schema the line runs.
+ * @param ran - Where to record what the run came to.
+ * @returns The schema to hand `main()`.
+ */
+function withValueCapture(schema: Schema, ran: { format?: string; value?: unknown }): Schema {
+  const { hooks } = schema;
+  const own = hooks?.afterRun;
+  if (
+    (hooks !== undefined && (typeof hooks !== 'object' || hooks === null)) ||
+    (own !== undefined && typeof own !== 'function')
+  ) {
+    // refused where `main()` reads the hook, and not this function's to hide
+    return schema;
+  }
+  const afterRun: AfterRunHook = async (data) => {
+    // overwritten rather than only set, so that a command that ran a nested
+    // `main()` over this schema and then failed does not keep the inner value
+    ran.value = data.result.ok ? data.result.value : undefined;
+    ran.format = data.result.ok ? data.state.format : undefined;
+    await own?.(data);
+  };
+  return { ...schema, hooks: { ...schema.hooks, afterRun } };
 }
 
 /**
