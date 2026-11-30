@@ -3220,15 +3220,20 @@ describe('regressions', () => {
     });
 
     // a group's entries were also taken off the front of their queue with
-    // `shift()`, which moves everything behind it: 100,000 letters took 1.25 s
-    // and 200,000 took 5 s, so a million would time this out long before it
-    // could pass
-    it('should expand a short option group a million letters long', async () => {
+    // `shift()`, which moves everything behind it, so this is sized by what it
+    // guards and not by the stack above. Put back, it took 7.5 s at 200,000
+    // letters and 21 s or more at 300,000 on a laptop, past the 10 s limit, and
+    // 300,000 take about 110 ms with the queue read from an index -- so a runner
+    // 40 times slower (a macOS one took 14.5 s over a million) still has 2x to
+    // spare. A slower runner only makes the quadratic version fail harder. See
+    // "No spread as long as argv" in `src/parser/AGENTS.md`
+    it('should expand a short option group three hundred thousand letters long', async () => {
+      const letters = 300_000;
       const result = await parse({
-        argv: [`-${'v'.repeat(n)}`, 'pos'],
+        argv: [`-${'v'.repeat(letters)}`, 'pos'],
         schema: { args: ['[p]'], options: { '-v': { type: 'count' } } },
       });
-      expect(result.argv.v).to.equal(n);
+      expect(result.argv.v).to.equal(letters);
       expect(result.argv.p).to.equal('pos');
     });
   });

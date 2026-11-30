@@ -2358,10 +2358,19 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `exports` map's conditions, a command's declared arguments -- is left alone. The
   group's queue is also read from an index rather than shifted, because a `shift()`
   moves everything behind it: 100,000 letters took 1.25 s and 200,000 took 5 s,
-  where both are under 100 ms now. The tests are at a million, in-process, in
-  `200,000 argv values threw RangeError`: a vitest worker's stack is four times a
-  main thread's and spreads about 494,000 arguments, so a test at 200,000 passed
-  against the code that failed an app.
+  where both are under 100 ms now. The two stack tests are at a million,
+  in-process, in `200,000 argv values threw RangeError`: a vitest worker's stack
+  is four times a main thread's and spreads about 494,000 arguments, so a test at
+  200,000 passed against the code that failed an app. The letter test is not at a
+  million, because it guards a different thing and a million is only a risk to
+  it (SIG-760): the million-letter group timed out at 10 s on a CI runner about
+  40 times slower than a laptop. It is 300,000, sized as SIG-444 sized the
+  million-line paste -- by what it guards. With the `shift()` put back that is 21
+  s or more on a laptop against a 10 s limit (200,000 took 7.5 s, under it, so
+  200,000 would not have caught it), and the fixed parser takes about 110 ms, so
+  a runner 40 times slower has more than 2x to spare. It is an asymmetric
+  margin: a slow runner can only make the quadratic version fail harder. A limit
+  is not raised for it.
 
 ### An environment variable on a negated flag is read through the negation
 
