@@ -11,6 +11,7 @@ import * as root from '../src/index.js';
 import { parse } from '../src/parser/parse.js';
 import { whichSync } from '../src/which.js';
 import { execFileSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /** The values of a line's words, which is the argv a shell would have built. */
@@ -653,23 +654,144 @@ describe('quoteWord', () => {
   });
 });
 
+/** A shell on this machine: where it is, which it is, and the name a log shows. */
+interface RealShell {
+  path: string;
+  label: string;
+}
+
+/**
+ * Every bash and zsh this machine has, once each by resolved path. `bash` on PATH
+ * and the system's own are different shells on a Mac and the same one on most
+ * Linux, and CI is where the second kind of Mac and the 5.x Linux come from, so a
+ * version is in the name rather than left for somebody to work out from a log.
+ * A Windows PATH may name WSL's launcher as `bash`, which is no test subject.
+ */
+function findShells(): { found: RealShell[]; missing: string[] } {
+  const found: RealShell[] = [];
+  const missing: string[] = [];
+  if (process.platform === 'win32') {
+    return { found, missing: ['bash', 'zsh'] };
+  }
+  const seen = new Set<string>();
+  const candidates: [string, (string | undefined)[]][] = [
+    ['bash', [whichSync('bash'), '/bin/bash', '/usr/bin/bash', '/opt/homebrew/bin/bash']],
+    ['zsh', [whichSync('zsh'), '/bin/zsh', '/usr/bin/zsh']],
+  ];
+  for (const [name, paths] of candidates) {
+    let any = false;
+    for (const candidate of paths) {
+      if (candidate === undefined || !existsSync(candidate)) {
+        continue;
+      }
+      const real = realpathSync(candidate);
+      if (seen.has(real)) {
+        continue;
+      }
+      seen.add(real);
+      let version: string;
+      try {
+        version = execFileSync(real, ['-c', 'printf %s "${BASH_VERSION:-$ZSH_VERSION}"'], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+      } catch {
+        continue;
+      }
+      any = true;
+      found.push({
+        path: real,
+        label: `${name} ${version.replace(/\(.*$/, '') || '(unknown version)'}`,
+      });
+    }
+    if (!any) {
+      missing.push(name);
+    }
+  }
+  return { found, missing };
+}
+
+/** The locales to run a shell under: the C locale, and a UTF-8 one where there is one. */
+function findLocales(): string[] {
+  const locales = ['C'];
+  for (const name of ['C.UTF-8', 'en_US.UTF-8']) {
+    try {
+      const charmap = execFileSync('locale', ['charmap'], {
+        encoding: 'utf8',
+        env: { ...process.env, LC_ALL: name },
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (/^utf-?8$/i.test(charmap)) {
+        locales.push(name);
+      }
+    } catch {
+      // no `locale` here, or no such locale: the C run still happens
+    }
+  }
+  return locales;
+}
+
+/**
+ * What `quoteWord()` writes inside `$'...'` is bytes, and the places a shell can
+ * differ are the places that turn bytes into characters or read an escape this
+ * writer never produces: bash 4.2 and later add `\u` and `\U` and `\c`, and a
+ * locale decides whether a run of `\xNN` is one character or several bytes. Each
+ * case is one of those, written as an escape per the rules in the root `AGENTS.md`.
+ */
+const SHELL_CASES: [string, string][] = [
+  ['a control character', 'a\u001Bb\u0007c\u007Fd'],
+  ['a C1 control, which is two bytes', 'a\u0085b\u009Bc'],
+  ['a format character, then a hex digit', '​ad‮ef﻿1'],
+  ['a multi-byte character', 'café 日本'],
+  ['bytes that are UTF-8 only together', '\u{1F600}\u{1F468}‍\u{1F469}́'],
+  ['a backslash that would begin \\u, \\U, \\c or \\x', '\\u00e9 \\U0001F600 \\cA \\x41 \\e \\0'],
+  ['a quote, and a backslash before one', "it's \\' \\\\"],
+  ['a leading =', '=ls'],
+  ['an invisible character beside a letter', 'e͏ㅤ\u{E0041}'],
+];
+
 describe('quoteWord against a real shell', () => {
-  // bash 3.2 and zsh both read `$'\xNN'` as one byte, which is why that is the
-  // spelling; a Windows PATH may name WSL's launcher as `bash`, which is no test
-  // subject, so those are left to the platforms that have one
-  for (const shell of ['bash', 'zsh']) {
-    const found = process.platform === 'win32' ? undefined : whichSync(shell);
+  const { found, missing } = findShells();
+  const locales = findLocales();
 
-    it.skipIf(found === undefined)(`should be read by ${shell} as the value it was given`, () => {
-      const next = prng(31);
-      const values = Array.from({ length: 400 }, () => randomString(next)).filter(
-        (v) => v.isWellFormed() && !v.includes('\u0000')
-      );
-      const script = values.map((v) => `printf '%s\\0' ${quoteWord(v)}\n`).join('');
-      const out = execFileSync(found!, ['-c', script], { encoding: 'buffer' }).toString('utf8');
+  // a shell that is not here is a skipped test with its name in the log, so that
+  // a CI job which silently lost bash 5 reads as a skip rather than as a pass
+  for (const name of missing) {
+    it.skip(`should be read by ${name} as the value it was given (${name} not found)`, () => {});
+  }
 
-      expect(out.split('\0').slice(0, -1)).toEqual(values);
-    });
+  for (const shell of found) {
+    for (const locale of locales) {
+      const where = `${shell.label}, LC_ALL=${locale}`;
+      const run = (script: string) => {
+        const env = { ...process.env, LC_ALL: locale, LANG: locale };
+        return execFileSync(shell.path, ['-c', script], {
+          encoding: 'buffer',
+          env,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).toString('utf8');
+      };
+
+      it(`should be read by ${where} as the value it was given`, () => {
+        const next = prng(31);
+        const values = Array.from({ length: 400 }, () => randomString(next)).filter(
+          (v) => v.isWellFormed() && !v.includes('\u0000')
+        );
+        const script = values.map((v) => `printf '%s\\0' ${quoteWord(v)}\n`).join('');
+
+        expect(run(script).split('\0').slice(0, -1)).toEqual(values);
+      });
+
+      it.each(SHELL_CASES)(`should be read by ${where} for %s`, (_name, value) => {
+        for (const context of [undefined, "'", '"', "$'"] as const) {
+          const open = context ?? '';
+          const close = context === undefined ? '' : context === "$'" ? "'" : context;
+          const script = `printf '%s\\0' ${open}${quoteWord(value, context)}${close}\n`;
+
+          expect(run(script).split('\0').slice(0, -1), JSON.stringify(context)).toEqual([value]);
+        }
+      });
+    }
   }
 });
 

@@ -1977,6 +1977,19 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   zsh when they are installed, since the model and the diff share an author and
   an assumption wrong in both would pass.
 
+  **Which shells** is every `bash` and `zsh` the machine has, once each by resolved
+  path (`bash` on `PATH`, `/bin/bash`, a Homebrew one), under `LC_ALL=C` and under a
+  UTF-8 locale where `locale charmap` says there is one, with the version and the
+  locale in each test's name and a shell that is absent a visible `it.skip`
+  (SIG-740). The ticket was bash 5, which the author's machine did not have: it
+  reads `$'...'` differently in `\u`, `\U` and `\c`, and in whether a run of `\xNN`
+  is one character, and `quoteWord()` writes none of the first three and writes
+  `\xNN` as bytes, which a shell does not decode, so the C locale and a UTF-8 one
+  should read it alike. The named cases are those places: a control character, a C1
+  control, a format character before a hex digit (`\x` takes two digits, so `a` after
+  it is a letter), a multi-byte character, a sequence valid as UTF-8 only together,
+  and a literal `\u`, `\U`, `\c` and `\x` in the value.
+
 ### What can be typed here, asked by the shell scripts and the REPL alike (SIG-713)
 
 - **`typed.ts` is the half of `spec.ts` that answers "what can be typed here", and
