@@ -349,13 +349,13 @@ describe('what importing the package costs', () => {
     }
   );
 
-  it('should reach exactly the thirteen modules the measurement names', () => {
+  it('should reach exactly the fourteen modules the measurement names', () => {
     // the markers say what it must not reach and this says it reaches nothing
     // else at all, which is the only form that catches a parser module arriving
     // as a chunk of its own under a name nothing here could have predicted.
-    // Thirteen: the entry, `paths.mjs`, `i18n.mjs`, and the `transform`, `debug`,
+    // Fourteen: the entry, `paths.mjs`, `i18n.mjs`, and the `transform`, `debug`,
     // `env-value`, `mkdir-owner-sync`, `atomic`, `array-index`, `jsonc`,
-    // `timer`, `error-message` and `escape-controls` chunks --
+    // `timer`, `error-message`, `escape-controls` and `sleep-sync` chunks --
     // which is the module list the byte figure below is over, so the two
     // cannot come apart.
     // `mkdir-owner-sync` is the write half's: `save()` creates the directory it
@@ -399,8 +399,18 @@ describe('what importing the package costs', () => {
     // they echo with `escapeControls()`, which the parser's messages, the PNG
     // encoder and the error handler share, so it is split out rather than
     // inlined. Measured at 41,561 B over thirteen after, and the leaf is 144 B
-    // of it
-    expect([...staticGraph('config.mjs')].sort()).toHaveLength(13);
+    // of it.
+    //
+    // The fourteenth is the same shape a seventh time, from SIG-741: the blocking
+    // sleep `renameWithRetrySync()` backs off with was written out in three places --
+    // here, in `renderer/app.ts` and in the REPL's history lock -- and is one
+    // `sleepSync()` now, so `atomic.ts` and the other two share it and rolldown
+    // splits it out rather than inlining it. The leaf is 90 B and imports nothing;
+    // the graph measured 44,280 B over fourteen after. The sharing adds the leaf's 90 B and
+    // a few bytes of import preamble and nothing else: the 2.7 kB since the 41,561 B
+    // above is ordinary growth in the modules the entry already had. The root entry does not reach it, and the
+    // other two sites sit in graphs whose module counts this file does not pin.
+    expect([...staticGraph('config.mjs')].sort()).toHaveLength(14);
   });
 
   it('should cost a module rather than a component', () => {
@@ -434,9 +444,9 @@ describe('what importing the package costs', () => {
     // onto it does. The **measured** figure is here and in src/config/AGENTS.md
     // and nowhere else, for the reason the root entry's is: two comments
     // disagreeing about one measurement leave a later reader with no way to
-    // tell which was measured. The README carries a rounded "about 42 kB over
-    // thirteen modules" for an app author deciding whether to import it, which
-    // is a different statement and names the same thirteen
+    // tell which was measured. The README carries a rounded "about 44 kB over
+    // fourteen modules" for an app author deciding whether to import it, which
+    // is a different statement and names the same fourteen
     expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(48 * 1024);
   });
 

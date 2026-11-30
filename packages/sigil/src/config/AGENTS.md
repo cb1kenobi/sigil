@@ -1912,10 +1912,14 @@ failed to close.
   - **The last attempt's own error is what is thrown**, code and all, so the temp
     file is cleaned up by the same `catch` as before and `inertError()` sees what
     Node said. A bound spent is not a new error.
-  - **The sync walk blocks**, with `Atomics.wait()` on a private
-    `SharedArrayBuffer` -- no spin and no dependency, and the idiom
-    `renderer/app.ts` already uses in its own synchronous exit path. `saveSync()`
-    is what an exit handler calls, and it has nowhere to yield to.
+  - **The sync walk blocks**, with `sleepSync()` -- `Atomics.wait()` on a private
+    `SharedArrayBuffer`, no spin and no dependency, and one definition in
+    `src/util/sleep-sync.ts` since SIG-741, shared with `renderer/app.ts`'s
+    synchronous exit path and the REPL's history lock. It is a module of its own
+    rather than a function in `atomic.ts` because the other two cannot import the
+    config module, and it cost the config entry a fourteenth module and 90 B. A test
+    that stubs `Atomics.wait` still controls it, since that is what the leaf calls.
+    `saveSync()` is what an exit handler calls, and it has nowhere to yield to.
   - **All three can be permanent, and are retried anyway.** A read-only or
     ACL-denied destination answers with one of them too -- `EPERM` most likely,
     from libuv's mapping of `ERROR_ACCESS_DENIED`, which was recalled rather

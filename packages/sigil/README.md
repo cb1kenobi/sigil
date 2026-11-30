@@ -9139,12 +9139,13 @@ import { createConfigSync, json, object } from '@ttylabs/sigil/config';
 ```
 
 It imports no parser module at all, which makes it usable from an app that does
-not use sigil's parser. The subpath is about 42 kB over thirteen modules — `paths`,
+not use sigil's parser. The subpath is about 44 kB over fourteen modules — `paths`,
 the type coercion, i18n, the debug logger, the environment-variable rule the
 parser shares, the directory creation the update cache shares, the atomic write
 the completion installer shares, the array-index rule the output formats share,
 the JSONC reader a routed directory's `commands.json` shares, the timer limit
-the input router shares, `errorMessage()`, `escapeControls()`, and the module itself — which is a module
+the input router shares, `errorMessage()`, `escapeControls()`, the blocking `sleepSync()` the renderer's exit path and the REPL history
+lock share, and the module itself — which is a module
 rather than anything like `sigil/components`.
 
 ### `sigil/testing`
