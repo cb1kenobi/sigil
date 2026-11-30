@@ -741,13 +741,13 @@ function findLocales(): string[] {
 const SHELL_CASES: [string, string][] = [
   ['a control character', 'a\u001Bb\u0007c\u007Fd'],
   ['a C1 control, which is two bytes', 'a\u0085b\u009Bc'],
-  ['a format character, then a hex digit', '​ad‮ef﻿1'],
-  ['a multi-byte character', 'café 日本'],
-  ['bytes that are UTF-8 only together', '\u{1F600}\u{1F468}‍\u{1F469}́'],
+  ['a format character, then a hex digit', '\u200Bad\u202Eef\uFEFF1'],
+  ['a multi-byte character', 'caf\u00E9 \u65E5\u672C'],
+  ['bytes that are UTF-8 only together', '\u{1F600}\u{1F468}\u200D\u{1F469}\u0301'],
   ['a backslash that would begin \\u, \\U, \\c or \\x', '\\u00e9 \\U0001F600 \\cA \\x41 \\e \\0'],
   ['a quote, and a backslash before one', "it's \\' \\\\"],
   ['a leading =', '=ls'],
-  ['an invisible character beside a letter', 'e͏ㅤ\u{E0041}'],
+  ['an invisible character beside a letter', 'e\u034F\u3164\u{E0041}'],
 ];
 
 describe('quoteWord against a real shell', () => {
