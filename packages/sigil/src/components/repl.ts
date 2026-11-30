@@ -1573,10 +1573,13 @@ export interface ReplOptions
  * On a terminal each line is a {@link Repl} drawn in a live region at the bottom
  * of the scrollback, with `node`'s keys: Ctrl-C clears the line and a second one
  * on an empty line ends the session, as does Ctrl-D on an empty line. What is
- * logged while the line is up -- by `console` -- is written above it and the line
- * is redrawn; a bare `process.stdout.write()` is not the console and is not caught,
- * for the reason `runApp()` records. The submitted line stays in the scrollback as
- * typed, the region is given up, and `onSubmit` runs with the terminal free.
+ * logged while the line is up -- by `console`, from any code in the same process -- is
+ * written above it and the line is redrawn; a bare `process.stdout.write()` is not the
+ * console and is not caught, for the reason `runApp()` records. Print what the REPL
+ * itself drew, a captured screen in a test or demo, with `process.stdout.write()` and
+ * not `console.log()`, or it is written onto the screen it came from. The submitted
+ * line stays in the scrollback as typed, the region is given up, and `onSubmit` runs
+ * with the terminal free.
  *
  * **Where nobody is typing** -- input that is not a terminal, or output that is
  * not, or `accessible` -- it reads lines from stdin with no editing, popup or

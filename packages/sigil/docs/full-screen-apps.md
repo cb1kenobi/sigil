@@ -220,6 +220,10 @@ clean exit throws them away, and so does Ctrl-C, which exits `130`. Pass `consol
 false` to leave the console alone. A bare `process.stdout.write()` and a child
 process's stderr are not the console and still write straight to the screen.
 
+[`repl()`](../README.md#a-repl) captures the console the same way while its line is
+up and writes each line above it, so a `console.log()` of what the REPL drew feeds
+back into the REPL. Write that with `process.stdout.write()`, as the README shows.
+
 With `"bin": { "hello": "./dist/hello.mjs" }` in `package.json`, `sigil build`
 type-checks the app, compiles the JSX, and writes the bundle:
 
