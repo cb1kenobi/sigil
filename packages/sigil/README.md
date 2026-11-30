@@ -4265,15 +4265,15 @@ it; without one a line runs the app's commands and `help`. `commandRepl()` is
 `repl()` over this, so the two cannot come to disagree.
 
 `run()` clears `process.exitCode` before a line and puts it back after, so one line's
-failure is not the next's. Call `line.dispose()` when the app ends -- in the owner's
-`onCleanup()`, say -- and a line still running then no longer puts the code back: the
-host has said what the process exits with, and a Ctrl-C that ends the app mid-command
-stays an exit of `130`. `dispose()` also stops waiting on any module a place asked for,
-and the object stays usable afterwards, but a line that is running when it is called
-keeps its own code in the process. Without a `dispose()`, a code the host sets while a
-line runs is put back over, since a value cannot say who wrote it. And a line that
-goes on to set a code or fail after the host has written its own overwrites it -- the
-host's to set again, if it needs the last word.
+failure is not the next's. Call `line.end(code)` when the app ends and a line still
+running then writes `code` to the process when it finishes, in place of putting back what
+it found: the host has said what the process exits with, and a Ctrl-C that ends the app
+mid-command stays an exit of `130` even when the command goes on to fail. Pass the code
+the app ended with -- `app.exited` is where `runApp()` hands it over. `end()` also stops
+waiting on any module a place asked for, as `line.dispose()` does alone; neither makes the
+object unusable, and a line that starts afterwards restores as it always did. A host that
+sets a code while a line runs and does not call `end()` is put back over, since a value
+cannot say who wrote it.
 
 #### A list
 

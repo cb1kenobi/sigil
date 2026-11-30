@@ -55,6 +55,8 @@ export interface World {
 }
 
 export const ZONES = ['us-central1-a', 'us-central1-b', 'europe-west1-b', 'asia-east1-a'] as const;
+/** The zone that has no room, so a command that moves an instance there fails once it has tried. */
+export const FULL_ZONE = 'asia-east1-a';
 export const MACHINE_TYPES = ['e2-micro', 'e2-small', 'e2-medium', 'n2-standard-4'] as const;
 export const LOCATIONS = ['US', 'EU', 'ASIA', 'us-central1', 'europe-west1'] as const;
 export const STORAGE_CLASSES = ['STANDARD', 'NEARLINE', 'COLDLINE', 'ARCHIVE'] as const;
@@ -289,6 +291,32 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
                   await wait(latency);
                   instance.status = 'TERMINATED';
                   return `Stopped [${instance.name}].`;
+                },
+              },
+              migrate: {
+                desc: 'Move an instance to another zone',
+                args: [{ name: '<name>', desc: 'The instance to move' }],
+                options: {
+                  '--zone <zone>': {
+                    desc: 'Where to move the instance',
+                    choices: [...ZONES],
+                  },
+                },
+                async run(state: ParseState) {
+                  const argv = argvOf<{ name: string; zone: string }>(state);
+                  const instance = find(world.instances, 'instance', argv.name, 'name');
+                  await wait(latency);
+                  // the cloud finds out after it has tried, as a real one does: a zone
+                  // that is out of capacity is the one failure that arrives late
+                  if (argv.zone === FULL_ZONE) {
+                    throw new Error(
+                      `The zone "${argv.zone}" does not have enough resources available to fulfill the request.`
+                    );
+                  }
+                  world.instances = world.instances.map((i) =>
+                    i === instance ? { ...i, zone: argv.zone } : i
+                  );
+                  return `Migrated [${instance.name}] to [${argv.zone}].`;
                 },
               },
               delete: {

@@ -281,7 +281,9 @@ export function useShell(): Shell {
     return line;
   });
   void loading.catch((error) => addError(String(error instanceof Error ? error.message : error)));
-  onCleanup(() => reader?.dispose());
+  // the line is told what the app ended with, and a command still running puts that in the
+  // process when it finishes -- whether or not it fails first
+  void app.exited.then((code) => reader?.end(code));
 
   const openHelp = (): void => {
     const place = last;

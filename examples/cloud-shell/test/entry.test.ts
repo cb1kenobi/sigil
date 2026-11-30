@@ -1,3 +1,4 @@
+import { FULL_ZONE } from '../src/cloud.ts';
 import { ctrl, runOnTerminal } from '@ttylabs/sigil/testing';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -91,7 +92,40 @@ describe('the entry', () => {
         const ran = await running;
 
         // the app ended while the command had not, and the command finishing does not
-        // put back the code it found: the shell disposes its line when the app ends
+        // put back the code it found: the shell ends its line with the app's code
+        expect(ran.code, 'the interrupt, and not what the command left behind').toBe(130);
+        expect(ran.err, 'nothing on stderr').toBe('');
+      } finally {
+        running.kill();
+      }
+    }, 60_000);
+
+    it.concurrent(`should end with 130 on Ctrl-C while a command is running that then fails: ${label}`, async () => {
+      if (file.endsWith('.mjs')) {
+        expect(
+          existsSync(file),
+          `${file} is missing: run \`pnpm build\` from the repository root`
+        ).toBe(true);
+      }
+      const home = mkdtempSync(join(state, 'run-'));
+      const running = runOnTerminal({
+        columns: 100,
+        cwd: home,
+        env: { XDG_STATE_HOME: home },
+        rows: 30,
+        run: file,
+        stdin: true,
+      });
+      try {
+        await running.waitFor(/cloud>/, { timeout: 20_000 });
+        // a command that changes something takes a moment, and the line is held
+        await running.press(...`compute instances migrate web-1 --zone ${FULL_ZONE}`, '\r');
+        await running.waitFor(/migrate web-1 --zone asia-east1-a\s+\.\.\./, { timeout: 20_000 });
+        await running.press(ctrl('c'));
+        const ran = await running;
+
+        // the command fails after the app ended, which is `main()` writing its own code
+        // once the interrupt has written 130: the shell ends its line with the app's code
         expect(ran.code, 'the interrupt, and not what the command left behind').toBe(130);
         expect(ran.err, 'nothing on stderr').toBe('');
       } finally {

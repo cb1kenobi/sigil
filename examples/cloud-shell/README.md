@@ -24,6 +24,7 @@ compute instances list --status TERMINATED
 compute instances list --json
 compute instances describe web-1
 compute instances create web-3 --zone europe-west1-b --machine-type e2-small
+compute instances migrate web-1 --zone asia-east1-a   # fails once it has tried
 storage buckets create my-bucket --location EU
 iam service-accounts list --all
 config set zone us-central1-b
