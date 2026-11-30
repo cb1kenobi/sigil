@@ -8,10 +8,8 @@ import { afterAll, describe, expect, it } from 'vitest';
  * What only the entries can show: both of them, as whole processes over a terminal
  * on stdin and stdout, with the state directory pointed somewhere that is removed.
  *
- * The entry is where `runApp()` is given `appOptions`, and the tests beside this one
- * mount the root with them by hand -- so the line that carries `quit` across is run
- * by nothing else. Take it out and Ctrl-D, which is how a shell is left, is the
- * runner's interrupt: it ends the app with `130` before the line editor has seen it.
+ * Ctrl-D, which is how a shell is left, reaches the line editor and ends the app with
+ * `0`, through the real entry: `runApp()`'s own quit is Ctrl-C alone (SIG-749).
  * The history is the other thing an entry decides: where it is kept is the
  * environment's, and `historyFile` is read from the state directory at the start.
  */

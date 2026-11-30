@@ -66,7 +66,6 @@ import {
   hiddenBySheet,
   type InputRouter,
   type InputStream,
-  isAbort,
   type Key,
   parseFallbackKey,
   type MouseSurface,
@@ -176,7 +175,9 @@ export interface AppOptions extends Pick<
   /** Whether a paste arrives whole. On by default, as `createInput()` has it. */
   paste?: boolean;
   /**
-   * Which key ends the app. Defaults to `isAbort()`, Ctrl-C and Ctrl-D.
+   * Which key ends the app. Defaults to Ctrl-C alone: Ctrl-D is end of input and
+   * not an interrupt, so it is left to whatever in the app reads input, a `Repl`
+   * among them.
    *
    * Checked before anything else sees the key -- the router's function bindings
    * run first and this is the first of them -- so a focused field or an open
@@ -367,6 +368,17 @@ export interface App {
  * into a key, so the code the shell would have reported is the one handed back.
  */
 const EXIT_INTERRUPTED = 130;
+
+/**
+ * The default `quit`: Ctrl-C, which raw mode turned from a signal into a key.
+ *
+ * Not `isAbort()`, whose Ctrl-D is end of input on an empty line and is a line
+ * editor's to read -- taken here, before any element sees it, a `Repl` could
+ * never be left the way a shell is.
+ */
+function isInterrupt(key: Key): boolean {
+  return key.ctrl && key.name === 'c';
+}
 
 /**
  * Reads a theme the way `runApp()` and `setTheme()` both do.
@@ -1106,7 +1118,7 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
   // own and has no other use for the hook
   host.onLayout = () => router.reconcile();
 
-  const quit = opts.quit ?? isAbort;
+  const quit = opts.quit ?? isInterrupt;
   if (quit !== false) {
     // first, so that it sees every key before anything the component binds
     router.bind((event) => {

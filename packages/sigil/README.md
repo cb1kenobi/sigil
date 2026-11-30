@@ -8332,7 +8332,7 @@ process.exitCode = await runApp(App, { sheets: ['.title { font-weight: bold }'] 
 | `sheets`                       | none          | App stylesheets, over `theme`, over the framework's own sheet                                                                                        |
 | `theme`                        | none          | A theme: source text, or a sheet from `parseTheme()` (any other origin throws)                                                                       |
 | `cascade`                      | themed        | The whole cascade, in place of the themed one; `app.setTheme()` throws with it                                                                       |
-| `quit`                         | `isAbort`     | Which key ends the app, with 130; checked before anything else sees the key. `false` binds nothing                                                   |
+| `quit`                         | Ctrl-C        | Which key ends the app, with 130; checked before anything else sees the key. `false` binds nothing                                                   |
 | `quitKey`                      | `'q'`         | The key that ends it with 0, as a `fallback()`: a focused field that takes `q` keeps it. `false` binds nothing                                       |
 | `console`                      | `true`        | Captures `console.*` while it runs, into `app.logs`; `false` leaves the console alone                                                                |
 | `mouse`                        | off           | `true`, or `{ motion: true }` for `:hover`                                                                                                           |
@@ -8371,7 +8371,7 @@ app.setTheme(undefined); // and back to the framework's own colours
 | How the app ended                              | `exited`                                       |
 | ---------------------------------------------- | ---------------------------------------------- |
 | `exit(code)`, or `exit()`                      | `code`, or `0`                                 |
-| The quit key (Ctrl-C, Ctrl-D)                  | `130`, what a shell reports for Ctrl-C         |
+| The quit key (Ctrl-C)                          | `130`, what a shell reports for Ctrl-C         |
 | `quitKey` (`q`)                                | `0`, the app choosing to go                    |
 | A failed frame, after `onError` has written it | `1`                                            |
 | A throw from the component's body              | `1`, and the throw propagates from `runApp()`  |

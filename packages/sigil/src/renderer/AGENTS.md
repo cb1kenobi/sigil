@@ -1431,16 +1431,41 @@ it.
   the origin is unknown and the next report asks again -- and every read after that
   is the backend's own. The alternative was building the backend before `render()`,
   which an inline app cannot do without losing the auto height above.
-- **The quit key is `isAbort()`, the first function binding, and 130 -- and it is
-  not `q`.** Raw mode makes Ctrl-C a key rather than a signal, so something has to
-  bind it, and binding it before the component runs puts it ahead of every binding
-  the component makes and ahead of the tree -- a focused field or an open dialog
-  cannot swallow it. 130 because that is what a shell reports for a program Ctrl-C
-  interrupted, and raw mode is the only reason this was a key instead. `q` is not in
-  the default for the same reason it works: a function binding sees every key, so a
-  default `q` would be a letter no text field could type. `quit` takes a predicate,
-  or `false` for an app that ends itself. **`q` is `quitKey`, a different option on a
-  different layer** -- see the next entry.
+- **The quit key is Ctrl-C, the first function binding, and 130 -- and it is not `q`
+  and not Ctrl-D (SIG-749).** Raw mode makes Ctrl-C a key rather than a signal, so
+  something has to bind it, and binding it before the component runs puts it ahead of
+  every binding the component makes and ahead of the tree -- a focused field or an
+  open dialog cannot swallow it. 130 because that is what a shell reports for a
+  program Ctrl-C interrupted, and raw mode is the only reason this was a key instead.
+  `q` is not in the default for the same reason it works: a function binding sees
+  every key, so a default `q` would be a letter no text field could type. `quit` takes
+  a predicate, or `false` for an app that ends itself. **`q` is `quitKey`, a different
+  option on a different layer** -- see the next entry.
+
+  **Ctrl-D was in the default, through `isAbort()`, and is not.** It is end of input,
+  which is not an interrupt, and the one element that reads it as such is a line
+  editor: a `Repl` ends on Ctrl-D at an empty line with `onExit('eof')` and the
+  process answers `0`, while the runner's binding took the key first and ended the app
+  with `130`, so `onExit('eof')` was unreachable in any full-screen app and every app
+  that placed a `Repl` would have had to know to pass its own `quit`. The alternative
+  was keeping Ctrl-D as a **fallback** the way `q` is, so a focused element that
+  handles it gets it first. It was refused, and the reason is that it is a second
+  mechanism for a key an app with no line editor gets nothing from: a text field
+  focused in a form reads Ctrl-D as delete-forward, so under a fallback the key would
+  quit the app or not depending on where the focus happened to be, which is the
+  invisible-state trap the `q` entry exists to avoid, and it would need its own exit
+  code, 0 or 130, with neither one right (it is not the app choosing to go and it is
+  not an interrupt). Ctrl-C alone has one answer wherever the focus is. The cost is
+  that an app with no line editor no longer quits on Ctrl-D, and `quit` is the
+  option for one that wants it: `(key) => key.ctrl && (key.name === 'c' || key.name === 'd')`,
+  which is `isAbort()`, and passing that restores the old default exactly. Every
+  caller was read for it -- no example, demo, website capture or test sent Ctrl-D to
+  end a `runApp()`; the demos that call `isAbort()` do so in their own `createInput()`
+  handlers and are not touched. `isAbort()` itself is unchanged, since the prompts
+  still mean Ctrl-D as "give up". Pinned by `should leave Ctrl-D to the app, which is
+  end of input and not an interrupt`, which focuses an element that reads Ctrl-D and
+  asserts it arrives and the app is still running.
+
 - **`quitKey` is `q` by default, a fallback, and 0 (SIG-308).** The reason above
   for keeping `q` out of `quit` was that no layer existed that a text field
   outranked; `InputRouter.fallback()` is that layer, and the runner registers

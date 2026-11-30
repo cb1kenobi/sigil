@@ -77,11 +77,30 @@ describe('runApp()', () => {
     expect(await app.exited).toBe(130);
   });
 
-  it('should end on Ctrl-D too, which is the rest of isAbort()', async () => {
+  it('should leave Ctrl-D to the app, which is end of input and not an interrupt', async () => {
+    // an element that reads Ctrl-D, as a `Repl` does on an empty line: it has to get it
+    const seen: string[] = [];
+    const line = text('line', { focusable: true });
+    line.onKey = (event) => {
+      if (event.key.ctrl && event.key.name === 'd') {
+        seen.push('eof');
+        event.stop();
+      }
+    };
+    const { app, term } = start(() => box({}, line));
+    app.input?.focus.focus(line);
+    await term.press(ctrl('d'));
+    expect(seen).toEqual(['eof']);
+    expect(app.running).toBe(true);
+    await term.press(ctrl('c'));
+    expect(await app.exited).toBe(130);
+  });
+
+  it('should not end on Ctrl-D when nothing used it either', async () => {
     const { app, term } = start(() => text('x'));
     await term.press(ctrl('d'));
-    expect(await app.exited).toBe(130);
-    expect(app.running).toBe(false);
+    await tick();
+    expect(app.running).toBe(true);
   });
 
   it('should give the focus up in the frame that hides it, before any key', () => {

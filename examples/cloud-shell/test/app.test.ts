@@ -14,8 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 /**
  * The shell run by `runApp()` over a test terminal, once for each syntax: the
  * markup is the one thing the twins do not share, and a prop dropped from one of
- * them is what this would catch. The options are the entries' own (`appOptions`),
- * so that Ctrl-D reaches the line editor here as it does in the built app.
+ * them is what this would catch. The options are the entries' own (`appOptions`).
  */
 
 interface Mounted {

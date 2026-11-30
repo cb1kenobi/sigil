@@ -1903,16 +1903,14 @@ layout places as well -- and it held without a change to `Repl`.
   first frame, so `runApp()`'s `quitKey` is passed `false`, which the contract's own
   text says an example that needs the letter does. It is defence and not behaviour:
   `quitKey` is a fallback and the line or a dialog always holds the focus, so under the
-  defaults a `q` never quits either (probed by review), and nothing can pin it. `runApp()`'s default `quit`
-  is Ctrl-C **and Ctrl-D**, taken before any element sees the key and ending with `130`,
-  so under the defaults `Repl`'s `onExit('eof')` can never be reached in a layout. The
-  example hands `runApp()` a `quit` of Ctrl-C alone (`appOptions` in `shell.ts`, spread
-  by both entries) and Ctrl-D on an empty line is then the editor's, ending the app with
-  `0`. `exit` is `commandLine()`'s `session.exit`. `examples.test.ts` has a `QUIT` table
-  for the contract's `q` and this example is in it with `exit` and Enter, the one way out
-  that needs no option the harness does not pass; `test/entry.test.ts` spawns both entries
-  and ends them on Ctrl-D, because the line that carries `appOptions` is run by nothing
-  else.
+  defaults a `q` never quits either (probed by review), and nothing can pin it. Ctrl-D on an empty line is the editor's and ends the app with `0`,
+  through `Repl`'s `onExit('eof')`: `runApp()`'s default `quit` is Ctrl-C alone, so the
+  example passes no `quit` (SIG-749 removed the one it used to hand over). `appOptions`
+  in `shell.ts`, spread by both entries, is `quitKey: false` and nothing else. `exit` is
+  `commandLine()`'s `session.exit`. `examples.test.ts` has a `QUIT` table for the
+  contract's `q` and this example is in it with `exit` and Enter, the one way out that
+  needs no option the harness does not pass; `test/entry.test.ts` spawns both entries and
+  ends them on Ctrl-D, which is the one place the real entry's path to exit `0` is run.
 
 - **The history is under the app's state directory, and the contract test points that
   somewhere that is removed.** `replHistoryFile('cloud-shell')` is `$XDG_STATE_HOME/cloud-shell/history`,
