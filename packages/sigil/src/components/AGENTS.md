@@ -17302,7 +17302,8 @@ is where a schema meets it.
   and goes through `writeAtomicSync()` so a reader sees the old file or the new one;
   an append takes the same lock for the moment it needs and **waits for it for up to
   five seconds**, and a trim on load that cannot get it does not happen. A lock older
-  than ten seconds is a dead process's and is taken over. The wait was 250 ms and was
+  than three seconds is a dead process's, or one its holder could not delete, and is
+  taken over (it was ten until SIG-742, see the entry below). The wait was 250 ms and was
   wrong, which is how `packages/cli/test/repl-history.test.ts` earned its place: a
   fifth process calling `history.trim()` in a loop made the appenders give up and write
   into the file that was about to be replaced, and four writers lost two to five lines
@@ -17328,7 +17329,7 @@ is where a schema meets it.
   that was not `EEXIST`, so the append was never made and the line lived only in
   memory. The same answers come from an append opened under a virus scanner (`EBUSY`)
   and from unlinking a lock somebody is opening (`EPERM`), which left the lock standing
-  for ten seconds. So `contended()` reads `EEXIST` everywhere and `EPERM`, `EBUSY` and
+  until it was stale. So `contended()` reads `EEXIST` everywhere and `EPERM`, `EBUSY` and
   `EACCES` on Windows as "somebody is in the way" -- the set `renameWithRetry()`
   records for its target -- and the create, the unlink and the append each wait it out
   (the create inside `locked()`'s own loop, bounded by the wait; `untilFree()` for the
@@ -17350,6 +17351,49 @@ is where a schema meets it.
   pinned by `repl-history-windows.test.ts`, which forces `win32` and the three answers
   over a mocked `node:fs`. `packages/cli/test/repl-history.test.ts` is the proof and
   runs on every platform, unweakened.
+- **A lock that cannot be deleted is taken over before any waiter has given up
+  (SIG-742).** It was the one gap SIG-712 left: if unlinking the lock keeps failing for
+  its whole two seconds -- a scanner holding it -- the file stays, and it was stale only
+  after ten seconds while every waiter gives up at five and writes with no lock, which can
+  land beside a trim. Three options were on the ticket: a staleness window shorter than the
+  wait, rewriting the lock with a fresh owner and timestamp, and a lock that needs no
+  delete to release. The first is what is done, because it is two constants, and the others
+  each need a file that a scanner may be holding to be written instead of deleted, which is
+  the same refusal one call over and cannot be tested on the machine it is written on.
+  Three numbers are one decision, and `repl-history.ts` records the order: **`STALE_LOCK`
+  is three seconds** (was ten), **`RELEASE_WAIT` is one second** (the holder's unlink
+  budget, was `BUSY_WAIT`'s two), and a waiter looks every `LOOK_EVERY`, half a second, and
+  waits five. What that guarantees: a lock whose holder never deletes it is taken over by
+  the first look after three seconds, so at most 3.5 s after it was made, which is inside
+  the five that any waiter that arrived while it stood has -- a waiter gets the lock rather
+  than falling back to the unlocked write, with 1.5 s and three more looks in hand if its
+  own unlink is refused once or twice. What a holder is promised: three seconds for what it
+  does inside the lock, which is a read, a write to a temporary file and a rename retried for
+  a second at most (or one append retried for a quarter of one), about two and a half times
+  its worst case, and the one second of unlink retries that follow is why `RELEASE_WAIT`
+  is not two -- a holder still retrying at three seconds could delete the lock its taker
+  had just made. What it does **not** guarantee: a holder that stalls for three seconds
+  inside the lock (a suspended process, a file system that has stopped) loses it to the next
+  waiter, which is the price of not holding a lock for ten; a file system that refuses the
+  taker's own delete for the whole of the 1.5 s left still sends that waiter to the unlocked
+  write, which is reported as it always was; and the RELEASE_WAIT half is reasoned rather
+  than tested, since no test of the suite makes a holder outlive its own release. **The
+  takeover no longer touches the lock first.** It did, with `utimes`, so that two waiters
+  that both found it stale would not both delete it -- and a refused unlink then left the
+  lock with a fresh age, so a lock that could not be deleted was not stale again for
+  another whole window: the gap, at the next level down, and found by the test below rather
+  than by reading. The touch guarded only a waiter that looked in the microseconds between
+  the other's two calls, so two waiters can still both delete, and the second can delete the
+  first's new lock; that is a trim's worth of exclusion lost, only after a holder has died,
+  and a rename-to-a-private-name takeover would close it and is not done. Pinned by
+  `repl-history-stuck-lock.test.ts`, which forces `win32`, refuses every unlink of the lock
+  for four seconds, fakes the clock and has `sleepSync()` (SIG-741 made it one function a
+  test can mock) advance it: a second history gets the lock inside five seconds and reports
+  nothing, where a waiter that gave up reports `Could not lock`; and a second test holds
+  the lock and shows the takeover comes at three seconds and the look after, not before.
+  Sabotaged: ten seconds fails both, one second fails the live-holder test, and the touch
+  put back fails the first; `RELEASE_WAIT` back at two seconds fails neither, which is the
+  untested half said above.
 - **The Windows trim test timed out because of its trimmer's pace, not a held lock.**
   After the lock fix the "trim while the others append" test took 5.5 s and 5.9 s on two
   Windows jobs and over ten on the third, which read as appends waiting out the five-second

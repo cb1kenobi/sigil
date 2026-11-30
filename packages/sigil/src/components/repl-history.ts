@@ -29,7 +29,9 @@
  * file about to be replaced, so both take a lock file (`<file>.lock`, created
  * exclusively) for the moment they need it: an append waits for a trim, which is
  * milliseconds, and a trim that cannot get the lock does not happen. A lock older
- * than ten seconds belongs to a process that died, and is taken over.
+ * than three seconds belongs to a process that died, or to one that could not delete
+ * it, and is taken over -- inside the five seconds a waiter waits, so a lock that
+ * stays behind is never one a waiter has already given up on.
  *
  * **A failure is never the REPL's.** A history that cannot be read or written
  * -- no permission, a full disk, a directory in the way -- is reported once to
@@ -49,7 +51,6 @@ import {
   readSync,
   statSync,
   unlinkSync,
-  utimesSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -103,11 +104,34 @@ export interface History {
 /** How many entries are kept when nobody says. */
 const MAX = 1000;
 
-/** How long a lock may stand before it is taken to be a dead process's, in ms. */
-const STALE_LOCK = 10_000;
+/**
+ * How long a lock may stand before it is taken to be a dead process's, in ms.
+ *
+ * Three constants are one decision (SIG-742), and the order they hold in is what keeps
+ * a lock that cannot be deleted from outlasting every waiter's patience: what a
+ * holder does inside the lock plus `RELEASE_WAIT` is under this, and this plus
+ * `LOOK_EVERY` is well under `LOCK_WAIT`. It was ten seconds, twice the wait, so a
+ * lock left standing by an unlink that kept failing made every waiter give up and
+ * write unlocked, beside a trim, before it counted as stale.
+ *
+ * What is inside the lock is a read, a write to a temporary file, and a rename that
+ * is retried for a second at most -- or one append retried for a quarter of one -- so
+ * a live holder is not stolen from unless it stalls for about twice its worst case.
+ */
+const STALE_LOCK = 3000;
 
 /** How long a call that is refused because somebody has the file is retried, in ms. */
 const BUSY_WAIT = 2000;
+
+/**
+ * How long deleting the lock is retried, in ms.
+ *
+ * Half of `BUSY_WAIT`, so that a lock whose deletion is refused for the whole of it
+ * is released, and its holder has stopped touching it, before `STALE_LOCK` lets
+ * another process take it over. Longer, and a holder still retrying could delete the
+ * lock its taker had just made.
+ */
+const RELEASE_WAIT = 1000;
 
 /** How often a waiter looks at whether the lock it waits for is stale, in ms. */
 const LOOK_EVERY = 500;
@@ -122,7 +146,7 @@ const LOCK_RETRY = 250;
  * How long a write waits for the lock, in ms.
  *
  * Long, because what it is waiting for is a trim, which is milliseconds, or a dead
- * process's lock, which is taken over after ten seconds: giving up sooner writes an
+ * process's lock, which is taken over after three: giving up sooner writes an
  * entry into a file that is about to be replaced, which is the loss the lock is for.
  */
 const LOCK_WAIT = 5000;
@@ -240,8 +264,8 @@ function locked(file: string, wait: number, fn: () => void): boolean {
       } finally {
         try {
           // retried: on Windows a file another process is opening at that instant
-          // cannot be deleted, and a lock left standing is everybody else's ten seconds
-          untilFree(() => unlinkSync(lock), BUSY_WAIT);
+          // cannot be deleted, and a lock left standing is everybody else's wait for it to be stale
+          untilFree(() => unlinkSync(lock), RELEASE_WAIT);
         } catch {
           // a lock somebody else already took over is theirs to remove
         }
@@ -249,7 +273,7 @@ function locked(file: string, wait: number, fn: () => void): boolean {
       return true;
     }
     try {
-      // looked at twice a second, not every millisecond: a lock is ten seconds from
+      // looked at twice a second, not every millisecond: a lock is three seconds from
       // stale at the earliest, and three waiters stat-ing a file the holder is about to
       // delete are what slow the holder down on a file system where every call is a
       // virus-scanned one
@@ -258,9 +282,12 @@ function locked(file: string, wait: number, fn: () => void): boolean {
       }
       looked = Date.now();
       if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK) {
-        // taken over by touching rather than removing, so two processes that both
-        // find it stale do not each delete the one the other just made
-        utimesSync(lock, new Date(), new Date());
+        // removed and nothing else. It was touched first, so that two waiters finding
+        // it stale did not both delete -- and a refused unlink then left the lock with
+        // a fresh age, so a lock that could not be deleted was not stale again for
+        // another full window, which is longer than anyone waits (SIG-742). The touch
+        // protected only a waiter that looked in the microseconds between the other's
+        // two calls
         unlinkSync(lock);
         continue;
       }
