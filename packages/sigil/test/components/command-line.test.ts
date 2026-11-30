@@ -51,6 +51,15 @@ function app(): Schema {
           });
         },
       },
+      // fails once it is let go, which is after a host has had its say
+      slowfail: {
+        async run(): Promise<void> {
+          await new Promise<void>((resolve) => {
+            finishSlow = resolve;
+          });
+          throw new Error('quota exceeded');
+        },
+      },
     },
     completion: false,
     name: 'ops',
@@ -198,18 +207,43 @@ describe('commandLine()', () => {
     expect(process.exitCode).toBe(9);
   });
 
-  it("should not put the old exit code back over the host's when the session ended while the line ran", async () => {
+  it("should leave the host's exit code when a line fails after the host ended the session", async () => {
+    const line = await commandLine({ schema: app() });
+    process.exitCode = 9;
+    const running = line.run('slowfail', { stderr: sink() });
+    await settle();
+    // the host ends the app while the command goes on, and says what the process exits with
+    line.end(130);
+    finishSlow();
+
+    // the line's own failure is what it resolves with, and `main()` wrote it to the process
+    // before the host's code was the later write
+    expect(await running).toBe(1);
+    expect(process.exitCode).toBe(130);
+  });
+
+  it("should leave the host's exit code when a line finishes after the host ended the session", async () => {
     const line = await commandLine({ schema: app() });
     process.exitCode = 9;
     const running = line.run('slow');
     await settle();
-    // the host ends the app while the command goes on, and says what the process exits with
-    process.exitCode = 130;
+    line.end(130);
+    finishSlow();
+
+    expect(await running).toBe(0);
+    expect(process.exitCode).toBe(130);
+  });
+
+  it('should put the old exit code back when a line ends after a dispose rather than an end', async () => {
+    const line = await commandLine({ schema: app() });
+    process.exitCode = 9;
+    const running = line.run('slowfail', { stderr: sink() });
+    await settle();
     line.dispose();
     finishSlow();
 
-    expect(await running).toBe(130);
-    expect(process.exitCode).toBe(130);
+    expect(await running).toBe(1);
+    expect(process.exitCode).toBe(9);
   });
 
   it('should still put the old exit code back over a failing line while the session goes on', async () => {
@@ -218,10 +252,17 @@ describe('commandLine()', () => {
     expect(await line.run('fail')).toBe(3);
     expect(process.exitCode).toBe(9);
 
-    // a dispose before the line started is not one while it ran
-    line.dispose();
+    // an end before the line started is not one while it ran
+    line.end(130);
     expect(await line.run('fail')).toBe(3);
     expect(process.exitCode).toBe(9);
+  });
+
+  it('should refuse an end that is not an integer exit code', async () => {
+    const line = await commandLine({ schema: app() });
+
+    expect(() => line.end(1.5)).toThrow('Expected an exit code that is an integer');
+    expect(() => line.end('130' as unknown as number)).toThrow(TypeError);
   });
 
   it('should keep the exit code a line left when it rejected', async () => {

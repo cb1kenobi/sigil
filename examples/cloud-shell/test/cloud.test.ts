@@ -1,4 +1,4 @@
-import { cloudSchema, createWorld, type World } from '../src/cloud.ts';
+import { cloudSchema, createWorld, FULL_ZONE, type World } from '../src/cloud.ts';
 import { type CommandLine, commandLine } from '@ttylabs/sigil/components';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -103,6 +103,19 @@ describe('the command tree', () => {
     expect((await run('compute instances create --zone us-central1-a')).stderr).toContain('name');
   });
 
+  it('should move an instance to a zone with room, and fail for one that is full', async () => {
+    const { run, world } = await shell();
+
+    const moved = await run('compute instances migrate web-1 --zone europe-west1-b');
+    expect(moved.code).toBe(0);
+    expect(world.instances.find((i) => i.name === 'web-1')?.zone).toBe('europe-west1-b');
+
+    const full = await run(`compute instances migrate web-2 --zone ${FULL_ZONE}`);
+    expect(full.code).toBe(1);
+    expect(full.stderr).toContain('does not have enough resources');
+    expect(world.instances.find((i) => i.name === 'web-2')?.zone).toBe('us-central1-b');
+  });
+
   it('should create what it was asked to and show it in the list after', async () => {
     const { presented, run, world } = await shell();
 
@@ -161,7 +174,7 @@ describe('the command tree', () => {
 
     expect(await offered(line, 'compute ')).toContain('instances');
     expect(await offered(line, 'compute instances ')).toEqual(
-      expect.arrayContaining(['list', 'describe', 'create', 'start', 'stop', 'delete'])
+      expect.arrayContaining(['list', 'describe', 'create', 'start', 'stop', 'migrate', 'delete'])
     );
     // the parser's own `completion` and `schema` commands are for a shell script and for
     // a program, and a cloud shell has neither
