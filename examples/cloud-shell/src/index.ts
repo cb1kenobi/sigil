@@ -8,9 +8,8 @@
 // schema out over the `ui`-tag root, because Node cannot load this file's import
 // of `root.tsx`.
 //
-// `appOptions` is `quitKey: false` and a `quit` that leaves Ctrl-D to the line
-// editor: `q` is a letter in a command, and leaving is `exit`, or Ctrl-D on an
-// empty line.
+// `appOptions` is `quitKey: false`: `q` is a letter in a command, and leaving is
+// `exit`, or Ctrl-D on an empty line.
 import { App, stylesheet } from './root.tsx';
 import { appOptions } from './shell.ts';
 import { runApp } from '@ttylabs/sigil/app';

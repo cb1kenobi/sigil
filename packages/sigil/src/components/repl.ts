@@ -171,7 +171,8 @@ export interface ReplProps {
   /**
    * Called when the REPL is told to end -- a second Ctrl-C, or Ctrl-D on an empty
    * line. Without it those keys are not the REPL's and go on to whatever is
-   * around it, so a layout's own quit still works.
+   * around it, so a layout's own quit still works for Ctrl-C. `runApp()`'s default quit
+   * leaves Ctrl-D alone.
    */
   onExit?: (reason: ReplExit) => void;
   /**

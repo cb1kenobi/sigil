@@ -18,7 +18,6 @@ import { strip } from '@ttylabs/sigil/ansi';
 import { useApp } from '@ttylabs/sigil/app';
 import {
   type AutocompleteRangeSource,
-  type Key,
   type Column,
   type CommandLine,
   type CommandLinePlace,
@@ -58,13 +57,9 @@ export const REAL: Environment = Object.freeze({
  * What the entries hand `runApp()`, and what the tests that run the app hand it too.
  *
  * `quitKey: false` because the line editor owns every printable key and `q` is a
- * letter in a command. And `quit` is Ctrl-C alone, where the default is Ctrl-C and
- * Ctrl-D with `130` for both: the runner takes the key before anything else sees it,
- * so Ctrl-D, which is how a shell is left, would end the app as an interrupt and
- * never reach `Repl`, whose `onExit` ends it with `0` on an empty line.
+ * letter in a command.
  */
-export const appOptions: { quit: (key: Key) => boolean; quitKey: false } = {
-  quit: (key) => key.ctrl && key.name === 'c',
+export const appOptions: { quitKey: false } = {
   quitKey: false,
 };
 
