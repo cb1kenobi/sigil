@@ -1,0 +1,104 @@
+import { ctrl, runOnTerminal } from '@ttylabs/sigil/testing';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+
+/**
+ * What only the entries can show: both of them, as whole processes over a terminal
+ * on stdin and stdout, with the state directory pointed somewhere that is removed.
+ *
+ * The entry is where `runApp()` is given `appOptions`, and the tests beside this one
+ * mount the root with them by hand -- so the line that carries `quit` across is run
+ * by nothing else. Take it out and Ctrl-D, which is how a shell is left, is the
+ * runner's interrupt: it ends the app with `130` before the line editor has seen it.
+ * The history is the other thing an entry decides: where it is kept is the
+ * environment's, and `historyFile` is read from the state directory at the start.
+ */
+
+const dir = resolve(import.meta.dirname, '..');
+const entries = [
+  { file: join(dir, 'dist', 'cloud-shell.mjs'), label: 'dist/cloud-shell.mjs' },
+  { file: join(dir, 'src', 'ui.ts'), label: 'src/ui.ts' },
+];
+
+/** The state directory every entry here is run with, and the working directory too. */
+const state = mkdtempSync(join(tmpdir(), 'sigil-cloud-shell-entry-'));
+afterAll(() => {
+  rmSync(state, { force: true, maxRetries: 5, recursive: true });
+});
+
+describe('the entry', () => {
+  for (const { file, label } of entries) {
+    it.concurrent(`should end on Ctrl-D with 0, and keep the line under the state directory: ${label}`, async () => {
+      if (file.endsWith('.mjs')) {
+        expect(
+          existsSync(file),
+          `${file} is missing: run \`pnpm build\` from the repository root, or \`pnpm --filter @ttylabs/example-cloud-shell build\``
+        ).toBe(true);
+      }
+      // one directory for each entry, so that the two do not read each other's history
+      const home = mkdtempSync(join(state, 'run-'));
+      const running = runOnTerminal({
+        columns: 100,
+        cwd: home,
+        env: { XDG_STATE_HOME: home },
+        rows: 30,
+        run: file,
+        stdin: true,
+      });
+      try {
+        await running.waitFor(/cloud>/, { timeout: 20_000 });
+        await running.press(...'config list', '\r');
+        // the answer is a record, drawn from what the command returned
+        await running.waitFor(/project\s+acme-demo/, { timeout: 20_000 });
+        await running.press(ctrl('d'));
+        const ran = await running;
+
+        expect(ran.err, 'nothing on stderr').toBe('');
+        expect(ran.code, 'Ctrl-D is end of input, which is not an interrupt').toBe(0);
+        expect(running.screen.alternate, 'the alternate screen was left').toBe(false);
+
+        const history = join(home, 'cloud-shell', 'history');
+        expect(JSON.parse(readFileSync(history, 'utf-8').trim().split('\n').at(-1) as string)).toBe(
+          'config list'
+        );
+      } finally {
+        running.kill();
+      }
+    }, 60_000);
+
+    it.concurrent(`should end with 130 on Ctrl-C while a command is running: ${label}`, async () => {
+      if (file.endsWith('.mjs')) {
+        expect(
+          existsSync(file),
+          `${file} is missing: run \`pnpm build\` from the repository root`
+        ).toBe(true);
+      }
+      const home = mkdtempSync(join(state, 'run-'));
+      const running = runOnTerminal({
+        columns: 100,
+        cwd: home,
+        env: { XDG_STATE_HOME: home },
+        rows: 30,
+        run: file,
+        stdin: true,
+      });
+      try {
+        await running.waitFor(/cloud>/, { timeout: 20_000 });
+        // a command that changes something takes a moment, and the line is held
+        await running.press(...'compute instances stop web-1', '\r');
+        await running.waitFor(/stop web-1\s+\.\.\./, { timeout: 20_000 });
+        await running.press(ctrl('c'));
+        const ran = await running;
+
+        // the app ended while the command had not, and `commandLine().run()` puts the
+        // process's exit code back as it found it when the command does
+        expect(ran.code, 'the interrupt, and not what the command left behind').toBe(130);
+        expect(ran.err, 'nothing on stderr').toBe('');
+      } finally {
+        running.kill();
+      }
+    }, 60_000);
+  }
+});

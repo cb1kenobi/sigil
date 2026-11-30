@@ -1842,3 +1842,143 @@ about where the space went.
 - **Not done:** renaming and opening files, which the ticket put out of scope; a
   filter by name or kind; the blocks a file holds, as against its length;
   and watching the disk, which `r` stands in for.
+
+### An interactive shell, in the shape of gcloud interactive (SIG-714)
+
+`examples/cloud-shell`. A transcript of what was typed and what it printed, a prompt
+under it with a completion menu that opens upward from the word, and a help pane
+under the line that follows it. The commands are a simulated cloud, three levels
+deep -- `compute instances create <name> --zone <zone> --machine-type [type]`,
+`storage buckets list`, `iam service-accounts list`, `config set <property> <value>`
+-- and the point of the example is that **none of the editing, the completing, the
+reading of the line or the running of it is the example's**. `Repl()` is the line,
+`commandLine()` (SIG-747) reads the schema and runs it, `helpView()` draws the full
+help, and `src/shell.ts` is the glue between them and a layout. This is the claim
+SIG-712 makes -- the inline-first `Repl` is one implementation that a full-screen
+layout places as well -- and it held without a change to `Repl`.
+
+- **Written twice, like `hello`.** The screen is a header, a scroll box, a `Repl` and
+  a pane, and the markup is small enough that the two syntaxes can be read against
+  each other, which is what the twins are for. `src/shell.ts` holds everything the
+  twins share but the markup, `useShell()` as `useBrowser()` is the log browser's,
+  and `src/cloud.ts` is the world and the schema over it, which has no screen.
+
+- **The help pane is `Repl`'s `footer`, and it is five rows of a bordered box.** The
+  ticket's choice was a scroll box, or the usage, the description and the entry for
+  what the cursor is on with the rest behind a key. The second, because a scroll box
+  in the pane takes the focus from the line or fights the transcript for the keys:
+  the line has to keep every key it has, and the transcript already scrolls with
+  PageUp and PageDown as fallbacks. So the pane is a **fixed height**: the usage
+  with the part under the cursor marked, the command's description, the option or
+  argument under the cursor with its description and whether it is required or what
+  it defaults to, its `choices` once the cursor is on its value, and the keys. The
+  height is fixed so the line does not move as the help changes under it, which is
+  also why the popup is `above`: a popup below would push the pane down every time
+  it opened. The full help is `helpView({ contexts })` in a `Modal` over a scroll
+  box, on **F1**, for the deepest command the line names; Escape gives the line back.
+  The footer is the right place and not a second element: it is called in an effect
+  with the line and the cursor, so it follows both, and it reads a `State` that the
+  loaded tree sets, so it is drawn again when the tree arrives.
+
+- **What `commandLine().at()` hands back is data, and the pane is drawn from it.**
+  `paneOf()` turns a `CommandLinePlace` into rows -- usage parts, the slot, the
+  choices -- and each root draws them, so there is one reading of the place and
+  two spellings of the markup. A choice is marked where it begins with the word
+  being typed, which are the ones Tab would complete.
+
+- **Tables are drawn from what a command returned, through a hook, and `--json` is
+  the output format.** `list` and `describe` declare `format: true` and return data.
+  With `--json` that is serialized to stdout and the transcript shows it as text;
+  without, the schema's `afterRun` hook hands the value to the shell, which draws an
+  array of records with `tableView()` and one record as a list of fields -- a real
+  table, with the theme's heading class, not text laid out with spaces. A
+  **serializer** would have been the more literal reading of the ticket and is not
+  taken, because a serializer is `(value) => string` and a table in a transcript is
+  an element. The hook skips a run that selected a format, so an answer is on screen
+  once. `commandLine().run()` resolves with the exit code and not the value, which is
+  why a hook is how the shell gets it; a `run()` that resolved with both would make
+  the hook unnecessary.
+
+- **`q` is a letter and leaving is `exit` or Ctrl-D.** The line has the focus from the
+  first frame, so `runApp()`'s `quitKey` is passed `false`, which the contract's own
+  text says an example that needs the letter does. It is defence and not behaviour:
+  `quitKey` is a fallback and the line or a dialog always holds the focus, so under the
+  defaults a `q` never quits either (probed by review), and nothing can pin it. `runApp()`'s default `quit`
+  is Ctrl-C **and Ctrl-D**, taken before any element sees the key and ending with `130`,
+  so under the defaults `Repl`'s `onExit('eof')` can never be reached in a layout. The
+  example hands `runApp()` a `quit` of Ctrl-C alone (`appOptions` in `shell.ts`, spread
+  by both entries) and Ctrl-D on an empty line is then the editor's, ending the app with
+  `0`. `exit` is `commandLine()`'s `session.exit`. `examples.test.ts` has a `QUIT` table
+  for the contract's `q` and this example is in it with `exit` and Enter, the one way out
+  that needs no option the harness does not pass; `test/entry.test.ts` spawns both entries
+  and ends them on Ctrl-D, because the line that carries `appOptions` is run by nothing
+  else.
+
+- **The history is under the app's state directory, and the contract test points that
+  somewhere that is removed.** `replHistoryFile('cloud-shell')` is `$XDG_STATE_HOME/cloud-shell/history`,
+  shared with any other session. `paths.state()` reads the variable once, on first use,
+  so `examples.test.ts` sets `XDG_STATE_HOME` to a temporary directory in a `beforeAll`
+  before any example is mounted, and a spawned entry inherits it: submitting `exit` is a
+  line, and a line is written. `test/app.test.ts` gives each mount its own file through the
+  environment context, the log browser's pattern.
+
+- **The transcript follows its newest output by hearing its own content grow.**
+  `ScrollBox` has no tail for a box built from `children`, so the column of entries has an
+  `onResize`, which a frame calls after the layout that made it taller, and scrolls the
+  viewport to `scrollRange(viewport).y`. It has to be the range: `scrollTo()` takes any
+  number, a layout does not clamp it before it draws, and an offset past the end draws
+  nothing -- measured as a blank transcript, first with a large constant and then from
+  PageDown, which clamps for the same reason. PageUp and PageDown are fallbacks, so they
+  reach the box the line is not using.
+
+- **The command tree is the app's, and it leaves out what a shell has no use for.** The
+  parser adds `completion` and `schema`, a script for the user's own shell and the
+  commands' input as JSON Schema; `completion: false` and `schema: false` take them out.
+  `exit` (and `quit`), `history` and `help` stay, which are the session's and the
+  parser's. `reset` is hidden, with a `!` in its name, so it runs and no list offers it,
+  which is the hidden command the ticket asked for and is checked in the popup and in
+  `help`. Every command is inline: a shell over a routed directory would read its tree a
+  level at a time as the line names it, which `commandLine()` does and an example of a
+  few commands does not need.
+
+- **The twins do not read the spaces in a literal alike, so a string that has to match
+  is one constant.** JSX folds a run of spaces in a text child into one -- the formatter
+  does it to the source, so `F1 full help   PageUp` was already one space in
+  `root.tsx` by the time anybody ran it -- and the `ui` tag keeps them. The two drew
+  different panes, which `should draw the same screen in every syntax` caught in the
+  full run and not in a filtered one. `START_HINT` and `KEYS_HINT` are in `shell.ts`
+  and both roots interpolate them.
+
+- **Help and errors are what `main()` wrote, with the colour taken off.** The run's
+  `stdout` and `stderr` are the entry's own sinks (SIG-745), so a command's `writeOut()`,
+  help and a rendered error land in the transcript and none of it reaches the terminal
+  under the app. A `text` element draws an escape sequence's characters and not its
+  effect, and help is written in colour wherever the process's own terminal has it, so
+  `plain()` strips it. An error is in the `sigil-error` role and the line it belongs to
+  carries its exit code.
+
+- **Ctrl-C while a command runs is still 130, and the shell has to say so twice.**
+  `commandLine().run()` saves `process.exitCode`, clears it, and puts it back when the
+  command ends. The entry sets the code when the app ends, which is while a command that
+  takes a moment is still running, so the restore was the later write and the process
+  left with `0` after an interrupt. `onSubmit()` writes the app's code again once the line
+  is done. Found by review round 1 and pinned by `test/entry.test.ts`, which interrupts
+  `compute instances stop` in both entries; an idle interrupt could not see it.
+
+- **A history file that cannot be read is an entry in the transcript.** `createHistory()`
+  reports it while it is being built, so what the handler reads is declared before it
+  (it was a `let` after, and the handler's own error killed the app at start). With no
+  line typed yet there is no entry to write into, so the message is one of its own.
+
+- **Which of SIG-743's four it needed: none.** Held multiline rows are never edited
+  here, a forward search through the history is not asked for, a `disabled` condition
+  has nothing to disable -- the line holds its own keys while a command runs, and a modal
+  holds them while it is up -- and no command writes to `process.stdout` itself, since
+  `writeOut()` goes through the sink. The things it did find are not `Repl`'s: the
+  default `quit` above, `ScrollBox`'s missing tail, `run()` resolving no value, and
+  `choices` being a list read once, so a command name argument (an instance) cannot be
+  completed from a world that changes.
+
+- **Not done:** completing a value from the world (`describe <name>` offers nothing);
+  mouse; the transcript is not selectable as text beyond the terminal's own; and the
+  output formats are `--json` alone, since `yaml` and `csv` are the app's to register.

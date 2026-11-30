@@ -1,0 +1,26 @@
+{
+  "name": "@ttylabs/example-cloud-shell",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An interactive shell in the shape of gcloud interactive, written twice: in JSX, built, and in the ui tag, run as it is",
+  "bin": {
+    "cloud-shell": "./dist/cloud-shell.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "sigil build",
+    "start": "node dist/cloud-shell.mjs",
+    "start:ui": "node src/ui.ts",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ttylabs/sigil": "workspace:*"
+  },
+  "devDependencies": {
+    "@ttylabs/cli": "workspace:*",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  }
+}
