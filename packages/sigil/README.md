@@ -4106,8 +4106,8 @@ command returns, and `signal` rejects with its reason, as it does for a prompt.
 **The same component is `Repl()`**, an element for a layout: a full-screen app puts it
 in a column under its own output, focuses it, and owns what happens on `onSubmit`.
 `value` may be a `State<string>` the app also writes, and `onExit` is how Ctrl-D and a
-second Ctrl-C reach the app. Without it neither is the REPL's, so the app's own quit
-still works. `popup: 'above'` opens the completions over the line rather than under
+second Ctrl-C reach the app. Without it neither is the REPL's: the app's own quit still
+takes Ctrl-C, and Ctrl-D, which `runApp()` leaves alone by default, does nothing. `popup: 'above'` opens the completions over the line rather than under
 it, for a layout with its own pane below the prompt: the first item is still the one next to
 the word, and the arrows mirror, so Up goes into the popup and Down comes back out. The inline
 `repl()` keeps it below, since its region grows downward.

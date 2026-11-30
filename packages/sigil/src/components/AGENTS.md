@@ -17294,7 +17294,8 @@ is where a schema meets it.
   empty line it says `(To exit, press Ctrl+C again or Ctrl+D)` and a second one, with
   nothing pressed between, leaves. Ctrl-D leaves on an empty line and deletes under
   the caret otherwise. Without `onExit` -- a `Repl()` in a layout -- none of the
-  leaving is the component's and the keys go on to the app's own quit.
+  leaving is the component's and the keys go on to the app's own quit -- which under
+  `runApp()`'s defaults takes Ctrl-C and leaves Ctrl-D alone (SIG-749).
 - **History is an append-only file of JSON strings, and the append is the whole of
   not losing a line.** `repl-history.ts`. One entry is one line, written with
   `JSON.stringify` so an entry holding a line break cannot be read as two, and one

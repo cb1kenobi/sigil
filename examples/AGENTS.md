@@ -1908,8 +1908,8 @@ layout places as well -- and it held without a change to `Repl`.
   example passes no `quit` (SIG-749 removed the one it used to hand over). `appOptions`
   in `shell.ts`, spread by both entries, is `quitKey: false` and nothing else. `exit` is
   `commandLine()`'s `session.exit`. `examples.test.ts` has a `QUIT` table for the
-  contract's `q` and this example is in it with `exit` and Enter, the one way out that
-  needs no option the harness does not pass; `test/entry.test.ts` spawns both entries and
+  contract's `q` and this example is in it with `exit` and Enter, the contract's way
+  out, which is a command and not a key; `test/entry.test.ts` spawns both entries and
   ends them on Ctrl-D, which is the one place the real entry's path to exit `0` is run.
 
 - **The history is under the app's state directory, and the contract test points that

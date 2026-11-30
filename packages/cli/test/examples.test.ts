@@ -194,9 +194,8 @@ const KEYED: Record<string, { keys: string[]; shows: string } | undefined> = {
  * command of the shell's own, and it ends the app with `0` through `useApp().exit()`,
  * which is the contract's other half. Ctrl-C needs no entry here, since it is the
  * runner's in every example. Ctrl-D is the shell's own end of input, and not here
- * because it is `runApp()`'s `quit` option that lets it through to the editor and
- * this harness mounts the root with the defaults: `cloud-shell`'s own tests run it
- * with the options its entries pass.
+ * because it is not the contract: `runApp()`'s default `quit` leaves it to the editor
+ * (SIG-749), and `cloud-shell`'s own tests run it.
  */
 const QUIT: Record<string, string[] | undefined> = {
   'cloud-shell': [...'exit', KEYS.enter],

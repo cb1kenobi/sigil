@@ -1456,7 +1456,9 @@ it.
   invisible-state trap the `q` entry exists to avoid, and it would need its own exit
   code, 0 or 130, with neither one right (it is not the app choosing to go and it is
   not an interrupt). Ctrl-C alone has one answer wherever the focus is. The cost is
-  that an app with no line editor no longer quits on Ctrl-D, and `quit` is the
+  that an app with no line editor no longer quits on Ctrl-D, that a prompt run over
+  the app's router (`router: app.input`) now sees Ctrl-D itself and rejects as
+  cancelled -- or, for `multiline()`, submits -- where the app used to end first, and `quit` is the
   option for one that wants it: `(key) => key.ctrl && (key.name === 'c' || key.name === 'd')`,
   which is `isAbort()`, and passing that restores the old default exactly. Every
   caller was read for it -- no example, demo, website capture or test sent Ctrl-D to
