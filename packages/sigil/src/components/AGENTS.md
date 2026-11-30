@@ -17196,8 +17196,8 @@ is where a schema meets it.
   screen through the console feeds itself -- the demo uses `process.stdout`. The `repl()`
   docblock, the README's "A REPL" and the full-screen guide say so and show the
   `process.stdout.write()` spelling (SIG-744). The website probes a REPL's keys like any
-  prompt's: the probe gives a run up with Ctrl-C until it ends -- three presses for a REPL,
-  by its own rule below -- rather than `probe: false` for a session that is left up.
+  prompt's: the probe gives a run up with Ctrl-C until it ends -- three presses for a REPL
+  with a line typed, by its own rule below -- rather than `probe: false` for a session that is left up.
 - **Multiline is a callback, not a parser.** `isContinued(text)` is asked on Enter
   with the lines so far joined by `\n`; `true` holds the line above and opens
   another under a `... ` prompt, and the whole text is one history entry and one

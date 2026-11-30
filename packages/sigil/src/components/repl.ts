@@ -1577,8 +1577,9 @@ export interface ReplOptions
  * written above it and the line is redrawn; a bare `process.stdout.write()` is not the
  * console and is not caught, for the reason `runApp()` records. Print what the REPL
  * itself drew, a captured screen in a test or demo, with `process.stdout.write()` and
- * not `console.log()`, or it is written onto the screen it came from. The submitted line stays in the scrollback as
- * typed, the region is given up, and `onSubmit` runs with the terminal free.
+ * not `console.log()`, or it is written onto the screen it came from. The submitted
+ * line stays in the scrollback as typed, the region is given up, and `onSubmit` runs
+ * with the terminal free.
  *
  * **Where nobody is typing** -- input that is not a terminal, or output that is
  * not, or `accessible` -- it reads lines from stdin with no editing, popup or

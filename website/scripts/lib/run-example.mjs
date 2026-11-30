@@ -395,8 +395,10 @@ async function probe(keys) {
       }
 
       // given up, so that the next run's prompt is the only one reading keys: Ctrl-C
-      // until it ends. A prompt ends on the first; a REPL clears its line on the
-      // first, says how to leave on the second and leaves on the third
+      // until it ends or GIVE_UP presses. A prompt ends on the first; a REPL with a line
+      // typed clears it on the first, says how to leave on the second and leaves on the
+      // third. A run that never ends (`modal`'s `await` outlives its app) is left up,
+      // which is why what it did not read is drained below
       for (let presses = 0; run.state() === 'pending' && presses < GIVE_UP; presses++) {
         stdin.write('\u0003');
         await advance(FRAME);
