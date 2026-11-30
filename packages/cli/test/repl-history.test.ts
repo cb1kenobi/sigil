@@ -106,8 +106,11 @@ describe('a REPL history trim', () => {
     const took: number[] = [];
 
     for (let round = 0; round < 20; round++) {
-      writeFileSync(file, lines.join(''));
+      // made before the file is full, because a history over a full one trims on load and
+      // the trim timed would be one that had nothing left to cut
+      writeFileSync(file, '');
       const history = createHistory({ file, max: 1000, onError: (error) => void error });
+      writeFileSync(file, lines.join(''));
       const started = performance.now();
       history.trim();
       took.push(performance.now() - started);

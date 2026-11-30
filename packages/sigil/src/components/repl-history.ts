@@ -344,7 +344,18 @@ function locked(file: string, wait: number, fn: () => void): boolean {
       looked = Date.now();
       // the token first and the age second, so that a lock replaced between the two reads
       // as young, and one replaced after is not the one `release()` finds the token of
-      const owner = readFileSync(lock, 'utf8');
+      let owner: string | undefined;
+      try {
+        owner = readFileSync(lock, 'utf8');
+      } catch (error) {
+        // a lock this user may delete but not read -- made by another account in a
+        // directory this one owns -- is taken over as it was before there was a token to
+        // read: deleting needs the directory and reading needs the file. A refusal that
+        // is somebody being in the way is the look being skipped, as ever
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || contended(error)) {
+          throw error;
+        }
+      }
       if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK) {
         // removed and nothing else, and only if it is still the lock that was found stale:
         // two waiters finding one stale would otherwise both delete, and the second
@@ -352,7 +363,11 @@ function locked(file: string, wait: number, fn: () => void): boolean {
         // waiter that looked in the microseconds between the other's two calls, and a
         // refused unlink then left the lock with a fresh age, so one that could not be
         // deleted was not stale again for another full window (SIG-742)
-        release(lock, owner, 0);
+        if (owner === undefined) {
+          unlinkSync(lock);
+        } else {
+          release(lock, owner, 0);
+        }
         continue;
       }
     } catch {

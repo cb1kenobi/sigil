@@ -1,6 +1,6 @@
 import { createHistory } from '../../src/components/repl-history.js';
 import { tempDir } from '../temp.js';
-import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,6 +25,10 @@ const hooks = vi.hoisted(() => ({
   afterAppend: undefined as (() => void) | undefined,
   /** Runs once, right after the next stat of a lock. */
   afterLockStat: undefined as (() => void) | undefined,
+  /** Runs once, instead of the next unlink of a lock, and may throw. */
+  beforeLockUnlink: undefined as (() => void) | undefined,
+  /** When set, the next write to a lock's descriptor throws this. */
+  writeFails: undefined as string | undefined,
   /** The fake times at which a lock was deleted. */
   deleted: [] as number[],
 }));
@@ -57,8 +61,19 @@ vi.mock('node:fs', async (original) => {
       }
       return result;
     }) as typeof actual.statSync,
+    writeSync: ((...args: Parameters<typeof actual.writeSync>) => {
+      const code = hooks.writeFails;
+      hooks.writeFails = undefined;
+      if (code !== undefined) {
+        throw Object.assign(new Error(code), { code });
+      }
+      return actual.writeSync(...args);
+    }) as typeof actual.writeSync,
     unlinkSync: ((...args: Parameters<typeof actual.unlinkSync>) => {
       if (String(args[0]).endsWith('.lock')) {
+        const hook = hooks.beforeLockUnlink;
+        hooks.beforeLockUnlink = undefined;
+        hook?.();
         hooks.deleted.push(Date.now());
       }
       return actual.unlinkSync(...args);
@@ -70,10 +85,15 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   hooks.afterAppend = undefined;
   hooks.afterLockStat = undefined;
+  hooks.beforeLockUnlink = undefined;
+  hooks.writeFails = undefined;
   hooks.deleted = [];
 });
 
+const real = process.platform;
+
 afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: real });
   vi.useRealTimers();
 });
 
@@ -92,6 +112,22 @@ describe('a holder whose lock was taken over', () => {
 
     expect(readFileSync(file, 'utf8')).toBe('"one"\n');
     expect(existsSync(lock)).toBe(true);
+    expect(readFileSync(lock, 'utf8')).toBe('taker');
+  });
+
+  it('should read the lock again when its delete is refused, and not delete what appeared meanwhile', () => {
+    const file = join(tempDir('sigil-history-retry-'), 'history');
+    const lock = `${file}.lock`;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    // the first delete is refused as a scanner would refuse it, and the lock is taken over
+    // before the retry
+    hooks.beforeLockUnlink = () => {
+      writeFileSync(lock, 'taker');
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    };
+
+    createHistory({ file }).add('one');
+
     expect(readFileSync(lock, 'utf8')).toBe('taker');
   });
 
@@ -126,5 +162,39 @@ describe('a waiter that found a lock stale', () => {
     // waiter taking that one over, and an unconditional delete would have been at once
     expect((hooks.deleted[0] ?? Number.NaN) - made).toBeGreaterThanOrEqual(3000);
     expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'should take over a stale lock this user cannot read',
+    () => {
+      const file = join(tempDir('sigil-history-unreadable-'), 'history');
+      const lock = `${file}.lock`;
+      writeFileSync(lock, 'dead');
+      const old = new Date(Date.now() - 10_000);
+      utimesSync(lock, old, old);
+      // made by another account: deleting it needs the directory, reading it needs the file
+      chmodSync(lock, 0o000);
+      const errors: unknown[] = [];
+
+      createHistory({ file, onError: (error) => errors.push(error) }).add('one');
+
+      expect(errors).toEqual([]);
+      expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+      expect(existsSync(lock)).toBe(false);
+    }
+  );
+});
+
+describe('a lock that cannot be written to', () => {
+  it('should be removed, and the line saved without it', () => {
+    const file = join(tempDir('sigil-history-full-'), 'history');
+    const errors: unknown[] = [];
+    hooks.writeFails = 'ENOSPC';
+
+    createHistory({ file, onError: (error) => errors.push(error) }).add('one');
+
+    expect(errors).toHaveLength(1);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(existsSync(`${file}.lock`)).toBe(false);
   });
 });

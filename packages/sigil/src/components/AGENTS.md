@@ -17418,7 +17418,7 @@ is where a schema meets it.
   takeover is **complete** before the read. **What it does not:** there is no
   compare-and-delete in a file system, so a takeover that lands in the gap between the
   read and the unlink -- two syscalls, microseconds, a little more under a scanner -- is
-  still deleted. To lose, the lock has to cross `STALE_LOCK` inside that gap and a waiter's
+  still deleted. To lose, the lock has to be past `STALE_LOCK` already -- a holder that stalled that long is -- and a waiter's
   look (twice a second) has to run its stat, read, unlink and create in it too; and the
   loss is one trim's worth of exclusion, in a lock already three seconds old. Three designs
   were weighed. **Renaming the stale lock aside** (the other option on the ticket) does
@@ -17437,7 +17437,14 @@ is where a schema meets it.
   cannot be written to (a full disk) is now removed and the create throws, so the append
   reports `lock` and goes ahead without it, where an empty lock used to be made and
   work; and a lock left by an older version is empty, its token is `''`, and a waiter
-  that finds one stale deletes it as it did. `RELEASE_WAIT` is no longer what stops a
+  that finds one stale deletes it as it did -- which is a second, smaller gap and
+  the only one the holder does not have: a waiter holding the token `''` matches a taker's
+  new lock in the instant between its create and its write, and deletes it, where a
+  holder's own token is never empty. A lock this user may delete and cannot read (another
+  account's, in a directory this one owns) is taken over without a token, by the
+  unconditional unlink it always had, since a token that cannot be read would otherwise
+  leave it for good. The full-disk change is visible: the append reports the failed lock
+  once to `onError` and still saves the line. `RELEASE_WAIT` is no longer what stops a
   retrying holder deleting its taker's lock, so it is only what bounds a release, and
   it stays one second. **It is not injectable, and the ticket asked for that so the test
   need not wait it out:** `STALE_LOCK` is not either, because the stuck-lock test fakes
