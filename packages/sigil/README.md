@@ -4222,6 +4222,40 @@ that calls `process.exit()` ends the process, REPL and all -- nothing intercepts
 last command's exit code is what `commandRepl()` resolves with, for the caller to make
 the process's or not.
 
+**`commandLine()` is the same pieces without the inline prompt**, for an app that
+places `Repl()` in a layout of its own -- a full-screen shell with a transcript above
+the prompt and a help pane under it:
+
+```js
+import { commandLine } from '@ttylabs/sigil/components/command-repl';
+import { Repl } from '@ttylabs/sigil/components/repl';
+import { helpView } from '@ttylabs/sigil/help';
+
+const line = await commandLine({
+  schema,
+  session: { exit: () => app.exit(), history: () => history.entries },
+});
+
+Repl({
+  completer: line.completer,
+  isContinued: line.isContinued,
+  onSubmit: (text) => line.run(text, { stdout: transcript, stderr: transcript }),
+});
+// a help pane: the full help for the command the line is in
+const pane = (text, cursor) => helpView({ contexts: [...line.at(text, cursor).contexts] });
+```
+
+`completer` is `Repl`'s completer. `at(line, cursor)` says where the cursor is: the
+`contexts` the line reaches, innermost first, which is what `helpView()` describes, the
+`argument` or `option` under the cursor and whether it is on the option's `value`, and
+the `usage` the inline footer draws. Called in an effect, it runs again when a module
+the line named has been read. `run(line, { stdout, stderr })` runs the line through
+`main()` with its output sent where it is told -- see `stdout` under `main(opts)` -- and
+resolves with the exit code; `lastExitCode` keeps the one a line left even when it
+rejected, which it does only where `errorHandler` is `false`. `session` adds `exit` (`quit`) and `history`, acting on
+it; without one a line runs the app's commands and `help`. `commandRepl()` is
+`repl()` over this, so the two cannot come to disagree.
+
 #### A list
 
 ```js

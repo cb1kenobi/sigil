@@ -261,6 +261,29 @@ describe('commandRepl()', () => {
     expect(ran).toEqual(['deploy dev']);
   });
 
+  it('should resolve with the code a rejected line left, under errorHandler: false', async () => {
+    const schema = app();
+    (schema.commands as Record<string, unknown>).halt = {
+      run(): void {
+        process.exitCode = 3;
+        throw new Error('halted');
+      },
+    };
+    const term = createTestTerminal({ columns: 60, rows: 16 });
+    const stdin = new PassThrough();
+    const errors: unknown[] = [];
+    const done = commandRepl({
+      onError: (error) => void errors.push(error),
+      schema,
+      settings: { errorHandler: false },
+      stdin: stdin as never,
+      terminal: term.terminal,
+    });
+    stdin.end('halt\n');
+    expect(await done).toEqual({ exitCode: 3 });
+    expect(errors).toHaveLength(1);
+  });
+
   it("should reject with the signal's reason", async () => {
     const control = new AbortController();
     const term = createTestTerminal({ columns: 60, rows: 16 });

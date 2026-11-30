@@ -129,6 +129,26 @@ export interface Usage {
   readonly detail?: { readonly desc?: string; readonly label: string };
 }
 
+/** Where a line's cursor is, read against the tree: what a footer or a help pane draws. */
+export interface LinePlace {
+  /** The positional argument the cursor is on, if it is on one. */
+  readonly argument?: InternalArgument;
+  /**
+   * The commands the line reaches, innermost first and the root last -- with the
+   * command the cursor's word names, once it names one -- which is the chain
+   * `helpView()` describes.
+   */
+  readonly chain: readonly InternalCommand[];
+  /** The option the cursor is on, or is giving a value to. */
+  readonly option?: InternalOption;
+  /** The first command the line names whose module has not been read, if any. */
+  readonly pending?: Pending;
+  /** The usage line for the innermost command, where there is one to show. */
+  readonly usage?: Usage;
+  /** Whether the cursor is on the option's value rather than on its spelling. */
+  readonly value: boolean;
+}
+
 /** A candidate for the word under the cursor. */
 export interface Candidate {
   /** A line about it, from its declaration. */
@@ -187,10 +207,10 @@ export interface CommandLine {
   /** The root the line is read from. */
   readonly root: InternalCommand;
   /**
-   * The usage of the command the cursor is in, from what is loaded now, and the
-   * command whose module has to be read before it can say more.
+   * Where the cursor is, from what is loaded now: the chain, the slot, the usage,
+   * and the command whose module has to be read before it can say more.
    */
-  usage(line: string, cursor: number): { pending?: Pending; usage?: Usage };
+  place(line: string, cursor: number): LinePlace;
   /** Loads a pending command after the pause; settles when it is in the tree or broken. */
   wait(pending: Pending, signal: AbortSignal): Promise<void>;
 }
@@ -452,9 +472,9 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     })();
   }
 
-  function usage(line: string, cursor: number): { pending?: Pending; usage?: Usage } {
+  function place(line: string, cursor: number): LinePlace {
     if (line.trim() === '') {
-      return {};
+      return { chain: [root], value: false };
     }
     const reading = read(line, cursor);
     const { at, slot } = reading;
@@ -480,7 +500,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     const target = chain[0]!;
     if (chain.length === 1 && target[Internal].args.length === 0 && !target.run) {
       // the root of an app that is all subcommands, with none named yet
-      return { pending };
+      return { chain, pending, value: false };
     }
 
     const optionChain = onName ? chain : reading.options;
@@ -532,10 +552,17 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
       detail = { desc: oneLine(onArg.desc), label: argSpelling(onArg) };
     }
 
-    return { pending, usage: { desc: oneLine(target.desc), detail, parts } };
+    return {
+      argument: onArg,
+      chain,
+      option: onOption ? option : undefined,
+      pending,
+      usage: { desc: oneLine(target.desc), detail, parts },
+      value: !onName && slot.kind === 'value',
+    };
   }
 
-  return { complete, read, root, usage, wait };
+  return { complete, place, read, root, wait };
 }
 
 /**
