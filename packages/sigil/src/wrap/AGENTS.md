@@ -159,5 +159,6 @@ with something a legacy console can draw, and `…` is not that. `ascii: true` o
   rather than a marker string, because a caller choosing glyphs is choosing
   between the two `unicodeSupported()` decides between, and an arbitrary string
   would ask `cutAt()` to measure it.
-- **The charts still mark with `…` under `ascii: true`.** Moving them is a
-  ticket of its own rather than part of the change that gave them the option.
+- **The charts mark with it too under `ascii: true` (SIG-748)**, which was a
+  ticket of its own rather than part of the change that gave them the option:
+  "A chart's cut text under `ascii`" in `src/components`.

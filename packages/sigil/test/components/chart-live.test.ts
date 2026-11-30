@@ -2053,4 +2053,96 @@ describe('LineChart, with a crosshair from the keyboard (SIG-516)', () => {
       expect(live).toHaveLength(0);
     });
   });
+
+  describe('a readout cut under ascii (SIG-748)', () => {
+    /** Whether every line is printable ASCII, so `…` among them fails. */
+    const printable = (lines: readonly string[]): boolean =>
+      lines.every((line) => /^[\x20-\x7e]*$/.test(line));
+    /** The rule at the newest sample, column 29, with 10 cells to its right: the words are cut. */
+    const mountCut = (ascii: boolean, crosshairAscii?: boolean) =>
+      mount(
+        (input) => ({
+          ascii,
+          axis: false,
+          crosshair: {
+            input,
+            text: () => 'x'.repeat(34),
+            ...(crosshairAscii === undefined ? {} : { ascii: crosshairAscii }),
+          },
+          props: { height: 6, width: 30 },
+        }),
+        0,
+        40
+      );
+
+    it('should cut it with three dots, and draw the whole screen in ASCII', async () => {
+      const m = await mountCut(true);
+      await m.key(KEYS.tab, KEYS.end);
+      expect(printable(m.screen()), m.screen().join('\n')).toBe(true);
+      expect(m.screen()[1]).toContain('x...');
+    });
+
+    it("should cut it as the bubble is drawn, which is the crosshair's own ascii first", async () => {
+      // an ASCII bubble over a chart of braille: the words are the bubble's
+      const bubble = await mountCut(false, true);
+      await bubble.key(KEYS.tab, KEYS.end);
+      expect(bubble.screen()[1]).toContain('x...');
+      expect(bubble.screen()[1]).not.toContain('…');
+      // and a bubble of box drawing over an ASCII chart cuts with the ellipsis
+      const boxed = await mountCut(true, false);
+      await boxed.key(KEYS.tab, KEYS.end);
+      expect(boxed.screen()[1]).toContain('x…');
+    });
+  });
+});
+
+describe('every live chart with ascii: true, given text too long for its room (SIG-748)', () => {
+  /** Whether every line is printable ASCII, so `…` among them fails. */
+  const printable = (lines: readonly string[]): boolean =>
+    lines.every((line) => /^[\x20-\x7e]*$/.test(line));
+  const LONG = 'a label far too long for any column';
+
+  it("should cut a BarChart's labels with three dots, either way up", () => {
+    const across = picture(
+      column(undefined, BarChart({ ascii: true, data: { [LONG]: 1, b: 2 }, labelWidth: 8 })),
+      30
+    );
+    expect(printable(across), across.join('\n')).toBe(true);
+    expect(across[0]?.startsWith('a lab... ')).toBe(true);
+
+    const data = [1, 2, 3, 4].map((value) => ({ label: 'abcdefgh', value }));
+    const down = picture(
+      column(2, BarChart({ ascii: true, data, direction: 'vertical', showValues: false })),
+      23,
+      2
+    );
+    expect(printable(down), down.join('\n')).toBe(true);
+    expect(down.at(-1)).toContain('ab...');
+  });
+
+  it("should cut a LineChart's legend with three dots", () => {
+    const chart = LineChart({
+      ascii: true,
+      axis: false,
+      height: 1,
+      series: [
+        { data: [1], label: 'received' },
+        { data: [1], label: 'transmitted' },
+        { data: [1], label: 'dropped' },
+      ],
+    });
+    const lines = picture(column(undefined, chart), 18);
+    expect(printable(lines), lines.join('\n')).toBe(true);
+    expect(lines[1]).toBe('* received  * t...');
+  });
+
+  it('should draw a Sparkline and a Gauge in printable ASCII too', () => {
+    const spark = picture(column(undefined, Sparkline({ ascii: true, data: [0, 3, 1, 8, 2] })), 5);
+    expect(printable(spark), spark.join('\n')).toBe(true);
+    const meter = picture(
+      column(undefined, Gauge({ ascii: true, detail: LONG, label: LONG, value: 0.4 })),
+      20
+    );
+    expect(printable(meter), meter.join('\n')).toBe(true);
+  });
 });

@@ -3,7 +3,7 @@
     "interface": "SparklineOptions",
     "options": [
       {
-        "description": "Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`, since block elements and braille are not safe where box drawing is not.",
+        "description": "Draw with ASCII only. Defaults to what `unicodeSupported()` says of `env` and `platform`, since block elements and braille are not safe where box drawing is not. A label cut short then ends in `...` rather than `…`.",
         "default": "what `unicodeSupported()` says of `env` and `platform`",
         "name": "ascii",
         "optional": true,

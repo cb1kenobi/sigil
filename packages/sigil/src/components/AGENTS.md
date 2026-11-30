@@ -8545,6 +8545,30 @@ have.
   rule's `back ?? pinned` short-circuits, so without the marker's own read a pin
   cleared while the keyboard sample already said where the rule was would not redraw.
 
+### A chart's cut text under `ascii`: three dots, as the treemap's (SIG-748)
+
+With `ascii: true` the charts drew every glyph in ASCII and still cut a label with
+`…`, which a terminal that cannot draw a block may not draw either. Every
+`truncate()` in `chart.ts` passes `truncate()`'s `{ ascii }` now (the entry in
+`src/wrap`): a horizontal bar's label, a vertical bar's, a line chart's first x
+label, a legend entry, and the crosshair's readout.
+
+- **Each from the `ascii` already deciding its glyphs**, `asciiOnly(opts)` or the
+  live chart's own, so a chart's cut and its marks never disagree. A narrow
+  column follows `cutAt()`'s rule: three columns are `...` alone, fewer are
+  clipped, which no existing test pinned.
+- **The readout is cut as its bubble is drawn.** The words are inside the
+  tooltip's border, which is drawn by `crosshair.ascii ?? props.ascii`, so the cut
+  asks the same: an ASCII bubble over a braille chart cuts with `...`, and a
+  box-drawn bubble over an ASCII chart with `…`. Asking the chart's `ascii`
+  instead would mix the two inside one bubble. `should cut it as the bubble is
+  drawn, which is the crosshair's own ascii first` holds both directions.
+- **A test per chart asserts printable ASCII** with text too long for its room,
+  for the string charts in `chart.test.ts` and the live ones in
+  `chart-live.test.ts`. The sparkline and the gauge cut nothing and are in it so
+  that the claim covers every chart. A gauge's `label` and `detail` are not
+  cut at all, which is unchanged.
+
 ### An image: a picture fitted to the box it got, in half blocks (SIG-326)
 
 `src/components/image.ts` is `imageView()` and the `image()` facade over it.
@@ -17069,8 +17093,7 @@ the tooltip's rule, read through the one `unicodeSupported()` in `note.ts`.
   `cutLine()`, which was a second definition of where a cut falls, so `truncate()`
   and `cutAt()` take `{ ascii }` instead (the entry in `src/wrap`), and the map
   and its empty message pass it. Three columns are the dots alone, as one column
-  is `…` alone. The charts still draw `…` under `ascii: true`, which is a ticket
-  of its own.
+  is `…` alone. The charts did the same under `ascii: true` (SIG-748).
 - **The names are the app's, drawn as given.** `ascii` is about the map's glyphs;
   a label with a non-ASCII letter in it is the app's to spell, as a chart's is.
 - **The half-block tests say which environment they are about.** With the default

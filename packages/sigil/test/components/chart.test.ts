@@ -1222,3 +1222,52 @@ describe('gauge()', () => {
     expect(element.classes).to.include('sigil-chart-gauge');
   });
 });
+
+describe('every chart with ascii: true, given text too long for its room (SIG-748)', () => {
+  /** Whether every line is printable ASCII, so `…` among them fails. */
+  const printable = (lines: readonly string[]): boolean =>
+    lines.every((line) => /^[\x20-\x7e]*$/.test(line));
+  const ascii = { ...plain, ascii: true };
+  const LONG = 'a label far too long for any column';
+
+  it("should cut a horizontal bar's label with three dots", () => {
+    const rows = barChart({ [LONG]: 1, b: 2 }, { ...ascii, labelWidth: 8, width: 30 }).split('\n');
+    expect(printable(rows), rows.join('\n')).toBe(true);
+    expect(rows[0]?.startsWith('a lab... ')).toBe(true);
+  });
+
+  it("should cut a vertical bar's label with three dots", () => {
+    const data = [1, 2, 3, 4].map((value) => ({ label: 'abcdefgh', value }));
+    const rows = barChart(data, {
+      ...ascii,
+      direction: 'vertical',
+      height: 1,
+      showValues: false,
+      width: 23,
+    }).split('\n');
+    expect(printable(rows), rows.join('\n')).toBe(true);
+    expect(rows.at(-1)).toBe('ab... ab... ab... ab...');
+  });
+
+  it("should cut a line chart's first x label, and its legend, with three dots", () => {
+    const labelled = lineChart([1, 2], { ...ascii, width: 12, xLabels: [LONG, 'end'] }).split('\n');
+    expect(printable(labelled), labelled.join('\n')).toBe(true);
+    expect(labelled.at(-1)).toContain('...');
+
+    const legend = lineChart(
+      [
+        { data: [1, 2], label: 'received' },
+        { data: [2, 1], label: 'transmitted' },
+      ],
+      { ...ascii, axis: false, height: 1, legend: true, width: 18 }
+    ).split('\n');
+    expect(printable(legend), legend.join('\n')).toBe(true);
+    expect(legend.at(-1)).toBe('* received  * t...');
+  });
+
+  it('should draw a sparkline and a gauge in printable ASCII too', () => {
+    expect(printable([sparkline([0, 3, 1, 8, 2], ascii)])).toBe(true);
+    const meterLines = gauge(0.4, { ...ascii, detail: LONG, label: LONG, width: 10 }).split('\n');
+    expect(printable(meterLines), meterLines.join('\n')).toBe(true);
+  });
+});
