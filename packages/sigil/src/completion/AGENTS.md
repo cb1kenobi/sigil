@@ -1982,12 +1982,15 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   UTF-8 locale where `locale charmap` says there is one, with the version and the
   locale in each test's name and a shell that is absent a visible `it.skip`
   (SIG-740). The ticket was bash 5, which the author's machine did not have: it
-  reads `$'...'` differently in `\u`, `\U` and `\c`, and in whether a run of `\xNN`
-  is one character, and `quoteWord()` writes none of the first three and writes
-  `\xNN` as bytes, which a shell does not decode, so the C locale and a UTF-8 one
-  should read it alike. The named cases are those places: a control character, a C1
-  control, a format character before a hex digit (`\x` takes two digits, so `a` after
-  it is a letter), a multi-byte character, a sequence valid as UTF-8 only together,
+  reads `$'...'` differently from bash 3.2 in `\u` and `\U`, which 3.2 leaves as typed, and from
+  zsh in `\c`, and a run of `\xNN` is one character or several bytes by the
+  locale. `quoteWord()` writes none of the escapes and writes `\xNN` as bytes, so the C
+  locale and a UTF-8 one should read it alike, which the matrix checks rather than
+  assumes. On a Linux runner the test fails if no bash 5 was found, and a CI log
+  prints the shells it ran, because a passing test prints nothing. The named cases are
+  those places: a control character, a C1 control, a format character before a hex
+  digit (`\x` takes two digits, so `a` after it is a letter), a multi-byte
+  character, a sequence valid as UTF-8 only together,
   and a literal `\u`, `\U`, `\c` and `\x` in the value.
 
 ### What can be typed here, asked by the shell scripts and the REPL alike (SIG-713)

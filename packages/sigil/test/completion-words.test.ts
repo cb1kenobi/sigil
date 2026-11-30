@@ -79,6 +79,7 @@ const ALPHABET = [
   '[',
   ']',
   '\u0000',
+  '\u0001',
   '\u0007',
   '\u001B',
   '\u007F',
@@ -701,7 +702,7 @@ function findShells(): { found: RealShell[]; missing: string[] } {
       any = true;
       found.push({
         path: real,
-        label: `${name} ${version.replace(/\(.*$/, '') || '(unknown version)'}`,
+        label: `${name} ${version.replace(/\(.*$/, '') || '(unknown version)'} at ${real}`,
       });
     }
     if (!any) {
@@ -734,7 +735,7 @@ function findLocales(): string[] {
 /**
  * What `quoteWord()` writes inside `$'...'` is bytes, and the places a shell can
  * differ are the places that turn bytes into characters or read an escape this
- * writer never produces: bash 4.2 and later add `\u` and `\U` and `\c`, and a
+ * writer never produces: bash 4.2 and later add `\u` and `\U`, zsh reads `\c` differently from bash, and a
  * locale decides whether a run of `\xNN` is one character or several bytes. Each
  * case is one of those, written as an escape per the rules in the root `AGENTS.md`.
  */
@@ -750,9 +751,33 @@ const SHELL_CASES: [string, string][] = [
   ['an invisible character beside a letter', 'e\u034F\u3164\u{E0041}'],
 ];
 
+/** A value written into a context, opened and closed the way the caller would. */
+function inContext(value: string, context: WordQuote | undefined): string {
+  const close = context === undefined ? '' : context === "$'" ? "'" : context;
+  return `${context ?? ''}${quoteWord(value, context)}${close}`;
+}
+
 describe('quoteWord against a real shell', () => {
   const { found, missing } = findShells();
   const locales = findLocales();
+
+  if (process.env.CI !== undefined) {
+    // a passing test prints nothing, so a CI log says which shells ran here
+    console.info(
+      `real shells: ${found.map((shell) => shell.label).join('; ') || 'none'}; locales: ${locales.join(', ')}`
+    );
+  }
+
+  it.skipIf(process.env.CI === undefined || process.platform !== 'linux')(
+    'should have found a bash 5 or later on a CI Linux runner, or the check below says nothing about it',
+    () => {
+      expect(found.some((shell) => /^bash [5-9]\./.test(shell.label))).toBe(true);
+    }
+  );
+
+  if (process.platform !== 'win32' && !locales.some((locale) => /UTF-8/.test(locale))) {
+    it.skip('should be read by each shell under a UTF-8 locale (none found)', () => {});
+  }
 
   // a shell that is not here is a skipped test with its name in the log, so that
   // a CI job which silently lost bash 5 reads as a skip rather than as a pass
@@ -768,7 +793,7 @@ describe('quoteWord against a real shell', () => {
         return execFileSync(shell.path, ['-c', script], {
           encoding: 'buffer',
           env,
-          stdio: ['ignore', 'pipe', 'ignore'],
+          stdio: ['ignore', 'pipe', 'pipe'],
         }).toString('utf8');
       };
 
@@ -777,16 +802,16 @@ describe('quoteWord against a real shell', () => {
         const values = Array.from({ length: 400 }, () => randomString(next)).filter(
           (v) => v.isWellFormed() && !v.includes('\u0000')
         );
-        const script = values.map((v) => `printf '%s\\0' ${quoteWord(v)}\n`).join('');
+        for (const context of [undefined, "'", '"', "$'"] as const) {
+          const script = values.map((v) => `printf '%s\\0' ${inContext(v, context)}\n`).join('');
 
-        expect(run(script).split('\0').slice(0, -1)).toEqual(values);
+          expect(run(script).split('\0').slice(0, -1), JSON.stringify(context)).toEqual(values);
+        }
       });
 
       it.each(SHELL_CASES)(`should be read by ${where} for %s`, (_name, value) => {
         for (const context of [undefined, "'", '"', "$'"] as const) {
-          const open = context ?? '';
-          const close = context === undefined ? '' : context === "$'" ? "'" : context;
-          const script = `printf '%s\\0' ${open}${quoteWord(value, context)}${close}\n`;
+          const script = `printf '%s\\0' ${inContext(value, context)}\n`;
 
           expect(run(script).split('\0').slice(0, -1), JSON.stringify(context)).toEqual([value]);
         }
