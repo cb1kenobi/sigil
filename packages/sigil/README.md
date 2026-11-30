@@ -4264,6 +4264,17 @@ rejected, which it does only where `errorHandler` is `false`. `session` adds `ex
 it; without one a line runs the app's commands and `help`. `commandRepl()` is
 `repl()` over this, so the two cannot come to disagree.
 
+`run()` clears `process.exitCode` before a line and puts it back after, so one line's
+failure is not the next's. Call `line.dispose()` when the app ends -- in the owner's
+`onCleanup()`, say -- and a line still running then no longer puts the code back: the
+host has said what the process exits with, and a Ctrl-C that ends the app mid-command
+stays an exit of `130`. `dispose()` also stops waiting on any module a place asked for,
+and the object stays usable afterwards, but a line that is running when it is called
+keeps its own code in the process. Without a `dispose()`, a code the host sets while a
+line runs is put back over, since a value cannot say who wrote it. And a line that
+goes on to set a code or fail after the host has written its own overwrites it -- the
+host's to set again, if it needs the last word.
+
 #### A list
 
 ```js

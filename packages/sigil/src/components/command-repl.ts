@@ -126,9 +126,10 @@ export interface CommandLine {
    */
   at(line: string, cursor: number): CommandLinePlace;
   /**
-   * Stops waiting on any module a place asked for, and ends the session for a line
-   * that is still running: that line does not put `process.exitCode` back when it
-   * finishes (see `run()`).
+   * Stops waiting on any module a place asked for, and says the session is over to a
+   * line that is still running: that line does not put `process.exitCode` back when it
+   * finishes, so its own code stays in the process (see `run()`). The object stays
+   * usable, which is why this is for the app ending and not for pausing.
    */
   dispose(): void;
   /**

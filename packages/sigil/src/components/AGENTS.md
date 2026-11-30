@@ -17627,9 +17627,17 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   before that decision, so for the interrupted line they say 130, as the app's own code
   does. **The limit:** a host that sets a code while a line runs and does _not_ dispose is
   still put back over, and a command that sets the code the host then sets to the same
-  value is not a case, since neither is told apart from the other. `dispose()` is the
+  value is not a case, since neither is told apart from the other. **A second limit,
+  found by review round 1:** skipping the restore stops `run()` writing, and does not stop
+  the line -- a command that sets a code, or fails, _after_ the host wrote its own
+  overwrites it, so the code is not wholly "the host's". The shell workaround covered
+  this for, by writing again after the line; nothing in cloud-shell fails after its latency
+  today, and a host that needs the last word writes again. A `dispose()` while a line runs
+  that is not the session ending leaves that line's code in the process and the next line
+  saves it -- `dispose()` stays usable afterwards, so this is the cost of one name for
+  both, and no caller does it (`commandRepl()` disposes after its loop). `dispose()` is the
   contract, rather than a second sentinel to remember. Covered by
-  `test/components/command-repl.test.ts`.
+  `test/components/command-line.test.ts`.
 - **How an app exposes it is the function, and nothing else yet.** A `repl` command
   scaffolded by `sigil new`, or a `settings.repl` that opens it on a bare invocation,
   were the other two options in the ticket and each is a decision about every app; the
