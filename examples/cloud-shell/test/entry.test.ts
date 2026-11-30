@@ -90,8 +90,8 @@ describe('the entry', () => {
         await running.press(ctrl('c'));
         const ran = await running;
 
-        // the app ended while the command had not, and `commandLine().run()` puts the
-        // process's exit code back as it found it when the command does
+        // the app ended while the command had not, and the command finishing does not
+        // put back the code it found: the shell disposes its line when the app ends
         expect(ran.code, 'the interrupt, and not what the command left behind').toBe(130);
         expect(ran.err, 'nothing on stderr').toBe('');
       } finally {

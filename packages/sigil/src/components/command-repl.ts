@@ -125,7 +125,12 @@ export interface CommandLine {
    * @returns The place.
    */
   at(line: string, cursor: number): CommandLinePlace;
-  /** Stops waiting on any module a place asked for. */
+  /**
+   * Stops waiting on any module a place asked for, and says the session is over to a
+   * line that is still running: that line does not put `process.exitCode` back when it
+   * finishes, so its own code stays in the process (see `run()`). The object stays
+   * usable, which is why this is for the app ending and not for pausing.
+   */
   dispose(): void;
   /**
    * The exit code the last line left, `0` before any has run -- what
@@ -144,8 +149,13 @@ export interface CommandLine {
    * Splits a line the way a shell would and runs it through `main()`.
    *
    * `process.exitCode` is cleared before and put back after, so one line's failure
-   * is not the next line's. Rejects only where `main()` does, which is where
-   * `errorHandler` is `false` or a handler of the app's throws.
+   * is not the next line's. It is not put back by a line that was still running when
+   * `dispose()` was called: its session is over, there is no next line to protect, and
+   * the code the process now holds is its host's -- a Ctrl-C that ended the app while
+   * the command went on. A code a host sets while a line runs and the session goes on
+   * is not told apart from the line's own, and is put back over. Rejects only where
+   * `main()` does, which is where `errorHandler` is `false` or a handler of the app's
+   * throws.
    *
    * @param line - The line.
    * @param output - Where the run's output goes, for a host that captures it.
@@ -198,6 +208,8 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
   const revision = new State(0);
   let waiting: { child: InternalCommand; control: AbortController } | undefined;
   let last = 0;
+  /** How many times `dispose()` has been called, so a line can tell its session ended while it ran. */
+  let disposals = 0;
 
   function wait(pending: Pending | undefined): void {
     if (pending?.child === waiting?.child) {
@@ -242,6 +254,7 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
       return answer instanceof Promise ? answer.then(ranked) : ranked(answer);
     },
     dispose(): void {
+      disposals++;
       waiting?.control.abort();
       waiting = undefined;
     },
@@ -251,6 +264,7 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
     },
     async run(line: string, output: CommandLineOutput = {}): Promise<number> {
       const saved = process.exitCode;
+      const disposed = disposals;
       process.exitCode = undefined;
       try {
         await main({
@@ -270,7 +284,11 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
         last = codeOf(process.exitCode);
         throw error;
       } finally {
-        process.exitCode = saved;
+        // a session ended while this line ran has a host that has said what the
+        // process exits with, which is not this line's to take back
+        if (disposals === disposed) {
+          process.exitCode = saved;
+        }
       }
     },
   };

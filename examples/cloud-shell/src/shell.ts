@@ -224,11 +224,6 @@ export function useShell(): Shell {
   let id = 0;
   let parts: Parts | undefined;
   let last: CommandLinePlace | undefined;
-  /** What `runApp()` ended with, once it has: see `onSubmit()`. */
-  let ended: number | undefined;
-  void app.exited.then((code) => {
-    ended = code;
-  });
 
   const add = (entry: Entry, block: Block): void => {
     const blocks = entry.blocks.get();
@@ -384,12 +379,6 @@ export function useShell(): Shell {
         entry.code.set(reader?.lastExitCode || 1);
       } finally {
         current = undefined;
-        // `run()` puts the process's exit code back as it found it, and a Ctrl-C
-        // while it was running had already set 130: the entry does that when the
-        // app ends, which is before the command has, so the restore is the later write
-        if (ended !== undefined) {
-          process.exitCode = ended;
-        }
       }
     },
     prompt: 'cloud> ',

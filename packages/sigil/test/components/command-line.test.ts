@@ -44,12 +44,22 @@ function app(): Schema {
           process.exitCode = 3;
         },
       },
+      slow: {
+        async run(): Promise<void> {
+          await new Promise<void>((resolve) => {
+            finishSlow = resolve;
+          });
+        },
+      },
     },
     completion: false,
     name: 'ops',
     schema: false,
   };
 }
+
+/** Lets the `slow` command that is running finish. */
+let finishSlow: () => void = () => undefined;
 
 /** A sink that keeps what it was given. */
 function sink(): { text(): string; write(text: string): boolean } {
@@ -185,6 +195,32 @@ describe('commandLine()', () => {
     expect(err.text()).toContain('it broke');
     expect(await line.run('fail', { stderr: err, stdout: out })).toBe(3);
     // and the process's is put back each time
+    expect(process.exitCode).toBe(9);
+  });
+
+  it("should not put the old exit code back over the host's when the session ended while the line ran", async () => {
+    const line = await commandLine({ schema: app() });
+    process.exitCode = 9;
+    const running = line.run('slow');
+    await settle();
+    // the host ends the app while the command goes on, and says what the process exits with
+    process.exitCode = 130;
+    line.dispose();
+    finishSlow();
+
+    expect(await running).toBe(130);
+    expect(process.exitCode).toBe(130);
+  });
+
+  it('should still put the old exit code back over a failing line while the session goes on', async () => {
+    const line = await commandLine({ schema: app() });
+    process.exitCode = 9;
+    expect(await line.run('fail')).toBe(3);
+    expect(process.exitCode).toBe(9);
+
+    // a dispose before the line started is not one while it ran
+    line.dispose();
+    expect(await line.run('fail')).toBe(3);
     expect(process.exitCode).toBe(9);
   });
 

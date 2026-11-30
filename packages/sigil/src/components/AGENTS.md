@@ -17610,6 +17610,35 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   `commandRepl()` reported 1 -- a regression from SIG-713 the built-in review found. It
   is read in `run()`'s own `catch`, before the restore, and `commandRepl()` takes it
   first and `errorExitCode()` second, as it did.
+- **A line that outlives its session does not put `process.exitCode` back (SIG-752).**
+  `run()` clears the process's code before a line and restores it after, so one line's
+  failure is not the next's. A host that ends the app while a command is still running --
+  the cloud-shell example's Ctrl-C, which ends with 130 -- writes its code in the middle of
+  that window, and the restore was the later write: the process exited 0 after an
+  interrupt. The fix suggested in the ticket, restoring only if `process.exitCode` still
+  holds what the command left, cannot work: `run()` reads that value after `main()` and
+  restores in the same tick, so the host's 130 _is_ what the command appears to have left,
+  as is any code the command sets itself (`fail` in the test sets 3 and must not leak). A
+  value cannot say who wrote it, and `process.exitCode` is a non-configurable accessor on
+  `process`, so nothing can watch the writes either. What can be known is that the session
+  ended: `dispose()` is the host saying so, and the shell already calls it when the app
+  tears down. `run()` counts disposals and, if one happened while the line ran, leaves the
+  process's code alone -- there is no next line to protect, and the code is the host's.
+  `lastExitCode` and the resolved value are unchanged: they are read from the process
+  before that decision, so for the interrupted line they say 130, as the app's own code
+  does. **The limit:** a host that sets a code while a line runs and does _not_ dispose is
+  still put back over, and a command that sets the code the host then sets to the same
+  value is not a case, since neither is told apart from the other. **A second limit,
+  found by review round 1:** skipping the restore stops `run()` writing, and does not stop
+  the line -- a command that sets a code, or fails, _after_ the host wrote its own
+  overwrites it, so the code is not wholly "the host's". The shell workaround covered
+  this for, by writing again after the line; nothing in cloud-shell fails after its latency
+  today, and a host that needs the last word writes again. A `dispose()` while a line runs
+  that is not the session ending leaves that line's code in the process and the next line
+  saves it -- `dispose()` stays usable afterwards, so this is the cost of one name for
+  both, and no caller does it (`commandRepl()` disposes after its loop). `dispose()` is the
+  contract, rather than a second sentinel to remember. Covered by
+  `test/components/command-line.test.ts`.
 - **How an app exposes it is the function, and nothing else yet.** A `repl` command
   scaffolded by `sigil new`, or a `settings.repl` that opens it on a bare invocation,
   were the other two options in the ticket and each is a decision about every app; the
