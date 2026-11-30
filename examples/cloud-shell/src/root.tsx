@@ -143,7 +143,7 @@ export function App(): Element {
       {(entry: Entry) => <EntryView entry={entry} prompt={shell.prompt} />}
     </For>
   );
-  const transcript = <ScrollBox props={{ class: 'transcript' }} children={() => entries} />;
+  const transcript = <ScrollBox props={{ class: 'transcript' }} children={() => entries} tail />;
   const repl = (
     <Repl
       completer={shell.completer}
@@ -169,6 +169,6 @@ export function App(): Element {
     </box>
   );
 
-  shell.attach({ entries, repl, transcript });
+  shell.attach({ repl, transcript });
   return root;
 }

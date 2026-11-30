@@ -7741,6 +7741,25 @@ offset, and `resync()`, which re-windows a `rows` list against its `count` now:
 the offset and the viewport's size each have a writer the box hears, and the
 count is the one number only you can say moved.
 
+`tail: true` keeps a scroll box on its newest end, which is what a transcript, a log or a
+chat wants, and it works for `children` as well as for `rows`: while the box is at the
+bottom, content that grows keeps the bottom in view, scrolling up pauses it so what
+you are reading stays where it is, and reaching the bottom again resumes. Content that
+shrinks leaves the box at its new end, which is following again. Pass a `State` in
+place of `true` to read whether it is following -- it is written as the reader scrolls,
+so a `following` or `paused` label can show it -- or to write `true` and go to the end.
+
+```js
+const transcript = ScrollBox({ children: () => entries, props: { height: 20 }, tail: true });
+```
+
+A scroll box also **never draws an empty view**. `scrollTo()` takes any number, so a large
+constant or content that shrank under a valid offset is brought back to the end of the
+content by the frame that laid it out, before anything is drawn -- and `scrollTo(0,
+Number.MAX_SAFE_INTEGER)` is therefore a way to say "the end" that holds for content added
+in the same tick. The correction is a scroll like any other, so `onScroll` hears it. It is
+the scroll box's own, and a bare `arrange()` dispatches nothing.
+
 A `rows` list keys its rows on their index unless it is given `key(index)`, and
 then a built row is kept while its key is anywhere in the window -- moved, not
 rebuilt, when the data is re-sorted -- and built again when a key it has not seen

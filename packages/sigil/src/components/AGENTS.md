@@ -1064,6 +1064,68 @@ not building it addresses the 72ms." This is not building it.
   are kept rather than rebuilt, so what a notch costs is the rows that newly
   entered.
 
+- **A scroll box clamps its offset at layout, and follows its end with `tail` (SIG-750).**
+  Two gaps found writing the cloud-shell example, and the example had a workaround for
+  each: an `onResize` on its column of entries that scrolled the viewport to
+  `scrollRange(viewport).y`, and a clamp in PageDown, since `scrollTo()` takes any number
+  and a layout applies the offset as written -- so a large constant, or an offset left
+  behind by content that shrank, moved every row out of the clip and drew an empty box.
+
+  **The clamp is asked after a layout, in the viewport's `onLayout`, and nowhere
+  earlier.** The range is `scrollable` less the content box, and it is only known once
+  the content has been arranged, so a `scrollTo()` that clamped would clamp against the
+  _last_ layout's content: an app that appends a line and scrolls to a large number to
+  mean "the end" would be held one line short, and content that shrinks has no writer to
+  ask at all. The frame dispatches `onLayout` before the paint and lays out again where
+  it answers `true`, so no frame draws the empty box. It goes through `scrollTo()`, the
+  one writer, so a windowed list is re-windowed and `onScroll` hears it. Measured by
+  sabotage: without it `scrollTo(0, 1000)` and a shrinking column both draw nothing.
+
+  **It is the scroll box's and not the layout engine's, which was written first and
+  reverted.** An engine clamp in `settleResized()` passed the whole suite but one test:
+  `TextField` scrolls by the whole clusters its window drops, and for a wide character
+  that is a column past the range, so no half of one is drawn. An offset past the end is
+  therefore something a clipping box can do on purpose, and the rule is the component's
+  that draws a bar and clamps every key and wheel notch already. A bare `arrange()`
+  clamps nothing, as it dispatches nothing; `renderToString()` is a frame and does.
+
+  **It needs the same answer on two layouts in a row.** A frame dispatches every handler
+  against one layout, and an earlier handler may have changed the tree since: a diff
+  view's `onResize` rebuilds its rows and scrolls to a hunk, which is past the end of the
+  content that layout _had_. Clamping on the first sighting put four `diff-view` tests
+  back at the top. So the first sighting of an offset and range asks for another layout
+  and clamps only if the next one reads the same -- one layout, in the case that is
+  already a defect, and nothing in any other. Not a box that is `display: none`, whose
+  content laid out at nothing and whose range is zero: it keeps the offset it had.
+
+  **`tail` is the same hook and one line of `onScroll`.** `onLayout` is the only thing a
+  box built from `children` can hear its content grow with: the wrapper inside the
+  viewport is squeezed to the room there is, so its size never moves, and the caller's
+  own element is the caller's to hook. While following, a layout that left the offset
+  short of the end scrolls to it and answers `true`. Whether it is following is whether
+  the offset is at the end, read in `onScroll` -- every writer arrives there -- so a move
+  up pauses it, a move that lands on the end resumes it, and the box's own move to the
+  end counts, which is why one rule decides both. The end is the last layout's range,
+  and a write does not move it. Content that shrinks is clamped to the new end, which is
+  the bottom, so it follows again.
+
+  Named `tail` and typed `boolean | State<boolean>` for `ListView`'s sake, which has the
+  same option with the same meaning for a cursor; a `State` is written as the reader
+  scrolls and heard when the app writes `true`, which marks the viewport because a write
+  to a `State` has no layout coming. Refused on `axis: 'horizontal'`, where there is no
+  end to be at. It works on `rows` as well, since a windowed list's spacers give it the
+  same range.
+
+  **Not unified, and why.** The log browser follows through `ListView`'s `tail`, which is
+  the cursor on the last row and has its own pause on the cursor leaving it -- a
+  different thing from an offset, and it already says what it means. The debug overlay
+  follows with `scrollIntoView()` on its last row and **deliberately pulls the reader
+  back** (see its own entry: a line arriving while you read history is what pausing the
+  app is for), so `tail`'s pause on scrolling up is the behaviour it has chosen not to
+  have. The git client and the system monitor have no tail to follow. The two
+  `scrollTo(0, 0)` calls in the file manager and the editor preview reset to the top and
+  are not this.
+
 ### A debug overlay: captured console output and frame stats
 
 Debugging a full-screen app means not being able to print anything. The

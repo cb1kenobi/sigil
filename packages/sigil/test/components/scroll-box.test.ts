@@ -23,6 +23,7 @@ import {
 import type { KeyEvent, MouseEvent } from '../../src/input/index.js';
 import type { MouseButton, MouseEventKind, WheelDirection } from '../../src/input/mouse.js';
 import { onCleanup } from '../../src/renderer/index.js';
+import { flush, State } from '../../src/signals/index.js';
 import { isKnownProperty } from '../../src/style/index.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1735,6 +1736,244 @@ describe('a scroll box heard from outside', () => {
       rows.count = 11;
       expect(scrollControl(host)!.resync()).toBe(true);
       expect(scrollControl(host)!.resync()).toBe(false);
+    });
+  });
+});
+
+describe('a scroll box past the end of its content (SIG-750)', () => {
+  const COUNT = 20;
+
+  /** The rows on screen, which is what a reader sees. */
+  const seen = (host: Element, height = 4): string[] =>
+    picture(host, 12, height).filter((line) => line.length > 0);
+
+  /** A bare box over `count` rows, and the column they are in, which a test appends to. */
+  function over(
+    count: number,
+    extra: Partial<ScrollBoxProps> = {},
+    props: Record<string, number | string> = {}
+  ): { column: Element; host: Element; view: Element } {
+    let column: Element | undefined;
+    const host = ScrollBox({
+      children: () => {
+        column = box(
+          { 'flex-direction': 'column' },
+          ...Array.from({ length: count }, (_, i) => text(`r${i}`, { id: `r${i}` }))
+        );
+        return column;
+      },
+      props: { height: 4, width: 12, ...props },
+      scrollbar: false,
+      ...extra,
+    });
+    return { column: column!, host, view: viewportIn(host) };
+  }
+
+  it('should not draw a blank view when scrollTo() was given a number past the end', () => {
+    // the defect: the layout applied the offset as written, so a large constant
+    // moved every row out of the clip and the box drew nothing at all
+    const { host, view } = over(COUNT);
+    view.scrollTo(0, 1000);
+
+    expect(seen(host)).toStrictEqual(['r16', 'r17', 'r18', 'r19']);
+    // and the offset is the range, so a relative move from here starts at the end
+    expect(view.scroll?.y).toBe(scrollRange(view).y);
+    expect(scrollRange(view).y).toBe(COUNT - 4);
+  });
+
+  it('should not draw a blank view when the content shrank under the offset', () => {
+    // the other way past the end, with no writer to ask: the offset was valid
+    const { column, host, view } = over(COUNT);
+    expect(seen(host)).toStrictEqual(['r0', 'r1', 'r2', 'r3']);
+    view.scrollTo(0, 16);
+    expect(seen(host)).toStrictEqual(['r16', 'r17', 'r18', 'r19']);
+
+    for (const row of column.children.slice(10)) {
+      row.remove();
+    }
+    expect(seen(host)).toStrictEqual(['r6', 'r7', 'r8', 'r9']);
+    expect(view.scroll?.y).toBe(6);
+  });
+
+  it('should hear the clamp as a scroll, so a windowed list is re-windowed for it', () => {
+    const rows = { count: 20, height: 1, row: (i: number) => text(`r${i}`, { id: `r${i}` }) };
+    const heard: (number | undefined)[] = [];
+    const host = ScrollBox({
+      onScroll: (control) => heard.push(control.viewport.scroll?.y),
+      props: { height: 4, width: 12 },
+      rows,
+      scrollbar: false,
+    });
+    viewportIn(host).scrollTo(0, 1000);
+    // the write itself is the first hearing, the clamp the second
+    expect(seen(host)).toStrictEqual(['r16', 'r17', 'r18', 'r19']);
+    expect(heard).toStrictEqual([1000, 16]);
+  });
+
+  it('should not clamp to the content a handler earlier in the same frame has just replaced', () => {
+    // a frame dispatches every handler against one layout, and an `onResize` that
+    // grows the content and scrolls into it -- a diff view going to a hunk -- is
+    // past the end of the content that layout had. Clamping on that sighting put the
+    // reader back at the top
+    let column: Element | undefined;
+    let grown = false;
+    const host = ScrollBox({
+      children: () => {
+        column = box({ 'flex-direction': 'column' }, text('r0', { id: 'r0' }));
+        return column;
+      },
+      onResize: (control) => {
+        if (grown) {
+          return false;
+        }
+        grown = true;
+        column!.append(...Array.from({ length: 19 }, (_, i) => text(`r${i + 1}`)));
+        control.viewport.scrollTo(0, 10);
+        return true;
+      },
+      props: { height: 4, width: 12 },
+      scrollbar: false,
+    });
+
+    expect(seen(host)).toStrictEqual(['r10', 'r11', 'r12', 'r13']);
+  });
+
+  it('should keep the offset of a box that was hidden, whose content laid out at nothing', () => {
+    // asked of the clipping element itself: its own `display: none` is what lays
+    // its content out at zero, and the range of nothing is nothing
+    const { host, view } = over(COUNT);
+    const root = box({}, host);
+    seen(root);
+    view.scrollTo(0, 10);
+    expect(seen(root)).toStrictEqual(['r10', 'r11', 'r12', 'r13']);
+
+    view.setProp('display', 'none');
+    seen(root);
+    expect(view.scroll?.y).toBe(10);
+    view.setProp('display', 'flex');
+    expect(seen(root)).toStrictEqual(['r10', 'r11', 'r12', 'r13']);
+  });
+
+  describe('with tail', () => {
+    it('should follow the newest line of content built from children', () => {
+      // the defect: nothing followed content a box was built from, so the transcript
+      // sat at the top while lines were added below the fold
+      const { column, host } = over(COUNT, { tail: true });
+      expect(seen(host)).toStrictEqual(['r16', 'r17', 'r18', 'r19']);
+
+      column.append(text('r20', { id: 'r20' }), text('r21', { id: 'r21' }));
+      expect(seen(host)).toStrictEqual(['r18', 'r19', 'r20', 'r21']);
+      column.append(text('r22', { id: 'r22' }));
+      expect(seen(host)).toStrictEqual(['r19', 'r20', 'r21', 'r22']);
+    });
+
+    it('should follow content built from rows', () => {
+      const rows = { count: 20, height: 1, row: (i: number) => text(`r${i}`, { id: `r${i}` }) };
+      const host = ScrollBox({
+        props: { height: 4, width: 12 },
+        rows,
+        scrollbar: false,
+        tail: true,
+      });
+      expect(seen(host)).toStrictEqual(['r16', 'r17', 'r18', 'r19']);
+
+      rows.count = 25;
+      scrollControl(host)!.resync();
+      expect(seen(host)).toStrictEqual(['r21', 'r22', 'r23', 'r24']);
+    });
+
+    it('should stop following when the reader scrolls up, and resume at the bottom', () => {
+      const { column, host, view } = over(COUNT, { tail: true });
+      seen(host);
+
+      host.onKey?.(keyEvent('up'));
+      expect(seen(host)).toStrictEqual(['r15', 'r16', 'r17', 'r18']);
+
+      // a line arrives while the reader is looking at history, and does not move them
+      column.append(text('r20', { id: 'r20' }));
+      expect(seen(host)).toStrictEqual(['r15', 'r16', 'r17', 'r18']);
+      column.append(text('r21', { id: 'r21' }));
+      expect(seen(host)).toStrictEqual(['r15', 'r16', 'r17', 'r18']);
+
+      // down to the new end is following again
+      view.scrollTo(0, scrollRange(view).y);
+      column.append(text('r22', { id: 'r22' }));
+      expect(seen(host)).toStrictEqual(['r19', 'r20', 'r21', 'r22']);
+    });
+
+    it('should resume when the wheel reaches the bottom', () => {
+      const { column, host } = over(COUNT, { tail: true });
+      seen(host);
+      host.onMouse?.(mouseEvent({ kind: 'wheel', wheel: 'up' }));
+      seen(host);
+      column.append(text('r20', { id: 'r20' }));
+      expect(seen(host)[0]).not.toBe('r17');
+
+      for (let i = 0; i < 4; i++) {
+        host.onMouse?.(mouseEvent({ kind: 'wheel', wheel: 'down' }));
+        seen(host);
+      }
+      column.append(text('r21', { id: 'r21' }));
+      expect(seen(host)).toStrictEqual(['r18', 'r19', 'r20', 'r21']);
+    });
+
+    it('should not follow until it is asked to', () => {
+      const { column, host } = over(COUNT);
+      expect(seen(host)).toStrictEqual(['r0', 'r1', 'r2', 'r3']);
+      column.append(text('r20', { id: 'r20' }));
+      expect(seen(host)).toStrictEqual(['r0', 'r1', 'r2', 'r3']);
+    });
+
+    it('should say whether it is following through a State, and follow when it is written', () => {
+      const following = new State(false);
+      const { column, host, view } = over(COUNT, { tail: following });
+      expect(seen(host)).toStrictEqual(['r0', 'r1', 'r2', 'r3']);
+
+      following.set(true);
+      expect(seen(host)).toStrictEqual(['r16', 'r17', 'r18', 'r19']);
+      column.append(text('r20', { id: 'r20' }));
+      expect(seen(host)).toStrictEqual(['r17', 'r18', 'r19', 'r20']);
+
+      view.scrollTo(0, 3);
+      expect(following.get()).toBe(false);
+      column.append(text('r21', { id: 'r21' }));
+      expect(seen(host)).toStrictEqual(['r3', 'r4', 'r5', 'r6']);
+
+      view.scrollTo(0, scrollRange(view).y);
+      expect(following.get()).toBe(true);
+    });
+
+    it('should ask for a layout when the app writes true, which has none coming', () => {
+      // the frame is what moves the box, and a write to a `State` marks nothing
+      const following = new State(false);
+      const { view } = over(COUNT, { tail: following });
+      const marked = vi.spyOn(view, 'invalidateMeasure');
+      flush();
+      expect(marked).not.toHaveBeenCalled();
+
+      following.set(true);
+      flush();
+      expect(marked).toHaveBeenCalledTimes(1);
+    });
+
+    it('should show the end the first time it is drawn, which is no layout before one', () => {
+      const { host } = over(COUNT, { tail: true });
+      const lines = renderToLines(host, { cascade: themedCascade(), width: 12 });
+      expect(lines.map((line) => strip(line).trimEnd())).toStrictEqual([
+        'r16',
+        'r17',
+        'r18',
+        'r19',
+      ]);
+    });
+
+    it('should refuse what it cannot follow', () => {
+      const horizontal = (): Element =>
+        ScrollBox({ axis: 'horizontal', children: () => box({}), tail: true });
+      expect(horizontal).toThrow(/vertical/);
+      const wrong = (): Element =>
+        ScrollBox({ children: () => box({}), tail: 'yes' as unknown as boolean });
+      expect(wrong).toThrow(TypeError);
     });
   });
 });

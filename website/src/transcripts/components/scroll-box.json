@@ -45,6 +45,12 @@
         "name": "scrollbar",
         "optional": true,
         "type": "boolean"
+      },
+      {
+        "description": "Stay on the newest end of the content, the way `tail -f` does.",
+        "name": "tail",
+        "optional": true,
+        "type": "boolean | State<boolean>"
       }
     ],
     "shared": [],
