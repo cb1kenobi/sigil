@@ -9348,9 +9348,35 @@ that mount has no trash you may use, it throws.
 
 The promise settles with the path the item has in the trash -- or with `''` on
 Windows, in the rare case the shell recycles an item without handing back where
-it went, so check before using it as a path. Restoring it is the file manager's
-job: each platform keeps where an item came from in a record of its own beside
-it.
+it went, so check before using it as a path.
+
+That path and the one you handed over are what it takes to put the item back,
+which is how an app offers an undo:
+
+```js
+import { listTrash, restoreFromTrash, trash } from '@ttylabs/sigil/trash';
+
+const path = await trash('notes.txt');
+await restoreFromTrash({ original: 'notes.txt', path }); // '/…/notes.txt': back where it was
+
+await listTrash();
+// [{ deleted: Date, original: '/home/me/old.log', path: '/home/me/.local/share/Trash/files/old.log' }, …]
+```
+
+`restoreFromTrash()` refuses while anything has the original path -- it never
+writes over what is there now -- and the item stays in the trash; the error's
+`cause` has the `code` `EEXIST`. The directory it goes back into is made if it
+has gone. It takes the trash's own record of the item with it, and a path that
+is not in a trash, beside such a record where the platform keeps one, is refused.
+
+`listTrash()` is everything in the trash, newest first, with where each item came
+from and when, whichever program put it there. On Linux it reads the
+`.trashinfo` files of the home trash and of the trash at the top of each mount;
+on Windows the `$I` records of each drive's Recycle Bin. On macOS it throws, and
+says why: a program can read the Trash only with Full Disk Access, and even then
+Finder keeps where each item came from in records of its own that are not read
+here -- so restoring on macOS is an undo of what `trash()` just moved, which
+needs neither.
 
 ### `sigil/coerce`
 

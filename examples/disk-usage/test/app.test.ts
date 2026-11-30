@@ -237,6 +237,49 @@ describe('the disk usage visualizer', () => {
   );
 
   it(
+    'should take the last trash back on u, scan again, and select what came back',
+    async () => {
+      const work = workspace();
+      // wide enough for the footer to reach `u` beside a toast
+      const m = await mount(work, { columns: 300 });
+      await m.press('u');
+      expect(m.screen()).toMatch(/Nothing to take back/);
+      expect(m.screen()).not.toMatch(/undo trash/);
+
+      await m.press(KEYS.down, 't', KEYS.enter);
+      expect(existsSync(join(work, 'media'))).toBe(false);
+      expect(m.screen()).toMatch(/Moved media to the trash: u takes it back/);
+      expect(m.screen()).toMatch(/u undo trash/);
+
+      await m.press('u');
+      expect(existsSync(join(work, 'media'))).toBe(true);
+      expect(m.calls.at(-1)).toBe(`restore ${join(work, 'media')}`);
+      expect(m.screen()).toMatch(/Took media back from the trash/);
+      // the bytes are back in the tree, and the selection is on them
+      expect(m.screen()).toMatch(/❯ ├── ▸ media/);
+      expect(m.screen()).not.toMatch(/undo trash/);
+      m.app.exit(0);
+    },
+    LONG
+  );
+
+  it(
+    'should leave it in the trash and keep u when something has its name again',
+    async () => {
+      const work = workspace();
+      const m = await mount(work, { columns: 300 });
+      await m.press(KEYS.down, 't', KEYS.enter);
+      mkdirSync(join(work, 'media'));
+
+      await m.press('u');
+      expect(m.screen()).toMatch(/Could not take media back from the trash:/);
+      expect(m.screen()).toMatch(/u undo trash/);
+      m.app.exit(0);
+    },
+    LONG
+  );
+
+  it(
     'should leave the item, say why, and not scan again when the trash will not take it',
     async () => {
       const work = workspace();

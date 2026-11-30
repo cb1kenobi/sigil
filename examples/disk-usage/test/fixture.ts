@@ -16,7 +16,7 @@ import { App, stylesheet } from '../src/root.tsx';
 import { type App as RunningApp, runApp } from '@ttylabs/sigil/app';
 import { provideContext } from '@ttylabs/sigil/renderer';
 import { createTestTerminal, frame, pressEscape, type TestTerminal } from '@ttylabs/sigil/testing';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -87,7 +87,7 @@ export function exitMounted(): void {
 /** A mounted visualizer, and how a test drives it. */
 export interface Mounted {
   readonly app: RunningApp;
-  /** The disk calls it made that change it, in order, as `remove path` and `trash path`. */
+  /** The disk calls it made that change it, in order, as `remove path`, `trash path` and `restore original`. */
   readonly calls: string[];
   /** Escape, which the router holds back a moment in case it starts a sequence. */
   escape(): Promise<void>;
@@ -127,6 +127,20 @@ export async function mount(
   const bin = tempDir();
   const fake: Disk = {
     ...createDisk(root),
+    async restore({ original, path }) {
+      // the library's refusal, by its shape: a message naming the path, and the
+      // reason alone as the `cause`, with its code
+      if (existsSync(original)) {
+        throw new Error(
+          `Could not restore ${original} from the trash: something is already there`,
+          {
+            cause: Object.assign(new Error('something is already there'), { code: 'EEXIST' }),
+          }
+        );
+      }
+      await rename(path, original);
+      return original;
+    },
     async trash(path) {
       const to = join(bin, basename(path));
       await rename(path, to);
@@ -139,7 +153,7 @@ export async function mount(
   const counted =
     <A extends [string, ...unknown[]], R>(name: string, fn: (...args: A) => Promise<R>) =>
     (...args: A): Promise<R> => {
-      if (name === 'remove' || name === 'trash') {
+      if (name === 'remove' || name === 'restore' || name === 'trash') {
         calls.push(`${name} ${args[0]}`);
       }
       running++;
@@ -150,6 +164,8 @@ export async function mount(
   const disk: Disk = {
     list: counted('list', real.list),
     remove: counted('remove', real.remove),
+    // recorded by where it goes back to, which is the path a test knows
+    restore: (item) => counted('restore', (_original: string) => real.restore(item))(item.original),
     root: real.root,
     stat: counted('stat', real.stat),
     trash: counted('trash', real.trash),

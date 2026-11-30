@@ -1,5 +1,5 @@
 import { deletionDate, encodePath, trashFreedesktop, trashName } from '../src/trash/freedesktop.js';
-import { trash } from '../src/trash/index.js';
+import { listTrash, restoreFromTrash, trash } from '../src/trash/index.js';
 import { keyOf, recycle } from '../src/trash/windows.js';
 import { tempDir } from './temp.js';
 import { execFile, execFileSync } from 'node:child_process';
@@ -555,6 +555,87 @@ describe('trash()', () => {
           expect(readFileSync(join(where, 'deep', 'x'), 'utf8')).toBe('x');
         } finally {
           await watched('takeOut(dir)', () => takeOut(where));
+        }
+      },
+      SLOW
+    );
+
+    it(
+      'should restore what it moved, and take its record with it',
+      async () => {
+        const root = made('sigil-trash-restore-');
+        const file = join(root, `a ü 日本.txt`);
+        writeFileSync(file, 'one');
+        let where = '';
+        try {
+          where = await watched('trash(restore)', () => trash(file));
+          expect(await restoreFromTrash({ original: file, path: where })).toBe(file);
+          expect(readFileSync(file, 'utf8')).toBe('one');
+          expect(existsSync(where)).toBe(false);
+          if (WINDOWS) {
+            expect(existsSync(join(dirname(where), `$I${basename(where).slice(2)}`))).toBe(false);
+          }
+        } finally {
+          await takeOut(where);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      'should refuse to restore over what is there now, and leave the item in the trash',
+      async () => {
+        const root = made('sigil-trash-restore-taken-');
+        const file = join(root, 'a.txt');
+        writeFileSync(file, 'trashed');
+        let where = '';
+        try {
+          where = await watched('trash(taken)', () => trash(file));
+          writeFileSync(file, 'new');
+          const err = await restoreFromTrash({ original: file, path: where }).catch(
+            (e: unknown) => e
+          );
+          expect(((err as Error).cause as NodeJS.ErrnoException).code).toBe('EEXIST');
+          expect(readFileSync(file, 'utf8')).toBe('new');
+          expect(readFileSync(where, 'utf8')).toBe('trashed');
+        } finally {
+          await takeOut(where);
+        }
+      },
+      SLOW
+    );
+
+    // macOS cannot be listed without Full Disk Access, which `trash-restore.test.ts`
+    // asserts on every platform; the Recycle Bin is read from its own records
+    it.runIf(WINDOWS)(
+      'should list what it moved, with where it came from and when, and restore that',
+      async () => {
+        const root = made('sigil-trash-list-');
+        const file = join(root, 'listed.txt');
+        writeFileSync(file, 'listed');
+        const before = Date.now();
+        let where = '';
+        try {
+          where = await watched('trash(listed)', () => trash(file));
+          const items = await watched('listTrash()', () => listTrash());
+          // only this test's own item: everything else in the bin is the runner's
+          const item = items.find((one) => one.path.toLowerCase() === where.toLowerCase());
+          expect(item).toBeDefined();
+          // the shell may record the long form of a directory the temp path names
+          // by its short one, so the directory is compared as the file system has it
+          expect(basename(item!.original)).toBe('listed.txt');
+          expect(realpathSync.native(dirname(item!.original)).toLowerCase()).toBe(
+            realpathSync.native(root).toLowerCase()
+          );
+          // a FILETIME is in 100 ns steps, and the bin's clock is the machine's
+          expect(item!.deleted!.getTime()).toBeGreaterThan(before - 60_000);
+          expect(item!.deleted!.getTime()).toBeLessThan(Date.now() + 60_000);
+
+          await restoreFromTrash(item!);
+          expect(readFileSync(file, 'utf8')).toBe('listed');
+          expect(existsSync(where)).toBe(false);
+        } finally {
+          await takeOut(where);
         }
       },
       SLOW

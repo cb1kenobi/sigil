@@ -31,6 +31,7 @@ on stderr, exit 1.
 | Backspace         | Map the directory above the one mapped                |
 | `d`, Delete       | Delete, after a confirm that starts on No             |
 | `t`               | Move to the trash, after a confirm that starts on Yes |
+| `u`               | Take the last item `t` moved back out of the trash    |
 | `r`               | Scan again                                            |
 | A click on a tile | Select what it is, opening the tree down to it        |
 | `q`               | Quit, with 0                                          |
@@ -83,6 +84,10 @@ the map.
   scanned (a home directory on Linux) is scanned again instead, since the space
   only moved, and so is one Windows did not say the place of. Where the trash will not take it, it stays and the reason is shown: it is
   never deleted instead.
+- **Undo** is `u`, once, for the last item `t` moved: it goes back to where it
+  was and the tree is scanned again, with the selection on it. Where something
+  has its name again, it stays in the trash and `u` is still there to try. The
+  footer lists `u` only while there is something to take back.
 - **A name is drawn as it is**, except that a control character in it is drawn as
   `�`, so a name that holds an escape is not a different name on screen.
 

@@ -13,7 +13,7 @@
  */
 
 import { createContext, type Context } from '@ttylabs/sigil/renderer';
-import { trash } from '@ttylabs/sigil/trash';
+import { restoreFromTrash, trash } from '@ttylabs/sigil/trash';
 import { realpathSync } from 'node:fs';
 import { lstat, readdir, rm } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -43,6 +43,12 @@ export interface Disk {
   list(dir: string): Promise<string[]>;
   /** Removes a file, a link, or a directory and everything in it. */
   remove(path: string): Promise<void>;
+  /**
+   * Moves an item {@link trash} moved back to where it came from. Refused, with
+   * the item left in the trash, while something has that path: the error's
+   * `cause` then has the `code` `EEXIST`.
+   */
+  restore(item: { readonly original: string; readonly path: string }): Promise<string>;
   /** The directory the app scans: absolute. */
   readonly root: string;
   /** What a name is, without following a link. */
@@ -70,6 +76,7 @@ export function createDisk(root?: string): Disk {
       // link and keeps the directory it pointed at
       await rm(path, { force: false, maxRetries: 2, recursive: true });
     },
+    restore: restoreFromTrash,
     root: rootOf(root),
     async stat(path) {
       // bigint, because an inode on NTFS and on some network file systems is

@@ -17,7 +17,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  * in `trash.test.ts`, run for real on Windows.
  */
 
-vi.mock('../src/trash/spawn.js', () => ({ run: vi.fn() }));
+vi.mock('../src/trash/spawn.js', async (original) => ({
+  ...(await original<typeof import('../src/trash/spawn.js')>()),
+  run: vi.fn(),
+}));
 
 const ran = vi.mocked(run);
 

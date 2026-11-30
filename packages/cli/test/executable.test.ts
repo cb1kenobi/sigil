@@ -139,6 +139,10 @@ describe('writing an executable', () => {
       count: 3,
       why: 'the mode a mocked `mkdirSync` was asked for',
     },
+    'packages/sigil/test/trash-restore.test.ts': {
+      count: 1,
+      why: 'a sticky `.Trash` at the top of a mount, as an administrator makes one',
+    },
     'packages/sigil/test/trash.test.ts': {
       count: 5,
       why: 'trash directories and the mounts they sit on',

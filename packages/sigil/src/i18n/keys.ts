@@ -8,7 +8,7 @@
 /**
  * Every message the framework itself can print, keyed on its English.
  *
- * 315 keys, which is what a catalog has to carry to translate sigil's own
+ * 323 keys, which is what a catalog has to carry to translate sigil's own
  * output whole. `sigil check` reads this to say which of them an app's
  * catalogs are missing -- and the other way round, so a reworded English
  * sentence shows up as one missing key and one orphan rather than as silence.
@@ -65,9 +65,11 @@ export const SIGIL_KEYS: readonly string[] = [
   'Corrupt PNG: the image data does not inflate: {0}',
   'Corrupt PNG: the image data inflates to more than the {0} bytes a {1}x{2} image needs',
   'Corrupt PNG: the image data inflates to {0} bytes rather than {1}',
+  'Could not list the trash: {0}',
   'Could not load: {0}',
   'Could not move {0} to the trash: {1}',
   'Could not open {0}: {1}',
+  'Could not restore {0} from the trash: {1}',
   'Count is too large to be exact: {0}',
   'Date must not be after {0}',
   'Date must not be before {0}',
@@ -202,6 +204,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'Waiting for your editor to close the file…',
   'Went back',
   'Which shell?',
+  'Windows did not say who the user is',
   'Windows would delete it for good rather than recycle it',
   'Wrote {0}',
   'Yes',
@@ -242,6 +245,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'history',
   'home',
   'invert',
+  'it is not in a trash',
   'it is on another device, and there is no user id to name a trash there',
   'it is on another device, whose trash at {0} cannot be used',
   'it is the top of a mount',
@@ -249,6 +253,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'last',
   'last tab',
   'less',
+  "macOS lets a program read the Trash only with Full Disk Access, and even then keeps where each item came from in Finder's own records, which are not read here",
   'match {0} of {1}',
   'maximum',
   'menu',
@@ -293,10 +298,13 @@ export const SIGIL_KEYS: readonly string[] = [
   'select all',
   'setting "{0}"',
   'shift-{0}',
+  'something is already there',
   'sort',
   'space',
   'submit',
   'tab',
+  'the Recycle Bin has no record of it',
+  'the trash has no record of it',
   'there is no home directory to keep a trash in',
   'this directory',
   'this one',

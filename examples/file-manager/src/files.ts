@@ -13,7 +13,7 @@
  */
 
 import { createContext, type Context } from '@ttylabs/sigil/renderer';
-import { trash } from '@ttylabs/sigil/trash';
+import { restoreFromTrash, trash } from '@ttylabs/sigil/trash';
 import { cp, lstat, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -51,6 +51,12 @@ export interface Files {
   read(path: string, limit: number): Promise<Uint8Array>;
   /** Removes a file, a link, or a directory and everything in it. */
   remove(path: string): Promise<void>;
+  /**
+   * Moves an item {@link trash} moved back to where it came from. Refused, with
+   * the item left in the trash, while something has that path: the error's
+   * `cause` then has the `code` `EEXIST`.
+   */
+  restore(item: { readonly original: string; readonly path: string }): Promise<string>;
   /**
    * Whether two paths name one file: the same name in another case on a file
    * system that ignores case, or a hard link. `false` where either is missing.
@@ -138,6 +144,7 @@ export function createFiles(opts: FilesOptions = {}): Files {
         return false;
       }
     },
+    restore: restoreFromTrash,
     start: resolve(opts.start ?? process.cwd()),
     trash,
     async taken(path) {
