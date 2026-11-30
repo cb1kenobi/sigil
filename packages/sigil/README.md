@@ -4267,9 +4267,10 @@ the line named has been read. `run(line, { stdout, stderr })` runs the line thro
 resolves with `{ exitCode, format, value }`: the exit code, what the command's `run()`
 returned, and the output format the line selected, if any. `value` is `undefined` where
 no command ran (`--help`, a parse error), where it threw, and where it returned nothing.
-Where `--json` or another format was selected, `main()` has written the serialized
-`value` to `stdout` already and `format` names it, so a host that draws `value` itself
-checks `format === undefined` first. `lastExitCode` keeps the code a line left even when
+Where `--json` or another format was selected, `main()` wrote the serialized `value` to
+`stdout` -- or reported to `stderr` why it could not, with a non-zero `exitCode` -- and
+`format` names it, so a host that draws `value` itself checks `format === undefined`
+first. A command that set `process.exitCode` and returned data resolves with both. `lastExitCode` keeps the code a line left even when
 it rejected, which it does only where `errorHandler` is `false`. `session` adds `exit` (`quit`) and `history`, acting on
 it; without one a line runs the app's commands and `help`. `commandRepl()` is
 `repl()` over this, so the two cannot come to disagree.

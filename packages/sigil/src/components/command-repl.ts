@@ -114,9 +114,10 @@ export interface CommandLineResult {
   readonly exitCode: number;
   /**
    * The name of the output format the line selected -- `json` for `--json` -- or
-   * `undefined`. Where there is one, `main()` has already written the serialized
-   * `value` to the run's `stdout`, so a host that draws `value` as well shows the
-   * answer twice: `format === undefined` is the test for a host that presents it.
+   * `undefined`. Where there is one, `main()` wrote the serialized `value` to the
+   * run's `stdout`, or reported to `stderr` why it could not (`exitCode` is then
+   * non-zero), so a host that draws `value` as well shows the answer twice:
+   * `format === undefined` is the test for a host that presents it.
    */
   readonly format?: string;
   /**
@@ -523,19 +524,26 @@ function usageView(usage: Usage): Element {
 function withValueCapture(schema: Schema, ran: { format?: string; value?: unknown }): Schema {
   const { hooks } = schema;
   const own = hooks?.afterRun;
-  if (
-    (hooks !== undefined && (typeof hooks !== 'object' || hooks === null)) ||
-    (own !== undefined && typeof own !== 'function')
-  ) {
+  if ((hooks && typeof hooks !== 'object') || (own !== undefined && typeof own !== 'function')) {
     // refused where `main()` reads the hook, and not this function's to hide
     return schema;
   }
   const afterRun: AfterRunHook = async (data) => {
-    // overwritten rather than only set, so that a command that ran a nested
-    // `main()` over this schema and then failed does not keep the inner value
-    ran.value = data.result.ok ? data.result.value : undefined;
-    ran.format = data.result.ok ? data.state.format : undefined;
-    await own?.(data);
+    try {
+      // `collectHooks()` fires one function once, however many places declare it, and
+      // this wrapper is a different function: where a command declares the app's hook
+      // too, that source has fired it already
+      if (!data.state.contexts.some((context) => context.hooks?.afterRun === own)) {
+        await own?.(data);
+      }
+    } finally {
+      // written last, so that a nested `main()` over this schema that was not awaited and
+      // finished while the app's hook ran does not leave its value as the outer one's. And
+      // overwritten rather than only set, so that a command that ran a nested `main()` and
+      // then failed does not keep the inner value
+      ran.value = data.result.ok ? data.result.value : undefined;
+      ran.format = data.result.ok ? data.state.format : undefined;
+    }
   };
   return { ...schema, hooks: { ...schema.hooks, afterRun } };
 }

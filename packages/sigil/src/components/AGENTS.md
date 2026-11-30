@@ -17678,7 +17678,12 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   a command's result "An `afterRun` hook" in `src/parser/AGENTS.md` keeps one of. So
   `run()` hands `main()` a **copy of the schema** whose `afterRun` records both and then
   calls the app's own hook, the way `withReplCommands()` wraps `beforeParse`: per run
-  rather than per line, so nothing is shared and the app's schema is not written to. A
+  rather than per line, so nothing is shared and the app's schema is not written to.
+  The wrapper is a different function from the app's, and `collectHooks()` dedupes by
+  identity, so a hook the app declares on a command **and** the schema would fire twice
+  (measured); the wrapper does not call it where a context in the chain declares the
+  same function, since that source has fired it. It records last, after the app's hook,
+  so a nested `main()` that was not awaited cannot leave its value as the outer's. A
   schema hook fires once for the command that ran, last in the walk, so a nested
   `main()` over the same schema is overwritten by the outer command; and it is
   overwritten on a failure too, so a nested run's value does not survive a command that
@@ -17698,7 +17703,11 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   a format drew it" one field with two meanings, and take the data from a host that
   wants it beside the text -- a test, a log, a status bar. The host's rule is one
   line, `format === undefined && value !== undefined`, and it is cloud-shell's. A
-  `format` is set only when the command **succeeded**: a failed run presents nothing.
+  `format` is set whenever the command's `run()` returned, so it can be there beside a
+  non-zero `exitCode`: `afterRun` fires before the serializer, and one that cannot
+  present the value (a `Map` under `json`) leaves stdout empty and the error on stderr.
+  Nothing is drawn then either, which is what the rule wants; a command that sets
+  `process.exitCode` and returns data likewise resolves with both.
 
   `commandRepl()` is the other caller and still resolves with `{ exitCode }`: an inline
   REPL has no use for a value its command already printed. Covered by

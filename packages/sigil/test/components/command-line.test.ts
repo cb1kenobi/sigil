@@ -273,6 +273,46 @@ describe('commandLine()', () => {
     expect(result.value).toBeUndefined();
   });
 
+  it('should fire an afterRun hook declared on a command and the schema once, as main() does', async () => {
+    const schema = app();
+    let fired = 0;
+    const hook = (): void => void fired++;
+    schema.hooks = { afterRun: hook };
+    (schema.commands as Record<string, { hooks?: unknown }>).list.hooks = { afterRun: hook };
+    const line = await commandLine({ schema });
+
+    const result = await line.run('list', { stdout: sink() });
+
+    expect(fired).toBe(1);
+    expect(result.value).toEqual([{ name: 'a' }, { name: 'b' }]);
+  });
+
+  it('should hand back the value for a schema whose hooks is null', async () => {
+    const schema = { ...app(), hooks: null } as unknown as Schema;
+    const line = await commandLine({ schema });
+
+    expect((await line.run('list', { stdout: sink() })).value).toEqual([
+      { name: 'a' },
+      { name: 'b' },
+    ]);
+  });
+
+  it('should keep the value and format of each line when two run at once', async () => {
+    const line = await commandLine({ schema: app() });
+
+    const running = line.run('slow');
+    await settle();
+    const listed = await line.run('list --json', { stdout: sink() });
+    finishSlow();
+    const slow = await running;
+
+    expect(listed.format).toBe('json');
+    expect(listed.value).toEqual([{ name: 'a' }, { name: 'b' }]);
+    // the slow line returned nothing, and is not told what the line that ran during it did
+    expect(slow.value).toBeUndefined();
+    expect(slow.format).toBeUndefined();
+  });
+
   it("should call the app's own afterRun hook as well as record the value", async () => {
     const schema = app();
     const seen: unknown[] = [];
