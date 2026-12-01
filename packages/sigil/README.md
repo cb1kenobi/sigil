@@ -9716,7 +9716,8 @@ rows a shrink pushes off the top go to the history, and a grow takes them back.
 
 **The history** is rows scrolled off the top of the main screen, a bounded
 `scrollback` of them (1000 by default, `0` for none). `vt.line(-1)` is the one
-that left most recently and `vt.scrollbackLength` how many there are. The
+that left most recently and `vt.scrollbackLength` how many there are, and `vt.scrolled` how many rows have ever
+moved into it, which keeps counting once it is full. The
 alternate screen has none, and lines a program deletes from the middle of the
 screen are not history.
 
@@ -9730,7 +9731,10 @@ pseudo-terminal. The child sees `isTTY` as false, so a shell, an editor or `top`
 will usually refuse to draw; it suits programs that draw anyway, which is most
 build and test tools given `FORCE_COLOR`, and the environment it sets asks for
 that (`TERM`, `COLORTERM`, `FORCE_COLOR`, `COLUMNS`, `LINES`). `kill()` sends
-`SIGHUP`, and `resize()` can only send `SIGWINCH`: there is no terminal to tell
+`SIGHUP` to the child (and not to what it started), `exited` resolves once its pipes have
+been quiet for a moment after it exits even if a grandchild still holds them, `shell: true`
+runs a command line through the platform's shell (which is what `npm` needs on Windows),
+and `resize()` can only send `SIGWINCH`: there is no terminal to tell
 the size to. A pty package will give a child a real one and match the same four
 methods.
 

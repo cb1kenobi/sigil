@@ -227,10 +227,6 @@ export function spawnInEmulator(
     child.on('error', (error) => {
       emulator.write(`${error.message}\r\n`);
       ended = { code: null, signal: null };
-      // a child that never started has no pipes to close and no `close` to come
-      if (child.pid === undefined) {
-        finish(null, null);
-      }
     });
     child.once('exit', (code, signal) => {
       ended = { code, signal };
