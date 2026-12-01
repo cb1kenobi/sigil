@@ -576,7 +576,8 @@ not building it addresses the 72ms." This is not building it.
 
 - **And the presented styles go back on after it, which is the other half of the same
   function.** `settleStyles()` sets `element.style` to the
-  **base** style for every element the restyler has a cached one for -- animating
+  **base** style for every element the restyler re-resolved (SIG-392: it used to be
+  every element it had a cached one for) -- animating
   ones included, which is why the first pass writes the animator's presented styles
   _after_ it. A second settle undoes that, so a frame that re-windowed drew every
   animation at its base value and, worse, **laid it out** there: an animated

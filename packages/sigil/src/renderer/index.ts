@@ -1338,8 +1338,8 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
      * for it -- so `animation: pulse 1s infinite` on a row a **resize** revealed
      * never started, while the same row revealed by a wheel notch did, because
      * `scrollTo()` runs the handler before the frame. And without the *present*,
-     * `settleStyles()` writes the base style over every animating element, so the
-     * frame draws and lays out every animation at its start.
+     * `settleStyles()` writes the base style over every animating element it
+     * re-resolves, so the frame draws and lays out those animations at their start.
      *
      * `tick()` at an unchanged `now` answers the same thing twice: the overrides
      * come out equal, so nothing is reported as moved and the presented objects keep
@@ -1366,6 +1366,17 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       const frame = animator.tick(at);
       for (const [element, style] of frame.styles) {
         element.style = style;
+      }
+      // and an element whose last override has just gone is handed its base style
+      // back. The settle writes only what it re-resolved, so nothing else will:
+      // when it wrote the base over every element each frame, an animation that
+      // ended was undone by the next settle without anybody asking, and now the
+      // presented style it was left holding would stay on screen for good
+      for (const target of frame.paint) {
+        const element = target as Element;
+        if (!frame.styles.has(element)) {
+          element.style = restyler.styleOf(element) ?? element.style;
+        }
       }
       return frame;
     };

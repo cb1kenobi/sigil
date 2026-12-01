@@ -1871,6 +1871,34 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   started -- and it still writes the bridge out by hand, because it predates the
   renderer and demonstrates the layer below it.
 
+- **An update walks the marks and not the tree, and `settled` is what it tells the
+  writer (SIG-392).** `update()` used to visit every element on every call: two
+  map lookups and a set test per element for an answer that had not moved, so a
+  frame with nothing dirty cost O(tree) before anything had been asked to
+  change -- measured at 0.16, 0.88 and 5.1 ms for 1,000, 4,000 and 16,000 rows
+  of `box(text, text)`, and `settleStyles()` then did the same again. The seam
+  this file recorded in advance, `wanted`, was the right one and was narrowed
+  where the walk descends rather than where it resolves: `#route()` climbs from
+  each marked element along `parent` to the root and records, per parent, the
+  children with something marked at or under them, so the walk goes down only
+  those. It is **not** a scan of a parent's children for the marked ones, because
+  a column of 16,000 rows is one parent and the scan is the cost being removed.
+  A forced subtree and a stale cascade (`#all`) still visit everything, as they
+  must.
+
+  A climb that fails to reach the root -- a marked element that is not under it,
+  or a `StyleTarget` literal that carries `children` and no `parent` -- returns
+  `undefined` and the whole tree is walked, which is the old answer. The two
+  cases are indistinguishable from here and the old answer is right for both, so
+  it is a fallback and not a guess. Pinned in `test/style/invalidate.test.ts`.
+
+  `Update.settled` is every element whose `styleOf()` or `levelOf()` may have
+  changed: re-resolved, or had its props re-applied. It is **wider than
+  `paint`** on purpose, and a writer keyed on `paint` is a defect -- an element
+  with no colour in its style resolves to the same style at every colour depth,
+  so a depth change moves `levelOf()` and puts nothing in `paint`. See "A frame
+  writes back what the restyler settled" in `src/renderer`.
+
 ### Transitions and keyframe animations
 
 A terminal is a frame loop, so CSS animation works here -- and it turns a

@@ -639,15 +639,18 @@ export function resolveStyles(root: Element, restyler?: Restyler): Restyler {
 }
 
 /**
- * The same walk, handing back what the restyler worked out rather than the
+ * The same settle, handing back what the restyler worked out rather than the
  * restyler.
  *
  * `resolveStyles()` is the spelling for a caller that resolves and draws; a
  * frame loop needs the other half of the answer -- which elements moved and
  * which merely need repainting -- and recovering that by diffing styles it has
  * just been handed would be the restyler's job done twice, to a worse answer.
- * One walk, two callers, so the two can never come to disagree about the order
+ * One settle, two callers, so the two can never come to disagree about the order
  * it happens in.
+ *
+ * It writes back only what the restyler says it re-resolved, so a frame with
+ * nothing dirty touches no element at all (SIG-392).
  *
  * @param root - The root element.
  * @param restyler - The restyler holding the sheets.
@@ -656,7 +659,15 @@ export function resolveStyles(root: Element, restyler?: Restyler): Restyler {
 export function settleStyles(root: Element, restyler: Restyler): Update {
   const update = restyler.update(root);
 
-  const walk = (element: Element): void => {
+  // what the restyler touched and nothing else. This used to walk the tree and ask
+  // `styleOf()` and `levelOf()` of every element on every frame, which is two map
+  // lookups per element for an answer that had not moved -- a frame with nothing
+  // dirty cost O(tree), and a spinner in a large app paid it thirty times a second.
+  // `settled` is the elements whose answer may differ, so the rest already hold it:
+  // an element's `style` is written only here and by the animator, and the frame
+  // loop puts the animator's answer back where it moved (see `animate()` there)
+  for (const target of update.settled) {
+    const element = target as Element;
     const style = restyler.styleOf(element);
     if (style) {
       element.style = style;
@@ -664,11 +675,7 @@ export function settleStyles(root: Element, restyler: Restyler): Update {
       // own: the two are one answer, so they are written together
       element.colorLevel = restyler.levelOf(element) ?? element.colorLevel;
     }
-    for (const child of element.children) {
-      walk(child);
-    }
-  };
+  }
 
-  walk(root);
   return update;
 }
