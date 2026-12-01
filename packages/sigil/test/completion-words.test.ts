@@ -14,7 +14,7 @@ import { tempDir } from './temp.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
+import { beforeAll, describe, onTestFinished, expect, it, vi, type TestContext } from 'vitest';
 
 /** The values of a line's words, which is the argv a shell would have built. */
 function argv(line: string): string[] {
@@ -667,13 +667,13 @@ interface RealShell {
 }
 
 /**
- * The variables that make a shell read a file nobody here wrote, or behave as
- * another shell: `BASH_ENV` is a script a non-interactive bash runs first (the
- * one a runner's profile is likeliest to set), `ENV` is its `sh`-mode twin, and
- * `SHELLOPTS` and `BASHOPTS` switch options on. zsh has its own startup files
- * and is run with `-f` instead, which is `NO_RCS`.
+ * The variable that makes a non-interactive bash read a file nobody here wrote:
+ * `BASH_ENV` is a script it runs first, and the one a runner's profile is
+ * likeliest to set. (`ENV` is read by an interactive or `sh`-mode shell only, and
+ * `SHELLOPTS` changes options without changing what the script prints.) zsh has
+ * its own startup files and is run with `-f` instead, which is `NO_RCS`.
  */
-const STARTUP_VARIABLES = ['BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS'];
+const STARTUP_VARIABLES = ['BASH_ENV'];
 
 /**
  * How a shell is run so that the answer is the shell's and not the runner's: the
@@ -841,9 +841,15 @@ describe('quoteWord against a real shell', () => {
   it.skipIf(process.env.CI === undefined || process.platform !== 'linux')(
     'should have found a bash 5 or later and a zsh on a CI Linux runner, or the check below says nothing about them',
     () => {
-      expect(shells.some((shell) => /^bash [5-9]\./.test(shell.label))).toBe(true);
+      expect(
+        shells.some((shell) => /^bash [5-9]\./.test(shell.label)),
+        `no bash 5 among: ${shells.map((shell) => shell.label).join('; ')}`
+      ).toBe(true);
       // the workflow installs it: the Ubuntu image does not have one
-      expect(shells.some((shell) => shell.kind === 'zsh')).toBe(true);
+      expect(
+        shells.some((shell) => shell.kind === 'zsh'),
+        'no zsh: the workflows install it with apt-get'
+      ).toBe(true);
     }
   );
 
@@ -864,7 +870,7 @@ describe('quoteWord against a real shell', () => {
         for (const quote of contexts) {
           const script = values.map((v) => `printf '%s\\0' ${inContext(v, quote)}\n`).join('');
 
-          expect(run(script).split('\0').slice(0, -1), `${where} ${JSON.stringify(quote)}`).toEqual(
+          expect(run(script).split('\0').slice(0, -1), `${where} ${quote ?? 'bare'}`).toEqual(
             values
           );
         }
@@ -877,10 +883,9 @@ describe('quoteWord against a real shell', () => {
           for (const quote of contexts) {
             const script = `printf '%s\\0' ${inContext(value, quote)}\n`;
 
-            expect(
-              run(script).split('\0').slice(0, -1),
-              `${where} ${JSON.stringify(quote)}`
-            ).toEqual([value]);
+            expect(run(script).split('\0').slice(0, -1), `${where} ${quote ?? 'bare'}`).toEqual([
+              value,
+            ]);
           }
         });
       });
@@ -900,7 +905,7 @@ describe('quoteWord against a real shell', () => {
         for (const quote of [undefined, "$'"] as const) {
           const script = `printf '[%s]' ${inContext(value, quote)}\n`;
 
-          expect(run(script), `${where} ${JSON.stringify(quote)}`).toBe(answer(quote));
+          expect(run(script), `${where} ${quote ?? 'bare'}`).toBe(answer(quote));
           expect(argv(inContext(value, quote)), JSON.stringify(quote)).toEqual([value]);
         }
       });
@@ -914,9 +919,9 @@ describe('quoteWord against a real shell', () => {
       // `$ZDOTDIR/.zshenv` unless it is told `-f`
       writeFileSync(join(dir, '.zshenv'), 'printf startup\n');
       vi.stubEnv('BASH_ENV', startup);
-      vi.stubEnv('ENV', startup);
       vi.stubEnv('ZDOTDIR', dir);
-      vi.stubEnv('SHELLOPTS', 'xtrace');
+      // put back as the test ends: the zsh tests after this one must not see them
+      onTestFinished(() => void vi.unstubAllEnvs());
 
       eachShell(kind, context, (run, where) => {
         expect(run('printf ok'), where).toBe('ok');

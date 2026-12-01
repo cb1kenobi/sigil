@@ -126,7 +126,7 @@
     {
       "footer": "submit",
       "keys": [
-        "ctrl-d"
+        "ctrlD"
       ]
     },
     {
@@ -139,12 +139,6 @@
         "space",
         "backspace",
         "enter"
-      ]
-    },
-    {
-      "effect": "answer",
-      "keys": [
-        "ctrlD"
       ]
     },
     {

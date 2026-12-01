@@ -124,7 +124,7 @@ for (const [slug, capture] of Object.entries(components)) {
   // said here as well as kept in the file, for whoever is running this and will not read the diff
   if (capture.leftUp) {
     console.warn(
-      `  warning: ${slug}: still running after four Ctrl-C, so its keys were read from a run left up ` +
+      `  warning: ${slug}: still running after the probe's Ctrl-C, so its keys were read from a run left up ` +
         `(${capture.leftUp.join(', ')})`
     );
   }

@@ -2016,12 +2016,19 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   test names of SIG-740 went with it -- one test loops over every bash or zsh
   found, and the failing one is named in the assertion message, with the
   version, the path and the locale. Isolation is `zsh -f` and, for bash, a spawn
-  environment without `BASH_ENV`, `ENV`, `SHELLOPTS` and `BASHOPTS`: a runner's
-  profile can set any of them and change what a shell reads, and `should not read
-  the runner's own startup files` points each at a script that prints, so the
-  answer is `ok` only while they are kept out. Measured: without `-f` this
-  machine's own zsh start-up files failed twelve of this file's tests. The Ubuntu
-  runner image has no zsh, so `.github/workflows/test.yml` installs it on Linux
+  environment without `BASH_ENV`, the script a non-interactive bash runs first
+  and the one a runner's profile is likeliest to set. `ENV` is read by an
+  interactive or `sh`-mode shell only and `SHELLOPTS` changes options without
+  changing what a script prints, so neither is removed: a variable in the list
+  has to be one a test can show matters. `should not read the runner's own
+  startup files` points `BASH_ENV` and `ZDOTDIR` at scripts that print, and the
+  answer is `ok` only while `-f` and the removal are in place; it unstubs them
+  as it finishes, because a stub that outlived it made every later zsh test read
+  its `.zshenv` -- found by review, and what looked like this machine's own
+  start-up files failing twelve tests. `zsh -f` still reads `/etc/zshenv`, so
+  isolation is from the user's files and not from the machine's. The Ubuntu
+  runner image has no zsh, so `test.yml` and `publish.yml` (whose `pnpm test` hits the
+  same assertion) install it on Linux
   and the Linux assertion that fails when no bash 5 was found asks for a zsh too.
   macOS has both, and Windows runs neither.
 

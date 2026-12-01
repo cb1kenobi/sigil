@@ -129,6 +129,11 @@ jobs:
       - name: Check
         run: pnpm check
 
+      # `completion-words.test.ts` fails on a Linux CI runner without a zsh, and
+      # the image has none: the same step as in `test.yml`
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+
       # publishing is irreversible, so the suite runs here too rather than
       # trusting that the commit was green when it was merged
       - name: Test

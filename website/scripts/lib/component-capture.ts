@@ -185,6 +185,8 @@ export function footerEntries(screen: string): { keys: string; words: string }[]
 
 /** A footer's spelling of a key, as the probe names it. */
 const FOOTER_NAMES: Readonly<Record<string, ProbedKey>> = {
+  'ctrl-c': 'ctrlC',
+  'ctrl-d': 'ctrlD',
   backspace: 'backspace',
   delete: 'delete',
   end: 'end',
