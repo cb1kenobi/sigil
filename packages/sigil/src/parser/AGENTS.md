@@ -652,10 +652,13 @@ the one call site is inside `main()`.
 - **`result.value` is what `run()` returned, before `main()`'s `?? state`.**
   `main()` answers with the parse state for a command that returned nothing, and
   reporting that as the command's value would be a lie about what the command
-  did. It is also what keeps one notion of a command's result, so that a format
-  registry reading the same value later reads the same thing -- there is no such
-  reader yet, and that half is a shape to keep rather than a fact about the code,
-  which a review round was right to make it say. `null` is the second input where
+  did. It is also what keeps one notion of a command's result, and there are two
+  readers of it now, which the shape is what keeps agreeing: `main()` hands
+  `result.value` to `writeFormatted()` (`src/index.ts`) when an output format is
+  selected, and since SIG-751 `commandLine().run()` records it through a wrapped
+  `afterRun` hook and returns it as `value`. A reader that took `main()`'s return
+  instead would get the parse state for a command that returned nothing, and
+  would not agree with either. `null` is the second input where
   the two differ, since `??` reads it as nothing too, and it is the one somebody
   writes by accident.
 
@@ -2358,27 +2361,80 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `exports` map's conditions, a command's declared arguments -- is left alone. The
   group's queue is also read from an index rather than shifted, because a `shift()`
   moves everything behind it: 100,000 letters took 1.25 s and 200,000 took 5 s,
-  where both are under 100 ms now. The two stack tests for `state._` are at a
-  million, in-process, in `200,000 argv values threw RangeError`: a vitest
-  worker's stack is four times a main thread's and spreads about 494,000
-  arguments, so a test at 200,000 passed against the code that failed an app.
-  The short option group used to be a third, at a million letters, and it
-  guarded two things with one number, which a single count cannot do (SIG-760):
-  that million timed out at 10 s on a CI runner about 40 times slower than a
-  laptop. They are two tests now. The `shift()` one is 300,000 letters and timed,
-  sized by what it guards: re-measured with the `shift()` put back, 200,000 took
-  4 s to 9.5 s on a laptop, depending on its load, under a 10 s limit, so 200,000
-  would not have caught it, and 300,000 took 15 s to 37 s, while the fixed parser takes about 110 ms, so a
-  runner 40 times slower has more than 2x to spare. The margin is asymmetric: a
-  slow runner only makes the quadratic version fail harder, and one more than
-  about twice as fast as a laptop would pass it. The spread one is **counted**,
-  at 20,000 letters: it wraps `push`, `unshift`, `splice`, `concat` and
-  `Array.of` and asserts the widest call had fewer than 100 arguments and more
-  than none, which is what a wrapper that saw nothing would also give. A spread
-  into any other callee is not seen. A spread of the group
-  puts 20,000 there, so it fails on a count and not on a stack, and at 300,000
-  letters the spread passes in a worker, so the timed test cannot stand in for
-  it. No limit is raised for either.
+  where both are under 100 ms now. The guard is two halves, and neither is a
+  size run past the stack of the worker the suite happens to run in (SIG-760,
+  SIG-769, SIG-770). There were a million values twice, a 300,000-letter group
+  timed, and one counted spread, and the first three depended on a machine: a
+  vitest worker's stack is four times a main thread's and spreads about 494,000
+  arguments, so a test at 200,000 passed against the code that failed an app, and
+  a million that does throw took 6.7 s on a CI runner that is 16 times what a
+  laptop took (the terminator one 1.6 s, 18 times), which is 1.5x under the 10 s
+  limit. The `shift()` one was sized by what it guards and still timed: 200,000
+  letters took 4 s to 9.5 s with `shift()` put back and 300,000 took 15 s to
+  37 s, against about 110 ms for the fixed parser, so a runner 40 times slower
+  had 2x to spare while one twice as fast as a laptop would pass the defect.
+
+  **The counts** are the four tests in `200,000 argv values threw RangeError`,
+  at 20,000 values or letters, which a stack takes whole. `observeArrays()` in
+  that describe wraps `push`, `unshift`, `splice`, `concat` and `Array.of`,
+  takes the longest argument list any of them was called with as `widest`, and
+  wraps `shift`, `unshift`, `splice`, `slice` and `concat` too, summing the
+  entries each carried from one place to another as `moved`. It restores
+  `Array.prototype` in a `finally`, and it is the one helper -- a second spelling
+  of it is how two tests come to count different things. The variadic argument,
+  the values after `--` and the group's expansion each assert `widest` under 100
+  and over zero (a wrapper that saw nothing also gives zero): the fixed parser's
+  widest call is 1 and a spread's is 20,000, so `push(...inputs)` and
+  `unshift(...expanded)` both fail on the count and not on a stack. The group
+  also asserts `moved` under its own length. Measured on the fixed parser it is
+  **0** for a group of 10,000, 20,000 and 40,000 letters, where `shift()` and
+  `splice(0, 1)` on the queue make it 199,990,000 at 20,000 -- half of n squared,
+  and a `slice(1)` per entry the same -- so the bound has 10,000x of headroom
+  one way and its baseline is zero the other. It is a bound rather than a ratio
+  between two sizes because a ratio of zero over zero says nothing. The values
+  after `--` move **n** (one `slice()` of the rest of argv), which is why that
+  test does not assert it. What the counts do not see is a spread into any
+  callee `widest` does not wrap -- `fn.apply(null, inputs)`, a spread into a
+  function the app wrote -- and a quadratic walk through any operation `moved`
+  does not count (a `filter()` per entry, or `const [head, ...rest] = queue`).
+
+  **The backstop** sees the first of those, by overflowing a real stack, in
+  `argv-stack.test.ts` in `packages/cli/test/` (SIG-769). It runs `main()` from
+  the built package inside a `node:worker_threads` `Worker` started with
+  `resourceLimits: { stackSizeMb: 0.5 }`, once with a variadic argument and once
+  with values after `--`, over 80,000 values each, and asks for the exact result.
+  It is in the package whose tests need a build because a worker cannot load the
+  parser's TypeScript source: Node strips types and does not rewrite the `.js`
+  specifiers. The point of it is that the overflow point is a setting of the
+  thread and not of the machine, so it can be put where a few tens of thousands
+  of values cross it. Measured on node 24 with a bare `[].push(...values)`, the
+  smallest argument count that overflows inside such a worker is **35,955** at
+  0.5 MB, **101,473** at 1 MB, **232,572** at 2 MB and **494,710** at 4 MB, which
+  is the figure a vitest worker spreads, so it scales with the limit rather than
+  being a separate cap on arguments. A main thread's is about 124,000. 80,000 is
+  2.2x the 0.5 MB figure, and the worker runs the bare spread itself and asserts
+  it overflowed, so a node whose limit moved fails the premise instead of
+  passing a test that no longer overflows anything. The V8 limit is the setting
+  -- Node makes the thread's stack 4 MB whatever it says -- which is why a small
+  value is expected to be the same on Windows; that was not run locally and is
+  what the three Windows jobs are for. It costs 35 to 52 ms for the two tests
+  together on a laptop, worker start included (six runs), so even 40 times that
+  is under 3 s.
+
+  Sabotaged against the built package, each restored byte-exact: a
+  `Math.max.apply(null, inputs)` on the variadic path fails only the variadic
+  backstop with `RangeError: Maximum call stack size exceeded` while every
+  counted test passes, which is why it exists; `push(...inputs)` on both
+  branches fails both backstops and the two counted tests; on the `--` branch
+  alone, only that backstop. The group's `unshift(...expanded)` is not covered
+  by the backstop and is by its count. The million-value tests are gone, and the backstop does what they did for the two paths they covered
+  in a thread that makes the overflow cheap. No limit is raised.
+
+  Whether the million-string `values` array made the rest of the file slow was
+  measured (SIG-769 asked, because it was built once for the whole describe): the
+  other 402 tests took 141 to 158 ms with it and 134 to 158 ms without, four
+  runs interleaved, and the five tests after the describe 2 to 4 ms either way,
+  so the array was not what made a CI runner slow.
 
 ### An environment variable on a negated flag is read through the negation
 
