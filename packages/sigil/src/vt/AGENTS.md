@@ -215,10 +215,14 @@ interface rather than inventing one. They are written for the surface
   `signal` alone reads nothing there and a caller should read `code` as well; what
   Node's own `kill()` reports on Windows has not been measured here. `exited` is
   `{ code, signal }` and resolves on `close`, after both pipes have drained, so the
-  last of what the child wrote is on the screen before anybody is told it ended -- or
-  250 ms after the child exits, whichever comes first, because a grandchild that
-  inherited the pipes holds them open after its parent is gone and `npm test` leaves
-  one behind. What it writes after that still reaches the screen. `kill()` signals the
+  last of what the child wrote is on the screen before anybody is told it ended -- or,
+  once the child has exited, when its pipes have been quiet for 250 ms (and at most 2 s
+  after the exit), whichever comes first, because a grandchild that inherited the pipes
+  holds them open after its parent is gone and `npm test` leaves one behind. The grace
+  restarts with each read so a tail of output is not cut between two chunks. When it
+  gives up it unrefs the pipes, so a host process is not kept alive for a descendant's
+  sake; what the descendant writes after that still reaches the screen while the app
+  runs. `kill()` signals the
   child and not its descendants: closing a pty ends the session and closing a pipe
   does not, which is a limit of pipes and one the pty fixes. A pty on Windows reports
   its exit about a second late, because it waits for ConPTY's output to drain;
