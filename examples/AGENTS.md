@@ -883,7 +883,7 @@ screen of code.
   SIG-295 filed SIG-387. The pager has `append()`, `tail`, `&`, `lineClass` and
   `maxLines` now (the decisions are under "A pager over a document that grows" in
   `packages/sigil/src/components/AGENTS.md`), and the log view is one, so the app's
-  log code shrank by about 450 lines across `src/` and `test/`: no `LogRow`, no
+  log code shrank by about 270 lines in `src/`, 320 with the tests: no `LogRow`, no
   `matchRuns()`, no `nextMatch()`, no `filterLines()`, no `appendLines()`, no
   `seek()`, no `following` bookkeeping beyond the one `State` it hands over. The
   describe view is a pager too, built per resource under a branch of the app's

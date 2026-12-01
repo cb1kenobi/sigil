@@ -9900,7 +9900,7 @@ does.
   could not use it, for three reasons recorded here as "Not done" -- the document
   was read once, there was no `&`, and colour was stripped. Each is answered below,
   and the strongest proof is `examples/log-browser`, whose log view **is** a pager
-  now, with follow, filter, search and a colour per line, and about 450 fewer lines.
+  now, with follow, filter, search and a colour per line, and about 270 fewer lines of app code.
 
   **The document grows by `append()`, not by `content` being a `State`.** The
   ticket's first question. A `State<readonly string[]>` would make the pager
