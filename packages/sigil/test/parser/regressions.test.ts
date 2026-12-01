@@ -3194,15 +3194,16 @@ describe('regressions', () => {
 
   describe('200,000 argv values threw RangeError', () => {
     // `state._.push(...inputs)` puts every value on the call stack as an
-    // argument, and a main thread throws past about 125,000 of them. Counted
+    // argument, and a main thread throws past about 124,000 of them. Counted
     // rather than run past the stack: a vitest worker's stack is four times a
     // main thread's and spreads about 494,000 arguments, so a test at 200,000
     // passed against the code that threw on it in an app, and a million that
     // does throw took 6.7 s on a CI runner, 1.5x under the 10 s limit. What each
     // test asserts is a count over a size a stack could take whole -- the widest
     // argument list an array method was called with, or the entries the array
-    // methods moved -- so no machine decides it. See
-    // "No spread as long as argv" in `src/parser/AGENTS.md`
+    // methods moved -- so no machine decides it. A spread into anything those
+    // do not wrap is what `packages/cli/test/argv-stack.test.ts` overflows a real
+    // stack for. See "No spread as long as argv" in `src/parser/AGENTS.md`
 
     /**
      * Runs `run` with the array methods a spread feeds, and the ones that carry
@@ -3326,7 +3327,7 @@ describe('regressions', () => {
     });
 
     // a group's entries were also put in their queue with `unshift(...expanded)`,
-    // which is a spread as long as the token and threw at about 125,000 letters
+    // which is a spread as long as the token and threw at about 124,000 letters
     // in an app
     it('should expand a short option group without spreading it onto the stack', async () => {
       const letters = 20_000;
