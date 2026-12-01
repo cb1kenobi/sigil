@@ -262,6 +262,16 @@ interface rather than inventing one. They are written for the surface
 
 ### Follow-ups, and what is deliberately not here
 
+- **The link table is not evicted.** A cell holds an index into one table of the links
+  a program has opened, 65,535 of them, and a link past that is dropped (the text is
+  drawn, unlinked) rather than another recycled under cells that still hold the old
+  index. Each can be 8 KiB, so a program that opens that many distinct links holds
+  half a gigabyte; evicting needs a reference count per index, and no program draws
+  that many links on one screen.
+- **A resize while on the alternate screen cuts the main screen at the bottom.**
+  Nothing reads the cursor that 1049 saved, which is what would say which rows to keep;
+  a program that is on the alternate screen redraws it on the way back anyway.
+
 - **The hardware cursor, and a blinking one.** The cell is inverted and does not
   blink; the shape and blink the program asked for are on `emulator.cursor` for a
   caller that wants more.
