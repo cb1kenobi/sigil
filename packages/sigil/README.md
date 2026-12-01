@@ -9269,6 +9269,54 @@ the input router shares, `errorMessage()`, `escapeControls()`, the blocking `sle
 lock share, and the module itself — which is a module
 rather than anything like `sigil/components`.
 
+### `sigil/form`
+
+A form's state, with no elements in it: the values being edited, the values last
+saved, what is wrong with each, and whether the person has been told.
+
+```js
+import { createForm, touchOnLeave } from '@ttylabs/sigil/form';
+
+const form = createForm(
+  { email: '', sms: false, phone: '' },
+  {
+    email: (email) => (email.includes('@') ? undefined : 'Enter an email address'),
+    // a check is handed every value, so it can be about another field
+    phone: (phone, { sms }) => (sms && phone === '' ? 'SMS needs a phone number' : undefined),
+  }
+);
+
+form.fields.sms.value.set(true); // what a checkbox writes
+form.errors.get(); // ['email', 'phone'], in the order the fields were declared
+form.fields.phone.error.get(); // 'SMS needs a phone number'
+form.fields.phone.message.get(); // '': nothing under the field until it is touched
+form.touch('phone'); // or touch() for every field, which is what a refused submit does
+form.fields.phone.message.get(); // 'SMS needs a phone number'
+
+form.dirty.get(); // true: a value differs from what was saved
+form.valid.get(); // false
+form.commit(); // Save: what is edited becomes what is saved, and nothing is touched
+form.revert(); // Cancel: every field goes back to what was saved
+```
+
+Each field is a `State` the control is handed and writes, and a `Computed` for its
+error, so a check that reads another field is re-run when that one changes.
+`message` is the error once the field is touched and the empty string before, which
+is what the line reserved under a field shows: an error that appears at the first
+key -- "not an email address" after `a` -- is about a value nobody has finished.
+`dirty`, `valid` and `errors` are `Computed`s over every field, `saved` is a
+`State`, and `values()` reads the values being edited.
+
+`touchOnLeave(focus, form, fields)` touches a field when the focus leaves its
+control. `focus` is anything with a `get()` that answers the focused element --
+`input.focus.current` -- and `fields` maps each control to the key it edits. Call
+it in a component body, since it makes an effect. The error line itself, a text
+node over `field.message`, and what Enter does on a form that is not valid, are
+left to the app: `examples/settings` shows both.
+
+It is the signal graph and the owner tree and nothing else, about 13 kB over five
+modules as of SIG-338, so a form that never draws one does not pay for the renderer.
+
 ### `sigil/testing`
 
 `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `KEYS` and `Screen` —

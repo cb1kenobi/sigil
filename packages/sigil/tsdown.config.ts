@@ -152,6 +152,7 @@ const config: UserConfig = defineConfig({
     config: './src/config/index.ts',
     element: './src/element/index.ts',
     'error-handler': './src/error-handler.ts',
+    form: './src/form/index.ts',
     help: './src/help/index.ts',
     i18n: './src/i18n/index.ts',
     'i18n-keys': './src/i18n/keys.ts',

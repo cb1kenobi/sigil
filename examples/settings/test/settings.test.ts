@@ -1,6 +1,5 @@
 import { type Account, AccountContext, DEFAULTS, type Settings } from '../src/account.ts';
 import { LOGIN_CHECKS, SETTINGS_CHECKS } from '../src/checks.ts';
-import { createForm } from '../src/form.ts';
 import { LOGIN_HINT, LOGIN_REFUSED } from '../src/login.tsx';
 import { App, stylesheet } from '../src/root.tsx';
 import { runApp } from '@ttylabs/sigil/app';
@@ -11,80 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * The settings screen run by `runApp()` over a fake terminal, with a fake account
  * behind `AccountContext`: what `src/index.ts` does, minus the real terminal and
- * the in-memory account. The form and the checks are tested on their own first,
- * since they are plain functions of signals.
+ * the in-memory account. The checks are tested on their own first, since they are
+ * plain functions; the form they are handed to is `@ttylabs/sigil/form`, and is
+ * tested there.
  */
-
-describe('createForm', () => {
-  const make = () =>
-    createForm(
-      { a: 'x', b: false },
-      { a: (a, { b }) => (b && a === '' ? 'a is needed while b is on' : undefined) }
-    );
-
-  it('should be clean and valid as built', () => {
-    const form = make();
-    expect(form.dirty.get()).toBe(false);
-    expect(form.valid.get()).toBe(true);
-    expect(form.errors.get()).toStrictEqual([]);
-  });
-
-  it('should be dirty while a field differs from what was saved, and clean again when it is put back', () => {
-    const form = make();
-    form.fields.a.value.set('y');
-    expect(form.fields.a.changed.get()).toBe(true);
-    expect(form.fields.b.changed.get()).toBe(false);
-    expect(form.dirty.get()).toBe(true);
-    form.fields.a.value.set('x');
-    expect(form.dirty.get()).toBe(false);
-  });
-
-  it('should re-run a check when another field it reads changes', () => {
-    const form = make();
-    form.fields.a.value.set('');
-    expect(form.valid.get()).toBe(true);
-    form.fields.b.value.set(true);
-    expect(form.errors.get()).toStrictEqual(['a']);
-    expect(form.fields.a.error.get()).toBe('a is needed while b is on');
-  });
-
-  it('should say nothing under a field until it is touched, and then follow the value', () => {
-    const form = make();
-    form.fields.b.value.set(true);
-    form.fields.a.value.set('');
-    expect(form.fields.a.message.get()).toBe('');
-    form.touch('a');
-    expect(form.fields.a.message.get()).toBe('a is needed while b is on');
-    form.fields.a.value.set('z');
-    expect(form.fields.a.message.get()).toBe('');
-  });
-
-  it('should touch every field when touched with no key, which is a refused submit', () => {
-    const form = make();
-    form.touch();
-    expect(form.fields.a.touched.get()).toBe(true);
-    expect(form.fields.b.touched.get()).toBe(true);
-  });
-
-  it('should save on commit and put the saved values back on revert', () => {
-    const form = make();
-    form.fields.a.value.set('y');
-    form.touch();
-    expect(form.commit()).toStrictEqual({ a: 'y', b: false });
-    expect(form.dirty.get()).toBe(false);
-    expect(form.fields.a.touched.get()).toBe(false);
-
-    form.fields.a.value.set('w');
-    form.fields.b.value.set(true);
-    form.touch();
-    form.revert();
-    expect(form.values()).toStrictEqual({ a: 'y', b: false });
-    expect(form.dirty.get()).toBe(false);
-    expect(form.fields.a.touched.get(), 'a cancelled form says nothing about its fields').toBe(
-      false
-    );
-  });
-});
 
 describe('the checks', () => {
   const settings = (patch: Partial<Settings>) => ({ ...DEFAULTS, ...patch });
