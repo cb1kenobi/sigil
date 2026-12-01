@@ -728,3 +728,109 @@ describe('the four seams, each handed highlightCode as it is', () => {
     expect(ui.output).toMatch(new RegExp(`${ESC}\\[(?:\\d+;)*36ma`));
   });
 });
+
+describe('highlightCode.lines', () => {
+  const { lines } = highlightCode;
+  const READ = ['diff', 'js', 'json', 'ts', 'yaml'];
+
+  /** What a text area does with the lexer for a whole value: a line at a time, state carried. */
+  function folded(code: string, lang: string): HighlightSpan[] {
+    let state: unknown = lines.start(lang);
+    const rows = code.split('\n');
+    const spans: HighlightSpan[] = [];
+    let at = 0;
+    for (const [index, text] of rows.entries()) {
+      const done = lines.line(text, state, lines.peeks?.(state) ? rows[index + 1] : undefined);
+      for (const span of done.spans) {
+        spans.push({ ...span, end: at + span.end, start: at + span.start });
+      }
+      state = done.state;
+      at += text.length + 1;
+    }
+    return spans;
+  }
+
+  it('should read the languages it can a line at a time, and say so for no others', () => {
+    for (const lang of [...READ, 'tsx', 'jsx', 'yml', 'patch', 'TypeScript', 'jsonc']) {
+      expect(lines.start(lang), lang).not.toBeUndefined();
+    }
+    // the shell and Markdown keep more across a line than a few flags -- see AGENTS.md
+    for (const lang of ['sh', 'bash', 'markdown', 'md', 'python', '', undefined]) {
+      expect(lines.start(lang), String(lang)).toBeUndefined();
+    }
+  });
+
+  it.each(READ)('should say what the whole value says, read a line at a time (%s)', (lang) => {
+    const sample = SAMPLES[lang]!;
+    // the sample's own lines, and then every prefix of it, each of which is a value
+    // somebody typed their way to: an unclosed comment or template at every length
+    for (let end = 0; end <= sample.length; end += 1) {
+      const code = sample.slice(0, end);
+      const want = tokensOf(code, highlightCode(code, lang));
+      expect(tokensOf(code, folded(code, lang)), `${lang}: ${JSON.stringify(code)}`).toEqual(want);
+    }
+  });
+
+  it('should end a span that runs on over a line break one past the line, and resume it at 0', () => {
+    let state: unknown = lines.start('ts');
+    const first = lines.line('x /* open', state);
+    // `/* open` is columns 2 to 9, and the break is the cell after it
+    expect(first.spans).toEqual([{ end: 10, start: 2, token: 'comment' }]);
+    expect(lines.equal!(first.state, state)).toBe(false);
+    state = first.state;
+    const middle = lines.line('', state);
+    expect(middle.spans).toEqual([{ end: 1, start: 0, token: 'comment' }]);
+    expect(lines.equal!(middle.state, state)).toBe(true);
+    const last = lines.line('close */ y', middle.state);
+    expect(last.spans).toEqual([{ end: 8, start: 0, token: 'comment' }]);
+    expect(lines.equal!(last.state, lines.start('ts')!)).toBe(false);
+  });
+
+  it('should carry a template, a string that ends in a backslash and a block scalar', () => {
+    const open = lines.start('ts')!;
+    const template = lines.line('`a ${', open);
+    expect(template.spans).toEqual([{ end: 5, start: 0, token: 'string' }]);
+    // inside the hole, which is code, and then the template's text again
+    const hole = lines.line('b + c }', template.state);
+    expect(hole.spans).toEqual([{ end: 8, start: 6, token: 'string' }]);
+    expect(lines.line('d`;', hole.state).spans).toEqual([{ end: 2, start: 0, token: 'string' }]);
+
+    const quote = lines.line("'a\\", open);
+    expect(quote.spans).toEqual([{ end: 4, start: 0, token: 'string' }]);
+    expect(lines.line("b' + 1", quote.state).spans).toEqual([
+      { end: 2, start: 0, token: 'string' },
+      { end: 6, start: 5, token: 'number' },
+    ]);
+
+    const block = lines.line('a: |', lines.start('yaml')!);
+    expect(lines.line('  text', block.state).spans).toEqual([
+      { end: 6, start: 2, token: 'string' },
+    ]);
+    expect(lines.line('b: 1', block.state).spans[0]).toEqual({
+      end: 1,
+      start: 0,
+      token: 'property',
+    });
+  });
+
+  it('should hand back the state it was given while a line changes nothing, and say two are the same', () => {
+    const open = lines.start('ts')!;
+    const a = lines.line('const a = 1;', open);
+    const b = lines.line('const a = 1;', a.state);
+    expect(b.state).toBe(a.state);
+    // lines that end in the same thing leave the same state, which is what lets an edit stop
+    expect(lines.equal!(lines.line('x();', open).state, a.state)).toBe(true);
+    expect(lines.equal!(lines.line('x(', open).state, a.state)).toBe(true);
+    expect(lines.equal!(lines.line('x(`', open).state, a.state)).toBe(false);
+    expect(lines.equal!(lines.line('x({', open).state, a.state)).toBe(false);
+    // and a state of one language is never the state of another
+    expect(lines.equal!(lines.start('ts')!, lines.start('json')!)).toBe(false);
+  });
+
+  it('should say which states read the line after them', () => {
+    expect(lines.peeks!(lines.start('diff')!)).toBe(true);
+    expect(lines.peeks!(lines.start('json')!)).toBe(true);
+    expect(lines.peeks!(lines.start('ts')!)).toBe(false);
+    expect(lines.peeks!(lines.start('yaml')!)).toBe(false);
+  });
+});

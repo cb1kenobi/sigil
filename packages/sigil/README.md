@@ -5719,6 +5719,38 @@ extension, `TextArea()` and `multiline()` the `lang` the app gave. So the same
 function is the answer everywhere, and an app's own highlighter -- a grammar it
 already has, a language this does not read -- is a function of that shape.
 
+**A highlighter can also be incremental.** `TextArea()` re-highlights on every
+edit, and a function of the whole value costs the length of the value each time.
+One that carries a `lines` property -- a `LineLexer`, exported with `Highlighter`
+from `@ttylabs/sigil/components/token` -- is read a line at a time instead, with
+the state each line leaves carried to the next:
+
+```ts
+const quoted: LineLexer<boolean> = {
+  // what the first line starts in; `undefined` for a language it cannot read this way
+  start: (lang) => false,
+  // spans are offsets into the line, and one past its end is the line break
+  line: (text, inside) => ({
+    spans: inside ? [{ start: 0, end: text.length, token: 'string' }] : [],
+    state: text === '<<<' ? true : text === '>>>' ? false : inside,
+  }),
+  // optional: `Object.is` where omitted, which is right for a number or a boolean
+  // equal: (a, b) => a === b,
+  // optional: whether `line()` in this state reads `next`, the line after it
+  // peeks: (state) => false,
+};
+
+const highlight = Object.assign((code, lang) => wholeValue(code, lang), { lines: quoted });
+```
+
+An edit lexes from the first line it changed and stops at the first line after it
+that ends in the state it ended in before, so the cost is the lines changed plus
+however far a state's change reaches -- a `/*` that closes ten lines down is eleven
+lines, however long the file. The function is still there for every other seam and
+for the languages `start()` answers `undefined` for. `highlightCode.lines` reads
+JavaScript, TypeScript, JSON, YAML and a diff this way; the shell and Markdown are
+read whole.
+
 It is a lexer and not a grammar: one pass that knows what a comment, a string, a
 number, a keyword, a key and a command look like, and that guesses where every
 quick highlighter guesses -- a `/` after an operand divides, a capitalized name is a
@@ -7199,7 +7231,11 @@ spans of offsets into it, each naming a token, which is a class --
 `.sigil-token-<token>` -- and for the names in `TOKEN_ROLE` a role as well, so a
 theme colours a text area, a prompt, a diff and a markdown code block with one
 sheet. `TextArea({ highlight: highlightCode, lang: 'ts' })` is an editor for
-TypeScript; see [Syntax highlighting](#syntax-highlighting).
+TypeScript; see [Syntax highlighting](#syntax-highlighting). A highlighter that
+carries `lines` is asked a line at a time instead, so an edit lexes the lines it
+changed and not the whole value -- `highlightCode()` does for JavaScript,
+TypeScript, JSON, YAML and a diff, and a keystroke in a 50,000-line file costs the
+same as one with no highlighter.
 
 The keys are the prompt's: Enter is a newline, Left and Right move by a character
 and with Ctrl or Alt by a word, Up and Down by a line keeping the column they aim

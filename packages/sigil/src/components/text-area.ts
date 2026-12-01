@@ -73,7 +73,23 @@ import {
 import { type FieldRow, layoutField, offsetIn } from './field-layout.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
 import { wheelStep } from './scroll-box.js';
-import { type Highlighter, type HighlightSpan, tokenClasses, tokensOf } from './token.js';
+import {
+  type Highlighter,
+  type HighlightSpan,
+  type LineLexer,
+  tokenClasses,
+  tokensOf,
+} from './token.js';
+
+/**
+ * `count` empty slots, which `new Array(count)` makes and a linter refuses, and
+ * `Array.from({ length })` makes by walking the iteration protocol for every one.
+ */
+function slots<T>(count: number): T[] {
+  const out: T[] = [];
+  out.length = count;
+  return out;
+}
 
 /** Where the caret is: a line, and an offset into that line. */
 export interface TextAreaCaret {
@@ -139,6 +155,12 @@ export interface TextAreaProps {
    * also draw in a role. Spans are clipped to the value; where two cover one
    * character the later one wins. `highlightCode()` from
    * `@ttylabs/sigil/components/highlight` is one for a handful of languages.
+   *
+   * A highlighter that carries `lines`, a `LineLexer`, is asked a line at a time
+   * instead -- for the languages it says it can read -- so an edit lexes the lines
+   * it changed and as many after them as it takes to reach one that ends in the
+   * state it ended in before, and not the whole value. `highlightCode()` does for
+   * JavaScript, TypeScript, JSON, YAML and a diff.
    */
   highlight?: Highlighter;
   /**
@@ -320,6 +342,17 @@ export function TextArea(props: TextAreaProps = {}): Element {
   if (props.highlight !== undefined && typeof props.highlight !== 'function') {
     throw new TypeError(`Expected a text area highlight to be a function`);
   }
+  if (
+    props.highlight?.lines !== undefined &&
+    !(
+      typeof props.highlight.lines === 'object' &&
+      props.highlight.lines !== null &&
+      typeof props.highlight.lines.start === 'function' &&
+      typeof props.highlight.lines.line === 'function'
+    )
+  ) {
+    throw new TypeError(`Expected a text area highlight's lines to be a line lexer`);
+  }
   if (props.lang !== undefined && typeof props.lang !== 'string') {
     throw new TypeError(`Expected a text area lang to be a string`);
   }
@@ -393,6 +426,17 @@ export function TextArea(props: TextAreaProps = {}): Element {
   let spans: (HighlightSpan[] | undefined)[] = [];
   /** The offset of each line's first character in the value, for reading the spans. */
   let starts: number[] = [];
+  /**
+   * The highlighter's line lexer, where it carries one that reads `lang`, and
+   * nothing otherwise -- in which case `highlight` is asked for the whole value.
+   */
+  const lineLexer = highlight?.lines?.start(lang) === undefined ? undefined : highlight.lines;
+  /**
+   * With a line lexer, the state each line starts in, kept beside `spans` so an
+   * edit can resume from the line it changed. `spans` then holds offsets into the
+   * line, which is why an edit above a line does not move them.
+   */
+  let begun: unknown[] = [];
 
   const step = wheelStep();
 
@@ -672,7 +716,7 @@ export function TextArea(props: TextAreaProps = {}): Element {
     if (touching === undefined) {
       return undefined;
     }
-    const at = starts[line] + col;
+    const at = (lineLexer === undefined ? starts[line] : 0) + col;
     let token: string | undefined;
     for (const span of touching) {
       if (at >= span.start && at < span.end) {
@@ -964,8 +1008,14 @@ export function TextArea(props: TextAreaProps = {}): Element {
     publish();
   }
 
-  /** What the value now is, for whatever reads it, and what `highlight` makes of it. */
-  function changed(): void {
+  /**
+   * What the value now is, for whatever reads it, and what `highlight` makes of it.
+   *
+   * @param first - The first line an edit replaced.
+   * @param removed - How many lines it replaced.
+   * @param inserted - How many it put there.
+   */
+  function changed(first: number, removed: number, inserted: number): void {
     joined = undefined;
     if (reads) {
       const now = text();
@@ -973,7 +1023,11 @@ export function TextArea(props: TextAreaProps = {}): Element {
       value.set(now);
       onChange?.(now);
     }
-    rehighlight();
+    if (lineLexer === undefined) {
+      rehighlight();
+    } else {
+      relexAfter(lineLexer, first, removed, inserted);
+    }
     // the measure reads the line count and the gutter its digits
     textLayer.invalidateMeasure();
     gutterLayer.invalidateMeasure();
@@ -994,6 +1048,13 @@ export function TextArea(props: TextAreaProps = {}): Element {
     if (highlight === undefined) {
       return;
     }
+    if (lineLexer !== undefined) {
+      begun = slots(lines.length);
+      begun[0] = lineLexer.start(lang);
+      spans = slots(lines.length);
+      relex(lineLexer, 0, lines.length);
+      return;
+    }
     const all = highlight(text(), lang);
 
     // pushed rather than `Array.from({ length })`, which walks the iteration
@@ -1010,12 +1071,7 @@ export function TextArea(props: TextAreaProps = {}): Element {
     /** The line the last span started on, which the next one usually starts on or after. */
     let low = 0;
     for (const span of all) {
-      // each name once, through `tokensOf()` itself: the same rule, without
-      // asking it again for every one of a hundred thousand keywords
-      if (!named.has(span.token)) {
-        tokensOf('', [span]);
-        named.add(span.token);
-      }
+      vet(span);
       const { end, start } = span;
       // a `NaN` fails this, so it marks nothing, which is `tokensOf()`'s answer.
       // Nothing is clipped to the value: a span reaching past either end is filed
@@ -1043,13 +1099,92 @@ export function TextArea(props: TextAreaProps = {}): Element {
       for (let line = low; line < lines.length && starts[line] < end; line++) {
         (spans[line] ??= []).push(span);
       }
-      if (!tokenLayers.has(span.token)) {
-        const layer = tokenLayer(span.token);
-        tokenLayers.set(span.token, layer);
-        // before the caret, which paints over whatever it marks
-        body.insertBefore(layer, caretLayer);
-      }
+      layerFor(span.token);
     }
+  }
+
+  /**
+   * Checks a span's token name, once per name, through `tokensOf()` itself: the same
+   * rule, without asking it again for every one of a hundred thousand keywords.
+   */
+  function vet(span: HighlightSpan): void {
+    if (!named.has(span.token)) {
+      tokensOf('', [span]);
+      named.add(span.token);
+    }
+  }
+
+  /** Makes the layer a token draws in the first time it is named. */
+  function layerFor(token: string): void {
+    if (!tokenLayers.has(token)) {
+      const layer = tokenLayer(token);
+      tokenLayers.set(token, layer);
+      // before the caret, which paints over whatever it marks
+      body.insertBefore(layer, caretLayer);
+    }
+  }
+
+  /** Whether a line, in the state the one before it left, reads the line after it. */
+  function peeked(lexer: LineLexer, state: unknown): boolean {
+    return lexer.peeks?.(state) === true;
+  }
+
+  /**
+   * Lexes lines from `from` on and files what each says, stopping at the first line
+   * at or past `settled` that starts in the state it started in before -- which is
+   * every line after it, unchanged. The caller has put the state `from` starts in at
+   * `begun[from]`.
+   *
+   * A line's spans are what the lexer said, offsets into the line, filed under it
+   * and no other. The first line is the one cost an edit has no way round; what
+   * follows it is as long as the edit's reach in the lexer's state.
+   */
+  function relex(lexer: LineLexer, from: number, settled: number): void {
+    let state = begun[from];
+    for (let at = from; at < lines.length; at++) {
+      const next = peeked(lexer, state) ? lines[at + 1] : undefined;
+      const done = lexer.line(lines[at], state, next);
+      let kept: HighlightSpan[] | undefined;
+      for (const span of done.spans) {
+        vet(span);
+        // a `NaN` fails this, so it marks nothing: `tokensOf()`'s answer, and the
+        // whole value's. Nothing is clipped, as there: a span reaching past the
+        // line's end marks only the cells there are
+        if (span.start < span.end) {
+          (kept ??= []).push(span);
+          layerFor(span.token);
+        }
+      }
+      spans[at] = kept;
+      state = done.state;
+      const after = at + 1;
+      if (after >= lines.length) {
+        return;
+      }
+      if (after >= settled && sameState(lexer, begun[after], state)) {
+        return;
+      }
+      begun[after] = state;
+    }
+  }
+
+  function sameState(lexer: LineLexer, a: unknown, b: unknown): boolean {
+    return lexer.equal === undefined ? Object.is(a, b) : lexer.equal(a, b);
+  }
+
+  /**
+   * Makes `spans` and `begun` the length the value now is, and lexes what an edit
+   * changed: the lines it put there, and the one above them where that reads on.
+   */
+  function relexAfter(lexer: LineLexer, first: number, removed: number, inserted: number): void {
+    if (inserted !== removed) {
+      // a concat rather than a spread into a call, for the paste that overflowed the
+      // stack once, and it keeps the holes -- a line nothing marked is not an entry
+      begun = begun.slice(0, first + 1).concat(slots(inserted - 1), begun.slice(first + removed));
+      spans = spans.slice(0, first).concat(slots(inserted), spans.slice(first + removed));
+    }
+    const above = first > 0 && peeked(lexer, begun[first - 1]) ? first - 1 : first;
+    relex(lexer, above, first + inserted);
   }
 
   /**
@@ -1103,7 +1238,7 @@ export function TextArea(props: TextAreaProps = {}): Element {
     goal = undefined;
     follow = true;
     if (next !== undefined) {
-      changed();
+      changed(first, last - first + 1, next.length);
     }
     redraw();
   }

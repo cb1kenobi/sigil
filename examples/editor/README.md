@@ -92,9 +92,11 @@ the file and drawing its first frame.
 | Markdown, 919 kB, too long to preview     | 20 ms  | 7.4 ms  |
 
 The two costs that dominate are named rather than worked around. A highlighted
-50,000-line file spends nearly all of its 29.5 ms highlighting the whole value
-again, which the plain-text line beside it shows; an incremental highlighter is
-SIG-382. A preview costs what its element count costs, on every key and not
+50,000-line file spent nearly all of its 29.5 ms highlighting the whole value
+again, which the plain-text line beside it shows; that was before SIG-382, and the
+text area now lexes only the lines an edit changed for TypeScript, JavaScript, JSON,
+YAML and a diff -- the table is as it was measured, and Markdown and shell files
+are still read whole. A preview costs what its element count costs, on every key and not
 only when it is rebuilt, because a frame lays the whole tree out again once a
 text in it changes. So the preview is drawn as it is typed up to 16 kB, after
 200 ms without a key past that, and not at all past 256 kB.

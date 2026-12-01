@@ -107,3 +107,60 @@ remembered search with a fresh `indexOf()` per call, which is quadratic -- and
 in well under the two-second deadline. A deadline only tells the shapes apart
 where the quadratic is far past it, so the inputs went to a million characters,
 where the guarded lexers take at most 44 ms and every unguarded one takes seconds.
+
+#### SIG-382: an incremental highlight
+
+The record behind "An incremental highlight" in the same section of
+`packages/sigil/src/components/AGENTS.md`. Machine: arm64 macOS, node 26.10.0, the
+machine loaded by other builders (load average 8 to 12), so the figures are worth
+reading against each other.
+
+**The measurement.** A keystroke in a 50,000-line TypeScript value in a `TextArea`
+with line numbers, caret in the middle, at 80 by 20: forty keys after ten warm-up
+ones, each a press, a `flush()` and a frame, the median of the forty, five runs of
+each build alternating.
+
+|                     | median of five runs | spread of the five medians | floor |
+| ------------------- | ------------------- | -------------------------- | ----- |
+| before, whole value | 24.0 ms             | 23.9 to 24.4 ms            | 23.0  |
+| after, line by line | 0.60 ms             | 0.59 to 0.61 ms            | 0.51  |
+| no highlighter      | 0.54 ms             | 0.54 to 0.59 ms            | 0.48  |
+
+The first three runs of the same script, before the machine settled, gave 26.5, 56.9
+and 59.1 ms for the old build: the spread under load is what the five alternating
+runs were taken to get under. Reading a whole value got slower by about 30%, which
+is what a per-line protocol costs: 5.7 MB of this repository's TypeScript (146,686
+lines), medians of nine reads, 50.6, 51.9 and 51.9 ms before and 67.8, 68.4 and
+66.5 ms after.
+
+**The differential check.** The old whole-document lexers were kept as a scratch copy
+and `highlightCode()` compared with them, JSON-serialized span for span: every file
+in the working tree with a name `highlightCode()` reads (2,575 under 400 kB), and
+20,000 random programs per language built from fragments of its own syntax -- the
+opener and closer of every construct, a backslash, a line break, a carriage return.
+Every disagreement was shrunk by deleting characters while it still disagreed, which
+found exactly three: a regular expression with a backslash before a line break, a
+JSON string with one, and a JSON key whose colon is two blank lines down. The first
+two are not what the languages say and the third is the one line of reach, and they
+are the three exclusions the fuzz carries, so that the rest is compared. The check is
+a scratch file because the old lexers are gone from the tree; the permanent form of
+it is `text-area-highlight.test.ts`, which edits an area at random and compares the
+picture with a fresh area drawn over the same value.
+
+**What running it found.**
+`${` on every line, which `linear time` already carried, grew 188-fold at eight times
+the input the first time the script lexer ran: its holes were an array, an array is
+copied to be changed on a state that must not change, and a stack as deep as the file
+copied once per line is the file squared. A linked list that shares its tail made it
+linear again. The 50,000-line test first passed against a sabotaged stopping rule
+because it typed at the end of the value, where one line is all there is to lex
+whether the rule works or not -- the caret starts at the end -- so it places the
+caret in the middle.
+
+**Sabotage: nine, all caught**, each type-checking: the stopping rule never stopping
+(three tests), stopping at once (seven), the line above an edit not re-lexed where a
+state peeks (two), offsets into the line made one off (three), the spans and states
+not spliced when an edit changes the line count (six), the script state's equality
+ignoring the brace depth (one), equal always (five), a span that runs over a line
+break ending at the break instead of past it (one), and a hole's depth read off by
+one (two).

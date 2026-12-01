@@ -36,6 +36,71 @@ export interface HighlightSpan {
 }
 
 /**
+ * Reads code one line at a time, carrying what a line leaves open to the next, so
+ * that an edit costs the lines it changed and not the length of the value (SIG-382).
+ *
+ * What an editor does: lex from the first changed line, starting from the state the
+ * line before it ended in, and stop as soon as a line ends in the state it ended in
+ * before -- every line after it is then what it was. A text area drives one of these
+ * when the `Highlighter` it was given carries it as `lines`; every other seam asks
+ * for the whole value, as it always did.
+ *
+ * It is a protocol rather than a lexer's internals, so anything can implement it that
+ * can say what it carries across a line break: a regular-expression lexer carries a
+ * handful of flags, and a tree-sitter highlighter (SIG-380) carries a parse tree it
+ * edits in place and answers with the spans of the lines asked about. `State` is
+ * whatever the implementation likes, **immutable once returned**: the area keeps one
+ * per line and hands the same one back after the line above it changed.
+ */
+export interface LineLexer<State = unknown> {
+  /**
+   * What the first line of a value starts in, or `undefined` where this cannot read
+   * `lang` a line at a time -- the area then asks the whole value instead, so a
+   * highlighter can be incremental for the languages it can and whole for the rest.
+   *
+   * @param lang - The language the area was given, if it was given one.
+   */
+  start(lang?: string): State | undefined;
+  /**
+   * The spans of one line, and what it leaves open.
+   *
+   * Spans are offsets into **the line**, not the value. A span that runs on over the
+   * line break ends one past the end of the line, which stands for the break, and the
+   * next line's first span for it starts at `0` with the same token -- so a block
+   * comment is a span per line and a whole-value consumer joins them by adjacency.
+   * Spans come out in order and never overlap, as every highlighter's do.
+   *
+   * It must be a function of its arguments, and of nothing else: the same line in
+   * the same state is the same answer, which is what lets the area keep it.
+   *
+   * @param text - The line, without its line break.
+   * @param state - What the line before it left, or `start()` for the first.
+   * @param next - The line after it, passed only where `peeks()` said it is read.
+   */
+  line(
+    text: string,
+    state: State,
+    next?: string
+  ): { spans: readonly HighlightSpan[]; state: State };
+  /**
+   * Whether two states are the same, which is what decides where re-lexing stops: a
+   * line that ends in the state it ended in before leaves every line after it as it
+   * was. `Object.is` where omitted, so a primitive state needs nothing, and so does
+   * one that hands back the object it was given while nothing changed. Saying two
+   * states differ when they do not costs lines lexed and never correctness; the
+   * other mistake is a wrong highlight that persists.
+   */
+  equal?(a: State, b: State): boolean;
+  /**
+   * Whether `line()` reads `next` when it is called in this state. A unified diff
+   * needs it to tell a `---` header from a removed line that starts with `--`, so a
+   * line there depends on the one after it, and the area re-lexes the line above an
+   * edit to keep it right. Absent, no line reads one.
+   */
+  peeks?(state: State): boolean;
+}
+
+/**
  * Says which stretches of some code are which tokens -- the one shape every
  * highlight seam takes: `multiline()`, `TextArea()`, `diff()` and `markdown()`.
  *
@@ -46,11 +111,22 @@ export interface HighlightSpan {
  * `@ttylabs/sigil/components/highlight`, is one, for a handful of languages; an
  * app's own is anything else of this shape.
  *
+ * A highlighter **may also carry `lines`**, a `LineLexer`, which is the same answer
+ * given a line at a time with its state carried over. It is optional and nothing but
+ * `TextArea()` reads it: a plain function is a `Highlighter` as it always was, and
+ * one with `lines` is still callable with the whole value, so every seam that takes
+ * one works with either. The area uses `lines` for the languages that say they can
+ * (`start(lang)` answers a state) and the function for the rest.
+ *
  * @param code - The code: a whole value, side or block, line endings made `\n`.
  * @param lang - Its language, where the component knows one.
  * @returns The spans, as offsets into `code`.
  */
-export type Highlighter = (code: string, lang?: string) => readonly HighlightSpan[];
+export interface Highlighter {
+  (code: string, lang?: string): readonly HighlightSpan[];
+  /** The same answer a line at a time, for a text area to keep up with an edit. */
+  readonly lines?: LineLexer;
+}
 
 /**
  * What a token may be called, which is what a class may be called.

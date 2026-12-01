@@ -34,7 +34,7 @@
  * them by line with a step or two rather than a search.
  */
 
-import type { HighlightSpan } from './token.js';
+import type { HighlightSpan, LineLexer } from './token.js';
 
 /** A language `highlightCode()` reads, by the name it is filed under. */
 export type CodeLanguage = 'diff' | 'js' | 'json' | 'markdown' | 'sh' | 'ts' | 'yaml';
@@ -96,6 +96,120 @@ export function codeLanguage(name: string | undefined): CodeLanguage | undefined
 }
 
 /**
+ * The languages that are read a line at a time: JavaScript and TypeScript, JSON, a
+ * diff and YAML. Each is one `LineLexer` that `highlightCode()` folds over the lines
+ * of a value, so the whole answer and the incremental one are the same code and
+ * cannot disagree. The shell and Markdown keep their state across lines in more than
+ * a few flags -- see "Syntax highlighting" in `src/components/AGENTS.md` -- and are
+ * still one pass over the whole value.
+ */
+const LINE_LEXERS: Partial<Record<CodeLanguage, LineLexer>> = {
+  diff: {
+    line: (text, header: boolean, next) => lexDiffLine(text, header, next),
+    peeks: () => true,
+    start: () => false,
+  },
+  js: {
+    equal: sameScript,
+    line: (text, state: ScriptState) => lexScriptLine(text, state, false),
+    start: () => SCRIPT_START,
+  },
+  json: {
+    line: (text, comment: boolean, next) => lexJsonLine(text, comment, next),
+    peeks: () => true,
+    start: () => false,
+  },
+  ts: {
+    equal: sameScript,
+    line: (text, state: ScriptState) => lexScriptLine(text, state, true),
+    start: () => SCRIPT_START,
+  },
+  yaml: {
+    line: (text, block: number) => lexYamlLine(text, block),
+    start: () => -1,
+  },
+};
+
+const WHOLE_LEXERS: Partial<Record<CodeLanguage, (code: string) => HighlightSpan[]>> = {
+  markdown: lexMarkdown,
+  sh: lexShell,
+};
+
+/** The spans of a whole value in a language this module reads. */
+function lexWhole(language: CodeLanguage, code: string): HighlightSpan[] {
+  const lexer = LINE_LEXERS[language];
+  return lexer === undefined ? WHOLE_LEXERS[language]!(code) : lexLines(lexer, code);
+}
+
+/**
+ * A value read a line at a time and put back together: each line's spans moved to
+ * where the line is, and a span that ran on over a line break joined to the next
+ * line's by `Spans`, which merges what touches.
+ */
+function lexLines(lexer: LineLexer, code: string): HighlightSpan[] {
+  const out = new Spans();
+  const n = code.length;
+  let state = lexer.start();
+  let at = 0;
+  let end = lineEnd(code, 0);
+  while (at <= n) {
+    const text = code.slice(at, end);
+    const next =
+      end < n && lexer.peeks?.(state) ? code.slice(end + 1, lineEnd(code, end + 1)) : undefined;
+    const done = lexer.line(text, state, next);
+    for (const span of done.spans) {
+      // one past the line's end is its break, which on the last line is not there
+      out.add(at + span.start, Math.min(at + span.end, n), span.token);
+    }
+    state = done.state;
+    at = end + 1;
+    end = lineEnd(code, at);
+  }
+  return out.list;
+}
+
+/** What `highlightCode()` carries to a state: which lexer, and what it is in. */
+interface LexState {
+  readonly lexer: LineLexer;
+  readonly state: unknown;
+}
+
+/**
+ * `highlightCode()` a line at a time, for the languages that can: the `lines` a text
+ * area drives, so that typing in a long TypeScript file lexes the line typed on and
+ * not the file. The other languages answer no state, and the area asks for the whole
+ * value as it did before.
+ */
+const LINES: LineLexer = {
+  equal: (a: LexState, b: LexState) =>
+    a === b ||
+    (a.lexer === b.lexer &&
+      (a.lexer.equal === undefined
+        ? Object.is(a.state, b.state)
+        : a.lexer.equal(a.state, b.state))),
+  line: (text: string, from: LexState, next?: string) => {
+    const done = from.lexer.line(text, from.state, next);
+    return {
+      spans: done.spans,
+      state: done.state === from.state ? from : { lexer: from.lexer, state: done.state },
+    };
+  },
+  peeks: (from: LexState) => from.lexer.peeks?.(from.state) === true,
+  start: (lang?: string): LexState | undefined => {
+    const language = codeLanguage(lang);
+    const lexer = language === undefined ? undefined : LINE_LEXERS[language];
+    return lexer === undefined ? undefined : { lexer, state: lexer.start() };
+  },
+};
+
+/** `highlightCode()`: a whole value in, spans out, and the same a line at a time as `lines`. */
+export interface CodeHighlighter {
+  (code: string, lang?: string): HighlightSpan[];
+  /** The same answer a line at a time, for the languages that can give it. */
+  readonly lines: LineLexer;
+}
+
+/**
  * Says which stretches of some code are which tokens, in the shape every highlight
  * seam takes.
  *
@@ -113,20 +227,13 @@ export function codeLanguage(name: string | undefined): CodeLanguage | undefined
  * @param lang - Its language: a name `codeLanguage()` knows.
  * @returns The spans, in order, none overlapping.
  */
-export function highlightCode(code: string, lang?: string): HighlightSpan[] {
-  const language = codeLanguage(lang);
-  return language === undefined || typeof code !== 'string' ? [] : LEXERS[language](code);
-}
-
-const LEXERS: Record<CodeLanguage, (code: string) => HighlightSpan[]> = {
-  diff: lexDiff,
-  js: (code) => lexScript(code, false),
-  json: lexJson,
-  markdown: lexMarkdown,
-  sh: lexShell,
-  ts: (code) => lexScript(code, true),
-  yaml: lexYaml,
-};
+export const highlightCode: CodeHighlighter = Object.assign(
+  (code: string, lang?: string): HighlightSpan[] => {
+    const language = codeLanguage(lang);
+    return language === undefined || typeof code !== 'string' ? [] : lexWhole(language, code);
+  },
+  { lines: LINES }
+);
 
 /**
  * The spans of one pass, merging a span into the one before it where they are the
@@ -281,7 +388,147 @@ const JS_NUMBER =
   /(?:0[xX][\da-fA-F_]*|0[oO][0-7_]*|0[bB][01_]*|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?)n?/y;
 
 /**
- * JavaScript, or TypeScript with `ts`.
+ * What a line of JavaScript or TypeScript leaves open for the next one.
+ *
+ * Everything the old whole-document pass kept in locals, which is the whole of what
+ * reading on from a line start needs: what a `/` would be, the keyword before a name,
+ * whether a name is a member, how deep the braces are and which of those opened a
+ * template's `${`, and the four things that carry over a line break -- a block
+ * comment, a template's text, a string whose line ended in a backslash, and a `#!`
+ * that only the first line may hold.
+ */
+interface Hole {
+  /** The brace depth the `${` opened at. */
+  readonly at: number;
+  /** The holes around it. */
+  readonly rest: Hole | null;
+}
+
+interface ScriptState {
+  /** Inside a block comment. */
+  readonly comment: boolean;
+  /** Brace depth. */
+  readonly depth: number;
+  /** Still on the first line of the document, where a `#!` is a comment. */
+  readonly first: boolean;
+  /** For each open `${`, the depth it opened at, innermost first. */
+  readonly holes: Hole | null;
+  /** The keyword before this name, for `class Foo` and `function foo`. */
+  readonly lastKeyword: string;
+  /** Whether the last thing read was a `.`, so a name is a member. */
+  readonly member: boolean;
+  /** Whether a `/` here would start a regular expression rather than divide. */
+  readonly operand: boolean;
+  /** The quote of a string whose line ended in a backslash, or nothing. */
+  readonly quote: string;
+  /** Inside a template's text, not in one of its holes. */
+  readonly template: boolean;
+}
+
+const SCRIPT_START: ScriptState = {
+  comment: false,
+  depth: 0,
+  first: true,
+  holes: null,
+  lastKeyword: '',
+  member: false,
+  operand: true,
+  quote: '',
+  template: false,
+};
+
+function sameScript(a: ScriptState, b: ScriptState): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (
+    a.comment !== b.comment ||
+    a.depth !== b.depth ||
+    a.first !== b.first ||
+    a.lastKeyword !== b.lastKeyword ||
+    a.member !== b.member ||
+    a.operand !== b.operand ||
+    a.quote !== b.quote ||
+    a.template !== b.template
+  ) {
+    return false;
+  }
+  return sameHoles(a.holes, b.holes);
+}
+
+/**
+ * Whether two stacks of holes are the same. They are lists that share their tails, so
+ * this stops at the first one they share, and a stack is never copied to change it:
+ * `${` on every line of a file is a stack as deep as the file, and a copy per line
+ * would be the square of it.
+ */
+function sameHoles(a: Hole | null, b: Hole | null): boolean {
+  while (a !== b) {
+    if (a === null || b === null || a.at !== b.at) {
+      return false;
+    }
+    a = a.rest;
+    b = b.rest;
+  }
+  return true;
+}
+
+/**
+ * Reads template text from `from` to its closing backtick or to a `${`, and says
+ * which. Past the end of the line -- `end` is one more than its length -- it has not
+ * closed, and the next line carries on in it.
+ *
+ * @param text - The line.
+ * @param from - Just inside the backtick, or just after a hole's `}`.
+ * @returns Where the text stopped, after the backtick or the `${`.
+ */
+function templateEnd(text: string, from: number): { end: number; hole: boolean } {
+  const n = text.length;
+  let j = from;
+  while (j < n) {
+    const c = text[j];
+    if (c === '\\') {
+      j += 2;
+    } else if (c === '`') {
+      return { end: j + 1, hole: false };
+    } else if (c === '$' && text[j + 1] === '{') {
+      return { end: j + 2, hole: true };
+    } else {
+      j++;
+    }
+  }
+  return { end: n + 1, hole: false };
+}
+
+/**
+ * Where a quoted string ends on its line: after its closing quote, or at the end of
+ * the line where it has none, so one unclosed quote colours one line rather than the
+ * file. A backslash that ends the line escapes the line break, and the string goes on
+ * into the next -- `end` is one more than the line's length.
+ *
+ * @param text - The line.
+ * @param from - Where to read from, just inside the opening quote.
+ * @param quote - Which quote.
+ * @returns The offset after it.
+ */
+function stringEnd(text: string, from: number, quote: string): number {
+  const n = text.length;
+  for (let j = from; j < n; j++) {
+    const c = text[j];
+    if (c === '\\') {
+      if (j === n - 1) {
+        return n + 1;
+      }
+      j++;
+    } else if (c === quote) {
+      return j + 1;
+    }
+  }
+  return n;
+}
+
+/**
+ * One line of JavaScript, or of TypeScript with `ts`.
  *
  * What it reads: comments, a `#!` line, the three kinds of string with a template's
  * `${}` holes lexed as code (to any depth), regular expressions where an operand is
@@ -292,92 +539,104 @@ const JS_NUMBER =
  * the language. A name after `.` is a property, and only a call makes it anything.
  * JSX tags are read as the operators and names they are spelled with.
  *
- * @param code - The code.
+ * A span that runs on past the end of the line ends one past it, which is the line
+ * break -- the same offsets the whole document gave it.
+ *
+ * @param text - The line, without its line break.
+ * @param from - What the line before it left open.
  * @param ts - Whether TypeScript's words are words.
- * @returns The spans.
+ * @returns The spans, as offsets into the line, and what the line leaves open.
  */
-function lexScript(code: string, ts: boolean): HighlightSpan[] {
+function lexScriptLine(
+  text: string,
+  from: ScriptState,
+  ts: boolean
+): { spans: HighlightSpan[]; state: ScriptState } {
   const out = new Spans();
-  const n = code.length;
-  /** Whether a `/` here would start a regular expression rather than divide. */
-  let operand = true;
+  const n = text.length;
+  let { comment, depth, lastKeyword, member, operand, quote } = from;
+  let holes = from.holes;
+  /** Where template text resumes, or `-1` outside one. */
+  let tmplFrom = from.template ? 0 : -1;
+  /** Where the span of the template text being read starts. */
+  let tmplStart = 0;
   /** A regular expression that did not close: none is looked for again before here. */
   let noRegexBefore = -1;
-  /** The keyword before this name, for `class Foo` and `function foo`. */
-  let lastKeyword = '';
-  /** Whether the last thing read was a `.`, so a name is a member. */
-  let member = false;
-  /** Brace depth, and for each open `${`, the depth it opened at. */
-  let depth = 0;
-  const holes: number[] = [];
   let i = 0;
 
-  if (code.startsWith('#!')) {
-    i = lineEnd(code, 0);
-    out.add(0, i, 'comment');
+  if (from.first && text.startsWith('#!')) {
+    out.add(0, n, 'comment');
+    i = n;
+  } else if (comment) {
+    const close = text.indexOf('*/');
+    if (close === -1) {
+      out.add(0, n + 1, 'comment');
+      i = n;
+    } else {
+      out.add(0, close + 2, 'comment');
+      i = close + 2;
+      comment = false;
+    }
+  } else if (quote !== '') {
+    const end = stringEnd(text, 0, quote);
+    out.add(0, end, 'string');
+    if (end <= n) {
+      quote = '';
+      operand = false;
+      member = false;
+    }
+    i = Math.min(end, n);
   }
 
-  /**
-   * Reads template text from `from` to its end or to a `${`, and says which.
-   *
-   * @param from - Just inside the backtick, or just after a hole's `}`.
-   * @returns Where the text stopped, after the backtick or the `${`.
-   */
-  const template = (from: number): { end: number; hole: boolean } => {
-    let j = from;
-    while (j < n) {
-      const c = code[j];
-      if (c === '\\') {
-        j += 2;
-      } else if (c === '`') {
-        return { end: j + 1, hole: false };
-      } else if (c === '$' && code[j + 1] === '{') {
-        return { end: j + 2, hole: true };
+  for (;;) {
+    if (tmplFrom >= 0) {
+      const piece = templateEnd(text, tmplFrom);
+      if (piece.end > n) {
+        out.add(tmplStart, n + 1, 'string');
+        break;
+      }
+      out.add(tmplStart, piece.end, 'string');
+      i = piece.end;
+      tmplFrom = -1;
+      if (piece.hole) {
+        holes = { at: depth, rest: holes };
+        depth++;
+        operand = true;
       } else {
-        j++;
+        operand = false;
       }
     }
-    return { end: n, hole: false };
-  };
-
-  const readTemplate = (start: number, from: number): void => {
-    const piece = template(from);
-    out.add(start, piece.end, 'string');
-    i = piece.end;
-    if (piece.hole) {
-      holes.push(depth);
-      depth++;
-      operand = true;
-    } else {
-      operand = false;
+    if (i >= n) {
+      break;
     }
-  };
+    const c = text[i]!;
 
-  while (i < n) {
-    const c = code[i]!;
-
-    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+    if (c === ' ' || c === '\t' || c === '\r') {
       i++;
       continue;
     }
 
     if (c === '/') {
-      const next = code[i + 1];
+      const next = text[i + 1];
       if (next === '/') {
-        const end = lineEnd(code, i);
-        out.add(i, end, 'comment');
-        i = end;
+        out.add(i, n, 'comment');
+        i = n;
         continue;
       }
       if (next === '*') {
-        const close = code.indexOf('*/', i + 2);
-        const end = close === -1 ? n : close + 2;
-        out.add(i, end, 'comment');
-        i = end;
+        const close = text.indexOf('*/', i + 2);
+        if (close === -1) {
+          out.add(i, n + 1, 'comment');
+          comment = true;
+          i = n;
+        } else {
+          out.add(i, close + 2, 'comment');
+          i = close + 2;
+        }
         continue;
       }
       if (operand && i >= noRegexBefore) {
-        const end = scanRegex(code, i);
+        const end = scanRegex(text, i);
         if (end > 0) {
           out.add(i, end, 'regexp');
           i = end;
@@ -385,7 +644,7 @@ function lexScript(code: string, ts: boolean): HighlightSpan[] {
           member = false;
           continue;
         }
-        noRegexBefore = lineEnd(code, i);
+        noRegexBefore = n;
       }
       i++;
       operand = true;
@@ -394,9 +653,14 @@ function lexScript(code: string, ts: boolean): HighlightSpan[] {
     }
 
     if (c === '"' || c === "'") {
-      const end = scanQuoted(code, i, c);
+      const end = stringEnd(text, i + 1, c);
       out.add(i, end, 'string');
-      i = end;
+      if (end > n) {
+        quote = c;
+        i = n;
+      } else {
+        i = end;
+      }
       operand = false;
       member = false;
       continue;
@@ -404,7 +668,8 @@ function lexScript(code: string, ts: boolean): HighlightSpan[] {
 
     if (c === '`') {
       member = false;
-      readTemplate(i, i + 1);
+      tmplStart = i;
+      tmplFrom = i + 1;
       continue;
     }
 
@@ -417,11 +682,12 @@ function lexScript(code: string, ts: boolean): HighlightSpan[] {
     }
 
     if (c === '}') {
-      if (holes.length > 0 && holes[holes.length - 1] === depth - 1) {
+      if (holes !== null && holes.at === depth - 1) {
         // the `}` that closes a hole is part of the template's text again
-        holes.pop();
+        holes = holes.rest;
         depth--;
-        readTemplate(i, i + 1);
+        tmplStart = i;
+        tmplFrom = i + 1;
         continue;
       }
       depth = Math.max(0, depth - 1);
@@ -432,9 +698,9 @@ function lexScript(code: string, ts: boolean): HighlightSpan[] {
     }
 
     const digit = c >= '0' && c <= '9';
-    if (digit || (c === '.' && code[i + 1]! >= '0' && code[i + 1]! <= '9')) {
+    if (digit || (c === '.' && text[i + 1]! >= '0' && text[i + 1]! <= '9')) {
       JS_NUMBER.lastIndex = i;
-      const found = JS_NUMBER.exec(code);
+      const found = JS_NUMBER.exec(text);
       const end = found ? i + found[0].length : i + 1;
       out.add(i, end, 'number');
       i = end;
@@ -444,10 +710,10 @@ function lexScript(code: string, ts: boolean): HighlightSpan[] {
     }
 
     IDENT.lastIndex = i;
-    const word = IDENT.exec(code)?.[0];
+    const word = IDENT.exec(text)?.[0];
     if (word !== undefined) {
       const end = i + word.length;
-      const token = member ? memberToken(code, end) : scriptWord(code, word, end, ts, lastKeyword);
+      const token = member ? memberToken(text, end) : scriptWord(text, word, end, ts, lastKeyword);
       if (token !== undefined) {
         out.add(i, end, token);
       }
@@ -461,7 +727,7 @@ function lexScript(code: string, ts: boolean): HighlightSpan[] {
 
     // punctuation and operators: a `.` makes the next name a member, a closer ends
     // an operand, and anything else expects one
-    member = c === '.' && code[i - 1] !== '.' && code[i + 1] !== '.';
+    member = c === '.' && text[i - 1] !== '.' && text[i + 1] !== '.';
     operand = c !== ')' && c !== ']';
     if (c !== '.') {
       lastKeyword = '';
@@ -469,7 +735,23 @@ function lexScript(code: string, ts: boolean): HighlightSpan[] {
     i++;
   }
 
-  return out.list;
+  const template = tmplFrom >= 0;
+  const same =
+    !from.first &&
+    comment === from.comment &&
+    depth === from.depth &&
+    lastKeyword === from.lastKeyword &&
+    member === from.member &&
+    operand === from.operand &&
+    quote === from.quote &&
+    template === from.template &&
+    sameHoles(holes, from.holes);
+  return {
+    spans: out.list,
+    state: same
+      ? from
+      : { comment, depth, first: false, holes, lastKeyword, member, operand, quote, template },
+  };
 }
 
 /**
@@ -625,24 +907,43 @@ const JSON_NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const JSON_WORD = /[^\s{}[\],:"/]+/y;
 
 /**
- * JSON, with the comments JSONC allows -- the format sigil's own config is read in.
+ * One line of JSON, with the comments JSONC allows -- the format sigil's own config
+ * is read in.
  *
  * A string followed by a `:` is a `property`, `true`, `false` and `null` are
  * constants, and anything JSON has no reading of is `invalid`, so a stray word or a
  * single-quoted string shows where a file stopped being JSON. An unclosed string is
- * a string to the end of its line.
+ * a string to the end of its line. A `:` is looked for past the string's own line, on
+ * the next one, which is what makes a line depend on the one after it: a key with its
+ * colon two blank lines down is read as a string.
  *
- * @param code - The JSON.
- * @returns The spans.
+ * @param text - The line, without its line break.
+ * @param comment - Whether the line before it left a block comment open.
+ * @param next - The line after it, if there is one.
+ * @returns The spans, as offsets into the line, and whether a block comment is open.
  */
-function lexJson(code: string): HighlightSpan[] {
+function lexJsonLine(
+  text: string,
+  comment: boolean,
+  next: string | undefined
+): { spans: HighlightSpan[]; state: boolean } {
   const out = new Spans();
-  const n = code.length;
+  const n = text.length;
   let i = 0;
 
+  if (comment) {
+    const close = text.indexOf('*/');
+    if (close === -1) {
+      out.add(0, n + 1, 'comment');
+      return { spans: out.list, state: true };
+    }
+    out.add(0, close + 2, 'comment');
+    i = close + 2;
+  }
+
   while (i < n) {
-    const c = code[i]!;
-    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+    const c = text[i]!;
+    if (c === ' ' || c === '\t' || c === '\r') {
       i++;
       continue;
     }
@@ -650,27 +951,44 @@ function lexJson(code: string): HighlightSpan[] {
       i++;
       continue;
     }
-    if (c === '/' && (code[i + 1] === '/' || code[i + 1] === '*')) {
-      const close = code[i + 1] === '/' ? lineEnd(code, i) : code.indexOf('*/', i + 2);
-      const end = close === -1 ? n : code[i + 1] === '/' ? close : close + 2;
-      out.add(i, end, 'comment');
-      i = end;
+    if (c === '/' && (text[i + 1] === '/' || text[i + 1] === '*')) {
+      if (text[i + 1] === '/') {
+        out.add(i, n, 'comment');
+        i = n;
+        continue;
+      }
+      const close = text.indexOf('*/', i + 2);
+      if (close === -1) {
+        out.add(i, n + 1, 'comment');
+        return { spans: out.list, state: true };
+      }
+      out.add(i, close + 2, 'comment');
+      i = close + 2;
       continue;
     }
     if (c === '"') {
-      const end = scanQuoted(code, i, '"');
+      const end = scanQuoted(text, i, '"');
       let j = end;
-      while (code[j] === ' ' || code[j] === '\t' || code[j] === '\r' || code[j] === '\n') {
+      while (text[j] === ' ' || text[j] === '\t' || text[j] === '\r') {
         j++;
       }
-      out.add(i, end, code[j] === ':' ? 'property' : 'string');
+      let colon = text[j] === ':';
+      if (j >= n && next !== undefined) {
+        // nothing but space after the string: the colon may start the next line
+        let k = 0;
+        while (next[k] === ' ' || next[k] === '\t' || next[k] === '\r') {
+          k++;
+        }
+        colon = next[k] === ':';
+      }
+      out.add(i, end, colon ? 'property' : 'string');
       i = end;
       continue;
     }
     JSON_NUMBER.lastIndex = i;
-    const number = JSON_NUMBER.exec(code)?.[0];
+    const number = JSON_NUMBER.exec(text)?.[0];
     JSON_WORD.lastIndex = i;
-    const word = JSON_WORD.exec(code)?.[0] ?? c;
+    const word = JSON_WORD.exec(text)?.[0] ?? c;
     const end = i + word.length;
     if (number !== undefined && number.length === word.length) {
       out.add(i, end, 'number');
@@ -682,7 +1000,7 @@ function lexJson(code: string): HighlightSpan[] {
     i = end;
   }
 
-  return out.list;
+  return { spans: out.list, state: false };
 }
 
 // -- shell ------------------------------------------------------------------------
@@ -1065,7 +1383,7 @@ const YAML_NUMBER =
   /^[-+]?(?:\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|0x[\da-fA-F]+|0o[0-7]+|\.inf|\.Inf|\.INF|\.nan|\.NaN|\.NAN)$/;
 
 /**
- * YAML, line by line.
+ * One line of YAML.
  *
  * A key before its `:` is a `property`, a quoted scalar a string, a plain one a
  * `constant` or a `number` where it reads as one and nothing otherwise, an anchor and
@@ -1075,76 +1393,67 @@ const YAML_NUMBER =
  * quoted scalar folded over several lines, which is a string to the end of its first,
  * and the `?` complex key.
  *
- * @param code - The YAML.
- * @returns The spans.
+ * @param code - The line, without its line break.
+ * @param block - The indentation of the line that opened the block scalar this line
+ *   may be in, or -1 outside one.
+ * @returns The spans, as offsets into the line, and the block scalar left open.
  */
-function lexYaml(code: string): HighlightSpan[] {
+function lexYamlLine(code: string, block: number): { spans: HighlightSpan[]; state: number } {
   const out = new Spans();
-  const n = code.length;
-  /** The indentation of the line that opened a block scalar, or -1 outside one. */
-  let block = -1;
-  let start = 0;
-
-  while (start <= n) {
-    const end = lineEnd(code, start);
-    let i = start;
-    while (code[i] === ' ') {
-      i++;
-    }
-    const indent = i - start;
-    let stop = end;
-    while (stop > i && isBlank(code[stop - 1])) {
-      stop--;
-    }
-
-    if (block >= 0) {
-      if (i >= stop || indent > block) {
-        out.add(i, stop, 'string');
-        start = end + 1;
-        continue;
-      }
-      block = -1;
-    }
-
-    if ((code.startsWith('---', i) || code.startsWith('...', i)) && indent === 0) {
-      const after = code[i + 3];
-      if (after === undefined || after === '\n' || isBlank(after)) {
-        out.add(i, i + 3, 'meta');
-        i += 3;
-      }
-    }
-
-    // `- ` list markers, any number of them
-    for (;;) {
-      while (isBlank(code[i])) {
-        i++;
-      }
-      if (code[i] === '-' && (i + 1 >= stop || isBlank(code[i + 1]))) {
-        i++;
-      } else {
-        break;
-      }
-    }
-
-    if (code[i] === '#') {
-      out.add(i, stop, 'comment');
-      start = end + 1;
-      continue;
-    }
-
-    // a block scalar ends at the first line indented no deeper than the node
-    // that holds it: the key, whose column is past any `- ` markers -- so in
-    // `- run: |` the item's next key, `env:`, ends it -- or, for a bare `- |`
-    // with no key, the line itself
-    const keyAt = i;
-    i = yamlKey(code, i, stop, out);
-    if (yamlValue(code, i, stop, out)) {
-      block = i > keyAt ? keyAt - start : indent;
-    }
-    start = end + 1;
+  const end = code.length;
+  let i = 0;
+  while (code[i] === ' ') {
+    i++;
+  }
+  const indent = i;
+  let stop = end;
+  while (stop > i && isBlank(code[stop - 1])) {
+    stop--;
   }
 
-  return out.list;
+  if (block >= 0) {
+    if (i >= stop || indent > block) {
+      out.add(i, stop, 'string');
+      return { spans: out.list, state: block };
+    }
+    block = -1;
+  }
+
+  if ((code.startsWith('---', i) || code.startsWith('...', i)) && indent === 0) {
+    const after = code[i + 3];
+    if (after === undefined || isBlank(after)) {
+      out.add(i, i + 3, 'meta');
+      i += 3;
+    }
+  }
+
+  // `- ` list markers, any number of them
+  for (;;) {
+    while (isBlank(code[i])) {
+      i++;
+    }
+    if (code[i] === '-' && (i + 1 >= stop || isBlank(code[i + 1]))) {
+      i++;
+    } else {
+      break;
+    }
+  }
+
+  if (code[i] === '#') {
+    out.add(i, stop, 'comment');
+    return { spans: out.list, state: block };
+  }
+
+  // a block scalar ends at the first line indented no deeper than the node
+  // that holds it: the key, whose column is past any `- ` markers -- so in
+  // `- run: |` the item's next key, `env:`, ends it -- or, for a bare `- |`
+  // with no key, the line itself
+  const keyAt = i;
+  i = yamlKey(code, i, stop, out);
+  if (yamlValue(code, i, stop, out)) {
+    block = i > keyAt ? keyAt : indent;
+  }
+  return { spans: out.list, state: block };
 }
 
 /**
@@ -1409,7 +1718,7 @@ function fencedBlock(code: string, start: number, end: number, fence: string, ou
 
   const bodyEnd = close === -1 ? n : Math.max(bodyStart, close - 1);
   if (language !== undefined && language !== 'markdown') {
-    for (const span of LEXERS[language](code.slice(bodyStart, bodyEnd))) {
+    for (const span of lexWhole(language, code.slice(bodyStart, bodyEnd))) {
       out.add(bodyStart + span.start, bodyStart + span.end, span.token);
     }
   } else {
@@ -1590,7 +1899,7 @@ const DIFF_META =
   /^(?:diff |index |new file mode|deleted file mode|old mode|new mode|similarity index|dissimilarity index|rename from|rename to|copy from|copy to|Binary files )/;
 
 /**
- * A unified diff, as `diff -u` and `git diff` print it.
+ * One line of a unified diff, as `diff -u` and `git diff` print it.
  *
  * An added line is `inserted`, a removed one `deleted`, a file header -- `---`
  * followed by `+++`, which is what tells it from a removed line that starts `--` --
@@ -1598,41 +1907,40 @@ const DIFF_META =
  * after it plain, and `\ No newline at end of file` a `comment`. The diff view draws
  * a patch itself; this is for a patch in a text area, a document or a pager.
  *
- * @param code - The patch.
- * @returns The spans.
+ * The one lexer whose answer for a line depends on the line after it: a `---` is a
+ * header only when a `+++` follows, so it reads `next`.
+ *
+ * @param text - The line, without its line break.
+ * @param header - Whether this line is the `+++` of a header whose `---` was the line before.
+ * @param next - The line after it, if there is one.
+ * @returns The spans, as offsets into the line, and whether the next line is a `+++`.
  */
-function lexDiff(code: string): HighlightSpan[] {
+function lexDiffLine(
+  text: string,
+  header: boolean,
+  next: string | undefined
+): { spans: HighlightSpan[]; state: boolean } {
   const out = new Spans();
-  const n = code.length;
-  let start = 0;
-  /** Whether this line is the `+++` of a header whose `---` was the line before. */
-  let header = false;
+  const end = text.length;
+  let opens = false;
 
-  while (start < n) {
-    const end = lineEnd(code, start);
-    const line = code.slice(start, end);
-    const next = end + 1;
-
-    if (header) {
-      out.add(start, end, 'meta');
-      header = false;
-    } else if (line.startsWith('--- ') && code.startsWith('+++ ', next)) {
-      out.add(start, end, 'meta');
-      header = true;
-    } else if (line.startsWith('@@')) {
-      const close = line.indexOf('@@', 2);
-      out.add(start, close === -1 ? end : start + close + 2, 'hunk');
-    } else if (line[0] === '+') {
-      out.add(start, end, 'inserted');
-    } else if (line[0] === '-') {
-      out.add(start, end, 'deleted');
-    } else if (line[0] === '\\') {
-      out.add(start, end, 'comment');
-    } else if (DIFF_META.test(line)) {
-      out.add(start, end, 'meta');
-    }
-    start = next;
+  if (header) {
+    out.add(0, end, 'meta');
+  } else if (text.startsWith('--- ') && next !== undefined && next.startsWith('+++ ')) {
+    out.add(0, end, 'meta');
+    opens = true;
+  } else if (text.startsWith('@@')) {
+    const close = text.indexOf('@@', 2);
+    out.add(0, close === -1 ? end : close + 2, 'hunk');
+  } else if (text[0] === '+') {
+    out.add(0, end, 'inserted');
+  } else if (text[0] === '-') {
+    out.add(0, end, 'deleted');
+  } else if (text[0] === '\\') {
+    out.add(0, end, 'comment');
+  } else if (DIFF_META.test(text)) {
+    out.add(0, end, 'meta');
   }
 
-  return out.list;
+  return { spans: out.list, state: opens };
 }

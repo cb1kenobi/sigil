@@ -15785,9 +15785,13 @@ was reached, the measurements and the sabotage pass are in
   frame reads the spans of the lines it draws; a name is checked once, through
   `tokensOf()` itself. Over 50,000 lines with a regex highlighter a keystroke costs
   **about 20ms**, half of it the hook: a whole-value hook is O(value) by
-  definition, and an incremental one -- the lines that changed, and the state at
-  the start of them -- is SIG-289's to design, since it is the highlighter that
-  knows what state it carries.
+  definition. A highlighter that carries `lines` -- `highlightCode()` does, for
+  JavaScript, TypeScript, JSON, YAML and a diff -- is driven a line at a time
+  instead: the area keeps the state each line starts in and the spans of each line
+  as offsets into the line, and an edit lexes the lines it changed and as many
+  after as it takes to reach one that ends in the state it ended in before
+  (SIG-382, under "Syntax highlighting" below). A highlighter without it, or for
+  a language it cannot read that way, is asked for the whole value as above.
 - **The keys: Enter is a newline, Tab is the ring's unless `tab` says what it
   types, and Escape and Shift-Tab are never the area's.** A form needs Tab to
   leave a field, and an editor needs it to indent, so the answer is the app's and
@@ -15941,8 +15945,8 @@ was reached, the measurements and the sabotage pass are in
   claimed, the prompt's own case. Three more on `pastedBlock()`'s pattern -- a tab
   dropped, a line break dropped, nothing dropped -- each fail the prompt's tests.
 - **Not done:** undo; soft wrap; `charLimit`; select-all, a double-click word and
-  a scroll bar; indenting a selection with Tab; an incremental highlight; and
-  `multiline()` onto the element.
+  a scroll bar; indenting a selection with Tab; an incremental highlight for the
+  shell and Markdown (SIG-382 did the rest); and `multiline()` onto the element.
 
 ### Syntax highlighting: a lexer per language, and one seam for four components (SIG-289)
 
@@ -16061,14 +16065,147 @@ measurements, the review findings and the sabotage pass are in
   one.** The order is what the text area's filing assumes ("a highlighter emits its
   spans in order, so that is almost always a step or two"), and the merge is why an
   invalid run in JSON is one span rather than one per character.
-- **Measured, as of this change, on node 26.10 on arm64 macOS.** 1.93 MB of this
+- **Measured, as of SIG-289, on node 26.10 on arm64 macOS.** 1.93 MB of this
   repository's TypeScript, 52,603 lines, in about 28 ms; this file, 844 kB of
-  Markdown, in about 16 ms. So over the text area's 50,000 lines a keystroke costs
-  what the regex highlighter its entry measured costs, about 20 ms, and an
-  incremental highlight -- the lines that changed and the state at the start of
-  them -- is still the way under that. It is a follow-up (SIG-382): the lexers carry
-  their state in locals today, and lifting it into something a line can resume from
-  changes every one of them.
+  Markdown, in about 16 ms. So over the text area's 50,000 lines a keystroke cost
+  what the regex highlighter its entry measured costs, about 20 ms, which is what
+  "An incremental highlight" below is the way under.
+- **An incremental highlight: a `Highlighter` may carry `lines`, and the text area
+  reads it (SIG-382).** An edit now lexes the lines it changed and as many after
+  them as it takes to reach one that ends in the state it ended in before, which
+  over 50,000 lines of TypeScript is **one line**, and a keystroke in the editor's
+  50,000-line file is **0.6 ms against 24 ms** (see the measurements below). The
+  decisions, in the order the ticket asked them:
+
+  - **The seam is a property of the function, not a second prop and not a second
+    type to pass.** `Highlighter` is an interface now: the same
+    `(code, lang?) => spans`, plus an optional `lines`, a `LineLexer` --
+    `{ start(lang), line(text, state, next?), equal?(a, b), peeks?(state) }`, in
+    `token.ts` beside it. A plain function is still a `Highlighter` and every seam
+    that takes one takes it as before (the whole existing suite passed unedited),
+    and a highlighter with `lines` is _still callable_ with the whole value, so
+    `markdown()`, `diff()`, `codeView()` and `multiline()` -- which have no use for
+    state, since each hands over a value that is read once -- keep calling it and
+    never see the property. Only `TextArea()` reads `lines`. So an app passes
+    `highlight: highlightCode` exactly as it did and gets the incremental path for
+    the languages that have one, with nothing to switch on. A separate prop was
+    refused because it would have been a second thing to keep in agreement with
+    `highlight` and `lang`, and an either-or `highlight` because the four seams
+    that only ever want the whole value would each have had to unwrap it.
+  - **`start(lang)` answers `undefined` for a language it cannot read a line at a
+    time**, and the area then asks the whole function, as it always did. That is
+    what lets one highlighter be incremental for some languages and whole for
+    the rest, which `highlightCode()` is today: JavaScript, TypeScript, JSON, YAML
+    and a diff are read a line at a time and the shell and Markdown are one pass
+    over the value, below.
+  - **A line's spans are offsets into the line, and one past its end is its line
+    break.** Line-relative is the point: an edit above a line moves nothing the
+    area has filed for it, where a span into the whole value shifts every offset
+    after the edit and the filing would be redone for all of them. A token that
+    runs on over a break ends at `text.length + 1` and its next piece starts at `0`
+    with the same token, so a block comment over three lines is three spans and the
+    whole value joins them by adjacency -- which `Spans` already did, so
+    `highlightCode(code)` is byte for byte what it was. That is the contract an
+    external highlighter writes to, and it is the whole of it.
+  - **The whole-value answer is the line answer folded, so they cannot disagree.**
+    `highlightCode()` for those five languages is `lexLines()` over their
+    `LineLexer`, the one definition: there is no second lexer to drift from the
+    first, which is the failure `scanQuoted` and `calledAt` being shared already
+    avoid. Checked against the old whole-document lexers kept in a scratch copy:
+    every one of this repository's 2,575 JavaScript, TypeScript, JSON, YAML, diff,
+    Markdown and shell files, and 20,000 random programs per language built from
+    each lexer's own punctuation, agree span for span except where a deliberate
+    difference below says otherwise. The Markdown and shell random inputs are in
+    that count because a fenced block is lexed by the lexers that moved.
+  - **The state is an immutable value with an equality, and the default equality
+    is `Object.is`.** That is what makes `equal` unnecessary for a lexer whose
+    state is a number or a boolean -- YAML's is the indentation of the open block
+    scalar, a diff's and JSON's a boolean -- and for one that hands back the
+    object it was given while nothing changed, which the script lexer does. The
+    script state is the five things its old locals carried across a line break
+    (`operand`, `lastKeyword`, `member`, brace `depth` and the `${` holes) and the
+    four that cross a line break themselves (an open block comment, template text,
+    a string whose line ended in a backslash, and the one line a `#!` may be on).
+    **The holes are a persistent list rather than an array**, because an array is
+    copied to be changed and `${` on every line of a file is a stack as deep as the
+    file: the first version copied it and `linear time` in `highlight.test.ts`
+    caught it at 188x for 8x the input.
+  - **A line that depends on the line after it says so with `peeks(state)`.** A
+    `---` is a diff's file header only when a `+++` follows, and a JSON string is a
+    key when its colon is first on the next line, so those two lines read `next`
+    and the area re-lexes the line above an edit when the state there peeks --
+    `first - 1` rather than `first`, one more line lexed per keystroke in those two
+    languages and none in the others. It is one line of reach on purpose: a JSON
+    key whose colon is two blank lines down was a property when the whole value was
+    read and is a string now, which is the one deliberate difference a lexer has
+    from its old self besides the next.
+  - **Where `lines` and the old lexers deliberately differ.** A regular expression
+    that ends in a backslash before a line break used to be carried over it as one
+    span (`/a\<newline>b/`), which no JavaScript engine reads as a regular
+    expression, and is a failed regular expression now; and a JSON string that ends
+    in a backslash before a line break no longer continues onto the next line, since
+    JSON has no such string. Both are the fuzz's two exclusions, and a string in
+    JavaScript still continues over a backslash and a break.
+  - **Whole-value reading is about 30% slower for the five languages and nothing
+    is slower for the others.** 5.7 MB of this repository's TypeScript, 146,686
+    lines, took **50.6 ms to 51.9 ms** before and takes **66.5 ms to 68.4 ms**
+    after, three runs each on an otherwise loaded machine: an object for the line's
+    answer, one for its spans and one for its state, per line. It is what a
+    per-line protocol costs and it is paid by the seams that read a value once, in
+    tens of microseconds for anything a screen shows. Not chased: the incremental
+    path is what makes the number matter less, and an allocation-free line protocol
+    would be a worse interface for an external implementer to write to.
+  - **The area keeps one state and one list of spans per line, spliced on an
+    edit.** `begun[i]` is the state line `i` starts in, `spans[i]` is what was said
+    of it. An edit that replaces `n` lines with `m` splices both -- a `concat` over
+    `slice`s, which is the area's own rule for the paste that overflowed the stack,
+    and holey so a line nothing marked costs nothing -- and lexes from the first
+    changed line, stopping at the first line **past the edit** that starts in the
+    state it started in before. Past the edit, not past the first line: a line
+    inside it is new and has no state to compare. A name is checked once through
+    `tokensOf()` and a layer made once per token, as the whole-value path did, and
+    both are the same two functions now.
+  - **How a tree-sitter highlighter (SIG-380) fits, and what it will have to ask
+    for.** It is a `Highlighter` that carries `lines`, and nothing in core changes
+    to let one exist: `start(lang)` answers `undefined` for a language it has no
+    grammar for (the area then uses its whole-value function), and a state for one
+    it has. What a state _is_ for a parser is the part to design, because a
+    grammar's unit is a tree and the seam's is a line. The honest fit is a state
+    that names a position in a parse the highlighter keeps in its own session --
+    `{ session, row }` -- with `line(text, state)` answering the spans its
+    highlight query gives for that row of the tree, and noticing that the row it is
+    handed differs from the row it parsed and re-parsing incrementally from there
+    with `tree.edit()`. `equal` then asks whether the capture state at the end of
+    the row is the one it was, which is the stopping rule tree-sitter's own
+    `changed_ranges()` computes, and `peeks` is `false` since a query sees the
+    whole tree. What the seam does not hand it is the edit as an edit --
+    `(first, removed, inserted)` -- so a highlighter has to recover from the rows it
+    is shown what `tree.edit()` takes; and a pure `line()` is a contract a session
+    bends. Both are known limits rather than surprises: if SIG-380 finds the
+    recovery too clumsy the extension is an optional `edited?(state, first,
+    removed, inserted)` that the area calls before it re-lexes, which is additive
+    and breaks no lexer written to this seam, and it was not added here because
+    nothing could exercise it. What it cannot be is asynchronous, for the reason
+    the first entry above gives.
+  - **Not done: the shell and Markdown.** `start()` answers `undefined` for them
+    and a text area over either is read whole, as before. The shell keeps a stack
+    of what each open parenthesis was, a queue of here-document delimiters that
+    has become the next line's body, whether it is inside a single or a
+    double-quoted string and the `${`/`finder()` memos that keep it linear --
+    several times what the script lexer carries, in a lexer that is itself 350
+    lines of locals closing over `code`. Markdown embeds the other lexers in a
+    fence, so its state is a fence and the _inner_ lexer's state, which only
+    exists once the shell has one; and its HTML comment and inline scans read
+    across lines. They are the next two tickets, in that order, and each is a
+    port of one function to the same protocol with the same differential check.
+  - **Measured, as of this change, on node 26.10 on arm64 macOS, under load.** A
+    keystroke in the middle of the editor example's 50,000-line TypeScript file:
+    **median 24.0 ms** before (23.9 to 24.4 over five runs of forty, floor 23.0)
+    and **0.60 ms** after (0.59 to 0.61, floor 0.51), against 0.54 ms for the same
+    file with no highlighter at all -- the frame, the layout, and the edit itself.
+    The first lex of the whole file is unchanged in kind and about 30% slower in
+    cost, as above.
+
 - **What each language does not read**, written on its lexer rather than repeated
   here: JSX tags, the command inside a backquoted shell substitution, a YAML scalar
   quoted over several lines, an indented Markdown code block. Each is drawn as
