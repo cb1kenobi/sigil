@@ -992,6 +992,33 @@ describe('a pager over a document that grows', () => {
       expect(rows().at(-1)).to.equal('line 19');
     });
 
+    it('should not show a line that arrives once a bad pattern has been tried', () => {
+      const { pager } = growing({ search: 'regex' }, 3);
+      pager.filter('line 1');
+      pager.filter('a(');
+      pager.append(['other']);
+      expect(pager.shownCount).to.equal(1);
+    });
+
+    it('should keep the line a search is on when the lines shown change under it', () => {
+      const { pager, key } = growing({}, 20, { width: 40 });
+      pager.search('line');
+      key('n');
+      key('n');
+      expect(pager.current).to.equal(2);
+      pager.accept((line) => line !== 'line 1');
+      expect(pager.matchCount).to.equal(19);
+      expect(pager.current).to.equal(1);
+    });
+
+    it('should draw every line again when a filter that hid most of them is cleared', () => {
+      const { pager, rows } = growing({}, 5, { height: 8, width: 40 });
+      pager.filter('line 1');
+      expect(rows().filter(Boolean)).to.deep.equal(['line 1']);
+      pager.filter('');
+      expect(rows().filter(Boolean)).to.have.length(5);
+    });
+
     it('should extend a search over a filtered line that arrives', () => {
       const { pager } = growing({}, 3);
       pager.filter('x');
@@ -1113,6 +1140,23 @@ describe('a pager over a document that grows', () => {
       expect(flagged()).to.deep.equal(['line 10']);
     });
 
+    it('should count lines from the first ever added, though the oldest have gone', () => {
+      const asked: number[] = [];
+      const { pager } = growing(
+        {
+          lineClass: (_, index) => {
+            asked.push(index);
+            return undefined;
+          },
+          maxLines: 2,
+        },
+        2
+      );
+      pager.append(['c']);
+      pager.append(['d']);
+      expect(asked).to.deep.equal([0, 1, 2, 3]);
+    });
+
     it('should refuse what is not a function', () => {
       expect(() => createPager({ content: [], lineClass: 'x' as never })).to.throw(TypeError);
     });
@@ -1189,10 +1233,10 @@ describe('a pager over a document that grows', () => {
       expect(rows().slice(0, 4)).to.deep.equal(['11 line 11', '13 line 12', '14 line 14', '']);
     });
 
-    it('should widen the gutter when the numbers outgrow it, and refold for the room', () => {
+    it('should widen the gutter when the numbers outgrow it, and refold for the room it took', () => {
       const { pager, rows, key } = growing({ lineNumbers: true, wrap: true }, 98, {
         width: 12,
-        height: 4,
+        height: 5,
       });
       pager.append(['aaaaaaaaaaaaaaaa']);
       key('G');
@@ -1200,11 +1244,8 @@ describe('a pager over a document that grows', () => {
       expect(rows().slice(-2)).to.deep.equal(['99 aaaaaaaa', '   aaaaaaaa']);
       pager.append(['b']);
       key('G');
-      // three digits now, so seven columns
-      expect(rows().at(-1)).to.equal('100 b');
-      key('k');
-      key('k');
-      expect(rows().join('|')).to.contain('aaaaaaa');
+      // three digits now, so seven columns, and the long line is three rows
+      expect(rows().slice(-4)).to.deep.equal([' 99 aaaaaaa', '    aaaaaaa', '    aa', '100 b']);
     });
 
     it('should refuse a cap that is not a positive integer', () => {
