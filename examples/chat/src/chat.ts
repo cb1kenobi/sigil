@@ -274,8 +274,6 @@ export function useChat(): Chat {
 
   const add = (message: Message): void => {
     messages.set([...messages.get(), message]);
-    // sending, and what the app says in answer, are what the reader came to see
-    following.set(true);
   };
   const note = (text: string, tone: Note['tone'] = 'info'): void => {
     add({ id: id++, kind: 'note', text, tone });
@@ -377,8 +375,7 @@ export function useChat(): Chat {
         note('The conversation is cleared.');
         break;
       }
-      case '/exit':
-      case '/quit': {
+      case '/exit': {
         app.exit(0);
         break;
       }
@@ -458,6 +455,10 @@ export function useChat(): Chat {
     onExit: () => app.exit(0),
     onSubmit: (line) => {
       const text = line.replace(/\s+$/, '');
+      // what you send, and what a command answers, is what you came to see. A reply that
+      // starts later is not: it is added to a transcript the reader may have scrolled away
+      // from, and must not take them back to the end
+      following.set(true);
       if (text.startsWith('/')) {
         run(text);
       } else {

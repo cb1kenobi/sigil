@@ -2086,9 +2086,12 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   to follow.** `ScrollBox`'s own: scrolling up stops it, reaching the bottom resumes,
   and the `State` it is written to is what the header's `scrolled up` is read from, so
   the app has no range arithmetic. PageUp and PageDown are fallbacks, as the cloud
-  shell's are, because the line has the focus. A send writes `true` to it: you sent a
-  message to see what comes back, and a reply that arrived under a transcript still
-  scrolled to last week would be one nobody saw.
+  shell's are, because the line has the focus. A submit -- a message or a
+  command -- writes `true` to it: you sent it to see what comes back, and a reply that
+  arrived under a transcript still scrolled to last week would be one nobody saw. A
+  reply that **starts** later does not: it is added to a transcript the reader may have
+  scrolled away from while an earlier reply was arriving, and following then took them back
+  to the end (found by review round 1, with a second message queued behind the first).
 - **The commands complete on a leading `/` and nowhere else.** `completeCommand()` is
   a provider that answers `undefined` for a line that does not start with a slash, so a
   message of prose never opens a popup under the word being typed, and it answers
@@ -2102,7 +2105,8 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   `replHistoryFile('chat')`, so Up recalls your last message and the assistant's replies
   are not in it, and a command is, as in any shell. A multiline message is one entry and
   comes back as its rows. `examples.test.ts` points the state directory at a
-  directory that is removed, and the unit tests give each mount its own file.
+  directory that is removed, and the unit tests keep the history in memory but for the
+  one that reads a file back.
 - **`q` is a letter and leaving is `/exit` or Ctrl-D.** `appOptions` is `quitKey: false`,
   as the cloud shell's is, and `examples.test.ts` has a `QUIT` row for the contract's `q`:
   `/exit` and Enter, which goes through the completion popup that the slash opens.

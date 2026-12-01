@@ -377,6 +377,25 @@ for (const [syntax, root] of [
         expect(newest(chat.rows())).toContain('message to me');
       });
 
+      it('should stay where it is when a queued reply starts under a reader who scrolled up', async () => {
+        const chat = await mount(root, { pace: 6, rows: 24 });
+        await chat.say('write me some code');
+        await chat.say('hello');
+        await chat.type('hello');
+        await chat.press(KEYS.enter);
+        await chat.until((s) => s.includes('canned'), 'the first words');
+        // one waiting its turn, whose reply starts when this one is done
+        await chat.type('table');
+        await chat.press(KEYS.enter);
+        await chat.press(KEYS.pageUp);
+        const paused = chat.rows();
+        expect(paused[0]).toContain('scrolled up');
+        await chat.idle();
+
+        expect(chat.rows()[0]).toContain('scrolled up');
+        expect(chat.rows().slice(1, 6).map(said)).toEqual(paused.slice(1, 6).map(said));
+      });
+
       it('should follow the end again when you send a message', async () => {
         const chat = await mount(root, { rows: 24 });
         await chat.say('write me some code');
@@ -620,8 +639,9 @@ for (const [syntax, root] of [
       });
 
       it('should clear the conversation on /clear, and stop a reply that is arriving', async () => {
-        const chat = await mount(root, { pace: 10 });
-        await chat.say('/model sigil-mini');
+        // at a pace that would take longer than a wait for the line to be free: a reply that
+        // was not stopped is the line saying `Replying.` for seconds
+        const chat = await mount(root, { pace: 40 });
         await chat.type('write me some code');
         await chat.press(KEYS.enter);
         await chat.until((s) => s.includes('debounce'), 'the first words');
@@ -630,13 +650,13 @@ for (const [syntax, root] of [
         await chat.press(KEYS.enter);
         await chat.type('/clear');
         await chat.press(KEYS.enter);
-        const cleared = await chat.idle();
+        const cleared = await chat.until((s) => s.includes(KEYS_HINT), 'the line to be free');
 
         expect(bubbles(chat.rows())).toHaveLength(0);
         expect(cleared).toContain('The conversation is cleared.');
         expect(cleared).not.toContain('write me some code');
         // and nothing that was arriving lands in the new one
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await new Promise((resolve) => setTimeout(resolve, 200));
         await chat.settle();
         expect(chat.screen()).not.toContain('debounce');
         expect(chat.screen()).not.toContain('simulated assistant: my replies');
