@@ -17814,7 +17814,8 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   (a non-integer is `1`) reads a value `process.exitCode` already holds, where a code
   somebody passed is wrong at the call that passed it, with a stack that points there, and
   coercing would make `exit(1.5)` a quiet failure code nobody asked for. The throw is
-  before `exit()`'s latch, so a refused call does not use up the first one. Every code
+  before `exit()`'s latch, so a refused call does not use up the first one, and a bad
+  code throws even when the app is already exiting, where the call used to be a no-op. Every code
   `runApp()` itself passes -- 1, 130, 129, the quit key's -- is an integer, so no exit path
   of its own is touched; a caller whose code comes from arithmetic is the one this moves,
   and it was already a `TypeError` at `end()`. Only integers are checked, not the range
@@ -17833,12 +17834,17 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   and it is the other lines' end that decides. A line that starts when nothing is running
   begins a new overlap and restores as ever. The other two options in the ticket, queueing a
   second `run()` and refusing it, change what a host that wanted lines to overlap sees,
-  which the SIG-751 test pins as supported. **The limit:** `process.exitCode` is one value, so
-  two lines running at once still share it while they run. Each clears it as it starts and
-  reads it as its own `main()` returns, so a code one line has set and the other has not
-  yet read is seen by both, and `lastExitCode` is the one of whichever line finished last. A
+  which the SIG-751 test pins as supported. A line that finishes while another still runs
+  **clears** the code rather than leaving its own, since the one still running began with it
+  cleared and must not read a failure that was not its own as its result (found in review:
+  a mistyped line during a long command reported the long one as a usage error). **The
+  limit:** `process.exitCode` is one value, so two lines running at once still share it while
+  they run. Each clears it as it starts and reads it as its own `main()` returns, so a code
+  one line has set that the other has not yet read is seen by it, and starting or finishing
+  clears it under the other; `lastExitCode` is the one of whichever line finished last. A
   host that needs a line's own code runs lines one at a time, as `commandRepl()` and
-  cloud-shell do. Covered by `test/components/command-line.test.ts`, both finishing orders.
+  cloud-shell do. Covered by `test/components/command-line.test.ts`: both finishing orders,
+  a failure during a running line, and an `end()` inside an overlap.
 
 - **`run()` resolves with `{ exitCode, format, value }`, and the value is what the
   command's `run()` returned (SIG-751).** A host that wants to draw what a command

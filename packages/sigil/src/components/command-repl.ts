@@ -359,6 +359,10 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
         // process exits with, and this is the later write than the line's own
         if (--running === 0) {
           process.exitCode = endings === startedAt ? saved : ended;
+        } else {
+          // a line still running began with the code cleared, and must not read this
+          // one's failure as its own
+          process.exitCode = undefined;
         }
       }
     },

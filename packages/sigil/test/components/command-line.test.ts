@@ -389,6 +389,12 @@ describe('commandLine()', () => {
         release: (name) => gates.get(name)?.(),
         schema: {
           commands: {
+            // fails, and does not wait
+            fail: {
+              run(): void {
+                process.exitCode = 7;
+              },
+            },
             hold: {
               args: ['<name>'],
               async run(state: ParseState): Promise<void> {
@@ -428,6 +434,36 @@ describe('commandLine()', () => {
         expect(process.exitCode).toBe(3);
       });
     }
+
+    it("should not read a line's failure as the result of one that is still running", async () => {
+      const { release, schema } = gated();
+      const line = await commandLine({ schema });
+      const slow = line.run('hold a');
+      await settle();
+      expect((await line.run('fail')).exitCode).toBe(7);
+      release('a');
+
+      // the failure finished during the line and was not its own
+      expect((await slow).exitCode).toBe(0);
+      expect(line.lastExitCode).toBe(0);
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should write the host's code for a line that starts after end() inside an overlap", async () => {
+      const { release, schema } = gated();
+      const line = await commandLine({ schema });
+      process.exitCode = 3;
+      const a = line.run('hold a');
+      await settle();
+      line.end(130);
+      const b = line.run('hold b');
+      await settle();
+      release('a');
+      release('b');
+      await Promise.all([a, b]);
+
+      expect(process.exitCode).toBe(130);
+    });
 
     it("should write the host's code once the last of two overlapping lines finishes after end()", async () => {
       const { release, schema } = gated();
