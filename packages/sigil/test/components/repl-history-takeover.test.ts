@@ -1,7 +1,16 @@
 import { createHistory } from '../../src/components/repl-history.js';
 import { tempDir } from '../temp.js';
-import { chmodSync, existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  chmodSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -27,10 +36,17 @@ const hooks = vi.hoisted(() => ({
   afterLockStat: undefined as (() => void) | undefined,
   /** Runs once, instead of the next unlink of a lock, and may throw. */
   beforeLockUnlink: undefined as (() => void) | undefined,
-  /** When set, the next write to a lock's descriptor throws this. */
+  /** When set, the next write to a descriptor throws this, after `writeSkips` that succeed. */
   writeFails: undefined as string | undefined,
+  writeSkips: 0,
   /** The fake times at which a lock was deleted. */
   deleted: [] as number[],
+  /** What each lock held in the instant its name came to exist, however it was made. */
+  atCreation: [] as string[],
+  /** When set, the next lock link is refused with this and made no other way. */
+  linkFails: undefined as string | undefined,
+  /** When set, every touch of a staged file throws this. */
+  utimesFails: undefined as string | undefined,
 }));
 
 vi.mock('../../src/util/sleep-sync.js', () => ({
@@ -61,9 +77,40 @@ vi.mock('node:fs', async (original) => {
       }
       return result;
     }) as typeof actual.statSync,
+    utimesSync: ((...args: Parameters<typeof actual.utimesSync>) => {
+      const code = hooks.utimesFails;
+      if (code !== undefined && String(args[0]).endsWith('.tmp')) {
+        throw Object.assign(new Error(code), { code });
+      }
+      return actual.utimesSync(...args);
+    }) as typeof actual.utimesSync,
+    linkSync: ((...args: Parameters<typeof actual.linkSync>) => {
+      const code = hooks.linkFails;
+      if (String(args[1]).endsWith('.lock') && code !== undefined) {
+        hooks.linkFails = undefined;
+        throw Object.assign(new Error(code), { code });
+      }
+      const result = actual.linkSync(...args);
+      if (String(args[1]).endsWith('.lock')) {
+        hooks.atCreation.push(actual.readFileSync(args[1], 'utf8'));
+      }
+      return result;
+    }) as typeof actual.linkSync,
+    openSync: ((...args: Parameters<typeof actual.openSync>) => {
+      const result = actual.openSync(...args);
+      if (String(args[0]).endsWith('.lock') && args[1] === 'wx') {
+        hooks.atCreation.push(actual.readFileSync(args[0], 'utf8'));
+      }
+      return result;
+    }) as typeof actual.openSync,
     writeSync: ((...args: Parameters<typeof actual.writeSync>) => {
-      const code = hooks.writeFails;
-      hooks.writeFails = undefined;
+      let code = hooks.writeFails;
+      if (code !== undefined && hooks.writeSkips > 0) {
+        hooks.writeSkips -= 1;
+        code = undefined;
+      } else {
+        hooks.writeFails = undefined;
+      }
       if (code !== undefined) {
         throw Object.assign(new Error(code), { code });
       }
@@ -87,7 +134,11 @@ beforeEach(() => {
   hooks.afterLockStat = undefined;
   hooks.beforeLockUnlink = undefined;
   hooks.writeFails = undefined;
+  hooks.writeSkips = 0;
   hooks.deleted = [];
+  hooks.atCreation = [];
+  hooks.linkFails = undefined;
+  hooks.utimesFails = undefined;
 });
 
 const real = process.platform;
@@ -196,5 +247,144 @@ describe('a lock that cannot be written to', () => {
     expect(errors).toHaveLength(1);
     expect(readFileSync(file, 'utf8')).toBe('"one"\n');
     expect(existsSync(`${file}.lock`)).toBe(false);
+    // and the file the token was being written to is not left behind either
+    expect(readdirSync(join(file, '..'))).toEqual([basename(file)]);
+  });
+
+  it('should be removed where it was made by create and write and the write failed', () => {
+    const file = join(tempDir('sigil-history-full-fallback-'), 'history');
+    const errors: unknown[] = [];
+    // the link is refused, so the lock is made in place, and the write into it is the
+    // second one: the first was the staged file's
+    hooks.linkFails = 'ENOTSUP';
+    hooks.writeSkips = 1;
+    hooks.writeFails = 'ENOSPC';
+
+    createHistory({ file, onError: (error) => errors.push(error) }).add('one');
+
+    expect(errors).toHaveLength(1);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(readdirSync(join(file, '..'))).toEqual([basename(file)]);
+  });
+});
+
+describe('a lock made after a wait', () => {
+  it("should not be born stale: its age is the lock's and not the wait's", () => {
+    const file = join(tempDir('sigil-history-born-stale-'), 'history');
+    const lock = `${file}.lock`;
+    // a dead process's lock, young: the waiter has to wait it out, three seconds of the
+    // fake clock, before the lock is its to take
+    writeFileSync(lock, 'dead');
+    let age = Number.NaN;
+    hooks.afterAppend = () => {
+      age = Date.now() - statSync(lock).mtimeMs;
+    };
+
+    createHistory({ file }).add('one');
+
+    // a hard link keeps the times of the file linked, which was made when the call began
+    // -- so the lock was three seconds old as it was taken, and the next waiter that
+    // looked took it over from a holder that had only just begun
+    expect(age).toBeLessThan(100);
+  });
+
+  it('should be made in place where the staged file is old and cannot be touched', () => {
+    const file = join(tempDir('sigil-history-untouchable-'), 'history');
+    writeFileSync(`${file}.lock`, 'dead');
+    hooks.utimesFails = 'EPERM';
+
+    createHistory({ file }).add('one');
+
+    // linked as it was it would be three seconds old and the next waiter would take it, so
+    // it is made where it is: by create and write, which is the one lock that is empty for
+    // an instant. (Its age is not read: the fake clock is ahead of the real mtime of a
+    // file made now.)
+    expect(hooks.atCreation).toEqual(['']);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(readdirSync(join(file, '..'))).toEqual([basename(file)]);
+  });
+
+  it('should leave nothing behind when it gives up waiting', () => {
+    const file = join(tempDir('sigil-history-gave-up-'), 'history');
+    const lock = `${file}.lock`;
+    writeFileSync(lock, 'taker');
+    // a live holder for the whole of the wait: a lock from the future is never stale
+    const future = new Date(Date.now() + 600_000);
+    utimesSync(lock, future, future);
+    const errors: unknown[] = [];
+
+    createHistory({ file, onError: (error) => errors.push(error) }).add('one');
+
+    expect(errors).toHaveLength(1);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(readdirSync(join(file, '..')).sort()).toEqual([basename(file), basename(lock)]);
+  });
+});
+
+describe('an empty lock', () => {
+  it('should never be what a waiter finds: a lock holds its token from the instant it has a name', () => {
+    const file = join(tempDir('sigil-history-never-empty-'), 'history');
+
+    createHistory({ file }).add('one');
+
+    // read inside the create and not after it, which is the window an empty lock lived in:
+    // an exclusive create and then a write is two calls, and a waiter between them read
+    // `''` -- and so did one that had read `''` from a lock that was stale, and found it
+    // equal to the new one (SIG-762)
+    expect(hooks.atCreation).toHaveLength(1);
+    expect(hooks.atCreation[0]).not.toBe('');
+  });
+
+  it('should not be what a lock is made as where hard links are refused and a lock is made by create and write', () => {
+    const file = join(tempDir('sigil-history-link-refused-'), 'history');
+    hooks.linkFails = 'ENOTSUP';
+
+    createHistory({ file }).add('one');
+
+    // the old way, the same lock, and the only one that is empty for a moment
+    expect(hooks.atCreation).toEqual(['']);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(readdirSync(join(file, '..'))).toEqual([basename(file)]);
+  });
+
+  it('should be taken over when stale: a lock left by an older version, or by a holder that died between its two calls', () => {
+    const file = join(tempDir('sigil-history-legacy-'), 'history');
+    const lock = `${file}.lock`;
+    writeFileSync(lock, '');
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(lock, old, old);
+
+    createHistory({ file }).add('one');
+
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it('should not cost the lock of a process that made one after a waiter read it as empty', () => {
+    const file = join(tempDir('sigil-history-empty-waiter-'), 'history');
+    const lock = `${file}.lock`;
+    // empty and stale: what the waiter reads as `''`
+    writeFileSync(lock, '');
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(lock, old, old);
+    // between the waiter's read and its delete the stale lock goes and another process
+    // takes the lock and writes its line. It dies before it can release it, so what
+    // stands at the name is a fresh lock holding that process's token, which is not `''`.
+    // Only the ordering is played here; that a new lock is never empty is the test above,
+    // since one thread cannot be a waiter and a holder inside the same two calls
+    hooks.afterLockStat = () => {
+      rmSync(lock);
+      hooks.beforeLockUnlink = () => {
+        throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      };
+      createHistory({ file }).add('other');
+    };
+    const made = Date.now();
+
+    createHistory({ file }).add('one');
+
+    // the new lock stands until it is itself three seconds old
+    expect((hooks.deleted[0] ?? Number.NaN) - made).toBeGreaterThanOrEqual(3000);
+    expect(readFileSync(file, 'utf8').split('\n').filter(Boolean)).toEqual(['"other"', '"one"']);
   });
 });

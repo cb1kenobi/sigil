@@ -34,7 +34,13 @@
  * stays behind is never one a waiter has already given up on. The lock holds a token
  * its holder made, and nobody deletes a lock without reading that token back first, so
  * a holder that stalled past the three seconds and was taken over does not delete its
- * taker's lock when it wakes (SIG-756).
+ * taker's lock when it wakes (SIG-756). The token is in the lock from the instant the lock
+ * has a name, because the lock is made by linking a file that already holds it (SIG-762).
+ *
+ * **The person running the app may turn the history off, or move it** (SIG-766):
+ * `replHistoryFile()` reads `MYCLI_HISTORY` for an app called `mycli`, where empty is no
+ * file and anything else is the file. Only there -- `createHistory()` is given a file or
+ * none and reads no environment.
  *
  * **A failure is never the REPL's.** A history that cannot be read or written
  * -- no permission, a full disk, a directory in the way -- is reported once to
@@ -43,20 +49,22 @@
  */
 
 import { writeAtomicSync } from '../config/atomic.js';
-import { state } from '../paths.js';
+import { expand, state } from '../paths.js';
 import { sleepSync } from '../util/sleep-sync.js';
 import {
   appendFileSync,
   closeSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
   readSync,
   statSync,
   unlinkSync,
+  utimesSync,
   writeSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 
 export interface HistoryOptions {
   /**
@@ -138,6 +146,19 @@ const BUSY_WAIT = 2000;
  */
 const RELEASE_WAIT = 1000;
 
+/**
+ * How old the staged file may be when it is linked, in ms.
+ *
+ * A hard link does not touch the file's times, so a lock made from a file staged when the
+ * call began would carry the age of the call and not of the lock: a waiter that got it
+ * after three seconds would hold a lock that was already stale to the next one, which
+ * deletes it by its token while its holder is working. The staged file is touched again
+ * when it is older than this, so a lock is at most this much older than the moment it was
+ * made, which comes out of the three seconds its holder is promised and is small beside
+ * them.
+ */
+const STAGE_FRESH = 50;
+
 /** How often a waiter looks at whether the lock it waits for is stale, in ms. */
 const LOOK_EVERY = 500;
 
@@ -156,15 +177,103 @@ const LOCK_RETRY = 250;
  */
 const LOCK_WAIT = 5000;
 
+/** What `replHistoryFile()` takes beside a file name. */
+export interface ReplHistoryFileOptions {
+  /** The file in the app's state directory. Defaults to `history`. */
+  file?: string;
+  /**
+   * The environment variable the person running the app may set to move the history or
+   * turn it off, or `false` for an app that gives them no such switch.
+   *
+   * Defaults to one derived from the name: `mycli` is `MYCLI_HISTORY`. See
+   * `replHistoryFile()` for what it may hold. A name is a variable name -- letters, digits
+   * and underscores, not starting with a digit -- and anything else throws, since a
+   * switch that cannot be set is one nobody finds out is not there.
+   */
+  env?: string | false;
+}
+
+/** What may be the name of an environment variable the app chose. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 /**
- * Where an app's history belongs: its name under the XDG state directory.
+ * The environment variable that moves or turns off an app's history.
+ *
+ * Derived from the name by the one rule that cannot produce anything a shell refuses:
+ * accents are folded off (`café` is `CAFE`), every run of anything that is not an ASCII
+ * letter or digit becomes one underscore, the ends are trimmed, it is upper-cased by
+ * `toUpperCase()` and not the locale, `_HISTORY` is added, and a result that would start
+ * with a digit is given an underscore in front. So `my-cli.v2` is `MY_CLI_V2_HISTORY`,
+ * `@acme/deploy` is `ACME_DEPLOY_HISTORY` and `7zip` is `_7ZIP_HISTORY`. A name with
+ * nothing in it that survives -- `日本語` -- has no derived variable, and the app
+ * names one or there is none.
+ *
+ * Handy for an app that wants to say in its own help what the switch is.
+ *
+ * @param name - The app's name, as passed to `replHistoryFile()`.
+ * @param env - What the app chose: a variable name, or `false` for none. Defaults to the derived one.
+ * @returns The variable's name, or `undefined` where there is none.
+ */
+export function replHistoryEnv(name: string, env?: string | false): string | undefined {
+  if (env === false) {
+    return undefined;
+  }
+  if (env !== undefined) {
+    if (typeof env !== 'string' || !ENV_NAME.test(env)) {
+      throw new TypeError(
+        `Expected the history variable to be a name like MY_APP_HISTORY or false, got ${JSON.stringify(env)}`
+      );
+    }
+    return env;
+  }
+  const stem = name
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase();
+  return stem === '' ? undefined : `${/^[0-9]/.test(stem) ? '_' : ''}${stem}_HISTORY`;
+}
+
+/**
+ * Where an app's history belongs: its name under the XDG state directory, unless the
+ * person running the app has said otherwise (SIG-766).
+ *
+ * `MYCLI_HISTORY` for an app called `mycli` -- see `replHistoryEnv()` -- is read here
+ * and means what `NODE_REPL_HISTORY` means to Node: **unset** is the usual place, **empty**
+ * (or blank) is no file at all and the history stays in memory, and **anything else is the
+ * file to use**, with a leading `~` expanded and a relative path taken from the working
+ * directory at this call. It is read at **this call**, once: a variable changed while the
+ * app runs moves nothing. It is read here **only**, so a `historyFile` path an app passes
+ * to `repl()` itself is the app's own choice and nothing in the environment changes it.
+ *
+ * ```js
+ * replHistoryFile('mycli');                          // MYCLI_HISTORY
+ * replHistoryFile('mycli', { env: 'MY_TOOL_HISTORY' });
+ * replHistoryFile('mycli', { env: false });          // no switch
+ * replHistoryFile('mycli', 'other');                 // the file `other`, still MYCLI_HISTORY
+ * ```
+ *
+ * A variable names one file, so an app that keeps two files under one name should give
+ * each its own `env`: a path in `MYCLI_HISTORY` would otherwise point both at it.
  *
  * @param name - The app's name, which is the directory.
- * @param file - The file in it. Defaults to `history`.
- * @returns The path, or `undefined` where the platform has no state directory to put it in.
+ * @param options - The file in it, defaulting to `history`, or the options.
+ * @returns The path, or `undefined` where the platform has no state directory to put it
+ *   in, or the person running the app turned the history off.
  */
-export function replHistoryFile(name: string, file = 'history'): string | undefined {
-  return state(name, file);
+export function replHistoryFile(
+  name: string,
+  options: string | ReplHistoryFileOptions = 'history'
+): string | undefined {
+  const { file = 'history', env } =
+    typeof options === 'string' ? { file: options } : (options ?? {});
+  const variable = replHistoryEnv(name, env);
+  const value = variable === undefined ? undefined : process.env[variable];
+  if (value === undefined) {
+    return state(name, file);
+  }
+  return value.trim() === '' ? undefined : resolve(expand(value));
 }
 
 /**
@@ -278,6 +387,112 @@ function release(lock: string, token: string, wait: number): void {
 }
 
 /**
+ * Makes the lock the old way: an exclusive create, then the token written into it.
+ *
+ * What `linkLock()` falls back to where a hard link is not to be had. The lock is
+ * **empty** between the two calls, so a waiter that reads it in that instant reads `''`,
+ * which is also what a lock from before SIG-756 holds (SIG-762).
+ *
+ * @param lock - The lock file.
+ * @param token - What to write in it.
+ * @returns Whether the lock was made, and so is held. `false` is somebody else holding it.
+ */
+function createLock(lock: string, token: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(lock, 'wx', 0o600);
+  } catch (error) {
+    if (!contended(error)) {
+      throw error;
+    }
+    return false;
+  }
+  try {
+    try {
+      writeSync(fd, token);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    // a lock that could not be written is nobody's to recognize: made a moment ago
+    // by this call and with nothing in it, so it is removed rather than left to be
+    // stale
+    try {
+      unlinkSync(lock);
+    } catch {
+      // stale after three seconds, then
+    }
+    throw error;
+  }
+  return true;
+}
+
+/**
+ * Takes the lock by linking a file that already holds the token to its name.
+ *
+ * A hard link is an exclusive create -- `EEXIST` where the name is taken, on every
+ * platform -- that has its content from the first instant, so no waiter ever reads a
+ * lock with nothing in it and takes `''` for a token to compare (SIG-762). Anything but
+ * `EEXIST` is not an answer about the lock: a file system with no hard links (FAT, some
+ * network shares) refuses with `EPERM`, `ENOTSUP` or `EXDEV`, and on Windows `EPERM`,
+ * `EBUSY` and `EACCES` are also what a lock mid-delete or under a scanner answers. All of
+ * them are handed to `createLock()`, which reads each one correctly for itself, so the
+ * worst a link that does not work costs is the empty moment it was written to remove.
+ *
+ * @param lock - The lock file.
+ * @param token - What it holds.
+ * @param staged - The file holding `token`, in the same directory.
+ * @returns Whether the lock was made, and so is held.
+ */
+function linkLock(lock: string, token: string, staged: string): boolean {
+  try {
+    linkSync(staged, lock);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      return false;
+    }
+    return createLock(lock, token);
+  }
+}
+
+/**
+ * Writes the token to a file of its own, beside the lock, for `linkLock()` to link.
+ *
+ * Private to this call -- the name holds the token, which holds a process id and a random
+ * number -- and `wx`, so it is not somebody else's file. Not a name a lock is looked for
+ * under.
+ *
+ * @param file - The history file.
+ * @param token - What to write.
+ * @returns The path of the file written.
+ */
+function stage(file: string, token: string): string {
+  const staged = `${file}.${token}.tmp`;
+  const fd = openSync(staged, 'wx', 0o600);
+  try {
+    try {
+      writeSync(fd, token);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    removeStaged(staged);
+    throw error;
+  }
+  return staged;
+}
+
+/** Removes a staged file, and says nothing if it cannot: a stray temporary file is litter and not a lock. */
+function removeStaged(staged: string): void {
+  try {
+    untilFree(() => unlinkSync(staged), APPEND_WAIT);
+  } catch {
+    // left behind, and harmless: nothing reads it
+  }
+}
+
+/**
  * Runs `fn` holding the file's lock, or says it could not get it.
  *
  * @param file - The history file.
@@ -288,97 +503,100 @@ function release(lock: string, token: string, wait: number): void {
 function locked(file: string, wait: number, fn: () => void): boolean {
   const lock = `${file}.lock`;
   const until = Date.now() + wait;
+  const token = newToken();
+  /** The file the lock is linked from. It is removed as soon as the lock is had. */
+  const staged = stage(file, token);
+  let removed = false;
+  /** When the staged file's times were last set. */
+  let touched = Date.now();
+  /** Whether the staged file is old and could not be touched. */
+  let aged = false;
   /** When the lock was last looked at for age. A stat per poll is most of what a waiter costs. */
   let looked = 0;
-  for (;;) {
-    let fd: number | undefined;
-    try {
-      fd = openSync(lock, 'wx', 0o600);
-    } catch (error) {
-      if (!contended(error)) {
-        throw error;
-      }
-    }
-    if (fd !== undefined) {
-      const token = newToken();
-      try {
+  try {
+    for (;;) {
+      if (Date.now() - touched > STAGE_FRESH) {
+        touched = Date.now();
         try {
-          writeSync(fd, token);
+          const now = new Date();
+          utimesSync(staged, now, now);
+          aged = false;
+        } catch {
+          // a staged file that is old and cannot be touched is not linked: a lock that
+          // reads older than it is is one the next waiter takes from a holder that has
+          // only begun. The lock is made in place instead, which is as young as it is
+          aged = true;
+        }
+      }
+      if (aged ? createLock(lock, token) : linkLock(lock, token, staged)) {
+        removeStaged(staged);
+        removed = true;
+        try {
+          fn();
         } finally {
-          closeSync(fd);
+          try {
+            // retried: on Windows a file another process is opening at that instant
+            // cannot be deleted, and a lock left standing is everybody else's wait for it
+            // to be stale. And by token: a holder that stalled past `STALE_LOCK` was taken
+            // over, and the file at this name is its taker's
+            release(lock, token, RELEASE_WAIT);
+          } catch {
+            // already gone, or somebody else's now: theirs to remove
+          }
         }
-      } catch (error) {
-        // a lock that could not be written is nobody's to recognize: made a moment ago
-        // by this call and with nothing in it, so it is removed rather than left to be
-        // stale
-        try {
-          unlinkSync(lock);
-        } catch {
-          // stale after three seconds, then
-        }
-        throw error;
+        return true;
       }
       try {
-        fn();
-      } finally {
+        // looked at twice a second, not every millisecond: a lock is three seconds from
+        // stale at the earliest, and three waiters stat-ing a file the holder is about to
+        // delete are what slow the holder down on a file system where every call is a
+        // virus-scanned one
+        if (Date.now() - looked < LOOK_EVERY) {
+          throw new Error('not yet');
+        }
+        looked = Date.now();
+        // the token first and the age second, so that a lock replaced between the two reads
+        // as young, and one replaced after is not the one `release()` finds the token of
+        let owner: string | undefined;
         try {
-          // retried: on Windows a file another process is opening at that instant
-          // cannot be deleted, and a lock left standing is everybody else's wait for it
-          // to be stale. And by token: a holder that stalled past `STALE_LOCK` was taken
-          // over, and the file at this name is its taker's
-          release(lock, token, RELEASE_WAIT);
-        } catch {
-          // already gone, or somebody else's now: theirs to remove
+          owner = readFileSync(lock, 'utf8');
+        } catch (error) {
+          // a lock this user may delete but not read -- made by another account in a
+          // directory this one owns -- is taken over as it was before there was a token to
+          // read: deleting needs the directory and reading needs the file. A refusal that
+          // is somebody being in the way is the look being skipped, as ever
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT' || contended(error)) {
+            throw error;
+          }
         }
-      }
-      return true;
-    }
-    try {
-      // looked at twice a second, not every millisecond: a lock is three seconds from
-      // stale at the earliest, and three waiters stat-ing a file the holder is about to
-      // delete are what slow the holder down on a file system where every call is a
-      // virus-scanned one
-      if (Date.now() - looked < LOOK_EVERY) {
-        throw new Error('not yet');
-      }
-      looked = Date.now();
-      // the token first and the age second, so that a lock replaced between the two reads
-      // as young, and one replaced after is not the one `release()` finds the token of
-      let owner: string | undefined;
-      try {
-        owner = readFileSync(lock, 'utf8');
-      } catch (error) {
-        // a lock this user may delete but not read -- made by another account in a
-        // directory this one owns -- is taken over as it was before there was a token to
-        // read: deleting needs the directory and reading needs the file. A refusal that
-        // is somebody being in the way is the look being skipped, as ever
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || contended(error)) {
-          throw error;
+        if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK) {
+          // removed and nothing else, and only if it is still the lock that was found stale:
+          // two waiters finding one stale would otherwise both delete, and the second
+          // deletes the first's new lock. It was touched first once, which guarded only a
+          // waiter that looked in the microseconds between the other's two calls, and a
+          // refused unlink then left the lock with a fresh age, so one that could not be
+          // deleted was not stale again for another full window (SIG-742)
+          if (owner === undefined) {
+            unlinkSync(lock);
+          } else {
+            release(lock, owner, 0);
+          }
+          continue;
         }
+      } catch {
+        // gone between the failed create and the stat, or one this user cannot touch.
+        // Not a `continue`: a create that is refused for good and a stat that cannot
+        // see the lock would then spin with no deadline and no sleep
       }
-      if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK) {
-        // removed and nothing else, and only if it is still the lock that was found stale:
-        // two waiters finding one stale would otherwise both delete, and the second
-        // deletes the first's new lock. It was touched first once, which guarded only a
-        // waiter that looked in the microseconds between the other's two calls, and a
-        // refused unlink then left the lock with a fresh age, so one that could not be
-        // deleted was not stale again for another full window (SIG-742)
-        if (owner === undefined) {
-          unlinkSync(lock);
-        } else {
-          release(lock, owner, 0);
-        }
-        continue;
+      if (Date.now() >= until) {
+        return false;
       }
-    } catch {
-      // gone between the failed create and the stat, or one this user cannot touch.
-      // Not a `continue`: a create that is refused for good and a stat that cannot
-      // see the lock would then spin with no deadline and no sleep
+      sleepSync(1);
     }
-    if (Date.now() >= until) {
-      return false;
+  } finally {
+    if (!removed) {
+      removeStaged(staged);
     }
-    sleepSync(1);
   }
 }
 
