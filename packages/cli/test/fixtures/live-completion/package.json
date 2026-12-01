@@ -1,0 +1,7 @@
+{
+  "name": "live-completion",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

@@ -191,6 +191,15 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
   const { latency = 0 } = opts;
   const world = opts.world ?? createWorld();
 
+  /**
+   * The names an instance argument completes to, asked for when the cursor is on
+   * it (SIG-753). `choices` is a list read once, when the schema is built, so it
+   * could not follow `create` and `delete`; a source is called each time and reads
+   * the world as it is. It suggests only: `describe nope` is still the error the
+   * command raises, because the instance is looked up when it runs.
+   */
+  const instanceNames = (): string[] => world.instances.map((i) => i.name);
+
   return {
     name: 'cloud',
     desc: 'A simulated cloud, to run commands against',
@@ -227,7 +236,9 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
               describe: {
                 desc: 'Show everything about one instance',
                 format: true,
-                args: [{ name: '<name>', desc: 'The instance to describe' }],
+                args: [
+                  { name: '<name>', desc: 'The instance to describe', complete: instanceNames },
+                ],
                 run(state: ParseState) {
                   const argv = argvOf<{ name: string }>(state);
                   return instanceRow(find(world.instances, 'instance', argv.name, 'name'));
@@ -268,7 +279,7 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
               },
               start: {
                 desc: 'Start a stopped instance',
-                args: [{ name: '<name>', desc: 'The instance to start' }],
+                args: [{ name: '<name>', desc: 'The instance to start', complete: instanceNames }],
                 async run(state: ParseState) {
                   const argv = argvOf<{ name: string }>(state);
                   const instance = find(world.instances, 'instance', argv.name, 'name');
@@ -279,7 +290,7 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
               },
               stop: {
                 desc: 'Stop a running instance',
-                args: [{ name: '<name>', desc: 'The instance to stop' }],
+                args: [{ name: '<name>', desc: 'The instance to stop', complete: instanceNames }],
                 async run(state: ParseState) {
                   const argv = argvOf<{ name: string }>(state);
                   const instance = find(world.instances, 'instance', argv.name, 'name');
@@ -290,7 +301,7 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
               },
               migrate: {
                 desc: 'Move an instance to another zone',
-                args: [{ name: '<name>', desc: 'The instance to move' }],
+                args: [{ name: '<name>', desc: 'The instance to move', complete: instanceNames }],
                 options: {
                   '--zone <zone>': {
                     desc: 'Where to move the instance',
@@ -316,7 +327,7 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
               },
               delete: {
                 desc: 'Delete an instance for good',
-                args: [{ name: '<name>', desc: 'The instance to delete' }],
+                args: [{ name: '<name>', desc: 'The instance to delete', complete: instanceNames }],
                 async run(state: ParseState) {
                   const argv = argvOf<{ name: string }>(state);
                   const instance = find(world.instances, 'instance', argv.name, 'name');

@@ -1971,8 +1971,18 @@ layout places as well -- and it held without a change to `Repl`.
   `writeOut()` goes through the sink. The things it did find are not `Repl`'s: the
   default `quit` above, `ScrollBox`'s missing tail, `run()` resolving no value, and
   `choices` being a list read once, so a command name argument (an instance) cannot be
-  completed from a world that changes.
+  completed from a world that changes -- which SIG-753 answered with `complete`, below.
 
-- **Not done:** completing a value from the world (`describe <name>` offers nothing);
-  mouse; the transcript is not selectable as text beyond the terminal's own; and the
+- **Instance names are completed from the world, by a `complete` source (SIG-753).**
+  `describe`, `start`, `stop`, `migrate` and `delete` take an instance, and the
+  argument's `complete` reads `world.instances` each time the cursor is on it, so a
+  name made by `create` is offered at once and one removed by `delete` is not -- which
+  the `choices` the ticket started from could not do, being read once. It suggests and
+  does not require: `describe nope` is still the command's own "was not found", since
+  an instance is looked up when the command runs. `create` takes a name that does
+  not exist yet and has none. The source is one function in `cloudSchema()` closed
+  over the world, and neither root nor `shell.ts` knows about it. The decisions are
+  under "A completion source" in `packages/sigil/src/completion/AGENTS.md`.
+
+- **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
   output formats are `--json` alone, since `yaml` and `csv` are the app's to register.

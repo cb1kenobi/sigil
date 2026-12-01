@@ -46,7 +46,7 @@ import {
   shQuote,
 } from './install.js';
 import { SAFE_PUNCTUATION } from './quote.js';
-import type { CompletionCommand, CompletionSpec } from './spec.js';
+import { asksApp, type CompletionCommand, type CompletionSpec } from './spec.js';
 
 /**
  * A string as a bash single-quoted literal.
@@ -187,7 +187,8 @@ function valueArm(cmd: CompletionCommand, pre: string): string {
     const values = opt.values?.length
       ? `; ${pre}_vals=(${opt.values.map(bashQuote).join(' ')})`
       : '';
-    inner += `        ${patterns}) ${pre}_takes=1${values} ;;\n`;
+    const live = opt.live ? `; ${pre}_live=1` : '';
+    inner += `        ${patterns}) ${pre}_takes=1${values}${live} ;;\n`;
   }
 
   return `    ${pathPattern(cmd.path)})\n      case "$2" in\n${inner}      esac\n      ;;\n`;
@@ -196,6 +197,14 @@ function valueArm(cmd: CompletionCommand, pre: string): string {
 /** The arms that say which options take a value. */
 function valueArms(spec: CompletionSpec, pre: string): string {
   return spec.commands.map((cmd) => valueArm(cmd, pre)).join('');
+}
+
+/** The paths where a positional argument has a `complete` source. */
+function liveArgPatterns(spec: CompletionSpec): string {
+  return spec.commands
+    .filter((cmd) => cmd.argLive)
+    .map((cmd) => pathPattern(cmd.path))
+    .join('|');
 }
 
 /**
@@ -209,15 +218,58 @@ export function bashScript(spec: CompletionSpec): string {
   const pre = generatedPrefix(program);
   const fn = completionFunction(program);
   const q = bashQuote(program);
+  const asks = asksApp(spec);
+
+  // only where something has a source, so a script for an app with none is what it was
+  const askFunctions = asks
+    ? `# whether a positional argument at this path has a \`complete\` source
+${pre}_arglive() {
+  case "$1" in
+${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  esac
+  return 1
+}
+
+# asks the app what the word under the cursor takes, for a slot whose values
+# come from its own data (a \`complete\` source), and adds what it says. The words
+# go as typed and as one line, so the app reads it the way it reads a REPL's.
+# Anything but a clean answer -- the program not found, a source that threw or
+# was slow, a slot with no source at the cursor -- is a non-zero status, and
+# the caller offers what was baked in instead. $1, $2 and $3 are
+# \`_add\`'s. Nothing the app writes to stderr reaches the prompt
+${pre}_ask() {
+  local __pre="$1" __cur="$2" __keep="$3" __out __l
+  local -a __v
+  # one argument, joined by a space, and attached: a word of it that looks like
+  # an option is then the app's to read as part of a line and not \`completion\`'s
+  local IFS=' '
+  __out=$(${q} completion "--live=\${${pre}_w[*]:1:$${pre}_c}" 2>/dev/null) || return 1
+  __v=()
+  while IFS= read -r __l; do
+    if [ -n "$__l" ]; then __v[\${#__v[@]}]="$__l"; fi
+  done <<< "$__out"
+  if [ \${#__v[@]} -gt 0 ]; then ${pre}_add "$__pre" "$__cur" "$__keep" "\${__v[@]}"; fi
+  return 0
+}
+
+`
+    : '';
 
   return `# ${generatedBy('bash', program)}
 #
 # Save it somewhere your shell reads:
 ${installComment('bash', program)}
 #
-# Nothing in here runs \`${program}\`: every candidate was baked in when this
+${
+  asks
+    ? `# Every candidate was baked in when this file was written, so a tab costs no
+# process at all -- except where a value comes from the app's own data, which
+# is the one place a tab runs \`${program}\`, to ask it. Where it cannot answer,
+# what was baked in is offered. Regenerate this file when the commands,
+# options or choices change.`
+    : `# Nothing in here runs \`${program}\`: every candidate was baked in when this
 # file was written, so a tab costs no process at all. Regenerate it when the
-# commands, options or choices change.
+# commands, options or choices change.`
+}
 #
 # Written for bash 3.2, which is what macOS ships, and it needs no
 # bash-completion package.
@@ -469,11 +521,11 @@ ${pre}_args() {
 ${argArms(spec, pre)}  esac
 }
 
-# sets ${pre}_takes and ${pre}_vals rather than adding, because the walk has to
+${askFunctions}# sets ${pre}_takes and ${pre}_vals rather than adding, because the walk has to
 # ask whether an option eats the next token without offering anything
 ${pre}_optval() {
   ${pre}_takes=0
-  ${pre}_vals=()
+${asks ? `  ${pre}_live=0\n` : ''}  ${pre}_vals=()
   case "$1" in
 ${valueArms(spec, pre)}  esac
 }
@@ -487,7 +539,7 @@ ${fn}() {
   local ${pre}_path=''
   local ${pre}_next=''
   local ${pre}_takes=0
-  # declared rather than assigned, because \`local x=()\` is not an array
+${asks ? `  local ${pre}_live=0\n` : ''}  # declared rather than assigned, because \`local x=()\` is not an array
   # declaration in every bash this has to run in
   local -a ${pre}_vals
   # the rejoined words, the cursor's index into them, and the kept prefix
@@ -549,7 +601,7 @@ ${fn}() {
     -*=*)
       ${pre}_optval "$${pre}_path" "\${cur%%=*}"
       if [ "$${pre}_takes" = 1 ]; then
-        if [ \${#${pre}_vals[@]} -gt 0 ]; then
+${asks ? `        if [ "$${pre}_live" = 1 ] && ${pre}_ask "\${cur%%=*}=" "$cur" "$${pre}_kept"; then\n          return 0\n        fi\n` : ''}        if [ \${#${pre}_vals[@]} -gt 0 ]; then
           ${pre}_add "\${cur%%=*}=" "$cur" "$${pre}_kept" "\${${pre}_vals[@]}"
         fi
         return 0
@@ -568,14 +620,14 @@ ${fn}() {
     -*)
       ${pre}_optval "$${pre}_path" "$prev"
       if [ "$${pre}_takes" = 1 ]; then
-        if [ \${#${pre}_vals[@]} -gt 0 ]; then ${pre}_add '' "$cur" "$${pre}_kept" "\${${pre}_vals[@]}"; fi
+${asks ? `        if [ "$${pre}_live" = 1 ] && ${pre}_ask '' "$cur" "$${pre}_kept"; then\n          return 0\n        fi\n` : ''}        if [ \${#${pre}_vals[@]} -gt 0 ]; then ${pre}_add '' "$cur" "$${pre}_kept" "\${${pre}_vals[@]}"; fi
         return 0
       fi
       ;;
   esac
 
   ${pre}_subs "$${pre}_path" "$cur" "$${pre}_kept"
-  ${pre}_args "$${pre}_path" "$cur" "$${pre}_kept"
+${asks ? `  # the app's answer replaces the baked-in values where it gives one, because it\n  # knows which positional the cursor is at and the baked-in list is every\n  # argument's together\n  if ${pre}_arglive "$${pre}_path" && ${pre}_ask '' "$cur" "$${pre}_kept"; then\n    return 0\n  fi\n` : ''}  ${pre}_args "$${pre}_path" "$cur" "$${pre}_kept"
   return 0
 }
 

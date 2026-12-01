@@ -90,14 +90,14 @@ type FormatHint<S extends string> = S extends `${string}<${string}>`
  * Whether the option is a flag.
  *
  * A hint makes it valued, whether the format carried one or the declaration wrote
- * one out, and so does a `choices` array: `initOption()` gives an option with
- * choices an implied hint of `value`. That is the rule most easily missed, because
+ * one out, and so does a `choices` array or a `complete` source: `initOption()` gives an option with
+ * either an implied hint of `value`. That is the rule most easily missed, because
  * `'--mode': { choices: [...] }` looks like a flag and is not one.
  */
 type IsFlag<K extends string, D> = D extends { hint: string }
   ? false
   : FormatHint<FormatOf<K, D>> extends 'none'
-    ? D extends { choices: readonly unknown[] }
+    ? D extends { choices: readonly unknown[] } | { complete: (...args: never[]) => unknown }
       ? false
       : true
     : false;

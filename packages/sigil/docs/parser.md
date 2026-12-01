@@ -734,6 +734,7 @@ even when a later one is missing.
 | Property    | Type                    | Notes                                    |
 | ----------- | ----------------------- | ---------------------------------------- |
 | `choices`   | `unknown[]`             | Allowed values; validated when present   |
+| `complete`  | `function`              | Suggests values; never validates         |
 | `default`   | `unknown`               | Used when the argument is absent         |
 | `env`       | `string \| string[]`    | Environment fallback; first defined wins |
 | `multiple`  | `boolean`               | Collect into an array                    |
@@ -1087,6 +1088,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | ----------- | ----------------------- | -------------------------------------------- |
 | `alias`     | `string \| string[]`    | Extra short or long names                    |
 | `choices`   | `unknown[]`             | Allowed values; implies the option takes one |
+| `complete`  | `function`              | Suggests values; implies a value             |
 | `default`   | `unknown`               | Used when absent                             |
 | `desc`      | `string`                | Description for help                         |
 | `env`       | `string \| string[]`    | Environment fallback; first defined wins     |
@@ -2135,6 +2137,7 @@ supported way to reconfigure it — with one line drawn through its properties:
 | Property                                                          | After init                                                 |
 | ----------------------------------------------------------------- | ---------------------------------------------------------- |
 | `choices`, `default`, `multiple`, `required`, `transform`, `type` | Read on every parse — editing one takes effect             |
+| `complete`                                                        | Read when a completion is asked — editing it takes effect  |
 | `desc`, `hidden`, `hint`                                          | Carried for the help screen; the parser does not read them |
 | `alias`, `env`, `format`, `name`, `negate`                        | Read once, at init — **read-only**, assigning throws       |
 
@@ -2147,7 +2150,8 @@ option or argument and `add()` or `push()` it.
 One thing the first row does not cover: whether `choices` is present at all is
 read once, because an option with choices is not a flag. Editing the values in
 a `choices` array is live; adding a `choices` array to an option that did not
-declare one does not turn it into an option that takes a value.
+declare one does not turn it into an option that takes a value. The same is true
+of `complete`.
 
 Nor does it cover a negated twin's `default`. When an option and its negated
 twin share a destination the valued twin owns the default, and which one owns

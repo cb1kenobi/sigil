@@ -42,7 +42,9 @@ until it is done. `reset` puts the cloud back as it started, and is not listed.
   fields, and an error is red with the exit code beside the line that caused it.
 - **The completion menu** opens above the line, at the word being typed. Each
   candidate has what it does beside it. Up and Down move in it, Tab completes as far
-  as the candidates agree, Escape closes it.
+  as the candidates agree, Escape closes it. An instance's name is completed from
+  the world as it is: `describe`, `start`, `stop`, `migrate` and `delete` offer the
+  instances that exist now, so one you just created is there and one you deleted is not.
 - **The help pane** is five rows under the line and never moves it: the usage with the
   part your cursor is in marked, what the command is for, the option or argument you
   are on with what it is for and whether it is required, and its choices once you are

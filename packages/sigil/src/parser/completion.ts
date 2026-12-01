@@ -131,6 +131,10 @@ export async function registerCompletion(root: InternalCommand, schema: Schema):
       // replacing it means. A flag whose whole job is to answer a question
       // somebody is being asked anyway is one more thing to document
       '--uninstall': { desc: __`Remove the script instead of writing one` },
+      // what a generated script runs at the tab for a value a `complete` source
+      // supplies (SIG-753), so it is hidden: it is a protocol between the script
+      // and the app, and a menu that offered it would offer a thing nobody types
+      '--live [line]': { desc: __`Answer a script asking what can be typed`, hidden: true },
     },
 
     async run(state: ParseState) {
@@ -140,6 +144,20 @@ export async function registerCompletion(root: InternalCommand, schema: Schema):
       // having named none
       const named = SHELL_NAMES.find((name) => name === state.argv.shell);
       const uninstall = state.argv.uninstall === true;
+
+      // a script asking, rather than anybody typing: what was typed is the one
+      // value, attached, so it arrives whole and as typed
+      if (typeof state.argv.live === 'string') {
+        const { answerLive } = await import('../completion/live.js');
+        const values = await answerLive(state, state.argv.live);
+        if (values !== undefined) {
+          writeOut(values.map((value) => `${value}\n`).join(''));
+        }
+        // the question is the whole of this process's job, and a source may have
+        // left a handle open that would keep it alive: a tab must not wait on that.
+        // `1` is "offer what you carry", for a slot with no source
+        process.exit(values === undefined ? 1 : 0);
+      }
 
       // the scriptable form, unchanged: a named shell prints, which is what
       // `gh`, `kubectl`, `rustup` and `deno` all do and what both generated

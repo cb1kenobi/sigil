@@ -3011,6 +3011,15 @@ notice ask it.
 - **`choices` is `readonly unknown[]`.** `as const` is what produces a literal
   union, and a readonly array was not assignable to `unknown[]` -- which silently
   failed the constraint and made the whole declaration read as wide.
+- **`complete` is typed on the declaration and read by inference in one place
+  (SIG-753).** `Option.complete` and `Argument.complete` are `CompleteSource` in
+  `types.ts`, which is what makes a source's `ctx` typed in an `args` entry written
+  inside `command()`. `IsFlag` reads it as it reads `choices`, because `initOption()`
+  gives an option with either an implied hint of `value`: `'--name': { complete }` is
+  a valued option and `argv.name` is `string | undefined`. Nothing else in inference
+  looks at it -- a source narrows no type, since it suggests and the value is whatever
+  was typed. Pinned by `should read a complete source as making an option valued` in
+  `test/infer.test.ts`, which asserts the type and parses argv to confirm the two agree.
 - **Nothing in `src/infer.ts` imports anything.** The rules read the shape of a
   declaration rather than its declared type, so `types.ts` imports it without a
   cycle.
