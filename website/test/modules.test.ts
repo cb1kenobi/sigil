@@ -1,0 +1,338 @@
+import { docsPage, docsPages } from '../src/lib/docs-pages.ts';
+import { docsSidebar, moduleGroups } from '../src/lib/docs-sidebar.ts';
+import { describe as describeText } from '../src/lib/markdown-doc.ts';
+import {
+  exportsOf,
+  firstSentence,
+  moduleLink,
+  modulePage,
+  modulePages,
+  modulesIndexSource,
+  sectionOf,
+  shiftHeadings,
+} from '../src/lib/module-data.ts';
+import {
+  MODULES,
+  MODULES_HREF,
+  MODULE_GROUPS,
+  NOT_MODULES,
+  moduleHref,
+  modulesOf,
+} from '../src/lib/modules.ts';
+import { moduleSidebar } from '../src/lib/nav.ts';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+
+/**
+ * The module pages against the package they document (SIG-494).
+ *
+ * `src/lib/modules.ts` says which pages there are and which published subpaths
+ * are not on one, and why. These hold it to `exports` in the package's manifest,
+ * which is what decides what an app can import, so a subpath cannot be published
+ * without a page and a page cannot outlive its subpath -- the guarantee the
+ * component pages have for the components barrel.
+ */
+
+const MANIFEST = join(import.meta.dirname, '../../packages/sigil/package.json');
+
+/** Every key of `exports`, as a subpath without its `./`; the root is `.`. */
+const published = Object.keys(
+  (JSON.parse(readFileSync(MANIFEST, 'utf-8')) as { exports: Record<string, unknown> }).exports
+).map((key) => (key === '.' ? '.' : key.replace(/^\.\//u, '')));
+
+/** The reason a subpath has no page, if the list says. */
+function excused(subpath: string): string | undefined {
+  const exact = NOT_MODULES[subpath];
+  if (exact !== undefined) {
+    return exact;
+  }
+  const prefix = Object.keys(NOT_MODULES).find(
+    (key) => key.endsWith('/*') && subpath.startsWith(key.slice(0, -1))
+  );
+  return prefix === undefined ? undefined : NOT_MODULES[prefix];
+}
+
+/** Where each subpath is listed: a module's slug, or `not a module`. */
+function listings(): Map<string, string[]> {
+  const where = new Map<string, string[]>();
+  const add = (subpath: string, place: string) =>
+    where.set(subpath, [...(where.get(subpath) ?? []), place]);
+
+  for (const entry of MODULES) {
+    for (const subpath of entry.subpaths) {
+      add(subpath, entry.slug);
+    }
+  }
+  for (const subpath of published) {
+    if (excused(subpath) !== undefined) {
+      add(subpath, 'not a module');
+    }
+  }
+  return where;
+}
+
+describe('the modules list', () => {
+  it('should put every published subpath on a page, or say why it is on none', () => {
+    const where = listings();
+    const missing = published.filter((subpath) => !where.has(subpath));
+
+    assert.deepEqual(
+      missing,
+      [],
+      'a published subpath with no page: give it one in MODULES, or list it in NOT_MODULES under why it has none'
+    );
+  });
+
+  it('should list each subpath once', () => {
+    const twice = [...listings()].filter(([, places]) => places.length > 1);
+
+    assert.deepEqual(twice, []);
+  });
+
+  it('should list no subpath the package does not publish', () => {
+    const gone = MODULES.flatMap((entry) => entry.subpaths).filter((it) => !published.includes(it));
+    const stale = Object.keys(NOT_MODULES).filter((key) =>
+      key.endsWith('/*')
+        ? !published.some((subpath) => subpath.startsWith(key.slice(0, -1)))
+        : !published.includes(key)
+    );
+
+    assert.deepEqual(gone, []);
+    assert.deepEqual(stale, []);
+  });
+
+  it('should address a page by its first subpath, in a group, with a sentence of its own', () => {
+    const slugs = MODULES.map((entry) => entry.slug);
+
+    assert.equal(new Set(slugs).size, slugs.length);
+    for (const entry of MODULES) {
+      assert.equal(entry.slug, entry.subpaths[0], entry.slug);
+      assert.equal(entry.name, entry.slug, entry.slug);
+      assert.match(entry.slug, /^[a-z][a-z0-9-]*$/u);
+      assert.ok(
+        MODULE_GROUPS.some((group) => group.id === entry.group),
+        entry.slug
+      );
+      // a description is a sentence, and short enough that a search result does not cut it
+      assert.match(entry.description, /^[A-Za-z_].*[.]$/u, entry.slug);
+      assert.equal(describeText(entry.description), entry.description, entry.slug);
+    }
+  });
+
+  it('should have a module in every group', () => {
+    for (const group of MODULE_GROUPS) {
+      assert.notEqual(modulesOf(group.id).length, 0, group.id);
+    }
+  });
+
+  it('should take each README heading for one page only', () => {
+    const headings = MODULES.flatMap((entry) => entry.readme);
+
+    assert.equal(new Set(headings).size, headings.length);
+  });
+});
+
+describe('a module page', () => {
+  const pages = modulePages();
+
+  it('should be built for every module, from README headings that exist', () => {
+    // `modulePage()` throws on a heading the README does not have
+    assert.equal(pages.length, MODULES.length);
+  });
+
+  it('should open with its import path and its sentence, and end with its exports', () => {
+    for (const page of pages) {
+      const lines = page.source.split('\n');
+
+      assert.equal(lines[0], `# @ttylabs/sigil/${page.entry.slug}`, page.entry.slug);
+      assert.equal(lines[2], page.entry.description, page.entry.slug);
+      assert.ok(page.source.includes('\n## Exports\n'), page.entry.slug);
+    }
+  });
+
+  it('should say more than its sentence and its exports', () => {
+    for (const page of pages) {
+      const body = page.source.slice(
+        page.source.indexOf(page.entry.description) + page.entry.description.length,
+        page.source.indexOf('\n## Exports\n')
+      );
+
+      assert.ok(body.trim().length > 200, `${page.entry.slug} has no prose`);
+    }
+  });
+
+  it('should have h1 once and no section shallower than h2', () => {
+    for (const page of pages) {
+      const headings = page.source.split('\n').filter((line) => /^#{1,6} /u.test(line));
+      const fenced = page.source.match(/^```[\s\S]*?^```/gmu)?.join('\n') ?? '';
+
+      assert.equal(
+        headings.filter((line) => line.startsWith('# ') && !fenced.includes(line)).length,
+        1,
+        page.entry.slug
+      );
+    }
+  });
+
+  it('should list every export the module has at run time', async () => {
+    for (const entry of MODULES) {
+      for (const subpath of entry.subpaths) {
+        const loaded = (await import(`@ttylabs/sigil/${subpath}`)) as Record<string, unknown>;
+        const listed = new Set(exportsOf(subpath).map((it) => it.name));
+        const missing = Object.keys(loaded).filter((name) => !listed.has(name));
+
+        assert.deepEqual(missing, [], `${subpath} exports a name its page does not list`);
+      }
+    }
+  });
+
+  it('should say what an export is from its own documentation', () => {
+    const run = exportsOf('app').find((it) => it.name === 'runApp');
+
+    assert.match(run?.description ?? '', /^Mounts a component as an app/u);
+    // followed through the chunk the bundler moved it to, which names it `i`
+    assert.ok(exportsOf('trash').every((it) => it.description !== ''));
+  });
+
+  it('should be the markdown the route and the corpus both serve', () => {
+    for (const entry of MODULES) {
+      const page = docsPage(moduleHref(entry.slug));
+
+      assert.equal(page?.kind, 'module', entry.slug);
+      assert.equal(page?.markdown, modulePage(entry.slug)?.source, entry.slug);
+    }
+    assert.equal(docsPage('/docs/modules/nothing'), undefined);
+    assert.equal(docsPage('/docs/modules/trash/more'), undefined);
+  });
+
+  it('should come after the components in the sidebar and in the corpus', () => {
+    const ids = docsSidebar().map((section) => section.id);
+
+    assert.ok(ids.indexOf('modules') === ids.indexOf('components') + 1);
+    const hrefs = docsPages().map((page) => page.href);
+    assert.ok(hrefs.includes(MODULES_HREF));
+    for (const entry of MODULES) {
+      assert.ok(hrefs.includes(moduleHref(entry.slug)), entry.slug);
+    }
+  });
+});
+
+describe('the modules index', () => {
+  it('should link every module, under its group', () => {
+    const source = modulesIndexSource();
+
+    for (const group of MODULE_GROUPS) {
+      assert.ok(source.includes(`\n## ${group.title}\n`), group.id);
+    }
+    for (const entry of MODULES) {
+      assert.ok(source.includes(`](${moduleHref(entry.slug)}): ${entry.description}`), entry.slug);
+    }
+  });
+});
+
+describe("a module page's sidebar", () => {
+  const groups = moduleGroups();
+
+  it('should be the way back to the index, then its group with the page marked', () => {
+    const scoped = moduleSidebar(groups, moduleHref('trash'));
+
+    assert.deepEqual(scoped?.[0]?.links, [{ label: '← All modules', href: MODULES_HREF }]);
+    assert.equal(scoped?.[1]?.id, 'system');
+    assert.ok(scoped?.[1]?.links.some((link) => link.href === moduleHref('trash')));
+  });
+
+  it('should leave every other page the whole sidebar', () => {
+    for (const path of ['/docs/getting-started', MODULES_HREF, '/docs/components/select']) {
+      assert.equal(moduleSidebar(groups, path), undefined, path);
+    }
+  });
+});
+
+describe('a section of the README', () => {
+  const lines = [
+    '# Top',
+    '## One',
+    'one',
+    '```sh',
+    '# a comment, not a heading',
+    '## nor this',
+    '```',
+    '### Child',
+    'child',
+    '## Two',
+    'two',
+  ];
+
+  it('should run to the next heading as shallow as its own', () => {
+    assert.deepEqual(sectionOf(lines, 'One')?.body.slice(-2), ['### Child', 'child']);
+    assert.equal(sectionOf(lines, 'One')?.depth, 2);
+    assert.equal(sectionOf(lines, 'Two')?.body.join(), 'two');
+  });
+
+  it('should read a fence as code, whatever its lines start with', () => {
+    assert.equal(sectionOf(lines, 'nor this'), undefined);
+    assert.equal(sectionOf(lines, 'a comment, not a heading'), undefined);
+    assert.equal(sectionOf(lines, 'Missing'), undefined);
+  });
+
+  it('should move a heading and leave a fenced line alone', () => {
+    assert.deepEqual(shiftHeadings(['#### Deep', '```', '#### code', '```'], 2), [
+      '## Deep',
+      '```',
+      '#### code',
+      '```',
+    ]);
+    assert.deepEqual(shiftHeadings(['# Shallow', '###### Deepest'], -2, 3), [
+      '### Shallow',
+      '###### Deepest',
+    ]);
+  });
+});
+
+describe('the first sentence of a comment', () => {
+  it('should be the first sentence of the first paragraph, on one line', () => {
+    assert.equal(
+      firstSentence('Moves a file\nto the trash. It keeps going.\n\nSecond paragraph.'),
+      'Moves a file to the trash.'
+    );
+  });
+
+  it('should not end at a dot inside a name', () => {
+    assert.equal(firstSentence('Reads `a.b` and then c.\n'), 'Reads `a.b` and then c.');
+  });
+
+  it('should be nothing for a comment that is only tags', () => {
+    assert.equal(firstSentence('@internal'), '');
+    assert.equal(firstSentence(''), '');
+  });
+
+  it('should show a link as the words it points at', () => {
+    assert.equal(firstSentence('See {@link Foo} and {@link Bar the bar}.'), 'See Foo and the bar.');
+  });
+});
+
+describe("a link in a module's page", () => {
+  const link = moduleLink(new Set(['exports']));
+
+  it('should keep a place on the page', () => {
+    assert.equal(link('#exports'), '#exports');
+  });
+
+  it("should send a module's own heading to its page, and another heading to a place on it", () => {
+    assert.equal(link('#sigilwrap'), moduleHref('wrap'));
+    assert.equal(link('#translating'), `${moduleHref('i18n')}#translating`);
+  });
+
+  it('should leave the rest of the README to GitHub', () => {
+    assert.match(link('#prompts') ?? '', /^https:\/\/github\.com\/.+\/README\.md#prompts$/u);
+  });
+
+  it('should follow a relative link from the package, as the README is read', () => {
+    assert.equal(link('docs/testing.md#running'), '/docs/testing#running');
+    assert.match(link('../mcp') ?? '', /^https:\/\/github\.com\/.+\/packages\/mcp$/u);
+    assert.equal(link(undefined), undefined);
+    assert.equal(link('https://example.com/'), 'https://example.com/');
+  });
+});

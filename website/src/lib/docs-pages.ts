@@ -31,6 +31,8 @@ import { componentFamilies, docsSidebar } from './docs-sidebar.ts';
 import { guideLink } from './guide-links.ts';
 import { markdownPages, type Guide } from './guides.ts';
 import { fence } from './markdown-doc.ts';
+import { modulePage, modulesIndexSource, type ModulePage } from './module-data.ts';
+import { MODULES, MODULES_HREF, MODULES_LEDE, moduleEntry, moduleHref } from './modules.ts';
 import { GUIDE_SLUGS, type SidebarSection } from './nav.ts';
 import { referenceDoc, referenceHref, referenceLink, type ReferenceDoc } from './reference.ts';
 import { repoFileUrl } from './site.ts';
@@ -77,7 +79,14 @@ import { posix } from 'node:path';
  * which is About once SIG-266 is in, so a reader that wants the guides alone --
  * search -- does not take on a page by its arriving.
  */
-export type DocsPageKind = 'guide' | 'page' | 'command' | 'components' | 'component';
+export type DocsPageKind =
+  | 'guide'
+  | 'page'
+  | 'command'
+  | 'components'
+  | 'component'
+  | 'modules'
+  | 'module';
 
 /** One docs page, as Markdown. */
 export interface DocsPage {
@@ -277,6 +286,32 @@ function componentsIndexPage(): DocsPage {
   };
 }
 
+// ------------------------------------------------------------------- modules
+
+/** One module's page: its README sections and its exports, read by the page itself. */
+function modulePageDoc(it: ModulePage): DocsPage {
+  return {
+    kind: 'module',
+    href: moduleHref(it.entry.slug),
+    title: it.title,
+    description: it.description,
+    markdown: it.source,
+    link: it.link,
+  };
+}
+
+/** The modules' index: each group, and each of its modules in a line. */
+function modulesIndexPage(): DocsPage {
+  return {
+    kind: 'modules',
+    href: MODULES_HREF,
+    title: 'Modules',
+    description: MODULES_LEDE,
+    markdown: modulesIndexSource(),
+    link: sameLink,
+  };
+}
+
 // ---------------------------------------------------------------- resolution
 
 /**
@@ -319,6 +354,14 @@ export function docsPage(href: string): DocsPage | undefined {
   if (first === 'components') {
     const entry = second === undefined ? undefined : componentEntry(second);
     return entry && componentPage(entry);
+  }
+  if (path === MODULES_HREF) {
+    return modulesIndexPage();
+  }
+  if (first === 'modules') {
+    const entry = second === undefined ? undefined : moduleEntry(second);
+    const it = entry && modulePage(entry.slug);
+    return it && modulePageDoc(it);
   }
 
   // a guide, or About once SIG-266 is in: every markdown file under `/docs/`
@@ -372,7 +415,12 @@ export function docsSections(): DocsSection[] {
             { label: 'All components', href: COMPONENTS_HREF },
             ...componentFamilies().flatMap((it) => it.links),
           ]
-        : section.links;
+        : section.id === 'modules'
+          ? [
+              { label: 'All modules', href: MODULES_HREF },
+              ...MODULES.map((entry) => ({ label: entry.name, href: moduleHref(entry.slug) })),
+            ]
+          : section.links;
 
     const resolved = links.flatMap((link) => {
       const page = pageAt(link.href.split('#')[0]!);
