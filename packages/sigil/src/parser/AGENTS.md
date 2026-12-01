@@ -652,10 +652,13 @@ the one call site is inside `main()`.
 - **`result.value` is what `run()` returned, before `main()`'s `?? state`.**
   `main()` answers with the parse state for a command that returned nothing, and
   reporting that as the command's value would be a lie about what the command
-  did. It is also what keeps one notion of a command's result, so that a format
-  registry reading the same value later reads the same thing -- there is no such
-  reader yet, and that half is a shape to keep rather than a fact about the code,
-  which a review round was right to make it say. `null` is the second input where
+  did. It is also what keeps one notion of a command's result, and there are two
+  readers of it now, which the shape is what keeps agreeing: `main()` hands
+  `result.value` to `writeFormatted()` (`src/index.ts`) when an output format is
+  selected, and since SIG-751 `commandLine().run()` records it through a wrapped
+  `afterRun` hook and returns it as `value`. A reader that took `main()`'s return
+  instead would get the parse state for a command that returned nothing, and
+  would not agree with either. `null` is the second input where
   the two differ, since `??` reads it as nothing too, and it is the one somebody
   writes by accident.
 
@@ -2358,27 +2361,54 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `exports` map's conditions, a command's declared arguments -- is left alone. The
   group's queue is also read from an index rather than shifted, because a `shift()`
   moves everything behind it: 100,000 letters took 1.25 s and 200,000 took 5 s,
-  where both are under 100 ms now. The two stack tests for `state._` are at a
-  million, in-process, in `200,000 argv values threw RangeError`: a vitest
-  worker's stack is four times a main thread's and spreads about 494,000
-  arguments, so a test at 200,000 passed against the code that failed an app.
-  The short option group used to be a third, at a million letters, and it
-  guarded two things with one number, which a single count cannot do (SIG-760):
-  that million timed out at 10 s on a CI runner about 40 times slower than a
-  laptop. They are two tests now. The `shift()` one is 300,000 letters and timed,
-  sized by what it guards: re-measured with the `shift()` put back, 200,000 took
-  4 s to 9.5 s on a laptop, depending on its load, under a 10 s limit, so 200,000
-  would not have caught it, and 300,000 took 15 s to 37 s, while the fixed parser takes about 110 ms, so a
-  runner 40 times slower has more than 2x to spare. The margin is asymmetric: a
-  slow runner only makes the quadratic version fail harder, and one more than
-  about twice as fast as a laptop would pass it. The spread one is **counted**,
-  at 20,000 letters: it wraps `push`, `unshift`, `splice`, `concat` and
-  `Array.of` and asserts the widest call had fewer than 100 arguments and more
-  than none, which is what a wrapper that saw nothing would also give. A spread
-  into any other callee is not seen. A spread of the group
-  puts 20,000 there, so it fails on a count and not on a stack, and at 300,000
-  letters the spread passes in a worker, so the timed test cannot stand in for
-  it. No limit is raised for either.
+  where both are under 100 ms now. Every one of the four tests in
+  `200,000 argv values threw RangeError` is **counted** and none is timed or run
+  past a stack (SIG-760, SIG-769, SIG-770). They were a million values twice, a
+  300,000-letter group timed, and one counted spread, and the first three
+  depended on a machine: a vitest worker's stack is four times a main thread's
+  and spreads about 494,000 arguments, so a test at 200,000 passed against the
+  code that failed an app, and a million that does throw took 6.7 s on a CI
+  runner that is 16 times what a laptop took (the terminator one 1.6 s, 18 times),
+  which is 1.5x under the 10 s limit. The `shift()` one was sized by what it guards and still timed: 200,000
+  letters took 4 s to 9.5 s with `shift()` put back and 300,000 took 15 s to
+  37 s, against about 110 ms for the fixed parser, so a runner 40 times slower
+  had 2x to spare while one twice as fast as a laptop would pass the defect. A
+  counted test has neither margin to lose.
+
+  `observeArrays()` in that describe wraps `push`, `unshift`, `splice`, `concat`
+  and `Array.of`, takes the longest argument list any of them was called with
+  as `widest`, and wraps `shift`, `unshift`, `splice`, `slice` and `concat` too,
+  summing the entries each carried from one place to another as `moved`. It
+  restores `Array.prototype` in a `finally`, and it is the one helper -- a
+  second spelling of it is how two tests come to count different things. The
+  variadic argument, the values after `--` and the group's expansion each assert
+  `widest` under 100 and over zero (a wrapper that saw nothing also gives
+  zero), at 20,000 values or letters, which a stack takes whole: the fixed
+  parser's widest call is 1 and a spread's is 20,000, so `push(...inputs)` and
+  `unshift(...expanded)` both fail on the count and not on a stack. The group
+  also asserts `moved` under its own length. Measured on the fixed parser it is
+  **0** for a group of 10,000, 20,000 and 40,000 letters, where `shift()` and
+  `splice(0, 1)` on the queue make it 199,990,000 at 20,000 -- half of n squared,
+  and a `slice(1)` per entry the same -- so the bound has 10,000x of headroom
+  one way and its baseline is zero the other. It is a bound rather than a ratio
+  between two sizes because a ratio of zero over zero says nothing. The values
+  after `--` move **n** (one `slice()` of the rest of argv), which is why that
+  test does not assert it.
+
+  What is not seen is stated rather than hoped about: a spread into any callee
+  but those five, and a quadratic walk through anything but those five (a
+  `filter()` per entry, say). The timed test would have caught the second where
+  it ran slowly enough and is dropped for it: it could fail only on a quadratic
+  parser and could pass one on a fast enough machine, and at 40 times slower
+  than a laptop it was within 2x of failing a correct one. The million-value
+  tests are dropped for the first, which is the cost accepted: a spread into an
+  unwrapped callee is the one defect they would have caught that these do not.
+  No limit is raised. Measured with
+  the million-string `values` array allocated and not (SIG-769 asked, because it
+  was built once for the whole describe): the other 402 tests took 141 to 158 ms
+  with it and 134 to 158 ms without, four runs interleaved, and the five tests
+  after the describe 2 to 4 ms either way -- so the array was not what made a CI
+  runner slow.
 
 ### An environment variable on a negated flag is read through the negation
 

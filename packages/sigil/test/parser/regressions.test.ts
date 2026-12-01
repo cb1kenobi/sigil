@@ -3194,63 +3194,30 @@ describe('regressions', () => {
 
   describe('200,000 argv values threw RangeError', () => {
     // `state._.push(...inputs)` puts every value on the call stack as an
-    // argument, and a main thread throws past about 125,000 of them. A million,
-    // because this file runs in a worker whose stack is four times a main
-    // thread's: 200,000 passed here against the code that threw on it in an app.
-    // The same spread on a short option group's entries is counted instead, in
-    // the last test. See "No spread as long as argv" in
-    // `src/parser/AGENTS.md`
-    const n = 1_000_000;
-    const values = Array.from({ length: n }, (_, i) => `f${i}`);
-
-    it('should take a million values for a variadic argument', async () => {
-      const result = await parse({ argv: values, schema: { args: ['<files...>'] } });
-      expect(result.argv.files).toHaveLength(n);
-      expect(result._).toHaveLength(n);
-      expect(result._[n - 1]).to.equal(`f${n - 1}`);
-    });
-
-    it('should take a million values after the terminator', async () => {
-      const result = await parse({
-        argv: ['--', ...values],
-        schema: {},
-        settings: { allowExtraArguments: true },
-      });
-      expect(result._).toHaveLength(n);
-      expect(result._[n - 1]).to.equal(`f${n - 1}`);
-    });
-
-    // a group's entries were also taken off the front of their queue with
-    // `shift()`, which moves everything behind it, so this is sized by what it
-    // guards and not by the stack above. Put back, it took 4 s to 9.5 s at
-    // 200,000 letters and 15 s to 37 s at 300,000 on a laptop depending on its
-    // load, so only 300,000 is past the 10 s limit, and 300,000 take about 110 ms with the queue read from an index -- so a runner
-    // 40 times slower (a macOS one took 14.5 s over a million) still has 2x to
-    // spare. A slower runner only makes the quadratic version fail harder. See
+    // argument, and a main thread throws past about 125,000 of them. Counted
+    // rather than run past the stack: a vitest worker's stack is four times a
+    // main thread's and spreads about 494,000 arguments, so a test at 200,000
+    // passed against the code that threw on it in an app, and a million that
+    // does throw took 6.7 s on a CI runner, 1.5x under the 10 s limit. What each
+    // test asserts is the widest argument list an array method was called
+    // with, over a size a stack could take whole, so no machine decides it. See
     // "No spread as long as argv" in `src/parser/AGENTS.md`
-    it('should expand a short option group three hundred thousand letters long', async () => {
-      const letters = 300_000;
-      const result = await parse({
-        argv: [`-${'v'.repeat(letters)}`, 'pos'],
-        schema: { args: ['[p]'], options: { '-v': { type: 'count' } } },
-      });
-      expect(result.argv.v).to.equal(letters);
-      expect(result.argv.p).to.equal('pos');
-    });
 
-    // a group's entries were also put in their queue with `unshift(...expanded)`,
-    // which is a spread as long as the token and threw at about 125,000 letters
-    // in an app. Counted rather than timed or run past the stack: the largest
-    // argument list `push`, `unshift`, `splice`, `concat` or `Array.of` was
-    // called with, over a group no longer than a worker's stack could take
-    // whole, so no machine decides it. A spread into any other callee is not
-    // seen
-    it('should expand a short option group without spreading it onto the stack', async () => {
-      const letters = 20_000;
-      const widest = { count: 0 };
+    /**
+     * Runs `run` with the array methods a spread feeds, and the ones that carry
+     * the entries behind them, wrapped, and says what they saw. `widest` is the
+     * longest argument list `push`, `unshift`, `splice`, `concat` or `Array.of`
+     * was called with. `moved` is the entries `shift`, `unshift`, `splice`,
+     * `slice` and `concat` carried from one place to another, which is what a
+     * queue read from its front costs and which no machine decides either. A
+     * spread into any other callee, and a quadratic walk through any other
+     * operation, is not seen. `Array.prototype` is put back whatever happens.
+     */
+    async function observeArrays<T>(run: () => Promise<T>) {
+      const seen = { moved: 0, widest: 0 };
       const holders = new Map<string, object>();
       const originals = new Map<string, (...args: unknown[]) => unknown>();
-      for (const name of ['push', 'unshift', 'splice', 'concat', 'of'] as const) {
+      for (const name of ['push', 'unshift', 'splice', 'concat', 'of', 'shift', 'slice'] as const) {
         const holder = (name === 'of' ? Array : Array.prototype) as unknown as Record<
           string,
           (...args: unknown[]) => unknown
@@ -3261,18 +3228,36 @@ describe('regressions', () => {
         Object.defineProperty(holder, name, {
           configurable: true,
           value: function (this: unknown[], ...args: unknown[]) {
-            widest.count = Math.max(widest.count, args.length);
+            if (name === 'shift') {
+              seen.moved += Math.max(0, this.length - 1);
+            } else if (name === 'unshift' || name === 'concat') {
+              seen.moved += this.length;
+            } else if (name === 'splice') {
+              // what sits behind the removed entries is what has to move
+              const start = Math.min(Number(args[0] ?? 0), this.length);
+              const count = args.length < 2 ? this.length - start : Number(args[1]);
+              seen.moved += Math.max(0, this.length - start - count);
+            } else if (name === 'slice') {
+              const from = Math.min(Number(args[0] ?? 0), this.length);
+              const to =
+                args[1] === undefined ? this.length : Math.min(Number(args[1]), this.length);
+              seen.moved += Math.max(0, to - from);
+            }
+            if (name !== 'shift' && name !== 'slice') {
+              // `splice` takes its entries after the first two
+              seen.widest = Math.max(
+                seen.widest,
+                name === 'splice' ? args.length - 2 : args.length
+              );
+            }
             return original.apply(this, args);
           },
           writable: true,
         });
       }
       try {
-        const result = await parse({
-          argv: [`-${'v'.repeat(letters)}`, 'pos'],
-          schema: { args: ['[p]'], options: { '-v': { type: 'count' } } },
-        });
-        expect(result.argv.v).to.equal(letters);
+        const result = await run();
+        return { ...seen, result };
       } finally {
         for (const [name, original] of originals) {
           Object.defineProperty(holders.get(name)!, name, {
@@ -3282,9 +3267,70 @@ describe('regressions', () => {
           });
         }
       }
+    }
+
+    // 20,000 values are well inside what a stack takes whole, and a spread of
+    // them is a call with 20,000 arguments against the 1 the fixed parser
+    // makes. A count of zero would also be a wrapper that saw nothing, hence
+    // the lower bound
+    const n = 20_000;
+    const values = Array.from({ length: n }, (_, i) => `f${i}`);
+
+    it('should take a long list of values for a variadic argument without spreading it', async () => {
+      const { result, widest } = await observeArrays(() =>
+        parse({ argv: values, schema: { args: ['<files...>'] } })
+      );
+      expect(result.argv.files).toHaveLength(n);
+      expect(result._).toHaveLength(n);
+      expect(result._[n - 1]).to.equal(`f${n - 1}`);
+      expect(widest).toBeGreaterThan(0);
+      expect(widest).toBeLessThan(100);
+    });
+
+    it('should take a long list of values after the terminator without spreading it', async () => {
+      const { result, widest } = await observeArrays(() =>
+        parse({ argv: ['--', ...values], schema: {}, settings: { allowExtraArguments: true } })
+      );
+      expect(result._).toHaveLength(n);
+      expect(result._[n - 1]).to.equal(`f${n - 1}`);
+      expect(widest).toBeGreaterThan(0);
+      expect(widest).toBeLessThan(100);
+    });
+
+    // a group's entries were also taken off the front of their queue with
+    // `shift()`, which moves everything behind it, so a group as long as its
+    // token took 4 s to 9.5 s at 200,000 letters and 15 s to 37 s at 300,000 on
+    // a laptop. That was timed, and a faster machine passed it. Counted now: the
+    // entries the array methods moved, which is none for a queue read from an
+    // index and half of n squared for one read with `shift()` or `splice(0, 1)`
+    it('should expand a short option group without moving the entries behind each one', async () => {
+      const letters = 20_000;
+      const { moved, result } = await observeArrays(() =>
+        parse({
+          argv: [`-${'v'.repeat(letters)}`, 'pos'],
+          schema: { args: ['[p]'], options: { '-v': { type: 'count' } } },
+        })
+      );
+      expect(result.argv.v).to.equal(letters);
+      expect(result.argv.p).to.equal('pos');
+      expect(moved).toBeLessThan(letters);
+    });
+
+    // a group's entries were also put in their queue with `unshift(...expanded)`,
+    // which is a spread as long as the token and threw at about 125,000 letters
+    // in an app
+    it('should expand a short option group without spreading it onto the stack', async () => {
+      const letters = 20_000;
+      const { result, widest } = await observeArrays(() =>
+        parse({
+          argv: [`-${'v'.repeat(letters)}`, 'pos'],
+          schema: { args: ['[p]'], options: { '-v': { type: 'count' } } },
+        })
+      );
+      expect(result.argv.v).to.equal(letters);
       // the wrapper saw calls at all, or a count of zero proves nothing
-      expect(widest.count).toBeGreaterThan(0);
-      expect(widest.count).toBeLessThan(100);
+      expect(widest).toBeGreaterThan(0);
+      expect(widest).toBeLessThan(100);
     });
   });
 
