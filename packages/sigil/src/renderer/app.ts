@@ -73,6 +73,7 @@ import {
 import { type Cascade, parseStylesheet, type Stylesheet } from '../style/index.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
 import { parseTheme, themedCascade } from '../theme/index.js';
+import { assertExitCode } from '../util/exit-code.js';
 import { sleepSync } from '../util/sleep-sync.js';
 import { trimTrailingNewlines } from '../util/trim-trailing-newlines.js';
 import { render, type Renderer, type RenderOptions } from './index.js';
@@ -252,6 +253,9 @@ export interface App {
    * the teardown has run, which settles it with `1` instead: see `exited`.
    *
    * @param code - The exit code. Defaults to `0`.
+   * @throws {TypeError} When `code` is not an integer. Refused before anything is latched,
+   * so the call that failed does not use up the first one, and `exited` only ever
+   * resolves a code `commandLine().end()` takes.
    */
   exit(code?: number): void;
   /**
@@ -982,6 +986,8 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
       return cascade;
     },
     exit(next = 0): void {
+      // before the latch, so that a refused code does not use up the first call
+      assertExitCode(next);
       if (exiting) {
         return;
       }
