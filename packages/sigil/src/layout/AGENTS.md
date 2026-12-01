@@ -692,6 +692,99 @@ the entry it belongs to.
   `MeasureAt` literal per call is left for the same reason the cache now keeps
   it: it is the record of what was asked.
 
+- **A flex factor that sums to less than one hands out that fraction of the free
+  space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone
+  child of a twenty-wide row is ten, as CSS §9.7 has it, where the engine gave it
+  all twenty -- a property the parser accepts and the engine then misreads, which
+  is the worst case this file records. Refusing a fractional factor at parse time
+  was the other option and is refused: it is valid CSS, and a stylesheet copied
+  from the web would stop parsing for no reason a reader could find.
+
+  The rule is in `resolveFlexible()`, where the factors are, and not in
+  `distributeCells()`: that function divides a total it is given across weights,
+  and what the total _is_ is a flex question. It reads the **factors** -- `flex-grow`
+  growing, `flex-shrink` shrinking, unscaled by the basis the shrink _weights_ are
+  multiplied by -- of the unfrozen items, and where they sum to less than one it
+  hands out `floor(initial free x sum)` instead of all of it. Floored rather than
+  rounded, for the reason `distributeCells()` floors: a cell is never invented on
+  the strength of a fraction, and `distributeCells()` then hands out exactly that
+  total across the weights, so the parts add up to what was meant. A sum of exactly
+  one is the whole of it, including the ones a double calls `0.9999999999999999`
+  (`0.7 + 0.2 + 0.1`): the comparison has a `1e-9` of slack and a test whose
+  sabotage is removing it.
+
+  A second pass, which a clamp starts, counts what the movable items have already
+  moved from their bases against the fraction rather than adding the fraction
+  again. That is not what CSS does, which resets the unfrozen items to their
+  bases and recomputes, and the two agree on the grow side and not always on the
+  shrink side: shrink weights are scaled by the basis, so an item can already
+  have moved more than the fraction allows and the pass then stops where CSS would
+  take some of it back. Measured over 300,000 random rows without min or max,
+  1,359 differed from CSS by a cell or more that way, though it never invents a cell and the
+  engine before this entry was further out still (`[0, 0, 0, 0]` where CSS
+  has about `[3, 0, 4, 3]`, the branch `[0, 0, 3, 2]`). The same goes for where a
+  clamp is involved at all: `growing` is decided from the bases and every clamped
+  item is frozen, both older shortcuts than this entry, so a first pass can see a
+  free space the clamps are about to change and cap on it -- 1.5% of random rows
+  with min or max ended farther from CSS than before, and once a clamp flips the
+  sign of the free space the fraction no longer applies. Narrowed rather than
+  chased: fractional factors with no clamp in play are CSS, and the rest is the
+  engine's existing approximation of the freeze loop, which a ticket about the
+  freeze loop would fix for every factor and not only these. A `flex-grow` below
+  one is also a basis the measure does not know about: `maxContentMain()` still
+  assumes a grower takes its content, so a fractional grower reaches the
+  documented unsettled-width overlap that two integer growers already do, and
+  `minimumMain()` reports no floor for a `flex-shrink: 0.5` child. The shrink side
+  leaves the box overflowing by what was not taken back -- `flex-shrink: 0.5` on a
+  thirty-wide box in a twenty-wide row is twenty-five, which is CSS and is not
+  fixed. Two factors that sum to one or more, and every integer factor, are
+  untouched: the committed corpus and a 140,000-layout sweep with `0.25` and `0.5`
+  added to the fuzzer's factors found no invariant failure, and the extra reduce
+  per pass was not measurable (median 2.9 to 4.3 ms over 300 four-cell rows
+  either way, on a busy machine; the fastest passes 1.3 to 2.1 ms on both
+  sides). The fuzzer keeps the fractions.
+
+- **A tree nested about a thousand deep cannot be laid out, and that is a limit
+  rather than a defect (SIG-393).** Layout recurses once per level -- `measure()`
+  and `layoutNode()` each call themselves through a child -- and each level costs a
+  few frames of a stack Node gives about a megabyte. Measured in a fresh process on
+  Node 24, over a chain of single-child boxes: `layoutTree()` **628** levels,
+  `measureSubtree()` **629**, `renderToString()` **633** cold and **1,151** once
+  the engine has warmed the functions; a process that has laid out a great deal
+  gets past three thousand, because optimized frames are smaller. So the number is
+  a range that moves with the JIT and the runtime's stack size, and "about a
+  thousand" is the honest sentence. The ticket's own figures, 1,000 fine and 2,000
+  not, are the warm end of it.
+
+  **The layout walks are the first to overflow, which was the question the ticket
+  left open.** Isolated the same way: `settleStyles()` gives out at **3,890** and
+  `Element`'s `#adopt()` -- the walk that carries a tree's membership down a
+  subtree, and only recurses once the subtree is attached to a `Tree` -- at
+  **5,190**, six to eight times deeper than layout. `paint()` could not be
+  isolated: it needs a laid-out tree and layout fails first, so no pipeline reaches
+  it deeper than layout allows, and its own per-level cost was not measured (it is
+  the walk SIG-392 is changing). Building a deep tree bottom-up has no limit at all
+  (100,000 levels is fine), and building one top-down by appending to each new
+  leaf is not a stack problem but is quadratic: 5,000 levels took 0.15 s and 20,000
+  took 46 s.
+
+  **Converting layout to iteration is refused.** `measure()` and `layoutNode()` are
+  mutually recursive through the cache, `wrapIntoLines()`, `resolveFlexible()` and
+  `remeasureLine()`, and a child is measured at more than one width on the way; an
+  explicit stack there is a rewrite of the engine that every entry above is about,
+  to move a limit from about 600-1,100 to about 3,900, where the style walk takes
+  over, for a depth nobody builds. 2,000 levels is not a user interface. What is
+  done instead is that the failure says what it is. `layoutTree()` and `measureSubtree()` catch a stack
+  overflow and rethrow a `RangeError` -- still one, so a caller who catches that
+  keeps catching it, with the original as its `cause` -- reading `The tree is nested
+  too deeply to lay out`. Only a `RangeError` whose message names a call stack is
+  rewritten; any other goes through as it was. A caller's `measure` callback that
+  recurses without end is a stack overflow too and is relabelled, with the original
+  as its `cause` and a sentence in the message that says so. It costs one `try` on the way in and nothing measurable. What it does not
+  cover is the style walk: `renderToString()` of a tree deep enough to overflow
+  `settleStyles()` before layout is reached still throws the bare engine message,
+  and that walk is in `element/paint.ts`, which is not this file's to change.
+
 ### Out of flow, paint order, and clipping
 
 - **An out-of-flow box is placed against a containing block and takes no space.**

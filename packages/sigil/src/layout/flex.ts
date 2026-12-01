@@ -89,6 +89,9 @@ interface Margins {
   readonly top: number;
 }
 
+/** Float slack for the sum of flex factors: `0.1 + 0.2 + 0.7` is not `1`. */
+const FACTOR_EPSILON = 1e-9;
+
 /**
  * The margins of a box that has none, which is nearly every box.
  *
@@ -321,13 +324,47 @@ const sameWidth = (a: number | undefined, b: number | undefined): boolean =>
   a === b || (a !== a && b !== b);
 
 /**
+ * Says so when a tree is nested deeper than the call stack can follow.
+ *
+ * Layout recurses once per level of nesting, so a tree about a thousand deep
+ * (SIG-393) ran the stack out and surfaced as a bare `Maximum call stack size
+ * exceeded` from somewhere inside the engine, with nothing to say whose tree it
+ * was. A `RangeError` still, so a caller that catches one keeps catching it, with
+ * the original as its `cause`. Anything else is the caller's own and goes through
+ * as it was.
+ *
+ * @param error - What a layout threw.
+ * @returns What to throw instead.
+ */
+function deepTreeError(error: unknown): unknown {
+  if (error instanceof RangeError && /call stack/i.test(error.message)) {
+    return new RangeError(
+      'The tree is nested too deeply to lay out: layout recurses once per level and ran out of ' +
+        'stack. Real interfaces nest a few dozen levels; about a thousand is the limit. ' +
+        'A measure callback that recurses without end ends here too.',
+      { cause: error }
+    );
+  }
+  return error;
+}
+
+/**
  * Lays out a tree.
  *
  * @param root - The node to lay out.
  * @param opts - The space available.
  * @returns The laid-out tree.
+ * @throws A `RangeError` where the tree is nested too deeply for the call stack.
  */
 export function layoutTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
+  try {
+    return placeTree(root, opts);
+  } catch (error) {
+    throw deepTreeError(error);
+  }
+}
+
+function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
   const cache: MeasureCache = new WeakMap();
   const { style } = root;
   const axis = axisOf(style);
@@ -396,18 +433,23 @@ export function layoutTree(root: LayoutNode, opts: LayoutOptions): LayoutResult 
  * @param node - The node to measure.
  * @param availableWidth - The width to measure against, for wrapping.
  * @returns The intrinsic size.
+ * @throws A `RangeError` where the tree is nested too deeply for the call stack.
  */
 export function measureSubtree(node: LayoutNode, availableWidth: number): Measurement {
-  return measure(
-    node,
-    {
-      available: availableWidth,
-      containing: availableWidth,
-      crossWidth: false,
-      definite: true,
-    },
-    new WeakMap()
-  );
+  try {
+    return measure(
+      node,
+      {
+        available: availableWidth,
+        containing: availableWidth,
+        crossWidth: false,
+        definite: true,
+      },
+      new WeakMap()
+    );
+  } catch (error) {
+    throw deepTreeError(error);
+  }
 }
 
 /**
@@ -1647,9 +1689,18 @@ function resolveFlexible(line: Item[], mainSpace: number, gap: number, axis: Axi
     item.mainSize = item.frozen ? hypothetical : item.basis;
   }
 
+  // CSS §9.7 step 4c: when the unfrozen factors sum to less than one, only that
+  // fraction of the *initial* free space is handed out -- `flex-grow: 0.5` is half
+  // of what is left, not all of it. Taken at the first pass, which is the one
+  // where every unfrozen item is still at its basis
+  let initialFree = 0;
+
   for (let pass = 0; pass < line.length + 1; pass++) {
     const used = line.reduce((sum, item) => sum + item.mainSize, 0) + gaps + marginTotal;
     const free = mainSpace - used;
+    if (pass === 0) {
+      initialFree = free;
+    }
 
     const movable = line.filter(
       (item) => !item.frozen && (free > 0 ? item.style.flexGrow > 0 : item.style.flexShrink > 0)
@@ -1670,7 +1721,24 @@ function resolveFlexible(line: Item[], mainSpace: number, gap: number, axis: Axi
       break;
     }
 
-    const shares = distributeCells(Math.abs(free), weights);
+    // the factors themselves, not the weights: a shrink weight is scaled by the
+    // basis, and CSS asks about the unscaled `flex-shrink`
+    const factorSum = movable.reduce(
+      (sum, item) => sum + (free > 0 ? item.style.flexGrow : item.style.flexShrink),
+      0
+    );
+    let handOut = Math.abs(free);
+    if (factorSum < 1 - FACTOR_EPSILON && Math.sign(initialFree) === Math.sign(free)) {
+      // what the movable items have already moved from their bases is part of
+      // the fraction, so a later pass hands out only the rest of it
+      const moved = movable.reduce((sum, item) => sum + Math.abs(item.mainSize - item.basis), 0);
+      // floored, with room for the float error of a sum like 0.1 + 0.2 + 0.7:
+      // a whole cell is never invented on the strength of a fraction
+      const allowed = Math.floor(Math.abs(initialFree) * factorSum + FACTOR_EPSILON) - moved;
+      handOut = Math.max(0, Math.min(handOut, allowed));
+    }
+
+    const shares = distributeCells(handOut, weights);
 
     let clampedAny = false;
     for (const [index, item] of movable.entries()) {

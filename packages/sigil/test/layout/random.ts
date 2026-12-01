@@ -77,7 +77,7 @@ const ALIGN_CONTENT = [
 const SIZES = ['0', '1', '2', '3', '5', '8', '13'];
 const PERCENTS = ['10%', '25%', '33%', '50%', '75%', '100%'];
 const COUNTS = ['0', '1', '2'];
-const FACTORS = ['0', '1', '2', '3'];
+const FACTORS = ['0', '0.25', '0.5', '1', '2', '3'];
 /**
  * Words with something in them a cell grid has an opinion about: a wide cluster
  * is two columns, a combining mark is none, and the longest word is the

@@ -48,6 +48,53 @@ describe('distributeCells', () => {
   });
 });
 
+describe('a tree nested deeper than the stack', () => {
+  // far past any limit, so the answer does not depend on how warm the engine is or
+  // how big a stack the test runs on: a cold main thread gave out near 630 levels,
+  // a warm one past a thousand and a vitest worker thread near 3,200
+  const deep = (depth: number): LayoutNode => {
+    let node: LayoutNode = box({ height: '1', width: '1' });
+    for (let level = 0; level < depth; level++) {
+      node = box({}, node);
+    }
+    return node;
+  };
+
+  it('should say the tree is too deep rather than that the call stack is exceeded', () => {
+    let caught: unknown;
+    try {
+      layoutTree(deep(20_000), { height: 5, width: 5 });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(RangeError);
+    expect((caught as RangeError).message).toMatch(/nested too deeply/);
+    expect(((caught as RangeError).cause as Error).message).toMatch(/call stack/i);
+  });
+
+  it('should say so from measureSubtree() as well', () => {
+    expect(() => measureSubtree(deep(20_000), 5)).toThrow(/nested too deeply/);
+  });
+
+  it('should lay a tree a couple of hundred deep out, which is deeper than any real one', () => {
+    const result = layoutTree(deep(200), { height: 5, width: 5 });
+    expect(result.box.width).toBe(5);
+  });
+
+  it('should leave a RangeError that is not a stack overflow alone', () => {
+    const node: LayoutNode = {
+      children: [],
+      measure: () => {
+        throw new RangeError('Invalid array length');
+      },
+      style: declare({}),
+    };
+    expect(() => layoutTree(box({}, node), { height: 5, width: 5 })).toThrow(
+      'Invalid array length'
+    );
+  });
+});
+
 describe('a row', () => {
   it('should place children left to right', () => {
     const tree = box(
@@ -112,6 +159,91 @@ describe('a row', () => {
     );
 
     expect(picture(tree, 8, 1)).toBe('bbcccccc');
+  });
+
+  describe('a flex factor below one', () => {
+    // CSS §9.7: where the unfrozen factors sum to less than one only that fraction
+    // of the free space is handed out. The engine parsed `flex-grow: 0.5` and then
+    // gave the box all of it, which is the one thing worse than a property it does
+    // not know (SIG-393)
+    const widths = (children: LayoutNode[], width = 20): number[] =>
+      layoutTree(box({ 'flex-direction': 'row' }, ...children), { height: 1, width }).children.map(
+        (child) => child.box.width
+      );
+    const grows = (factor: string, rest: Record<string, string> = {}): LayoutNode =>
+      box({ 'flex-grow': factor, width: '0', height: '1', ...rest });
+
+    it('should hand out only half the free space to a lone flex-grow of 0.5', () => {
+      expect(widths([grows('0.5')])).toEqual([10]);
+    });
+
+    it('should give a lone flex-grow of exactly 1 all of it', () => {
+      expect(widths([grows('1')])).toEqual([20]);
+    });
+
+    it('should hand out the whole of it where the factors sum to exactly 1', () => {
+      expect(widths([grows('0.5'), grows('0.5')])).toEqual([10, 10]);
+      // 0.7 + 0.2 + 0.1 is 0.9999999999999999 in a double, which is still one
+      expect(widths([grows('0.7'), grows('0.2'), grows('0.1')])).toEqual([14, 4, 2]);
+    });
+
+    it('should hand out the floor of free x sum where the factors sum to just below 1', () => {
+      expect(widths([grows('0.99')], 10)).toEqual([9]);
+      expect(widths([grows('0.95')], 20)).toEqual([19]);
+    });
+
+    it('should split the fraction by weight and hand out whole cells that add up', () => {
+      // 18 free across a quarter and a quarter: 9, shared 4 and 5, beside a fixed 2
+      const parts = widths([grows('0.25'), grows('0.25'), box({ width: '2', height: '1' })]);
+      expect(parts).toEqual([4, 5, 2]);
+      expect(parts.reduce((a, b) => a + b, 0)).toBe(11);
+
+      // 0.3 across 0.1 and 0.2 of 10 free is 3: one and two
+      expect(widths([grows('0.1'), grows('0.2')], 10)).toEqual([1, 2]);
+    });
+
+    it('should leave the rest of the space to the siblings that cannot grow', () => {
+      const tree = box(
+        { 'flex-direction': 'row' },
+        box({ width: '4', height: '1' }),
+        grows('0.5'),
+        box({ width: '2', height: '1' })
+      );
+      const result = layoutTree(tree, { height: 1, width: 20 });
+      expect(result.children.map((child) => [child.box.x, child.box.width])).toEqual([
+        [0, 4],
+        [4, 7],
+        [11, 2],
+      ]);
+    });
+
+    it('should not hand the fraction out twice when a clamp starts another pass', () => {
+      // the first pass gives each of two quarters 5 of a 10 share and freezes the one
+      // capped at 2; the pass after it still has the unfrozen quarter's 5 to count
+      // against what it is allowed, or it would be topped up to 10
+      expect(widths([grows('0.25', { 'max-width': '2' }), grows('0.25')])).toEqual([2, 5]);
+    });
+
+    it('should keep a basis, and grow from it by the fraction', () => {
+      expect(widths([grows('0.5', { width: '4' })])).toEqual([12]);
+    });
+
+    it('should apply the same fraction to flex-shrink, unscaled by the basis', () => {
+      const shrinks = (factor: string, width: string): LayoutNode =>
+        box({ 'flex-shrink': factor, width, height: '1' });
+
+      // 10 over: 0.5 of it comes back, so the box is left five too wide, as in CSS
+      expect(widths([shrinks('0.5', '30')])).toEqual([25]);
+      // a sum of exactly 1 takes all of it
+      expect(widths([shrinks('0.5', '15'), shrinks('0.5', '15')], 20)).toEqual([10, 10]);
+      // 0.75 of 10 is 7.5, floored to 7, shared by the factor-scaled basis
+      expect(widths([shrinks('0.5', '15'), shrinks('0.25', '15')])).toEqual([11, 12]);
+    });
+
+    it('should not change what a whole-number factor does', () => {
+      expect(widths([grows('1'), grows('3')], 8)).toEqual([2, 6]);
+      expect(widths([grows('2')], 7)).toEqual([7]);
+    });
   });
 
   it('should shrink children that do not fit', () => {
