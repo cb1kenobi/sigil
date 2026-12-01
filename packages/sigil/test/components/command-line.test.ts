@@ -381,6 +381,106 @@ describe('commandLine()', () => {
     expect(process.exitCode).toBe(9);
   });
 
+  describe('two lines running at once (SIG-768)', () => {
+    /** A schema whose `hold <name>` command waits until `release(name)`, and sets a code of its own on request. */
+    function gated(): { release(name: string): void; schema: Schema } {
+      const gates = new Map<string, () => void>();
+      return {
+        release: (name) => gates.get(name)?.(),
+        schema: {
+          commands: {
+            hold: {
+              args: ['<name>'],
+              async run(state: ParseState): Promise<void> {
+                await new Promise<void>((resolve) => gates.set(String(state.argv.name), resolve));
+              },
+            },
+          },
+          completion: false,
+          name: 'ops',
+          schema: false,
+        },
+      };
+    }
+
+    for (const order of [
+      ['a', 'b'],
+      ['b', 'a'],
+    ]) {
+      it(`should leave the app's exit code when two lines overlap and ${order[0]} finishes first`, async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        process.exitCode = 3;
+        const a = line.run('hold a');
+        await settle();
+        const b = line.run('hold b');
+        await settle();
+        // each line cleared the code, so nothing of the app's is in the process while they run
+        expect(process.exitCode).toBeUndefined();
+
+        release(order[0]);
+        await (order[0] === 'a' ? a : b);
+        // the first to finish leaves it for the one still running
+        expect(process.exitCode).toBeUndefined();
+        release(order[1]);
+        await Promise.all([a, b]);
+
+        expect(process.exitCode).toBe(3);
+      });
+    }
+
+    it("should write the host's code once the last of two overlapping lines finishes after end()", async () => {
+      const { release, schema } = gated();
+      const line = await commandLine({ schema });
+      process.exitCode = 3;
+      const a = line.run('hold a');
+      await settle();
+      const b = line.run('hold b');
+      await settle();
+      line.end(130);
+      release('a');
+      await a;
+      release('b');
+      await b;
+
+      expect(process.exitCode).toBe(130);
+    });
+
+    it('should restore as ever for lines that start after end(), overlapping or not', async () => {
+      const { release, schema } = gated();
+      const line = await commandLine({ schema });
+      process.exitCode = 3;
+      line.end(130);
+      const a = line.run('hold a');
+      await settle();
+      const b = line.run('hold b');
+      await settle();
+      release('b');
+      release('a');
+      await Promise.all([a, b]);
+
+      expect(process.exitCode).toBe(3);
+    });
+
+    it('should save the code afresh for a run that starts once the overlap has ended', async () => {
+      const { release, schema } = gated();
+      const line = await commandLine({ schema });
+      process.exitCode = 3;
+      const a = line.run('hold a');
+      await settle();
+      release('a');
+      await a;
+      expect(process.exitCode).toBe(3);
+
+      process.exitCode = 5;
+      const b = line.run('hold b');
+      await settle();
+      release('b');
+      await b;
+      expect(process.exitCode).toBe(5);
+    });
+  });
+
   it('should refuse an end that is not an integer exit code', async () => {
     const line = await commandLine({ schema: app() });
 

@@ -1502,7 +1502,8 @@ it.
   so `q` typed into a prompt does not reach the fallback.
 
 - **`exited` is an exit code -- Chris's decision, and the reason is the design
-  rather than the type.** `exit(code = 0)` settles it with `code`; the quit key with
+  rather than the type.** `exit(code = 0)` settles it with `code` -- an integer, or it
+  throws a `TypeError` at the call, the rule `commandLine().end()` shares (SIG-767); the quit key with
   130; a failure that ended the app with 1, after `onError` has written it; the
   refusal below with 1; a throw from the component's body with 1, though it also
   propagates; stdin ending with 129, 128 plus `SIGHUP`, since a terminal that went

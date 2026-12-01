@@ -153,6 +153,36 @@ describe('runApp()', () => {
     expect(await app.exited).toBe(3);
   });
 
+  it('should refuse an exit() whose code is not an integer, and still take the next one', async () => {
+    const { app } = start(() => text('x'));
+    for (const bad of [1.5, Number.NaN, Number.POSITIVE_INFINITY, '2' as unknown as number]) {
+      expect(() => app.exit(bad)).toThrow(TypeError);
+    }
+    // a refused call latched nothing, so it does not use up the first one
+    app.exit(3);
+    expect(await app.exited).toBe(3);
+  });
+
+  it('should leave no unhandled rejection when exit() is given a fraction and exited feeds end()', async () => {
+    const { commandLine } = await import('../../src/components/command-repl.js');
+    const line = await commandLine({ schema: { completion: false, name: 'ops', schema: false } });
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown): number => rejections.push(reason);
+    process.on('unhandledRejection', onRejection);
+    try {
+      const { app } = start(() => text('x'));
+      // the README's pattern
+      void app.exited.then((code) => line.end(code));
+      expect(() => app.exit(1.5)).toThrow('Expected an exit code that is an integer');
+      app.exit(2);
+      expect(await app.exited).toBe(2);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onRejection);
+    }
+  });
+
   it('should settle exited with 0 for an exit() given no code', async () => {
     const { app } = start(() => text('x'));
     app.exit();

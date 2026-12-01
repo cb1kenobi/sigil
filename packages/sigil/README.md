@@ -4286,6 +4286,13 @@ object unusable, and a line that starts afterwards restores as it always did. A 
 sets a code while a line runs and does not call `end()` is put back over, since a value
 cannot say who wrote it.
 
+Lines may overlap: the code is saved when the first starts and put back when the last
+finishes, in whichever order they finish, so two lines running at once leave the app's code
+where it was. They share `process.exitCode` while they run, though, so a code one sets can be
+read by the other; run one line at a time where each needs its own. `end(code)` throws a
+`TypeError` for a code that is not an integer, and so does `app.exit(code)`, so
+`app.exited.then((code) => line.end(code))` never hands `end()` a code it refuses.
+
 #### A list
 
 ```js

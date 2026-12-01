@@ -17802,6 +17802,44 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   its result rather than writing the process's. Covered by
   `test/components/command-line.test.ts`, and end to end by cloud-shell's `entry.test.ts`.
 
+- **`end()` and `app.exit()` take the same code, and `app.exit()` refuses a bad one at the
+  call (SIG-767).** The pattern is `app.exited.then((code) => reader.end(code))`, which
+  cloud-shell writes and the README gives,
+  and `exit()` took any number: `exit(1.5)` settled `exited` with 1.5, `end()` threw its
+  `TypeError` inside that `.then`, and the result was an unhandled rejection during the
+  shutdown. `exit()` now throws the same `TypeError` for a code that is not an integer, from
+  the one `assertExitCode()` in `src/util/exit-code.ts` that `end()` calls, so the two
+  cannot come to disagree and `exited` only ever resolves a code `end()` takes. **Refused,
+  not coerced**, which is the ticket's other option and was weighed: `codeOf()`'s rule
+  (a non-integer is `1`) reads a value `process.exitCode` already holds, where a code
+  somebody passed is wrong at the call that passed it, with a stack that points there, and
+  coercing would make `exit(1.5)` a quiet failure code nobody asked for. The throw is
+  before `exit()`'s latch, so a refused call does not use up the first one. Every code
+  `runApp()` itself passes -- 1, 130, 129, the quit key's -- is an integer, so no exit path
+  of its own is touched; a caller whose code comes from arithmetic is the one this moves,
+  and it was already a `TypeError` at `end()`. Only integers are checked, not the range
+  0 to 255 a shell keeps: that is the operating system's wrapping and not a rule either
+  side has ever stated. Covered by `test/renderer/app.test.ts` and
+  `test/components/command-line.test.ts`.
+- **`run()` saves the process's code once, around however many lines are running
+  (SIG-768).** Each line used to save on entry and restore on exit, which is right for
+  one line at a time and wrong for two: B saved the `undefined` that A had just cleared to,
+  A restored the app's code, and B then restored `undefined` over it, so the process exited 0
+  where the app had set 3. A count of running lines now does it: the first saves the code and
+  reads `endings`, the last puts the code back -- or writes `end()`'s, when `endings` moved
+  since that first one started. So **an `end()` while any line of an overlap ran is the
+  host's code at the end of the overlap**, including for a line that started after it but
+  inside the overlap: restoring there would put back a code from before the host's,
+  and it is the other lines' end that decides. A line that starts when nothing is running
+  begins a new overlap and restores as ever. The other two options in the ticket, queueing a
+  second `run()` and refusing it, change what a host that wanted lines to overlap sees,
+  which the SIG-751 test pins as supported. **The limit:** `process.exitCode` is one value, so
+  two lines running at once still share it while they run. Each clears it as it starts and
+  reads it as its own `main()` returns, so a code one line has set and the other has not
+  yet read is seen by both, and `lastExitCode` is the one of whichever line finished last. A
+  host that needs a line's own code runs lines one at a time, as `commandRepl()` and
+  cloud-shell do. Covered by `test/components/command-line.test.ts`, both finishing orders.
+
 - **`run()` resolves with `{ exitCode, format, value }`, and the value is what the
   command's `run()` returned (SIG-751).** A host that wants to draw what a command
   returned -- cloud-shell's table -- had only the exit code, so it registered an

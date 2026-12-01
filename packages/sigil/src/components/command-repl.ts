@@ -43,6 +43,7 @@ import type {
   Schema,
 } from '../types.js';
 import { errorMessage } from '../util/error-message.js';
+import { assertExitCode } from '../util/exit-code.js';
 import { programName } from '../util/program-name.js';
 import type { AutocompleteRange, AutocompleteRangeSource } from './autocomplete.js';
 import { rankBy } from './fuzzy.js';
@@ -166,7 +167,12 @@ export interface CommandLine {
    * waiting on any module a place asked for, as `dispose()` does, and the object
    * stays usable.
    *
-   * @param code - The exit code the process is to leave with, an integer.
+   * Where two lines run at once, the one that decides is the overlap: an `end()` while
+   * any of them ran makes the last to finish write `code`.
+   *
+   * @param code - The exit code the process is to leave with, an integer, which is what
+   * `app.exit()` accepts too, so `app.exited` is always one this takes.
+   * @throws {TypeError} When `code` is not an integer.
    */
   end(code: number): void;
   /**
@@ -186,7 +192,8 @@ export interface CommandLine {
    * Splits a line the way a shell would and runs it through `main()`.
    *
    * `process.exitCode` is cleared before and put back after, so one line's failure
-   * is not the next line's. It is not put back by a line that was still running when
+   * is not the next line's. Where lines overlap it is put back once, by the last to
+   * finish, and they share it while they run (SIG-768). It is not put back by a line that was still running when
    * `end()` was called: it writes the code `end()` was given instead, so a Ctrl-C that
    * ended the app while the command went on stays the process's exit whatever the
    * command did. A code a host sets while a line runs and the session goes on is not
@@ -255,6 +262,12 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
   let endings = 0;
   /** What the latest `end()` was given. */
   let ended = 0;
+  /** How many lines are running, so that the process's code is saved and put back once, around all of them. */
+  let running = 0;
+  /** The process's code as the first of the running lines found it. */
+  let saved: typeof process.exitCode;
+  /** The value of `endings` when the first of the running lines started. */
+  let startedAt = 0;
 
   function stopWaiting(): void {
     waiting?.control.abort();
@@ -305,9 +318,7 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
     },
     dispose: stopWaiting,
     end(code: number): void {
-      if (!Number.isInteger(code)) {
-        throw new TypeError('Expected an exit code that is an integer');
-      }
+      assertExitCode(code);
       endings++;
       ended = code;
       stopWaiting();
@@ -317,8 +328,12 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
       return last;
     },
     async run(line: string, output: CommandLineOutput = {}): Promise<CommandLineResult> {
-      const saved = process.exitCode;
-      const ending = endings;
+      // the outermost line saves the app's code and puts it back, so that two lines
+      // running at once restore it once and in the right order (SIG-768)
+      if (running++ === 0) {
+        saved = process.exitCode;
+        startedAt = endings;
+      }
       /** What the schema's `afterRun` hook was handed, for the run this call makes. */
       const ran: { format?: string; value?: unknown } = {};
       process.exitCode = undefined;
@@ -340,9 +355,11 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
         last = codeOf(process.exitCode);
         throw error;
       } finally {
-        // a session ended while this line ran has a host that has said what the
+        // a session ended while a line ran has a host that has said what the
         // process exits with, and this is the later write than the line's own
-        process.exitCode = endings === ending ? saved : ended;
+        if (--running === 0) {
+          process.exitCode = endings === startedAt ? saved : ended;
+        }
       }
     },
   };
