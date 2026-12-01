@@ -683,6 +683,17 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     related: ['image', 'bar-chart', 'tree-list-view'],
   },
   {
+    slug: 'terminal-view',
+    name: 'TerminalView',
+    family: 'fullscreen',
+    exports: ['TerminalView'],
+    description: "Another program's screen in a box: what a terminal would draw of its output.",
+    lede: 'It draws an emulator from `@ttylabs/sigil/vt`, sizes it to the box, and sends the keys, pastes and mouse the person gives it back to the program as a terminal would.',
+    // the keys are the program's once it has the focus, so there is none to list
+    example: { steps: ['tab', { text: 'ls' }], probe: false },
+    related: ['tasks', 'scroll-box', 'pager'],
+  },
+  {
     slug: 'data-table',
     name: 'DataTable',
     family: 'fullscreen',
