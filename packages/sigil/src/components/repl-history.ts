@@ -31,7 +31,10 @@
  * milliseconds, and a trim that cannot get the lock does not happen. A lock older
  * than three seconds belongs to a process that died, or to one that could not delete
  * it, and is taken over -- inside the five seconds a waiter waits, so a lock that
- * stays behind is never one a waiter has already given up on.
+ * stays behind is never one a waiter has already given up on. The lock holds a token
+ * its holder made, and nobody deletes a lock without reading that token back first, so
+ * a holder that stalled past the three seconds and was taken over does not delete its
+ * taker's lock when it wakes (SIG-756).
  *
  * **A failure is never the REPL's.** A history that cannot be read or written
  * -- no permission, a full disk, a directory in the way -- is reported once to
@@ -51,6 +54,7 @@ import {
   readSync,
   statSync,
   unlinkSync,
+  writeSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -128,8 +132,9 @@ const BUSY_WAIT = 2000;
  *
  * Half of `BUSY_WAIT`, so that a lock whose deletion is refused for the whole of it
  * is released, and its holder has stopped touching it, before `STALE_LOCK` lets
- * another process take it over. Longer, and a holder still retrying could delete the
- * lock its taker had just made.
+ * another process take it over. Not a safety bound any more -- a holder still
+ * retrying reads the token again on every try and leaves a lock that is not its own
+ * alone (SIG-756) -- but it is still what bounds how long a release holds the thread.
  */
 const RELEASE_WAIT = 1000;
 
@@ -236,6 +241,43 @@ function untilFree(fn: () => void, ms = BUSY_WAIT): void {
 }
 
 /**
+ * What a lock file holds: who made it, so that nobody deletes one that is not theirs.
+ *
+ * A process id and a random number, since two histories in one process are two
+ * holders. Nothing reads it for anything but equality.
+ */
+function newToken(): string {
+  return `${process.pid}.${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * Deletes the lock if it still holds `token`, and says nothing if it does not.
+ *
+ * What a holder that was taken over, and a waiter that found a lock stale a moment
+ * before somebody else took it, both need: the lock is by then a different one, at
+ * the same name, and deleting it is deleting a stranger's. Read on every try, so a
+ * retry after a refused unlink does not delete what appeared while it waited. `ENOENT`
+ * from either call is thrown like any other and is the caller's to ignore: there is
+ * nothing left to delete.
+ *
+ * This **narrows** the race and does not close it. There is no compare-and-delete in a
+ * file system, so a takeover that lands between the read and the unlink -- which has to
+ * happen in microseconds, in a lock already past `STALE_LOCK` -- is still lost to it.
+ * Before it, any takeover at all was.
+ *
+ * @param lock - The lock file.
+ * @param token - What its owner wrote in it.
+ * @param wait - How long a refused read or unlink is retried, in ms.
+ */
+function release(lock: string, token: string, wait: number): void {
+  untilFree(() => {
+    if (readFileSync(lock, 'utf8') === token) {
+      unlinkSync(lock);
+    }
+  }, wait);
+}
+
+/**
  * Runs `fn` holding the file's lock, or says it could not get it.
  *
  * @param file - The history file.
@@ -258,16 +300,35 @@ function locked(file: string, wait: number, fn: () => void): boolean {
       }
     }
     if (fd !== undefined) {
+      const token = newToken();
       try {
-        closeSync(fd);
+        try {
+          writeSync(fd, token);
+        } finally {
+          closeSync(fd);
+        }
+      } catch (error) {
+        // a lock that could not be written is nobody's to recognize: made a moment ago
+        // by this call and with nothing in it, so it is removed rather than left to be
+        // stale
+        try {
+          unlinkSync(lock);
+        } catch {
+          // stale after three seconds, then
+        }
+        throw error;
+      }
+      try {
         fn();
       } finally {
         try {
           // retried: on Windows a file another process is opening at that instant
-          // cannot be deleted, and a lock left standing is everybody else's wait for it to be stale
-          untilFree(() => unlinkSync(lock), RELEASE_WAIT);
+          // cannot be deleted, and a lock left standing is everybody else's wait for it
+          // to be stale. And by token: a holder that stalled past `STALE_LOCK` was taken
+          // over, and the file at this name is its taker's
+          release(lock, token, RELEASE_WAIT);
         } catch {
-          // a lock somebody else already took over is theirs to remove
+          // already gone, or somebody else's now: theirs to remove
         }
       }
       return true;
@@ -281,14 +342,32 @@ function locked(file: string, wait: number, fn: () => void): boolean {
         throw new Error('not yet');
       }
       looked = Date.now();
+      // the token first and the age second, so that a lock replaced between the two reads
+      // as young, and one replaced after is not the one `release()` finds the token of
+      let owner: string | undefined;
+      try {
+        owner = readFileSync(lock, 'utf8');
+      } catch (error) {
+        // a lock this user may delete but not read -- made by another account in a
+        // directory this one owns -- is taken over as it was before there was a token to
+        // read: deleting needs the directory and reading needs the file. A refusal that
+        // is somebody being in the way is the look being skipped, as ever
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || contended(error)) {
+          throw error;
+        }
+      }
       if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK) {
-        // removed and nothing else. It was touched first, so that two waiters finding
-        // it stale did not both delete -- and a refused unlink then left the lock with
-        // a fresh age, so a lock that could not be deleted was not stale again for
-        // another full window, which is longer than anyone waits (SIG-742). The touch
-        // protected only a waiter that looked in the microseconds between the other's
-        // two calls
-        unlinkSync(lock);
+        // removed and nothing else, and only if it is still the lock that was found stale:
+        // two waiters finding one stale would otherwise both delete, and the second
+        // deletes the first's new lock. It was touched first once, which guarded only a
+        // waiter that looked in the microseconds between the other's two calls, and a
+        // refused unlink then left the lock with a fresh age, so one that could not be
+        // deleted was not stale again for another full window (SIG-742)
+        if (owner === undefined) {
+          unlinkSync(lock);
+        } else {
+          release(lock, owner, 0);
+        }
         continue;
       }
     } catch {

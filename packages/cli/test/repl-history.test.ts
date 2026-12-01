@@ -42,7 +42,9 @@ for (let i = 0; i < Number(rounds); i++) {
   // instant it is let go is one nobody else can ever get. A rewrite is a flushed
   // temporary file and a rename, tens of milliseconds on a Windows runner, so what
   // is left between two of them is what the writers get to work in -- the first
-  // version slept two and its 150 rounds were the whole of the test's time there
+  // version slept two and its 150 rounds were the whole of the test's time there.
+  // Written out and not \`sleepSync()\`, which is not a published subpath: this script
+  // can import only what an app can, and the helper is internal to the package
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
 }
 `;
@@ -92,6 +94,39 @@ function entries(file: string): string[] {
     .filter((line) => line !== '')
     .map((line) => JSON.parse(line) as string);
 }
+
+describe('a REPL history trim', () => {
+  it('should take far less than the three seconds a lock may stand before it is taken over', async () => {
+    // `STALE_LOCK` in `repl-history.ts`: a holder that is alive is promised that long for
+    // a read, a write to a temporary file and a rename, and one that takes longer is robbed
+    const staleLock = 3000;
+    const { createHistory } = await import('@ttylabs/sigil/components/repl-history');
+    const file = join(tempDir('sigil-repl-trim-time-'), 'history');
+    const lines = Array.from({ length: 1500 }, (_, i) => `${JSON.stringify(`entry ${i}`)}\n`);
+    const took: number[] = [];
+
+    for (let round = 0; round < 20; round++) {
+      // made before the file is full, because a history over a full one trims on load and
+      // the trim timed would be one that had nothing left to cut
+      writeFileSync(file, '');
+      const history = createHistory({ file, max: 1000, onError: (error) => void error });
+      writeFileSync(file, lines.join(''));
+      const started = performance.now();
+      history.trim();
+      took.push(performance.now() - started);
+    }
+
+    took.sort((a, b) => a - b);
+    // printed so that a CI log is where the number for a platform comes from: the Windows
+    // jobs scan every file this writes, which is the case the margin is sized for
+    console.info(
+      `trim of 1500 entries to 1000, ${process.platform}: ` +
+        `median ${took[10]?.toFixed(1)} ms, max ${took.at(-1)?.toFixed(1)} ms`
+    );
+    expect(took.at(-1)).toBeLessThan(staleLock / 2);
+    expect(entries(file)).toHaveLength(1000);
+  });
+});
 
 describe('a REPL history shared by processes', () => {
   it('should keep every line of four writers appending at once', async () => {

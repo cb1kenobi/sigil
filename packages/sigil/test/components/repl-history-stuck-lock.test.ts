@@ -114,4 +114,20 @@ describe('a lock whose unlink keeps failing', () => {
     expect(age).toBeLessThanOrEqual(3000 + 500 + 100);
     expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n"three"\n');
   });
+
+  it('should be given up on by its holder after a second', () => {
+    const file = join(tempDir('sigil-history-release-'), 'history');
+    // refused for good: the holder retries for `RELEASE_WAIT` and no longer. The wait is
+    // the clock and `sleepSync()` advances it, so nothing here waits it out and nothing
+    // needs to make it a parameter
+    held.until = Number.MAX_SAFE_INTEGER;
+    const started = Date.now();
+
+    createHistory({ file }).add('one');
+
+    const took = Date.now() - started;
+    expect(held.unlinks).toBeGreaterThan(1);
+    expect(took).toBeGreaterThanOrEqual(1000);
+    expect(took).toBeLessThan(1500);
+  });
 });
