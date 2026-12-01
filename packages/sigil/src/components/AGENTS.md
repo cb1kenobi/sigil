@@ -7995,7 +7995,8 @@ questions were settled as below. The sabotage runs are in
   and after and run eight times each on node 26.10.0: **2.58 to 2.80 ms at p50 and
   2.55 to 2.72 after**, p99 4.55 to 5.47 before and 3.99 to 4.77 after, and
   allocated 6.4 MiB a frame before and 5.2 after. Elements changed a frame fell
-  from 447 to 17, which is the claim, and the frame fell 2 to 3% at p50 because
+  from 447 to between 11 and 35 (17 on the last frame the benchmark prints), which
+  is the claim, and the frame fell 2 to 3% at p50 because
   that was a small part of it: the rest is the cascade, layout and paint, and
   `layoutInto()` still walks the whole tree for any text that changed (SIG-771). A
   `raw` would save the text measure and the restyle of the texts and nothing of

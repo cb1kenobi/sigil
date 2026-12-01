@@ -686,6 +686,49 @@ describe('a live chart’s host', () => {
       expect(coloured(root, 30), `tick ${tick}`).toEqual(coloured(column(undefined, fresh), 30));
     }
   });
+
+  it('should draw what a fresh chart draws when a running app rewrites its texts', async () => {
+    // through `runApp()`, which settles from marks rather than restyling the whole
+    // tree as `renderToLines()` does: a class write and a width write have to
+    // reach the screen by way of the incremental restyler
+    const screenOf = async (data: [Series, Series]) => {
+      const term = createTestTerminal({ colorLevel: 1, columns: 30, rows: 8 });
+      const app = runApp(
+        () =>
+          row(
+            LineChart({
+              ascii: false,
+              props: { height: 6, width: 30 },
+              series: [
+                { data: data[0], label: 'a', role: 'success' },
+                { data: data[1], label: 'b', role: 'error' },
+              ],
+            })
+          ),
+        { detect: false, terminal: term.terminal }
+      );
+      await frame(app);
+      return { app, term };
+    };
+    const a = new Series(20, []);
+    const b = new Series(20, []);
+    const live = await screenOf([a, b]);
+    try {
+      for (let tick = 0; tick < 25; tick++) {
+        a.push((tick * 7) % 19);
+        b.push(18 - ((tick * 5) % 19));
+        await frame(live.app);
+        const fresh = await screenOf([new Series(20, a.get()), new Series(20, b.get())]);
+        try {
+          expect(live.term.viewport, `tick ${tick}`).toEqual(fresh.term.viewport);
+        } finally {
+          fresh.app.exit(0);
+        }
+      }
+    } finally {
+      live.app.exit(0);
+    }
+  });
 });
 
 /**

@@ -25,7 +25,11 @@ import { describe, expect, it } from 'vitest';
 /** Frames measured after five to warm up, which is enough for every count to settle. */
 const FRAMES = 60;
 
-/** What the workload measured as of SIG-290, which each ceiling is about double. */
+/**
+ * What the workload measured as of SIG-290, which each ceiling is about double.
+ * `chartsChanged` is SIG-379's: the most elements changed in a frame by the charts
+ * alone (`table: false`), where the others are the whole screen's.
+ */
 const MEASURED = Object.freeze({
   cells: 2_114,
   chartsChanged: 35,
