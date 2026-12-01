@@ -106,8 +106,12 @@ describe('running a line', () => {
     await evaluate('function four() { return 4 }; const fourth = await (Promise.resolve(four()))');
     await evaluate('class Five {}; const fifth = await (Promise.resolve(5))');
     await evaluate('function six() {}\nconst sixth = await [Promise.resolve(6)][0]');
+    // and so is one inside a bracket that is not the declared body
+    await evaluate('function nine() {}; const ninth = String(await (Promise.resolve(9)))');
+    await evaluate('class Ten {}; const tenth = { v: await [Promise.resolve(10)][0] }');
 
     expect(await evaluate('[fourth, fifth, sixth]')).toEqual([4, 5, 6]);
+    expect(await evaluate('[ninth, tenth.v]')).toEqual(['9', 10]);
     expect(await evaluate('[typeof four, typeof Five, typeof six]')).toEqual([
       'function',
       'function',

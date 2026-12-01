@@ -7,7 +7,7 @@
  * tests ask it things as a program would.
  */
 
-import { lift } from './lift.ts';
+import { bodyOf, lift } from './lift.ts';
 import { quietExperimental } from './quiet.ts';
 import { describe, kind, properties, resolve } from './runtime.ts';
 import { declarations, declaredNames, lexicalNames, scan } from './scan.ts';
@@ -289,17 +289,17 @@ export function createSession(options: SessionOptions = {}): Session {
     // -- which fails at run time, so those are tried as async first and the script is the
     // fallback. A line that declares a function or a class is never tried as one async
     // expression, which would declare nothing (`async function f() { await (x) }`), or call
-    // it (`function f() {} (await p)`) -- only lifted. And it is tried as async first only
-    // when such an `await` is at the top level: inside the body it is the function's own,
-    // and the script declares it as written
+    // it (`function f() {} (await p)`) -- only lifted. And such an `await` inside a body
+    // declared on the line is the function's own, so it alone does not make the line async:
+    // the script declares it as written. One anywhere else does, inside a bracket or not
     const found = scan(js, 'js');
-    const declaresFunction = declarations(found).some(
-      (d) => d.keyword === 'function' || d.keyword === 'class'
+    const bodies = declarations(found)
+      .filter((d) => d.keyword === 'function' || d.keyword === 'class')
+      .map((d) => bodyOf(found.skeleton, d.after, found.depth) ?? { start: d.after, end: d.end });
+    const declaresFunction = bodies.length > 0;
+    const asyncFirst = [...found.skeleton.matchAll(/\bawait\s*[([]/g)].some(
+      ({ index }) => !bodies.some(({ start, end }) => index >= start && index < end)
     );
-    const awaitCalls = [...found.skeleton.matchAll(/\bawait\s*[([]/g)];
-    const asyncFirst = declaresFunction
-      ? awaitCalls.some((match) => found.depth[match.index] === 0)
-      : awaitCalls.length > 0;
     const body = js.replace(/[\s;]+$/, '');
     const asynchronous = (): { async: vm.Script } | undefined => {
       for (const make of [

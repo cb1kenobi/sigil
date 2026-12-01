@@ -36,9 +36,9 @@ export function lift(js: string): string {
         edits.push({ at: declaration.start, remove: 0, text: `${name} = ` });
         // a declaration ends at its body's brace and an expression does not, so the
         // assignment is ended there, or what follows on the line joins it as a call
-        const close = bodyEnd(found.skeleton, declaration.after, found.depth);
-        if (close !== undefined) {
-          edits.push({ at: close, remove: 0, text: ';' });
+        const body = bodyOf(found.skeleton, declaration.after, found.depth);
+        if (body !== undefined) {
+          edits.push({ at: body.end, remove: 0, text: ';' });
         }
       }
       continue;
@@ -86,14 +86,29 @@ export function lift(js: string): string {
 }
 
 /**
- * Where the body of a function or a class declaration ends: just past the first `}` at
- * the top level after its keyword. Its parameters and an `extends` call are inside a
- * bracket, so the first closing brace at the top level is the body's own.
+ * The body of a function or a class declaration: from the first `{` at the top level
+ * after its keyword to just past the `}` that closes it. Its parameters and an `extends`
+ * call are inside a bracket, so the first braces at the top level are the body's own.
+ *
+ * @param skeleton - The scan's skeleton of the code.
+ * @param from - Where the keyword ends.
+ * @param depth - The scan's bracket depth at each character.
+ * @returns The range, or `undefined` where the body is not closed.
  */
-function bodyEnd(skeleton: string, from: number, depth: readonly number[]): number | undefined {
+export function bodyOf(
+  skeleton: string,
+  from: number,
+  depth: readonly number[]
+): { start: number; end: number } | undefined {
+  let start: number | undefined;
   for (let i = from; i < skeleton.length; i++) {
-    if (skeleton[i] === '}' && depth[i] === 0) {
-      return i + 1;
+    if (depth[i] !== 0) {
+      continue;
+    }
+    if (start === undefined && skeleton[i] === '{') {
+      start = i;
+    } else if (start !== undefined && skeleton[i] === '}') {
+      return { start, end: i + 1 };
     }
   }
   return undefined;
