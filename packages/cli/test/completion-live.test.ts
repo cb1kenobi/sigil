@@ -58,6 +58,9 @@ function app(...args: string[]): Ran {
   }
 }
 
+/** What a successful answer starts with, which is what tells a script it is one. */
+const M = '\nsigil-live-answer\n';
+
 /** What a script asks the app, as one line. */
 function live(line: string): Ran {
   return app('completion', `--live=${line}`);
@@ -68,18 +71,18 @@ describe('what a script asks the app', () => {
     expect(live('get ')).toEqual({
       code: 0,
       stderr: '',
-      stdout: 'alpha\nbeta\ngamma\ntwo words\n',
+      stdout: `${M}alpha\nbeta\ngamma\ntwo words\n`,
     });
   });
 
   it("should answer a sourced option's value, after it and after its =", () => {
-    expect(live('get --zone ').stdout).toBe('east\nwest\n');
-    expect(live('get --zone w').stdout).toBe('east\nwest\n');
-    expect(live('get --zone=w').stdout).toBe('east\nwest\n');
+    expect(live('get --zone ').stdout).toBe(`${M}east\nwest\n`);
+    expect(live('get --zone w').stdout).toBe(`${M}east\nwest\n`);
+    expect(live('get --zone=w').stdout).toBe(`${M}east\nwest\n`);
   });
 
   it('should answer the positional the cursor is at', () => {
-    expect(live('pair one ').stdout).toBe('s1\ns2\n');
+    expect(live('pair one ').stdout).toBe(`${M}s1\ns2\n`);
     expect(live('pair ')).toMatchObject({ code: 1, stdout: '' });
   });
 
@@ -90,8 +93,8 @@ describe('what a script asks the app', () => {
   });
 
   it('should narrow a source to its choices, and answer with the choices when it fails', () => {
-    expect(live('narrow ').stdout).toBe('c\na\n');
-    expect(live('fallback ').stdout).toBe('q\nr\n');
+    expect(live('narrow ').stdout).toBe(`${M}c\na\n`);
+    expect(live('fallback ').stdout).toBe(`${M}q\nr\n`);
   });
 
   it('should offer nothing from a source that throws, and print nothing to the prompt', () => {
@@ -108,7 +111,22 @@ describe('what a script asks the app', () => {
   it('should exit once it has answered, though the source left a handle open', () => {
     // `execFileSync()` returns only when the process has exited, so a process
     // kept alive by the interval would hang this call rather than fail it
-    expect(live('held ')).toEqual({ code: 0, stderr: '', stdout: 'kept\n' });
+    expect(live('held ')).toEqual({ code: 0, stderr: '', stdout: `${M}kept\n` });
+  });
+
+  it('should write an answer longer than a pipe takes at once, whole', () => {
+    // 20,000 values is about 340 KB, past the 64 KiB a pipe holds: a process that
+    // exited before the pipe was drained cut it mid-value and still exited 0
+    const ran = live('huge ');
+    const lines = ran.stdout.split('\n');
+    expect(ran.code).toBe(0);
+    expect(lines).toHaveLength(20_000 + 3);
+    expect(lines.at(-2)).toBe('value-number-19999');
+    expect(lines.at(-1)).toBe('');
+  });
+
+  it('should put what a source printed before the marker, where a script ignores it', () => {
+    expect(live('noisy ').stdout).toBe(`NOISE\npartial${M}real\n`);
   });
 
   it('should not offer the query in a menu, or list it in help', () => {
@@ -143,7 +161,12 @@ function script(shell: 'bash' | 'zsh'): string {
 
 /** `liveapp` as a function that runs the fixture, so the script's call to it reaches the app. */
 const PROGRAM = 'liveapp() { "$LIVE_NODE" "$LIVE_CLI" "$@"; }';
-const ENV = { ...process.env, LIVE_CLI: cli, LIVE_NODE: process.execPath };
+const ENV = {
+  ...process.env,
+  LIVE_CLI: cli,
+  LIVE_FOREIGN: resolve(here, 'fixtures/live-completion/foreign.mjs'),
+  LIVE_NODE: process.execPath,
+};
 
 describe.skipIf(!bash)('in bash', () => {
   const MARK = '@@end@@';
@@ -228,16 +251,33 @@ describe.skipIf(!bash)('in bash', () => {
     ).toEqual([[], [], ['x', 'y']]);
   });
 
-  it('should offer nothing, and print nothing, where the app cannot be run', () => {
+  it('should offer nothing where the app cannot be run', () => {
     // the one thing left out is the function that stands in for the program
     expect(tab([['liveapp', 'get', '']], ':')).toEqual([[]]);
+  });
+
+  it('should ignore what a source printed, and take only the answer', () => {
+    expect(tab([['liveapp', 'noisy', '']])).toEqual([['real']]);
+  });
+
+  it('should take a long answer whole', () => {
+    const [offered] = tab([['liveapp', 'huge', 'value-number-1999']]);
+    expect(offered).toEqual([
+      'value-number-1999',
+      ...Array.from({ length: 10 }, (_, i) => `value-number-1999${i}`),
+    ]);
+  });
+
+  it('should take no answer from an app whose own completion command printed something', () => {
+    const foreign = 'liveapp() { "$LIVE_NODE" "$LIVE_FOREIGN" "$@"; }';
+    expect(tab([['liveapp', 'get', '']], foreign)).toEqual([[]]);
   });
 
   it('should offer the baked-in choices where the app cannot be run', () => {
     expect(tab([['liveapp', 'narrow', '']], ':')).toEqual([['a', 'b', 'c']]);
   });
 
-  it('should leave a slot with no source on what was baked in, without asking', () => {
+  it('should offer what was baked in at a slot with no source', () => {
     expect(tab([['liveapp', 'get', '--plain', '']])).toEqual([['x', 'y']]);
   });
 });
@@ -306,11 +346,20 @@ describe.skipIf(!zsh)('in zsh', () => {
     expect(tab(['liveapp', 'hang', ''])).toEqual(['call:files']);
   });
 
+  it('should ignore what a source printed, and take only the answer', () => {
+    expect(tab(['liveapp', 'noisy', ''])).toEqual(['live:real']);
+  });
+
+  it('should take no answer from an app whose own completion command printed something', () => {
+    const foreign = 'liveapp() { "$LIVE_NODE" "$LIVE_FOREIGN" "$@"; }';
+    expect(tab(['liveapp', 'get', ''], foreign)).toEqual(['call:files']);
+  });
+
   it('should offer the baked-in choices where the app cannot be run', () => {
     expect(tab(['liveapp', 'narrow', ''], ':')).toEqual(['cand:a', 'cand:b', 'cand:c']);
   });
 
-  it('should offer files, and print nothing, where the app cannot be run', () => {
+  it('should offer files where the app cannot be run', () => {
     expect(tab(['liveapp', 'get', ''], ':')).toEqual(['call:files']);
   });
 });

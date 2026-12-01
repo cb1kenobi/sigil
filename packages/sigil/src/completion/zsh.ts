@@ -62,6 +62,7 @@ import {
   shQuote,
 } from './install.js';
 import { asksApp, type CompletionCommand, type CompletionSpec } from './spec.js';
+import { LIVE_MARKER } from './typed.js';
 
 /**
  * A string as a zsh single-quoted literal.
@@ -252,8 +253,14 @@ ${pre}_ask() {
   # one argument, joined by a space, and attached: a word of it that looks like
   # an option is then the app's to read as part of a line and not \`completion\`'s
   typed=("\${(@)words[2,CURRENT-1]}" "$1")
-  out=$(${q} completion "--live=\${(j: :)typed}" 2>/dev/null) || return 1
+  out=$(${q} completion "--live=\${(j: :)typed}" 2>/dev/null </dev/null) || return 1
   vals=("\${(@f)out}")
+  # only what follows the marker is the answer: a stdout without it is not one, and
+  # what a source or a hook printed before it is not part of it. stdin is closed, so a
+  # source that runs something which prompts cannot read the user's keys
+  local -i mark=\${vals[(Ie)${LIVE_MARKER}]}
+  (( mark )) || return 1
+  vals=("\${(@)vals[mark+1,-1]}")
   vals=("\${(@)vals:#}")
   if (( \${#vals} )); then compadd -- "\${(@)vals}"; fi
   return 0

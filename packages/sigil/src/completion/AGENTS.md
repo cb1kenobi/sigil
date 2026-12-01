@@ -2092,24 +2092,40 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   `openCommandLine()`, the same `read()`, and `values()` where the REPL has
   `complete()`. `answerLive()` in `live.ts` is that and nothing else.
 
-  **The exit status is the protocol.** The answer is one value per line on stdout, and
-  `0` means the app answered -- possibly with nothing -- and `1` means it had nothing
-  to ask, because the slot has no source: the script marks a **command** as having one
+  **The exit status and a marker are the protocol.** The answer is a line holding
+  `sigil-live-answer` and then one value per line, on stdout. `0` with the marker
+  means the app answered -- possibly with nothing -- and `1` means it had nothing to
+  ask, because the slot has no source: the script marks a **command** as having one
   when any of its positionals does, since which positional the cursor is at is what
   the app works out, and the cursor may be at another. A status of `1`, or of anything
-  else -- the program is not on `PATH`, the app crashed -- is the script offering what
-  was baked in, which is `choices` and the type's words, and for a slot with neither
+  else -- the program is not on `PATH`, the app crashed -- **or a stdout with no marker
+  in it** is the script offering what was baked in, which is `choices` and the type's words, and for a slot with neither
   is `-o default`'s files in bash and `_files` in zsh, exactly as for any slot with
   nothing declared. Where the app **did** answer, its answer replaces the baked-in
   list for that slot instead of adding to it, which is what lets a source narrow
   `choices` and what keeps a value from being offered twice. stderr is sent to
-  `/dev/null`: a source that logs must not draw on somebody's prompt.
+  `/dev/null`, so a source that logs does not draw on somebody's prompt, and stdin is
+  closed, so a source that shells out to something that prompts cannot read the user's
+  keys. **The marker is what makes stdout trustworthy**, which stderr's redirect could
+  not: a source or a hook that prints -- `console.log('x')`, a banner -- would
+  otherwise become a candidate. What comes **before** the marker is dropped, and the
+  query writes a newline ahead of it so that a source that left a line unfinished does
+  not glue itself to it. It is also what makes a foreign program harmless: an app
+  whose own `completion` command prints and exits `0`, or whose `completion: false`
+  leaves a default command to run on the undeclared `--live`, answers with no marker
+  and so with nothing. (Found by review: the first version said such an app
+  "answers no query", and it did answer -- with whatever it printed, which a script
+  offered as candidates.)
 
-  **The query ends the process itself.** It writes through `writeOut()`, which is
-  synchronous, and calls `process.exit()`: a source may have left a handle open --
+  **The query ends the process itself, from the write's own callback.** It calls
+  `process.exit()`: a source may have left a handle open --
   a connection pool, an interval -- and a tab must not wait on it, which is the one
   thing the timeout cannot do, since it bounds the source and not what the source
-  left behind. It is why nothing exercises the `completion --live` handler through
+  left behind. The exit is in the callback of `process.stdout.write()` and not after
+  a `writeOut()`: `writeOut()` is synchronous only for a regular file, and into a
+  pipe -- which `$(...)` is -- `write()` queues what the pipe will not take yet, and
+  `process.exit()` drops the queue. The first version cut an answer at 64 KiB, in the
+  middle of a value, and exited `0`; the fixture's `huge` command is 340 KB. It is why nothing exercises the `completion --live` handler through
   `main()` in a test: `process.exit()` would end the worker. `answerLive()` is tested
   in process and the handler by spawning, in `packages/cli/test/completion-live.test.ts`,
   which drives a real bash and a real zsh over a fixture app that imports the built
@@ -2120,10 +2136,17 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   `registerCompletion()` is the only thing that adds it, and hidden because a menu
   that offered it would offer something nobody types. An app that declares its own
   `completion` -- or `completion: false` -- keeps it and gets none of this: the
-  script's query goes to that command, which does not answer, and the status is not
-  `0`, so the script offers what it carries. Such an app can still print scripts
-  through `completionScript()`; they will carry the flag and fall back every time.
-  It is a limit rather than a defect, and not worth a second query mechanism.
+  script's query goes to that command, which writes no marker, and the script offers
+  what it carries. Nothing outside the package can print a script for such an app,
+  since `completionScript()` is not exported from a published entry, so this is a limit
+  that cannot currently be reached rather than one worth a second query mechanism.
+
+- **The timeout bounds an async source, and nothing bounds the rest.** It is a
+  `Promise.race()`, so a source that **blocks the thread** -- a long synchronous loop,
+  `execFileSync()` -- is not interrupted, in the REPL where it freezes the frame or in
+  the query where the process is stuck; and neither is the app's startup or a command
+  module's import, which the script has no timeout for either (bash 3.2 has no portable
+  `timeout`). A source should be async and give up on `signal`.
 
 - **`sigil build` needs nothing, and the reason is measured rather than assumed.** A
   built app's options and arguments are in its command modules, which are bundled

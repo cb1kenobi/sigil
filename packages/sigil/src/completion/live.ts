@@ -23,6 +23,8 @@
 import type { ParseState } from '../types.js';
 import { openCommandLine } from './command-line.js';
 
+export { LIVE_MARKER, liveText } from './typed.js';
+
 /**
  * Answers a shell script's question.
  *

@@ -148,15 +148,20 @@ export async function registerCompletion(root: InternalCommand, schema: Schema):
       // a script asking, rather than anybody typing: what was typed is the one
       // value, attached, so it arrives whole and as typed
       if (typeof state.argv.live === 'string') {
-        const { answerLive } = await import('../completion/live.js');
+        const { answerLive, liveText } = await import('../completion/live.js');
         const values = await answerLive(state, state.argv.live);
-        if (values !== undefined) {
-          writeOut(values.map((value) => `${value}\n`).join(''));
-        }
         // the question is the whole of this process's job, and a source may have
         // left a handle open that would keep it alive: a tab must not wait on that.
         // `1` is "offer what you carry", for a slot with no source
-        process.exit(values === undefined ? 1 : 0);
+        if (values === undefined) {
+          process.exit(1);
+        }
+        // exit from the write's own callback rather than after it: into a pipe --
+        // which is what `$(...)` is -- `write()` queues what the pipe will not take
+        // yet, and `process.exit()` drops the queue, so a long answer was cut
+        // mid-value at 64 KiB and still exited 0
+        process.stdout.write(liveText(values), () => process.exit(0));
+        await new Promise<never>(() => undefined);
       }
 
       // the scriptable form, unchanged: a named shell prints, which is what

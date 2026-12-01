@@ -135,6 +135,29 @@ export function valuesFor(type: string, choices: unknown): readonly string[] | u
 }
 
 /**
+ * The line that tells a script the answer is the app's and everything after it is
+ * the answer.
+ *
+ * A script cannot otherwise tell an answer from something else on stdout: a source
+ * or a hook that prints, a banner, or an app whose own `completion` command -- or
+ * a default command, where there is none -- ran in place of this one and exited 0.
+ * What comes **before** the marker is dropped and a stdout without it is no answer
+ * at all, so the script offers what it carries.
+ */
+export const LIVE_MARKER = 'sigil-live-answer';
+
+/**
+ * What the query writes: a newline, so that the marker is a line of its own however
+ * a source left the one before it, the marker, then one value per line.
+ *
+ * @param values - What the slot takes.
+ * @returns The text.
+ */
+export function liveText(values: readonly string[]): string {
+  return `\n${LIVE_MARKER}\n${values.map((value) => `${value}\n`).join('')}`;
+}
+
+/**
  * How long a `complete` source is given, in milliseconds.
  *
  * A completion is asked for while somebody waits on a prompt or a menu, so a

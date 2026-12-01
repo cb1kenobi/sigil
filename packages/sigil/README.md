@@ -1599,17 +1599,19 @@ offered as they were before. Like `choices`, it makes an option take a value.
 
 A source that throws, rejects, returns something that is not an array or takes
 longer than a second offers nothing, and the prompt carries on: the cause is
-logged under `DEBUG=sigil:completion`. Both `commandRepl()`'s completer and a
+logged under `DEBUG=sigil:completion`. The second is for an async source -- one that
+blocks the thread cannot be interrupted, so make it async and let go on `signal`. Both `commandRepl()`'s completer and a
 generated script ask it.
 
 A script is static, so for a slot with a source it runs
 `mycli completion --live=<the line typed so far>`, a hidden query that answers one
-value per line. That is the one place a tab costs a process, and only on a slot
-that has a source; every other slot is the baked-in script it was. If the app cannot
+value per line. That is the one place a tab costs a process, and only at a command where a
+positional or an option has a source; every other slot is the baked-in script it was.
+What the app prints besides the answer is ignored. If the app cannot
 be run or has nothing to say, the script offers what it carries. A script for an
 app with no source never runs the app and is unchanged. An app with its own
-`completion` command, or `completion: false`, answers no query, so its scripts fall
-back every time.
+`completion` command, or `completion: false`, gives no answer the script can read,
+so its scripts fall back every time.
 
 ### Which shells
 

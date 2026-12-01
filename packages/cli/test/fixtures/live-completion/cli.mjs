@@ -70,6 +70,31 @@ await main({
         ],
         run: done,
       },
+      // an answer longer than a pipe takes at once, which a process that exited
+      // before the pipe was drained cut off
+      huge: {
+        args: [
+          {
+            name: '<v>',
+            complete: () => Array.from({ length: 20_000 }, (_, i) => `value-number-${i}`),
+          },
+        ],
+        run: done,
+      },
+      // a source that prints, as an app's own code may
+      noisy: {
+        args: [
+          {
+            name: '<v>',
+            complete: () => {
+              console.log('NOISE');
+              process.stdout.write('partial');
+              return ['real'];
+            },
+          },
+        ],
+        run: done,
+      },
       // no source anywhere
       plain: { args: [{ name: '[v]', choices: ['x', 'y'] }], run: done },
     },
