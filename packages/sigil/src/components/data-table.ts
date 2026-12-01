@@ -779,6 +779,27 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
     scrollbar: props.scrollbar,
     selected: props.selected,
     tail: props.tail,
+    // a replaced row object writes its cells' text and builds nothing (SIG-378)
+    updateRow: (row, _key, content) => {
+      const list = untrack(() => readSpecs());
+      const columns = layout.shown.map((i) => list[i] as Spec<T>);
+      const cells = content.children;
+      // a row of another layout is built again, and so is one with a view in it,
+      // whose element a new reading would have to replace under no owner: both
+      // are asked before anything is written, so a `format` that throws, or a
+      // refusal, leaves the row as it was
+      if (cells.length !== columns.length || cells.some((cell) => cell.type !== 'text')) {
+        return false;
+      }
+      const next = columns.map((spec) => cellOf(row, spec));
+      if (next.some((cell) => cell.view)) {
+        return false;
+      }
+      for (const [i, cell] of next.entries()) {
+        (cells[i] as Element).setText(cell.text);
+      }
+      return true;
+    },
     vim: props.vim,
   });
   const control = listControl<K>(list_) as ListControl<K>;

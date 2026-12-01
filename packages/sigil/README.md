@@ -6554,7 +6554,12 @@ puts classes of the app's own on that box beside them -- a string or an array, a
 `class` prop takes -- so a stylesheet reaches a row by its state, and a role class
 such as `sigil-error` colours the whole row. It is asked when the row is built, as
 `row` is: again when the item is replaced, and not when a signal it read changes.
-Every row is `rowHeight` cells tall (1 by default), fixed rather than measured.
+`updateRow(item, key, content)` changes that for a list that is replaced and
+re-sorted on every reading: it is handed the element `row` returned, with the item and
+key now at that row's place, and rewrites it, so nothing is built and no row moves
+-- the list keeps its rows by place rather than by key while it has one, and a hook
+that returns `false` builds that row again. `DataTable` supplies one for its text
+cells. Every row is `rowHeight` cells tall (1 by default), fixed rather than measured.
 
 Filtering is the app's: make `items` a `Computed` over a `TextField`'s value and
 `rankBy()`, and the list sees only that its items changed. `find: true` turns on
@@ -6718,7 +6723,9 @@ rows _are_ a list's, built through `row`. `rows` replaces `items`, as `table()` 
 
 **Rows that change every second keep the selection.** Rows are identified by
 `key`, so a new array of rows keeps the ticks on their keys wherever the sort puts
-them, and only the rows whose object was replaced are rebuilt. The **cursor keeps
+them, and a replaced row object writes its new text into the cells already on
+screen, so a reading builds and restyles nothing (a row with a `TableCellView` in it
+is built again, since a view is an element). The **cursor keeps
 its place** on screen by default and takes whichever row is there now -- htop's
 default, because a table sorted by CPU re-sorts every tick and a highlight that rode
 with its row would jump every second. `follow: true` keeps it on its row's key

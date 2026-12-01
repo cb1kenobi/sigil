@@ -1608,6 +1608,302 @@ describe('ListView()', () => {
   });
 });
 
+describe('ListView() with an updateRow (SIG-378)', () => {
+  interface Proc {
+    cpu: number;
+    id: string;
+  }
+
+  /** The text of a row's content, which is what `updateRow` rewrites. */
+  const cell = (row: Element): Element =>
+    every(row).find((e) => e.type === 'text' && e.text?.includes('%')) as Element;
+
+  /** A list of processes whose rows are one text each, counting what is built and updated. */
+  function procs(
+    items: State<readonly Proc[]> | readonly Proc[],
+    over: Partial<ListViewProps<Proc, string>> = {}
+  ) {
+    const built: string[] = [];
+    const updated: string[] = [];
+    const host = list<Proc, string>({
+      items,
+      key: (p) => p.id,
+      row: (p) => {
+        built.push(p.id);
+        return text(`${p.id} ${p.cpu}%`);
+      },
+      updateRow: (p, _key, content) => {
+        updated.push(p.id);
+        content.setText(`${p.id} ${p.cpu}%`);
+        return true;
+      },
+      ...over,
+    });
+    return { built, host, updated };
+  }
+
+  const a = { cpu: 1, id: 'a' };
+  const b = { cpu: 2, id: 'b' };
+  const c = { cpu: 3, id: 'c' };
+
+  it('should update the row of a replaced item in place, with nothing built', () => {
+    const items = new State<readonly Proc[]>([a, b]);
+    const { built, host, updated } = procs(items);
+    const before = rowsOf(host);
+    built.length = 0;
+
+    items.set([a, { cpu: 9, id: 'b' }]);
+    flush();
+
+    expect(picture(host).slice(0, 2)).toEqual(['❯ a 1%', '  b 9%']);
+    expect(built).toEqual([]);
+    expect(updated).toEqual(['b']);
+    expect(rowsOf(host)).toEqual(before);
+    expect(control(host).rowElement('b')).toBe(before[1]);
+  });
+
+  it('should keep every row where it is when the items are re-sorted, and hand each the item at its place', () => {
+    const items = new State<readonly Proc[]>([a, b, c]);
+    const { built, host } = procs(items);
+    const before = rowsOf(host);
+    built.length = 0;
+
+    items.set([c, a, b]);
+    flush();
+
+    // the cursor stays on its key, which is on the second row now
+    expect(picture(host).slice(0, 3)).toEqual(['  c 3%', '❯ a 1%', '  b 2%']);
+    expect(built).toEqual([]);
+    expect(rowsOf(host)).toEqual(before);
+    // the row that shows a key is the one answering for it
+    expect(control(host).rowElement('a')).toBe(before[1]);
+    expect(control(host).rowElement('c')).toBe(before[0]);
+  });
+
+  it('should put the cursor and the ticks on the rows that show their keys after a re-sort', () => {
+    const items = new State<readonly Proc[]>([a, b, c]);
+    const { host } = procs(items, { follow: true, multiple: true, selected: ['b'] });
+    press(host, 'down');
+    expect(control(host).selection.current.get()).toBe('b');
+
+    items.set([c, b, a]);
+    flush();
+
+    // `b` stayed in the middle; `a` and `c` traded places and the cursor is on b
+    expect(picture(host).slice(0, 3)).toEqual(['  ◯ c 3%', '❯ ◉ b 2%', '  ◯ a 1%']);
+    const rows = rowsOf(host);
+    expect(rows.map((row) => row.classes.includes('is-current'))).toEqual([false, true, false]);
+    expect(rows.map((row) => row.classes.includes('is-selected'))).toEqual([false, true, false]);
+
+    items.set([b, c, a]);
+    flush();
+    expect(picture(host).slice(0, 3)).toEqual(['❯ ◉ b 2%', '  ◯ c 3%', '  ◯ a 1%']);
+    expect(rowsOf(host).map((row) => row.classes.includes('is-current'))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it('should take a click on a row for the key it shows now', () => {
+    const items = new State<readonly Proc[]>([a, b, c]);
+    const { host } = procs(items);
+    items.set([c, b, a]);
+    flush();
+
+    // the first row stood for `a` when it was built and shows `c` now
+    const row = rowsOf(host)[0] as Element;
+    row.onMouse?.(click());
+    flush();
+
+    expect(control(host).selection.current.get()).toBe('c');
+  });
+
+  it('should build a row again, at its place, where updateRow declines it', () => {
+    const items = new State<readonly Proc[]>([a, b, c]);
+    const { built, host } = procs(items, {
+      updateRow: (p, _key, content) => {
+        if (p.id === 'a') {
+          return false;
+        }
+        content.setText(`${p.id} ${p.cpu}%`);
+        return true;
+      },
+    });
+    const before = rowsOf(host);
+    built.length = 0;
+
+    items.set([{ cpu: 5, id: 'a' }, b, c]);
+    flush();
+    picture(host);
+
+    expect(picture(host).slice(0, 3)).toEqual(['❯ a 5%', '  b 2%', '  c 3%']);
+    expect(built).toEqual(['a']);
+    const after = rowsOf(host);
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(control(host).rowElement('a')).toBe(after[0]);
+  });
+
+  it('should build a row again when it was drawn as a string, which has no content to update', () => {
+    const items = new State<readonly Proc[]>([a, b]);
+    const updated: string[] = [];
+    const host = list<Proc, string>({
+      items,
+      key: (p) => p.id,
+      row: (p) => `${p.id} ${p.cpu}%`,
+      updateRow: (p) => {
+        updated.push(p.id);
+        return true;
+      },
+    });
+    const before = rowsOf(host);
+
+    items.set([a, { cpu: 7, id: 'b' }]);
+    flush();
+
+    expect(picture(host).slice(0, 2)).toEqual(['❯ a 1%', '  b 7%']);
+    expect(updated).toEqual([]);
+    expect(rowsOf(host)[1]).not.toBe(before[1]);
+  });
+
+  it('should ask for the row classes and the disabled state again for an updated row', () => {
+    const items = new State<readonly Proc[]>([a, b]);
+    const { host } = procs(items, {
+      disabled: (p) => p.cpu > 50,
+      rowClass: (p) => (p.cpu > 5 ? ['hot', 'big'] : []),
+    });
+    const rows = rowsOf(host);
+    expect(rows[1]?.classes).not.toContain('hot');
+
+    items.set([a, { cpu: 9, id: 'b' }]);
+    flush();
+    expect(rows[1]?.classes).toEqual(expect.arrayContaining(['hot', 'big']));
+
+    items.set([a, { cpu: 99, id: 'b' }]);
+    flush();
+    expect(rows[1]?.classes).toEqual(
+      expect.arrayContaining(['hot', 'big', 'is-disabled', 'sigil-muted'])
+    );
+
+    items.set([a, { cpu: 1, id: 'b' }]);
+    flush();
+    expect(rows[1]?.classes).not.toContain('hot');
+    expect(rows[1]?.classes).not.toContain('is-disabled');
+    expect(rows[1]?.classes).not.toContain('sigil-muted');
+  });
+
+  it('should touch the row classes only where they differ', () => {
+    const items = new State<readonly Proc[]>([a, b]);
+    const { host } = procs(items, { rowClass: () => 'steady' });
+    const row = rowsOf(host)[1] as Element;
+    const removed = vi.spyOn(row, 'removeClass');
+
+    items.set([a, { cpu: 9, id: 'b' }]);
+    flush();
+
+    expect(removed.mock.calls.flat()).not.toContain('steady');
+    expect(row.classes).toContain('steady');
+  });
+
+  it('should build only the new places when rows are added, and build a place a shorter list lost again when it grows back', () => {
+    const items = new State<readonly Proc[]>([a, b]);
+    const { built, host } = procs(items);
+    const before = rowsOf(host);
+    built.length = 0;
+
+    items.set([a, b, c]);
+    flush();
+    picture(host);
+    expect(built).toEqual(['c']);
+    expect(rowsOf(host).slice(0, 2)).toEqual(before);
+
+    built.length = 0;
+    items.set([c]);
+    flush();
+    picture(host);
+    expect(picture(host).slice(0, 2)).toEqual(['❯ c 3%', '']);
+    expect(rowsOf(host)).toHaveLength(1);
+    expect(control(host).rowElement('a')).toBeUndefined();
+    expect(control(host).rowElement('c')).toBe(rowsOf(host)[0]);
+
+    // and a list that grows again builds the places it lost afresh
+    items.set([a, b, c]);
+    flush();
+    expect(picture(host).slice(0, 3)).toEqual(['  a 1%', '  b 2%', '❯ c 3%']);
+  });
+
+  it('should leave a row it did not move alone, and build a row again with refresh()', () => {
+    const items = new State<readonly Proc[]>([a, b]);
+    const { built, host, updated } = procs(items);
+    const before = rowsOf(host);
+    built.length = 0;
+
+    items.set([a, b]);
+    flush();
+    expect(updated).toEqual([]);
+
+    control(host).refresh();
+    picture(host);
+    expect(built.sort()).toEqual(['a', 'b']);
+    expect(rowsOf(host)[0]).not.toBe(before[0]);
+  });
+
+  it('should build the rows after a throwing updateRow again, and report the throw', () => {
+    const items = new State<readonly Proc[]>([a, b, c]);
+    let boom = false;
+    const { built, host } = procs(items, {
+      updateRow: (p, _key, content) => {
+        if (boom && p.id === 'b') {
+          throw new Error('no update');
+        }
+        content.setText(`${p.id} ${p.cpu}%`);
+        return true;
+      },
+    });
+    built.length = 0;
+
+    boom = true;
+    items.set([a, { cpu: 8, id: 'b' }, { cpu: 9, id: 'c' }]);
+    // taken by a key, which is where a throw after the list moved to the items goes
+    expect(() => host.onKey?.(keyEvent('down'))).toThrow('no update');
+    boom = false;
+    items.set([a, { cpu: 8, id: 'b' }, { cpu: 9, id: 'c' }]);
+    flush();
+
+    // `b` threw and `c` was never reached: both are built again rather than left
+    // showing a key they no longer stand for
+    expect(picture(host).slice(0, 3)).toEqual(['❯ a 1%', '  b 8%', '  c 9%']);
+    expect(control(host).rowElement('c')).toBe(rowsOf(host)[2]);
+    expect(built.sort()).toEqual(['b', 'c']);
+  });
+
+  it('should keep a list with no updateRow keeping its rows by key, as it always did', () => {
+    const items = new State<readonly Proc[]>([a, b, c]);
+    const host = list<Proc, string>({
+      items,
+      key: (p) => p.id,
+      row: (p) => text(`${p.id} ${p.cpu}%`),
+    });
+    const before = rowsOf(host);
+    const first = cell(before[0] as Element);
+
+    items.set([c, a, b]);
+    flush();
+    picture(host);
+
+    expect(picture(host).slice(0, 3)).toEqual(['  c 3%', '❯ a 1%', '  b 2%']);
+    expect(rowsOf(host).map((row) => cell(row))).toContain(first);
+    expect(rowsOf(host)[1]).toBe(before[0]);
+  });
+
+  it('should refuse an updateRow that is not a function', () => {
+    expect(() => ListView({ items: ['a'], updateRow: 'no' as unknown as () => boolean })).toThrow(
+      'Expected list updateRow to be a function'
+    );
+  });
+});
+
 describe('describeListView()', () => {
   /** A router that records what it was told. */
   function recorder(): { live: Array<[string, DescribeOptions]>; router: ListViewDescriber } {
