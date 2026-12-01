@@ -1033,6 +1033,31 @@ describe('a pager over a document that grows', () => {
       expect(rows()[0]).to.equal('line 30');
     });
 
+    it('should leave a paused reader paused through a resize that folds more rows', () => {
+      const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1} alpha beta gamma delta`);
+      const { pager, rows, key, draw } = growing({ content: lines, tail: true, wrap: true }, 0, {
+        width: 60,
+      });
+      key('k');
+      key('k');
+      key('k');
+      expect(pager.following).to.equal(false);
+      draw(20);
+      expect(pager.following).to.equal(false);
+      // and not carried to the last line, which is where following would have gone
+      expect(rows().join('\n')).not.to.contain('line 60');
+    });
+
+    it('should leave a paused reader paused when a search lands before lines that just arrived', () => {
+      const { pager, key } = growing({ tail: true }, 100, { width: 40 });
+      key('k');
+      key('k');
+      key('k');
+      pager.append(['needle here', ...Array.from({ length: 49 }, (_, i) => `more ${i}`)]);
+      pager.search('needle');
+      expect(pager.following).to.equal(false);
+    });
+
     it('should leave a paused reader paused when what is accepted widens', () => {
       const { pager, rows, key } = growing(
         { accept: (line) => line.endsWith('0'), tail: true },
@@ -1041,11 +1066,14 @@ describe('a pager over a document that grows', () => {
           width: 40,
         }
       );
-      key('g');
+      // one row up from the end, which is where the old range calls the end once
+      // the widened view has more rows than it measured
+      key('k');
       expect(pager.following).to.equal(false);
+      const before = rows()[0];
       pager.accept(undefined);
       expect(pager.following).to.equal(false);
-      expect(rows()[0]).to.equal('line 10');
+      expect(rows()[0]).to.equal(before);
     });
 
     it('should extend a search over a filtered line that arrives', () => {

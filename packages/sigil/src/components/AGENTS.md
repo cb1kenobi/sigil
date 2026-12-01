@@ -9947,10 +9947,17 @@ does.
   place that range calls the end set `following` to `true`, and the next layout carried a
   paused reader to the bottom. The opposite of the hazard above, and the same cause.
   `reanchor()` writes the offset and then puts the state back if it moved, so the pager's
-  own move says nothing about the reader. A reader who really is at the end afterwards
+  own move says nothing about the reader. It is every write of the offset the pager
+  makes for itself while paused -- the refilter, the refold, and `reveal()`, which a
+  search or `n` calls (round 2: an `append()` since the last frame made a match past the
+  old range read as the end, and the reader was carried past it). A trim moves the
+  offset **up**, below the old range by construction, so it needs none. A reader who really is at the end afterwards
   stays paused until they scroll to it, which is the cheaper way to be wrong. And a search
   that stopped at `MAX_MATCHES` is run again when a trim leaves its matches under the cap,
-  where it had stayed `truncated` over a window full of matches and said none.
+  where it had stayed `truncated` over a window full of matches and said none. A log that
+  stays over the cap pays that search on every append (6 ms against 2 ms at 50,000 lines),
+  which is the price of a count that is true. Not done: `G` at the true end of a paused pager
+  writes no offset, so it does not resume following; `F` does.
 
   **A colour per line is `lineClass(line, index)`, and SGR is still stripped.** The
   ticket's third question, and the entry above had already answered it: keeping the

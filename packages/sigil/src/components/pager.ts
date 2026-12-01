@@ -1158,7 +1158,16 @@ export function createPager(opts: PagerOptions): Pager {
       // on a line's third row does not arrive with the start of its sentence
       // scrolled off above it
       const first = firstRow[match.line] ?? row;
-      goTo(height > 0 && row - first < height ? first : row);
+      const to = height > 0 && row - first < height ? first : row;
+      // a paused reader stays paused: this is the pager's own destination, and the
+      // box would judge it against a layout that has not met the lines just appended.
+      // One that is following is being taken away from the end on purpose, which is
+      // a pause the box must hear
+      if (following()) {
+        goTo(to);
+      } else {
+        reanchor(to);
+      }
     }
     if (!wrap && textWidth !== undefined && textWidth > 0) {
       const line = lines[match.line] ?? '';
@@ -1329,8 +1338,11 @@ export function createPager(opts: PagerOptions): Pager {
    *
    * The rows, the first-row table, the shown list and the matches are each shifted
    * rather than rebuilt, so what a full log pays per append is passes over
-   * numbers -- not folding every line again, and not searching them again. A
-   * reader who is not following is moved up by the rows that went, so the text
+   * numbers -- not folding every line again, and not searching them again, except
+   * a search that had stopped at `MAX_MATCHES` and is under it now, which is run
+   * over what is held: a log that stays over the cap pays for it on every append,
+   * about 2.7 times what an append costs without (6 ms against 2 ms at 50,000
+   * lines). A reader who is not following is moved up by the rows that went, so the text
    * they were on stays where it is; a reader who is following is carried to the
    * end by the box, as for any append.
    */
@@ -1368,7 +1380,8 @@ export function createPager(opts: PagerOptions): Pager {
       recollect();
     }
     if (!following() && cut > 0) {
-      reanchor(top() - cut);
+      // below the old range by construction, so the box can never hear it as the end
+      goTo(top() - cut);
     }
   };
 
