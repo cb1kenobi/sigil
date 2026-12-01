@@ -81,6 +81,9 @@ export const MAX_OSC = 8192;
 /** The most parameters kept. Past it a sequence is read as the first 32. */
 const MAX_PARAMS = 32;
 
+/** The most sub-parameters one parameter keeps, and intermediate characters one sequence does. */
+const MAX_PARTS = 32;
+
 /** A parameter's ceiling, which is what xterm clamps to and what keeps the sum finite. */
 const MAX_PARAM = 65535;
 
@@ -134,7 +137,9 @@ export function createParser(handler: ParserHandler): Parser {
   };
 
   const endParam = (): void => {
-    group.push(value);
+    if (group.length < MAX_PARTS) {
+      group.push(value);
+    }
     value = -1;
   };
 
@@ -214,7 +219,9 @@ export function createParser(handler: ParserHandler): Parser {
         } else if (code < 0x20) {
           handler.control?.(code);
         } else if (code <= 0x2f) {
-          intermediates += ch;
+          if (intermediates.length < MAX_PARTS) {
+            intermediates += ch;
+          }
           state = State.EscapeIntermediate;
         } else if (code === 0x5b && state === State.Escape) {
           clearSequence();
@@ -278,7 +285,9 @@ export function createParser(handler: ParserHandler): Parser {
           }
         } else if (code >= 0x20 && code <= 0x2f) {
           if (state !== State.CsiIgnore) {
-            intermediates += ch;
+            if (intermediates.length < MAX_PARTS) {
+              intermediates += ch;
+            }
             state = State.CsiIntermediate;
           }
         } else if (code >= 0x40 && code <= 0x7e) {

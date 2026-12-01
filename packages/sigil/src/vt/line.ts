@@ -87,19 +87,36 @@ export class Line {
    */
   insert(x: number, count: number, bg: number): void {
     const n = Math.min(count, this.width - x);
+    // a gap opened in the middle of a wide character takes both halves, and a
+    // character whose tail is pushed off the end has no tail left to keep
+    if (x > 0 && this.chars[x] === WIDE_TAIL) {
+      this.clear(x - 1, x + 1, bg);
+    }
+    const cut = this.chars[this.width - n] === WIDE_TAIL;
     for (let i = this.width - 1; i >= x + n; i--) {
       this.copyCell(i, this, i - n);
     }
     this.clear(x, x + n, bg);
+    if (cut) {
+      this.clear(this.width - 1, this.width, bg);
+    }
   }
 
   /** Moves the cells after `x + count` left over it and blanks the end: DCH. */
   delete(x: number, count: number, bg: number): void {
     const n = Math.min(count, this.width - x);
+    // deleting from the tail leaves a head with no tail, and deleting a head
+    // leaves its tail at the front of what moved up to take its place
+    if (x > 0 && this.chars[x] === WIDE_TAIL) {
+      this.clear(x - 1, x, bg);
+    }
     for (let i = x; i < this.width - n; i++) {
       this.copyCell(i, this, i + n);
     }
     this.clear(this.width - n, this.width, bg);
+    if (x < this.width && this.chars[x] === WIDE_TAIL) {
+      this.clear(x, x + 1, bg);
+    }
   }
 
   /**

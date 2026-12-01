@@ -96,6 +96,9 @@ const MAX_SIZE = 1000;
 /** The default scrollback, which is what xterm keeps. */
 const DEFAULT_SCROLLBACK = 1000;
 
+/** The longest cluster one cell holds, in UTF-16 units. */
+const MAX_CLUSTER = 32;
+
 /** The most links one emulator remembers, which is what a cell's index can name. */
 const MAX_LINKS = 0xffff;
 
@@ -151,6 +154,9 @@ const UNSAFE_TITLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /** The zero width joiner, which glues the emoji after it to the one before. */
 const ZWJ = String.fromCodePoint(0x200d);
+
+/** What a joiner glues on: the emoji of a sequence. */
+const PICTOGRAPH = /\p{Extended_Pictographic}/u;
 
 /** A regional indicator, two of which make a flag. */
 function isRegional(cp: number): boolean {
@@ -219,6 +225,7 @@ export class Emulator {
   #saved: Saved | undefined;
   #savedAlt: Saved | undefined;
   #scrollback: Line[] = [];
+  #scrolled = 0;
   #scrollBottom = 0;
   #scrollTop = 0;
   #shape: CursorShape = 'block';
@@ -234,7 +241,10 @@ export class Emulator {
   #x = 0;
   #y = 0;
 
-  /** What the program has switched on. A copy: nothing here is writable from outside. */
+  /**
+   * What the program has switched on. The live object: read it, and do not write it,
+   * since the emulator is what writes it as the program asks.
+   */
   readonly modes: EmulatorModes = {
     appCursor: false,
     appKeypad: false,
@@ -295,6 +305,16 @@ export class Emulator {
   /** The number of rows. */
   get rows(): number {
     return this.#rows;
+  }
+
+  /**
+   * How many rows have moved from the screen into the history, net of the ones a
+   * grow took back. Unlike `scrollbackLength` it keeps counting once the history is
+   * full and the oldest rows are being cut, which is what lets a view that is
+   * reading old output stay on the same rows while new ones arrive.
+   */
+  get scrolled(): number {
+    return this.#scrolled;
   }
 
   /** How many rows of history there are above the screen. */
@@ -361,6 +381,11 @@ export class Emulator {
    * Resets everything but what has scrolled off: what RIS does.
    */
   reset(): void {
+    this.#hardReset();
+    this.#changed();
+  }
+
+  #hardReset(): void {
     this.#parser.reset();
     this.#decoder = undefined;
     this.#alt = false;
@@ -377,7 +402,6 @@ export class Emulator {
     this.#y = 0;
     this.#saved = undefined;
     this.#savedAlt = undefined;
-    this.#changed();
   }
 
   /**
@@ -504,7 +528,7 @@ export class Emulator {
       const char = String.fromCodePoint(cp);
       // a bidi control would reorder what is drawn around it, and nothing in a
       // cell grid has a direction to reorder
-      if (cp >= 0x200e && BIDI_CONTROL.test(char)) {
+      if (cp >= 0x61c && BIDI_CONTROL.test(char)) {
         continue;
       }
 
@@ -529,7 +553,8 @@ export class Emulator {
     }
     const previous = this.#lines[at.y].chars[at.x];
     if (previous.endsWith(ZWJ)) {
-      return true;
+      // joined only to a pictograph: Indic scripts use the joiner between consonants
+      return PICTOGRAPH.test(String.fromCodePoint(cp));
     }
     return (
       isRegional(cp) && [...previous].length === 1 && isRegional(previous.codePointAt(0) as number)
@@ -556,9 +581,13 @@ export class Emulator {
     }
     this.#joiner = char === ZWJ;
     const line = this.#lines[at.y];
+    // a cell holds a grapheme, and a program that sends thousands of marks to one
+    // is not drawing one: the rest are dropped, as xterm caps them
+    if (line.chars[at.x].length >= MAX_CLUSTER) {
+      return;
+    }
     const cluster = line.chars[at.x] + char;
     line.chars[at.x] = cluster;
-    this.#lastPrinted = cluster;
 
     // a variation selector or a joined emoji can make the cluster wider than the
     // cell it was written into: widen it when the next cell is free to take it
@@ -618,6 +647,9 @@ export class Emulator {
     }
     this.#wrapPending = false;
     this.#joiner = false;
+    if (width === 2 && this.#cols < 2) {
+      return;
+    }
 
     if (width === 2 && this.#x === this.#cols - 1) {
       if (!this.#wrap) {
@@ -700,6 +732,7 @@ export class Emulator {
       for (const line of removed) {
         this.#scrollback.push(line);
       }
+      this.#scrolled += removed.length;
       const over = this.#scrollback.length - this.#scrollbackLimit;
       if (over > 0) {
         this.#scrollback.splice(0, over);
@@ -740,6 +773,7 @@ export class Emulator {
       const gone = lines.splice(0, drop);
       if (history && this.#scrollbackLimit > 0) {
         this.#scrollback.push(...gone);
+        this.#scrolled += gone.length;
         const over = this.#scrollback.length - this.#scrollbackLimit;
         if (over > 0) {
           this.#scrollback.splice(0, over);
@@ -751,6 +785,7 @@ export class Emulator {
       let add = rows - have;
       if (owner && history && this.#scrollback.length > 0) {
         const pulled = this.#scrollback.splice(-Math.min(add, this.#scrollback.length));
+        this.#scrolled -= pulled.length;
         lines.unshift(...pulled.map((line) => line.resized(this.#cols, DEFAULT_COLOR)));
         this.#y += pulled.length;
         add -= pulled.length;
@@ -866,7 +901,7 @@ export class Emulator {
           break;
         }
         case 'c': {
-          this.reset();
+          this.#hardReset();
           break;
         }
         case '=': {
@@ -1211,17 +1246,15 @@ export class Emulator {
   }
 
   #setRegion(top: number, bottom: number): void {
-    // a region of one row is refused, as xterm refuses it: scrolling nothing
-    // over nothing is a program that has miscounted
-    if (top < 0 || bottom >= this.#rows || bottom - top < 1) {
-      if (top === 0 && bottom === this.#rows - 1) {
-        this.#scrollTop = 0;
-        this.#scrollBottom = this.#rows - 1;
-      }
+    // a bottom past the screen is the screen's, as xterm takes it: a program that
+    // has not yet heard about a shrink sends exactly that. A region of one row or
+    // fewer is refused, since scrolling nothing over nothing is a miscount
+    const last = Math.min(bottom, this.#rows - 1);
+    if (top < 0 || top >= last) {
       return;
     }
     this.#scrollTop = top;
-    this.#scrollBottom = bottom;
+    this.#scrollBottom = last;
     this.#position(0, 0);
   }
 
@@ -1438,6 +1471,7 @@ export class Emulator {
     const saved = this.#alt ? this.#savedAlt : this.#saved;
     if (saved === undefined) {
       // nothing saved is home, with the pen as it was reset to
+      this.#pen = { attrs: 0, bg: DEFAULT_COLOR, fg: DEFAULT_COLOR, link: 0 };
       this.#x = 0;
       this.#y = 0;
       this.#wrapPending = false;

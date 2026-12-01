@@ -228,6 +228,49 @@ describe('TerminalView', () => {
     expect(m.term.viewport).toEqual(before);
   });
 
+  it('should keep the rows it is showing still once the history is full and rows are being cut', async () => {
+    const vt = createEmulator({ cols: 10, rows: 3, scrollback: 5 });
+    const m = await mount({ columns: 10, rows: 3, vt });
+    await m.write('L1\r\nL2\r\nL3\r\nL4\r\nL5\r\nL6\r\nL7\r\nL8\r\nL9\r\nL10');
+    await m.focus();
+    await m.press('\x1b[5;2~');
+    const before = m.term.viewport.slice();
+    expect(before).not.toEqual(['L8', 'L9', 'L10']);
+
+    await m.write('\r\nN1\r\nN2');
+
+    expect(m.term.viewport).toEqual(before);
+  });
+
+  it('should draw a cursor on a wide character without taking the character off the screen', async () => {
+    const m = await mount();
+    await m.write(String.fromCodePoint(0x4e2d, 0x6587) + '\x1b[1;2H');
+    await m.focus();
+
+    expect(m.term.viewport[0]).toBe(String.fromCodePoint(0x4e2d, 0x6587));
+  });
+
+  it('should stand a cursor out of a screen drawn in reverse video', async () => {
+    const m = await mount({ colorLevel: 1 });
+    await m.write('ab\x1b[?5h');
+    const from = m.term.output.length;
+    await m.focus();
+
+    // the cell the cursor is on is the one thing not inverted: it is drawn again,
+    // plainly, and not as the inverse every other cell is
+    const drawn = m.term.output.slice(from);
+    expect(drawn).not.toBe('');
+    expect(drawn).not.toContain('\x1b[7m');
+  });
+
+  it('should let a read-only view scroll its history with the wheel while the child tracks the mouse', async () => {
+    const m = await mount({ columns: 10, rows: 3, onInput: undefined });
+    await m.write('1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[?1000h\x1b[?1006h');
+    await m.press('\x1b[<64;1;1M');
+
+    expect(m.term.viewport).toEqual(['1', '2', '3']);
+  });
+
   it('should not take the page keys on the alternate screen, which has no history', async () => {
     const m = await mount({ columns: 10, rows: 3 });
     await m.write('\x1b[?1049h');

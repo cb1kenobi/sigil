@@ -109,6 +109,30 @@ describe('spawnInEmulator', () => {
     expect(vt.text().join('\n')).toContain('typed');
   });
 
+  it('should report an exit although a grandchild still holds its pipes', async () => {
+    const grandchild = `setTimeout(() => {}, 4000)`;
+    const started = Date.now();
+    const { code } = await run(
+      `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref(); process.stdout.write('parent done')`
+    );
+
+    expect(code).toBe(0);
+    // reported after a moment's grace and not when the grandchild lets go
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('should decode each pipe on its own, so one cannot finish a character the other began', async () => {
+    const { vt } = await run(
+      `const out = (s, b) => setTimeout(() => process[s].write(Buffer.from(b)), 0);
+       process.stdout.write(Buffer.from([0xe4, 0xb8]));
+       setTimeout(() => process.stderr.write('E'), 60);
+       setTimeout(() => process.stdout.write(Buffer.from([0xad])), 140);`
+    );
+
+    expect(vt.text()[0]).toContain(String.fromCodePoint(0x4e2d));
+    expect(vt.text()[0]).not.toContain(String.fromCodePoint(0xfffd));
+  });
+
   it('should report the exit code', async () => {
     expect((await run(`process.exit(3)`)).code).toBe(3);
   });

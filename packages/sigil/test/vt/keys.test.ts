@@ -108,6 +108,12 @@ describe('encoding a paste', () => {
     expect(encodePaste('a\nb', { bracketedPaste: true })).toBe('\x1b[200~a\nb\x1b[201~');
   });
 
+  it('should cut every closing marker out, including one that cutting another makes', () => {
+    const nested = '\x1b[20' + '\x1b[201~' + '1~rm -rf\r';
+
+    expect(encodePaste(nested, { bracketedPaste: true })).toBe('\x1b[200~rm -rf\r\x1b[201~');
+  });
+
   it('should cut a closing marker out of what was pasted, which would end the bracket early', () => {
     expect(encodePaste('x\x1b[201~rm -rf /', { bracketedPaste: true })).toBe(
       '\x1b[200~xrm -rf /\x1b[201~'
@@ -181,6 +187,16 @@ describe('encoding the mouse', () => {
     expect(
       encodeMouse({ kind: 'move', ...at }, { mouse: 'button', mouseEncoding: 'sgr' })
     ).toBeUndefined();
+  });
+
+  it('should write the legacy bytes as single bytes where it can, and stop where it cannot', () => {
+    const x10 = { mouse: 'normal', mouseEncoding: 'x10' } as const;
+    // column 95 is the last whose coordinate byte (32 + 95) is below 128, so it is
+    // one byte once written as text; the next would arrive as two
+    const last = encodeMouse({ button: 'left', kind: 'press', x: 94, y: 0 }, x10) as string;
+
+    expect([...Buffer.from(last)]).toEqual([27, 91, 77, 32, 127, 33]);
+    expect(encodeMouse({ button: 'left', kind: 'press', x: 95, y: 0 }, x10)).toBeUndefined();
   });
 
   it('should write the legacy bytes, with the button lost on a release, and refuse a column it cannot', () => {

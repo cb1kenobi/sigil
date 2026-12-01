@@ -81,6 +81,15 @@ describe('the VT parser', () => {
     expect(second.params).toHaveLength(32);
   });
 
+  it('should bound what one sequence keeps, however many colons or intermediates it is sent', () => {
+    const p = record();
+    p.write(`\x1b[${':'.repeat(5000)}m\x1b[1${' '.repeat(5000)}q`);
+
+    const [first, second] = p.events as { intermediates: string; params: number[][] }[];
+    expect(first.params[0].length).toBeLessThanOrEqual(32);
+    expect(second.intermediates.length).toBeLessThanOrEqual(32);
+  });
+
   it('should run a control character inside a sequence and carry on with the sequence', () => {
     const p = record();
     p.write('\x1b[5\nA');

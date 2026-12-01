@@ -153,6 +153,37 @@ describe('writing text', () => {
     expect(rows(vt)[0]).toBe('abc');
   });
 
+  it('should cap the marks one cell keeps, and repeat the base character on REP', () => {
+    const vt = make(10, 2);
+    vt.write('a' + ACUTE.repeat(5000) + '\x1b[3b');
+
+    // a program sending thousands of marks to one cell is not drawing one grapheme,
+    // and a repeat of the whole cluster would multiply the cost of every one of them
+    expect(vt.line(0)!.chars[0].length).toBeLessThanOrEqual(32);
+    expect(vt.line(0)?.chars.slice(1, 5)).toEqual(['a', 'a', 'a', ' ']);
+  });
+
+  it('should drop the Arabic letter mark with the other bidi controls', () => {
+    const vt = make();
+    vt.write('a' + String.fromCodePoint(0x61c) + 'b');
+
+    expect(vt.line(0)?.chars.slice(0, 3)).toEqual(['a', 'b', ' ']);
+  });
+
+  it('should join only a pictograph to what a joiner follows', () => {
+    const vt = make(8, 2);
+    vt.write('a' + ZWJ + 'bcd');
+
+    expect(vt.line(0)?.chars.slice(0, 4)).toEqual(['a' + ZWJ, 'b', 'c', 'd']);
+  });
+
+  it('should not write a wide character into a screen one column wide', () => {
+    const vt = make(1, 2);
+    vt.write(CJK + 'x');
+
+    expect(vt.line(0)?.chars).toHaveLength(1);
+  });
+
   it('should repeat the last character on REP', () => {
     const vt = make();
     vt.write('x\x1b[3b');
@@ -320,6 +351,29 @@ describe('erasing', () => {
     expect(vt.scrollbackLength).toBe(0);
   });
 
+  it('should leave no half of a wide character when characters are deleted or inserted over it', () => {
+    const wide = (): Emulator => {
+      const vt = make(6, 2);
+      vt.write(CJK + 'ab');
+      return vt;
+    };
+
+    // deleting the head: its tail must not move up into its place
+    const head = wide();
+    head.write('\x1b[1;1H\x1b[P');
+    expect(head.line(0)?.chars.slice(0, 3)).toEqual([' ', 'a', 'b']);
+
+    // inserting at the tail: both halves go, and nothing is left behind the gap
+    const gap = wide();
+    gap.write('\x1b[1;2H\x1b[@');
+    expect(gap.line(0)?.chars.slice(0, 4)).toEqual([' ', ' ', ' ', 'a']);
+
+    // pushing a head off the end takes its tail with it
+    const end = make(4, 2);
+    end.write('ab' + CJK + '\x1b[1;1H\x1b[@');
+    expect(end.line(0)?.chars).toEqual([' ', 'a', 'b', ' ']);
+  });
+
   it('should take the tail of a wide character when an erase takes its head, and the head when it takes the tail', () => {
     const wide = (): Emulator => {
       const vt = make(6, 2);
@@ -373,6 +427,14 @@ describe('scroll regions', () => {
     vt.write('\x1b[2;4r\x1b[?6h\x1b[1;1HX\x1b[99;1HY');
 
     expect(rows(vt)).toEqual(['', 'X', '', 'Y', '']);
+  });
+
+  it('should take a region whose bottom is past the screen as ending at the screen', () => {
+    const vt = make(3, 5);
+    vt.write('a\r\nb\r\nc\r\nd\r\ne\x1b[1;3r\x1b[1;24r\x1b[5;1H\nX');
+
+    // the new region is the whole screen, so the LF at the bottom scrolls it all
+    expect(rows(vt)).toEqual(['b', 'c', 'd', 'e', 'X']);
   });
 
   it('should refuse a region of one row and reset on a bare DECSTBM', () => {
@@ -543,6 +605,16 @@ describe('modes', () => {
     expect(vt.cursor).toMatchObject({ x: 2, y: 1 });
   });
 
+  it('should count the rows that moved into the history, and go on counting once it is full', () => {
+    const vt = make(5, 2, 3);
+    vt.write('1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7');
+
+    expect(vt.scrolled).toBe(5);
+    expect(vt.scrollbackLength).toBe(3);
+    vt.resize(5, 4);
+    expect(vt.scrolled).toBe(3);
+  });
+
   it('should keep no scrollback on the alternate screen', () => {
     const vt = make(5, 2);
     vt.write('\x1b[?1049h1\r\n2\r\n3\r\n4');
@@ -622,6 +694,22 @@ describe('modes', () => {
     vt.write('\x1b#8');
 
     expect(rows(vt)).toEqual(['EEE', 'EEE']);
+  });
+
+  it('should tell its listeners once about a full reset inside one write', () => {
+    const vt = make();
+    let changes = 0;
+    vt.on('change', () => changes++);
+    vt.write('text\x1bcmore');
+
+    expect(changes).toBe(1);
+  });
+
+  it('should restore a default pen when nothing was saved', () => {
+    const vt = make();
+    vt.write('\x1b[31m\x1b8x');
+
+    expect(look(vt, 0, 0).fg).toBe(DEFAULT_COLOR);
   });
 
   it('should return everything to its defaults on a soft reset and on a full one', () => {

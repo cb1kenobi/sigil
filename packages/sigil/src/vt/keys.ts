@@ -161,6 +161,9 @@ export function encodeKey(key: Key, modes: KeyModes): string {
   return key.sequence.startsWith('\x1b[<') ? '' : key.sequence;
 }
 
+/** What closes a bracketed paste. */
+const END_PASTE = '\x1b[201~';
+
 /**
  * Wraps pasted text for a child.
  *
@@ -176,7 +179,16 @@ export function encodeKey(key: Key, modes: KeyModes): string {
  */
 export function encodePaste(text: string, modes: Pick<EmulatorModes, 'bracketedPaste'>): string {
   if (modes.bracketedPaste) {
-    return `\x1b[200~${text.replaceAll('\x1b[201~', '')}\x1b[201~`;
+    // until none is left: cutting one out can join the halves of another
+    let body = text;
+    for (
+      let cut = body.replaceAll(END_PASTE, '');
+      cut !== body;
+      cut = body.replaceAll(END_PASTE, '')
+    ) {
+      body = cut;
+    }
+    return `\x1b[200~${body}${END_PASTE}`;
   }
   return text.replaceAll(/\r\n|\n/g, '\r');
 }
@@ -218,7 +230,8 @@ const WHEELS = { down: 65, left: 66, right: 67, up: 64 };
  * `normal` adds the release and the wheel, `button` adds motion while a button
  * is held, and `any` adds motion with nothing held. How it is written is
  * `modes.mouseEncoding`: SGR's decimals, which have no limit, or the legacy
- * single byte per coordinate, which stops at column 223.
+ * single byte per coordinate. It stops at column 95 here, since a report is text and
+ * a byte above 127 is two bytes of it.
  *
  * @param report - The event.
  * @param modes - The emulator's modes.
@@ -274,7 +287,10 @@ export function encodeMouse(
     return `\x1b[<${code};${x};${y}${report.kind === 'release' ? 'm' : 'M'}`;
   }
 
-  const limit = mouseEncoding === 'utf8' ? 2015 : 223;
+  // the report is text, which the child reads as UTF-8: a coordinate past 95 is a
+  // byte above 127 in the legacy form, and as text that is two bytes, which is the
+  // other encoding
+  const limit = mouseEncoding === 'utf8' ? 2015 : 95;
   if (x > limit || y > limit) {
     return undefined;
   }

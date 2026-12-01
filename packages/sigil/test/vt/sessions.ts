@@ -1,13 +1,13 @@
 /**
  * Sessions recorded from real programs, as the bytes they wrote to a terminal.
  *
- * Each one is what \`scripts/record-vt-session.py\` captured from a program run
- * under a pty of the stated size, with \`TERM=xterm-256color\`, after the stated
+ * Each one is what `scripts/record-vt-session.py` captured from a program run
+ * under a pty of the stated size, with `TERM=xterm-256color`, after the stated
  * keys were typed at it. They are the evidence the parser was written against
- * programs rather than against the author's idea of them: \`vim\`, \`less\`,
- * \`nano\` and \`top\` are full-screen applications that move the cursor, clear
- * and scroll regions, switch screens and ask the terminal questions, and \`ls\`
- * and \`git log\` are the plain coloured output that is most of what a terminal
+ * programs rather than against the author's idea of them: `vim`, `less`,
+ * `nano` and `top` are full-screen applications that move the cursor, clear
+ * and scroll regions, switch screens and ask the terminal questions, and `ls`
+ * and `git log` are the plain coloured output that is most of what a terminal
  * ever shows. Replaying them is deterministic whatever the program would print
  * today -- the bytes are fixed here.
  *

@@ -86,8 +86,15 @@ const MAX = 1000;
 /** How many rows one turn of the wheel scrolls the history by. */
 const WHEEL_ROWS = 3;
 
-/** The attributes the cursor adds to the cell it is on, by shape. */
-const CURSOR_ATTRS = { bar: ATTR.inverse, block: ATTR.inverse, underline: ATTR.underline } as const;
+/**
+ * What the cursor does to the attributes of the cell it is on, by shape.
+ *
+ * Inverse is flipped and not set, so the cursor stands out of a cell that is already
+ * inverted -- every cell, under reverse video -- instead of vanishing into it.
+ */
+function cursorAttrs(shape: 'bar' | 'block' | 'underline', attrs: number): number {
+  return shape === 'underline' ? attrs | ATTR.underline : attrs ^ ATTR.inverse;
+}
 
 /**
  * Paints one row of the emulator into the canvas, a run of equal cells at a time.
@@ -180,7 +187,7 @@ export function TerminalView(props: TerminalViewProps): Element {
   /** The size the child was last told, which is how a first layout is told apart. */
   let told: TerminalSize | undefined;
   /** How much history there was when `back` was last looked at, to keep a scrolled view still. */
-  let history = emulator.scrollbackLength;
+  let history = emulator.scrolled;
 
   onCleanup(
     emulator.on('change', () => {
@@ -188,10 +195,10 @@ export function TerminalView(props: TerminalViewProps): Element {
       // the view along with it: each row that scrolled off pushes what was on
       // the screen up by one, so keeping the same rows in view means going back
       // one further
-      const now = emulator.scrollbackLength;
+      const now = emulator.scrolled;
       const offset = untrack(() => back.get());
       if (offset > 0) {
-        back.set(Math.min(now, Math.max(0, offset + (now - history))));
+        back.set(Math.min(emulator.scrollbackLength, Math.max(0, offset + (now - history))));
       }
       history = now;
       version.set(emulator.version);
@@ -230,9 +237,10 @@ export function TerminalView(props: TerminalViewProps): Element {
         ) {
           const line = emulator.line(cursor.y);
           if (line !== undefined && cursor.x < line.width) {
-            const x = cursor.x;
-            painter.text(box.x + x, box.y + cursor.y, line.chars[x] === '' ? ' ' : line.chars[x], {
-              attrs: (line.attrs[x] ^ flip) | CURSOR_ATTRS[cursor.shape],
+            // on the second column of a wide character it is the character that is marked
+            const x = cursor.x > 0 && line.chars[cursor.x] === '' ? cursor.x - 1 : cursor.x;
+            painter.text(box.x + x, box.y + cursor.y, line.chars[x], {
+              attrs: cursorAttrs(cursor.shape, line.attrs[x] ^ flip),
               bg: line.bg[x],
               fg: line.fg[x],
               link: emulator.link(line.link[x]),
@@ -329,10 +337,10 @@ export function TerminalView(props: TerminalViewProps): Element {
     const x = event.x - area.x;
     const y = event.y - area.y;
 
-    if (emulator.modes.mouse !== 'none' && !event.shift) {
+    if (emulator.modes.mouse !== 'none' && !event.shift && input !== undefined) {
       // shift is how a terminal lets a person select over a program that has
       // taken the mouse, and so it is here: the router's own selection gets it
-      if (input === undefined || x < 0 || y < 0 || x >= emulator.cols || y >= emulator.rows) {
+      if (x < 0 || y < 0 || x >= emulator.cols || y >= emulator.rows) {
         return;
       }
       const kind =

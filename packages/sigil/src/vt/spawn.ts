@@ -61,7 +61,17 @@ function newlines(): (chunk: Uint8Array) => Uint8Array {
   };
 }
 
+/** How long a child that has exited is given for its pipes to close before it is reported. */
+const DRAIN_MS = 250;
+
 export interface SpawnInEmulatorOptions {
+  /**
+   * Whether the command is a line for the platform's shell.
+   *
+   * `spawn()`'s own option. It is what runs `npm` on Windows, where a `.cmd` is not
+   * an executable; elsewhere it is left off.
+   */
+  shell?: boolean;
   /** Where the child runs. Defaults to the working directory. */
   cwd?: string;
   /**
@@ -90,7 +100,9 @@ export interface EmulatorChild {
    *
    * `SIGHUP`, which is what closing a terminal does and what a pty's `kill()`
    * sends, so swapping the pipes for a pty changes nothing for the program. A
-   * platform with no signals ends the process the one way it can.
+   * platform with no signals ends the process the one way it can. It reaches the
+   * child and not what the child started: closing a pty ends the whole session and
+   * closing a pipe does not, so a runner a script launched is left running.
    */
   kill(): void;
   /**
@@ -142,6 +154,7 @@ export function spawnInEmulator(
 
   const child = spawn(command, [...args], {
     cwd: options.cwd,
+    shell: options.shell,
     env: env as NodeJS.ProcessEnv,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
@@ -158,27 +171,41 @@ export function spawnInEmulator(
 
   // two pipes into one screen have no order between them, which is the one thing
   // a pty gives that this cannot: the interleaving is whatever the kernel read first
-  const mapOut = newlines();
-  const mapErr = newlines();
-  child.stdout?.on('data', (chunk: Uint8Array) => emulator.write(mapOut(chunk)));
-  child.stderr?.on('data', (chunk: Uint8Array) => emulator.write(mapErr(chunk)));
+  // each pipe is decoded on its own: they share an emulator and not a byte stream, so
+  // a character half-written to one must not be finished by what the other sends
+  for (const stream of [child.stdout, child.stderr]) {
+    const map = newlines();
+    const decoder = new TextDecoder();
+    stream?.on('data', (chunk: Uint8Array) => {
+      emulator.write(decoder.decode(map(chunk), { stream: true }));
+    });
+  }
   const stopReplying = emulator.on('reply', write);
 
   const exited = new Promise<ChildExit>((resolve) => {
     let ended: ChildExit | undefined;
     // `close` rather than `exit`: it comes after both pipes have drained, so the
-    // last of what the child wrote is on the screen before anyone is told it ended
+    // last of what the child wrote is on the screen before anyone is told it ended.
+    // But a grandchild that inherited the pipes holds them open after the child is
+    // gone -- `npm test` leaves a runner behind -- so a child that has exited is
+    // waited for a moment more and then reported, with whatever is still arriving
+    // going to the screen all the same
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
+      clearTimeout(grace);
+      stopReplying();
+      resolve(ended ?? { code, signal });
+    };
     child.once('error', (error) => {
       emulator.write(`${error.message}\r\n`);
       ended = { code: null, signal: null };
     });
     child.once('exit', (code, signal) => {
       ended = { code, signal };
+      grace = setTimeout(() => finish(code, signal), DRAIN_MS);
+      grace.unref();
     });
-    child.once('close', (code, signal) => {
-      stopReplying();
-      resolve(ended ?? { code, signal });
-    });
+    child.once('close', finish);
   });
 
   return {

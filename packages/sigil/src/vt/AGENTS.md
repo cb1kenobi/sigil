@@ -142,9 +142,13 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   pair kept, as in a terminal's own window.
 - **The mouse is the child's while it asks, and Shift takes it back.** A child that
   turned on a tracking mode is sent presses, releases, drags and the wheel, in the
-  encoding it chose -- SGR where it asked, otherwise the legacy bytes, which stop at
-  column 223 and so send nothing past it rather than something wrong; the UTF-8 form
-  stops at 2015. The tracking mode decides what is sent: X10 a press alone, normal adds
+  encoding it chose -- SGR where it asked, otherwise the legacy bytes. The legacy form
+  is one byte per coordinate and so is correct to column 223 on the wire; but a report
+  leaves as text and the child reads text as UTF-8, where a byte above 127 is two
+  bytes, which is the other encoding. So it stops at column **95** and sends nothing
+  past it rather than something wrong; the UTF-8 form stops at 2015 and SGR does not
+  stop. A child that wants a wide screen asks for SGR, as every one written this
+  century does. The tracking mode decides what is sent: X10 a press alone, normal adds
   the release and the wheel, button adds motion with a button held, and any adds motion
   with none. Shift is how a terminal lets a person select over a program that has the
   mouse, so a shifted event is not sent and the router's own selection gets it.
@@ -198,18 +202,27 @@ interface rather than inventing one. They are written for the surface
   it is. It must not call `setEncoding()` and decode twice, and it must not
   `toString()` a chunk, which is the one way to split a character. A string and bytes
   may be mixed on one emulator, but a character half-decoded when a string arrives
-  stays held, so a source should be one or the other.
+  stays held, so a source should be one or the other. `spawnInEmulator()` itself decodes
+  each of the child's two pipes with a decoder of its own and gives the emulator
+  strings, since two pipes are two byte streams and a character half-written to one is
+  not finished by what the other sends.
 - **`SIGHUP` ends it.** `kill()` sends `SIGHUP` on POSIX, which is what closing a
   terminal does and what node-pty's own `kill()` sends; Bun's sends `SIGTERM` and
   `ChildProcess.kill()`'s default is the same, so the pty package should pass the
   signal **explicitly** to both backends rather than inherit either default. A platform
-  with no signals calls `kill()` with none, and on Windows the exit then comes back as
-  `0xC000013A` with no `signal`: an exit reason built from `signal` alone reads nothing
-  there, so a caller should read `code` as well. `exited` is `{ code, signal }` and
-  resolves on `close`, after both pipes have drained, so the last of what the child
-  wrote is on the screen before anybody is told it ended. A pty on Windows reports its
-  exit about a second late, because it waits for ConPTY's output to drain; `exited`
-  has the same meaning there and the same promise, just later.
+  with no signals calls `kill()` with none: node-pty on Windows reports the exit as
+  `0xC000013A` with no `signal` (SIG-288 measured it), so an exit reason built from
+  `signal` alone reads nothing there and a caller should read `code` as well; what
+  Node's own `kill()` reports on Windows has not been measured here. `exited` is
+  `{ code, signal }` and resolves on `close`, after both pipes have drained, so the
+  last of what the child wrote is on the screen before anybody is told it ended -- or
+  250 ms after the child exits, whichever comes first, because a grandchild that
+  inherited the pipes holds them open after its parent is gone and `npm test` leaves
+  one behind. What it writes after that still reaches the screen. `kill()` signals the
+  child and not its descendants: closing a pty ends the session and closing a pipe
+  does not, which is a limit of pipes and one the pty fixes. A pty on Windows reports
+  its exit about a second late, because it waits for ConPTY's output to drain;
+  `exited` has the same meaning there and the same promise, just later.
 - **The element owns the resize, and the app delivers it.** `TerminalView` is the only
   thing that knows the box, so it resizes the emulator and calls `onResize({ cols,
   rows })` -- the first time it knows its box and whenever it changes -- and holds no
