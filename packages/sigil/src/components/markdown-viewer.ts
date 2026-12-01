@@ -54,6 +54,11 @@ export interface MarkdownViewerProps extends Omit<MarkdownOptions, 'stream' | 'w
 interface Unit {
   /** Which piece it is: its content, and which of an equal run it is. */
   readonly key: string;
+  /**
+   * Whether `rows` is an estimate from the text, which nothing has drawn or
+   * measured: not so for a piece that took the height of the one it replaced.
+   */
+  guessed: boolean;
   /** Whether `rows` is the layout's rather than a guess. */
   measured: boolean;
   readonly part: MarkdownPart;
@@ -84,6 +89,32 @@ function unitAt(tops: readonly number[], row: number): number {
     }
   }
   return Math.max(0, low);
+}
+
+/**
+ * How much of two runs of units is the same at each end.
+ *
+ * An edit replaces a run in the middle and leaves what is around it, so what the
+ * two share at the start and at the end says where the edit was.
+ *
+ * @param previous - The units before.
+ * @param next - The units after.
+ * @returns How many units match from the start, and from the end past those.
+ */
+function shared(previous: readonly Unit[], next: readonly Unit[]): { head: number; tail: number } {
+  let head = 0;
+  while (head < previous.length && head < next.length && previous[head]?.key === next[head]?.key) {
+    head++;
+  }
+  let tail = 0;
+  while (
+    tail < previous.length - head &&
+    tail < next.length - head &&
+    previous[previous.length - 1 - tail]?.key === next[next.length - 1 - tail]?.key
+  ) {
+    tail++;
+  }
+  return { head, tail };
 }
 
 /**
@@ -140,6 +171,7 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       const key = count === 0 ? part.key : `${part.key}#${count}`;
       const rows = known.get(key);
       return {
+        guessed: rows === undefined,
         key,
         measured: rows !== undefined,
         part,
@@ -152,30 +184,20 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
     // character typed into a paragraph moves what is below it by nothing, and a
     // guess in its place would move every piece under it
     if (previous) {
-      let head = 0;
-      while (
-        head < previous.length &&
-        head < next.length &&
-        previous[head]?.key === next[head]?.key
+      const { head, tail } = shared(previous, next);
+      // and only where something is left around them: with nothing it is another
+      // document that happens to have as many pieces -- unless it is one piece
+      // long, where there is nothing else for the old height to be stale about
+      if (
+        (head + tail > 0 || next.length === 1) &&
+        previous.length - head - tail === next.length - head - tail
       ) {
-        head++;
-      }
-      let tail = 0;
-      while (
-        tail < previous.length - head &&
-        tail < next.length - head &&
-        previous[previous.length - 1 - tail]?.key === next[next.length - 1 - tail]?.key
-      ) {
-        tail++;
-      }
-      // and only where something is left around them: with nothing, it is another
-      // document that happens to have as many pieces
-      if (head + tail > 0 && previous.length - head - tail === next.length - head - tail) {
         for (let at = head; at < next.length - tail; at++) {
           const unit = next[at] as Unit;
           const was = previous[at] as Unit;
-          if (!unit.measured && was.measured) {
+          if (unit.guessed) {
             unit.rows = was.rows;
+            unit.guessed = was.guessed;
           }
         }
       }
@@ -292,10 +314,6 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       return false;
     }
     const y = offset();
-    const view = (control.viewport.content ?? control.viewport.box)?.height ?? 0;
-    // at the end, and so to stay at the end: a jump there lands by the guesses, and
-    // what is drawn there may be taller than its guess
-    const atEnd = y > 0 && y >= (tops[units.length] ?? 0) - view;
     let shift = 0;
     let moved = false;
     for (let at = shown.first; at < Math.min(shown.end, units.length); at++) {
@@ -308,9 +326,15 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       if (unit.measured && unit.rows === rows) {
         continue;
       }
-      if ((tops[at] as number) < y) {
+      // a piece above the view that nobody has seen, or all of one that is, moves
+      // what is below it. A piece that reaches into the view and has been drawn
+      // before -- one being typed in -- changes at its far end, which is not the
+      // reader's to be moved by
+      const top = tops[at] as number;
+      if (top + unit.rows <= y || (top < y && unit.guessed)) {
         shift += rows - unit.rows;
       }
+      unit.guessed = false;
       unit.rows = rows;
       unit.measured = true;
       known.set(unit.key, rows);
@@ -320,7 +344,7 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       return false;
     }
     place();
-    const to = atEnd ? Math.max(0, (tops[units.length] ?? 0) - view) : Math.max(0, y + shift);
+    const to = Math.max(0, y + shift);
     if (to !== y) {
       control.viewport.scrollTo(control.viewport.scroll?.x ?? 0, to);
     }
@@ -338,24 +362,35 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
   const reflow = (keep: boolean): void => {
     const y = offset();
     const at = unitAt(tops, y);
-    const anchor = units[at];
     const inner = y - (tops[at] ?? 0);
-    const before = keep ? units : undefined;
+    const before = units;
     if (!keep) {
       known = new Map();
       built.clear();
     }
-    units = unitsFor(before);
+    units = unitsFor(keep ? before : undefined);
     place();
 
-    if (control && anchor) {
-      const found = units.findIndex((unit) => unit.key === anchor.key);
-      // a piece that was edited has a new key, and is the piece at this position
-      // as often as not: the view stays as far into it as it was, as far as it goes
-      const index = found === -1 ? Math.min(at, units.length - 1) : found;
+    if (control && before.length > 0) {
+      // where the piece that was at the top is now, by what an edit left of the
+      // document and not by its content, which an edit changes and a repeated
+      // piece shares: before the edit it is where it was, after it it is as far
+      // from the end as it was, and inside it it is the piece at that position,
+      // which is the one that was typed in
+      const { head, tail } = shared(before, units);
+      const index = Math.max(
+        0,
+        Math.min(
+          units.length - 1,
+          at < head
+            ? at
+            : at >= before.length - tail
+              ? at + units.length - before.length
+              : Math.min(at, units.length - tail - 1)
+        )
+      );
       const rows = units[index]?.rows ?? 1;
-      const into = found === -1 ? Math.min(inner, Math.max(0, rows - 1)) : inner;
-      const to = Math.max(0, (tops[index] ?? 0) + into);
+      const to = Math.max(0, (tops[index] ?? 0) + Math.min(inner, Math.max(0, rows - 1)));
       if (to !== y) {
         control.viewport.scrollTo(control.viewport.scroll?.x ?? 0, to);
       }

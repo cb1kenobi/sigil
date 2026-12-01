@@ -206,23 +206,27 @@ describe('MarkdownViewer', () => {
       expect((viewport.scroll?.y ?? 0) + height).toBe(rows.length);
     });
 
-    it('should reach the end from a jump there, whatever the last pieces were guessed at', () => {
-      // words that cannot share a row, so each paragraph is taller than its guess
-      const word = 'x'.repeat(25);
-      const paragraph = Array.from({ length: 10 }, () => word).join(' ');
-      const source = Array.from({ length: 40 }, () => paragraph).join('\n\n');
+    it('should reach the end with a second jump there, whatever the last pieces were guessed at', () => {
+      // words that cannot share a row, so each paragraph is taller than its guess;
+      // each different, so that the end of the document is a place and not a phase
+      const paragraph = (i: number): string =>
+        Array.from({ length: 10 }, () => String.fromCharCode(97 + (i % 26)).repeat(25)).join(' ');
+      const source = Array.from({ length: 40 }, (_, i) => paragraph(i)).join('\n\n');
       const width = 44;
       const height = 20;
       const rows = whole(source, width);
       const view = mount(source, height);
       const { viewport } = scrollControl(view.host) as { viewport: Element };
       view.draw(width);
-      viewport.scrollTo(0, 1e9);
-      for (let i = 0; i < 4; i++) {
-        view.draw(width);
+      // the first lands by the guess, and draws the pieces there at their height;
+      // the second is the end of what is known now, and the length of what was
+      // never drawn is a guess that says nothing about what is on screen
+      for (let jump = 0; jump < 2; jump++) {
+        viewport.scrollTo(0, 1e9);
+        for (let i = 0; i < 4; i++) {
+          view.draw(width);
+        }
       }
-      // the length of what was never drawn is a guess, so where the offset is says
-      // nothing; what is on screen is the end of the document
       expect(view.draw(width)).toStrictEqual(slice(rows, rows.length - height, height));
     });
 
@@ -364,6 +368,59 @@ describe('MarkdownViewer', () => {
       source.set(mixed(3));
       flush();
       expect(view.draw(44).join('')).not.toBe('');
+    });
+
+    it('should stay where it is when the piece at the top is typed in, among others', () => {
+      const lines = Array.from({ length: 80 }, (_, i) => `line ${i}`);
+      const text = (extra: string[]): string =>
+        `Before.\n\n\`\`\`\n${[...lines, ...extra].join('\n')}\n\`\`\`\n\nAfter.\n`;
+      const source = new State(text([]));
+      const view = mount(source, 10);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(40);
+      viewport.scrollTo(0, 40);
+      view.draw(40);
+      const before = view.draw(40);
+      const y = viewport.scroll?.y;
+      // a line added below the view, in the piece the view is in: the piece grows
+      // by what is below, and what is read does not move
+      source.set(text(['line 80']));
+      flush();
+      expect(view.draw(40)).toStrictEqual(before);
+      expect(viewport.scroll?.y).toBe(y);
+    });
+
+    it('should stay where it is when the only piece is typed in', () => {
+      const paragraph = (extra: string): string =>
+        Array.from({ length: 60 }, (_, i) => `${String(i).padStart(2, '0')}${'x'.repeat(23)}`).join(
+          ' '
+        ) + extra;
+      const source = new State(paragraph(''));
+      const view = mount(source, 6);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(44);
+      viewport.scrollTo(0, 30);
+      const before = view.draw(44);
+      source.set(paragraph(' y'));
+      flush();
+      expect(view.draw(44)).toStrictEqual(before);
+      expect(viewport.scroll?.y).toBe(30);
+    });
+
+    it('should stay where it is when a piece above is edited among pieces equal to it', () => {
+      const items = (todo: string): string =>
+        Array.from({ length: 100 }, (_, i) => (i === 2 ? todo : '- TODO')).join('\n');
+      const text = (todo: string): string => `${items(todo)}\n\n${'Para.\n\n'.repeat(5)}`;
+      const source = new State(text('- TODO'));
+      const view = mount(source, 6);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(30);
+      viewport.scrollTo(0, 97);
+      view.draw(30);
+      const before = view.draw(30);
+      source.set(text('- TODO!'));
+      flush();
+      expect(view.draw(30)).toStrictEqual(before);
     });
 
     it('should draw a new document from the top of what it holds', () => {

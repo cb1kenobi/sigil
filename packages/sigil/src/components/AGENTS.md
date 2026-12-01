@@ -13641,18 +13641,25 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   -- until it is built, and `onLayout` on the viewer's own body reads the height
   the real layout gave each built piece and replaces the guess. What a guess costs
   is the scrollbar for the part nobody has scrolled through, which settles as it is
-  read. A jump to the end lands by the guess and is pinned to the end of what is
-  known as the last pieces are drawn, so the screen shows the end of the document
-  though the offset says nothing about how long it is. `should know how long the document is once it has been drawn
+  read. A jump to the end lands by the guess, and the pieces there are drawn at
+  their height and make the document longer than it was thought, so the first
+  `End` can land short and the second is the end. Pinning the offset to the end as
+  the last pieces were measured was written and taken out in review: it cannot tell
+  an `End` from a Page Down the scroll box clamped at the guessed end, and moved
+  that one past rows nobody had been shown. `should know how long the document is once it has been drawn
   through` is the claim, and `should keep what is read where it is, scrolling up
   into what was never drawn` is what stops the guess being visible.
 - **A piece that starts above the top of the view moves the offset by what it
   changed.** The browser's scroll anchoring, and for the same reason: scrolling up
   into a piece that has not been drawn lays it out at its true height, which is not
   its guess, and without moving the offset everything the reader was looking at
-  slides by the difference. The rule is `tops[at] < offset`, so a piece that
-  starts above the view, including one that only reaches into it, moves the view
-  and one below does not. With the shift taken out, and only that, the test that
+  slides by the difference. The rule is a piece that is wholly above the view, or
+  reaches into it and has only ever been guessed at: a piece that reaches into the
+  view and has been drawn before, or took the height of one that had -- the piece
+  being typed in -- changes at its far end, which is not the reader's to be moved
+  by. The first version moved the view for any piece starting above it, and
+  typing at the end of a paragraph that straddled the top slid the preview one row
+  for each row the paragraph wrapped to. With the shift taken out, and only that, the test that
   scrolls up a row at a time through a document jumped into the middle of fails.
 - **The window is `ScrollBox`'s own mechanism with prefix sums.** The scroll box's
   `rows` cannot hold pieces of unequal height, so the viewer keeps the content
@@ -13665,10 +13672,14 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   own rather than on the scroll box, which has none to hand a caller.
 - **The width is the layout's, and a new width is a new document.** A piece is laid
   out for a width, so `onResize` with a different one drops everything measured and
-  everything built, and the piece that was at the top stays at the top by its key
-  and how far into it the view was. An edited piece has a new key, so where the
-  top piece is the one typed in the view keeps its position and how far into it it
-  was, clamped to what it now holds. Hidden, nothing is measured: a layout that gives
+  everything built, and the piece that was at the top stays at the top, and how far into it the view
+  was. Where it is now is read off what an edit left of the document -- the pieces
+  the two share at the start and at the end -- and not looked up by key: an edited
+  piece has a new key, and a piece that is repeated has a key its twins share, so
+  an edit to one TODO item among a hundred made the key name the one below it.
+  Inside the run an edit replaced it is the piece at the same position, which is
+  the one typed in, and how far into it the view was is clamped to what it now
+  holds. Hidden, nothing is measured: a layout that gives
   an element no size does not dispatch `onLayout` to what is inside it, which was
   found by writing a guard against measuring a box with no width, sabotaging it and
   seeing every test pass -- so it is not there.
@@ -13677,11 +13688,12 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   about it besides -- its marker, the width of the marker column, whether it is
   flat and tight -- with a count when two pieces are equal, so that four copies of
   one section are four pieces and not one element placed four times. Heights are
-  kept by key. A run of pieces an edit replaced, between an unchanged beginning
-  and an unchanged end of the same length -- one of them not empty, or it is another
-  document that happens to have as many pieces -- takes the heights the run it
-  replaced had been measured at rather than a guess: a character typed into a paragraph moves what is
-  below it by nothing, and a guess would move every piece under it by the error.
+  kept by key. A run of pieces an edit replaced takes the heights of the run it
+  replaced rather than a guess, where the two are the same length and the edit left
+  something at one end -- with nothing left it is another document that happens to
+  have as many pieces, except when it is one piece long, where the piece is in view
+  and drawn at once: a character typed into a paragraph moves what is below it by
+  nothing, and a guess would move every piece under it by the error.
   It is the case the editor is in on every key. The gap after a piece is where
   it is and not what it is, so it is kept out of what is measured; otherwise
   appending a block to a document would change the last piece's height.
@@ -13697,6 +13709,10 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   would mean publishing the first two, which is the document taken apart and is a
   reasonable thing to offer, and is a decision of its own. Its page on the website
   lists no `sigil add` line for the same reason.
+- **At the end, the view does not follow growth.** A piece being typed in at the
+  end of the document moves the end away from the view; the reader at the bottom
+  stays where they are, and a block appended below is not followed. `tail` is the
+  scroll box's way to follow an end and the viewer does not offer it.
 - **Not done:** the pieces under an item or a block, above; an incremental parse;
   the horizontal axis, which no piece asks for since a document wraps; and
   following a caret, which is the editor's to do through `scrollControl()` if it
