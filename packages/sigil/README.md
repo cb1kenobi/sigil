@@ -5702,11 +5702,11 @@ const view = MarkdownViewer({ source: changelog, props: { 'flex-grow': 1 } });
 A Markdown document in a scrolling pane that **builds only the part in view**.
 `markdownView()` draws the whole document, and what a long one costs is not the
 building but the layout, which a frame runs again over every element whenever any
-text in the tree changes -- 145 ms a key beside a 51 kB file in the editor example.
+text in the tree changes -- 105 ms a key beside a 51 kB file in the editor example.
 `MarkdownViewer` reads the document, takes it apart into pieces -- a block, or one
 **item of a list**, since a long list is one block and most of a long document -- and
 builds the pieces in view and the two spacers that stand in for the rest. A key in
-the editor beside that file is 10 ms, and the preview no longer waits for a pause or
+the editor beside that file is 8 ms, and the preview no longer waits for a pause or
 refuses a large file.
 
 It takes its width from the layout, as `DiffView` does, and draws each piece exactly

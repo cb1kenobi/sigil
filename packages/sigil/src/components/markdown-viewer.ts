@@ -168,11 +168,14 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       ) {
         tail++;
       }
-      if (previous.length - head - tail === next.length - head - tail) {
+      // and only where something is left around them: with nothing, it is another
+      // document that happens to have as many pieces
+      if (head + tail > 0 && previous.length - head - tail === next.length - head - tail) {
         for (let at = head; at < next.length - tail; at++) {
           const unit = next[at] as Unit;
-          if (!unit.measured) {
-            unit.rows = (previous[at] as Unit).rows;
+          const was = previous[at] as Unit;
+          if (!unit.measured && was.measured) {
+            unit.rows = was.rows;
           }
         }
       }
@@ -289,6 +292,10 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       return false;
     }
     const y = offset();
+    const view = (control.viewport.content ?? control.viewport.box)?.height ?? 0;
+    // at the end, and so to stay at the end: a jump there lands by the guesses, and
+    // what is drawn there may be taller than its guess
+    const atEnd = y > 0 && y >= (tops[units.length] ?? 0) - view;
     let shift = 0;
     let moved = false;
     for (let at = shown.first; at < Math.min(shown.end, units.length); at++) {
@@ -313,8 +320,9 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       return false;
     }
     place();
-    if (shift !== 0) {
-      control.viewport.scrollTo(control.viewport.scroll?.x ?? 0, Math.max(0, y + shift));
+    const to = atEnd ? Math.max(0, (tops[units.length] ?? 0) - view) : Math.max(0, y + shift);
+    if (to !== y) {
+      control.viewport.scrollTo(control.viewport.scroll?.x ?? 0, to);
     }
     sync();
     return true;
@@ -342,8 +350,11 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
 
     if (control && anchor) {
       const found = units.findIndex((unit) => unit.key === anchor.key);
+      // a piece that was edited has a new key, and is the piece at this position
+      // as often as not: the view stays as far into it as it was, as far as it goes
       const index = found === -1 ? Math.min(at, units.length - 1) : found;
-      const into = found === -1 ? 0 : inner;
+      const rows = units[index]?.rows ?? 1;
+      const into = found === -1 ? Math.min(inner, Math.max(0, rows - 1)) : inner;
       const to = Math.max(0, (tops[index] ?? 0) + into);
       if (to !== y) {
         control.viewport.scrollTo(control.viewport.scroll?.x ?? 0, to);

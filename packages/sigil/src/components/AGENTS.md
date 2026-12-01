@@ -13593,7 +13593,7 @@ there is the bars, which are drawn on every line.
 `src/components/markdown-viewer.ts`, `MarkdownViewer`, and `@ttylabs/sigil/components/markdown-viewer`.
 A scrolling pane over a document that builds the pieces in view and two spacers for
 the rest. It came from the editor example (SIG-296), whose preview of a 51 kB file
-cost 145 ms a key, because `markdownView()` builds the whole document and a frame
+cost 145 ms a key there (105 ms when measured again on a quiet machine), because `markdownView()` builds the whole document and a frame
 lays out the whole tree again whenever any text in it changes. Measurements are
 under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
 
@@ -13641,8 +13641,9 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   -- until it is built, and `onLayout` on the viewer's own body reads the height
   the real layout gave each built piece and replaces the guess. What a guess costs
   is the scrollbar for the part nobody has scrolled through, which settles as it is
-  read, and a jump to the end is brought back to the true end by the layout once
-  the last pieces are drawn. `should know how long the document is once it has been drawn
+  read. A jump to the end lands by the guess and is pinned to the end of what is
+  known as the last pieces are drawn, so the screen shows the end of the document
+  though the offset says nothing about how long it is. `should know how long the document is once it has been drawn
   through` is the claim, and `should keep what is read where it is, scrolling up
   into what was never drawn` is what stops the guess being visible.
 - **A piece that starts above the top of the view moves the offset by what it
@@ -13665,7 +13666,9 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
 - **The width is the layout's, and a new width is a new document.** A piece is laid
   out for a width, so `onResize` with a different one drops everything measured and
   everything built, and the piece that was at the top stays at the top by its key
-  and how far into it the view was. Hidden, nothing is measured: a layout that gives
+  and how far into it the view was. An edited piece has a new key, so where the
+  top piece is the one typed in the view keeps its position and how far into it it
+  was, clamped to what it now holds. Hidden, nothing is measured: a layout that gives
   an element no size does not dispatch `onLayout` to what is inside it, which was
   found by writing a guard against measuring a box with no width, sabotaging it and
   seeing every test pass -- so it is not there.
@@ -13675,8 +13678,9 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   flat and tight -- with a count when two pieces are equal, so that four copies of
   one section are four pieces and not one element placed four times. Heights are
   kept by key. A run of pieces an edit replaced, between an unchanged beginning
-  and an unchanged end of the same length, takes the heights of the run it
-  replaced rather than a guess: a character typed into a paragraph moves what is
+  and an unchanged end of the same length -- one of them not empty, or it is another
+  document that happens to have as many pieces -- takes the heights the run it
+  replaced had been measured at rather than a guess: a character typed into a paragraph moves what is
   below it by nothing, and a guess would move every piece under it by the error.
   It is the case the editor is in on every key. The gap after a piece is where
   it is and not what it is, so it is kept out of what is measured; otherwise
