@@ -750,7 +750,7 @@ the entry it belongs to.
 
 - **`createInput()` is split along its two narrowest seams, and the rest is one
   closure on purpose until somebody has a reason** (SIG-398). It was one function
-  of about 1,900 lines holding five state machines that talked through shared
+  of about 2,400 lines holding five state machines that talked through shared
   `let`s -- sequences, focus, the mouse, paste, and the terminal's replies -- and
   nothing in it could be tested without building the whole of it over a stream.
   The two that had the narrowest interfaces came out, each as a factory taking an

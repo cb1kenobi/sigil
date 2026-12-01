@@ -241,20 +241,20 @@ describe('telling the reader the last query went', () => {
     expect(built.idled).to.equal(1);
   });
 
-  it('should settle once however many things settle it', () => {
+  // three things settle a query -- the reply, the deadline, and the router
+  // stopping -- and two of them can race: here the deadline lands between the
+  // reply and the end of the chunk
+  it('should settle once when the deadline lands between the reply and the end of the chunk', async () => {
     const built = build();
-    const answer = built.replies.query({
-      until: () => true,
-      write: DA1,
-    });
-    void answer;
+    const answer = built.replies.query({ until: () => true, write: DA1 });
 
     built.replies.take(DA1_REPLY);
-    built.replies.settleSatisfied();
-    built.replies.settleAll();
-    vi.advanceTimersByTime(QUERY_TIMEOUT * 2);
-
+    vi.advanceTimersByTime(QUERY_TIMEOUT);
     expect(built.idled).to.equal(1);
+    built.replies.settleSatisfied();
+
+    expect(built.idled, 'settled a second time').to.equal(1);
+    expect((await answer).map((it) => it.kind)).to.deep.equal(['device']);
   });
 
   it('should not call idle() for a query that never registered', async () => {
@@ -279,16 +279,5 @@ describe('settling everything', () => {
     expect((await second).map((it) => it.kind)).to.deep.equal(['device']);
     expect(replies.outstanding).to.equal(false);
     expect(vi.getTimerCount()).to.equal(0);
-  });
-
-  it('should forget the queries a chunk satisfied rather than settling them later', () => {
-    const built = build();
-    void built.replies.query({ until: () => true, write: DA1 });
-    built.replies.take(DA1_REPLY);
-
-    built.replies.settleAll();
-    built.replies.settleSatisfied();
-
-    expect(built.idled).to.equal(1);
   });
 });

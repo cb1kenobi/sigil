@@ -5,13 +5,13 @@
  * `sequence.ts` is the grammar and the trie, and says nothing about time. This is
  * the half that does: which node a half-entered sequence has reached, the one
  * timer that waits on an ambiguous node, and the order a key is offered in. It was
- * a dozen inner functions of `createInput()` sharing five `let`s with everything
+ * seven inner functions of `createInput()` sharing `let`s with everything
  * else the router does (SIG-398), which made the one thing that is subtle -- when
  * a key commits, cancels or continues -- testable only through a whole router
  * with a stream behind it.
  *
  * What it needs from the router is three things and nothing else, and they are
- * the whole of its context: whether the router has stopped, which is asked after
+ * the whole of its context, bar the deadline it is told to wait: whether the router has stopped, which is asked after
  * every handler a sequence runs; the wrapper a timer's callback goes through, so
  * a throw nothing awaits reaches `onError`; and where a throw from a handler goes.
  * It is handed them rather than reading them off a closure, which is what makes

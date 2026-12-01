@@ -84,9 +84,9 @@ import {
   parseMouseReport,
   type WheelDirection,
 } from './mouse.js';
+import { createReplies } from './replies.js';
 // the matcher is the half of key sequences that knows about time, and it is a module
 // of its own so that it can be built without a router (SIG-398)
-import { createReplies } from './replies.js';
 import { createSequenceMatcher, SEQUENCE_TIMEOUT } from './sequence-matcher.js';
 // `sequence.js` imports nothing but the decoder's own name table, for the reason
 // `hit.js` and `scroll.js` are imported directly: a grammar and a trie are real

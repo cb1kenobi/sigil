@@ -16,7 +16,7 @@
  * paste markers decide where a read ends, and they stay in the router beside the
  * paste they are interleaved with: this takes a decoded sequence and answers
  * whether it was a reply. The reader asks it two questions -- how to decode right
- * now, and whether a held control string is somebody's reply -- and is told one
+ * now, and whether any query is outstanding -- and is told one
  * thing back, which is when the last query went.
  *
  * ```js
@@ -69,7 +69,8 @@ export interface Replies {
    * Asks the terminal a question and collects what it says back.
    *
    * @param opts - What to write, how long to wait, and when to stop early.
-   * @returns The replies, whatever arrived; never rejects.
+   * @returns The replies, whatever arrived. A deadline or a far end that is gone resolves; only a
+   *   write that throws rejects.
    */
   query(opts: QueryOptions): Promise<CapabilityReply[]>;
   /** Settles every query the chunk just satisfied. */
