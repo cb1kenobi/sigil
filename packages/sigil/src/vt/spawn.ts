@@ -64,6 +64,9 @@ function newlines(): (chunk: Uint8Array) => Uint8Array {
 /** How long a child that has exited is given for its pipes to close before it is reported. */
 const DRAIN_MS = 250;
 
+/** The longest a child that has exited is waited for while its pipes keep producing output. */
+const DRAIN_CAP_MS = 2000;
+
 export interface SpawnInEmulatorOptions {
   /**
    * Whether the command is a line for the platform's shell.
@@ -93,7 +96,11 @@ export interface ChildExit {
 export interface EmulatorChild {
   /** The child, for anything else a caller needs of one. */
   readonly process: ChildProcess;
-  /** Resolves when the child has ended and everything it wrote has been given to the emulator. */
+  /**
+   * Resolves when the child has ended and what it wrote has been given to the emulator:
+   * when its pipes close, or once they have been quiet for a moment after it exits,
+   * since a grandchild can hold them open for as long as it likes.
+   */
   readonly exited: Promise<ChildExit>;
   /**
    * Ends the child.
@@ -171,6 +178,8 @@ export function spawnInEmulator(
 
   // two pipes into one screen have no order between them, which is the one thing
   // a pty gives that this cannot: the interleaving is whatever the kernel read first
+  /** Told by each read of a pipe, so a child that has exited is not reported mid-output. */
+  let reading: (() => void) | undefined;
   // each pipe is decoded on its own: they share an emulator and not a byte stream, so
   // a character half-written to one must not be finished by what the other sends
   for (const stream of [child.stdout, child.stderr]) {
@@ -178,6 +187,7 @@ export function spawnInEmulator(
     const decoder = new TextDecoder();
     stream?.on('data', (chunk: Uint8Array) => {
       emulator.write(decoder.decode(map(chunk), { stream: true }));
+      reading?.();
     });
   }
   const stopReplying = emulator.on('reply', write);
@@ -188,22 +198,45 @@ export function spawnInEmulator(
     // last of what the child wrote is on the screen before anyone is told it ended.
     // But a grandchild that inherited the pipes holds them open after the child is
     // gone -- `npm test` leaves a runner behind -- so a child that has exited is
-    // waited for a moment more and then reported, with whatever is still arriving
-    // going to the screen all the same
+    // waited for until its pipes have been quiet for a moment, or for a few seconds
+    // at the most, and then reported
     let grace: ReturnType<typeof setTimeout> | undefined;
+    let exitedAt = 0;
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       clearTimeout(grace);
+      reading = undefined;
       stopReplying();
       resolve(ended ?? { code, signal });
     };
-    child.once('error', (error) => {
+    const settle = (): void => {
+      clearTimeout(grace);
+      const left = Math.min(DRAIN_MS, exitedAt + DRAIN_CAP_MS - Date.now());
+      grace = setTimeout(
+        () => {
+          // the pipes are given up: what the grandchild writes from here on still
+          // reaches the screen, but no longer keeps this process alive for it
+          for (const stream of [child.stdout, child.stderr, child.stdin]) {
+            (stream as { unref?: () => void } | null)?.unref?.();
+          }
+          finish(ended?.code ?? null, ended?.signal ?? null);
+        },
+        Math.max(0, left)
+      );
+      grace.unref();
+    };
+    child.on('error', (error) => {
       emulator.write(`${error.message}\r\n`);
       ended = { code: null, signal: null };
+      // a child that never started has no pipes to close and no `close` to come
+      if (child.pid === undefined) {
+        finish(null, null);
+      }
     });
     child.once('exit', (code, signal) => {
       ended = { code, signal };
-      grace = setTimeout(() => finish(code, signal), DRAIN_MS);
-      grace.unref();
+      exitedAt = Date.now();
+      reading = settle;
+      settle();
     });
     child.once('close', finish);
   });

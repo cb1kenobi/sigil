@@ -109,22 +109,52 @@ describe('spawnInEmulator', () => {
     expect(vt.text().join('\n')).toContain('typed');
   });
 
-  it('should report an exit although a grandchild still holds its pipes', async () => {
-    const grandchild = `setTimeout(() => {}, 4000)`;
-    const started = Date.now();
-    const { code } = await run(
-      `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref(); process.stdout.write('parent done')`
-    );
+  it('should report an exit although a grandchild still holds its pipes, and let go of them', async () => {
+    // it lives for a few seconds and no longer: the assertions below are about the
+    // order of events, so how long it takes does not matter as long as it outlasts
+    // the grace, and nothing is left running afterwards
+    const grandchild = `setTimeout(() => {}, 3000)`;
+    const vt = createEmulator({ cols: 40, rows: 6 });
+    const child = spawnInEmulator(vt, process.execPath, [
+      '-e',
+      `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref(); process.stdout.write('parent done')`,
+    ]);
+    running.push(child);
+    let closed = false;
+    child.process.once('close', () => {
+      closed = true;
+    });
+    const { code } = await child.exited;
 
+    // reported while the pipes were still open, which is what the grace is for
     expect(code).toBe(0);
-    // reported after a moment's grace and not when the grandchild lets go
-    expect(Date.now() - started).toBeLessThan(3000);
+    expect(closed).toBe(false);
+    expect(vt.text()[0]).toBe('parent done');
+    // and given up, so a host process is not kept alive for a descendant's sake
+    for (const stream of [child.process.stdout, child.process.stderr]) {
+      const handle = (stream as unknown as { _handle?: { hasRef?: () => boolean } })._handle;
+      expect(handle?.hasRef?.() ?? false).toBe(false);
+    }
+  });
+
+  it('should wait for a child that has exited while its pipes are still producing output', async () => {
+    // a grandchild writing a letter every 100 ms, which is less than the grace: the
+    // exit is not reported until the output has stopped
+    const grandchild = `[100, 200, 300].forEach((t, i) => setTimeout(() => process.stdout.write('abc'[i]), t))`;
+    const vt = createEmulator({ cols: 40, rows: 6 });
+    const child = spawnInEmulator(vt, process.execPath, [
+      '-e',
+      `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref(); process.stdout.write('go ')`,
+    ]);
+    running.push(child);
+    await child.exited;
+
+    expect(vt.text()[0]).toBe('go abc');
   });
 
   it('should decode each pipe on its own, so one cannot finish a character the other began', async () => {
     const { vt } = await run(
-      `const out = (s, b) => setTimeout(() => process[s].write(Buffer.from(b)), 0);
-       process.stdout.write(Buffer.from([0xe4, 0xb8]));
+      `process.stdout.write(Buffer.from([0xe4, 0xb8]));
        setTimeout(() => process.stderr.write('E'), 60);
        setTimeout(() => process.stdout.write(Buffer.from([0xad])), 140);`
     );

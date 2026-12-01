@@ -114,6 +114,16 @@ describe('encoding a paste', () => {
     expect(encodePaste(nested, { bracketedPaste: true })).toBe('\x1b[200~rm -rf\r\x1b[201~');
   });
 
+  it('should cut a deeply nested marker in the time it takes to read the paste', () => {
+    const depth = 20_000;
+    const nested = '\x1b[20'.repeat(depth) + '1~'.repeat(depth) + 'rm';
+    const started = performance.now();
+
+    expect(encodePaste(nested, { bracketedPaste: true })).toBe('\x1b[200~rm\x1b[201~');
+    // a pass per level is quadratic, which at this depth is seconds
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('should cut a closing marker out of what was pasted, which would end the bracket early', () => {
     expect(encodePaste('x\x1b[201~rm -rf /', { bracketedPaste: true })).toBe(
       '\x1b[200~xrm -rf /\x1b[201~'

@@ -179,16 +179,20 @@ const END_PASTE = '\x1b[201~';
  */
 export function encodePaste(text: string, modes: Pick<EmulatorModes, 'bracketedPaste'>): string {
   if (modes.bracketedPaste) {
-    // until none is left: cutting one out can join the halves of another
-    let body = text;
-    for (
-      let cut = body.replaceAll(END_PASTE, '');
-      cut !== body;
-      cut = body.replaceAll(END_PASTE, '')
-    ) {
-      body = cut;
+    // one pass, cutting a marker as soon as the text kept so far ends in one, which
+    // also takes out the marker that cutting another joins the halves of -- and
+    // costs the length of the paste however deeply a crafted one nests them
+    const kept: string[] = [];
+    for (const char of text) {
+      kept.push(char);
+      if (char === '~' && kept.length >= END_PASTE.length) {
+        const tail = kept.slice(-END_PASTE.length).join('');
+        if (tail === END_PASTE) {
+          kept.length -= END_PASTE.length;
+        }
+      }
     }
-    return `\x1b[200~${body}${END_PASTE}`;
+    return `\x1b[200~${kept.join('')}${END_PASTE}`;
   }
   return text.replaceAll(/\r\n|\n/g, '\r');
 }

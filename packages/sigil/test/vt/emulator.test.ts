@@ -374,6 +374,43 @@ describe('erasing', () => {
     expect(end.line(0)?.chars).toEqual([' ', 'a', 'b', ' ']);
   });
 
+  it('should leave no half of a wide character at the edges either operation can reach', () => {
+    const vt = make(6, 2);
+    vt.write(CJK + 'ab' + CJK);
+
+    // DCH with the cursor on a tail: the head loses its tail and goes
+    vt.write('\x1b[1;2H\x1b[P');
+    expect(vt.line(0)?.chars.slice(0, 5)).toEqual([' ', 'a', 'b', CJK, '']);
+
+    // a count past the line is the rest of the line
+    vt.write('\x1b[1;1H\x1b[99P');
+    expect(vt.line(0)?.chars).toEqual([' ', ' ', ' ', ' ', ' ', ' ']);
+
+    // at the last column, on the tail of a character that fills the end of the line
+    const end = make(4, 2);
+    end.write('ab' + CJK + '\x1b[1;4H\x1b[@');
+    expect(end.line(0)?.chars).toEqual(['a', 'b', ' ', ' ']);
+    end.write('\x1b[1;1H' + CJK + 'a' + CJK + '\x1b[1;4H\x1b[P');
+    expect(end.line(0)?.chars).toEqual([CJK, '', 'a', ' ']);
+  });
+
+  it('should blank the tail it lands on when a wide character wraps over the last column', () => {
+    const vt = make(2, 3);
+    vt.write(CJK + '\x1b[1;2H' + CJK);
+
+    expect(vt.line(0)?.chars).toEqual([' ', ' ']);
+    expect(vt.line(1)?.chars).toEqual([CJK, '']);
+  });
+
+  it('should give a character with a column of its own a cell when the cluster is full', () => {
+    const vt = make(8, 2);
+    const man = String.fromCodePoint(0x1f468);
+    vt.write('a' + ACUTE.repeat(30) + ZWJ + man + 'z');
+
+    expect(vt.line(0)?.chars[0].length).toBeLessThanOrEqual(32);
+    expect(vt.line(0)?.chars.slice(1, 4)).toEqual([man, '', 'z']);
+  });
+
   it('should take the tail of a wide character when an erase takes its head, and the head when it takes the tail', () => {
     const wide = (): Emulator => {
       const vt = make(6, 2);

@@ -583,7 +583,12 @@ export class Emulator {
     const line = this.#lines[at.y];
     // a cell holds a grapheme, and a program that sends thousands of marks to one
     // is not drawing one: the rest are dropped, as xterm caps them
-    if (line.chars[at.x].length >= MAX_CLUSTER) {
+    if (line.chars[at.x].length + char.length > MAX_CLUSTER) {
+      // a character with a column of its own still gets one
+      const width = charWidth(char.codePointAt(0) as number);
+      if (width > 0) {
+        this.#put(char, width);
+      }
       return;
     }
     const cluster = line.chars[at.x] + char;
@@ -657,6 +662,7 @@ export class Emulator {
       }
       // no room for both halves: the last column stays blank and the character
       // starts the next line, which is what every terminal does
+      this.#breakWide(this.#lines[this.#y], this.#x);
       this.#lines[this.#y].clear(this.#x, this.#x + 1, this.#pen.bg);
       this.#lines[this.#y].wrapped = true;
       this.#x = 0;
