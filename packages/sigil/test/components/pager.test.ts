@@ -1349,6 +1349,29 @@ describe('page()', () => {
     expect(ui.lines).to.deep.equal([]);
   });
 
+  it('should draw every line again when a filter is cleared, on a screen', async () => {
+    const ui = createTestTerminal({ columns: 30, rows: 8 });
+    const done = page(['one', 'two', 'three', 'four', 'five'], {
+      frameMs: 0,
+      terminal: ui.terminal,
+    });
+    await frame();
+    await ui.press('&', 'one', KEYS.enter);
+    await frame();
+    expect(ui.viewport.filter((line) => /^(one|two|three)/.test(line))).to.have.length(1);
+    await ui.press('&', KEYS.enter);
+    await frame();
+    expect(ui.viewport.slice(0, 5).map((line) => line.replace(/\s*[█│]$/, ''))).to.deep.equal([
+      'one',
+      'two',
+      'three',
+      'four',
+      'five',
+    ]);
+    await ui.press('q');
+    await done;
+  });
+
   it('should give the screen back on Ctrl-C too', async () => {
     const ui = createTestTerminal({ columns: 30, rows: 8 });
     const done = page(DOC, { frameMs: 0, terminal: ui.terminal });
