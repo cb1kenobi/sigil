@@ -2028,7 +2028,16 @@ live region, and what a line prints goes into the scrollback above them.
   global is captured once when the context is made, since `globalThis` is a name a program
   can rebind; a lazy host global is read only while its descriptor's getter is still the
   function the REPL installed, which the program may have replaced; and a constructor's name
-  is read through its descriptor, since a class can declare `static get name()`. A call, an index or a literal before
+  is read through its descriptor, since a class can declare `static get name()`. The sandbox
+  has **no prototype**, since the name lookup that reads a lexical binding resolves through
+  the sandbox's own chain and that was the host's `Object.prototype`, which any value that came
+  from the host (`console`, `process`, a required module) reaches. **A `const`, `let` or `class`
+  is read by name before the descriptor walk**, because it shadows a global property of the same
+  name (`const crypto = ...`) and reading it runs nothing; only names from a line that ran are
+  kept, so one that failed halfway is not taken for a binding. `debugger` is not evaluated.
+  What is out of scope: a program that reaches the _host_ global (`process.exit.constructor(
+  'return globalThis')()`) and redefines `process` or `navigator` there, which is host
+  tampering and not a thing a completion should be written against. A call, an index or a literal before
   the dot (`foo().`, `a[0].`, `'abc'.`) is not a chain of names and completes to nothing.
   The inspector route was not taken because it runs code under a flag the engine owns,
   needs the context's id out of a debugger protocol, and answers the question for
@@ -2078,7 +2087,9 @@ live region, and what a line prints goes into the scrollback above them.
   written down rather than guessed at.** A script cannot `await` and an async function
   keeps its declarations, so a line that does not compile as a script is tried as
   `(async () => (<line>))()` -- an expression, whose value is the line's -- and then as
-  `(async () => { <line, lifted> })()`. `lift()` writes the `const`, `let`, `var`,
+  `(async () => { <line, lifted> })()`. The declarators are written from the code and not
+  from the lexer's blanked copy, which erased every string, template and regular expression
+  in them (round 2). `lift()` writes the `const`, `let`, `var`,
   `function` and `class` at the **top level** (found with the lexer's own bracket depth,
   `src/scan.ts`) as assignments, and an assignment to an undeclared name in sloppy mode
   makes a global, which is what `node`'s REPL does with a parser. So such a binding is a
@@ -2088,9 +2099,13 @@ live region, and what a line prints goes into the scrollback above them.
   `undefined` where `node` prints its last expression, and a pattern that **nests**
   (`{ a: { b } }`) above an `await` is refused with a message, not rewritten wrongly. The
   alternative was a parser, which is a dependency, and `@ttylabs/sigil` carries none.
-  **A line that names `await` is tried as async first**, because `await (p)` and
-  `await [p][0]` compile as a script -- a call of a function called `await` -- and fail at
-  run time; the script is the fallback for a line where `await` is only a name. A declarator
+  **A line with `await (` or `await [` is tried as async first**, because those compile as a
+  script -- a call of a function called `await` -- and fail at run time, unless it declares a
+  function or a class, which as an expression would declare nothing (`async function f() {
+  await (x) }` goes to the script, where `await` inside it is the function's); every other
+  line is a script first and async only when it does not compile. The cost: a `const h =
+  async () => { await (x) }` on a line of its own is lifted and so is a global and not a
+  `const`. A declarator
   with nothing to assign is `undefined` one at a time (`let a, b = await p`). Not lifted: a
   `var` below the top level (`if (x) { var y = await z }`), and a function declared after the
   `await` that calls it, whose hoisting the assignment gives up. **A line's value is boxed**:

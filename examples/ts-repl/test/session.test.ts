@@ -95,6 +95,39 @@ describe('running a line', () => {
     expect(await evaluate('[a1, b1]')).toEqual([undefined, 2]);
   });
 
+  it('should keep the strings, templates and regular expressions of a declaration above an await', async () => {
+    await evaluate('const greeting = await Promise.resolve("hello, world")');
+    await evaluate('const rx = await Promise.resolve(/ab+c/g)');
+    await evaluate(
+      'let a = "x, y", b = await Promise.resolve(`t${1 + 1}`) // = a comment, and a ;'
+    );
+    await evaluate('const os = await import("node:path")');
+    await evaluate('const o = await Promise.resolve({ k: "v=1", list: ["a", "b"] })');
+
+    expect(await evaluate('greeting')).toBe('hello, world');
+    expect(String(await evaluate('rx'))).toBe('/ab+c/g');
+    expect(await evaluate('[a, b]')).toEqual(['x, y', 't2']);
+    expect(await evaluate('typeof os.sep')).toBe('string');
+    expect(await evaluate('o')).toEqual({ k: 'v=1', list: ['a', 'b'] });
+    // and a line that mixes a plain declaration, with a string, and an await
+    await evaluate('const msg = "hi"; await Promise.resolve(msg)');
+    expect(await evaluate('msg')).toBe('hi');
+  });
+
+  it('should declare an async function whose body awaits, and a class with an async method', async () => {
+    await evaluate(
+      'async function load(u: string) {\n  const r = await (Promise.resolve(u))\n  return r\n}'
+    );
+    await evaluate('class Api { async get() { return await 1 } }');
+    await evaluate('const arrow = async () => { return await Promise.resolve("url") }');
+
+    expect(await evaluate('typeof load')).toBe('function');
+    expect(await evaluate('typeof Api')).toBe('function');
+    expect(await evaluate('await load("x")')).toBe('x');
+    // a `const` stays one: this is a script, and not the body of a function
+    await expect(session.run('const arrow = 2')).rejects.toThrow(/already been declared/);
+  });
+
   it('should run a dynamic import, which a script cannot do by itself', async () => {
     const path = (await evaluate('(await import("node:path")).sep')) as string;
     expect(path.length).toBe(1);
@@ -367,6 +400,35 @@ describe('what can be typed here', () => {
       );
 
       expect(hits).toBe(0);
+    });
+
+    it('should not read a getter on the Object.prototype of the host, which a value from it reaches', async () => {
+      const hits = await ran(
+        'Object.defineProperty(Object.getPrototypeOf(Object.getPrototypeOf(console)), "viaHost", { get() { hits++; return {} }, configurable: true })',
+        () => {
+          session.describeAt('viaHost', 7);
+          session.complete('viaHost.', 8);
+          session.complete('viaHos', 6);
+        }
+      );
+      // the host's prototype, put back for the next test
+      delete (Object.prototype as Record<string, unknown>).viaHost;
+
+      expect(hits).toBe(0);
+    });
+
+    it('should read a const, a let or a class that shadows a global, and not the global', async () => {
+      await evaluate('globalThis.cfg = { fromGlobal: 1 }; const cfg = { fromConst: 2 }');
+      await evaluate('const crypto = { mine: 1 }; class performance { static own = 1 }');
+
+      expect(labels('cfg.')[0]).toBe('fromConst');
+      expect(session.describeAt('cfg', 3)?.description).toBe('object, 1 key');
+      expect(labels('crypto.')[0]).toBe('mine');
+      expect(session.describeAt('performance', 11)?.description).toBe('class performance');
+    });
+
+    it('should not evaluate a word that is not a variable', () => {
+      expect(session.describeAt('debugger', 8)).toBeUndefined();
     });
 
     it('should not evaluate globalThis, which a program can rebind', async () => {

@@ -41,7 +41,9 @@ export function lift(js: string): string {
     // in parentheses, so the whole statement is
     const wrapped = rest.trimStart().startsWith('{');
     const declarators = splitTopLevel(rest, declaration.after, found.depth);
-    for (const declarator of declarators) {
+    for (const { from, to } of declarators) {
+      // read off the skeleton: a `=` inside a string is not one
+      const declarator = found.skeleton.slice(from, to);
       const equals = declarator.indexOf('=');
       const pattern = (equals < 0 ? declarator : declarator.slice(0, equals)).trim();
       if (patternNames(pattern) === undefined) {
@@ -55,9 +57,12 @@ export function lift(js: string): string {
       }
     }
     // a declarator with nothing to assign is `undefined`, one at a time: `let a, b = await p`
+    // and written from the code itself, with its strings, templates and regular expressions
     const body = declarators
-      .map((declarator) =>
-        declarator.includes('=') ? declarator.trim() : `${declarator.trim()} = undefined`
+      .map(({ from, to }) =>
+        found.skeleton.slice(from, to).includes('=')
+          ? js.slice(from, to).trim()
+          : `${js.slice(from, to).trim()} = undefined`
       )
       .join(', ');
     const text = wrapped ? `(${body})` : body;
@@ -74,16 +79,20 @@ export function lift(js: string): string {
   return out;
 }
 
-/** The declarators of a declaration, split at the commas that are not inside a bracket. */
-function splitTopLevel(rest: string, base: number, depth: readonly number[]): string[] {
-  const parts: string[] = [];
+/** The declarators of a declaration, as ranges of the code, split at the commas not inside a bracket. */
+function splitTopLevel(
+  rest: string,
+  base: number,
+  depth: readonly number[]
+): { from: number; to: number }[] {
+  const parts: { from: number; to: number }[] = [];
   let from = 0;
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === ',' && depth[base + i] === 0) {
-      parts.push(rest.slice(from, i));
+      parts.push({ from: base + from, to: base + i });
       from = i + 1;
     }
   }
-  parts.push(rest.slice(from));
-  return parts.filter((part) => part.trim() !== '');
+  parts.push({ from: base + from, to: base + rest.length });
+  return parts.filter(({ from: a, to }) => rest.slice(a - base, to - base).trim() !== '');
 }

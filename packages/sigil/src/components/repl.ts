@@ -569,6 +569,15 @@ export function createRepl(props: ReplProps): ReplController {
     // a token boundary inside a grapheme cluster would draw the halves as two texts, each
     // fixed in width: an accent lost, a joined emoji split. Text that is ASCII has none
     const plain = !NON_ASCII.test(text);
+    // where each cluster ends, found once for the text and not once per run
+    const ends = new Set<number>();
+    if (!plain) {
+      let at = 0;
+      for (const cluster of graphemes(text)) {
+        at += cluster.length;
+        ends.add(at);
+      }
+    }
     let start = from;
     while (start < to) {
       const token = tokens?.[start];
@@ -576,8 +585,8 @@ export function createRepl(props: ReplProps): ReplController {
       while (end < to && tokens?.[end] === token) {
         end++;
       }
-      if (!plain) {
-        end = Math.min(to, Math.max(end, boundary(text, end - 1, 1)));
+      while (!plain && end < to && !ends.has(end)) {
+        end++;
       }
       const piece = clean(text.slice(start, end));
       if (piece !== '') {

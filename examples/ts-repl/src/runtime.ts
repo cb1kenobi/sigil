@@ -73,13 +73,20 @@ function target(value: unknown): object | undefined {
  * @param context - The REPL's context.
  * @param name - A name in it.
  * @param passthrough - The getters the REPL installed, which are safe to read.
+ * @param shadowing - The names a `const`, `let` or `class` has declared.
  */
 export function head(
   global: object,
   context: vm.Context,
   name: string,
-  passthrough: Passthrough
+  passthrough: Passthrough,
+  shadowing: ReadonlySet<string> = new Set()
 ): Lookup {
+  // a `const`, `let` or `class` shadows a property of the global with the same name, and is
+  // a variable: reading it by name runs nothing
+  if (shadowing.has(name)) {
+    return byName(context, name);
+  }
   let at: object | null = global;
   while (at !== null) {
     if (types.isProxy(at)) {
@@ -97,6 +104,17 @@ export function head(
       return { found: false, getter: true };
     }
     at = Object.getPrototypeOf(at) as object | null;
+  }
+  return byName(context, name);
+}
+
+/** Words that evaluate to something other than a variable: `debugger` pauses an inspector. */
+const NOT_A_VARIABLE = new Set(['debugger']);
+
+/** A variable that is not a property of the global, read by its name. */
+function byName(context: vm.Context, name: string): Lookup {
+  if (NOT_A_VARIABLE.has(name)) {
+    return NOT_FOUND;
   }
   try {
     return { found: true, value: vm.runInContext(name, context) };
@@ -135,13 +153,14 @@ export function resolve(
   global: object,
   context: vm.Context,
   chain: readonly string[],
-  passthrough: Passthrough
+  passthrough: Passthrough,
+  shadowing: ReadonlySet<string> = new Set()
 ): Lookup {
   const [first, ...rest] = chain;
   if (first === undefined) {
     return NOT_FOUND;
   }
-  let found = head(global, context, first, passthrough);
+  let found = head(global, context, first, passthrough, shadowing);
   for (const name of rest) {
     if (!found.found) {
       return found;

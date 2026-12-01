@@ -223,6 +223,24 @@ export function patternNames(pattern: string): string[] | undefined {
 }
 
 /**
+ * The names bound by `const`, `let` and `class` at the top level of some code: the ones
+ * that are lexical, and so shadow a property of the global of the same name.
+ *
+ * @param js - Code that has had its types stripped.
+ * @returns The names.
+ */
+export function lexicalNames(js: string): string[] {
+  const found = scan(js, 'js');
+  const names: string[] = [];
+  for (const declaration of declarations(found)) {
+    if (['class', 'const', 'let'].includes(declaration.keyword)) {
+      names.push(...declaredIn(found, declaration));
+    }
+  }
+  return [...new Set(names)];
+}
+
+/**
  * Every name the declarations at the top level of some code bind, where they can be
  * read. A pattern nested deeper than `patternNames()` reads is left out: this is for
  * completion, and a name that is missing from a list is a smaller failure than one that
@@ -235,29 +253,29 @@ export function declaredNames(js: string): string[] {
   const found = scan(js, 'js');
   const names: string[] = [];
   for (const declaration of declarations(found)) {
-    const rest = found.skeleton.slice(declaration.after, declaration.end);
-    if (declaration.keyword === 'function' || declaration.keyword === 'class') {
-      const name = /^\*?\s*([\p{ID_Start}$_][\p{ID_Continue}$]*)/u.exec(rest)?.[1];
-      if (name !== undefined) {
-        names.push(name);
-      }
-      continue;
-    }
-    // each declarator: what is before its `=`, up to a comma at the top level
-    let from = declaration.after;
-    let at = declaration.after;
-    for (; at <= declaration.end; at++) {
-      const char = at === declaration.end ? ',' : found.skeleton.charAt(at);
-      if (char === ',' && (at === declaration.end || found.depth[at] === 0)) {
-        const declarator = found.skeleton.slice(from, at);
-        const equals = declarator.indexOf('=');
-        const bound = patternNames(equals < 0 ? declarator : declarator.slice(0, equals));
-        names.push(...(bound ?? []));
-        // an initializer can hold commas at the top level of its own: skip to the next
-        // declarator by finding one that is followed by a pattern and not an expression
-        from = at + 1;
-      }
-    }
+    names.push(...declaredIn(found, declaration));
   }
   return [...new Set(names)];
+}
+
+/** The names one declaration binds. */
+function declaredIn(found: Scan, declaration: Declaration): string[] {
+  const rest = found.skeleton.slice(declaration.after, declaration.end);
+  if (declaration.keyword === 'function' || declaration.keyword === 'class') {
+    const name = /^\*?\s*([\p{ID_Start}$_][\p{ID_Continue}$]*)/u.exec(rest)?.[1];
+    return name === undefined ? [] : [name];
+  }
+  // each declarator: what is before its `=`, up to a comma at the top level
+  const names: string[] = [];
+  let from = declaration.after;
+  for (let at = declaration.after; at <= declaration.end; at++) {
+    const char = at === declaration.end ? ',' : found.skeleton.charAt(at);
+    if (char === ',' && (at === declaration.end || found.depth[at] === 0)) {
+      const declarator = found.skeleton.slice(from, at);
+      const equals = declarator.indexOf('=');
+      names.push(...(patternNames(equals < 0 ? declarator : declarator.slice(0, equals)) ?? []));
+      from = at + 1;
+    }
+  }
+  return names;
 }

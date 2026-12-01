@@ -10,7 +10,7 @@
 import { lift } from './lift.ts';
 import { quietExperimental } from './quiet.ts';
 import { describe, kind, properties, resolve } from './runtime.ts';
-import { declaredNames, scan } from './scan.ts';
+import { declarations, declaredNames, lexicalNames, scan } from './scan.ts';
 import { strip, TypeScriptError } from './strip.ts';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -204,6 +204,7 @@ export function createSession(options: SessionOptions = {}): Session {
   let passthrough: Map<string, () => unknown>;
   let global: object;
   let lexical: Set<string>;
+  let shadowing: Set<string>;
 
   /**
    * A fresh context holding what a program in `node` can reach that is not part of the
@@ -214,9 +215,12 @@ export function createSession(options: SessionOptions = {}): Session {
    * away by `.clear` costs nothing to make.
    */
   function reset(): void {
-    const sandbox: Record<string, unknown> = {};
+    // no prototype: a getter on the host's `Object.prototype` would otherwise be reached by
+    // the name lookup that evaluates a lexical binding
+    const sandbox: Record<string, unknown> = Object.create(null);
     passthrough = new Map();
     lexical = new Set();
+    shadowing = new Set();
     const host = globalThis as unknown as Record<string, unknown>;
     for (const name of Object.getOwnPropertyNames(globalThis)) {
       // a context has a `console` of its own, which prints nothing at all
@@ -280,10 +284,11 @@ export function createSession(options: SessionOptions = {}): Session {
       }
     }
     // a line with a top-level `await` is a syntax error to a script, and as the body of an
-    // async function it is not. A line that only *looks* like one to a script -- `await (p)`
-    // is a call of a function called `await` -- compiles, and then fails with a
-    // ReferenceError, so a line that names `await` is tried as async first, and as a script
-    // only if no async shape will have it (where `await` is a name)
+    // async function it is not, so a script that fails to compile is tried as one. One that
+    // *compiles* may still be a call of a function called `await` -- `await (p)`, `await [p][0]`
+    // -- which fails at run time, so those are tried as async first and the script is the
+    // fallback. Not when the line declares a function or a class, which as an expression
+    // would declare nothing (`async function f() { await (x) }`)
     const body = js.replace(/[\s;]+$/, '');
     const asynchronous = (): { async: vm.Script } | undefined => {
       for (const make of [
@@ -300,14 +305,27 @@ export function createSession(options: SessionOptions = {}): Session {
       }
       return undefined;
     };
-    const awaiting = /\bawait\b/.test(scan(js, 'js').skeleton);
-    if (awaiting) {
-      const found = asynchronous();
-      if (found !== undefined) {
-        return found;
+    const found = scan(js, 'js');
+    const declaresFunction = declarations(found).some(
+      (d) => d.keyword === 'function' || d.keyword === 'class'
+    );
+    if (/\bawait\s*[([]/.test(found.skeleton) && !declaresFunction) {
+      const script = asynchronous();
+      if (script !== undefined) {
+        return script;
       }
     }
-    return new vm.Script(js, options);
+    try {
+      return new vm.Script(js, options);
+    } catch (error) {
+      if (/\bawait\b/.test(found.skeleton)) {
+        const script = asynchronous();
+        if (script !== undefined) {
+          return script;
+        }
+      }
+      throw error;
+    }
   }
 
   return {
@@ -341,7 +359,7 @@ export function createSession(options: SessionOptions = {}): Session {
           ...KEYWORDS.map((label) => ({ hint: 'keyword', label })),
         ].filter((n) => !seen.has(n.label) && seen.add(n.label));
       } else {
-        const found = resolve(global, context, chain, passthrough);
+        const found = resolve(global, context, chain, passthrough, shadowing);
         if (!found.found) {
           return undefined;
         }
@@ -374,7 +392,7 @@ export function createSession(options: SessionOptions = {}): Session {
       if (word === '' || cursor < reference.from) {
         return undefined;
       }
-      const found = resolve(global, context, names, passthrough);
+      const found = resolve(global, context, names, passthrough, shadowing);
       const expression = names.join('.');
       if (!found.found) {
         return found.getter ? { description: 'getter, not read', expression } : undefined;
@@ -395,13 +413,16 @@ export function createSession(options: SessionOptions = {}): Session {
       if ('async' in script) {
         return { value: await run(script.async) };
       }
-      return { value: run(script) };
+      const value = run(script);
+      // only a line that ran: one that failed may not have declared what it names
+      shadowing = new Set([...shadowing, ...lexicalNames(js)]);
+      return { value };
     },
   };
 
   /** What a name the program declared is, for the popup. */
   function hintOfName(name: string): string {
-    const found = resolve(global, context, [name], passthrough);
+    const found = resolve(global, context, [name], passthrough, shadowing);
     return found.found ? kind(found.value) : '';
   }
 }
