@@ -878,39 +878,45 @@ screen of code.
   `input.describe()`, so the footer lists what applies to the view that is up.
   The one app-wide key, `:`, is a fallback.
 
-- **The log is a `ListView`, not the pager.** The ticket pointed at the pager
-  for `/`. The pager reads its document once, has no filter, and strips colour,
-  all recorded under its "Not done" and filed as SIG-387. So the log is a list
-  of lines, keyed by an id that rises. The describe view does use the pager,
-  because a describe is a document read once. One pager is built per describe,
-  under a branch of the app's owner, and disposed when the view goes. A query
-  is read in both by `searchPattern()`, which SIG-295 exported from the pager
-  rather than copying its literal and smart-case rule. The pager's
-  `searchLines()` is not used for the filter, because it stops at
-  `MAX_MATCHES`, and a filter that stops part way drops lines without saying
-  so.
-
-- **Following is the list's `tail` (SIG-385).** The log holds `following` as
-  a `State` for the panel's `following` / `paused` label and for `F`, which
-  writes its opposite, and hands it to `ListView` as `tail`. The list moves the
-  cursor to the newest line as lines arrive, stops on a move off it or a wheel
-  that takes it out of view, and starts again on End. That was about forty lines
-  here: an effect deciding following from the cursor, a write of the new tail's
-  key in the same step as the rows, which relied on the list's items effect
-  running before its cursor effect, a check of the viewport at each append for a
-  wheel the app could not hear, and `F` writing the key itself. The decisions
-  are under "A list view that follows its tail" in
-  `packages/sigil/src/components/AGENTS.md`; the follow tests here are the ones
-  that were written against the app's version, and pass unchanged.
-
-- **The rows of the log are not reactive; a new search refreshes them.** A
-  function child is text, not elements, so a row cannot redraw its match runs
-  from a signal without `For`. The row reads the query when it is built, and an
-  effect calls `listControl(log).refresh()` when the query changes. That
-  rebuilds the rows on screen and nothing else. `should draw a line in its
-  level's role` searches for a line already on screen, because a search that
-  scrolls builds its rows fresh and would pass without the refresh. Measured:
-  with the refresh removed, it fails and nothing else does.
+- **The log is a pager (SIG-387).** It was a `ListView` of lines for as long as the
+  pager read its document once, had no filter and stripped colour, which is why
+  SIG-295 filed SIG-387. The pager has `append()`, `tail`, `&`, `lineClass` and
+  `maxLines` now (the decisions are under "A pager over a document that grows" in
+  `packages/sigil/src/components/AGENTS.md`), and the log view is one, so the app's
+  log code shrank by about 450 lines across `src/` and `test/`: no `LogRow`, no
+  `matchRuns()`, no `nextMatch()`, no `filterLines()`, no `appendLines()`, no
+  `seek()`, no `following` bookkeeping beyond the one `State` it hands over. The
+  describe view is a pager too, built per resource under a branch of the app's
+  owner and disposed when the view goes. `useBrowser()` builds the log's pager and
+  hands the roots its `element`, because what it is configured with -- `lineClass`,
+  `accept`, `maxLines`, `tail` -- is behaviour both twins share, and a root only
+  places it.
+- **What the port gave up, stated so nobody finds it later.** A `ListView` has a
+  cursor and a pager does not. `n` and `N` used to move a selected line and say
+  `line 40 of 500, 12 lines match`; they move the window and say `match 3 of 12`.
+  Nothing in the log can be selected now, so a line cannot be picked to act on --
+  the browser never acted on one, which is why this is a trade and not a loss, and
+  an app that does wants a list. The title no longer says `N of M lines` for a
+  narrowed view, since the pager's own counts are not signals and `&` is typed inside
+  it: `L` and `l` narrow through `accept()`, and the status line under the log says
+  `showing N of M` for `&`. The footer names the level only. Also gone: the
+  `following` / `paused` label in the panel's annotation, which the pager's status
+  line says itself.
+- **A line's pod is read back out of its text.** The pager holds strings, so
+  `accept()` is handed text, and the pod a simulated line names is the word after its
+  level (`sourceOf()` in `src/logs.ts`). The pattern is **the cluster's exact format**,
+  clock and padded level included: a file's `2026-11-10T09:00:00Z INFO starting` also
+  has a word after its level, and it is not a pod, so a file line has no source and
+  `l` over a file shows nothing, as it did. `LogLine.source` and `id` are still what a
+  feed makes and a test reads; nothing reads them in the view. Changing the feeds to
+  return strings was refused as churn in `cluster.ts` for no reader.
+- **Following is the pager's `tail`, on one `State`.** The log holds `following` as a
+  `State` and hands it over as `tail`. The pager writes it as the reader scrolls and
+  hears it when the app writes `true`; `F` is the pager's. That was a `ListView` `tail`
+  (SIG-385), which was the cursor on the last row with its own pause on the cursor
+  leaving it, and is the scroll box's offset-at-the-end now. The follow tests were
+  rewritten for the window and not the cursor and still say the same three things: it
+  follows, it pauses on a move up and on a wheel, it resumes on End.
 
 - **A view or the prompt line is shown with an inline `display`, and nothing
   forces a frame.** The router hides an element the moment an inline `display:
@@ -996,7 +1002,7 @@ screen of code.
   CPU, ticks until the pod has moved, and asserts the cursor is still on it.
   Dropping `follow` from either twin fails it for that twin.
 
-- **Not done:** a real cluster; and the log as a pager (SIG-387).
+- **Not done:** a real cluster; a cursor in the log, which a pager does not have.
 
 ### A file manager in Miller columns, with a preview (SIG-294)
 

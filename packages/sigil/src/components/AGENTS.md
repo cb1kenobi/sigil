@@ -9843,7 +9843,8 @@ does.
   for the reason `highlightRuns()` gives: a lone combining mark is not drawn.
 - **Escape sequences in the input are stripped, not drawn.** Carrying an input's
   own colour through means turning SGR into styled runs, which is a second
-  renderer inside one component. Tabs go to the next stop of eight, measured in
+  renderer inside one component. A line's colour is `lineClass()`'s, a role the
+  app names (SIG-387, below). Tabs go to the next stop of eight, measured in
   columns, and every other control character is dropped by the rule a `text`
   element already applies. One trailing newline ends the last line rather than
   adding an empty one.
@@ -9882,23 +9883,135 @@ does.
   want, the page size, the trailing newline, tabs by column, a straddling wide
   character, and the piped write.
 - **`searchPattern()` is the reading of a query, published on its own
-  (SIG-295).** The log browser's log is a `ListView` rather than a pager (the
-  pager reads its document once, and SIG-387 has the rest). It still had to read
+  (SIG-295).** The log browser's log was a `ListView` rather than a pager (the
+  pager read its document once; SIG-387 below is the rest). It still had to read
   `/` and `&` the way the pager does, literal and smart case. That rule was four
   lines inside `searchLines()`, and copying them is the drift the one-definition
   rule exists for. So they are `searchPattern(query, mode)`, which
-  `searchLines()` now calls and the example imports. It throws where
+  `searchLines()` now calls and the example imports -- and which the pager's own
+  `&` now calls too, since SIG-387 gave the example's filter to the pager. It throws where
   `searchLines()` reports: a function that hands back a `RegExp` has nowhere
   else to put the complaint. The flags are `gu`, plus `i` where the query has no
   capital. `String.search()` and `matchAll()` are the readers that ignore the
   global flag's `lastIndex`, so the doc names them. The pager's own suite
   passes unchanged, and `searchPattern()` has two tests of its own.
-- **Not done:** carrying the input's colour through; incremental search; `-F`
-  (quit when it fits on one screen); a follow mode that tails a growing input --
-  the content is read once, which is now the whole of the reason: the count that
-  grows while nobody scrolls is `resync()` since SIG-209, so what is left is a
-  `content` that can be appended to, and that is the pager's own API; marks; `&` to
-  filter to matching lines; a horizontal scrollbar for `wrap: false`.
+- **A pager over a document that grows: `append()`, `tail`, `&`, `lineClass` and
+  `maxLines` (SIG-387).** The log browser wanted the pager for its log view and
+  could not use it, for three reasons recorded here as "Not done" -- the document
+  was read once, there was no `&`, and colour was stripped. Each is answered below,
+  and the strongest proof is `examples/log-browser`, whose log view **is** a pager
+  now, with follow, filter, search and a colour per line, and about 450 fewer lines.
+
+  **The document grows by `append()`, not by `content` being a `State`.** The
+  ticket's first question. A `State<readonly string[]>` would make the pager
+  re-read an array it cannot tell the changes of: an append, a trim and a
+  replacement all arrive as a new array, so the pager would have to diff to find
+  the lines it had not seen -- the cost the example's `ListView` paid in SIG-386
+  and the reason that code exists. An `append(lines)` says what happened, so the
+  fold, the filter and an active search are **extended** for the new lines and
+  nothing else, and the lines already held are never read again. It takes what
+  `content` takes -- a string split on its newlines, or the lines -- and whole lines
+  only: an empty string adds nothing, and a half-written line is held where it is
+  read (`fileFeed()` does) rather than here, because a pager that held a partial
+  line would have to say whether the next append continues it, and nothing writes
+  that down. `content` is still what the document starts as, and `[]` is a document
+  with nothing in it yet. A caller whose lines live in a `State` writes one effect.
+
+  **Follow is `ScrollBox`'s `tail`, passed through, with `F` and a status label.**
+  The pager's offset is the scroll box's, so the follow SIG-750 gave it is the
+  whole mechanism: while at the end an append keeps the end, scrolling up pauses,
+  reaching the end resumes, and the move is made by the frame after the layout that
+  grew the content. `tail: true` makes the pager its own `State`, so the status line
+  can say `following` or `paused` and `pager.following` can be read; a `State` the
+  app passes is the same one, written as the reader scrolls and heard when the app
+  writes `true`. Named `tail` for `ScrollBox` and `ListView`, which have the same
+  option with the same meaning. `F` toggles it and is claimed **only where there is
+  a tail**, so an element without one lets `F` reach the app; `less`'s own `F` is
+  "follow until Ctrl-C", and a switch is that plus a way back. The debug overlay's
+  follow is the other way round, as its entry says, and stays its own.
+
+  **Three things must not write the offset while the pager is following, and each
+  was a pause nobody asked for.** A refold at a new width, a refilter and an
+  `append()` that trimmed all used to re-anchor the reader by writing the offset,
+  and a write the box hears against the **last** layout's range reads as the reader
+  leaving the end -- the same hazard `tail`'s own entry records for a clamp of the
+  other axis. So while following, none of them scrolls: the new count is `resync()`ed
+  and the box carries the pager to the new end after the layout that knows it.
+  `should stay on the end through a resize, rather than pausing to keep its place`
+  is the guard for the first.
+
+  **A colour per line is `lineClass(line, index)`, and SGR is still stripped.** The
+  ticket's third question, and the entry above had already answered it: keeping the
+  input's SGR is a second renderer inside one component. A class is what the rest
+  of the framework colours with, so a theme recolours it -- the log browser's
+  `LEVEL_ROLE` is the same table it had, now returned from `lineClass`. It is asked
+  **once**, when the line arrives, with the line as it is drawn (escapes already
+  gone), and cached beside it. It is on the row's **box**, so every piece of the
+  row inherits it as the example's rows did, the gutter excepted since that is
+  always muted, and a folded line carries it on every row. A class is not
+  `string[]` on a prop: the one string is what `class` already takes everywhere,
+  and a row that must change class is a line that must change, which is a new line.
+  The rows on screen are redrawn in place, so `dress()` takes off what the line
+  that row used to hold had put on -- a trim moves rows under the same elements.
+
+  **`&` is a view over the lines, and the numbers map back.** The ticket's fourth
+  question. `filter(query)` and `&` keep the lines that match, read by
+  `searchPattern()` so `/` and `&` agree; `visible` is the indexes of the lines
+  shown, and **is `undefined` where nothing is hidden**, which is the case that holds
+  no number per line for a log with no filter. Rows are folded for the shown lines
+  only, and `firstRow` is `-1` for a line a filter hides. The gutter keeps the
+  lines' own numbers -- a filtered pager is `grep -n`'s output rather than a renumbered
+  one, which is what makes a number a reference. A search looks only at the lines
+  shown, as `less` does, and `PagerMatch.line` is an index into the lines held, so
+  `searchLines()` -- which has no idea there is a filter -- is unchanged and the pager
+  runs the same `scanLines()` over a subset. An empty `&` clears, where an empty `/`
+  repeats: `less` does both and they are different questions. A pattern that does not
+  compile is reported (`filterError`, and on the status line) and **leaves the filter
+  that was in force**, because a half-typed regex is not a reason to show nothing.
+  Escape undoes the last thing typed: the search first, then the filter. A refilter
+  keeps the reader on their line, or on the next one shown where theirs is hidden, or
+  at the end where none is.
+
+  **`accept(line, index)` is the app's own filter, beside the reader's.** A level and
+  a pod are not a query -- the log browser filters by both, with `L` and `l` -- and
+  without something the port would have lost them. It is one predicate, an option and
+  a method (`pager.accept(test)`), applied together with `&` and asked once per line
+  when it arrives and again for every line when it changes. It is deliberately not a
+  second filter _prompt_: an app that wants one has the app's own keys, and the
+  pager's `&` is the reader's. `undefined` is "nothing hidden" and costs the pager
+  nothing.
+
+  **`maxLines` drops the oldest, and the document goes on counting from the first.**
+  A pager over a log that runs for a week is a leak without one, and the example had
+  `maxLines: 200_000` before. A line's **index** -- in `lineClass`, `accept` and the
+  gutter -- is its place in the document counted from the first line ever added, so
+  it does not move when the oldest go. Internally every index is relative to what is
+  held, with `dropped` the offset between the two, and the public numbers add it. A trim
+  **shifts** what it keeps rather than rebuilding it: the rows and the shown list are
+  sliced and renumbered, the first-row table is sliced, and the matches are sliced and
+  renumbered, so what a full log pays per append is passes over numbers -- not folding
+  and searching every line again. Measured on the log browser at its 200,000-line cap:
+  about 4 ms for a batch that adds and drops, against 3.5 ms with `ListView`. A reader
+  who is not following is moved up by the rows that went, so the text they were on stays
+  where it is, and is at the top if that text was dropped. A search keeps the matches
+  still held and the current one where it survived, else none. The gutter is widened
+  when the numbers outgrow it (99 to 100) and everything refolds for the room it took;
+  it never narrows, since a gutter that moved back would move every line.
+
+  **The example's `ListView` log had a cursor, and a pager has none.** `n` and `N` moved
+  a selected line and the status said `line 40 of 500, 12 lines match`; the pager moves
+  the window and says `match 3 of 12`, and highlights the matches. That is a different
+  and less precise thing -- nothing is selected to copy or to act on -- and it is what
+  moving the log to a pager costs. It is also the pager's own rule everywhere else, and
+  an app whose rows are _acted on_ wants the list and not the pager: that is the line
+  between them, and the ticket's "or records why one does not belong" is this sentence
+  for the cursor. The README and the example's entry say so.
+
+  **Not done:** carrying the input's colour through (a role per line instead);
+  incremental search; `-F` (quit when it fits on one screen); marks; `&!pattern`, which
+  `less` has and a caller can write with `accept()`; an `append()` that takes a half
+  line; `accept` being a `State`, which is one effect; and a horizontal scrollbar for
+  `wrap: false`.
 
 ### A tree: `tree()`, `selectTree()` and `directoryTree()`
 

@@ -18,25 +18,14 @@ import {
   type Pod,
   type Service,
 } from './cluster.ts';
-import {
-  appendLines,
-  countMatches,
-  fileFeed,
-  filterLines,
-  type Level,
-  LEVELS,
-  lineTest,
-  type LogLine,
-  nextMatch,
-} from './logs.ts';
+import { acceptLine, fileFeed, type Level, LEVELS, levelOf, type LogLine } from './logs.ts';
 import { useApp } from '@ttylabs/sigil/app';
 import {
   type DataTableColumn,
   dataTableControl,
   createPager,
   describeDataTable,
-  describeListView,
-  listControl,
+  type Pager,
   rankBy,
 } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
@@ -121,7 +110,7 @@ export const EnvironmentContext: Context<Environment> = createContext<Environmen
 export type View = Kind | 'describe' | 'logs';
 
 /** What the line under the header is asking for. */
-export type Prompt = 'command' | 'filter' | 'grep' | 'search';
+export type Prompt = 'command' | 'filter';
 
 /** A command the `:` bar runs, and the other names it answers to. */
 export interface Command {
@@ -194,13 +183,11 @@ export interface Browser {
   readonly columns: { readonly [K in Kind]: readonly DataTableColumn<Resource>[] };
   /** What the prompt line types into. */
   readonly draft: State<string>;
-  /** The log view's state. */
-  readonly logs: {
-    readonly current: State<number | undefined>;
-    readonly following: State<boolean>;
-    readonly query: State<string>;
-    readonly shown: State<readonly LogLine[]>;
-  };
+  /**
+   * The log: a pager over the lines, which follows, searches with `/`, filters
+   * with `&` and draws each line in its level's role. The roots place its element.
+   */
+  readonly log: Pager;
   /** The router, for the key-help footer. */
   readonly input: InputRouter;
   /** A line under the prompt's field: the command `:` would run. */
@@ -209,7 +196,7 @@ export interface Browser {
   readonly open: (kind: Kind) => (key: string, row: Resource) => void;
   /** What the prompt is asking for, or nothing while it is closed. */
   readonly prompt: State<Prompt | undefined>;
-  /** The prompt's own character: `:`, `/` or `&`. */
+  /** The prompt's own character: `:` or `/`. */
   readonly promptLabel: () => string;
   /** Each table's rows, as the filter leaves them. */
   readonly rows: { readonly [K in Kind]: Computed<readonly Resource[]> };
@@ -235,8 +222,6 @@ export interface Parts {
   readonly prompt: Element;
   /** The prompt's text field. */
   readonly field: Element;
-  /** The log's `ListView`. */
-  readonly log: Element;
   /** The three `DataTable`s. */
   readonly tables: { readonly [K in Kind]: Element };
   /** Each view's box, shown while it is up. */
@@ -345,33 +330,39 @@ export function useBrowser(): Browser {
   };
 
   // -- the log ----------------------------------------------------------------
-  // held to the cap from the start: a file that has stopped growing is never
-  // appended to, so a cap applied only on append would never trim it -- and a
-  // backlog set longer than the cap is the same case from the simulated side
-  const lines = new State<readonly LogLine[]>(
-    appendLines([], feed === undefined ? cluster.backlog(env.backlog) : feed.read(), env.maxLines)
-  );
   const level = new State<Level>('debug');
   const source = new State<string | undefined>(undefined);
-  const grep = new State('');
-  const query = new State('');
-  const shown = new State<readonly LogLine[]>([]);
-  const current = new State<number | undefined>(undefined);
   /**
-   * Whether the log follows its newest line: the list's `tail`, which the list
-   * writes as the reader moves and scrolls, and `F` writes.
+   * Whether the log follows its newest line: the pager's `tail`, which it writes as
+   * the reader scrolls and `F` writes.
    */
   const following = new State(true);
-  /** The test the shown lines passed, kept so a new batch is tested without the old ones. */
-  let keep = lineTest({ filter: '', level: 'debug', source: undefined });
+  /** How many lines the pager holds, for the title: its own count is not a signal. */
+  const held = new State(0);
+  // the pager caps what it holds, so a file that has stopped growing is held to the
+  // cap from the first read, and a backlog set longer than the cap is the same case
+  // from the simulated side
+  const log = createPager({
+    content: (feed === undefined ? cluster.backlog(env.backlog) : feed.read()).map((l) => l.text),
+    // a role rather than a colour, so a theme recolours it; an `info` line has none
+    lineClass: (text) => LEVEL_ROLE[levelOf(text)] || undefined,
+    maxLines: env.maxLines,
+    props: { class: 'grow' },
+    tail: following,
+    wrap: false,
+  });
+  held.set(log.lineCount);
 
-  // a filter that changed tests every line again; the list keeps the cursor on the
-  // newest line if it was following, and on its line otherwise
+  // a level or a pod changed which lines are let through; the pager keeps the
+  // reader on their line if they were not following, and on the newest if they were
+  let primed = false;
   createEffect(() => {
-    const by = { filter: grep.get(), level: level.get(), source: source.get() };
+    const by = acceptLine(level.get(), source.get());
     untrack(() => {
-      keep = lineTest(by);
-      shown.set(filterLines(lines.get(), by));
+      if (primed || by !== undefined) {
+        log.accept(by);
+      }
+      primed = true;
     });
   });
 
@@ -390,7 +381,7 @@ export function useBrowser(): Browser {
       return undefined;
     }
     if (v === 'logs') {
-      return parts.log;
+      return log.element;
     }
     if (v === 'describe') {
       return pager?.element;
@@ -499,22 +490,6 @@ export function useBrowser(): Browser {
     show(untrack(() => view.get()));
   };
 
-  const logControl = () => (parts === undefined ? undefined : listControl<number>(parts.log));
-
-  /** Moves the log's cursor to the next line a search matches, and says where it went. */
-  const seek = (direction: 1 | -1): void => {
-    const q = untrack(() => query.get());
-    const all = untrack(() => shown.get());
-    const at = logControl()?.selection.index() ?? -1;
-    const found = nextMatch(all, q, at, direction);
-    if (found < 0) {
-      status.set(q === '' ? 'no search: press / to search' : `/${q}: no lines match`);
-      return;
-    }
-    current.set((all[found] as LogLine).id);
-    status.set(`/${q}: line ${found + 1} of ${all.length}, ${countMatches(all, q)} lines match`);
-  };
-
   const run = (text: string): void => {
     const command = resolveCommand(text);
     if (command === undefined) {
@@ -547,19 +522,6 @@ export function useBrowser(): Browser {
           run(value);
           break;
         }
-        case 'search': {
-          // an empty search repeats the last one, the pager's rule and `less`'s
-          if (value !== '') {
-            query.set(value);
-          }
-          seek(1);
-          break;
-        }
-        case 'grep': {
-          grep.set(value);
-          status.set(value === '' ? 'showing every line' : `showing lines with "${value}"`);
-          break;
-        }
         default: {
           break;
         }
@@ -578,43 +540,14 @@ export function useBrowser(): Browser {
     append(feed === undefined ? batch : feed.read());
   };
 
-  /** Adds lines to the log; the list moves to the newest of them while it is following. */
+  /** Adds lines to the log; the pager moves to the newest of them while it is following. */
   const append = (batch: readonly LogLine[]): void => {
     if (batch.length === 0) {
       return;
     }
-    const all = appendLines(
-      untrack(() => lines.get()),
-      batch,
-      env.maxLines
-    );
-    lines.set(all);
-    const held = untrack(() => shown.get());
-    // the oldest dropped from the log go from the view too: ids rise, so the first
-    // still held says where the view starts, and the lines before it are all at
-    // the front -- counted from there, in time for what went rather than for the
-    // whole view
-    const first = all[0]?.id ?? 0;
-    let gone = 0;
-    while (gone < held.length && (held[gone] as LogLine).id < first) {
-      gone++;
-    }
-    const kept = keep === undefined ? [] : batch.filter(keep);
-    if (kept.length > 0 || gone > 0) {
-      // the lines that stay and then the new ones, which the list takes as the
-      // rows it had with some off the front and some on the end, and keys in time
-      // for those (SIG-386)
-      shown.set(gone === 0 ? held.concat(kept) : held.slice(gone).concat(kept));
-    }
+    log.append(batch.map((l) => l.text));
+    held.set(log.lineCount);
   };
-
-  // a row is built once, as it scrolls into view, and draws the search it was
-  // built under: a new search builds the rows on screen again, and the rest as
-  // they arrive
-  createEffect(() => {
-    query.get();
-    untrack(() => logControl()?.refresh());
-  });
 
   const stopClock = env.clock.every(env.interval, tick);
   onCleanup(stopClock);
@@ -657,30 +590,6 @@ export function useBrowser(): Browser {
       return;
     }
     switch (k.name) {
-      case '/': {
-        event.stop();
-        openPrompt('search');
-        return;
-      }
-      case '&': {
-        event.stop();
-        openPrompt(
-          'grep',
-          untrack(() => grep.get())
-        );
-        return;
-      }
-      case 'n':
-      case 'N': {
-        event.stop();
-        seek(k.name === 'n' ? 1 : -1);
-        return;
-      }
-      case 'F': {
-        event.stop();
-        following.set(!untrack(() => following.get()));
-        return;
-      }
       case 'L': {
         event.stop();
         const next = LEVELS[(LEVELS.indexOf(untrack(() => level.get())) + 1) % LEVELS.length];
@@ -689,11 +598,9 @@ export function useBrowser(): Browser {
         return;
       }
       case 'escape': {
-        if (untrack(() => query.get()) !== '') {
-          event.stop();
-          query.set('');
-          status.set('');
-        } else if (back()) {
+        // the pager takes Escape while it has a search or a filter to clear, and
+        // lets it through when it has none
+        if (back()) {
           event.stop();
         }
         return;
@@ -732,7 +639,7 @@ export function useBrowser(): Browser {
 
   const attach = (given: Parts): void => {
     parts = given;
-    const { log, tables, views } = given;
+    const { tables, views } = given;
 
     for (const kind of ['pods', 'services', 'deployments'] as const) {
       views[kind].onKey = tableKeys(kind);
@@ -746,7 +653,7 @@ export function useBrowser(): Browser {
     // to its box and leave with it
     const off: (() => void)[] = [
       describeDataTable(input, tables.pods, tables.services, tables.deployments),
-      describeListView(input, log),
+      log.describe(input),
     ];
     const say = (keys: string, description: string, scope: Element, priority = 2): void => {
       off.push(input.describe(keys, { description, priority, scope }));
@@ -756,10 +663,6 @@ export function useBrowser(): Browser {
       say('/', 'filter', views[kind]);
     }
     say('l', 'logs', views.pods, 3);
-    say('/', 'search', views.logs, 3);
-    say('n', 'next', views.logs, 1);
-    say('&', 'filter', views.logs);
-    say('F', 'follow', views.logs);
     say('L', 'level', views.logs);
     say('escape', 'back', views.describe, 3);
     for (const v of ['services', 'deployments', 'logs'] as const) {
@@ -798,10 +701,8 @@ export function useBrowser(): Browser {
     input,
     labels: {
       annotation(v) {
-        if (v === 'logs') {
-          return following.get() ? 'following' : 'paused';
-        }
-        if (v !== 'describe') {
+        // the log says whether it follows on its own status line
+        if (v !== 'describe' && v !== 'logs') {
           const q = filter.get();
           return q === '' ? '' : `/${q}`;
         }
@@ -811,21 +712,13 @@ export function useBrowser(): Browser {
         if (v !== 'logs') {
           return '';
         }
-        const said = [
-          query.get() === '' ? '' : `/${query.get()}`,
-          grep.get() === '' ? '' : `&${grep.get()}`,
-          level.get() === 'debug' ? '' : `${level.get()}+`,
-        ].filter(Boolean);
-        return said.join(' · ');
+        // what the view lets through; a search and a filter are on the pager's own line
+        return level.get() === 'debug' ? '' : `${level.get()}+`;
       },
       title(v) {
         if (v === 'logs') {
-          const all = lines.get().length;
-          const on = shown.get().length;
           const who = source.get() ?? feed?.name ?? 'all pods';
-          return on === all
-            ? `logs · ${who} · ${plural(all, 'line')}`
-            : `logs · ${who} · ${on.toLocaleString('en-US')} of ${plural(all, 'line')}`;
+          return `logs · ${who} · ${plural(held.get(), 'line')}`;
         }
         if (v === 'describe') {
           const d = described.get();
@@ -836,16 +729,13 @@ export function useBrowser(): Browser {
         return on === of ? `${v} · ${of}` : `${v} · ${on} of ${of}`;
       },
     },
-    logs: { current, following, query, shown },
+    log,
     open,
     prompt,
     promptLabel: () => {
       switch (prompt.get()) {
         case 'command': {
           return ':';
-        }
-        case 'grep': {
-          return '&';
         }
         default: {
           return '/';

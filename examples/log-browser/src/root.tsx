@@ -9,36 +9,12 @@
  * Everything but the markup is `browser.ts`'s, which both twins call.
  */
 
-import {
-  type Browser,
-  LEVEL_ROLE,
-  resourceClass,
-  resourceKey,
-  useBrowser,
-  type View,
-} from './browser.ts';
+import { type Browser, resourceClass, resourceKey, useBrowser, type View } from './browser.ts';
 import type { Kind } from './cluster.ts';
-import { type LogLine, matchRuns } from './logs.ts';
-import { DataTable, keyHelp, ListView, Panel, TextField } from '@ttylabs/sigil/components';
+import { DataTable, keyHelp, Panel, TextField } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
 
 export { stylesheet } from './common.ts';
-
-/**
- * One log line, coloured by its level, with what the search matched drawn
- * reversed. Built when the line scrolls into view, and again for every line on
- * screen when the search changes, which `browser.ts` asks the list for.
- */
-function LogRow(props: { line: LogLine; query: string }): Element {
-  const { line, query } = props;
-  return (
-    <box class={`log-line ${LEVEL_ROLE[line.level]}`}>
-      {matchRuns(line.text, query).map((run) => (
-        <text class={run.match ? 'match' : undefined}>{run.text}</text>
-      ))}
-    </box>
-  );
-}
 
 /**
  * A table of one kind of resource, keyed by namespace and name and following its
@@ -68,25 +44,13 @@ function ResourceTable(props: { browser: Browser; kind: Kind }): Element {
  */
 export function App(): Element {
   const browser = useBrowser();
-  const { labels, logs } = browser;
+  const { labels, log } = browser;
 
   const tables: Record<Kind, Element> = {
     deployments: <ResourceTable browser={browser} kind="deployments" />,
     pods: <ResourceTable browser={browser} kind="pods" />,
     services: <ResourceTable browser={browser} kind="services" />,
   };
-
-  const log = (
-    <ListView
-      current={logs.current}
-      empty="No lines match"
-      items={logs.shown}
-      key={(line: LogLine) => line.id}
-      props={{ class: 'grow' }}
-      row={(line: LogLine) => <LogRow line={line} query={logs.query.get()} />}
-      tail={logs.following}
-    />
-  );
 
   const field = (
     <TextField
@@ -120,7 +84,7 @@ export function App(): Element {
   const views = {
     deployments: panel('deployments', tables.deployments),
     describe: panel('describe', describe),
-    logs: panel('logs', log),
+    logs: panel('logs', log.element),
     pods: panel('pods', tables.pods),
     services: panel('services', tables.services),
   };
@@ -146,6 +110,6 @@ export function App(): Element {
     </box>
   );
 
-  browser.attach({ describe, field, log, prompt, tables, views });
+  browser.attach({ describe, field, prompt, tables, views });
   return root;
 }

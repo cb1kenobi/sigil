@@ -7789,6 +7789,35 @@ or a table wants. `lineNumbers: true` adds a gutter, numbering a folded line onc
 Escape sequences in the input are stripped rather than drawn, and tabs go to the
 next stop of eight.
 
+A pager over a document that **grows** is a log viewer, and that is the same
+component: `append()` adds lines, and what it costs is the lines it adds.
+
+```js
+const log = createPager({
+  content: [],
+  lineClass: (line) => (/\bERROR\b/.test(line) ? 'sigil-error' : undefined),
+  maxLines: 100_000,
+  tail: true,
+  wrap: false,
+});
+log.describe(input);
+stream.on('line', (line) => log.append(line));
+```
+
+`tail` is the scroll box's: while the view is at the end, an append keeps the end
+in view; scrolling up pauses it, reaching the end resumes, and `F` toggles it. The
+status line says `following` or `paused`, and a `State` you pass as `tail` is
+written as the reader scrolls, for a label of your own. `&` shows only the lines
+that match -- read the way `/` reads a query -- and the gutter keeps the lines' own
+numbers; an empty `&` clears it, and Escape clears the search and then the filter.
+`accept(line, index)` is a filter of your own beside it, for a level or a source,
+and `pager.accept(test)` changes it. `lineClass(line, index)` names a class for a
+whole line, once, when it arrives -- a role such as `sigil-error`, so a theme
+recolours it, since the escape sequences in the input are still stripped. `maxLines`
+drops the oldest lines past it, and a line's `index` goes on counting from the first
+one ever added. There is no cursor: a pager moves the window, and a list whose rows
+are acted on is `ListView`.
+
 `page()` takes the alternate screen and gives it back on `q` or Ctrl-C. Where the
 output or the input is not a terminal it writes the document out as it was given
 and resolves, which is what `less` does when it is piped. It leaves the mouse
