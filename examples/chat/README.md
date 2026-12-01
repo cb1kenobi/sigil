@@ -1,0 +1,97 @@
+# Chat
+
+A full-screen chat in the shape of ChatGPT and Claude: a conversation of message
+bubbles, yours on the right and the assistant's on the left, over a prompt at the
+bottom. The assistant is simulated, so there is no network, no key and no
+dependency: it answers with canned Markdown, a few characters at a time, so that a
+bubble grows on screen as it is written.
+
+```console
+$ pnpm build
+$ pnpm start        # the JSX twin, built by sigil build
+$ pnpm start:ui     # the ui-tag twin, run by plain node
+```
+
+Run these from this directory. Leave with `/exit`, or Ctrl-D on an empty line, which
+end with 0, or with Ctrl-C, which ends with 130. `q` is a letter here. Without a
+terminal on both ends, `runApp()` refuses: one line on stderr, and exit 1.
+
+## Try
+
+```text
+hello
+write me some code
+how do I install it
+show me a json config
+compare the models in a table
+/model sigil-mini
+/save notes.md
+```
+
+Anything else gets one of two general replies. What a reply says is chosen by the
+words in your message and nothing else.
+
+## What the screen shows
+
+- **Bubbles** are as wide as their words, up to four fifths of the window, and are laid
+  out again when it is resized: a code block is folded to the new width and a
+  paragraph wraps to it. Who spoke is said three ways at once, because a cell grid
+  cannot draw a bubble's tail and each one survives where another does not: the **side**
+  it is on, the **border** (cyan for you, grey for the assistant), and a **tint**
+  behind your words, grey in a dark terminal and white in a light one. At colour level 0
+  the tint is gone and the side and the labels are what is left.
+- **A reply is Markdown**: headings, lists, tables and quotes, and a fenced code
+  block highlighted by the language its fence names. It is drawn again every time a
+  piece arrives, so a `**` that has not closed yet is two asterisks until it does.
+- **The transcript follows the end** while you are at the bottom. PageUp reads back
+  and it stops following, so what you are reading stays where it is while the reply
+  fills in below it, and the header says `scrolled up`. PageDown to the end follows
+  again, and so does sending a message.
+- **A message sent while a reply is arriving** is shown at once and answered when that
+  reply has finished. **Escape** stops the reply that is arriving, and the next
+  message waiting is answered.
+- **History** is what you typed, which is not the transcript: Up recalls your last
+  message and never the assistant's. It is kept in the state directory
+  (`$XDG_STATE_HOME/chat/history`) and shared with any other chat running, and a
+  message of several lines comes back as several lines.
+- **Commands** start with a slash, and only a slash at the very start of the message.
+  They complete from a popup above the line and show their usage in the footer. A
+  message that has to begin with a slash starts with a space.
+
+| Command          | Does                                                                       |
+| ---------------- | -------------------------------------------------------------------------- |
+| `/clear`         | Clears the conversation, and stops a reply that is arriving                |
+| `/exit`          | Leaves                                                                     |
+| `/help`          | Lists the commands                                                         |
+| `/model [model]` | Shows the models, or switches to one: `sigil-1`, `sigil-mini`, `sigil-pro` |
+| `/save [file]`   | Writes the conversation to a Markdown file, `chat.md` by default           |
+
+## Keys
+
+| Key              | Does                                             |
+| ---------------- | ------------------------------------------------ |
+| Enter            | Send the message                                 |
+| Alt-Enter        | Start a new line in it                           |
+| Up, Down         | Walk the history, or the popup where one is open |
+| Tab              | Complete a command, or a model after `/model`    |
+| Escape           | Stop the reply that is arriving                  |
+| PageUp, PageDown | Scroll the transcript                            |
+| Ctrl-D           | On an empty line, leave                          |
+| Ctrl-C           | Leave, with 130                                  |
+
+**Alt-Enter is the new line, and Shift-Enter is not**, because a terminal without the
+Kitty keyboard protocol sends Shift-Enter as the same byte as Enter, and sigil does
+not read that protocol yet: there is nothing for a binding to hear. Alt-Enter is an
+escape and a return, which every terminal can send. A terminal that can be told what to
+send for a key can be told to send those two for Shift-Enter, and then it works.
+
+## How it is made
+
+`src/assistant.ts` is the simulated assistant and has no screen in it.
+**`streamReply()` is the one function an app would replace** to connect a real model:
+the conversation in, pieces of text out, a stop when its `signal` is aborted. Nothing
+else knows the answer is canned. `src/chat.ts` is the state and the glue -- the commands,
+the queue of messages waiting for an answer, the keys -- around `createRepl()`, which is
+the same editor `Repl()` places, and `src/body.ts` draws a reply with `markdownView()`.
+`src/root.tsx` and `src/root.ui.ts` are the same markup in the two syntaxes.
+`examples/AGENTS.md` records the decisions.

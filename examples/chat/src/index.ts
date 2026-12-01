@@ -1,0 +1,24 @@
+import { appOptions } from './chat.ts';
+// chat's schema: the JSX twin, which `sigil build` compiles into
+// `dist/chat.mjs`.
+//
+// Exported rather than run, because the build *reads* this module to learn the
+// app's shape and does not import it. A `run` on the schema is what a
+// single-command app does when argv named no command, so `chat` opens the
+// screen and `chat --help` is still a CLI's help. `ui.ts` spells the same
+// schema out over the `ui`-tag root, because Node cannot load this file's import
+// of `root.tsx`.
+//
+// `appOptions` is `quitKey: false`: `q` is a letter in a message, and leaving is
+// `/exit`, or Ctrl-D on an empty line.
+import { App, stylesheet } from './root.tsx';
+import { runApp } from '@ttylabs/sigil/app';
+
+export default {
+  name: 'chat',
+  desc: 'A chat interface, over a simulated assistant',
+
+  async run(): Promise<void> {
+    process.exitCode = await runApp(App, { ...appOptions, sheets: [stylesheet] }).exited;
+  },
+};
