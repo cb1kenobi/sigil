@@ -360,8 +360,10 @@ every change of the items moves the cursor to the last row. Moving off the last
 row stops following, and so does scrolling it out of view, so a reader is not
 pulled back down while reading. End, or a move back onto the last row, starts it
 again. Pass a `State<boolean>` as `tail` to show "following" or "paused": the
-list writes it as the reader moves, and the app can write it too. The [log
-browser](../../../examples/log-browser) follows a log of 50,000 lines this way.
+list writes it as the reader moves, and the app can write it too. A log of lines
+nobody selects wants a pager instead, whose `tail` is the same idea over a
+window: the [log browser](../../../examples/log-browser) follows a log of 50,000
+lines that way.
 
 **A tree.** [`TreeListView`](../src/components/tree-list-view.ts) is a list of a
 tree's open rows. Right opens a closed branch. Left closes an open branch, or

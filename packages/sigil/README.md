@@ -7799,6 +7799,35 @@ or a table wants. `lineNumbers: true` adds a gutter, numbering a folded line onc
 Escape sequences in the input are stripped rather than drawn, and tabs go to the
 next stop of eight.
 
+A pager over a document that **grows** is a log viewer, and that is the same
+component: `append()` adds lines, and what it costs is the lines it adds.
+
+```js
+const log = createPager({
+  content: [],
+  lineClass: (line) => (/\bERROR\b/.test(line) ? 'sigil-error' : undefined),
+  maxLines: 100_000,
+  tail: true,
+  wrap: false,
+});
+log.describe(input);
+stream.on('line', (line) => log.append(line));
+```
+
+`tail` is the scroll box's: while the view is at the end, an append keeps the end
+in view; scrolling up pauses it, reaching the end resumes, and `F` toggles it. The
+status line says `following` or `paused`, and a `State` you pass as `tail` is
+written as the reader scrolls, for a label of your own. `&` shows only the lines
+that match -- read the way `/` reads a query -- and the gutter keeps the lines' own
+numbers; an empty `&` clears it, and Escape clears the search and then the filter.
+`accept(line, index)` is a filter of your own beside it, for a level or a source,
+and `pager.accept(test)` changes it. `lineClass(line, index)` names a class for a
+whole line, once, when it arrives -- a role such as `sigil-error`, so a theme
+recolours it, since the escape sequences in the input are still stripped. `maxLines`
+drops the oldest lines past it, and a line's `index` goes on counting from the first
+one ever added. There is no cursor: a pager moves the window, and a list whose rows
+are acted on is `ListView`.
+
 `page()` takes the alternate screen and gives it back on `q` or Ctrl-C. Where the
 output or the input is not a terminal it writes the document out as it was given
 and resolves, which is what `less` does when it is piped. It leaves the mouse
@@ -9087,6 +9116,46 @@ since a throw returns nothing. Most apps never need it: the renderer's
 owner, which disposes it when the component goes. Reach for it only when you
 have your own owner, and dispose what you adopt — an adopter that never does
 leaks the effect.
+
+#### `resource()`
+
+A value that loads. `resource(key, load)` calls `load(key, signal)` whenever
+`key()` changes, and reads answer the last value a load produced while the next
+one runs, so a preview pane does not blank between two files:
+
+```js
+import { resource, State } from '@ttylabs/sigil/signals';
+import { readFile } from 'node:fs/promises';
+
+const path = new State('a.txt');
+const text = resource(
+  () => path.get(),
+  (path, signal) => readFile(path, { encoding: 'utf8', signal })
+);
+
+text.get(); // undefined, then the file, then the next one when `path` changes
+text.pending(); // true while a read is in flight
+text.error(); // what the last load threw, without the rethrow `get()` does
+text.dispose();
+```
+
+`signal` fires when a newer load starts or the resource is disposed, which
+`fs`, `fetch` and `child_process` all take. What a superseded load answers is
+dropped whether it resolved, rejected, or ignored the signal, so no counter and
+no "am I still mounted" check is needed after an `await`. `get()` throws what the
+last load threw, as a `Computed` does, and goes on throwing until a later load
+succeeds and replaces it. `error()` is the way to read a failure without the
+throw; it notifies by `Object.is`, so two failures with one primitive reason do
+not notify twice. Pass `{ initial }` for something other than `undefined` before
+the first answer. `pending()` turns true when the effect starts the load, which
+under the renderer is the frame after the key changed; an answer for the old key
+that lands before then is dropped all the same.
+
+Tracking is the key's: only what `key()` reads starts a load, which is why there
+are two functions rather than one `async` body, where everything after the first
+`await` goes untracked. Under a component use `createResource()` from
+`@ttylabs/sigil/renderer`, which runs the load in the app's scope and aborts it
+when the component goes.
 
 `createEffects()` gives an independent scope — its own watcher, scheduler, queue,
 and error handler — for when one global is not enough: two canvases with

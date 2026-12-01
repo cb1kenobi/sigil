@@ -27,12 +27,11 @@ import {
 } from '@ttylabs/sigil/components';
 import { box, type Element, printable, text } from '@ttylabs/sigil/element';
 import { createEffect } from '@ttylabs/sigil/renderer';
-import type { State } from '@ttylabs/sigil/signals';
 import { untrack } from '@ttylabs/sigil/signals';
 
 export interface PreviewPaneProps {
   /** What to show. */
-  readonly preview: State<PreviewFor>;
+  readonly preview: () => PreviewFor;
 }
 
 /**
@@ -144,7 +143,7 @@ export function PreviewPane(props: PreviewPaneProps): Element {
       }
       width = nextWidth;
       height = nextHeight;
-      build(untrack(() => preview.get()));
+      build(untrack(preview));
       return true;
     },
     props: { class: 'preview-pane', 'flex-grow': 1, 'min-height': 0 },
@@ -152,7 +151,7 @@ export function PreviewPane(props: PreviewPaneProps): Element {
   control = scrollControl(host);
 
   createEffect(() => {
-    const what = preview.get();
+    const what = preview();
     if (width > 0) {
       build(what);
     }

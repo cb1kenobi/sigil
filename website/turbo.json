@@ -8,6 +8,7 @@
       "inputs": [
         "src/**",
         "../packages/sigil/docs/**",
+        "../packages/sigil/README.md",
         "../docs/about.md",
         "../packages/sigil/package.json",
         "scripts/**",

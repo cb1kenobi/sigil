@@ -238,6 +238,7 @@ describe('llms.txt', () => {
       'Parser',
       'CLI',
       'Components',
+      'Modules',
       ...(about ? ['About'] : []),
       'Optional',
     ]);
