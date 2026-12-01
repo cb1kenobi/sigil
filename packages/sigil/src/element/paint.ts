@@ -659,14 +659,19 @@ export function resolveStyles(root: Element, restyler?: Restyler): Restyler {
 export function settleStyles(root: Element, restyler: Restyler): Update {
   const update = restyler.update(root);
 
-  // what the restyler touched and nothing else. This used to walk the tree and ask
-  // `styleOf()` and `levelOf()` of every element on every frame, which is two map
-  // lookups per element for an answer that had not moved -- a frame with nothing
-  // dirty cost O(tree), and a spinner in a large app paid it thirty times a second.
-  // `settled` is the elements whose answer may differ, so the rest already hold it:
-  // an element's `style` is written only here and by the animator, and the frame
-  // loop puts the animator's answer back where it moved (see `animate()` there)
-  for (const target of update.settled) {
+  // an incremental restyler writes back what it touched and nothing else. This
+  // used to walk the tree and ask `styleOf()` and `levelOf()` of every element on
+  // every frame, which is two map lookups per element for an answer that had not
+  // moved -- a frame with nothing dirty cost O(tree), and a spinner in a large app
+  // paid it thirty times a second. `settled` is the elements whose answer may
+  // differ, so the rest already hold it: an element's `style` is written only here
+  // and by the animator, and the frame loop puts the animator's answer back where
+  // it moved (see `animate()` there)
+  //
+  // Any other restyler keeps the walk, because `settled` belongs to the `update()`
+  // that produced it and a caller that updated and then settled would write back
+  // nothing; and because it is how an element nobody reported still gets a style
+  for (const target of restyler.incremental ? update.settled : everything(root)) {
     const element = target as Element;
     const style = restyler.styleOf(element);
     if (style) {
@@ -678,4 +683,17 @@ export function settleStyles(root: Element, restyler: Restyler): Update {
   }
 
   return update;
+}
+
+/** Every element under `root`, itself included. */
+function everything(root: Element): Element[] {
+  const out: Element[] = [];
+  const stack = [root];
+  for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
+    out.push(element);
+    for (const child of element.children) {
+      stack.push(child);
+    }
+  }
+  return out;
 }

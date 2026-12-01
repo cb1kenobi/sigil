@@ -639,7 +639,8 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
   const clock = opts.now ?? Date.now;
   const scope: Effects = opts.effects ?? createEffects();
   const cascade = opts.cascade ?? new Cascade([]);
-  const restyler = new Restyler(cascade);
+  // incremental: `drainMarks()` reports every change before every update
+  const restyler = new Restyler(cascade, { incremental: true });
   const animator = new Animator<Element>(cascade);
   const onError = opts.onError ?? ((error: unknown) => defaultErrorHandler(error));
 

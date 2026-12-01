@@ -2098,10 +2098,14 @@ n rows each `box(text, text)`, median of seven frames) and
 `test/renderer/settle-styles.test.ts` is the same claim as a **count** of
 elements touched, which is the form that does not depend on the machine.
 
-- **The write-back is `Update.settled` and nothing else.** An element's `style`
+- **The write-back is `Update.settled` and nothing else, for an incremental
+  restyler.** An element's `style`
   is written in two places, the settle and the animator, and an element neither
   touched already holds the right one. What this costs is that **nothing else
-  may write `element.style`**: a writer elsewhere would be undone by the old walk
+  may write `element.style`**, and **every insertion must be marked**, which
+  `drainMarks()` does: a restyler built without `{ incremental: true }` keeps the
+  full walk and the full write-back, and is what `resolveStyles()` callers get.
+  A writer elsewhere would be undone by the old walk
   on the next frame and is now simply permanent, which is the invariant a new
   caller has to know.
 - **The animator now has to hand the base style back, and that is the part

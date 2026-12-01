@@ -1,4 +1,3 @@
-import { runApp } from '../dist/app.mjs';
 /**
  * What a frame costs as the tree grows: idle, one prop, one text edit.
  *
@@ -9,7 +8,7 @@ import { runApp } from '../dist/app.mjs';
  * one is: a number in a pull request is a claim the next reader has to trust, and
  * a script they can run is one they can check. It is deliberately not in the
  * suite -- sixteen thousand rows is seconds of build, and what the suite pins
- * instead is a **count** (`test/element/settle-styles.test.ts`), which is the
+ * instead is a **count** (`test/renderer/settle-styles.test.ts`), which is the
  * same claim without a clock.
  *
  * SIG-392's harness: `runApp()` on an 80x24 test terminal over a column of n
@@ -23,6 +22,7 @@ import { runApp } from '../dist/app.mjs';
  * is what should be measured. Run it before and after a change, interleaved with
  * nothing else on the machine, and compare ranges rather than single numbers.
  */
+import { runApp } from '../dist/app.mjs';
 import { box, text } from '../dist/element.mjs';
 import { createTestTerminal } from '../dist/testing.mjs';
 

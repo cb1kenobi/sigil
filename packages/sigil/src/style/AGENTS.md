@@ -1886,6 +1886,19 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   A forced subtree and a stale cascade (`#all`) still visit everything, as they
   must.
 
+  **It is opt-in, `new Restyler(cascade, { incremental: true })`, and the renderer
+  is the one caller that sets it.** Visiting everything was also the safety net for
+  an element nobody reported: the "never resolved" branch resolved an appended
+  element whether or not a `touchChildren()` said so, and `demos/element/02-overlay.js`
+  keeps a restyler, never drains marks, and appends a menu that way -- found by
+  review, drawn as unstyled text on the border with `demos.test.ts` green, since it
+  asks for an exit code and an empty stderr. Narrowing the walk for everyone would
+  have made "every insertion must be marked" a rule of the public `resolveStyles()`,
+  and the renderer already keeps it (`drainMarks()` reports before every update).
+  So the contract is narrowed instead: a restyler that was not promised the marks
+  walks everything, as it always did, and `settleStyles()` writes back by walking
+  for it too, because `settled` belongs to the `update()` that produced it.
+
   A climb that fails to reach the root -- a marked element that is not under it,
   or a `StyleTarget` literal that carries `children` and no `parent` -- returns
   `undefined` and the whole tree is walked, which is the old answer. The two

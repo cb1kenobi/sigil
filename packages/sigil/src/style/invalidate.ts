@@ -111,9 +111,26 @@ export class Restyler {
   #alone = new Set<StyleTarget>();
   /** Everything is stale: the sheets changed, or the terminal did. */
   #all = true;
+  readonly #incremental: boolean;
 
-  constructor(cascade: Cascade) {
+  /**
+   * @param cascade - The sheets.
+   * @param options - `incremental` says the caller reports **every** change with
+   *   a `touch*()` call, so an update may trust the marks and visit only what they
+   *   lead to (SIG-392). Left off, an update visits every element, which is what a
+   *   caller that appends to the tree and calls `update()` again relies on: the
+   *   element it never reported is still resolved, because nothing says it was not
+   *   there. The renderer drains the tree's marks before every update, so it is the
+   *   one caller that can promise it.
+   */
+  constructor(cascade: Cascade, options: { incremental?: boolean } = {}) {
     this.#cascade = cascade;
+    this.#incremental = options.incremental === true;
+  }
+
+  /** Whether an update trusts the marks, and so visits only what they lead to. */
+  get incremental(): boolean {
+    return this.#incremental;
   }
 
   /** The style an element last resolved to, if it has been through an update. */
@@ -255,9 +272,9 @@ export class Restyler {
     const alone = this.#alone;
     // where the walk goes when it is not forced to go everywhere: from a parent,
     // the children with something marked at or under them. `undefined` is the
-    // whole tree, which is what a stale cascade and a tree with no parent
-    // pointers both need
-    const route = wanted === undefined ? undefined : this.#route(root);
+    // whole tree, which is what a stale cascade, a tree with no parent pointers
+    // and a restyler nobody promised to feed all need
+    const route = wanted === undefined || !this.#incremental ? undefined : this.#route(root);
 
     let restyled = 0;
 

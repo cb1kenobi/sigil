@@ -626,7 +626,7 @@ describe('the walk an update makes', () => {
 
   it('should read no child list on an update with nothing marked', () => {
     const { reads, root } = branches();
-    const restyler = new Restyler(new Cascade([sheet]));
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
     restyler.update(as(root));
     for (const group of reads.keys()) {
       reads.set(group, 0);
@@ -640,7 +640,7 @@ describe('the walk an update makes', () => {
 
   it('should visit only the path to what a prop write marked', () => {
     const { groups, leaves, reads, root } = branches();
-    const restyler = new Restyler(new Cascade([sheet]));
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
     restyler.update(as(root));
     for (const group of reads.keys()) {
       reads.set(group, 0);
@@ -660,7 +660,7 @@ describe('the walk an update makes', () => {
 
   it('should settle what was re-resolved to the same answer, which paint leaves out', () => {
     const { leaves, root } = branches();
-    const restyler = new Restyler(new Cascade([sheet]));
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
     restyler.update(as(root));
 
     const leaf = leaves[0]?.[0] as Node;
@@ -681,7 +681,7 @@ describe('the walk an update makes', () => {
     // that is the old one rather than a guess: the whole tree, so the mark is
     // still applied
     const { leaves, root } = branches();
-    const restyler = new Restyler(new Cascade([sheet]));
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
     restyler.update(as(root));
 
     const leaf = leaves[2]?.[3] as Node;
@@ -691,6 +691,27 @@ describe('the walk an update makes', () => {
     const update = restyler.update(as(root));
 
     expect([...update.paint]).toEqual([as(leaf)]);
+  });
+
+  it('should still resolve an element nobody reported, unless the restyler was promised the marks', () => {
+    // the safety net the walk used to be: a restyler that is not incremental has
+    // not been promised every change is reported, so an element appended without a
+    // `touchChildren()` is resolved all the same. `demos/element/02-overlay.js`
+    // keeps one and appends a menu this way
+    const { groups, root } = branches();
+    const late = el('text');
+    const trusting = new Restyler(new Cascade([sheet]), { incremental: true });
+    const plain = new Restyler(new Cascade([sheet]));
+    trusting.update(as(root));
+    plain.update(as(root));
+
+    late.parent = groups[1];
+    groups[1]?.children.push(late);
+    trusting.update(as(root));
+    plain.update(as(root));
+
+    expect(plain.styleOf(as(late))).toBeDefined();
+    expect(trusting.styleOf(as(late)), 'an incremental one trusts the marks').toBeUndefined();
   });
 });
 

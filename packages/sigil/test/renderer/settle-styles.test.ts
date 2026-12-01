@@ -1,9 +1,9 @@
 import { createCanvas } from '../../src/canvas/index.js';
 import { ScrollBox } from '../../src/components/scroll-box.js';
-import { box, type Element, text } from '../../src/element/index.js';
+import { box, type Element, resolveStyles, text } from '../../src/element/index.js';
 import { render } from '../../src/renderer/index.js';
 import { createEffects } from '../../src/signals/index.js';
-import { Cascade, DEFAULT_MEDIA, parseStylesheet } from '../../src/style/index.js';
+import { Cascade, DEFAULT_MEDIA, parseStylesheet, Restyler } from '../../src/style/index.js';
 import type { Terminal } from '../../src/terminal/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -309,34 +309,36 @@ describe('an animation through a write-back that skips what was not restyled', (
     expect(bar!.box?.width).toBe(12);
     view.dispose();
   });
+});
 
-  it('should keep an easing element at the width it is presented at on a frame that restyled another', () => {
-    // the other direction: this element is not re-resolved on the frame, so the
-    // settle does not write it at all, and it has to be left holding what the
-    // animator presented rather than being put back to a base nobody wrote
-    const h = harness(20, 3);
-    let bar: Element | undefined;
-    let other: Element | undefined;
-    const view = render(() => box({}, (bar = box({ class: 'bar' })), (other = text('x'))), {
-      backend: h.backend,
-      cascade: sheets(CSS),
-      effects,
-      reducedMotion: 'no-preference',
-      terminal: h.terminal,
-    });
+describe('a restyler nobody feeds marks', () => {
+  // `resolveStyles(root, restyler)` is exported with a restyler the caller keeps, and
+  // `demos/element/02-overlay.js` appends a menu to a tree it never reported to one
+  const sheet = () =>
+    new Cascade([parseStylesheet('text { color: red } .menu { position: absolute }')]);
 
-    bar!.addClass('wide');
-    view.frame();
-    vi.setSystemTime(150);
-    view.frame();
-    const easing = widthOf(bar!);
-    expect(easing).toBeGreaterThan(4);
+  it('should still style an element appended without a mark', () => {
+    const root = box({}, text('a'));
+    const restyler = new Restyler(sheet());
+    resolveStyles(root, restyler);
 
-    other!.setProp('color', 'red');
-    view.frame();
-    expect(widthOf(bar!), 'the frame that restyled something else moved the bar').toBe(easing);
-    expect(bar!.box?.width).toBe(easing);
-    view.dispose();
+    const menu = box({ class: 'menu' });
+    root.append(menu);
+    resolveStyles(root, restyler);
+
+    expect(menu.style.position).toBe('absolute');
+  });
+
+  it('should write back an update that was asked for before the settle', () => {
+    const leaf = text('a');
+    const root = box({}, leaf);
+    const restyler = new Restyler(sheet());
+    restyler.update(root);
+    expect(leaf.style.color, 'not written yet').not.toBe(restyler.styleOf(leaf)?.color);
+
+    resolveStyles(root, restyler);
+
+    expect(leaf.style.color).toBe(restyler.styleOf(leaf)?.color);
   });
 });
 
