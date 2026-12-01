@@ -878,13 +878,20 @@ function wireTail(
 
   return {
     layout: (): boolean => {
-      if (!following() || atEnd()) {
+      // not an offset the clamp has not met yet: its range is `NaN`, and a follow
+      // that wrote it would read as a pause
+      const at = viewport.scroll;
+      if (!following() || (at && !(Number.isFinite(at.x) && Number.isFinite(at.y))) || atEnd()) {
         return false;
       }
       viewport.scrollTo(viewport.scroll?.x ?? 0, scrollRange(viewport).y);
       return true;
     },
     scrolled: (): void => {
+      // a range of `NaN` is a layout of an offset nothing could place: no answer
+      if (Number.isNaN(scrollRange(viewport).y)) {
+        return;
+      }
       const now = atEnd();
       if (state) {
         if (untrack(() => state.get()) !== now) {
@@ -946,9 +953,13 @@ function keepInRange(viewport: Element, across: boolean): () => boolean {
     // compared against: bring it to a number first, and the next layout has a range
     if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) {
       seen = undefined;
+      // `NaN` is no end and goes to the start; `Infinity` is the end. An x that is
+      // not clamped (see `across`) has no end to go to either
+      const bring = (value: number, end: number): number =>
+        Number.isFinite(value) ? value : value > 0 ? end : 0;
       viewport.scrollTo(
-        Number.isFinite(at.x) ? at.x : Number.MAX_SAFE_INTEGER,
-        Number.isFinite(at.y) ? at.y : Number.MAX_SAFE_INTEGER
+        bring(at.x, across ? Number.MAX_SAFE_INTEGER : 0),
+        bring(at.y, Number.MAX_SAFE_INTEGER)
       );
       return true;
     }

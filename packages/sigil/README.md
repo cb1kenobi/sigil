@@ -7753,7 +7753,8 @@ so a `following` or `paused` label can show it -- or to write `true` and go to t
 const transcript = ScrollBox({ children: () => entries, props: { height: 20 }, tail: true });
 ```
 
-A scroll box also **never draws an empty view**. `scrollTo()` takes any number, so a large
+A scroll box also **never draws an empty view**, bar the x of a `rows` list that declares no
+`rows.width`, whose horizontal range is the widest row built and is not clamped. `scrollTo()` takes any number, so a large
 constant or content that shrank under a valid offset is brought back to the end of the
 content by the frame that laid it out, before anything is drawn -- and `scrollTo(0,
 Number.MAX_SAFE_INTEGER)` is therefore a way to say "the end" that holds for content added

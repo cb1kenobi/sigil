@@ -1110,7 +1110,9 @@ not building it addresses the 72ms." This is not building it.
   built, so it moves with the window, which is the limitation `ScrollRows.width`
   already records and not one to turn into a snap to the widest row seen. An offset of
   `Infinity` lays out as a range of `NaN`, which nothing compares against, so it is first
-  brought to `Number.MAX_SAFE_INTEGER` and the next layout has a range to clamp to. And
+  brought to `Number.MAX_SAFE_INTEGER` and the next layout has a range to clamp to (a
+  `NaN` goes to the start, and so does an x that is not clamped, which has no end), and
+  the follow leaves such an offset to the clamp rather than writing a `NaN` and pausing. And
   `tail`'s follow is asked before the clamp: the clamp writes through `onScroll`, which
   reads the offset against the grown range, and a clamp of x in the frame content grew
   recorded a pause nobody asked for.

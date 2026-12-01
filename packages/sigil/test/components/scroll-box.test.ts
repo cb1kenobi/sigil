@@ -1849,6 +1849,23 @@ describe('a scroll box past the end of its content (SIG-750)', () => {
     expect(view.scroll?.y).toBe(COUNT - 4);
   });
 
+  it('should not pause a following box that was given Infinity', () => {
+    // the follow ran first and wrote the range it read, which is NaN for that offset
+    const following = new State(true);
+    const writes: boolean[] = [];
+    const { host, view } = over(COUNT, { tail: following });
+    seen(host);
+    view.onScroll = ((previous) => (el: Element) => {
+      writes.push(following.get());
+      previous?.(el);
+    })(view.onScroll);
+    view.scrollTo(0, Number.POSITIVE_INFINITY);
+    expect(seen(host)).toStrictEqual(['r16', 'r17', 'r18', 'r19']);
+    expect(following.get()).toBe(true);
+    expect(view.scroll?.y).toBe(COUNT - 4);
+    expect(writes.every(Boolean)).toBe(true);
+  });
+
   it('should leave the x offset of a windowed list with no declared width alone', () => {
     // its x range is the widest row built, which moves with the window, so a
     // vertical scroll must not snap a horizontal one back to the widest row seen
