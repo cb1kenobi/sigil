@@ -402,6 +402,8 @@ interface Hole {
   readonly at: number;
   /** The holes around it. */
   readonly rest: Hole | null;
+  /** A hash of this hole and every one around it, which says two stacks differ in O(1). */
+  readonly hash: number;
 }
 
 interface ScriptState {
@@ -460,11 +462,14 @@ function sameScript(a: ScriptState, b: ScriptState): boolean {
  * Whether two stacks of holes are the same. They are lists that share their tails, so
  * this stops at the first one they share, and a stack is never copied to change it:
  * `${` on every line of a file is a stack as deep as the file, and a copy per line
- * would be the square of it.
+ * would be the square of it. Two stacks that share nothing are told apart by their
+ * hashes before any walk, for the same reason: an edit to the bottom of a stack that
+ * is as deep as the file is compared once per line after it, and a walk per
+ * comparison is the square again.
  */
 function sameHoles(a: Hole | null, b: Hole | null): boolean {
   while (a !== b) {
-    if (a === null || b === null || a.at !== b.at) {
+    if (a === null || b === null || a.at !== b.at || a.hash !== b.hash) {
       return false;
     }
     a = a.rest;
@@ -599,7 +604,7 @@ function lexScriptLine(
       i = piece.end;
       tmplFrom = -1;
       if (piece.hole) {
-        holes = { at: depth, rest: holes };
+        holes = { at: depth, hash: (Math.imul(holes?.hash ?? 0, 31) + depth + 1) | 0, rest: holes };
         depth++;
         operand = true;
       } else {

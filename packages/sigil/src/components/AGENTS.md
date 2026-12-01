@@ -16129,7 +16129,11 @@ measurements, the review findings and the sabotage pass are in
     **The holes are a persistent list rather than an array**, because an array is
     copied to be changed and `${` on every line of a file is a stack as deep as the
     file: the first version copied it and `linear time` in `highlight.test.ts`
-    caught it at 188x for 8x the input.
+    caught it at 188x for 8x the input. Each hole carries a hash of the stack below
+    it, because two stacks that differ only at the bottom share no tail and `equal()`
+    is asked once per line an edit reads on through: without the hash that is a walk
+    of the whole stack per line, the square of the file (review found it; `linear
+    time` cannot, since it never calls `equal`).
   - **A line that depends on the line after it says so with `peeks(state)`.** A
     `---` is a diff's file header only when a `+++` follows, and a JSON string is a
     key when its colon is first on the next line, so those two lines read `next`
@@ -16155,6 +16159,12 @@ measurements, the review findings and the sabotage pass are in
     tens of microseconds for anything a screen shows. Not chased: the incremental
     path is what makes the number matter less, and an allocation-free line protocol
     would be a worse interface for an external implementer to write to.
+  - **The area lexes before it tells the app, and a lexer that throws makes the
+    next edit lex everything.** `changed()` used to call `onChange` first, so a
+    handler that threw on an edit that changed the line count left `begun` and
+    `spans` a line short for good. The whole-value path heals on the next edit by
+    construction; this one has a flag set while it lexes and cleared when it is done,
+    and an edit that finds it set lexes the lot.
   - **The area keeps one state and one list of spans per line, spliced on an
     edit.** `begun[i]` is the state line `i` starts in, `spans[i]` is what was said
     of it. An edit that replaces `n` lines with `m` splices both -- a `concat` over

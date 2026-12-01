@@ -5,7 +5,7 @@ import type { Highlighter, HighlightSpan, LineLexer } from '../../src/components
 import { box, renderToLines } from '../../src/element/index.js';
 import { createInput } from '../../src/input/index.js';
 import { flush, State } from '../../src/signals/index.js';
-import { createTestTerminal, KEYS } from '../../src/testing/index.js';
+import { createTestTerminal, ctrl, KEYS } from '../../src/testing/index.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { describe, expect, it } from 'vitest';
 
@@ -22,7 +22,7 @@ import { describe, expect, it } from 'vitest';
 
 const WIDTH = 60;
 /** The rows of an area tall enough to draw every line of a short value. */
-const ROWS = 24;
+const ROWS = 60;
 
 /** `highlightCode()`, counting the lines its line lexer reads and the values it is handed whole. */
 function counting(): {
@@ -173,6 +173,8 @@ describe('a text area whose highlighter is incremental', () => {
     };
   }
 
+  const EDITS = [KEYS.delete, ctrl('u'), ctrl('k'), ctrl('w')];
+
   const KEYSTROKES: Record<string, string[]> = {
     diff: ['-', '+', ' ', '@', '--- a', '+++ b', 'x', KEYS.enter, KEYS.backspace],
     js: ['/', '*', '`', '${', '}', '{', "'", '"', '\\', 'a', ' ', KEYS.enter, KEYS.backspace, '.'],
@@ -210,7 +212,7 @@ describe('a text area whose highlighter is incremental', () => {
           flush();
           continue;
         } else {
-          key = keys[Math.floor(next() * keys.length)]!;
+          key = [...keys, ...EDITS][Math.floor(next() * (keys.length + EDITS.length))]!;
         }
         history.push(JSON.stringify(key));
         await edited.term.press(key);
@@ -380,5 +382,38 @@ describe('a line lexer an app wrote', () => {
     const without = (rows: string[]): string[] => rows.filter((_, row) => row !== 1);
     expect(without(frame())).toEqual(without(fresh.frame()));
     expect(frame()[2]).toContain(`${String.fromCharCode(0x1b)}[32m`);
+  });
+});
+
+describe('a text area whose app handler throws on an edit', () => {
+  it('should draw what a fresh area draws afterwards, for an edit that changed the line count', async () => {
+    let boom = true;
+    let now = '';
+    const caret = new State<TextAreaCaret>({ col: 0, line: 0 });
+    const { area, frame, term } = mount({
+      caret,
+      highlight: highlightCode,
+      lang: 'ts',
+      onChange: (next) => {
+        now = next;
+        if (boom) {
+          boom = false;
+          throw new Error('app bug');
+        }
+      },
+      value: 'a\n/* c\nd */\nconst x = 1;\nlet y = "s";',
+    });
+    // Enter splits a line, the handler throws, and the area is typed into after it
+    await term.press(KEYS.enter).catch(() => undefined);
+    flush();
+    await term.press('z');
+    await term.press(KEYS.down, 'q');
+    flush();
+    const rows = now.split('\n');
+    caret.set({ col: rows.at(-1)!.length, line: rows.length - 1 });
+    flush();
+    area.onFocusChange?.(area, false);
+    const fresh = mount({ highlight: highlightCode, lang: 'ts', value: now }, ROWS, false);
+    expect(frame()).toEqual(fresh.frame());
   });
 });

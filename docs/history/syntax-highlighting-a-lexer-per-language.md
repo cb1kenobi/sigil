@@ -139,7 +139,11 @@ in the working tree with a name `highlightCode()` reads (2,575 under 400 kB), an
 20,000 random programs per language built from fragments of its own syntax -- the
 opener and closer of every construct, a backslash, a line break, a carriage return.
 Every disagreement was shrunk by deleting characters while it still disagreed, which
-found exactly three: a regular expression with a backslash before a line break, a
+found exactly three (the fuzz skipped the inputs they come from by pattern, more broadly
+than the three -- any JavaScript line with a `/` before a backslash and a line break,
+any JSON with a backslash and a break -- and review re-ran about 300,000 programs per
+language excluding only inputs where the old lexer's span itself crossed a break, with
+no further difference): a regular expression with a backslash before a line break, a
 JSON string with one, and a JSON key whose colon is two blank lines down. The first
 two are not what the languages say and the third is the one line of reach, and they
 are the three exclusions the fuzz carries, so that the rest is compared. The check is
@@ -164,3 +168,13 @@ not spliced when an edit changes the line count (six), the script state's equali
 ignoring the brace depth (one), equal always (five), a span that runs over a line
 break ending at the break instead of past it (one), and a hole's depth read off by
 one (two).
+
+**Review round 1** found two things worth the record. `equal()` on two stacks of holes
+that differ only at the bottom walked the whole stack, and a text area compares once
+per line it reads on through, so one edit to the first line of a file with `${` on
+every line cost 1.0 s at 16,000 lines and 4.6 s at 32,000; each hole now carries a
+hash of the stack below it. And `changed()` told the app (`value.set()`, `onChange`)
+before it spliced and re-lexed, so a handler that threw on an edit that changed the
+line count left the states and spans one line short for good, where the whole-value
+path re-lexed everything on the next edit and healed; it lexes first now, and a lexer
+that throws partway marks the area to lex the lot on the next edit.

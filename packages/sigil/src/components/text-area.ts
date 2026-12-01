@@ -437,6 +437,11 @@ export function TextArea(props: TextAreaProps = {}): Element {
    * line, which is why an edit above a line does not move them.
    */
   let begun: unknown[] = [];
+  /**
+   * Whether the last edit's lexing did not finish -- the lexer threw -- so `begun`
+   * and `spans` no longer say what the lines are, and the next edit lexes the lot.
+   */
+  let unsure = false;
 
   const step = wheelStep();
 
@@ -1017,16 +1022,20 @@ export function TextArea(props: TextAreaProps = {}): Element {
    */
   function changed(first: number, removed: number, inserted: number): void {
     joined = undefined;
+    // before anything the app hears about it: a handler that throws must not leave
+    // the spans behind the lines, which nothing would put right
+    if (lineLexer === undefined || unsure) {
+      rehighlight();
+    } else {
+      unsure = true;
+      relexAfter(lineLexer, first, removed, inserted);
+      unsure = false;
+    }
     if (reads) {
       const now = text();
       seen = now;
       value.set(now);
       onChange?.(now);
-    }
-    if (lineLexer === undefined) {
-      rehighlight();
-    } else {
-      relexAfter(lineLexer, first, removed, inserted);
     }
     // the measure reads the line count and the gutter its digits
     textLayer.invalidateMeasure();
@@ -1049,10 +1058,12 @@ export function TextArea(props: TextAreaProps = {}): Element {
       return;
     }
     if (lineLexer !== undefined) {
+      unsure = true;
       begun = slots(lines.length);
       begun[0] = lineLexer.start(lang);
       spans = slots(lines.length);
       relex(lineLexer, 0, lines.length);
+      unsure = false;
       return;
     }
     const all = highlight(text(), lang);

@@ -833,4 +833,34 @@ describe('highlightCode.lines', () => {
     expect(lines.peeks!(lines.start('ts')!)).toBe(false);
     expect(lines.peeks!(lines.start('yaml')!)).toBe(false);
   });
+  it('should tell two deep stacks of template holes apart without walking them', () => {
+    // `${` on every line is a stack as deep as the file, and the two files here
+    // differ only at the bottom of it and share no tail: a comparison that walks
+    // the stack costs the depth, and a text area makes one for every line it reads
+    // on through after an edit to the first -- the square of the file
+    const open = (head: string, count: number): unknown => {
+      let state: unknown = lines.start('ts');
+      state = lines.line(head, state).state;
+      for (let line = 0; line < count; line++) {
+        state = lines.line('`${', state).state;
+      }
+      return state;
+    };
+    const pair = (count: number): { a: unknown; b: unknown } => ({
+      a: open('{`${', count),
+      b: open('`${{', count),
+    });
+    expect(lines.equal!(pair(8).a, pair(8).b)).toBe(false);
+    expect(lines.equal!(pair(8).a, pair(8).a)).toBe(true);
+    const growth = growthOf(
+      ({ a, b }) => lines.equal!(a, b),
+      pair(2_000),
+      pair(16_000),
+      8,
+      'equal() over a stack of holes',
+      undefined,
+      24
+    );
+    expect(growth).toBeLessThan(24);
+  });
 });
