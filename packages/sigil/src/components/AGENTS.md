@@ -17438,6 +17438,52 @@ is where a schema meets it.
   from inside the key's handler -- a router stopped there drops the rest of the read --
   and `takeTypeAhead()` / `typeAhead()` hand the queue to the next mount. Found by the
   first review round, which pressed `x{\ra}\r` and lost `a}\r`.
+- **Ctrl-S is the other direction of the same search, and a fresh one starts at the oldest
+  entry (SIG-716, SIG-743).** `Search` carries `forward`, and `searchFrom(from)` walks the way
+  it says: Ctrl-R towards the oldest from the newest, Ctrl-S towards the newest from the
+  oldest, with the same smart case and the same rule that a search that found nothing stays
+  where it is until the next character looks again from the end it started at (`origin()`).
+  **A second press of either, or a press of the other, steps from the match it is on** --
+  Ctrl-S after two Ctrl-Rs walks back the way they came, which is what readline's pair is
+  for. The decision is where a Ctrl-S that starts a search begins. readline begins at
+  the entry being edited, which on a fresh line is the end, so its first Ctrl-S finds nothing
+  and says so; here it begins at the **oldest**, because a key that does nothing the first
+  time it is pressed is one nobody presses twice, and it makes the pair cover the whole
+  history from either end. Costed against the alternative: a user who wanted the readline
+  behaviour has Ctrl-R, and one who wants the first line they typed has Ctrl-S. The prompt
+  is `(forward search: query) ` and Enter, Escape and every other key are Ctrl-R's. In a real
+  terminal Ctrl-S is the flow-control key `XOFF`, which raw mode turns off (`libuv` clears
+  `IXON`), so it reaches the REPL; a terminal in cooked mode never does, and the line mode
+  has no keys at all. Priority 1 in the key help beside Ctrl-R, so it is the first thing a
+  narrow terminal drops. Pinned by the `Ctrl-S` block in `repl.test.ts`: first and second
+  press, turning a Ctrl-R round, no newer match, backspace looking again from the oldest,
+  Enter not running the match, Escape, and case. `examples/ts-repl` is the caller that asked
+  for it.
+- **A line can be highlighted as it is typed, and a highlighter that fails does not take the
+  line with it (SIG-716).** `highlight` and `lang` are `TextArea`'s -- a `Highlighter` and
+  the language handed as its second argument -- and the answer is read through `tokensOf()`
+  and drawn with `codeRun()`, so a token is `sigil-token sigil-token-<name>` and its role
+  from `TOKEN_ROLE`, exactly as in a text area, a code view and a diff. It is asked about the
+  **whole text** (held rows and the line, joined with `\n`), so a template literal or a block
+  comment that runs over a row is one span and the rows after it are the same block; and about
+  a history entry shown by Ctrl-R or Ctrl-S on its own, with its line breaks flattened as they
+  are drawn. The text on either side of the caret is a row of runs and no longer one text
+  node, and a held row is a box of runs after its prompt, which is what made it possible; a
+  run is a `white-space: pre` text with its width fixed, so a line is drawn as wide as it was.
+  Tokens are per code unit and a control character is taken out **per run**, after the
+  boundaries are found, so `clean()` cannot move one; a boundary never falls between the halves
+  of a surrogate pair. **The dim suggestion is not highlighted**, since it is not what was
+  typed and a keyword-coloured ghost reads as a promise. The last text and its tokens are kept,
+  so a draw that only moved the caret does not ask again (asserted by counting). The submitted
+  line is drawn in the same colours when the region is given up, which is what the scrollback
+  keeps. **A highlighter that throws, or names a token no class can carry, is reported once to
+  `onError`, after the frame, and the line is plain from then on**: it is called on every
+  keystroke, so an `onError` that writes to the console would otherwise write on every one,
+  and a line editor whose colours went wrong is still one. This is the opposite of
+  `TextArea`, which lets a hook's throw out of the component -- a text area is a value the
+  app is editing and a REPL is the thing a person is typing a command into. Highlighting
+  changes nothing about what is drawn in columns, which `should draw the same text as it does
+  with no highlighter` asserts over a held row and a popup.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw
@@ -17819,7 +17865,10 @@ is where a schema meets it.
 - **Not done, and why.** A history search that is incremental in the scrollback,
   multiline editing inside one line (the held lines are above and cannot be edited), and
   a `disabled` condition: none was asked for, and each is a decision to make with a
-  caller in hand. The rest of what was left out is SIG-743's list.
+  caller in hand. The rest of what was left out is SIG-743's list, and what is left of
+  it after `examples/ts-repl` (SIG-716) took Ctrl-S is editing inside held rows, a
+  `disabled` condition and catching a bare `process.stdout.write()` -- the TypeScript REPL
+  needed none of them, for the reasons it records in `examples/AGENTS.md`.
 
 ### An app's own commands as a REPL (SIG-713)
 

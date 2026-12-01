@@ -1986,3 +1986,133 @@ layout places as well -- and it held without a change to `Repl`.
 
 - **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
   output formats are `--json` alone, since `yaml` and `csv` are the app's to register.
+
+### A TypeScript REPL, inline in a gallery of full-screen apps (SIG-716)
+
+`examples/ts-repl`. The Node REPL with TypeScript: the line highlighted as it is typed,
+`.` completing the properties of what is before it, the footer saying what the name under
+the caret is, a line held while a bracket or a template literal is open, history, and
+Ctrl-C, Ctrl-D, Ctrl-R and Ctrl-S. Like `cloud-shell` the example is glue -- the editing
+is `repl()`'s and what a line means is `src/session.ts` -- and unlike it, and unlike every
+other entry in this file, **it draws inline**: the prompt, popup and footer are the only
+live region, and what a line prints goes into the scrollback above them.
+
+- **It is the gallery's first inline example, and not a demo.** The ticket's choice was
+  here or `demos/`. A demo is one idea in one file with nothing to test, and this is
+  eight modules and a hundred tests whose point is that `repl()` carries a whole program
+  -- which is the claim the gallery exists to make. What it costs is the contract: every
+  rule above is about an app that takes the screen, and the example has no root
+  component, no alternate screen and nothing to refuse piped (piped it **reads lines**,
+  which is `repl()`'s, and is the feature). So `examples.test.ts` has an `INLINE` list,
+  explicit like its `QUIT` table, and an example on it is held to a smaller contract
+  instead of being skipped: the manifest, no `build` and no `bin` (it is run as it is, by
+  `node src/index.ts`), no root module, and an `entry.test.ts` that spawns the entry and
+  asserts nothing reached stderr. Its entry is `src/index.ts` and not `src/ui.ts`,
+  because there is no `ui`-tag twin for that name to be the other half of. It has no
+  `turbo.json`: with no build there is no type check to hash.
+
+- **Completion and the footer run nothing of the program's, and that is a rule about what
+  is reachable rather than a check on what ran.** `node`'s REPL gets it from an inspector
+  session evaluating with `throwOnSideEffect`; this takes the other option the ticket
+  allowed, and walks a **chain of names** -- `a.b.c` -- and stops at anything it would
+  have to run. A name is read off a property descriptor and only a data property is
+  followed, so a getter is listed with the hint `getter` and the footer says `getter, not
+  read`; a proxy is never asked anything, since `getPrototypeOf` and `ownKeys` are traps;
+  and the first name is read off the context's global by its descriptor too, with a
+  lexical binding (`const`, `let`) evaluated by name, which reads a variable and throws
+  in its temporal dead zone -- that is "not found". A call, an index or a literal before
+  the dot (`foo().`, `a[0].`, `'abc'.`) is not a chain of names and completes to nothing.
+  The inspector route was not taken because it runs code under a flag the engine owns,
+  needs the context's id out of a debugger protocol, and answers the question for
+  expressions this is not trying to answer: `foo().` completing from what `foo` returns
+  is a type checker's job, and the ticket says this is not one. **A function's `toString`
+  is not asked either**: a class is told by `Function.prototype.toString.call()`, the
+  built-in, since the program may have written its own. Pinned by
+  `test/session.test.ts`, each with a counter the program bumps from the thing that must
+  not run.
+
+- **The footer is runtime facts, and says what they are.** `describe()` in
+  `src/runtime.ts`: a function is `function max, 2 parameters` (its declared
+  `length`, which is the arity a type would give for a plain signature and is not one), a
+  class is `class Foo`, an object is the class that made it or `object, 2 keys`, a
+  `Map` and a `Set` carry their size, an array its length, a string its length, and a
+  number is `number` whatever it was annotated as. Nothing in it is a type: no generics,
+  no unions, no optional parameters, and a `const p: Point = ...` is `object, 2 keys`.
+  That is the claim the ticket asked for -- "this is not a type checker, and the footer
+  says so by what it shows" -- and the README says it again. With nothing under the caret
+  the footer is a line of what to press and not nothing, because an inline region that
+  grows and shrinks a row as the caret crosses a name is a prompt that jumps.
+
+- **Types are stripped by `stripTypeScriptTypes()` and it warns, once, and the warning
+  reaches the screen.** Checked: it is `ExperimentalWarning: stripTypeScriptTypes is an
+  experimental feature` on stderr on first use, on Node 24 and in every version this
+  repository supports, and in a terminal that is a line written between two prompts. The
+  dynamic `import()` a script is given (`vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER`,
+  needed so that `await import('node:os')` works in a context) warns the same way on its
+  first use. `src/quiet.ts` wraps `process.emitWarning` once and drops **exactly those two
+  messages**; anything else it is handed goes where it was going. The warning is for
+  whoever builds on the feature, which the person at this prompt did not, and the README
+  and the banner say the features are experimental and that types are stripped, not
+  checked. `test/entry.test.ts` runs a session that uses both over a terminal and asserts
+  stderr is empty, which fails with the wrapper removed. What the stripper erases is
+  replaced with spaces, so a column is where it was.
+
+- **An `enum`, a namespace with a body and a parameter property are said, not thrown.**
+  Node cannot erase them -- see "A command module may be TypeScript, and nothing compiles
+  it" in the root file -- and its message is `TypeScript enum is not supported in
+  strip-only mode`, a sentence about a mode this REPL never named. `strip()` turns
+  `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` into a `TypeScriptError` that says types are
+  stripped and nothing is compiled, lists the three, and says a const object does for an
+  enum; it is printed as it is, and any other error is `Uncaught <name>: <message>`.
+  A line that is not TypeScript at all stays the `SyntaxError` the parser gave it.
+
+- **Top-level `await` is a rewrite of the declarations above it, and has limits that are
+  written down rather than guessed at.** A script cannot `await` and an async function
+  keeps its declarations, so a line that does not compile as a script is tried as
+  `(async () => (<line>))()` -- an expression, whose value is the line's -- and then as
+  `(async () => { <line, lifted> })()`. `lift()` writes the `const`, `let`, `var`,
+  `function` and `class` at the **top level** (found with the lexer's own bracket depth,
+  `src/scan.ts`) as assignments, and an assignment to an undeclared name in sloppy mode
+  makes a global, which is what `node`'s REPL does with a parser. So such a binding is a
+  global and not a `const`: it can be assigned to and declared again, where a plain
+  `const` declared twice is `Identifier has already been declared`, as in `node`. A
+  declaration with no initializer is `undefined`, a line made of declarations prints
+  `undefined` where `node` prints its last expression, and a pattern that **nests**
+  (`{ a: { b } }`) above an `await` is refused with a message, not rewritten wrongly. The
+  alternative was a parser, which is a dependency, and `@ttylabs/sigil` carries none.
+
+- **A line is held on brackets, a template literal and a block comment, and nothing else.**
+  `isContinued()` is `scan()`'s `open > 0` or `unfinished`: the lexer that colours the line
+  blanks every string, comment and regular expression, so a bracket inside one is not a
+  bracket, a template's `${` and the `}` that closes it are the brackets they are, and a
+  template or comment that runs to the end is open. It does not parse. `x +` at the end of a
+  line is submitted and is a syntax error, where `node` holds it, and that is the line
+  `repl()`'s own multiline rule draws ("there is no bracket or quote matching, because what
+  a finished line is belongs to the language") -- stopping at the cases that cannot be a
+  complete statement is what a callback this size can say without a grammar.
+
+- **The REPL's own commands are `.help`, `.clear` and `.exit`, and a dot followed by a
+  digit is a number.** `node` has eight; the rest (`.load`, `.save`, `.editor`, `.break`)
+  need a file system dialogue or a second editing mode this does not have. `.5 + 1` is an
+  expression, as it is in `node`, so only `.` and a letter is a command and an unknown one
+  is `Invalid REPL keyword`. Ctrl-C and Ctrl-D are `repl()`'s, which are `node`'s.
+
+- **Results go to stdout and errors to stderr, and `node` puts both on its output
+  stream.** A pipe wants them apart (`echo ... | ts-repl > out`), and in a terminal both
+  are the same screen. `console.log` and `console.error` are the real ones while a line
+  runs, because `repl()` gives the region up and puts the console back before
+  `onSubmit` -- so `console.log("hi")` in a line prints above the next prompt.
+
+- **What `Repl` gained for this, and what it did not (SIG-743).** `highlight` and `lang`,
+  because the ticket asks for the line highlighted as typed and no `Repl` could be; and
+  Ctrl-S, the partner of the Ctrl-R a history of this size is searched with. Both are under
+  "A REPL" in `packages/sigil/src/components/AGENTS.md`. **Not needed, and left on the
+  ticket:** editing inside held rows (`node` cannot either, and a recalled entry comes
+  back as rows, which is what a function body is), a `disabled` condition (the line holds
+  its keys while a command runs), and catching a bare `process.stdout.write()` (a line that
+  writes one does it with the console already given back, so it lands where it should). The
+  popup above the line was done by SIG-746 and is not wanted here: the footer is one row.
+
+- **Not done:** type checking of any kind, so no error until the line runs; `.load` and
+  `.save`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
+  flag for anything.

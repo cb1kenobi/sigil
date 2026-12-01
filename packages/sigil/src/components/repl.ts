@@ -60,6 +60,7 @@ import { terminal as defaultTerminal } from '../terminal/index.js';
 import { errorMessage } from '../util/error-message.js';
 import { graphemes, stringWidth } from '../width/index.js';
 import type { AutocompleteRangeSource } from './autocomplete.js';
+import { codeRun } from './code-view.js';
 import { captureConsole, createLogRing, type LogEntry } from './console-capture.js';
 import {
   boundary,
@@ -86,6 +87,7 @@ import {
   promptWindow,
 } from './prompt.js';
 import { createHistory, type History } from './repl-history.js';
+import { type Highlighter, tokensOf } from './token.js';
 
 /** Why a REPL ended: Ctrl-C twice on an empty line, or Ctrl-D on one. */
 export type ReplExit = 'eof' | 'interrupt';
@@ -130,6 +132,23 @@ export interface ReplProps {
    */
   footer?: (line: string, cursor: number) => ReplFooter;
   /**
+   * Says which stretches of the line are which tokens, so that it is drawn as code as it
+   * is typed: `highlightCode()` from `@ttylabs/sigil/components/highlight` is one.
+   *
+   * Asked with the **whole text** -- the lines held by `isContinued()` and the one being
+   * edited, joined with `\n` -- so a template literal or a block comment that runs over a
+   * row is one span, and again for a history entry shown by Ctrl-R or Ctrl-S. It is asked
+   * on every edit, so it has to be quick, which is a lexer's property and not a parser's.
+   * The submitted line is left in the scrollback in the same colours. A token is drawn in
+   * the class and the role `TextArea()` gives it; the dim suggestion after the caret is not
+   * highlighted, since it is not what was typed.
+   *
+   * **A highlighter that throws, or names a token no class can carry, is reported to
+   * `onError` once and the line is drawn plain from then on**: a line editor whose colours
+   * went wrong is still a line editor, and an error on every keystroke would bury the line.
+   */
+  highlight?: Highlighter;
+  /**
    * Whether to list the keys under the line, as the prompts' footer does.
    * Defaults to `false`.
    */
@@ -147,6 +166,8 @@ export interface ReplProps {
    * and not ours. May be async. A line it throws on is submitted.
    */
   isContinued?: (line: string) => boolean | Promise<boolean>;
+  /** The language, handed to `highlight` as its second argument. */
+  lang?: string;
   /** How many completions the popup lists at once. Defaults to 8. */
   maxItems?: number;
   /**
@@ -244,6 +265,18 @@ interface Offer {
 /** A control character, which the keys cannot type but an app can write. */
 const CONTROL = /\p{Cc}/gu;
 
+/** The second half of a surrogate pair, which a run never begins with. */
+const LOW_SURROGATE = /[\uDC00-\uDFFF]/;
+
+/** A control character, one at a time. */
+const ONE_CONTROL = /\p{Cc}/u;
+
+/** A stretch of the line drawn as one thing: the characters, and the token they are. */
+interface Run {
+  readonly text: string;
+  readonly token: string | undefined;
+}
+
 /** How much type-ahead is kept while a line cannot take it. */
 const QUEUE_LIMIT = 10_000;
 
@@ -276,8 +309,13 @@ const MAX_ITEMS = 8;
 
 /** A search of the history that is being typed. */
 interface Search {
-  /** Where the match is in the entries, or `-1` for none. */
+  /**
+   * Where the match is in the entries, `-1` for none, and the number of entries while
+   * there is no query to match.
+   */
   at: number;
+  /** Whether it walks towards the newest entry (Ctrl-S) rather than the oldest (Ctrl-R). */
+  forward: boolean;
   /** What was typed. */
   query: string;
   /** The line as it was, for Escape to put back. */
@@ -310,6 +348,9 @@ export function createRepl(props: ReplProps): ReplController {
   }
   if (props.popup !== undefined && props.popup !== 'above' && props.popup !== 'below') {
     throw new TypeError(`Expected a REPL popup to be "above" or "below"`);
+  }
+  if (props.highlight !== undefined && typeof props.highlight !== 'function') {
+    throw new TypeError('Expected a REPL highlight to be a function');
   }
   /** Whether the popup opens over the line rather than under it (SIG-746). */
   const above = props.popup === 'above';
@@ -361,6 +402,12 @@ export function createRepl(props: ReplProps): ReplController {
   let drawn = '';
   /** What the popup's rows say, so they are rebuilt only when that changes. */
   let popupRows = '';
+  /** What the highlighter said about the last text it was asked about. */
+  let highlighted: { text: string; tokens: (string | undefined)[] | undefined } | undefined;
+  /** Whether the highlighter has already failed, which is reported once. */
+  let highlightFailed = false;
+  /** What each container's runs were built from, so they are rebuilt only when that changes. */
+  const built = new WeakMap<Element, string>();
 
   // --- the tree ---
   const heldBox = box({ class: 'sigil-repl-held', 'flex-direction': 'column' });
@@ -369,9 +416,11 @@ export function createRepl(props: ReplProps): ReplController {
     'flex-shrink': 0,
     'white-space': 'nowrap',
   });
-  const before = textNode('', { class: 'sigil-repl-before', 'white-space': 'nowrap' });
+  // the text on either side of the caret is a row of runs, one per token, so that a
+  // highlighter can colour it; with none it is a single run
+  const before = box({ class: 'sigil-repl-before', 'flex-direction': 'row', 'flex-shrink': 0 });
   const caret = textNode('', { class: 'sigil-repl-caret', 'white-space': 'nowrap' });
-  const after = textNode('', { class: 'sigil-repl-after', 'white-space': 'nowrap' });
+  const after = box({ class: 'sigil-repl-after', 'flex-direction': 'row', 'flex-shrink': 0 });
   const field = box(
     {
       class: 'sigil-repl-field',
@@ -407,6 +456,7 @@ export function createRepl(props: ReplProps): ReplController {
   keys.on('up', () => up(), { description: __`history`, priority: 2 });
   keys.on('down', () => down(), { description: __`history`, priority: 2 });
   keys.on('ctrl+r', () => reverse(), { description: __`search history`, priority: 1 });
+  keys.on('ctrl+s', () => forward(), { description: __`search forward`, priority: 1 });
   keys.on(
     'right',
     () => acceptGhost(),
@@ -476,6 +526,76 @@ export function createRepl(props: ReplProps): ReplController {
 
   /** A piece of the line as it is drawn: no control character. */
   const clean = (part: string): string => part.replaceAll(CONTROL, '');
+
+  /**
+   * What the highlighter says each code unit of `text` is.
+   *
+   * @returns A token per code unit, or `undefined` where there is no highlighter, or it
+   *   threw and has been reported.
+   */
+  function tokensFor(text: string): (string | undefined)[] | undefined {
+    const { highlight, lang } = props;
+    if (highlight === undefined || highlightFailed) {
+      return undefined;
+    }
+    if (highlighted?.text === text) {
+      return highlighted.tokens;
+    }
+    let tokens: (string | undefined)[] | undefined;
+    try {
+      tokens = tokensOf(text, highlight(text, lang));
+    } catch (error) {
+      // reported once, and after the frame: this is called from a draw, and an
+      // `onError` that writes to the console is a write into the region being drawn
+      highlightFailed = true;
+      queueMicrotask(() => fail(error));
+    }
+    highlighted = { text, tokens };
+    return tokens;
+  }
+
+  /**
+   * The runs of `text[from, to)` that share a token, with control characters taken out.
+   *
+   * @param tokens - A token per code unit of `text`, or `undefined` for one run of none.
+   */
+  function runsOf(
+    text: string,
+    tokens: readonly (string | undefined)[] | undefined,
+    from: number,
+    to: number
+  ): Run[] {
+    const runs: Run[] = [];
+    let start = from;
+    while (start < to) {
+      const token = tokens?.[start];
+      let end = start + 1;
+      while (end < to && (tokens?.[end] === token || LOW_SURROGATE.test(text.charAt(end)))) {
+        end++;
+      }
+      const piece = clean(text.slice(start, end));
+      if (piece !== '') {
+        runs.push({ text: piece, token });
+      }
+      start = end;
+    }
+    return runs;
+  }
+
+  /** Makes `container` hold these runs, building them only when they are not already there. */
+  function fill(container: Element, runs: readonly Run[], role?: string): void {
+    const said = JSON.stringify([runs, role]);
+    if (built.get(container) === said) {
+      return;
+    }
+    built.set(container, said);
+    while (container.children.length > 0) {
+      container.removeChild(container.children[0] as Element);
+    }
+    for (const run of runs) {
+      container.append(codeRun(run.text, run.token, role === undefined ? {} : { class: role }));
+    }
+  }
 
   /**
    * What Tab puts where the word is, by the rule bash completes by.
@@ -555,47 +675,51 @@ export function createRepl(props: ReplProps): ReplController {
         ? held.length > 0
           ? continuation
           : prompt
-        : __`(search: ${search.query}) `;
+        : search.forward
+          ? __`(forward search: ${search.query}) `
+          : __`(search: ${search.query}) `;
     promptNode.setText(clean(label));
     signature.push(label);
 
     // the line and the caret, and the suggestion after it
     const shown = shownLine();
     const line = shown.text;
+    const tokens =
+      search === undefined
+        ? tokensFor(whole())?.slice(base(), base() + line.length)
+        : tokensFor(line);
     const g = settled ? undefined : ghost();
     let offset = 0;
     if (settled) {
-      before.setText(clean(line));
+      fill(before, runsOf(line, tokens, 0, line.length));
       caret.setText('');
-      after.setText('');
-      after.toggleClass('sigil-muted', false);
+      fill(after, []);
       caret.toggleClass('sigil-muted', false);
       field.scrollTo(0, 0);
     } else {
       const at = Math.min(shown.at, line.length);
       const head = clean(line.slice(0, at));
       let under: string;
-      let tail: string;
+      let tail: Run[];
       if (g !== undefined) {
         // the caret sits on the first character of the suggestion, which is how the
         // placeholder of a text field shows where the next one goes
         const end = boundary(g.text, 0, 1);
         under = g.text.slice(0, end);
-        tail = g.text.slice(end);
+        tail = runsOf(g.text, undefined, end, g.text.length);
       } else {
         const rest = clean(line.slice(at));
         const end = boundary(rest, 0, 1);
         under = rest.slice(0, end) || ' ';
-        tail = rest.slice(end);
+        tail = runsOf(line, tokens, at + consumed(line.slice(at), rest.slice(0, end)), line.length);
       }
-      before.setText(head);
+      fill(before, runsOf(line, tokens, 0, at));
       caret.setText(under);
-      after.setText(tail);
+      fill(after, tail, g === undefined ? undefined : 'sigil-muted');
       caret.toggleClass('sigil-muted', g !== undefined);
-      after.toggleClass('sigil-muted', g !== undefined);
       offset = stringWidth(head) - stringWidth(promptWindow(clean(line), at, room).before);
       field.scrollTo(offset, 0);
-      signature.push(head, under, tail, offset);
+      signature.push(head, under, JSON.stringify(tail), offset);
     }
 
     // the popup
@@ -617,19 +741,48 @@ export function createRepl(props: ReplProps): ReplController {
     return changed;
   }
 
+  /**
+   * How many code units of `raw` it takes to get `taken` once control characters are
+   * taken out, which is where the rest of the line starts in a text that has them.
+   */
+  function consumed(raw: string, taken: string): number {
+    if (taken === '') {
+      return raw.length;
+    }
+    let seen = 0;
+    for (let i = 0; i < raw.length; i++) {
+      if (!ONE_CONTROL.test(raw.charAt(i))) {
+        seen++;
+        if (seen === taken.length) {
+          return i + 1;
+        }
+      }
+    }
+    return raw.length;
+  }
+
   /** Makes the held rows match the lines held. */
   function syncHeld(lines: readonly string[]): void {
     while (heldBox.children.length > lines.length) {
       heldBox.removeChild(heldBox.children.at(-1) as Element);
     }
+    // the highlighter is asked about the whole text, so a block that began on a held
+    // row is the same block on the rows after it
+    const tokens = lines.length > 0 ? tokensFor([...lines, value.get()].join('\n')) : undefined;
+    let start = 0;
     for (let i = 0; i < lines.length; i++) {
-      const text = `${i === 0 ? prompt : continuation}${clean(lines[i] as string)}`;
-      const existing = heldBox.children[i];
+      const row = lines[i] as string;
+      const runs: Run[] = [
+        { text: clean(i === 0 ? prompt : continuation), token: undefined },
+        ...runsOf(row, tokens?.slice(start, start + row.length), 0, row.length),
+      ];
+      start += row.length + 1;
+      let existing = heldBox.children[i];
       if (existing === undefined) {
-        heldBox.append(textNode(text, { class: 'sigil-repl-held-line', 'white-space': 'nowrap' }));
-      } else if (existing.text !== text) {
-        existing.setText(text);
+        existing = box({ class: 'sigil-repl-held-line', 'flex-direction': 'row' });
+        heldBox.append(existing);
       }
+      fill(existing, runs);
     }
   }
 
@@ -1142,28 +1295,55 @@ export function createRepl(props: ReplProps): ReplController {
     return true;
   }
 
-  // --- reverse search ---
+  // --- searching the history ---
 
   /** Ctrl-R: starts a search, or finds the next older match for the one under way. */
   function reverse(): boolean {
+    return searchStep(false);
+  }
+
+  /**
+   * Ctrl-S: the partner of Ctrl-R. A search that is not under way starts at the **oldest**
+   * entry and walks towards the newest, and one that is turns round and finds the next
+   * newer match than the one it is on -- which is how a Ctrl-R that went past the entry
+   * wanted is walked back.
+   */
+  function forward(): boolean {
+    return searchStep(true);
+  }
+
+  /** The key of either direction: starts a search, or moves the one under way. */
+  function searchStep(towardsNewest: boolean): boolean {
     if (search === undefined) {
       history.sync();
       search = {
         at: history.entries.length,
+        forward: towardsNewest,
         query: '',
         saved: { cursor, held, value: value.get() },
       };
       closeOffers();
-      searchFrom(search.at - 1);
+      searchFrom(towardsNewest ? 0 : search.at - 1);
       return true;
     }
-    if (search.query !== '') {
-      searchFrom(search.at - 1);
+    search.forward = towardsNewest;
+    if (search.query !== '' && search.at >= 0) {
+      // a search that found nothing stays where it is, as it does for Ctrl-R: the next
+      // character looks again from the end it started at
+      searchFrom(search.at + (towardsNewest ? 1 : -1));
     }
     return true;
   }
 
-  /** Finds the newest entry at or before `from` holding the query. */
+  /** The entry a search of this direction starts at, for a query that is new or changed. */
+  function origin(s: Search): number {
+    return s.forward ? 0 : history.entries.length - 1;
+  }
+
+  /**
+   * Finds the first entry holding the query from `from` on, towards the newest in a
+   * forward search and towards the oldest otherwise.
+   */
   function searchFrom(from: number): void {
     const s = search as Search;
     if (s.query === '') {
@@ -1174,11 +1354,21 @@ export function createRepl(props: ReplProps): ReplController {
     // smart case: a query with no capital finds either, as `less` and `rg` do
     const exact = s.query !== s.query.toLowerCase();
     const needle = exact ? s.query : s.query.toLowerCase();
-    for (let i = Math.min(from, entries.length - 1); i >= 0; i--) {
-      const entry = entries[i] as string;
-      if ((exact ? entry : entry.toLowerCase()).includes(needle)) {
-        s.at = i;
-        return;
+    const matches = (entry: string): boolean =>
+      (exact ? entry : entry.toLowerCase()).includes(needle);
+    if (s.forward) {
+      for (let i = Math.max(from, 0); i < entries.length; i++) {
+        if (matches(entries[i] as string)) {
+          s.at = i;
+          return;
+        }
+      }
+    } else {
+      for (let i = Math.min(from, entries.length - 1); i >= 0; i--) {
+        if (matches(entries[i] as string)) {
+          s.at = i;
+          return;
+        }
       }
     }
     s.at = -1;
@@ -1223,6 +1413,10 @@ export function createRepl(props: ReplProps): ReplController {
       reverse();
       return 'handled';
     }
+    if (k.ctrl && k.name === 's') {
+      forward();
+      return 'handled';
+    }
     if (k.name === 'escape' || (k.ctrl && (k.name === 'g' || k.name === 'c'))) {
       cancelSearch();
       return 'taken';
@@ -1235,16 +1429,17 @@ export function createRepl(props: ReplProps): ReplController {
     }
     if (k.name === 'backspace' && !k.ctrl && !k.meta) {
       s.query = s.query.slice(0, -1);
-      searchFrom(history.entries.length - 1);
+      searchFrom(origin(s));
       return 'handled';
     }
     const typed = typedText(k);
     if (typed !== undefined) {
       s.query += typed;
-      searchFrom(s.at < 0 ? history.entries.length - 1 : Math.max(s.at, 0));
-      // a failing search keeps looking from the newest on the next character
+      // a longer query can still hold in the entry it is on, so it looks from there
+      searchFrom(s.at < 0 || s.at >= history.entries.length ? origin(s) : s.at);
+      // a failing search keeps looking from the end it started at on the next character
       if (s.at < 0) {
-        searchFrom(history.entries.length - 1);
+        searchFrom(origin(s));
       }
       return 'handled';
     }

@@ -1,0 +1,386 @@
+/**
+ * The REPL's engine: a persistent `node:vm` context, TypeScript run by stripping its
+ * types, and the two questions the editor asks of it on every keystroke -- what could
+ * be typed here, and what is the thing under the caret.
+ *
+ * Nothing in it knows about the terminal. `run()` is a line in and a value out, so the
+ * tests ask it things as a program would.
+ */
+
+import { lift } from './lift.ts';
+import { quietExperimental } from './quiet.ts';
+import { describe, kind, properties, resolve } from './runtime.ts';
+import { declaredNames, scan } from './scan.ts';
+import { strip, TypeScriptError } from './strip.ts';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import vm from 'node:vm';
+
+/** One thing the popup can offer. */
+export interface Suggestion {
+  readonly hint: string;
+  readonly label: string;
+}
+
+/** What can be typed where the caret is, and the stretch of the line it replaces. */
+export interface Completion {
+  readonly from: number;
+  readonly items: readonly Suggestion[];
+  readonly to: number;
+}
+
+/** What the REPL itself answers to, before anything is run. */
+export const DOT_COMMANDS: readonly Suggestion[] = [
+  { hint: 'list the commands', label: '.help' },
+  { hint: 'forget every binding and start again', label: '.clear' },
+  { hint: 'leave', label: '.exit' },
+];
+
+/** Words that begin a statement or an expression, for a bare name to complete to. */
+const KEYWORDS = [
+  'async',
+  'await',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'default',
+  'delete',
+  'else',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'function',
+  'if',
+  'import',
+  'in',
+  'instanceof',
+  'interface',
+  'let',
+  'new',
+  'null',
+  'of',
+  'return',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'type',
+  'typeof',
+  'var',
+  'void',
+  'while',
+  'yield',
+];
+
+/** The names `Object.prototype` has for historical reasons, which nobody completes to. */
+const LEGACY = /^__(?:proto|defineGetter|defineSetter|lookupGetter|lookupSetter)__$/;
+
+/** How many names a popup is given: it shows eight and the rest is what a keystroke narrows. */
+const MOST = 300;
+
+/** An identifier, which is what a chain is made of. */
+const IDENT = /[\p{ID_Continue}$]/u;
+
+/** Where a chain of names ends and what is typed of its last name. */
+interface Reference {
+  /** The names before the dot, in order: `a.b.` is `['a', 'b']`. Empty for a bare name. */
+  readonly chain: readonly string[];
+  /** Where what is typed of the name starts. */
+  readonly from: number;
+  /** Where it ends. */
+  readonly to: number;
+  /** What is typed of it. */
+  readonly word: string;
+}
+
+/**
+ * The name at the caret and the chain of names before it.
+ *
+ * @param line - The line, types and all.
+ * @param cursor - The caret.
+ * @param whole - Whether the name is read through to its end, which the footer wants
+ *   for the name the caret is in and completion does not.
+ * @returns The reference, or `undefined` where the caret is not at a name: inside a
+ *   string, after something that is not a chain of names, such as `foo().`.
+ */
+export function referenceAt(line: string, cursor: number, whole = false): Reference | undefined {
+  let from = cursor;
+  while (from > 0 && IDENT.test(line.charAt(from - 1))) {
+    from--;
+  }
+  let to = cursor;
+  while (whole && to < line.length && IDENT.test(line.charAt(to))) {
+    to++;
+  }
+  // a name that is inside a string or a comment is text
+  const { skeleton } = scan(line, 'ts');
+  if (cursor > 0 && line.charAt(cursor - 1) !== skeleton.charAt(cursor - 1)) {
+    return undefined;
+  }
+  const word = line.slice(from, to);
+  if (/^\d/.test(word)) {
+    return undefined;
+  }
+
+  const chain: string[] = [];
+  let at = from;
+  while (line.charAt(at - 1) === '.') {
+    // a spread, `...rest`, is not a member access
+    if (line.charAt(at - 2) === '.') {
+      return chain.length === 0 ? { chain: [], from, to, word } : undefined;
+    }
+    let end = at - 1;
+    if (line.charAt(end - 1) === '?') {
+      end--;
+    }
+    let start = end;
+    while (start > 0 && IDENT.test(line.charAt(start - 1))) {
+      start--;
+    }
+    const name = line.slice(start, end);
+    if (name === '' || /^\d/.test(name)) {
+      return undefined;
+    }
+    chain.unshift(name);
+    at = start;
+  }
+  if (chain.length > 0 && at > 0 && /[)\]'"`]/.test(line.charAt(at - 1))) {
+    // `foo().bar.`: the chain begins with something that is not a name
+    return undefined;
+  }
+  return { chain, from, to, word };
+}
+
+/** What `createSession()` takes. */
+export interface SessionOptions {
+  /** Where `require()` resolves from. Defaults to the working directory. */
+  readonly cwd?: string;
+}
+
+/** A REPL's engine. */
+export interface Session {
+  /** What could be typed at the caret. */
+  complete(line: string, cursor: number): Completion | undefined;
+  /** What the name the caret is in is, as far as running nothing can say. */
+  describeAt(line: string, cursor: number): { expression: string; description: string } | undefined;
+  /** Runs a line and resolves with what its last expression was. */
+  run(code: string): Promise<unknown>;
+  /** Forgets every binding. */
+  reset(): void;
+}
+
+/**
+ * The host's lazy globals that are cheap and quiet to read, so completion and the footer
+ * may: `process.` is the one people type most. The others -- `localStorage`, which
+ * warns, and the built-in modules a REPL started with `-e` gets -- are loaded by a line
+ * that names them and by nothing else, and are listed as getters.
+ */
+const LAZY_SAFE = new Set(['Buffer', 'crypto', 'navigator', 'performance', 'process']);
+
+/** The names a fresh context has of its own, which a host global is not one of. */
+const BUILT_IN = new Set(vm.runInNewContext('Object.getOwnPropertyNames(globalThis)') as string[]);
+
+/**
+ * Builds a REPL's engine.
+ *
+ * @param options - Where it is.
+ * @returns The session.
+ */
+export function createSession(options: SessionOptions = {}): Session {
+  quietExperimental();
+  let context: vm.Context;
+  let passthrough: Set<string>;
+  let lexical: Set<string>;
+
+  /**
+   * A fresh context holding what a program in `node` can reach that is not part of the
+   * language: the console, the timers, `fetch`, `process`, and a `require`.
+   *
+   * Each is a getter on the sandbox that reads the host's own, so `fetch` is not loaded
+   * until a line names it -- the way the host global is -- and a context that is thrown
+   * away by `.clear` costs nothing to make.
+   */
+  function reset(): void {
+    const sandbox: Record<string, unknown> = {};
+    passthrough = new Set();
+    lexical = new Set();
+    const host = globalThis as unknown as Record<string, unknown>;
+    for (const name of Object.getOwnPropertyNames(globalThis)) {
+      // a context has a `console` of its own, which prints nothing at all
+      if ((BUILT_IN.has(name) && name !== 'console') || name === 'global') {
+        continue;
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+      if (descriptor === undefined) {
+        continue;
+      }
+      if ('value' in descriptor) {
+        Object.defineProperty(sandbox, name, {
+          configurable: true,
+          enumerable: false,
+          value: descriptor.value,
+          writable: true,
+        });
+        continue;
+      }
+      // a lazy global, which is loaded when something names it and not before
+      if (LAZY_SAFE.has(name)) {
+        passthrough.add(name);
+      }
+      Object.defineProperty(sandbox, name, {
+        configurable: true,
+        enumerable: false,
+        get: () => host[name],
+        set(value: unknown) {
+          // an assignment replaces the getter, as it does on the real global
+          Object.defineProperty(sandbox, name, {
+            configurable: true,
+            enumerable: false,
+            value,
+            writable: true,
+          });
+          passthrough.delete(name);
+        },
+      });
+    }
+    sandbox.require = createRequire(join(options.cwd ?? process.cwd(), '[repl]'));
+    context = vm.createContext(sandbox, { name: 'repl' });
+    vm.runInContext('var global = globalThis', context);
+  }
+  reset();
+
+  /** The script for a line, or the error that says why there is none. */
+  function compile(js: string): vm.Script | { async: vm.Script } {
+    const options = {
+      filename: 'repl',
+      importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+    };
+    const trimmed = js.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      // `{ a: 1 }` is an object here, not a block, as it is in `node`
+      try {
+        return new vm.Script(`(${trimmed})`, options);
+      } catch {
+        // a block it is
+      }
+    }
+    try {
+      return new vm.Script(js, options);
+    } catch (error) {
+      // a line with a top-level `await` is a syntax error to a script; as the body of an
+      // async function it is not
+      const body = js.replace(/[\s;]+$/, '');
+      for (const make of [
+        () => `(async () => (\n${body}\n))()`,
+        // a nested pattern is refused by `lift()`, and that is the error to show
+        () => `(async () => {\n${lift(js)}\n})()`,
+      ]) {
+        const source = make();
+        try {
+          return { async: new vm.Script(source, options) };
+        } catch {
+          // the next shape
+        }
+      }
+      throw error;
+    }
+  }
+
+  return {
+    complete(line, cursor) {
+      const trimmed = line.trimStart();
+      const lead = line.length - trimmed.length;
+      if (trimmed.startsWith('.') && cursor >= lead && !/\s/.test(line.slice(lead, cursor))) {
+        const word = line.slice(lead, cursor);
+        const to = lead + (/^\S*/.exec(line.slice(lead))?.[0].length ?? 0);
+        return { from: lead, items: DOT_COMMANDS.filter((c) => c.label.startsWith(word)), to };
+      }
+      const reference = referenceAt(line, cursor);
+      if (reference === undefined) {
+        return undefined;
+      }
+      const { chain, from, word } = reference;
+      // reading to the end of the name it is in, so that what is under the caret is replaced
+      const to = referenceAt(line, cursor, true)?.to ?? cursor;
+      let names: Suggestion[];
+      if (chain.length === 0) {
+        if (word === '') {
+          // a popup on every space would be noise: a name is asked for by typing one
+          return undefined;
+        }
+        const seen = new Set<string>();
+        names = [
+          ...properties(vm.runInContext('globalThis', context))
+            .filter((p) => p.own && (word.startsWith('_') || !LEGACY.test(p.name)))
+            .map((p) => ({ hint: p.hint, label: p.name })),
+          ...[...lexical].map((label) => ({ hint: hintOfName(label), label })),
+          ...KEYWORDS.map((label) => ({ hint: 'keyword', label })),
+        ].filter((n) => !seen.has(n.label) && seen.add(n.label));
+      } else {
+        const found = resolve(context, chain, passthrough);
+        if (!found.found) {
+          return undefined;
+        }
+        names = properties(found.value)
+          .filter((p) => word.startsWith('_') || !LEGACY.test(p.name))
+          .map((p) => ({ hint: p.hint, label: p.name }));
+      }
+      const lower = word.toLowerCase();
+      const matching = names.filter(
+        (n) => n.label !== word && n.label.toLowerCase().startsWith(lower)
+      );
+      // the ones that begin with what was typed, case and all, are what Tab completes to,
+      // so they go first; the order the value gave them is kept inside each group
+      const items = [
+        ...matching.filter((n) => n.label.startsWith(word)),
+        ...matching.filter((n) => !n.label.startsWith(word)),
+      ].slice(0, MOST);
+      return { from, items, to };
+    },
+
+    describeAt(line, cursor) {
+      const reference = referenceAt(line, cursor, true);
+      if (reference === undefined) {
+        return undefined;
+      }
+      const { chain, word } = reference;
+      const names = [...chain, word];
+      if (word === '' || cursor < reference.from) {
+        return undefined;
+      }
+      const found = resolve(context, names, passthrough);
+      const expression = names.join('.');
+      if (!found.found) {
+        return found.getter ? { description: 'getter, not read', expression } : undefined;
+      }
+      return { description: describe(found.value), expression };
+    },
+
+    reset,
+
+    async run(code) {
+      const js = strip(code);
+      const script = compile(js);
+      lexical = new Set([...lexical, ...declaredNames(js)]);
+      const run = (s: vm.Script): unknown => s.runInContext(context, { breakOnSigint: true });
+      if ('async' in script) {
+        return await run(script.async);
+      }
+      return run(script);
+    },
+  };
+
+  /** What a name the program declared is, for the popup. */
+  function hintOfName(name: string): string {
+    const found = resolve(context, [name], passthrough);
+    return found.found ? kind(found.value) : '';
+  }
+}
+
+export { TypeScriptError };

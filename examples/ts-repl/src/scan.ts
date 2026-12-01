@@ -1,0 +1,243 @@
+/**
+ * Reading the structure of some code without parsing it: where the brackets are
+ * that matter, whether it ends inside a template literal, and which statements
+ * at the top level begin with a declaration.
+ *
+ * The lexer is `highlightCode()`, which is what colours the line as well -- so
+ * "a bracket inside a string" is the same answer to the editor and to this. It is a
+ * lexer and not a grammar, which is all any of this needs: a bracket that closes,
+ * and a keyword at the start of a statement.
+ */
+
+import { highlightCode } from '@ttylabs/sigil/components/highlight';
+
+/** What a scan of some code found. */
+export interface Scan {
+  /** How many brackets are open at the end. Negative when there are more closes than opens. */
+  readonly open: number;
+  /**
+   * The code with every string, comment and regular expression blanked to spaces, so
+   * a position means the same here as in the code. A template literal's `${` and the
+   * `}` that closes it are kept, as a `{` and a `}`, so that the brackets balance.
+   */
+  readonly skeleton: string;
+  /** Bracket depth before each character, or after it for a closing one. */
+  readonly depth: readonly number[];
+  /** Whether the code ends inside a template literal or a block comment. */
+  readonly unfinished: boolean;
+}
+
+/** Tokens whose characters are not code. */
+const BLANK = new Set(['comment', 'regexp', 'string']);
+
+/** A backtick that is not escaped, which closes a template. */
+function closes(text: string): boolean {
+  if (text.length < 2 || !text.endsWith('`')) {
+    return false;
+  }
+  let slashes = 0;
+  for (let i = text.length - 2; i >= 0 && text[i] === '\\'; i--) {
+    slashes++;
+  }
+  return slashes % 2 === 0;
+}
+
+/**
+ * Scans some code.
+ *
+ * @param code - TypeScript or JavaScript.
+ * @param lang - Which, for the lexer.
+ * @returns What was found.
+ */
+export function scan(code: string, lang = 'ts'): Scan {
+  const chars = code.split('');
+  let unfinished = false;
+  for (const span of highlightCode(code, lang)) {
+    if (!BLANK.has(span.token)) {
+      continue;
+    }
+    const text = code.slice(span.start, span.end);
+    for (let i = span.start; i < span.end; i++) {
+      if (chars[i] !== '\n') {
+        chars[i] = ' ';
+      }
+    }
+    if (span.token === 'string') {
+      // `a${` opens an expression and `}b` closes one: the brackets of a template
+      if (text.startsWith('}')) {
+        chars[span.start] = '}';
+      }
+      if (text.endsWith('${')) {
+        chars[span.end - 1] = '{';
+      }
+      const template = text.startsWith('`') || text.startsWith('}');
+      if (span.end === code.length && template && !closes(text) && !text.endsWith('${')) {
+        unfinished = true;
+      }
+    } else if (
+      span.token === 'comment' &&
+      span.end === code.length &&
+      text.startsWith('/*') &&
+      !(text.length >= 4 && text.endsWith('*/'))
+    ) {
+      unfinished = true;
+    }
+  }
+
+  const skeleton = chars.join('');
+  const depth: number[] = [];
+  let open = 0;
+  for (const char of skeleton) {
+    if (char === '(' || char === '[' || char === '{') {
+      depth.push(open);
+      open++;
+    } else if (char === ')' || char === ']' || char === '}') {
+      open--;
+      depth.push(open);
+    } else {
+      depth.push(open);
+    }
+  }
+  return { depth, open, skeleton, unfinished };
+}
+
+/**
+ * Whether Enter should start another row rather than run what is there: a bracket is
+ * still open, or a template literal or a block comment is.
+ *
+ * That is all it says, as `isContinued()` does not parse: `x +` at the end of a line is
+ * for the evaluator to answer, with the error it gives.
+ *
+ * @param text - Every row so far, joined with a line break.
+ * @returns Whether it is unfinished.
+ */
+export function isContinued(text: string): boolean {
+  const found = scan(text, 'ts');
+  return found.unfinished || found.open > 0;
+}
+
+/** A declaration at the start of a statement at the top level. */
+export interface Declaration {
+  /** `const`, `let`, `var`, `function` or `class` -- `async function` is `function`. */
+  readonly keyword: 'class' | 'const' | 'function' | 'let' | 'var';
+  /** Where the statement starts, which is where its keyword does. */
+  readonly start: number;
+  /** Where the keyword ends and what it declares begins. */
+  readonly after: number;
+  /** Where the statement ends: its `;`, a line break at the top level, or the end. */
+  readonly end: number;
+}
+
+const START = /^(?:async\s+function|const|let|var|function|class)(?![\w$])\s*/;
+
+/**
+ * The statements that begin with a declaration, at the top level of the code.
+ *
+ * @param found - The scan of the code.
+ * @returns Them, in order.
+ */
+export function declarations(found: Scan): Declaration[] {
+  const { depth, skeleton } = found;
+  const out: Declaration[] = [];
+  let boundary = true;
+  for (let i = 0; i < skeleton.length; i++) {
+    const char = skeleton.charAt(i);
+    if (/\s/.test(char)) {
+      if (char === '\n' && depth[i] === 0) {
+        boundary = true;
+      }
+      continue;
+    }
+    if (boundary && depth[i] === 0) {
+      const match = START.exec(skeleton.slice(i));
+      if (match !== null) {
+        let end = i + match[0].length;
+        while (end < skeleton.length && !(depth[end] === 0 && /[;\n]/.test(skeleton.charAt(end)))) {
+          end++;
+        }
+        const word = match[0].trim().split(/\s+/).at(-1) as Declaration['keyword'];
+        out.push({ after: i + match[0].length, end, keyword: word, start: i });
+        i = end - 1;
+        boundary = false;
+        continue;
+      }
+    }
+    boundary = depth[i] === 0 && (char === ';' || char === '}');
+  }
+  return out;
+}
+
+/**
+ * The names a pattern binds: `a`, `{ a, b: c }` and `[a, , b]`, one level deep.
+ *
+ * @param pattern - What stands between the keyword and its `=`.
+ * @returns The names, or `undefined` where it nests deeper than this reads.
+ */
+export function patternNames(pattern: string): string[] | undefined {
+  const text = pattern.trim();
+  if (/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(text)) {
+    return [text];
+  }
+  if (!/^[{[]/.test(text)) {
+    return undefined;
+  }
+  const names: string[] = [];
+  const inner = text.slice(1, -1);
+  if (/[{[]/.test(inner)) {
+    return undefined;
+  }
+  for (const part of inner.split(',')) {
+    const piece = part.split('=')[0]?.trim() ?? '';
+    const target = (piece.includes(':') ? piece.slice(piece.indexOf(':') + 1) : piece)
+      .replace(/^\.\.\./, '')
+      .trim();
+    if (target === '') {
+      continue;
+    }
+    if (!/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(target)) {
+      return undefined;
+    }
+    names.push(target);
+  }
+  return names;
+}
+
+/**
+ * Every name the declarations at the top level of some code bind, where they can be
+ * read. A pattern nested deeper than `patternNames()` reads is left out: this is for
+ * completion, and a name that is missing from a list is a smaller failure than one that
+ * is invented.
+ *
+ * @param js - Code that has had its types stripped.
+ * @returns The names.
+ */
+export function declaredNames(js: string): string[] {
+  const found = scan(js, 'js');
+  const names: string[] = [];
+  for (const declaration of declarations(found)) {
+    const rest = found.skeleton.slice(declaration.after, declaration.end);
+    if (declaration.keyword === 'function' || declaration.keyword === 'class') {
+      const name = /^\*?\s*([\p{ID_Start}$_][\p{ID_Continue}$]*)/u.exec(rest)?.[1];
+      if (name !== undefined) {
+        names.push(name);
+      }
+      continue;
+    }
+    // each declarator: what is before its `=`, up to a comma at the top level
+    let from = declaration.after;
+    let at = declaration.after;
+    for (; at <= declaration.end; at++) {
+      const char = at === declaration.end ? ',' : found.skeleton.charAt(at);
+      if (char === ',' && (at === declaration.end || found.depth[at] === 0)) {
+        const declarator = found.skeleton.slice(from, at);
+        const equals = declarator.indexOf('=');
+        const bound = patternNames(equals < 0 ? declarator : declarator.slice(0, equals));
+        names.push(...(bound ?? []));
+        // an initializer can hold commas at the top level of its own: skip to the next
+        // declarator by finding one that is followed by a pattern and not an expression
+        from = at + 1;
+      }
+    }
+  }
+  return [...new Set(names)];
+}
