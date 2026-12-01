@@ -36,6 +36,15 @@ line to stderr, and exits `1`.
 | [settings](./settings)             | A settings screen and a login form, in JSX, built (`pnpm start`): sections in a sidebar, a radio set, a slider, a switch, checkboxes and text fields, Save and Cancel that wait for unsaved changes, an error line under each field, and a login dialog whose Sign in stays disabled until the form is valid. The mouse works throughout.                                            |
 | [system-monitor](./system-monitor) | A btop-shaped monitor in the `ui` tag, run by plain `node` (`pnpm start`): per-core sparklines, memory and network charts, and a process table that refreshes every second under a selection that keeps its row, with sort, filter, kill behind a confirm dialog, and theme switching. The charts and table are still stand-ins, until sigil's own are as cheap (SIG-383).           |
 
+## Recordings
+
+Each example has a recording, played on the website's examples page: a scripted
+session on the testing terminal, committed as asciicast v2 under
+`website/public/recordings/`. Running them again with `pnpm record` after a change
+to an example writes the recordings again, and the suite fails on one that is out of
+date. The scripts, and why they look the way they do, are in
+[AGENTS.md](./AGENTS.md).
+
 ## Two syntaxes, one app
 
 The template frontends are equals, and the examples show both:

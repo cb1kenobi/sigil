@@ -33,6 +33,10 @@ describe('the sitemap', () => {
     assert.equal(urls.includes(`${SITE_URL}/reference`), true);
   });
 
+  it('should list the examples gallery, once, at the address the header links to', () => {
+    assert.equal(urls.filter((url) => url === `${SITE_URL}/examples`).length, 1);
+  });
+
   it('should list exactly the reference pages the site links to, each at its own address', () => {
     const listed = urls.filter((url) => url.startsWith(`${SITE_URL}/reference`)).toSorted();
     const wanted = referenceDocs()

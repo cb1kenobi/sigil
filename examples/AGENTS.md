@@ -1986,3 +1986,76 @@ layout places as well -- and it held without a change to `Repl`.
 
 - **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
   output formats are `--json` alone, since `yaml` and `csv` are the app's to register.
+
+### Recordings of the examples, for the website gallery (SIG-298)
+
+Every example is interactive, so a page cannot run one, and what a page can do is
+play what one did. `website/public/recordings/<name>.cast` is a scripted session of
+each, as asciicast v2, played at `/examples` by `asciinema-player`. The scripts are
+`packages/cli/test/recordings/<name>.ts`, one per example, and the recorder is
+`recorder.ts` beside them; `packages/cli/test/recordings.test.ts` runs each script
+again and fails on a recording that is not what it records now, which is what a change
+to an example, a component or a theme does to every screen it draws. `pnpm record` writes
+them again -- it is that test with vitest's `-u`, and it needs a build, as the suite does.
+Chris settled the format, the player, and that the tooling is the testing terminal alone,
+with no VHS; the rest is recorded here.
+
+- **A recording is what the app wrote, not a picture of it.** `Screen` keeps characters and
+  not colour, so a frame read back from it would be monochrome. The recorder takes every byte
+  the app writes to its terminal -- the alternate screen, the cursor, the colour, the diffs --
+  and `asciinema-player` replays them as a terminal would. `Screen` is what a script asks
+  "is this on screen" of: `rec.expect()` throws, with the screen, when a script has stopped
+  doing what it says, so a changed example fails the test loudly and does not record a
+  screen nobody meant to show.
+
+- **The clock is virtual, and that is what makes the file the same bytes every run.** The
+  timer functions, `Date` and `performance` are vitest's fake ones, started at a fixed
+  instant, and only the recorder moves them: a key costs 140 ms, a typed character 65 ms,
+  and a pause is as long as the script says. The app's own frame timer, its toasts, its
+  animations and its live data run on that clock, so they draw as they would on a real one,
+  at the same times every run. A recording carries no `timestamp`, `env` or `command` in
+  its header, each of which is optional and names the machine or the day. `setImmediate`
+  stays real because it is what the testing terminal waits on. Stressed by running the file
+  twelve times at once, which is how a nondeterministic frame shows itself.
+
+- **Something slower than a tick is waited on in real time with the virtual clock held.**
+  An app that runs `git` finishes a call at a time the machine picks, and a frame drawn
+  between two of its answers is a different recording on a slower machine. `waitsFor()`
+  runs before every slice of virtual time, and it waits until nothing is outstanding for
+  four turns running -- a landed answer queues the next question within a turn, so one quiet
+  turn is the gap between the two. No frame is drawn while it waits, so the frame that
+  shows the answer is drawn once, on the clock. The git client is the one example that
+  needs it; `cloud-shell` loads its command tree with a dynamic `import()`, which is a
+  real wait on the first run and not on the second, so its script is `warm`: run once and
+  thrown away, then recorded.
+
+- **Nothing in a recording belongs to the machine.** The test reads every file for the repository's
+  path, the temp directory, the home directory, the host name and the user's name, and for any
+  `sigil-recording` temp prefix. The file manager and the disk usage visualizer print a whole path
+  -- one in its header, the other as the root it scans -- and a real directory has the
+  machine's. So they run over `MemoryFs`, a file system in memory with POSIX paths, through the
+  `FilesContext` and `DiskContext` each already has for its own tests: the made-up home
+  directory is `/home/dev`, the visualizer's gigabytes are numbers and not files, and the
+  trash is `/trash`. The editor and the git client read real files, in a directory under a fresh
+  temp one called `larkspur`, and neither prints more of it than that name. The git client's
+  repository is made with a fixed identity, a fixed date on every commit, and `GIT_TEST_DATE_NOW`
+  at the recording's instant -- git's own hook for its test suite -- because a hash is the content,
+  the parent, the author and the time, and `%cr` asks git's clock, which would otherwise
+  say "6 weeks ago" until the day it said "7".
+
+- **Three comparisons are not made on Windows, and a fourth is not known to hold.** The
+  file manager, the visualizer and the editor print a path or a relative name that the example
+  joins with the platform's separator, so the same session is a different file there. They are
+  `skipIf`'d on `win32`, where the example's own suite is what runs. The git client's recording is
+  compared everywhere, and is the one to look at first if a Windows job fails.
+
+- **Size.** A recording is a short session at a size a page holds, under 100 kB, and the
+  test fails past it. Truecolor is the default and `colorLevel` is a script's to lower: the
+  visualizer's cushion shading repaints the whole treemap on every move, which was 273 kB at
+  truecolor and 40 kB at sixteen colours -- the sixteen the map is designed to degrade to.
+
+- **`.cast` is `eol=lf` in `.gitattributes`.** A recording is compared byte for byte, and a
+  Windows checkout would otherwise hand the test a file whose line endings are not the
+  string it made. Control characters are JSON escapes, so the file holds no raw `ESC`; every
+  character `sources.test.ts` refuses -- the format characters, every space but the ordinary
+  one, the default-ignorable code points -- is written as an escape too, by `cast.ts`.
