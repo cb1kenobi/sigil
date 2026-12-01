@@ -1,5 +1,6 @@
 import { box, type Element } from '../../src/element/index.js';
 import { createForm, touchOnLeave } from '../../src/form/index.js';
+import { createRoot } from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';
 import { describe, expect, it } from 'vitest';
 
@@ -72,6 +73,32 @@ describe('createForm', () => {
       false
     );
   });
+
+  it('should list the fields with something wrong in the order they were declared', () => {
+    const form = createForm({ a: '', b: '', c: '' }, { a: () => 'a', b: () => 'b', c: () => 'c' });
+    expect(form.errors.get()).toStrictEqual(['a', 'b', 'c']);
+  });
+
+  it('should touch only the field it was given a key for', () => {
+    const form = make();
+    form.touch('a');
+    expect(form.fields.a.touched.get()).toBe(true);
+    expect(form.fields.b.touched.get()).toBe(false);
+  });
+
+  it('should not read a NaN as a change from the NaN that was saved', () => {
+    const form = createForm({ n: Number.NaN });
+    expect(form.dirty.get()).toBe(false);
+  });
+
+  it('should not follow the object it was built from', () => {
+    const initial = { a: 'x', b: false };
+    const form = createForm(initial);
+    initial.a = 'changed';
+    form.fields.a.value.set('y');
+    form.revert();
+    expect(form.values().a).toBe('x');
+  });
 });
 
 describe('touchOnLeave', () => {
@@ -128,5 +155,23 @@ describe('touchOnLeave', () => {
     flush();
     expect(form.fields.a.touched.get()).toBe(false);
     expect(form.fields.b.touched.get()).toBe(false);
+  });
+
+  it('should stop watching when the owner it was called under is disposed', () => {
+    const form = createForm({ a: '' });
+    const only = box();
+    const focus = new State<Element | undefined>(undefined);
+    let dispose = (): void => {};
+    createRoot((end) => {
+      dispose = end;
+      touchOnLeave(focus, form, new Map<Element, 'a'>([[only, 'a']]));
+    });
+    flush();
+    focus.set(only);
+    flush();
+    dispose();
+    focus.set(undefined);
+    flush();
+    expect(form.fields.a.touched.get()).toBe(false);
   });
 });
