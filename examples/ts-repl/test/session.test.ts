@@ -1,12 +1,18 @@
 import { isContinued } from '../src/scan.ts';
 import { createSession, referenceAt, type Session } from '../src/session.ts';
 import { TypeScriptError } from '../src/strip.ts';
+import { types } from 'node:util';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 let session: Session;
 beforeEach(() => {
   session = createSession();
 });
+
+/** What a line came to, out of the box `run()` hands it back in. */
+async function evaluate(code: string): Promise<unknown> {
+  return (await session.run(code)).value;
+}
 
 /** The words a completion offers, in the order it offers them. */
 function labels(line: string, cursor = line.length): string[] {
@@ -15,45 +21,45 @@ function labels(line: string, cursor = line.length): string[] {
 
 describe('running a line', () => {
   it('should strip the types and give the value of the last expression', async () => {
-    expect(await session.run('const x: number = 41')).toBeUndefined();
-    expect(await session.run('x + 1')).toBe(42);
+    expect(await evaluate('const x: number = 41')).toBeUndefined();
+    expect(await evaluate('x + 1')).toBe(42);
   });
 
   it('should keep a binding for the next line, whichever way it was declared', async () => {
-    await session.run('let n: number = 1');
-    await session.run('var v: string = "v"');
-    await session.run('function double(a: number): number { return a * 2 }');
-    await session.run('class Point { constructor(public_: number) {} }');
+    await evaluate('let n: number = 1');
+    await evaluate('var v: string = "v"');
+    await evaluate('function double(a: number): number { return a * 2 }');
+    await evaluate('class Point { constructor(public_: number) {} }');
 
-    expect(await session.run('n + 1')).toBe(2);
-    expect(await session.run('v')).toBe('v');
-    expect(await session.run('double(21)')).toBe(42);
-    expect(await session.run('typeof Point')).toBe('function');
+    expect(await evaluate('n + 1')).toBe(2);
+    expect(await evaluate('v')).toBe('v');
+    expect(await evaluate('double(21)')).toBe(42);
+    expect(await evaluate('typeof Point')).toBe('function');
   });
 
   it('should read an object literal as an object, as node does', async () => {
-    expect(await session.run('{ a: 1 }')).toEqual({ a: 1 });
+    expect(await evaluate('{ a: 1 }')).toEqual({ a: 1 });
     // and a block it is not one of
-    expect(await session.run('{ let inner = 5; inner }')).toBe(5);
+    expect(await evaluate('{ let inner = 5; inner }')).toBe(5);
   });
 
   it('should not let a type annotation, an interface or a generic reach the program', async () => {
-    await session.run('interface Pair<T> { a: T; b: T }');
-    await session.run('type Id = <T>(v: T) => T');
-    expect(await session.run('const id = <T,>(v: T): T => v; id<number>(7)')).toBe(7);
-    expect(await session.run('(1 as unknown as string).length')).toBeUndefined();
+    await evaluate('interface Pair<T> { a: T; b: T }');
+    await evaluate('type Id = <T>(v: T) => T');
+    expect(await evaluate('const id = <T,>(v: T): T => v; id<number>(7)')).toBe(7);
+    expect(await evaluate('(1 as unknown as string).length')).toBeUndefined();
   });
 
   it('should wait for a top-level await, and keep what it declared', async () => {
-    expect(await session.run('await Promise.resolve(3)')).toBe(3);
-    await session.run('const x = await Promise.resolve(10)');
-    expect(await session.run('x * 2')).toBe(20);
-    await session.run('const { a, b: c } = await Promise.resolve({ a: 1, b: 2 })');
-    expect(await session.run('[a, c]')).toEqual([1, 2]);
-    await session.run('let p = await Promise.resolve(1), q = await Promise.resolve(2)');
-    expect(await session.run('p + q')).toBe(3);
-    await session.run('function afterwards() { return "ok" }\nawait null');
-    expect(await session.run('afterwards()')).toBe('ok');
+    expect(await evaluate('await Promise.resolve(3)')).toBe(3);
+    await evaluate('const x = await Promise.resolve(10)');
+    expect(await evaluate('x * 2')).toBe(20);
+    await evaluate('const { a, b: c } = await Promise.resolve({ a: 1, b: 2 })');
+    expect(await evaluate('[a, c]')).toEqual([1, 2]);
+    await evaluate('let p = await Promise.resolve(1), q = await Promise.resolve(2)');
+    expect(await evaluate('p + q')).toBe(3);
+    await evaluate('function afterwards() { return "ok" }\nawait null');
+    expect(await evaluate('afterwards()')).toBe('ok');
   });
 
   it('should say, rather than guess, when a pattern is nested above an await', async () => {
@@ -62,13 +68,40 @@ describe('running a line', () => {
     ).rejects.toThrow(/pattern that nests cannot be declared above an await/);
   });
 
+  it('should print a promise a line evaluates to and not wait for it, as node does', async () => {
+    // through the box: an `await` of the value itself would adopt it, which is the point
+    const never = (await session.run('new Promise(() => {})')).value;
+    const thenable = (await session.run('({ then() {} })')).value;
+    const settled = (await session.run('Promise.resolve(3)')).value;
+
+    expect(types.isPromise(never)).toBe(true);
+    expect(types.isPromise(settled)).toBe(true);
+    expect(thenable).toHaveProperty('then');
+    // and an await in the line is what waits
+    expect(await evaluate('await Promise.resolve(3)')).toBe(3);
+  });
+
+  it('should wait for an await that is followed by a bracket, which a script reads as a call', async () => {
+    await evaluate('const p = Promise.resolve(5)');
+
+    expect(await evaluate('await (p)')).toBe(5);
+    expect(await evaluate('await [p][0]')).toBe(5);
+    expect(await evaluate('await (async () => 7)()')).toBe(7);
+  });
+
+  it('should give an undeclared declarator undefined beside one that has a value', async () => {
+    await evaluate('let a1, b1 = await Promise.resolve(2)');
+
+    expect(await evaluate('[a1, b1]')).toEqual([undefined, 2]);
+  });
+
   it('should run a dynamic import, which a script cannot do by itself', async () => {
-    const path = (await session.run('(await import("node:path")).sep')) as string;
+    const path = (await evaluate('(await import("node:path")).sep')) as string;
     expect(path.length).toBe(1);
   });
 
   it('should say what an enum cannot be, instead of a raw syntax error', async () => {
-    const error = await session.run('enum Color { Red }').catch((e: unknown) => e);
+    const error = await evaluate('enum Color { Red }').catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(TypeScriptError);
     expect((error as Error).message).toMatch(/enum is not supported/);
@@ -86,33 +119,33 @@ describe('running a line', () => {
   });
 
   it('should leave a bad line as a syntax error, and the session as it was', async () => {
-    await session.run('const keep = 1');
+    await evaluate('const keep = 1');
 
-    const error = await session.run('const = ').catch((e: unknown) => e);
+    const error = await evaluate('const = ').catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(SyntaxError);
     expect((error as Error).message).not.toMatch(/nests/);
-    expect(await session.run('keep')).toBe(1);
+    expect(await evaluate('keep')).toBe(1);
   });
 
   it('should refuse to declare a name twice, as node does', async () => {
-    await session.run('const once = 1');
+    await evaluate('const once = 1');
 
     await expect(session.run('const once = 2')).rejects.toThrow(/already been declared/);
   });
 
   it('should forget every binding on reset', async () => {
-    await session.run('const gone = 1');
+    await evaluate('const gone = 1');
     session.reset();
 
     await expect(session.run('gone')).rejects.toThrow(/gone is not defined/);
-    expect(await session.run('typeof console.log')).toBe('function');
+    expect(await evaluate('typeof console.log')).toBe('function');
   });
 
   it('should give the program the console, and a require', async () => {
-    expect(await session.run('typeof console.log')).toBe('function');
-    expect(await session.run('require("node:path").sep.length')).toBe(1);
-    expect(await session.run('typeof process.argv')).toBe('object');
+    expect(await evaluate('typeof console.log')).toBe('function');
+    expect(await evaluate('require("node:path").sep.length')).toBe(1);
+    expect(await evaluate('typeof process.argv')).toBe('object');
   });
 });
 
@@ -137,6 +170,11 @@ describe('where a line is not finished', () => {
     ['a closed template literal', 'const s = `a${ 1 }b`'],
     ['too many closes, which is for the evaluator to say', 'f())'],
     ['a block', 'if (a) { b }'],
+    [
+      'a regular expression after a paren, which a lexer reads as a division',
+      'if (ok) /\\(/.test(s)',
+    ],
+    ['a bracket the lexer counts open and the engine finishes', 'while (i--) /[(]/.exec(s)'],
   ])('should not continue on %s', (_, text) => {
     expect(isContinued(text)).toBe(false);
   });
@@ -151,7 +189,7 @@ describe('what can be typed here', () => {
   });
 
   it('should offer what a value inherits', async () => {
-    await session.run('const list = [1, 2, 3]');
+    await evaluate('const list = [1, 2, 3]');
 
     expect(labels('list.')).toEqual(expect.arrayContaining(['length', 'map', 'push', 'toString']));
     expect(labels('list.')).not.toContain('0');
@@ -159,7 +197,7 @@ describe('what can be typed here', () => {
   });
 
   it('should complete a chain through several names', async () => {
-    await session.run('const config: { server: { port: number } } = { server: { port: 80 } }');
+    await evaluate('const config: { server: { port: number } } = { server: { port: 80 } }');
 
     // its own come first, and what an object inherits after them
     expect(labels('config.').slice(0, 2)).toEqual(['server', 'constructor']);
@@ -168,7 +206,7 @@ describe('what can be typed here', () => {
   });
 
   it('should say what each name holds beside it', async () => {
-    await session.run('const o = { n: 1, s: "x", f() {}, nested: {}, list: [] }');
+    await evaluate('const o = { n: 1, s: "x", f() {}, nested: {}, list: [] }');
     const hints = Object.fromEntries(
       (session.complete('o.', 2)?.items ?? []).map((item) => [item.label, item.hint])
     );
@@ -190,8 +228,8 @@ describe('what can be typed here', () => {
   });
 
   it('should complete a bare name from the globals, earlier declarations and keywords', async () => {
-    await session.run('const reportCount = 3');
-    await session.run('function reportName() {}');
+    await evaluate('const reportCount = 3');
+    await evaluate('function reportName() {}');
 
     expect(labels('rep')).toEqual(expect.arrayContaining(['reportCount', 'reportName']));
     expect(labels('Obj')).toContain('Object');
@@ -200,7 +238,7 @@ describe('what can be typed here', () => {
   });
 
   it('should offer a name declared above an await', async () => {
-    await session.run('const awaited = await Promise.resolve(1)');
+    await evaluate('const awaited = await Promise.resolve(1)');
 
     expect(labels('awai')).toContain('awaited');
   });
@@ -226,7 +264,7 @@ describe('what can be typed here', () => {
 
   it('should hide the legacy names every object has, unless an underscore asks', async () => {
     expect(labels('({}).')).toEqual([]);
-    await session.run('const o = {}');
+    await evaluate('const o = {}');
 
     expect(labels('o.')).not.toContain('__proto__');
     expect(labels('o.__')).toContain('__proto__');
@@ -234,53 +272,141 @@ describe('what can be typed here', () => {
 
   describe('without running anything the program wrote', () => {
     it('should not call a function to complete what it returns', async () => {
-      await session.run('let calls = 0; function make() { calls++; return { a: 1 } }');
+      await evaluate('let calls = 0; function make() { calls++; return { a: 1 } }');
 
       expect(labels('make().')).toEqual([]);
       expect(labels('make().a')).toEqual([]);
       expect(session.describeAt('make().a', 7)).toBeUndefined();
-      expect(await session.run('calls')).toBe(0);
+      expect(await evaluate('calls')).toBe(0);
     });
 
     it('should list a getter and not read it', async () => {
-      await session.run('let reads = 0; const o = { get lazy() { reads++; return 1 }, plain: 2 }');
+      await evaluate('let reads = 0; const o = { get lazy() { reads++; return 1 }, plain: 2 }');
       const found = session.complete('o.', 2)?.items ?? [];
 
       expect(found.find((item) => item.label === 'lazy')?.hint).toBe('getter');
       expect(session.describeAt('o.lazy', 6)?.description).toBe('getter, not read');
       // and does not follow it, which would have to read it
       expect(labels('o.lazy.')).toEqual([]);
-      expect(await session.run('reads')).toBe(0);
+      expect(await evaluate('reads')).toBe(0);
     });
 
     it('should not read a getter the program put on the global, nor the first name that is one', async () => {
-      await session.run(
+      await evaluate(
         'let reads = 0; Object.defineProperty(globalThis, "trap", { get() { reads++; return {} }, configurable: true })'
       );
 
       expect(labels('trap.')).toEqual([]);
       expect(session.describeAt('trap', 4)?.description).toBe('getter, not read');
-      expect(await session.run('reads')).toBe(0);
+      expect(await evaluate('reads')).toBe(0);
+    });
+
+    /** Sets a counter up, runs `setup`, and says how many times the program's code ran. */
+    async function ran(setup: string, ask: () => void): Promise<number> {
+      // `void 0`: a line that came to the global would be asked for its `then` by the `await`
+      // that hands it to this test, and a trap on it would count that
+      await evaluate(`var hits = 0; ${setup}; void 0`);
+      ask();
+      return (await evaluate('hits')) as number;
+    }
+
+    it('should not read the name a class declares as a static getter', async () => {
+      const hits = await ran(
+        'class Foo { static get name() { hits++; return "x" } }; var f = new Foo(); var holder = { f }',
+        () => {
+          session.describeAt('f', 1);
+          session.complete('holder.', 7);
+        }
+      );
+
+      expect(hits).toBe(0);
+    });
+
+    it('should not ask a proxy that is a constructor property anything', async () => {
+      const hits = await ran(
+        'var o = { constructor: new Proxy(function () {}, { get() { hits++; return "P" } }) }',
+        () => session.describeAt('o', 1)
+      );
+
+      expect(hits).toBe(0);
+    });
+
+    it('should not read a global the program has redefined as a getter, even one the REPL installed', async () => {
+      const hits = await ran(
+        'Object.defineProperty(globalThis, "process", { get() { hits++; return {} }, configurable: true })',
+        () => {
+          session.complete('process.', 8);
+        }
+      );
+
+      expect(hits).toBe(0);
+      // the program's getter is a getter and not the REPL's own, which it is no longer
+      expect(session.describeAt('process', 7)?.description).toBe('getter, not read');
+    });
+
+    it('should not read a getter on a prototype of the global', async () => {
+      const hits = await ran(
+        'Object.defineProperty(Object.prototype, "boom", { get() { hits++; return 1 }, configurable: true })',
+        () => {
+          session.describeAt('boom', 4);
+          session.complete('boo', 3);
+        }
+      );
+
+      expect(hits).toBe(0);
+    });
+
+    it('should not ask a proxy the global inherits from anything', async () => {
+      const hits = await ran(
+        'Object.setPrototypeOf(globalThis, new Proxy({}, { has() { hits++; return false }, get() { hits++ }, getPrototypeOf() { hits++; return null } }))',
+        () => {
+          session.complete('zzz', 3);
+          session.complete('zzz.', 4);
+          session.describeAt('zzz', 3);
+        }
+      );
+
+      expect(hits).toBe(0);
+    });
+
+    it('should not evaluate globalThis, which a program can rebind', async () => {
+      const hits = await ran(
+        'Object.defineProperty(globalThis, "globalThis", { get() { hits++; return this }, configurable: true })',
+        () => {
+          session.complete('Math.', 5);
+          session.complete('Mat', 3);
+          session.describeAt('Math.max', 8);
+        }
+      );
+
+      expect(hits).toBe(0);
+    });
+
+    it('should not offer a name that is not an identifier, which `.name` cannot spell', async () => {
+      await evaluate('const odd = { "foo-bar": 1, ok: 2 }');
+
+      expect(labels('odd.')).toContain('ok');
+      expect(labels('odd.')).not.toContain('foo-bar');
     });
 
     it('should not ask a proxy anything', async () => {
-      await session.run(
+      await evaluate(
         'let asked = 0; const p = new Proxy({}, { ownKeys() { asked++; return [] }, getPrototypeOf() { asked++; return null }, get() { asked++ }, has() { asked++; return true }, getOwnPropertyDescriptor() { asked++ } })'
       );
 
       expect(labels('p.')).toEqual([]);
       expect(session.describeAt('p', 1)?.description).toBe('Proxy');
       expect(session.describeAt('p.x', 3)).toBeUndefined();
-      expect(await session.run('asked')).toBe(0);
+      expect(await evaluate('asked')).toBe(0);
     });
 
     it('should not run a toString the program wrote to say what a function is', async () => {
-      await session.run(
+      await evaluate(
         'let said = 0; function f() {}; f.toString = () => { said++; return "class X {}" }'
       );
 
       expect(session.describeAt('f', 1)?.description).toBe('function f, 0 parameters');
-      expect(await session.run('said')).toBe(0);
+      expect(await evaluate('said')).toBe(0);
     });
   });
 });
@@ -297,7 +423,7 @@ describe('what is under the caret', () => {
   });
 
   it('should say what a value is: its typeof, or the class that made it', async () => {
-    await session.run(
+    await evaluate(
       'const n = 1, s = "abc", b = true, big = 10n, u = undefined, nul = null, list = [1, 2], m = new Map([[1, 2]]), d = new Date(0), o = { a: 1, b: 2 }, bare = Object.create(null), sym = Symbol("s"); class Foo {}; const foo = new Foo(); async function later() {}; function* gen() {}'
     );
     const at = (name: string): string | undefined =>
@@ -322,7 +448,7 @@ describe('what is under the caret', () => {
   });
 
   it('should read the whole name the caret is in, and a member of a chain', async () => {
-    await session.run('const config = { server: { port: 80 } }');
+    await evaluate('const config = { server: { port: 80 } }');
 
     expect(session.describeAt('config.server.port', 16)?.expression).toBe('config.server.port');
     expect(session.describeAt('config.server.port', 16)?.description).toBe('number');

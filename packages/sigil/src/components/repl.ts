@@ -265,8 +265,8 @@ interface Offer {
 /** A control character, which the keys cannot type but an app can write. */
 const CONTROL = /\p{Cc}/gu;
 
-/** The second half of a surrogate pair, which a run never begins with. */
-const LOW_SURROGATE = /[\uDC00-\uDFFF]/;
+/** Anything past ASCII, which is what can be a cluster of more than one code unit. */
+const NON_ASCII = /\P{ASCII}/u;
 
 /** A control character, one at a time. */
 const ONE_CONTROL = /\p{Cc}/u;
@@ -566,12 +566,18 @@ export function createRepl(props: ReplProps): ReplController {
     to: number
   ): Run[] {
     const runs: Run[] = [];
+    // a token boundary inside a grapheme cluster would draw the halves as two texts, each
+    // fixed in width: an accent lost, a joined emoji split. Text that is ASCII has none
+    const plain = !NON_ASCII.test(text);
     let start = from;
     while (start < to) {
       const token = tokens?.[start];
       let end = start + 1;
-      while (end < to && (tokens?.[end] === token || LOW_SURROGATE.test(text.charAt(end)))) {
+      while (end < to && tokens?.[end] === token) {
         end++;
+      }
+      if (!plain) {
+        end = Math.min(to, Math.max(end, boundary(text, end - 1, 1)));
       }
       const piece = clean(text.slice(start, end));
       if (piece !== '') {
@@ -1305,8 +1311,9 @@ export function createRepl(props: ReplProps): ReplController {
   /**
    * Ctrl-S: the partner of Ctrl-R. A search that is not under way starts at the **oldest**
    * entry and walks towards the newest, and one that is turns round and finds the next
-   * newer match than the one it is on -- which is how a Ctrl-R that went past the entry
-   * wanted is walked back.
+   * newer match than the one it is on -- which is how a Ctrl-R that went one match too far
+   * is walked back. One that went past the last match has none to turn round from and stays
+   * failed, as Ctrl-R's own does.
    */
   function forward(): boolean {
     return searchStep(true);

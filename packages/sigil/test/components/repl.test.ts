@@ -1946,6 +1946,28 @@ describe('Repl() in a layout', () => {
       );
     });
 
+    it('should draw a grapheme cluster whole where a token boundary falls inside it', async () => {
+      // a highlighter that changes token on every code unit, which a lexer never does and a
+      // hook may: the halves of a cluster are one cell run and not two
+      const everyUnit = (text: string): HighlightSpan[] =>
+        [...text].map((_, at) => ({
+          end: at + 1,
+          start: at,
+          token: at % 2 === 0 ? 'string' : 'number',
+        }));
+      const line = 'e\u0301 a\u{1F468}\u200D\u{1F469}\u200D\u{1F467} z';
+      const plain = layout({});
+      const split = layout({ highlight: everyUnit });
+      for (const side of [plain, split]) {
+        await side.term.press(...line);
+        await settle();
+      }
+
+      expect(split.picture()).toEqual(plain.picture());
+      plain.input.stop();
+      split.input.stop();
+    });
+
     it('should draw the same text as it does with no highlighter', async () => {
       const plain = layout({
         completer: wordCompleter(WORDS),

@@ -112,6 +112,14 @@ describe('the entry over a pipe', () => {
     expect(ran.stdout).toContain('.exit');
   });
 
+  it('should print a promise that never settles and carry on, where waiting would end the process', () => {
+    const ran = pipe('new Promise(() => {})\n({ then() {} })\n2 + 2\n');
+
+    expect(ran.stdout).toBe('Promise { <pending> }\n{ then: [Function: then] }\n4\n');
+    expect(ran.stderr).toBe('');
+    expect(ran.status).toBe(0);
+  });
+
   it('should say what a line did wrong on stderr and go on', () => {
     const ran = pipe('nope\nenum E { A }\n1 + 1\n');
 

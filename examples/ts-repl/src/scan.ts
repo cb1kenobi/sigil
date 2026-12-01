@@ -9,7 +9,9 @@
  * and a keyword at the start of a statement.
  */
 
+import { strip } from './strip.ts';
 import { highlightCode } from '@ttylabs/sigil/components/highlight';
+import vm from 'node:vm';
 
 /** What a scan of some code found. */
 export interface Scan {
@@ -106,14 +108,32 @@ export function scan(code: string, lang = 'ts'): Scan {
  * still open, or a template literal or a block comment is.
  *
  * That is all it says, as `isContinued()` does not parse: `x +` at the end of a line is
- * for the evaluator to answer, with the error it gives.
+ * for the evaluator to answer, with the error it gives. **The lexer is asked first and
+ * the engine second for brackets**: a lexer cannot tell a division from a regular
+ * expression after a `)` (`if (ok) /\(/.test(s)`), so a bracket it counts open may be
+ * inside a regex, and a line that compiles is a finished line whatever was counted. A
+ * line that does not compile is held, which is the answer for every real open bracket
+ * and the one that cannot trap anybody: Ctrl-C clears it.
  *
  * @param text - Every row so far, joined with a line break.
  * @returns Whether it is unfinished.
  */
 export function isContinued(text: string): boolean {
   const found = scan(text, 'ts');
-  return found.unfinished || found.open > 0;
+  if (found.unfinished) {
+    return true;
+  }
+  if (found.open <= 0) {
+    return false;
+  }
+  try {
+    // compiled and not run; a top-level `await` only compiles in a function
+    const js = strip(text);
+    new vm.Script(/\bawait\b/.test(found.skeleton) ? `(async () => {\n${js}\n})` : js);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** A declaration at the start of a statement at the top level. */

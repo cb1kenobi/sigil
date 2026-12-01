@@ -84,7 +84,10 @@ const LEGACY = /^__(?:proto|defineGetter|defineSetter|lookupGetter|lookupSetter)
 /** How many names a popup is given: it shows eight and the rest is what a keystroke narrows. */
 const MOST = 300;
 
-/** An identifier, which is what a chain is made of. */
+/** A whole identifier, which is the only kind of name `.name` can be written for. */
+const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u;
+
+/** One character of an identifier, which is what a chain is made of. */
 const IDENT = /[\p{ID_Continue}$]/u;
 
 /** Where a chain of names ends and what is typed of its last name. */
@@ -169,8 +172,11 @@ export interface Session {
   complete(line: string, cursor: number): Completion | undefined;
   /** What the name the caret is in is, as far as running nothing can say. */
   describeAt(line: string, cursor: number): { expression: string; description: string } | undefined;
-  /** Runs a line and resolves with what its last expression was. */
-  run(code: string): Promise<unknown>;
+  /**
+   * Runs a line and resolves with what its last expression was, in a box: a promise is
+   * what a line came to and is not waited for, unless the line itself awaited.
+   */
+  run(code: string): Promise<{ readonly value: unknown }>;
   /** Forgets every binding. */
   reset(): void;
 }
@@ -195,7 +201,8 @@ const BUILT_IN = new Set(vm.runInNewContext('Object.getOwnPropertyNames(globalTh
 export function createSession(options: SessionOptions = {}): Session {
   quietExperimental();
   let context: vm.Context;
-  let passthrough: Set<string>;
+  let passthrough: Map<string, () => unknown>;
+  let global: object;
   let lexical: Set<string>;
 
   /**
@@ -208,7 +215,7 @@ export function createSession(options: SessionOptions = {}): Session {
    */
   function reset(): void {
     const sandbox: Record<string, unknown> = {};
-    passthrough = new Set();
+    passthrough = new Map();
     lexical = new Set();
     const host = globalThis as unknown as Record<string, unknown>;
     for (const name of Object.getOwnPropertyNames(globalThis)) {
@@ -230,13 +237,14 @@ export function createSession(options: SessionOptions = {}): Session {
         continue;
       }
       // a lazy global, which is loaded when something names it and not before
+      const get = (): unknown => host[name];
       if (LAZY_SAFE.has(name)) {
-        passthrough.add(name);
+        passthrough.set(name, get);
       }
       Object.defineProperty(sandbox, name, {
         configurable: true,
         enumerable: false,
-        get: () => host[name],
+        get,
         set(value: unknown) {
           // an assignment replaces the getter, as it does on the real global
           Object.defineProperty(sandbox, name, {
@@ -245,12 +253,13 @@ export function createSession(options: SessionOptions = {}): Session {
             value,
             writable: true,
           });
-          passthrough.delete(name);
         },
       });
     }
     sandbox.require = createRequire(join(options.cwd ?? process.cwd(), '[repl]'));
     context = vm.createContext(sandbox, { name: 'repl' });
+    // captured once: a program can rebind the name, and nothing here asks it again
+    global = vm.runInContext('globalThis', context) as object;
     vm.runInContext('var global = globalThis', context);
   }
   reset();
@@ -270,12 +279,13 @@ export function createSession(options: SessionOptions = {}): Session {
         // a block it is
       }
     }
-    try {
-      return new vm.Script(js, options);
-    } catch (error) {
-      // a line with a top-level `await` is a syntax error to a script; as the body of an
-      // async function it is not
-      const body = js.replace(/[\s;]+$/, '');
+    // a line with a top-level `await` is a syntax error to a script, and as the body of an
+    // async function it is not. A line that only *looks* like one to a script -- `await (p)`
+    // is a call of a function called `await` -- compiles, and then fails with a
+    // ReferenceError, so a line that names `await` is tried as async first, and as a script
+    // only if no async shape will have it (where `await` is a name)
+    const body = js.replace(/[\s;]+$/, '');
+    const asynchronous = (): { async: vm.Script } | undefined => {
       for (const make of [
         () => `(async () => (\n${body}\n))()`,
         // a nested pattern is refused by `lift()`, and that is the error to show
@@ -288,8 +298,16 @@ export function createSession(options: SessionOptions = {}): Session {
           // the next shape
         }
       }
-      throw error;
+      return undefined;
+    };
+    const awaiting = /\bawait\b/.test(scan(js, 'js').skeleton);
+    if (awaiting) {
+      const found = asynchronous();
+      if (found !== undefined) {
+        return found;
+      }
     }
+    return new vm.Script(js, options);
   }
 
   return {
@@ -316,18 +334,20 @@ export function createSession(options: SessionOptions = {}): Session {
         }
         const seen = new Set<string>();
         names = [
-          ...properties(vm.runInContext('globalThis', context))
+          ...properties(global)
             .filter((p) => p.own && (word.startsWith('_') || !LEGACY.test(p.name)))
             .map((p) => ({ hint: p.hint, label: p.name })),
           ...[...lexical].map((label) => ({ hint: hintOfName(label), label })),
           ...KEYWORDS.map((label) => ({ hint: 'keyword', label })),
         ].filter((n) => !seen.has(n.label) && seen.add(n.label));
       } else {
-        const found = resolve(context, chain, passthrough);
+        const found = resolve(global, context, chain, passthrough);
         if (!found.found) {
           return undefined;
         }
         names = properties(found.value)
+          // a name that is not an identifier would be inserted as `obj.foo-bar`
+          .filter((p) => IDENTIFIER.test(p.name))
           .filter((p) => word.startsWith('_') || !LEGACY.test(p.name))
           .map((p) => ({ hint: p.hint, label: p.name }));
       }
@@ -354,7 +374,7 @@ export function createSession(options: SessionOptions = {}): Session {
       if (word === '' || cursor < reference.from) {
         return undefined;
       }
-      const found = resolve(context, names, passthrough);
+      const found = resolve(global, context, names, passthrough);
       const expression = names.join('.');
       if (!found.found) {
         return found.getter ? { description: 'getter, not read', expression } : undefined;
@@ -369,16 +389,19 @@ export function createSession(options: SessionOptions = {}): Session {
       const script = compile(js);
       lexical = new Set([...lexical, ...declaredNames(js)]);
       const run = (s: vm.Script): unknown => s.runInContext(context, { breakOnSigint: true });
+      // boxed, because a promise a line evaluates to is a value to print and not something
+      // to wait for: returned from an async function it would be adopted, and one that never
+      // settles would end the process
       if ('async' in script) {
-        return await run(script.async);
+        return { value: await run(script.async) };
       }
-      return run(script);
+      return { value: run(script) };
     },
   };
 
   /** What a name the program declared is, for the popup. */
   function hintOfName(name: string): string {
-    const found = resolve(context, [name], passthrough);
+    const found = resolve(global, context, [name], passthrough);
     return found.found ? kind(found.value) : '';
   }
 }

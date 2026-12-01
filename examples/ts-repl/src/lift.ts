@@ -54,13 +54,13 @@ export function lift(js: string): string {
         return js;
       }
     }
-    let text = '';
-    let body = js.slice(declaration.after, declaration.end);
-    if (!rest.includes('=')) {
-      // `let a, b` with nothing to assign
-      body = declarators.map((d) => `${d.trim()} = undefined`).join(', ');
-    }
-    text = wrapped ? `(${body})` : body;
+    // a declarator with nothing to assign is `undefined`, one at a time: `let a, b = await p`
+    const body = declarators
+      .map((declarator) =>
+        declarator.includes('=') ? declarator.trim() : `${declarator.trim()} = undefined`
+      )
+      .join(', ');
+    const text = wrapped ? `(${body})` : body;
     edits.push({
       at: declaration.start,
       remove: declaration.end - declaration.start,

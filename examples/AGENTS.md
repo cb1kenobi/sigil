@@ -1999,7 +1999,7 @@ live region, and what a line prints goes into the scrollback above them.
 
 - **It is the gallery's first inline example, and not a demo.** The ticket's choice was
   here or `demos/`. A demo is one idea in one file with nothing to test, and this is
-  eight modules and a hundred tests whose point is that `repl()` carries a whole program
+  eight modules and eighty tests whose point is that `repl()` carries a whole program
   -- which is the claim the gallery exists to make. What it costs is the contract: every
   rule above is about an app that takes the screen, and the example has no root
   component, no alternate screen and nothing to refuse piped (piped it **reads lines**,
@@ -2020,7 +2020,15 @@ live region, and what a line prints goes into the scrollback above them.
   read`; a proxy is never asked anything, since `getPrototypeOf` and `ownKeys` are traps;
   and the first name is read off the context's global by its descriptor too, with a
   lexical binding (`const`, `let`) evaluated by name, which reads a variable and throws
-  in its temporal dead zone -- that is "not found". A call, an index or a literal before
+  in its temporal dead zone -- that is "not found". **The first name is walked down the
+  global's own prototype chain by descriptor too**, with a proxy ending it, and evaluated by
+  name only when nothing on the chain has it, because a name that is not an own property still
+  resolves through its prototypes and a getter or a proxy there would run (found by review
+  round 1, with `Object.prototype` and `Object.setPrototypeOf(globalThis, proxy)`). The
+  global is captured once when the context is made, since `globalThis` is a name a program
+  can rebind; a lazy host global is read only while its descriptor's getter is still the
+  function the REPL installed, which the program may have replaced; and a constructor's name
+  is read through its descriptor, since a class can declare `static get name()`. A call, an index or a literal before
   the dot (`foo().`, `a[0].`, `'abc'.`) is not a chain of names and completes to nothing.
   The inspector route was not taken because it runs code under a flag the engine owns,
   needs the context's id out of a debugger protocol, and answers the question for
@@ -2080,6 +2088,18 @@ live region, and what a line prints goes into the scrollback above them.
   `undefined` where `node` prints its last expression, and a pattern that **nests**
   (`{ a: { b } }`) above an `await` is refused with a message, not rewritten wrongly. The
   alternative was a parser, which is a dependency, and `@ttylabs/sigil` carries none.
+  **A line that names `await` is tried as async first**, because `await (p)` and
+  `await [p][0]` compile as a script -- a call of a function called `await` -- and fail at
+  run time; the script is the fallback for a line where `await` is only a name. A declarator
+  with nothing to assign is `undefined` one at a time (`let a, b = await p`). Not lifted: a
+  `var` below the top level (`if (x) { var y = await z }`), and a function declared after the
+  `await` that calls it, whose hoisting the assignment gives up. **A line's value is boxed**:
+  `run()` resolves with `{ value }`, because a promise returned from an async function is
+  adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
+  process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
+  `node` prints `Promise { 3 }`. Only an `await` in the line waits, and one that never settles
+  still ends the process the same way, since nothing is left to keep it alive while a line runs
+  (the terminal is given back and stdin is not being read).
 
 - **A line is held on brackets, a template literal and a block comment, and nothing else.**
   `isContinued()` is `scan()`'s `open > 0` or `unfinished`: the lexer that colours the line
@@ -2090,6 +2110,11 @@ live region, and what a line prints goes into the scrollback above them.
   `repl()`'s own multiline rule draws ("there is no bracket or quote matching, because what
   a finished line is belongs to the language") -- stopping at the cases that cannot be a
   complete statement is what a callback this size can say without a grammar.
+  **For an open bracket the engine has the last word**: a lexer cannot tell a division from a
+  regular expression after a `)`, so `if (ok) /\(/.test(s)` counts a bracket open that is in
+  a regex, and a line that stripped and compiled is finished whatever was counted, which is
+  `isContinued()`'s second look. Without it that line could not be submitted at all. A line
+  that does not compile is held, which is every real open bracket.
 
 - **The REPL's own commands are `.help`, `.clear` and `.exit`, and a dot followed by a
   digit is a number.** `node` has eight; the rest (`.load`, `.save`, `.editor`, `.break`)

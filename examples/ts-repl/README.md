@@ -16,23 +16,22 @@ it reads lines from stdin and runs them, printing what they came to:
 
 ```console
 $ echo 'const x: number = 41; x + 1' | pnpm --silent start
-undefined
 42
 ```
 
 ## Try
 
-```ts
-const point: { x: number; y: number } = { x: 1, y: 2 };
-point.console.lo; // the popup lists x and y, then what every object has // Tab completes log
-Math.max; // the footer: function max, 2 parameters
-const data = await Promise.resolve([1, 2, 3]);
-data.map((n) => n * 2);
-function greet(name: string): string {
-  // Enter holds the line: the brace is open
-  return `hello ${name}`;
+```text
+const point: { x: number; y: number } = { x: 1, y: 2 }
+point.            the popup lists x and y, then what every object has
+console.lo        Tab completes log
+Math.max          the footer says: function max, 2 parameters
+const data = await Promise.resolve([1, 2, 3])
+data.map(n => n * 2)
+function greet(name: string): string {      Enter holds the line: the brace is open
+  return `hello ${name}`
 }
-greet('node');
+greet('node')
 ```
 
 ## What it does
@@ -47,8 +46,14 @@ greet('node');
 - **Top-level `await` works.** A line that has one runs as the body of an async function,
   with the declarations above the `await` written as assignments so that they stay: the
   binding is then a global and not a `const`, so it can be assigned to and declared
-  again, and a line made of declarations prints `undefined` where `node` prints the last
-  expression. A pattern that nests (`{ a: { b } }`) above an `await` is refused.
+  again, a line made of declarations prints `undefined` where `node` prints the last
+  expression, a `var` below the top level (`if (x) { var y = await z }`) is not kept, and a
+  function declared after the `await` that calls it is not hoisted. A pattern that nests
+  (`{ a: { b } }`) above an `await` is refused.
+- **A promise a line evaluates to is printed, not waited for**, as in `node`: `Promise.resolve(3)`
+  is `Promise { 3 }`. Only an `await` in the line waits, and an `await` on a promise that never
+  settles ends the process with the warning Node gives for one, since nothing is left to keep it
+  alive while a line runs.
 - **Completion** is the properties of what is before a `.`, own first and then each
   prototype's, with what each holds beside it; a bare name completes from the context's
   globals, earlier declarations and the keywords; `.` at the start of a line completes the

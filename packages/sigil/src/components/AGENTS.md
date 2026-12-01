@@ -17455,7 +17455,10 @@ is where a schema meets it.
   terminal Ctrl-S is the flow-control key `XOFF`, which raw mode turns off (`libuv` clears
   `IXON`), so it reaches the REPL; a terminal in cooked mode never does, and the line mode
   has no keys at all. Priority 1 in the key help beside Ctrl-R, so it is the first thing a
-  narrow terminal drops. Pinned by the `Ctrl-S` block in `repl.test.ts`: first and second
+  narrow terminal drops. **An embedded `Repl()` takes Ctrl-S**: like Ctrl-R it is the line's
+  and is not passed on, so a full-screen app that binds Ctrl-S to save loses it while the line
+  has the focus. No example does, and there is no opt-out; the app that wants the key puts its
+  binding on something that has the focus when the line does not. Pinned by the `Ctrl-S` block in `repl.test.ts`: first and second
   press, turning a Ctrl-R round, no newer match, backspace looking again from the oldest,
   Enter not running the match, Escape, and case. `examples/ts-repl` is the caller that asked
   for it.
@@ -17471,8 +17474,10 @@ is where a schema meets it.
   node, and a held row is a box of runs after its prompt, which is what made it possible; a
   run is a `white-space: pre` text with its width fixed, so a line is drawn as wide as it was.
   Tokens are per code unit and a control character is taken out **per run**, after the
-  boundaries are found, so `clean()` cannot move one; a boundary never falls between the halves
-  of a surrogate pair. **The dim suggestion is not highlighted**, since it is not what was
+  boundaries are found, so `clean()` cannot move one; a boundary never falls inside a grapheme
+  cluster (a hook that changes token per code unit would otherwise draw an accent and its letter
+  as two fixed-width texts and lose the accent, or split a joined emoji; found by review round 1
+  of SIG-716), which `boundary()` settles for text that is not ASCII. **The dim suggestion is not highlighted**, since it is not what was
   typed and a keyword-coloured ghost reads as a promise. The last text and its tokens are kept,
   so a draw that only moved the caret does not ask again (asserted by counting). The submitted
   line is drawn in the same colours when the region is given up, which is what the scrollback

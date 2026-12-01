@@ -37,8 +37,12 @@ export interface Property {
   readonly own: boolean;
 }
 
-/** The globals that read a host global when they are read, which the REPL put there. */
-export type Passthrough = ReadonlySet<string>;
+/**
+ * The lazy host globals the REPL put on the context's global as getters, by name, with the
+ * getter it put there: a getter is safe to read only while it is still that function, since
+ * a program can replace it.
+ */
+export type Passthrough = ReadonlyMap<string, () => unknown>;
 
 const NOT_FOUND: Lookup = { found: false, getter: false };
 
@@ -58,16 +62,41 @@ function target(value: unknown): object | undefined {
 /**
  * The first name of a chain.
  *
+ * Looked up the way `member()` looks up the rest: down the global's own prototype chain by
+ * descriptor, a proxy ending it. A name that is nothing on that chain is a lexical binding
+ * (a `const`, a `let`) or nothing, and only then is it evaluated -- by name, which reads a
+ * variable. The chain is checked first because a name that is not on the global's own
+ * properties still resolves through its prototypes, and a getter or a proxy there would run.
+ *
+ * @param global - The context's global object, captured when it was made. It is not
+ *   evaluated again, since a program can rebind `globalThis`.
  * @param context - The REPL's context.
  * @param name - A name in it.
- * @param passthrough - Names the REPL defined as getters on its own, which are safe to read.
+ * @param passthrough - The getters the REPL installed, which are safe to read.
  */
-export function head(context: vm.Context, name: string, passthrough: Passthrough): Lookup {
-  const global = vm.runInContext('globalThis', context) as object;
-  const descriptor = Object.getOwnPropertyDescriptor(global, name);
-  if (descriptor !== undefined && 'get' in descriptor && !passthrough.has(name)) {
-    // a getter the program defined on the global: reading the name would run it
-    return { found: false, getter: true };
+export function head(
+  global: object,
+  context: vm.Context,
+  name: string,
+  passthrough: Passthrough
+): Lookup {
+  let at: object | null = global;
+  while (at !== null) {
+    if (types.isProxy(at)) {
+      return NOT_FOUND;
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(at, name);
+    if (descriptor !== undefined) {
+      if ('value' in descriptor) {
+        return { found: true, value: descriptor.value };
+      }
+      const ours = passthrough.get(name);
+      if (at === global && ours !== undefined && descriptor.get === ours) {
+        return { found: true, value: ours() };
+      }
+      return { found: false, getter: true };
+    }
+    at = Object.getPrototypeOf(at) as object | null;
   }
   try {
     return { found: true, value: vm.runInContext(name, context) };
@@ -103,6 +132,7 @@ export function member(value: unknown, name: string): Lookup {
 
 /** Resolves a chain of names, the first against the context and the rest off the value. */
 export function resolve(
+  global: object,
   context: vm.Context,
   chain: readonly string[],
   passthrough: Passthrough
@@ -111,7 +141,7 @@ export function resolve(
   if (first === undefined) {
     return NOT_FOUND;
   }
-  let found = head(context, first, passthrough);
+  let found = head(global, context, first, passthrough);
   for (const name of rest) {
     if (!found.found) {
       return found;
@@ -224,7 +254,8 @@ function constructorName(value: object): string | undefined {
       'value' in descriptor &&
       typeof descriptor.value === 'function'
     ) {
-      return (descriptor.value as Function).name || undefined;
+      // the name through its own descriptor: a class may declare a static getter for it
+      return data<string>(descriptor.value, 'name') || undefined;
     }
     at = Object.getPrototypeOf(at) as object | null;
   }

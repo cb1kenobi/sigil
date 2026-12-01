@@ -127,7 +127,7 @@ export async function startRepl(options: TsReplOptions = {}): Promise<void> {
         return;
       }
       try {
-        writeOut(format(await session.run(line), level, width));
+        writeOut(format((await session.run(line)).value, level, width));
       } catch (error) {
         writeErr(error instanceof TypeScriptError ? error.message : formatError(error, level));
       }

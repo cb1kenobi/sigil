@@ -2,7 +2,7 @@
   "name": "@ttylabs/example-ts-repl",
   "version": "0.0.0",
   "private": true,
-  "description": "The Node REPL, but TypeScript: highlighted as typed, with property completion and the value's type under the line",
+  "description": "The Node REPL, but TypeScript: highlighted as typed, with property completion and what the value is under the line",
   "type": "module",
   "scripts": {
     "start": "node src/index.ts",

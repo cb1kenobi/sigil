@@ -4169,7 +4169,8 @@ the word, and the arrows mirror, so Up goes into the popup and Down comes back o
 | Ctrl-C     | Clears the line; on an empty one says how to leave, and a second leaves             |
 | Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise                      |
 
-The rest are the text field's keys. `help: true` lists them under the line, from the
+Ctrl-S is the line's, like Ctrl-R: an app that binds it elsewhere (a save) loses it while an
+embedded `Repl()` has the focus. The rest are the text field's keys. `help: true` lists them under the line, from the
 same table that dispatches them.
 
 **`highlight`** draws the line as code while it is typed: it takes `TextArea()`'s
