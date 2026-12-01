@@ -320,6 +320,29 @@ describe('erasing', () => {
     expect(vt.scrollbackLength).toBe(0);
   });
 
+  it('should take the tail of a wide character when an erase takes its head, and the head when it takes the tail', () => {
+    const wide = (): Emulator => {
+      const vt = make(6, 2);
+      vt.write('a' + CJK + 'b');
+      return vt;
+    };
+
+    // EL 1 to the head (column 1): the tail at column 2 must not be left behind
+    const upTo = wide();
+    upTo.write('\x1b[1;2H\x1b[1K');
+    expect(upTo.line(0)?.chars.slice(0, 4)).toEqual([' ', ' ', ' ', 'b']);
+
+    // ECH over `a` and the head
+    const chars = wide();
+    chars.write('\x1b[1;1H\x1b[2X');
+    expect(chars.line(0)?.chars.slice(0, 4)).toEqual([' ', ' ', ' ', 'b']);
+
+    // EL 0 from the tail (column 2): the head at column 1 goes with it
+    const from = wide();
+    from.write('\x1b[1;3H\x1b[K');
+    expect(from.line(0)?.chars.slice(0, 4)).toEqual(['a', ' ', ' ', ' ']);
+  });
+
   it('should erase with the background the pen has set', () => {
     const vt = make(4, 2);
     vt.write('\x1b[44m\x1b[2J');

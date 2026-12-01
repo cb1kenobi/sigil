@@ -154,6 +154,21 @@ describe('TerminalView', () => {
     expect(m.sent).toEqual(['a', '\x1b[A', '\r', '\x1bOA']);
   });
 
+  it('should tell a child that asked about the focus when it gains it', async () => {
+    const m = await mount();
+    await m.write('\x1b[?1004h');
+    await m.focus();
+
+    expect(m.sent).toEqual(['\x1b[I']);
+  });
+
+  it('should not tell a child that did not ask', async () => {
+    const m = await mount();
+    await m.focus();
+
+    expect(m.sent).toEqual([]);
+  });
+
   it('should keep Tab for the child once it has the focus', async () => {
     const m = await mount();
     await m.focus();

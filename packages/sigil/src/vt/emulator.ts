@@ -229,6 +229,8 @@ export class Emulator {
   #wrap = true;
   #wrapPending = false;
   #insert = false;
+  /** Whether the last thing written was a joiner, which the next character may belong to. */
+  #joiner = false;
   #x = 0;
   #y = 0;
 
@@ -507,7 +509,7 @@ export class Emulator {
       }
 
       const width = charWidth(cp);
-      if (width === 0 || this.#joinsPrevious(cp)) {
+      if (width === 0 || ((this.#joiner || isRegional(cp)) && this.#joinsPrevious(cp))) {
         this.#combine(char);
       } else {
         this.#put(char, width);
@@ -552,6 +554,7 @@ export class Emulator {
     if (at === undefined) {
       return;
     }
+    this.#joiner = char === ZWJ;
     const line = this.#lines[at.y];
     const cluster = line.chars[at.x] + char;
     line.chars[at.x] = cluster;
@@ -579,6 +582,24 @@ export class Emulator {
     }
   }
 
+  /**
+   * Blanks a range, and the other half of a wide character the range cuts.
+   *
+   * A range that starts on a tail takes the head with it, and one that ends just
+   * before a tail takes the tail: half a wide character is not something a cell
+   * can hold.
+   */
+  #erase(line: Line, from: number, to: number): void {
+    const end = Math.min(to, this.#cols);
+    if (from > 0 && line.chars[from] === WIDE_TAIL) {
+      line.clear(from - 1, from, this.#pen.bg);
+    }
+    if (end < line.width && line.chars[end] === WIDE_TAIL) {
+      line.clear(end, end + 1, this.#pen.bg);
+    }
+    line.clear(from, end, this.#pen.bg);
+  }
+
   /** Blanks the other half of a wide character that is about to lose one half. */
   #breakWide(line: Line, x: number): void {
     if (line.chars[x] === WIDE_TAIL && x > 0) {
@@ -596,6 +617,7 @@ export class Emulator {
       this.#index();
     }
     this.#wrapPending = false;
+    this.#joiner = false;
 
     if (width === 2 && this.#x === this.#cols - 1) {
       if (!this.#wrap) {
@@ -1066,9 +1088,7 @@ export class Emulator {
         break;
       }
       case 'X': {
-        const to = Math.min(this.#cols, this.#x + this.#n(sequence, 0, 1));
-        this.#breakWide(this.#lines[this.#y], this.#x);
-        this.#lines[this.#y].clear(this.#x, to, this.#pen.bg);
+        this.#erase(this.#lines[this.#y], this.#x, this.#x + this.#n(sequence, 0, 1));
         break;
       }
       case 'Z': {
@@ -1241,15 +1261,12 @@ export class Emulator {
 
   #eraseLine(mode: number): void {
     const line = this.#lines[this.#y];
-    const bg = this.#pen.bg;
     if (mode === 0) {
-      this.#breakWide(line, this.#x);
-      line.clear(this.#x, this.#cols, bg);
+      this.#erase(line, this.#x, this.#cols);
     } else if (mode === 1) {
-      this.#breakWide(line, this.#x + 1);
-      line.clear(0, this.#x + 1, bg);
+      this.#erase(line, 0, this.#x + 1);
     } else if (mode === 2) {
-      line.clear(0, this.#cols, bg);
+      line.clear(0, this.#cols, this.#pen.bg);
     }
   }
 

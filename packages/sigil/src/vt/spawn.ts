@@ -21,6 +21,46 @@
 import type { Emulator } from './emulator.js';
 import { type ChildProcess, spawn } from 'node:child_process';
 
+/**
+ * A function that turns each bare line feed in a stream into a carriage return and a line feed.
+ *
+ * What a terminal's line discipline does to a program's output (`ONLCR`) and a
+ * pipe does not: a program prints `a\nb\n` and a tty makes it `a\r\nb\r\n`. An
+ * emulator is only the display, so fed the pipe's bytes it draws a staircase --
+ * each line starting where the last one ended. A line feed that already has its
+ * carriage return is left alone, including across two reads.
+ */
+function newlines(): (chunk: Uint8Array) => Uint8Array {
+  /** Whether the last byte of the previous read was a carriage return. */
+  let afterReturn = false;
+  return (chunk) => {
+    const start = afterReturn;
+    let previous = start;
+    let extra = 0;
+    for (const byte of chunk) {
+      if (byte === 0x0a && !previous) {
+        extra++;
+      }
+      previous = byte === 0x0d;
+    }
+    afterReturn = previous;
+    if (extra === 0) {
+      return chunk;
+    }
+    const out = new Uint8Array(chunk.length + extra);
+    let at = 0;
+    previous = start;
+    for (const byte of chunk) {
+      if (byte === 0x0a && !previous) {
+        out[at++] = 0x0d;
+      }
+      out[at++] = byte;
+      previous = byte === 0x0d;
+    }
+    return out;
+  };
+}
+
 export interface SpawnInEmulatorOptions {
   /** Where the child runs. Defaults to the working directory. */
   cwd?: string;
@@ -118,8 +158,10 @@ export function spawnInEmulator(
 
   // two pipes into one screen have no order between them, which is the one thing
   // a pty gives that this cannot: the interleaving is whatever the kernel read first
-  child.stdout?.on('data', (chunk: Uint8Array) => emulator.write(chunk));
-  child.stderr?.on('data', (chunk: Uint8Array) => emulator.write(chunk));
+  const mapOut = newlines();
+  const mapErr = newlines();
+  child.stdout?.on('data', (chunk: Uint8Array) => emulator.write(mapOut(chunk)));
+  child.stderr?.on('data', (chunk: Uint8Array) => emulator.write(mapErr(chunk)));
   const stopReplying = emulator.on('reply', write);
 
   const exited = new Promise<ChildExit>((resolve) => {
@@ -127,7 +169,7 @@ export function spawnInEmulator(
     // `close` rather than `exit`: it comes after both pipes have drained, so the
     // last of what the child wrote is on the screen before anyone is told it ended
     child.once('error', (error) => {
-      emulator.write(`\r\n${String(error.message)}\r\n`);
+      emulator.write(`${error.message}\r\n`);
       ended = { code: null, signal: null };
     });
     child.once('exit', (code, signal) => {
