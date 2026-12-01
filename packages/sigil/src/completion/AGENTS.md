@@ -1898,7 +1898,8 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   `\cX`, zsh's `\C-` and `\M-` -- stays as typed, where each shell has its own
   answer, bytes wait across adjacent `$'...'` parts as they do in a shell, a NUL
   from `\x00` is kept in the value where bash truncates at it (so `quoteWord()`
-  of a string holding one round trips), and `$"..."` is a `$` and a double-quoted part rather
+  of a string holding one round trips through this reader, and not through bash;
+  see "A NUL is written and not refused" below), and `$"..."` is a `$` and a double-quoted part rather
   than a translated string.
 - **The `TextDecoder` keeps a byte order mark.** `new TextDecoder()` drops a
   leading U+FEFF, which is itself a format character that `quoteWord()` writes as
@@ -1980,8 +1981,8 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   **Which shells** is every `bash` and `zsh` the machine has, once each by resolved
   path (`bash` on `PATH`, `/bin/bash`, a Homebrew one), under `LC_ALL=C` and under a
   UTF-8 locale where `locale charmap` says there is one, with the version and the
-  locale in each test's name and a shell that is absent a visible `it.skip`
-  (SIG-740). The ticket was bash 5, which the author's machine did not have: it
+  locale in each assertion's message and a shell that is absent a skipped test that
+  names it (SIG-740, reshaped by SIG-758 below). The ticket was bash 5, which the author's machine did not have: it
   reads `$'...'` differently from bash 3.2 in `\u` and `\U`, which 3.2 leaves as typed, and from
   zsh in `\c`, and a run of `\xNN` is one character or several bytes by the
   locale. `quoteWord()` writes none of the escapes and writes `\xNN` as bytes, so the C
@@ -1992,6 +1993,37 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   digit (`\x` takes two digits, so `a` after it is a letter), a multi-byte
   character, a sequence valid as UTF-8 only together,
   and a literal `\u`, `\U`, `\c` and `\x` in the value.
+
+- **A NUL is written and not refused, and the two shells' answers are pinned
+  (SIG-758).** bash cuts `$'...'` at a NUL and zsh keeps it: `quoteWord('a\0b')` is
+  `'a'$'\x00''b'`, which bash reads as `ab` and zsh as `a\0b`, and in a `$'` context
+  bash reads `a` where zsh reads all three. No argv, file name or environment value
+  can hold a NUL, so there is no spelling the two could agree on and nothing a shell
+  could be given that means it. The choice was refuse or document. Refusing is a
+  `throw` from the function a completion popup calls, over a string that cannot be a
+  real candidate, and it would break the round trip the property test and
+  `splitWords()` rest on (a NUL it is told of is kept, above); a word read short by
+  bash is the lesser answer and is where the difference already lives. So
+  `quoteWord()` is unchanged and its docblock says so, and `a NUL the way the shell
+  does` in `completion-words.test.ts` runs both shells and pins each one's answer, so
+  a shell that changes how it reads one fails there rather than in somebody's prompt.
+- **Shells are found in a `beforeAll`, run isolated, and zsh is installed on
+  Linux CI (SIG-758).** Discovery used to run while the file was collected, so a
+  slow `which` or a shell that hung was collection's failure and a missing shell
+  was a decision made before any test existed. It is a `beforeAll` now, and each
+  test per shell kind calls `context.skip()` naming what was not found, so a
+  runner that lost bash or zsh reads as a skip with the reason. The per-shell
+  test names of SIG-740 went with it -- one test loops over every bash or zsh
+  found, and the failing one is named in the assertion message, with the
+  version, the path and the locale. Isolation is `zsh -f` and, for bash, a spawn
+  environment without `BASH_ENV`, `ENV`, `SHELLOPTS` and `BASHOPTS`: a runner's
+  profile can set any of them and change what a shell reads, and `should not read
+  the runner's own startup files` points each at a script that prints, so the
+  answer is `ok` only while they are kept out. Measured: without `-f` this
+  machine's own zsh start-up files failed twelve of this file's tests. The Ubuntu
+  runner image has no zsh, so `.github/workflows/test.yml` installs it on Linux
+  and the Linux assertion that fails when no bash 5 was found asks for a zsh too.
+  macOS has both, and Windows runs neither.
 
 ### What can be typed here, asked by the shell scripts and the REPL alike (SIG-713)
 
