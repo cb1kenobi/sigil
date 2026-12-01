@@ -7758,7 +7758,9 @@ constant or content that shrank under a valid offset is brought back to the end 
 content by the frame that laid it out, before anything is drawn -- and `scrollTo(0,
 Number.MAX_SAFE_INTEGER)` is therefore a way to say "the end" that holds for content added
 in the same tick. The correction is a scroll like any other, so `onScroll` hears it. It is
-the scroll box's own, and a bare `arrange()` dispatches nothing.
+the scroll box's own, and a bare `arrange()` dispatches nothing. Content that is emptied for
+a frame and refilled lands at the top, since the offset was past the end of what was there:
+refresh a list in place to keep the reader's place.
 
 A `rows` list keys its rows on their index unless it is given `key(index)`, and
 then a built row is kept while its key is anywhere in the window -- moved, not

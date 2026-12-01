@@ -1098,6 +1098,23 @@ not building it addresses the 72ms." This is not building it.
   already a defect, and nothing in any other. Not a box that is `display: none`, whose
   content laid out at nothing and whose range is zero: it keeps the offset it had.
 
+  **What the clamp costs, stated so nobody finds it by surprise.** Content that passes
+  through a short state loses the reader's place: a list refreshed by clearing it for a
+  frame, or children swapped for a "loading" line and back, lands at the top, where it
+  used to keep an offset that drew nothing meanwhile. That is the "shrank, so brought
+  back" rule doing what it says, and an app that refreshes in place keeps its place by
+  not emptying the box. The correction is made inside the frame's four passes, so a
+  frame that spends them all on other handlers can still paint the empty box once and
+  correct it on the next; nothing loops. A windowed `rows` list with no declared
+  `rows.width` is clamped on y only: its x range is the widest row that happens to be
+  built, so it moves with the window, which is the limitation `ScrollRows.width`
+  already records and not one to turn into a snap to the widest row seen. An offset of
+  `Infinity` lays out as a range of `NaN`, which nothing compares against, so it is first
+  brought to `Number.MAX_SAFE_INTEGER` and the next layout has a range to clamp to. And
+  `tail`'s follow is asked before the clamp: the clamp writes through `onScroll`, which
+  reads the offset against the grown range, and a clamp of x in the frame content grew
+  recorded a pause nobody asked for.
+
   **`tail` is the same hook and one line of `onScroll`.** `onLayout` is the only thing a
   box built from `children` can hear its content grow with: the wrapper inside the
   viewport is squeezed to the room there is, so its size never moves, and the caller's

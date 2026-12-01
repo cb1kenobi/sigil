@@ -1751,13 +1751,15 @@ describe('a scroll box past the end of its content (SIG-750)', () => {
   function over(
     count: number,
     extra: Partial<ScrollBoxProps> = {},
-    props: Record<string, number | string> = {}
+    props: Record<string, number | string> = {},
+    first?: () => Element
   ): { column: Element; host: Element; view: Element } {
     let column: Element | undefined;
     const host = ScrollBox({
       children: () => {
         column = box(
           { 'flex-direction': 'column' },
+          ...(first ? [first()] : []),
           ...Array.from({ length: count }, (_, i) => text(`r${i}`, { id: `r${i}` }))
         );
         return column;
@@ -1836,6 +1838,55 @@ describe('a scroll box past the end of its content (SIG-750)', () => {
     });
 
     expect(seen(host)).toStrictEqual(['r10', 'r11', 'r12', 'r13']);
+  });
+
+  it('should not NaN the offset when it was given Infinity, and should end at the end', () => {
+    // an offset of Infinity lays out as a range of NaN, which compares false with
+    // everything: it was left in place, drawn blank, and cost every pass of the frame
+    const { host, view } = over(COUNT);
+    view.scrollTo(0, Number.POSITIVE_INFINITY);
+    expect(seen(host)).toStrictEqual(['r16', 'r17', 'r18', 'r19']);
+    expect(view.scroll?.y).toBe(COUNT - 4);
+  });
+
+  it('should leave the x offset of a windowed list with no declared width alone', () => {
+    // its x range is the widest row built, which moves with the window, so a
+    // vertical scroll must not snap a horizontal one back to the widest row seen
+    const host = ScrollBox({
+      axis: 'both',
+      props: { height: 4, width: 12 },
+      rows: { count: 40, height: 1, row: (i) => text(i === 0 ? 'x'.repeat(40) : `r${i}`) },
+      scrollbar: false,
+    });
+    const view = viewportIn(host);
+    seen(host);
+    view.scrollTo(20, 0);
+    seen(host);
+    view.scrollTo(20, 10);
+    seen(host);
+    expect(view.scroll).toStrictEqual({ x: 20, y: 10 });
+  });
+
+  it('should keep following when a clamp of the other axis lands in the frame content grew', () => {
+    // the clamp writes through `onScroll`, which read the offset against the grown
+    // range and recorded a pause the reader never asked for
+    const following = new State(true);
+    let wide: Element | undefined;
+    const { column, host, view } = over(
+      COUNT,
+      { axis: 'both', tail: following },
+      {},
+      () => (wide = text('w'.repeat(30), { id: 'wide' }))
+    );
+    seen(host);
+    view.scrollTo(10, scrollRange(view).y);
+    seen(host);
+    wide!.remove();
+    column.append(text('n1', { id: 'n1' }), text('n2', { id: 'n2' }));
+    seen(host);
+    expect(view.scroll?.x).toBe(0);
+    expect(following.get()).toBe(true);
+    expect(seen(host)).toStrictEqual(['r18', 'r19', 'n1', 'n2']);
   });
 
   it('should keep the offset of a box that was hidden, whose content laid out at nothing', () => {

@@ -797,8 +797,11 @@ export function ScrollBox(props: ScrollBoxProps): Element {
   const follow = tail === undefined || tail === false ? undefined : wireTail(viewport, tail);
   // the clamp and the follow are both answers to a layout, which is the only thing
   // that knows how far the content reaches: see `keepInRange()`
-  const keep = keepInRange(viewport);
-  viewport.onLayout = (): boolean => keep() || follow?.layout() === true;
+  // the follow asked first: a clamp of the other axis in the same frame as growth
+  // writes through `onScroll`, which would read the offset against the grown range
+  // and record a pause nobody asked for
+  const keep = keepInRange(viewport, !(props.rows && props.rows.width === undefined));
+  viewport.onLayout = (): boolean => follow?.layout() === true || keep();
 
   // the viewport's two hooks are the scroll box's, and each runs the window first
   // and the caller's hook after it. That order is the contract the two props
@@ -809,7 +812,8 @@ export function ScrollBox(props: ScrollBoxProps): Element {
   // had to learn again.
   //
   // Installed only where something listens, so a plain `children` box carries
-  // neither hook and is not collected by `arrange()` at all
+  // neither of these two hooks. It does carry `onLayout`, for the clamp, which costs a
+  // `scrollRange()` per box per layout
   if (sync || onScroll || follow) {
     viewport.onScroll = (): void => {
       sync?.();
@@ -925,10 +929,11 @@ function wireTail(
  * the reader was every time it was hidden.
  *
  * @param viewport - The clipping box.
+ * @param across - Whether the x offset is clamped too.
  * @returns What `onLayout` calls: whether the offset moved or a second look is
  *   wanted, which are both a layout to ask for.
  */
-function keepInRange(viewport: Element): () => boolean {
+function keepInRange(viewport: Element, across: boolean): () => boolean {
   /** The offset and range a layout last found out of range, so a second can agree. */
   let seen: string | undefined;
   return (): boolean => {
@@ -937,8 +942,21 @@ function keepInRange(viewport: Element): () => boolean {
       seen = undefined;
       return false;
     }
+    // an offset of `Infinity` lays out as a range of `NaN`, which nothing can be
+    // compared against: bring it to a number first, and the next layout has a range
+    if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) {
+      seen = undefined;
+      viewport.scrollTo(
+        Number.isFinite(at.x) ? at.x : Number.MAX_SAFE_INTEGER,
+        Number.isFinite(at.y) ? at.y : Number.MAX_SAFE_INTEGER
+      );
+      return true;
+    }
     const max = scrollRange(viewport);
-    if (at.x <= max.x && at.y <= max.y) {
+    // the x range of a windowed list with no declared `rows.width` is the widest row
+    // that happens to be built, so it moves with the window and is not one to clamp to
+    const maxX = across ? max.x : Number.POSITIVE_INFINITY;
+    if (at.x <= maxX && at.y <= max.y) {
       seen = undefined;
       return false;
     }
@@ -948,7 +966,7 @@ function keepInRange(viewport: Element): () => boolean {
       return true;
     }
     seen = undefined;
-    viewport.scrollTo(Math.min(at.x, max.x), Math.min(at.y, max.y));
+    viewport.scrollTo(Math.min(at.x, maxX), Math.min(at.y, max.y));
     return true;
   };
 }
