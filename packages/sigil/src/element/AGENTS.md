@@ -52,7 +52,9 @@ the entry it belongs to.
   every colour a sheet or a prop names is one the destination can emit before
   paint reads it -- and a `raw` is the one thing that paints colours nobody
   declared, worked out from the box layout gave it, which an image is thousands
-  of. `settleStyles()` writes `Element.colorLevel` beside `style` from the
+  of. `settleStyles()` writes `Element.colorLevel` beside `style` -- for the elements
+  `Update.settled` names, not `paint`, since an element with no colour in its
+  style resolves equal at every depth (SIG-392) -- from the
   `CascadeResult` the restyler kept, which is where the cascade already put the
   depth, so the two are one answer and cannot describe different frames. The
   alternative was the `opts.colorLevel ?? ansi.level` every string facade takes,
