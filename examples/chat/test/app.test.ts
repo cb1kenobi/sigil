@@ -718,6 +718,8 @@ describe('completeCommand()', () => {
     expect(completeCommand('hello', 5, signal)).toBeUndefined();
     expect(completeCommand(' /clear', 7, signal)).toBeUndefined();
     expect(completeCommand('', 0, signal)).toBeUndefined();
+    // the caret at the start of a message is at the start of a word that is not a command
+    expect(completeCommand('hello', 0, signal)).toBeUndefined();
   });
 
   it('should offer the commands that begin with what is typed, for the word the caret is in', () => {
