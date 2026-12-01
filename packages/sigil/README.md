@@ -5691,6 +5691,43 @@ without its formatting, except that a strikethrough keeps its tildes.
 `text()` from `@ttylabs/sigil/element` takes an `href` for the same OSC 8 link on
 anything else.
 
+#### Markdown viewer
+
+```js
+import { MarkdownViewer } from '@ttylabs/sigil/components/markdown-viewer';
+
+const view = MarkdownViewer({ source: changelog, props: { 'flex-grow': 1 } });
+```
+
+A Markdown document in a scrolling pane that **builds only the part in view**.
+`markdownView()` draws the whole document, and what a long one costs is not the
+building but the layout, which a frame runs again over every element whenever any
+text in the tree changes -- 145 ms a key beside a 51 kB file in the editor example.
+`MarkdownViewer` reads the document, takes it apart into pieces -- a block, or one
+**item of a list**, since a long list is one block and most of a long document -- and
+builds the pieces in view and the two spacers that stand in for the rest. A key in
+the editor beside that file is 10 ms, and the preview no longer waits for a pause or
+refuses a large file.
+
+It takes its width from the layout, as `DiffView` does, and draws each piece exactly
+as `markdownView()` draws it in the whole: the same options (`highlight`, `hyperlinks`,
+`baseUrl`, `env` and `platform`), the same classes, and the same rows -- a document
+that fits is the rows `markdown()` prints. `source` is a string, or anything with a
+`get()` or a function, read in an effect so that a changed document is read again;
+the piece at the top of the view stays at the top when it is, and what was measured of
+the pieces that did not change is kept.
+
+What is not exact is how long a piece is before it has been drawn. The layout is the
+only thing that knows, so a piece is held to a guess from its text until it is built,
+and to the height the layout gave it from then on: the scrollbar's length is a
+guess for the part of a long document nobody has scrolled through, and settles as it
+is read. Scrolling up into a piece that has not been drawn keeps what is being read
+where it is rather than letting the page slide. The body is `.sigil-markdown-viewer`
+and each piece `.sigil-markdown-unit`, which also carries `.sigil-markdown-list` for an
+item of one. `markdownView()` is unchanged and is
+still the whole document at once: it returns a tree for a width, which `markdown()`
+renders to a string, and a tree is not something a window can be cut from.
+
 #### Syntax highlighting
 
 ```js

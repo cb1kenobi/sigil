@@ -213,6 +213,10 @@
       "types": "./dist/components/markdown-parse.d.mts",
       "default": "./dist/components/markdown-parse.mjs"
     },
+    "./components/markdown-viewer": {
+      "types": "./dist/components/markdown-viewer.d.mts",
+      "default": "./dist/components/markdown-viewer.mjs"
+    },
     "./components/masked-text": {
       "types": "./dist/components/masked-text.d.mts",
       "default": "./dist/components/masked-text.mjs"

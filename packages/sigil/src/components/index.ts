@@ -88,6 +88,7 @@ export * from './subpaths/diff-view.js';
 export * from './subpaths/highlight.js';
 export * from './subpaths/rule.js';
 export * from './subpaths/markdown-parse.js';
+export * from './subpaths/markdown-viewer.js';
 export * from './subpaths/markdown.js';
 export * from './subpaths/control.js';
 export * from './subpaths/button.js';

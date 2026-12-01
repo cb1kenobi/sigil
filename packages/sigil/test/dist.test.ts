@@ -1176,6 +1176,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/log-stream': [25, 12_625],
   'components/markdown': [365, 186_876],
   'components/markdown-parse': [36, 18_263],
+  // added by SIG-468, measured as 261,492 B over 47 modules when it was: the markdown
+  // module and the scroll box it windows with, and the renderer under that
+  'components/markdown-viewer': [511, 261_492],
   'components/masked-text': [526, 268_996],
   'components/menu': [457, 233_952],
   'components/menubar': [463, 236_981],
