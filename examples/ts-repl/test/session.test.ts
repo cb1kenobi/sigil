@@ -101,6 +101,27 @@ describe('running a line', () => {
     expect(await evaluate('typeof Three')).toBe('function');
   });
 
+  it('should wait for an await followed by a bracket on a line that also declares a function or class', async () => {
+    // a script reads each of these as a call of a function called `await`, which compiles
+    await evaluate('function four() { return 4 }; const fourth = await (Promise.resolve(four()))');
+    await evaluate('class Five {}; const fifth = await (Promise.resolve(5))');
+    await evaluate('function six() {}\nconst sixth = await [Promise.resolve(6)][0]');
+
+    expect(await evaluate('[fourth, fifth, sixth]')).toEqual([4, 5, 6]);
+    expect(await evaluate('[typeof four, typeof Five, typeof six]')).toEqual([
+      'function',
+      'function',
+      'function',
+    ]);
+    // inside the body the `await` is the function's own, and the line runs as written: its
+    // `const` stays one, where a lifted line would have made it a global to assign to
+    await evaluate(
+      'async function seven() { return await (Promise.resolve(7)) }; const eighth = 8'
+    );
+    expect(await evaluate('await seven()')).toBe(7);
+    await expect(session.run('const eighth = 9')).rejects.toThrow(/already been declared/);
+  });
+
   it('should give an undeclared declarator undefined beside one that has a value', async () => {
     await evaluate('let a1, b1 = await Promise.resolve(2)');
 
