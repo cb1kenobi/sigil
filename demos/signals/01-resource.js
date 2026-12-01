@@ -53,7 +53,7 @@ await sleep(250);
 stop();
 results.dispose();
 
-console.log('\na search that fails keeps the last answer, and says why:');
+console.log('\na search that fails says why, and the next one clears it:');
 const word = new State('abc');
 const failing = resource(
   () => word.get(),

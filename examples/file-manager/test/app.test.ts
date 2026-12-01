@@ -607,12 +607,14 @@ for (const [syntax, App] of [
         // answer is the resource and not the loader looking at its signal
         const { root, work } = workspace();
         let above = 0;
+        let reached = false;
         const m = await mount(App, work, {
           wrap: (files) => ({
             ...files,
             list: async (dir) => {
               const entries = await files.list(dir);
               if (dir === work && ++above === 2) {
+                reached = true;
                 await new Promise((resolve) => setTimeout(resolve, 100));
               }
               return entries;
@@ -620,9 +622,12 @@ for (const [syntax, App] of [
           }),
         });
         await m.term.press('l');
-        // long enough for the `docs` read to have started, which is not at the key
-        // but at the frame after it: pressed together the two keys are one change
-        await new Promise((resolve) => setTimeout(resolve, 40));
+        // until the `docs` read is at its slow listing, which is not at the key but
+        // a frame after it: pressed together the two keys would be one change
+        for (let waited = 0; !reached && waited < 2000; waited += 5) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        expect(reached).toBe(true);
         await m.term.press('h');
         await m.settle();
         await new Promise((resolve) => setTimeout(resolve, 150));

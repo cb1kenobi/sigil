@@ -368,8 +368,9 @@ export function createModel(): Model {
   const reload = (): void => go(dir.get());
 
   // -- the preview ------------------------------------------------------------
-  // holding `j` down asks for a preview per row: each one aborts the read before
-  // it, and the pane keeps the last preview until the next one lands
+  // holding `j` down asks for a preview per row: a read that was overtaken is
+  // dropped when it lands, and the pane keeps the last preview until the next one
+  // does. `readPreview()` takes no signal, so an overtaken read runs to its end
   const previewing = createResource(
     () => {
       const entry = currentEntry();

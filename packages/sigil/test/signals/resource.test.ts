@@ -1,5 +1,5 @@
 import { createResource, createRoot } from '../../src/renderer/index.js';
-import { effect, resource, State } from '../../src/signals/index.js';
+import { createEffects, effect, resource, State } from '../../src/signals/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 interface Deferred<T> {
@@ -88,6 +88,30 @@ describe('resource', () => {
     await settled();
     expect(res.get()).toBe('B');
     expect(res.pending()).toBe(false);
+  });
+
+  it('should drop an answer that lands after the key changed but before the effect ran', async () => {
+    // a frame scheduler runs the effect up to a frame after the write, and the old
+    // key's answer can land in between
+    const scope = createEffects();
+    const queued: (() => void)[] = [];
+    scope.setScheduler((run) => queued.push(run));
+    const key = new State('a');
+    const { calls, load } = loader();
+    const res = resource(() => key.get(), load, { effect: scope.effect });
+    stops.push(res.dispose);
+    key.set('b');
+    calls[0]!.answer.resolve('A');
+    await settled();
+    expect(res.get()).toBeUndefined();
+    expect(res.pending()).toBe(true);
+    for (const run of queued.splice(0)) {
+      run();
+    }
+    expect(calls.map((call) => call.key)).toEqual(['a', 'b']);
+    calls[1]!.answer.resolve('B');
+    await settled();
+    expect(res.get()).toBe('B');
   });
 
   it('should abort the load it superseded, and only that one', async () => {

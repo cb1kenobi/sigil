@@ -106,9 +106,28 @@ export function resource<K, V>(
     snap.set({ ...untrack(() => snap.get()), ...change });
   };
 
-  /** A load that lands is only the answer while its controller has not been aborted. */
-  const settle = (controller: AbortController, change: Partial<Snapshot<V>>): void => {
-    if (!controller.signal.aborted) {
+  const same = options.equals ?? Object.is;
+  /**
+   * Whether the key has moved on from the one a load started with. The effect
+   * that would abort the load has not necessarily run yet -- under a frame
+   * scheduler it is up to a frame away -- so an answer landing in that gap is
+   * for a key nobody wants any more, and is dropped here. A key that throws now
+   * is also moved on: the effect will say so when it runs.
+   */
+  const moved = (wanted: K): boolean => {
+    try {
+      return !same(
+        untrack(() => keyed.get()),
+        wanted
+      );
+    } catch {
+      return true;
+    }
+  };
+
+  /** A load that lands is only the answer while its controller is not aborted and its key is the key. */
+  const settle = (controller: AbortController, wanted: K, change: Partial<Snapshot<V>>): void => {
+    if (!controller.signal.aborted && !moved(wanted)) {
       write({ ...change, pending: false });
     }
   };
@@ -136,12 +155,12 @@ export function resource<K, V>(
       try {
         loading = load(wanted, controller.signal);
       } catch (thrown) {
-        settle(controller, { error: reason(thrown) });
+        settle(controller, wanted, { error: reason(thrown) });
         return;
       }
       Promise.resolve(loading).then(
-        (answer) => settle(controller, { error: undefined, value: answer }),
-        (thrown: unknown) => settle(controller, { error: reason(thrown) })
+        (answer) => settle(controller, wanted, { error: undefined, value: answer }),
+        (thrown: unknown) => settle(controller, wanted, { error: reason(thrown) })
       );
     });
     return () => controller.abort();

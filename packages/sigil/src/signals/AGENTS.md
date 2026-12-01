@@ -578,14 +578,20 @@ graph is underneath. The decisions, each of which was a "to settle" on the ticke
   than cleared when it starts -- a held error is the same rule as a held value --
   and `pending()` is what says one is running. A rejection with `undefined` is
   replaced by an `Error`, because `error() !== undefined` is how a caller asks.
-  An effect that has to react to a failure reads `error()`; one that reads
+  An effect that has to react to a failure reads `error()`, which notifies by
+  `Object.is` -- two failures with one primitive reason are one change; one that reads
   `get()` in a tracked scope is being handed a throw, as it would be by a
   `Computed`.
 - **A superseded load never reports, and "superseded" is one fact.** Each run of
   the effect owns one `AbortController`, and the effect's cleanup aborts it, which
   runs before the next run and at disposal. A load that lands is the answer only
   if its controller was not aborted, so there is no counter, no token and no
-  `disposed` flag: aborted is exactly superseded or disposed. It is dropped
+  `disposed` flag: aborted is exactly superseded or disposed -- plus one more
+  test, because the effect that aborts runs up to a frame after the key changed
+  under the renderer: a load that lands in that gap is dropped if the key has
+  moved on from the one it started with (`moved()`, which reads the key
+  untracked), found in review. `pending()` is still `false` in that gap, since
+  nothing has started the next load. It is dropped
   whether it resolved, rejected -- `AbortError` included -- or never looked at
   the signal. The signal fires on a load that has already finished too, when it
   is superseded or the owner goes; the loader may hold it past its own promise,

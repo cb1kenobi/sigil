@@ -9104,9 +9104,13 @@ text.dispose();
 `fs`, `fetch` and `child_process` all take. What a superseded load answers is
 dropped whether it resolved, rejected, or ignored the signal, so no counter and
 no "am I still mounted" check is needed after an `await`. `get()` throws what the
-last load threw, as a `Computed` does; the held value comes back with the next
-load that succeeds. Pass `{ initial }` for something other than `undefined` before
-the first answer.
+last load threw, as a `Computed` does, and goes on throwing until a later load
+succeeds and replaces it. `error()` is the way to read a failure without the
+throw; it notifies by `Object.is`, so two failures with one primitive reason do
+not notify twice. Pass `{ initial }` for something other than `undefined` before
+the first answer. `pending()` turns true when the effect starts the load, which
+under the renderer is the frame after the key changed; an answer for the old key
+that lands before then is dropped all the same.
 
 Tracking is the key's: only what `key()` reads starts a load, which is why there
 are two functions rather than one `async` body, where everything after the first
