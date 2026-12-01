@@ -265,7 +265,8 @@ for (const [syntax, root] of [
         const text = (reply?.lines ?? []).join('\n');
         expect(text).toContain('Each call resets the timer');
         expect(text).not.toContain('**');
-        expect(text).toContain('• ');
+        // a bullet, which is an asterisk where the terminal cannot be trusted with the glyph
+        expect(text).toMatch(/^[•*] Each call resets/m);
         // a code line wider than the bubble is folded to it, and so no row is cut at the edge
         expect(reply?.cut, 'rows with a side missing').toBe(0);
         expect(text).toContain('export function debounce');
@@ -275,20 +276,22 @@ for (const [syntax, root] of [
         const chat = await mount(root, { colorLevel: 3, columns: 80, rows: 40 });
         await chat.say('write me some code');
 
-        // `Args` is a type, which the lexer marks and a plain accent would not tell from
-        // the rest of its line
-        expect(chat.term.output).toContain(`${ESC}[33mArgs`);
+        // yellow is a type, which the lexer marks and nothing else here is drawn in: the
+        // accent a code block is drawn in without one is cyan. Not the word `Args`, which
+        // arrives in pieces and so may be written in two
+        expect(chat.term.output).toContain(`${ESC}[33m`);
       });
 
       it('should show the reply growing, and not all at once', async () => {
-        const chat = await mount(root, { pace: 12 });
+        const chat = await mount(root, { pace: 25 });
         await chat.type('hello');
         await chat.press(KEYS.enter);
 
         const early = await chat.until((s) => s.includes('canned'), 'the first words');
-        expect(early).not.toContain('Try asking for');
+        // the last paragraph, a second away at this pace
+        expect(early).not.toContain('Or type /help');
         expect(early, 'the line says a reply is arriving').toContain(REPLYING_HINT);
-        const late = await chat.until((s) => s.includes('Try asking for'), 'the rest');
+        const late = await chat.until((s) => s.includes('Or type /help'), 'the rest');
         // a screen is as long as it is whatever is on it, so it is the words that are counted
         expect(late.replaceAll(/\s/g, '').length).toBeGreaterThan(
           early.replaceAll(/\s/g, '').length
@@ -298,11 +301,11 @@ for (const [syntax, root] of [
       });
 
       it('should answer a message sent while a reply is arriving once it has finished', async () => {
-        const chat = await mount(root, { pace: 4, rows: 50 });
+        const chat = await mount(root, { pace: 20, rows: 50 });
         await chat.type('hello');
         await chat.press(KEYS.enter);
         await chat.until((s) => s.includes('canned'), 'the first words');
-        await chat.type('and a table please');
+        await chat.type('table');
         await chat.press(KEYS.enter);
         // yours is in the transcript at once, under a reply that has not finished, and the
         // answer to it is not begun: one reply at a time
@@ -310,32 +313,35 @@ for (const [syntax, root] of [
         expect(chat.screen()).not.toContain('thinking...');
         await chat.idle();
 
-        const rows = chat.rows();
-        const found = bubbles(rows);
+        const found = bubbles(chat.rows());
         // yours, the reply to it, then the one sent in the middle and the reply to that
         expect(found.map((b) => b.lines.join(' ').slice(0, 12))).toEqual([
           'hello',
           'Hello! I am ',
-          'and a table ',
+          'table',
           'Here is how ',
         ]);
       });
 
       it('should stop a reply on Escape, say so, and go on to the next message', async () => {
-        const chat = await mount(root, { pace: 10, rows: 50 });
-        await chat.type('hello');
+        // a reply that is hundreds of pieces long, so that the end of it is seconds away
+        // whatever the machine; the next is the short model's, which is a paragraph
+        const chat = await mount(root, { pace: 40, rows: 60 });
+        await chat.type('write me some code');
         await chat.press(KEYS.enter);
-        await chat.until((s) => s.includes('canned'), 'the first words');
-        await chat.type('table');
+        await chat.until((s) => s.includes('debounce'), 'the first words');
+        await chat.type('/model sigil-mini');
+        await chat.press(KEYS.enter);
+        await chat.type('hello');
         await chat.press(KEYS.enter);
         await chat.press(KEYS.escape);
         const done = await chat.idle();
 
         expect(done).toContain('sigil-1 (stopped)');
-        // cut, so the end of the greeting is not there
-        expect(done).not.toContain('Try asking for');
+        // cut, so the end of the code reply is not there
+        expect(done).not.toContain('leading edge');
         // and the message after it was answered
-        expect(done).toContain('Here is how the three models compare');
+        expect(newest(chat.rows())).toContain('canned and I need no network');
       });
     });
 
@@ -378,7 +384,7 @@ for (const [syntax, root] of [
       });
 
       it('should stay where it is when a queued reply starts under a reader who scrolled up', async () => {
-        const chat = await mount(root, { pace: 6, rows: 24 });
+        const chat = await mount(root, { pace: 15, rows: 24 });
         await chat.say('write me some code');
         await chat.say('hello');
         await chat.type('hello');
