@@ -8,7 +8,7 @@
 /**
  * Every message the framework itself can print, keyed on its English.
  *
- * 323 keys, which is what a catalog has to carry to translate sigil's own
+ * 324 keys, which is what a catalog has to carry to translate sigil's own
  * output whole. `sigil check` reads this to say which of them an app's
  * catalogs are missing -- and the other way round, so a reworded English
  * sentence shows up as one missing key and one orphan rather than as silence.
@@ -39,6 +39,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'A new version of {0} is available: {1} → {2}',
   'Added a block to {0}',
   'Alias:',
+  'Answer a script asking what can be typed',
   'Answer {0} or {1}',
   'Arguments:',
   'Back to the top',

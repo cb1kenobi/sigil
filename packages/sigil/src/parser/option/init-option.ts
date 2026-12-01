@@ -48,7 +48,7 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
 
   const long = new Set<string>();
   const short = new Set<string>();
-  let isFlag = !opt.hint && !Array.isArray(opt.choices);
+  let isFlag = !opt.hint && !Array.isArray(opt.choices) && opt.complete === undefined;
 
   if (opt.format !== undefined) {
     const parts =
@@ -204,6 +204,14 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
   if (opt.choices !== undefined) {
     if (!Array.isArray(opt.choices)) {
       throw new TypeError('Expected option choices to be an array');
+    }
+    opt.hint ??= 'value';
+  }
+
+  // like `choices`, a source says the option has a value to suggest
+  if (opt.complete !== undefined) {
+    if (typeof opt.complete !== 'function') {
+      throw new TypeError('Expected option complete to be a function');
     }
     opt.hint ??= 'value';
   }

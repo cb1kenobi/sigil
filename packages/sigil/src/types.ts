@@ -183,9 +183,55 @@ export type Transformer = <T>(value: T, state: ParseState) => Promise<T | unknow
  */
 export type DescThunk = () => string;
 
+/**
+ * What a completion source is handed (SIG-753).
+ *
+ * The words and the value, and nothing that needs a parse: a line being typed has
+ * no `argv` yet, because its required options and arguments are exactly what is
+ * not there. A source that wants one of them -- the zone already typed, for a list
+ * of the instances in it -- reads it out of `words`.
+ */
+export interface CompleteContext {
+  /**
+   * Aborts when the answer is no longer wanted: the line moved on, or the
+   * source took longer than the time a completion is given. A source that holds
+   * a connection or a timer should let go of it on this.
+   */
+  readonly signal: AbortSignal;
+  /**
+   * The value typed so far, up to the cursor: the quoting taken off, and for
+   * `--opt=va` only the `va`. A source may use it to ask for less, and need not --
+   * the candidates are narrowed to what begins with it either way.
+   */
+  readonly typed: string;
+  /**
+   * The words of the line before the one being completed, quoting taken off and
+   * the program's name left out: `['compute', 'instances', 'describe']`.
+   */
+  readonly words: readonly string[];
+}
+
+/**
+ * Supplies the values a completion offers, at the time it is asked for (SIG-753).
+ *
+ * Sync or async. Whatever is not a string is dropped, and a source that throws,
+ * rejects or takes too long offers nothing of its own. See
+ * `packages/sigil/src/completion/AGENTS.md` for how it combines with `choices`
+ * and what a shell script does with it.
+ */
+export type CompleteSource = (
+  ctx: CompleteContext
+) => readonly unknown[] | Promise<readonly unknown[]>;
+
 export interface Argument {
   [key: string]: unknown; // custom data
   choices?: readonly unknown[];
+  /**
+   * Suggests values for a completion menu, from data that is not known until it
+   * is asked for. It suggests and never validates: `choices` is what a value is
+   * checked against.
+   */
+  complete?: CompleteSource;
   default?: unknown;
   /** What the argument is for, as help prints it. See {@link DescThunk}. */
   desc?: string | DescThunk;
@@ -631,6 +677,12 @@ export interface Option {
   [key: string]: unknown; // custom data
   alias?: string | string[];
   choices?: readonly unknown[];
+  /**
+   * Suggests values for a completion menu, from data that is not known until it
+   * is asked for. It suggests and never validates: `choices` is what a value is
+   * checked against. Like `choices`, it makes an option take a value.
+   */
+  complete?: CompleteSource;
   default?: unknown;
   /** What the option is for, as help prints it. See {@link DescThunk}. */
   desc?: string | DescThunk;

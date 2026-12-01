@@ -174,6 +174,21 @@ for (const [syntax, root] of [
       expect(help).toContain('F1 full help');
     });
 
+    it('should open the menu on the instances the world holds, and complete one with Tab', async () => {
+      const shell = await mount(root);
+
+      await shell.type('compute instances describe ba');
+      await shell.until((s) => s.includes('batch-1'), 'the menu');
+      expect(shell.screen()).not.toContain('web-1');
+      await shell.press(KEYS.tab);
+
+      const screen = await shell.until(
+        (s) => s.includes('cloud> compute instances describe batch-1'),
+        'the completed name'
+      );
+      expect(screen).toContain('cloud> compute instances describe batch-1');
+    });
+
     it("should list an option's choices in the pane once the cursor is on its value", async () => {
       const shell = await mount(root);
 

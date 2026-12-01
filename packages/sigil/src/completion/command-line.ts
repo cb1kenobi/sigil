@@ -58,10 +58,12 @@ import { escapeControls } from '../util/escape-controls.js';
 import { topicSeparator } from '../util/topic.js';
 import {
   type CompletionOption,
+  hasSource,
   offeredChild,
   oneLine,
   optionsOf,
   sortedChildren,
+  valuesAt,
   valuesFor,
 } from './typed.js';
 import { quoteWord, splitWords, wordAt, type WordAt, type WordQuote } from './words.js';
@@ -111,6 +113,8 @@ export interface Reading {
   readonly pending?: Pending;
   /** What the word under the cursor is. */
   readonly slot: Slot;
+  /** The words before the cursor's, quoting taken off, which is what a `complete` source is handed. */
+  readonly words: readonly string[];
 }
 
 /** One part of a usage line, and whether the cursor is on it. */
@@ -179,6 +183,8 @@ export interface CommandLineOptions {
   importModule?: (url: string) => Promise<unknown>;
   /** How long to wait on a command before importing it. Defaults to {@link PAUSE_MS}. */
   pause?: number;
+  /** How long a `complete` source is waited on. Defaults to {@link COMPLETE_TIMEOUT_MS}. */
+  timeout?: number;
   /** The schema, with whatever the REPL added to it. */
   schema: Schema;
   /**
@@ -204,6 +210,14 @@ export interface CommandLine {
   ): Completion | undefined | Promise<Completion | undefined>;
   /** Reads a line against what is loaded now. */
   read(line: string, cursor: number): Reading;
+  /**
+   * The values the slot under the cursor takes, when a `complete` source supplies
+   * them -- which is what a shell script asks the app for, since a script cannot
+   * call one. Waits on the modules the line names, and answers `undefined` where
+   * the slot has no source, so that the script offers what it was written with.
+   * Never rejects: a source that fails offers nothing of its own.
+   */
+  values(line: string, cursor: number, signal: AbortSignal): Promise<readonly string[] | undefined>;
   /** The root the line is read from. */
   readonly root: InternalCommand;
   /**
@@ -228,6 +242,7 @@ export interface CommandLine {
 export async function openCommandLine(opts: CommandLineOptions): Promise<CommandLine> {
   const { importModule, schema } = opts;
   const pause = opts.pause ?? PAUSE_MS;
+  const { timeout } = opts;
   const imports = <T>(body: () => Promise<T>): Promise<T> =>
     withModuleImports(() => {
       useModuleImporter(importModule);
@@ -393,10 +408,44 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
       slot = { kind: 'word', arg: args[positional] ?? (last?.multiple ? last : undefined) };
     }
 
-    return { at, chain, options, pending, slot };
+    return { at, chain, options, pending, slot, words: before };
   }
 
-  function candidates(reading: Reading, cursor: number): Completion | undefined {
+  /**
+   * The declaration whose source supplies the slot's values, when one does.
+   *
+   * @param slot - What the cursor is on.
+   * @returns The option or the argument, or nothing.
+   */
+  function sourced(slot: Slot): InternalOption | InternalArgument | undefined {
+    const decl = slot.kind === 'value' ? slot.option : slot.kind === 'word' ? slot.arg : undefined;
+    return decl !== undefined && hasSource(decl) ? decl : undefined;
+  }
+
+  /**
+   * Asks the slot's source, when it has one.
+   *
+   * @param reading - The line, read.
+   * @param signal - Aborts when the answer is no longer wanted.
+   * @returns The values to offer, or `undefined` where the slot has no source.
+   */
+  function ask(reading: Reading, signal: AbortSignal): Promise<readonly string[] | undefined> {
+    const { slot } = reading;
+    const decl = sourced(slot)!;
+    return valuesAt(decl, {
+      signal,
+      timeout,
+      typed:
+        slot.kind === 'value' ? reading.at.before.slice(slot.prefix.length) : reading.at.before,
+      words: reading.words,
+    });
+  }
+
+  function candidates(
+    reading: Reading,
+    cursor: number,
+    asked?: readonly string[]
+  ): Completion | undefined {
     const { at, slot } = reading;
     if (slot.kind === 'extra') {
       return undefined;
@@ -411,8 +460,14 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
       items.push({ hint, label: token, match, value: prefix + inserted(token, quote) });
     };
 
+    // what the slot's source said, when it has one and has been asked; and
+    // otherwise what the declaration lists, which is the same answer for a slot
+    // with no source and the fallback for one whose source failed
+    const valuesOf = (decl: InternalOption | InternalArgument): readonly string[] =>
+      (sourced(slot) === decl ? asked : undefined) ?? valuesFor(decl.type, decl.choices) ?? [];
+
     if (slot.kind === 'value') {
-      for (const value of valuesFor(slot.option.type, slot.option.choices) ?? []) {
+      for (const value of valuesOf(slot.option)) {
         add(value);
       }
     } else if (slot.kind === 'option') {
@@ -435,7 +490,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
         add(token, oneLine(child.desc));
       }
       if (slot.arg !== undefined) {
-        for (const value of valuesFor(slot.arg.type, slot.arg.choices) ?? []) {
+        for (const value of valuesOf(slot.arg)) {
           add(value);
         }
       }
@@ -457,7 +512,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
   ): Completion | undefined | Promise<Completion | undefined> {
     const reading = read(line, cursor);
     if (reading.pending === undefined) {
-      return candidates(reading, cursor);
+      return finish(reading, cursor, signal);
     }
     return (async () => {
       let next = reading;
@@ -468,8 +523,41 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
         }
         next = read(line, cursor);
       }
-      return candidates(next, cursor);
+      return finish(next, cursor, signal);
     })();
+  }
+
+  /**
+   * The candidates once the line is read: at once where nothing has to be asked,
+   * and after the slot's source where one supplies the values.
+   */
+  function finish(
+    reading: Reading,
+    cursor: number,
+    signal: AbortSignal
+  ): Completion | undefined | Promise<Completion | undefined> {
+    if (sourced(reading.slot) === undefined) {
+      return candidates(reading, cursor);
+    }
+    return ask(reading, signal).then((asked) =>
+      signal.aborted ? undefined : candidates(reading, cursor, asked ?? [])
+    );
+  }
+
+  async function values(
+    line: string,
+    cursor: number,
+    signal: AbortSignal
+  ): Promise<readonly string[] | undefined> {
+    let reading = read(line, cursor);
+    while (reading.pending !== undefined) {
+      await wait(reading.pending, signal);
+      if (signal.aborted) {
+        return undefined;
+      }
+      reading = read(line, cursor);
+    }
+    return sourced(reading.slot) === undefined ? undefined : ask(reading, signal);
   }
 
   function place(line: string, cursor: number): LinePlace {
@@ -562,7 +650,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     };
   }
 
-  return { complete, place, read, root, wait };
+  return { complete, place, read, root, values, wait };
 }
 
 /**

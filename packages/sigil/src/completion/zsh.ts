@@ -61,7 +61,8 @@ import {
   installComment,
   shQuote,
 } from './install.js';
-import type { CompletionCommand, CompletionSpec } from './spec.js';
+import { asksApp, type CompletionCommand, type CompletionSpec } from './spec.js';
+import { LIVE_MARKER } from './typed.js';
 
 /**
  * A string as a zsh single-quoted literal.
@@ -180,7 +181,7 @@ function argArms(spec: CompletionSpec, cands: string): string {
  * @param cands - The name of the array to fill.
  * @returns The arm, or nothing when none of its options takes a value.
  */
-function valueArm(cmd: CompletionCommand, takes: string, cands: string): string {
+function valueArm(cmd: CompletionCommand, takes: string, cands: string, live: string): string {
   const valued = cmd.options.filter((opt) => opt.takesValue);
 
   if (valued.length === 0) {
@@ -193,15 +194,23 @@ function valueArm(cmd: CompletionCommand, takes: string, cands: string): string 
     const values = opt.values?.length
       ? `; ${cands}=(${opt.values.map((value) => zshPair(value)).join(' ')})`
       : '';
-    inner += `        (${patterns}) ${takes}=1${values} ;;\n`;
+    inner += `        (${patterns}) ${takes}=1${values}${opt.live ? `; ${live}=1` : ''} ;;\n`;
   }
 
   return `    ${pathPattern(cmd.path)}\n      case "$2" in\n${inner}      esac\n      ;;\n`;
 }
 
 /** The arms that say which options take a value. */
-function valueArms(spec: CompletionSpec, takes: string, cands: string): string {
-  return spec.commands.map((cmd) => valueArm(cmd, takes, cands)).join('');
+function valueArms(spec: CompletionSpec, takes: string, cands: string, live: string): string {
+  return spec.commands.map((cmd) => valueArm(cmd, takes, cands, live)).join('');
+}
+
+/** The paths where a positional argument has a `complete` source. */
+function liveArgPatterns(spec: CompletionSpec): string {
+  return spec.commands
+    .filter((cmd) => cmd.argLive)
+    .map((cmd) => pathPattern(cmd.path))
+    .join('|');
 }
 
 /**
@@ -219,6 +228,46 @@ export function zshScript(spec: CompletionSpec): string {
   const next = `${pre}_next`;
   const path = `${pre}_path`;
   const takes = `${pre}_takes`;
+  const live = `${pre}_live`;
+  const asks = asksApp(spec);
+
+  // only where something has a source, so a script for an app with none is what it was
+  const askFunctions = asks
+    ? `# whether a positional argument at this path has a \`complete\` source
+${pre}_arglive() {
+  case "$1" in
+${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  esac
+  return 1
+}
+
+# asks the app what the word under the cursor takes, for a slot whose values come
+# from its own data (a \`complete\` source), and adds what it says. $1 is the word
+# as typed. The words go as typed and as one line, so the app reads it the way it
+# reads a REPL's. Anything but a clean answer -- the program not found, a
+# source that threw or was slow, a slot with no source at the cursor -- is a
+# non-zero status, and the caller offers what was baked in instead. Nothing the
+# app writes to stderr reaches the prompt
+${pre}_ask() {
+  local out
+  local -a vals typed
+  # one argument, joined by a space, and attached: a word of it that looks like
+  # an option is then the app's to read as part of a line and not \`completion\`'s
+  typed=("\${(@)words[2,CURRENT-1]}" "$1")
+  out=$(${q} completion "--live=\${(j: :)typed}" 2>/dev/null </dev/null) || return 1
+  vals=("\${(@f)out}")
+  # only what follows the marker is the answer: a stdout without it is not one, and
+  # what a source or a hook printed before it is not part of it. stdin is /dev/null, so a
+  # source that runs something which prompts cannot read the user's keys
+  local -i mark=\${vals[(Ie)${LIVE_MARKER}]}
+  (( mark )) || return 1
+  vals=("\${(@)vals[mark+1,-1]}")
+  vals=("\${(@)vals:#}")
+  if (( \${#vals} )); then compadd -- "\${(@)vals}"; fi
+  return 0
+}
+
+`
+    : '';
 
   return `#compdef ${program}
 # ${generatedBy('zsh', program)}
@@ -226,9 +275,17 @@ export function zshScript(spec: CompletionSpec): string {
 # Save it where zsh looks:
 ${installComment('zsh', program)}
 #
-# Nothing in here runs \`${program}\`: every candidate was baked in when this
+${
+  asks
+    ? `# Every candidate was baked in when this file was written, so a tab costs no
+# process at all -- except where a value comes from the app's own data, which
+# is the one place a tab runs \`${program}\`, to ask it. Where it cannot answer,
+# what was baked in is offered. Regenerate this file when the commands,
+# options or choices change.`
+    : `# Nothing in here runs \`${program}\`: every candidate was baked in when this
 # file was written, so a tab costs no process at all. Regenerate it when the
-# commands, options or choices change.
+# commands, options or choices change.`
+}
 
 # which path a word takes you to, by its name or by any alias it answers to.
 # A word that is no command answers nothing, which is also what keeps an
@@ -257,13 +314,13 @@ ${pre}_args() {
 ${argArms(spec, cands)}  esac
 }
 
-# sets ${takes} and ${cands} rather than completing, because the walk has to ask
+${askFunctions}# sets ${takes} and ${cands} rather than completing, because the walk has to ask
 # whether an option eats the next token without offering anything
 ${pre}_optval() {
   ${takes}=0
-  ${cands}=()
+${asks ? `  ${live}=0\n` : ''}  ${cands}=()
   case "$1" in
-${valueArms(spec, takes, cands)}  esac
+${valueArms(spec, takes, cands, live)}  esac
 }
 
 ${fn}() {
@@ -283,7 +340,7 @@ ${fn}() {
   # they fill this call's and leak nothing
   local -a ${cands}
   local ${takes}=0
-  local ${next}=''
+${asks ? `  local ${live}=0\n` : ''}  local ${next}=''
   # \`path\` is prefixed because in zsh it is a **special** parameter tied to
   # \`PATH\`: \`local path=''\` empties \`$PATH\` for the duration of the function,
   # so \`whence -p ls\` finds nothing -- measured -- and this function calls into
@@ -331,7 +388,7 @@ ${fn}() {
       # *last* one, so the matcher saw \`b\` where bash's \`\${cur#*=}\` sees
       # \`a=b\`. The option's own length is exact and needs no pattern quoting
       compset -p $(( \${#opt} + 1 ))
-      if (( \${#${cands}} )); then
+${asks ? `      # after the prefix is off, so what the app says is matched against the value\n      if (( ${live} )) && ${pre}_ask "$cur"; then\n        return 0\n      fi\n` : ''}      if (( \${#${cands}} )); then
         _describe -t values value ${cands} && return 0
       fi
       _files && return 0
@@ -350,7 +407,7 @@ ${fn}() {
   if [[ $prev == -* ]]; then
     ${pre}_optval "$${path}" "$prev"
     if (( ${takes} )); then
-      if (( \${#${cands}} )); then
+${asks ? `      if (( ${live} )) && ${pre}_ask "$cur"; then\n        return 0\n      fi\n` : ''}      if (( \${#${cands}} )); then
         _describe -t values value ${cands} && return 0
       fi
       _files && return 0
@@ -369,11 +426,26 @@ ${fn}() {
     _describe -t commands command ${cands} && ${pre}_added=1
   fi
 
-  ${pre}_args "$${path}"
+${
+  asks
+    ? `  # the app's answer replaces the baked-in values where it gives one, because it
+  # knows which positional the cursor is at and the baked-in list is every
+  # argument's together
+  if ${pre}_arglive "$${path}" && ${pre}_ask "$cur"; then
+    ${pre}_added=1
+  else
+    ${pre}_args "$${path}"
+    if (( \${#${cands}} )); then
+      _describe -t values value ${cands} && ${pre}_added=1
+    fi
+  fi
+`
+    : `  ${pre}_args "$${path}"
   if (( \${#${cands}} )); then
     _describe -t values value ${cands} && ${pre}_added=1
   fi
-
+`
+}
   (( ${pre}_added )) && return 0
 
   # a file is the answer where nothing is declared: an option whose values are

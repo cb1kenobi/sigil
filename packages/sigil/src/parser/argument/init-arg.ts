@@ -63,6 +63,10 @@ export function initArg(it: string | Argument | InternalArgument): InternalArgum
     );
   }
 
+  if (arg.complete !== undefined && typeof arg.complete !== 'function') {
+    throw new TypeError('Expected argument complete to be a function');
+  }
+
   if (arg.transform && typeof arg.transform !== 'function') {
     throw new TypeError('Expected argument transform function to be a function');
   }

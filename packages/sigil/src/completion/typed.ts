@@ -15,16 +15,32 @@
  * facade sit on the components entry without the parser behind it.
  */
 
+import debug from '../debug/index.js';
 import { labelNames } from '../parser/command/label.js';
-import { Internal, type InternalCommand, type InternalOption } from '../types.js';
+import {
+  type CompleteSource,
+  Internal,
+  type InternalArgument,
+  type InternalCommand,
+  type InternalOption,
+} from '../types.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
 import { descriptionLine } from '../util/description-line.js';
+import { errorMessage } from '../util/error-message.js';
 import { withoutUnsafe } from '../util/escape-controls.js';
+
+const { log } = debug('sigil:completion');
 
 /** One option, as a shell offers it. */
 export interface CompletionOption {
   /** What it is for, on one line. */
   readonly desc?: string;
+  /**
+   * Whether its values come from a `complete` source, which only the running app
+   * can call. A shell script asks the app at the tab for these (SIG-753); what
+   * `values` holds is what it offers when the app cannot answer.
+   */
+  readonly live?: boolean;
   /**
    * The dashed spellings argv reaches it by, long names before short ones.
    *
@@ -116,6 +132,178 @@ export function valuesFor(type: string, choices: unknown): readonly string[] | u
   if (type === 'yesno') {
     return ['yes', 'no'];
   }
+}
+
+/**
+ * The line that tells a script the answer is the app's and everything after it is
+ * the answer.
+ *
+ * A script cannot otherwise tell an answer from something else on stdout: a source
+ * or a hook that prints, a banner, or an app whose own `completion` command -- or
+ * a default command, where there is none -- ran in place of this one and exited 0.
+ * What comes **before** the marker is dropped and a stdout without it is no answer
+ * at all, so the script offers what it carries.
+ */
+export const LIVE_MARKER = 'sigil-live-answer';
+
+/**
+ * What the query writes: a newline, so that the marker is a line of its own however
+ * a source left the one before it, the marker, then one value per line. The answer
+ * starts at the **last** marker line in both shells, so what a source printed -- the
+ * marker itself included -- is never part of it, and a value that is the marker is
+ * left out because it would be read as one.
+ *
+ * @param values - What the slot takes.
+ * @returns The text.
+ */
+export function liveText(values: readonly string[]): string {
+  // a value equal to the marker is not written: the script takes the last marker
+  // line as the start of the answer, and one in the answer would end it early
+  const answer = values.filter((value) => value !== LIVE_MARKER);
+  return `\n${LIVE_MARKER}\n${answer.map((value) => `${value}\n`).join('')}`;
+}
+
+/**
+ * How long a `complete` source is given, in milliseconds.
+ *
+ * A completion is asked for while somebody waits on a prompt or a menu, so a
+ * source that has not answered in a second is not going to, and the answer to a
+ * slow one is the same as to a broken one: nothing of its own. One number for the
+ * REPL and the shell scripts alike, since the script's query runs the same
+ * function in a process of its own.
+ */
+export const COMPLETE_TIMEOUT_MS = 1000;
+
+/** A declaration that may carry a source: an option or an argument. */
+type Sourced = Pick<InternalOption | InternalArgument, 'choices' | 'complete' | 'type'>;
+
+/**
+ * Whether a declaration supplies its values at the time it is asked.
+ *
+ * @param decl - An option or an argument.
+ * @returns Whether it has a `complete` source.
+ */
+export function hasSource(decl: Pick<Sourced, 'complete'>): boolean {
+  return typeof decl.complete === 'function';
+}
+
+/** What a source is asked, and for how long it is waited on. */
+export interface LiveAsk {
+  /** Aborts when the answer is no longer wanted. */
+  readonly signal: AbortSignal;
+  /** How long to wait, which is {@link COMPLETE_TIMEOUT_MS} unless a caller needs less. */
+  readonly timeout?: number;
+  /** The value typed so far. */
+  readonly typed: string;
+  /** The words before the one being completed. */
+  readonly words: readonly string[];
+}
+
+/**
+ * Calls a source, and answers with what it said or with nothing -- never with a
+ * throw (SIG-753).
+ *
+ * A completion is a convenience on a prompt, and a prompt must not break because
+ * a lookup did: a source that throws, rejects, takes longer than the timeout, or
+ * hands back something that is not a list is a source that offered nothing, and
+ * what went wrong is logged under `DEBUG=sigil:completion` for whoever is looking.
+ * The same goes for the caller aborting, which is the line having moved on.
+ *
+ * What a list holds is cleaned the way every other candidate is: only strings,
+ * and only those a shell can type (`typeable()`), because a value is inserted
+ * into the command line and a cleaned one would be a different token. Repeats go.
+ *
+ * @param source - The declaration's `complete`.
+ * @param ask - What it is handed, and how long it has.
+ * @returns The candidates, or `undefined` where the source gave none -- which is
+ *   not the same as an empty list, that being a source that says nothing matches.
+ */
+export async function callSource(
+  source: CompleteSource,
+  ask: LiveAsk
+): Promise<string[] | undefined> {
+  if (ask.signal.aborted) {
+    return undefined;
+  }
+
+  const control = new AbortController();
+  const stop = (): void => control.abort(ask.signal.reason);
+  ask.signal.addEventListener('abort', stop, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    const answer = await Promise.race([
+      // inside a `then` so that a source which throws before it returns is the
+      // same rejection as one that rejects after
+      Promise.resolve().then(() =>
+        source({ signal: control.signal, typed: ask.typed, words: ask.words })
+      ),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`took longer than ${ask.timeout ?? COMPLETE_TIMEOUT_MS}ms`)),
+          ask.timeout ?? COMPLETE_TIMEOUT_MS
+        );
+      }),
+      new Promise<never>((_, reject) => {
+        control.signal.addEventListener('abort', () => reject(new Error('was not waited for')), {
+          once: true,
+        });
+      }),
+    ]);
+
+    // a string is iterable, and a source that returned one meant something else
+    if (!Array.isArray(answer)) {
+      log('A completion source answered with something that is not an array');
+      return undefined;
+    }
+
+    return dedupe(
+      answer.filter((value): value is string => typeof value === 'string').filter(typeable)
+    );
+  } catch (error) {
+    log(`A completion source offered nothing: ${errorMessage(error)}`);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    ask.signal.removeEventListener('abort', stop);
+    // whoever is still holding something for it is told it is not wanted
+    control.abort();
+  }
+}
+
+/**
+ * The values to offer for an option's or an argument's slot, when it may have a
+ * source (SIG-753).
+ *
+ * **A source suggests and `choices` constrains, and they combine so that
+ * nothing is offered that the parse then refuses.** With both, what the source
+ * says is narrowed to the choices -- it is the ranked, filtered or reordered view
+ * of a list that was already the whole of what is valid -- and when it offers
+ * nothing, because it threw or was slow, `choices` is what is offered, as it was
+ * before there was a source. With a source alone, what it says is offered beside
+ * the type's own words (a `bool`'s `true` and `false`), and with neither it is
+ * `valuesFor()`'s answer exactly. So a declaration without a source gets what it
+ * always got.
+ *
+ * @param decl - The option or the argument.
+ * @param ask - What the source is asked.
+ * @returns The values, or nothing where there are none to offer.
+ */
+export async function valuesAt(
+  decl: Sourced,
+  ask: LiveAsk
+): Promise<readonly string[] | undefined> {
+  const fixed = valuesFor(decl.type, decl.choices);
+  const live = hasSource(decl) ? await callSource(decl.complete!, ask) : undefined;
+
+  if (live === undefined) {
+    return fixed;
+  }
+  if (Array.isArray(decl.choices)) {
+    const allowed = new Set(declaredValues(decl.type, decl.choices));
+    return live.filter((value) => allowed.has(value));
+  }
+  return dedupe([...(fixed ?? []), ...live]);
 }
 
 /**
@@ -297,6 +485,7 @@ export function optionsOf(chain: readonly InternalCommand[]): CompletionOption[]
         // nothing can be typed into, since `initOption()` makes an option
         // with `choices` take a value in the first place
         ...(takesValue ? { values: valuesFor(opt.type, opt.choices) } : {}),
+        ...(takesValue && hasSource(opt) ? { live: true } : {}),
       });
     }
   }

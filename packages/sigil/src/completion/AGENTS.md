@@ -46,8 +46,10 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   a tab is still perceptible, it still scales with the tree, and the half that
   decided it was never the milliseconds anyway.
 
-  The other half is that **nothing in the data model declares a value
-  completer**. `choices`, `bool` and `yesno` are lists the app has already
+  The other half is that **nothing in the data model declared a value
+  completer** (SIG-753 added `complete`, and the scripts ask the app for those
+  slots alone: see the last entry in this file; the rest of this entry is as it
+  was when it was written). `choices`, `bool` and `yesno` are lists the app has already
   written down; "ask the command what the valid values are" would be a new
   declaration surface on `Option`, which is a feature rather than a printer. And
   a dynamic script is the static script _plus_ a subprocess, so the dynamic shape
@@ -2047,3 +2049,169 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   command, so the REPL's facade could import it statically; it does not need to, and
   reaches it with the rest of the walk behind an `await import()`. The REPL's own
   decisions are under "An app's own commands as a REPL" in `src/components`.
+
+### A completion source: values from live data, asked at the tab (SIG-753)
+
+- **`complete` on an option and on an argument, beside `choices` and not in
+  place of it.** `choices` is a list read once, when the schema is built, so a
+  value that comes from the world -- an instance, a branch, a row -- could not be
+  offered: `describe <name>` listed nothing though the shell knew which instances
+  existed. `complete` is a function called when somebody asks, and it **suggests
+  and never validates**. A value it did not suggest is accepted exactly as one
+  that no list named would be, and a value outside `choices` is refused whatever it
+  said -- the parse never reads it. Like `choices` it makes an option take a
+  value, so `'--name': { complete }` is valued rather than a flag, in `initOption()`
+  and in `IsFlag` in `src/infer.ts` alike; the inferred type of the value is
+  unchanged. A source that is not a function is a `TypeError` where the schema is
+  built. It is editable in place after init, as `choices` is, since nothing is derived
+  from it.
+
+- **What it is handed is the words and the value, and no parse.**
+  `({ typed, words, signal })`: `typed` is the value to the cursor with the quoting
+  and an `--opt=` prefix taken off, `words` are the words before the word being
+  completed with their quoting off and the program's name left out, and `signal`
+  aborts when the answer is no longer wanted. There is no `argv`, deliberately: a
+  line being typed has no parse, because what it has not typed yet is exactly what a
+  parse would refuse it for. A source that wants the zone typed so far reads it out
+  of `words`. It returns an array, sync or async; anything in it that is not a
+  string is dropped, a repeat is dropped, and so is a value `typeable()` refuses,
+  which is the rule every other candidate answers to -- a value is inserted into the
+  line, so a cleaned one would be a different token. The result is **not** filtered
+  by `typed`: the REPL ranks by it and each shell script filters by it, so a source
+  may return everything and need not look at it, and one that can ask for less may.
+
+- **One function answers, and it never throws.** `callSource()` in `typed.ts` is the
+  one place a source is called, by both readers. A source that throws, rejects,
+  returns something that is not an array, takes longer than `COMPLETE_TIMEOUT_MS`
+  (one second) or is aborted has offered nothing of its own, and what happened is
+  logged under `DEBUG=sigil:completion` and shown nowhere else: a completion is a
+  convenience on a prompt, and a prompt does not break because a lookup did. The
+  timeout is one number for the REPL and the scripts alike, since the scripts' query
+  runs this same function in a process of its own. A source ignoring `signal` runs on
+  in the background and is not waited for; one holding a connection should let go on
+  the signal, which is also aborted after a **success**, so a source cannot tell the
+  two apart and does not need to. `CommandLineOptions.timeout` shortens it for a test.
+
+- **How a source and `choices` combine, which `valuesAt()` is.** With both, what the
+  source says is narrowed to the choices, so that nothing is offered that the parse
+  then refuses -- it is the ranked or filtered view of a list that was already the
+  whole of what is valid -- and when it offers nothing because it failed, `choices`
+  is what is offered, as it was before there was a source. A source that **succeeds
+  with nothing in the choices** offers nothing, which is the source saying nothing
+  matches, and is not the same as failing. With a source alone, what it says is
+  offered beside the type's own words (`true` and `false` on a `bool`), which are
+  `valuesFor()`'s and are not replaced. With neither, `valuesFor()` is the answer
+  exactly, so a declaration with no source gets what it always got.
+
+- **The REPL answers sync where there is no source and async where there is.**
+  `complete()` in `command-line.ts` already returned a promise when a module had to
+  be loaded, and `Repl`'s completer takes either, so a slot with a source returns one
+  and every other slot is answered on the frame of the key as before. The slot is the
+  walk's own -- `read()` finds the option whose value is being typed or the
+  positional the cursor is at, **by position**, so an argument list whose second
+  entry alone has a source is asked only at the second. `Reading.words` is what the
+  walk had already split. Nothing in `components/command-repl.ts` changed.
+
+- **The shell scripts ask the app, and that is the one place a tab costs a process.**
+  The script entry above says why a script is static and what a process per tab
+  costs, and that reasoning stands for everything but this: a source is a function of
+  an app's data and only the app can call one. So a slot **with a source** runs
+  `app completion --live=<the line typed so far>` and every other slot is the baked-in
+  script it always was. A script for an app with no source is **byte for byte what it
+  was**, header comment included -- the functions and the call sites are emitted only
+  when `asksApp()` is true -- and one with a source says in its header that a tab runs
+  the program for those slots and nowhere else.
+
+  The line is **one argument in the attached form**, because nothing after `--` is
+  allowed on an app that does not set `allowExtraArguments`, and as separate words a
+  `--zone` among them is read as an option of `completion`. An attached value is
+  taken exactly as typed, which is the rule it is there for. The script joins the
+  words the shell split -- already rejoined by `_join`, in bash -- with a space, with
+  their quoting **still on**, so the app reads the line the way the REPL reads one:
+  `openCommandLine()`, the same `read()`, and `values()` where the REPL has
+  `complete()`. `answerLive()` in `live.ts` is that and nothing else.
+
+  **The exit status and a marker are the protocol.** The answer is a line holding
+  `sigil-live-answer` and then one value per line, on stdout. `0` with the marker
+  means the app answered -- possibly with nothing -- and `1` means it had nothing to
+  ask, because the slot has no source: the script marks a **command** as having one
+  when any of its positionals does, since which positional the cursor is at is what
+  the app works out, and the cursor may be at another. A status of `1`, or of anything
+  else -- the program is not on `PATH`, the app crashed -- **or a stdout with no marker
+  in it** is the script offering what was baked in, which is `choices` and the type's words, and for a slot with neither
+  is `-o default`'s files in bash and `_files` in zsh, exactly as for any slot with
+  nothing declared. Where the app **did** answer, its answer replaces the baked-in
+  list for that slot instead of adding to it, which is what lets a source narrow
+  `choices` and what keeps a value from being offered twice. stderr is sent to
+  `/dev/null`, so a source that logs does not draw on somebody's prompt, and stdin is
+  redirected from `/dev/null`, so a source that shells out to something that prompts cannot read the user's
+  keys. **The marker is what makes stdout trustworthy**, which stderr's redirect could
+  not: a source or a hook that prints -- `console.log('x')`, a banner -- would
+  otherwise become a candidate. What comes **before** the marker is dropped, and the
+  query writes a newline ahead of it so that a source that left a line unfinished does
+  not glue itself to it. It is also what makes a foreign program harmless: an app
+  whose own `completion` command prints and exits `0`, or whose `completion: false`
+  leaves a default command to run on the undeclared `--live`, answers with no marker
+  and so with nothing. (Found by review: the first version said such an app
+  "answers no query", and it did answer -- with whatever it printed, which a script
+  offered as candidates.) The answer starts at the **last** marker line in both
+  shells, and the app leaves out a value that is the marker itself, so neither what a
+  source printed nor a legal value can end or fake it.
+
+  **Two things the protocol does not settle, recorded.** A source that succeeds with an
+  empty list is `0` with a marker and nothing after it, which bash's `-o default` turns
+  into file completion and zsh, which returns `0` and never reaches `_files`, into
+  nothing -- the two shells already disagreed about an empty `COMPREPLY` and this
+  inherits it. And `completion --live=...` typed **inside** a host's `commandLine()`
+  writes to the real stdout and ends the host: it is a hidden protocol flag and the
+  process exit is the point of it, so that is not guarded.
+
+  **The query ends the process itself, from the write's own callback.** It calls
+  `process.exit()`: a source may have left a handle open --
+  a connection pool, an interval -- and a tab must not wait on it, which is the one
+  thing the timeout cannot do, since it bounds the source and not what the source
+  left behind. The exit is in the callback of `process.stdout.write()` and not after
+  a `writeOut()`: `writeOut()` is synchronous only for a regular file, and into a
+  pipe -- which `$(...)` is -- `write()` queues what the pipe will not take yet, and
+  `process.exit()` drops the queue. The first version cut an answer at 64 KiB, in the
+  middle of a value, and exited `0`; the fixture's `huge` command is about 370 KB. It is why nothing exercises the `completion --live` handler through
+  `main()` in a test: `process.exit()` would end the worker. `answerLive()` is tested
+  in process and the handler by spawning, in `packages/cli/test/completion-live.test.ts`,
+  which drives a real bash and a real zsh over a fixture app that imports the built
+  package.
+
+- **`--live` is hidden and a protocol, and an app that has its own `completion` has no
+  live scripts.** It is on the parser's `completion` command, where
+  `registerCompletion()` is the only thing that adds it, and hidden because a menu
+  that offered it would offer something nobody types. An app that declares its own
+  `completion` -- or `completion: false` -- keeps it and gets none of this: the
+  script's query goes to that command, which writes no marker, and the script offers
+  what it carries. Nothing outside the package can print a script for such an app,
+  since `completionScript()` is not exported from a published entry, so this is a limit
+  that cannot currently be reached rather than one worth a second query mechanism.
+
+- **The timeout bounds an async source, and nothing bounds the rest.** It is a
+  `Promise.race()`, so a source that **blocks the thread** -- a long synchronous loop,
+  `execFileSync()` -- is not interrupted, in the REPL where it freezes the frame or in
+  the query where the process is stuck; and neither is the app's startup or a command
+  module's import, which the script has no timeout for either (bash 3.2 has no portable
+  `timeout`). A source should be async and give up on `signal`.
+
+- **`sigil build` needs nothing, and the reason is measured rather than assumed.** A
+  built app's options and arguments are in its command modules, which are bundled
+  as JavaScript, so a function in one survives; `warnUnbaked()` is about what a
+  **placeholder** declares that the baked tree does not carry (SIG-320), and it
+  already names `options` and `args` there whole, a `complete` inside them included.
+  `completion --live` is the parser's own command, which a build does not touch. The
+  one thing a build could have broken was `desc` and `hidden` being lifted statically,
+  and a source is neither: it is never read without running the app. Checked by building
+  an app whose command module declares one and asking the built binary for both the
+  script and the query.
+
+- **Not done:** a description beside a suggestion -- `CompletionOption` and the
+  zsh pairs could carry one and the REPL's `hint` already does, but a source returning
+  `string[]` is the smallest thing that serves the ticket; a `Promise`-returning source
+  being asked to **stream**; a source on a **command** (`choices` has no meaning there
+  either); and caching an answer across keystrokes, which the REPL does not do and a
+  shell tab cannot -- each tab is a new process and each keystroke in the REPL a new
+  call, so a slow source is slow every time and the timeout is what bounds it.

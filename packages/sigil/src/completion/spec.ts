@@ -46,6 +46,7 @@ import { registerable } from './install.js';
 import {
   type CompletionOption,
   dedupe,
+  hasSource,
   offeredChild,
   oneLine,
   optionsOf,
@@ -79,6 +80,16 @@ export interface CompletionTarget {
 
 /** One command, as a shell completes at it. */
 export interface CompletionCommand {
+  /**
+   * Whether any positional argument here has a `complete` source (SIG-753).
+   *
+   * One flag for the command rather than one per position, for the reason
+   * `argValues` is a union: which positional the cursor is at is what the app
+   * works out when it is asked, and the script only needs to know that asking is
+   * worth a process. A command's default subcommand's arguments count, as they do
+   * for `argValues`.
+   */
+  readonly argLive: boolean;
   /**
    * Every value this command's positional arguments accept, in declaration
    * order and deduplicated.
@@ -244,6 +255,29 @@ function argValuesOf(cmd: InternalCommand, fallback?: InternalCommand): string[]
 }
 
 /**
+ * Whether the script has anything to ask the app, which is whether any slot has a
+ * `complete` source.
+ *
+ * @param spec - What to complete.
+ * @returns Whether a tab can run the program.
+ */
+export function asksApp(spec: CompletionSpec): boolean {
+  return spec.commands.some((cmd) => cmd.argLive || cmd.options.some((opt) => opt.live));
+}
+
+/**
+ * Whether a source supplies any positional value at a command, its default
+ * subcommand's included.
+ *
+ * @param cmd - The command.
+ * @param fallback - Its default subcommand, loaded, when it has one that is offered.
+ * @returns Whether a script has to ask the app for them.
+ */
+function argLiveOf(cmd: InternalCommand, fallback?: InternalCommand): boolean {
+  return [...cmd[Internal].args, ...(fallback?.[Internal].args ?? [])].some(hasSource);
+}
+
+/**
  * Reads a whole command tree into the data a script is printed from.
  *
  * Every module is imported, for the reason the module comment gives. The root
@@ -375,6 +409,7 @@ export async function completionSpec(target: CompletionTarget): Promise<Completi
     }
 
     commands.push({
+      argLive: argLiveOf(cmd, fallback),
       argValues: argValuesOf(cmd, fallback),
       // the default's options **last**, which is the measured order rather
       // than the chain's: at a parent with a default subcommand the *parent's*

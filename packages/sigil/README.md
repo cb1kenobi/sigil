@@ -350,6 +350,7 @@ The format string carries the name, the aliases, and whether a value is taken:
 | `default`                         | fills the destination when argv and `env` did not; strings are coerced to `type`                        |
 | `env`                             | environment variable(s) to fall back to, before `default`                                               |
 | `choices`                         | allowed values; also gives a flag an implied hint, making it valued                                     |
+| `complete`                        | suggests values for completion; see [Values from live data](#values-from-live-data)                     |
 | `multiple`                        | repeated uses collect into an array                                                                     |
 | `required`                        | written out, wins over what `<>`/`[]` implied                                                           |
 | `transform`                       | `(value, state) => newValue`, run before type coercion, argv values only                                |
@@ -1558,15 +1559,59 @@ completion, which is what `--out <dir>` wants.
 Every candidate is baked into the file, so a tab costs no process at all — the
 alternative is a script that runs your app on every keypress, which measured at
 33–38 ms for a small app and grows with the tree rather than with what is being
-completed. What it cannot do is complete a value your
-app would have to **compute**: a git branch, a running container, a row in a
-database. Nothing in a schema declares one of those today, so nothing is
-pretending to.
+completed. What a script cannot do on its own is complete a
+value your app would have to **compute**: a git branch, a running container, a
+row in a database. That is what [`complete`](#values-from-live-data) is for, and
+it is the one place a tab runs your app.
 
 Regenerate it when the commands, options or `choices` change. The command
 imports every command module to read them, so generating a script runs whatever
 your modules do at import time — once, when you install completion, rather than
 on every tab.
+
+### Values from live data
+
+`choices` is a list read once, when the schema is built, so it cannot offer a
+value that comes from the world. `complete` on an option or an argument is a
+function that is called each time a completion is asked for, sync or async:
+
+```js
+args: [
+  {
+    name: '<instance>',
+    complete: ({ typed, words, signal }) =>
+      listInstances({ signal }).then((all) => all.map((i) => i.name)),
+  },
+],
+```
+
+It is handed `typed`, the value so far with its quoting taken off; `words`, the
+words before it with the program's name left out, so a source can read an option
+already typed; and a `signal` that aborts when the answer is no longer wanted.
+There is no `argv`, because a line being typed has no parse. It returns an array:
+what is not a string is dropped, and so is a value no shell could insert. It need
+not filter by `typed`, since the menu does.
+
+It **suggests and never validates**. A value it did not suggest is accepted as
+usual, and a value outside `choices` is refused whatever it said. With both, what
+the source says is narrowed to the choices, and when it fails the choices are
+offered as they were before. Like `choices`, it makes an option take a value.
+
+A source that throws, rejects, returns something that is not an array or takes
+longer than a second offers nothing, and the prompt carries on: the cause is
+logged under `DEBUG=sigil:completion`. The second is for an async source -- one that
+blocks the thread cannot be interrupted, so make it async and let go on `signal`. Both `commandRepl()`'s completer and a
+generated script ask it.
+
+A script is static, so for a slot with a source it runs
+`mycli completion --live=<the line typed so far>`, a hidden query that answers one
+value per line. That is the one place a tab costs a process, and only at a command where a
+positional or an option has a source; every other slot is the baked-in script it was.
+What the app prints before its answer is ignored. If the app cannot
+be run or has nothing to say, the script offers what it carries. A script for an
+app with no source never runs the app and is unchanged. An app with its own
+`completion` command, or `completion: false`, gives no answer the script can read,
+so its scripts fall back every time.
 
 ### Which shells
 

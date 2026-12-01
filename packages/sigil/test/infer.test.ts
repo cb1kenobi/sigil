@@ -257,6 +257,20 @@ describe('rules that are easy to get wrong', () => {
     ).toEqual({ mode: 'a' });
   });
 
+  // a source says the option has a value to suggest, the way choices does, so
+  // `'--name': { complete }` is valued rather than a flag (SIG-753)
+  it('should read a complete source as making an option valued', async () => {
+    const complete = (): string[] => ['a', 'b'];
+    command({
+      options: { '--name': { complete } },
+      run: ({ argv }) => expectType<string | undefined>()<typeof argv.name>(true),
+    });
+    expect(await argvOf({ options: { '--name': { complete } } }, [])).toEqual({});
+    expect(await argvOf({ options: { '--name': { complete } } }, ['--name', 'zzz'])).toEqual({
+      name: 'zzz',
+    });
+  });
+
   // an option that can hold no value, which is what the parser makes of it too:
   // every value is checked against the list and the list has nothing in it
   it('should read an empty choices list as never', async () => {

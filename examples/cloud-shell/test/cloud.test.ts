@@ -169,6 +169,37 @@ describe('the command tree', () => {
     expect(await offered(line, 'config set ')).toEqual(['project', 'region', 'zone']);
   });
 
+  it.each(['describe', 'start', 'stop', 'migrate', 'delete'])(
+    'should complete the name of an instance after %s, from the world as it is',
+    async (verb) => {
+      const { line, run } = await shell();
+      const at = `compute instances ${verb} `;
+
+      expect(await offered(line, at)).toEqual(['web-1', 'web-2', 'batch-1']);
+      // what is typed narrows it, and the word after the name has nothing to complete
+      expect(await offered(line, `${at}w`)).toEqual(['web-1', 'web-2']);
+      expect(await offered(line, `${at}web-1 `)).toEqual([]);
+
+      // the list is read each time it is asked, which `choices` could not do
+      await run('compute instances create db-1 --zone us-central1-a');
+      expect(await offered(line, at)).toEqual(['web-1', 'web-2', 'batch-1', 'db-1']);
+      await run('compute instances delete web-2');
+      expect(await offered(line, at)).toEqual(['web-1', 'batch-1', 'db-1']);
+    }
+  );
+
+  it("should suggest an instance name and not require it, so a name that does not exist is still the command's error", async () => {
+    const { line, run } = await shell();
+
+    expect(await offered(line, 'compute instances describe ')).not.toContain('nope');
+    expect((await run('compute instances describe nope')).stderr).toContain(
+      'The instance "nope" was not found.'
+    );
+    // and a command that names no instance offers none
+    expect(await offered(line, 'compute instances list ')).toEqual([]);
+    expect(await offered(line, 'compute instances create ')).toEqual([]);
+  });
+
   it('should list three levels of commands, and only the commands of the app', async () => {
     const { line } = await shell();
 
