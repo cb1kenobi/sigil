@@ -45,6 +45,8 @@ const hooks = vi.hoisted(() => ({
   atCreation: [] as string[],
   /** When set, the next lock link is refused with this and made no other way. */
   linkFails: undefined as string | undefined,
+  /** When set, every touch of a staged file throws this. */
+  utimesFails: undefined as string | undefined,
 }));
 
 vi.mock('../../src/util/sleep-sync.js', () => ({
@@ -75,6 +77,13 @@ vi.mock('node:fs', async (original) => {
       }
       return result;
     }) as typeof actual.statSync,
+    utimesSync: ((...args: Parameters<typeof actual.utimesSync>) => {
+      const code = hooks.utimesFails;
+      if (code !== undefined && String(args[0]).endsWith('.tmp')) {
+        throw Object.assign(new Error(code), { code });
+      }
+      return actual.utimesSync(...args);
+    }) as typeof actual.utimesSync,
     linkSync: ((...args: Parameters<typeof actual.linkSync>) => {
       const code = hooks.linkFails;
       if (String(args[1]).endsWith('.lock') && code !== undefined) {
@@ -129,6 +138,7 @@ beforeEach(() => {
   hooks.deleted = [];
   hooks.atCreation = [];
   hooks.linkFails = undefined;
+  hooks.utimesFails = undefined;
 });
 
 const real = process.platform;
@@ -275,7 +285,23 @@ describe('a lock made after a wait', () => {
     // a hard link keeps the times of the file linked, which was made when the call began
     // -- so the lock was three seconds old as it was taken, and the next waiter that
     // looked took it over from a holder that had only just begun
-    expect(age).toBeLessThan(500);
+    expect(age).toBeLessThan(100);
+  });
+
+  it('should be made in place where the staged file is old and cannot be touched', () => {
+    const file = join(tempDir('sigil-history-untouchable-'), 'history');
+    writeFileSync(`${file}.lock`, 'dead');
+    hooks.utimesFails = 'EPERM';
+
+    createHistory({ file }).add('one');
+
+    // linked as it was it would be three seconds old and the next waiter would take it, so
+    // it is made where it is: by create and write, which is the one lock that is empty for
+    // an instant. (Its age is not read: the fake clock is ahead of the real mtime of a
+    // file made now.)
+    expect(hooks.atCreation).toEqual(['']);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(readdirSync(join(file, '..'))).toEqual([basename(file)]);
   });
 
   it('should leave nothing behind when it gives up waiting', () => {

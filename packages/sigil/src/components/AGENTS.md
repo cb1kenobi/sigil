@@ -17574,7 +17574,14 @@ is where a schema meets it.
   again whenever it is older than `STAGE_FRESH`, 50 ms, before a link is tried, so a lock is at
   most that much older than it is, out of the three seconds its holder is promised; touching
   the lock after the link would leave a window in which it is stale and carries the right
-  token. `should not be born stale` pins it and fails with the touch removed.
+  token. If the touch itself fails the staged file is not linked and the lock is made in
+  place instead, which is young by construction, so a failure there costs the empty moment
+  and not the holder its exclusion (`should be made in place where the staged file is old and
+  cannot be touched`, which fails with the branch removed). `should not be born stale` pins it, within 100 ms, and
+  fails with the touch removed or `STAGE_FRESH` raised to 400. A link that is done and
+  reported as `EEXIST` anyway (a retransmitted request on NFS) keeps the waiter touching a
+  file that shares the lock's inode, so that lock stays fresh for the rest of the wait and
+  goes stale three seconds after: it heals itself and is not tested.
   **What it does not rest on.** Anything but `EEXIST` from the link goes to the old
   create-then-write, `createLock()`, which reads each answer correctly for itself: `EPERM`,
   `ENOTSUP` or `EXDEV` where the file system has no hard links (FAT, some network shares),

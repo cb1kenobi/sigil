@@ -509,6 +509,8 @@ function locked(file: string, wait: number, fn: () => void): boolean {
   let removed = false;
   /** When the staged file's times were last set. */
   let touched = Date.now();
+  /** Whether the staged file is old and could not be touched. */
+  let aged = false;
   /** When the lock was last looked at for age. A stat per poll is most of what a waiter costs. */
   let looked = 0;
   try {
@@ -518,12 +520,15 @@ function locked(file: string, wait: number, fn: () => void): boolean {
         try {
           const now = new Date();
           utimesSync(staged, now, now);
+          aged = false;
         } catch {
-          // linked as it is: a lock that reads older than it is costs a waiter its
-          // holder's time, which is no reason not to try for it
+          // a staged file that is old and cannot be touched is not linked: a lock that
+          // reads older than it is is one the next waiter takes from a holder that has
+          // only begun. The lock is made in place instead, which is as young as it is
+          aged = true;
         }
       }
-      if (linkLock(lock, token, staged)) {
+      if (aged ? createLock(lock, token) : linkLock(lock, token, staged)) {
         removeStaged(staged);
         removed = true;
         try {
