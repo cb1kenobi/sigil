@@ -17518,10 +17518,10 @@ is where a schema meets it.
   cannot be written to (a full disk) is now removed and the create throws, so the append
   reports `lock` and goes ahead without it, where an empty lock used to be made and
   work; and a lock left by an older version is empty, its token is `''`, and a waiter
-  that finds one stale deletes it as it did -- which is a second, smaller gap and
-  the only one the holder does not have: a waiter holding the token `''` matches a taker's
-  new lock in the instant between its create and its write, and deletes it, where a
-  holder's own token is never empty. A lock this user may delete and cannot read (another
+  that finds one stale deletes it as it did -- which was a second, smaller gap and
+  the only one the holder does not have: a waiter holding the token `''` matched a taker's
+  new lock in the instant between its create and its write, and deleted it, where a
+  holder's own token is never empty. **SIG-762 closed it, see the entry below.** A lock this user may delete and cannot read (another
   account's, in a directory this one owns) is taken over without a token, by the
   unconditional unlink it always had, since a token that cannot be read would otherwise
   leave it for good. The full-disk change is visible: the append reports the failed lock
@@ -17549,6 +17549,108 @@ is where a schema meets it.
   waiter test, and `RELEASE_WAIT` at two seconds fails the bound. The spawned
   `TRIMMER` in the cli test keeps its own `Atomics.wait`, because `sleepSync()` is internal
   and the script can import only what an app can; the comment there says so.
+- **A lock is made by linking a file that already holds its token, so it is never empty
+  (SIG-762).** SIG-756's one gap was in the empty token. A lock was made in two calls -- an
+  exclusive create, then the token written -- and between them it held `''`, which is also
+  what a lock from before SIG-756 holds for good. A waiter that read an empty stale lock
+  compared `''` with `''` after a new holder had made its own, and deleted the new one.
+  The two options on the ticket were not to leave a lock empty, and to treat `''` as "cannot
+  prove ownership" and add a second signal (an inode and an mtime read twice). The first is
+  done, because it removes the state instead of reasoning about it and the second needs a
+  signal that is wrong in the way SIG-756's own inode entry records: an inode is reused at
+  once on ext4. `locked()` writes the token to a file of its own beside the history
+  (`<file>.<token>.tmp`, `wx`, `0o600`), `linkSync()`s it to `<file>.lock` and removes the
+  temporary name straight after. A hard link is an exclusive create, `EEXIST` where the
+  name is taken, **with its content from the first instant the name exists**, so no waiter
+  reads an empty lock made by this version. The temporary file is made once per `locked()`
+  call and not per poll, so the waiter's loop costs one `link` where it cost one `open`, and
+  it is removed in a `finally`, so a throw leaves nothing. mtime is the temporary file's,
+  written an instant earlier, so staleness is unchanged.
+  **What it does not rest on.** Anything but `EEXIST` from the link goes to the old
+  create-then-write, `createLock()`, which reads each answer correctly for itself: `EPERM`,
+  `ENOTSUP` or `EXDEV` where the file system has no hard links (FAT, some network shares),
+  and `EPERM`, `EBUSY` and `EACCES` on Windows, where a lock mid-delete or under a scanner
+  answers the link as it answers the create. The worst a link that does not work costs is the
+  empty moment it was there to remove, which is the state before this entry and not a new
+  one; it is not remembered across calls, so such a directory pays a failed `link` per lock.
+  **What is checked and what is not.** Verified on the machine this was written on (macOS,
+  APFS: `link` is `EEXIST` over an existing name, the lock reads `nlink` 2 and then 1, the
+  mode is `0o600`). Linux and Windows are **reasoned from their semantics and run by CI**,
+  not here: `link(2)` is `EEXIST` on every Linux file system that supports it, and libuv's
+  `uv_fs_link` is `CreateHardLinkW` on NTFS, whose `ERROR_ALREADY_EXISTS` is `EEXIST`; a
+  scanner's refusals are the set `contended()` already reads. `repl-history-windows.test.ts`
+  forces `win32` and `linux` and the five codes above over a mocked `link`.
+  **What stays open.** An empty lock can still be made by something that is not this
+  version: a process from before SIG-756 or this entry, a crash between the two calls of
+  `createLock()` (the fallback), and a lock left by either. A waiter that finds one stale still
+  reads `''` and deletes it, so a waiter holding `''` from a stale lock can still delete a
+  new lock that was made **empty** by the fallback or by an old process in the instant before
+  its delete. That is the race as it was, and it needs an empty lock to be made by one of
+  those: a directory every process of which links does not have it, and a mixed fleet of
+  versions closes it as the old ones go.
+  A lock this user can delete and not read is still taken over by an unconditional unlink.
+  The temporary file of a process killed between creating it and removing it is left, holding
+  a token and nothing else; nothing reads it.
+  `repl-history-takeover.test.ts` pins it. `should never be what a waiter finds` reads the
+  lock **inside** the create, from the mock of `openSync` and `linkSync`, which is the window
+  the empty lock lived in: one thread cannot be a waiter and a holder inside the same two
+  calls, so the property is asserted where it can be observed rather than raced. Sabotaged:
+  the link replaced by the create-then-write fails it and nothing else. Beside it, the
+  ordering the ticket names is played by hand (a waiter reads `''`, the stale lock goes, a
+  process takes the lock and does not release it, and the waiter does not delete it), a stale
+  empty lock is still taken over, and a refused link falls back and leaves no temporary file.
+- **A person running the app can turn its saved history off, with an environment variable
+  `replHistoryFile()` reads (SIG-766).** `repl()` and `commandRepl()` save history only when
+  the app passes a `historyFile`, and until now whoever ran the app had no say once it did:
+  every line, including a token typed by mistake, went to `<state dir>/<app>/history`. Shells
+  and Node give the user that switch (`HISTFILE=`, `NODE_REPL_HISTORY=''`), so this does.
+  **One variable per app, named from the name given to `replHistoryFile()`**, and not one for
+  every sigil app: the person running two apps turns one off without the other, and an app
+  that wants its own spelling gives one. `replHistoryEnv(name, env?)` is the rule, exported so
+  an app can print it in its own help. Accents are folded off (`café` is `CAFE`), every run
+  that is not an ASCII letter or digit is one underscore, the ends are trimmed, it is
+  `toUpperCase()` and not the locale's, `_HISTORY` follows, and a leading digit gets an
+  underscore: `mycli` is `MYCLI_HISTORY`, `my-cli.v2` is `MY_CLI_V2_HISTORY`, `@acme/deploy`
+  is `ACME_DEPLOY_HISTORY`, `7zip` is `_7ZIP_HISTORY`. The scope is kept, not dropped, so two
+  scopes' `deploy` are two switches. Nothing derived can be a name a shell refuses, and a
+  name with nothing ASCII in it has **no** derived variable -- the app names one or there is
+  no switch -- rather than a `_HISTORY` shared by every such app. Not unique, since `a-b` and
+  `a_b` meet: an app name is not an identifier and a collision needs two apps with those names.
+  **The app's name for it is `{ env }` on a second argument that is a string today:**
+  `replHistoryFile(name, file = 'history')` is now `(name, options: string | { file?, env? })`,
+  so `replHistoryFile('mycli', 'other')` is what it was and `{ file, env }` is the new shape.
+  `env: 'MY_TOOL_HISTORY'` is read instead of the derived one; `env: false` is no variable at
+  all and the environment is not looked at. A name that is not a variable name (`''`, `MY-TOOL`,
+  `1TOOL`) throws a `TypeError`, since a switch that cannot be set is one nobody learns is not
+  there.
+  **What the value means is `NODE_REPL_HISTORY`'s.** Unset is the usual place. **Empty is
+  off**: `replHistoryFile()` answers `undefined`, which `createHistory()` and both REPLs
+  already read as memory only, so nothing is written and nothing new had to be taught to
+  either of them. **Blank is off too**, where an empty option value is read as unset
+  elsewhere in this package: that rule is about a variable somebody left blank by accident
+  meaning "not configured", and here the empty value is the one the user types to say stop, so
+  it cannot also mean the default. A whitespace-only path is not a file anyone means.
+  **Anything else is the file**, taken as typed (not trimmed: the same as an attached option
+  value), with `~` and, on Windows, `%VAR%` expanded by `paths.expand()`, and a relative path
+  resolved against the working directory **at the call** and not at each write, so a
+  `chdir` does not move the history. It wins over the `file` the app asked for, which is a
+  name inside the state directory and has no meaning for a path the user chose, and it is used
+  where the platform has no state directory too. Read when `replHistoryFile()` is called, once:
+  a variable changed during the session moves nothing.
+  **It applies to the standard location only.** `replHistoryFile()` reads it; `createHistory()`
+  and the REPLs' `historyFile` do not, so a path an app passes itself is its own decision and
+  the app that wants the switch spells it `replHistoryFile()`. Reading it inside `createHistory()`
+  would have made every file an app passes a thing the environment can redirect. **One variable
+  names one file**, so an app that keeps two under one name gives each its own `env`; the
+  derived variable is the same for both, and a path in it would send both to one file.
+  `examples/cloud-shell` is `replHistoryFile('cloud-shell')` and honours `CLOUD_SHELL_HISTORY`
+  with no change. Pinned by `repl-history-env.test.ts`, every variable restored after each test
+  because the environment is the process's: derivation across dashes, dots, scopes, accents,
+  a leading digit and names with nothing left; unset, empty, blank, a path, a `~`, a relative
+  path and a path with a space; a configured name read and the derived one ignored; `env:
+  false` ignoring a set variable; and end to end, a history over an empty variable keeping
+  its lines in memory and creating nothing. Sabotaged: an empty value read as unset fails
+  five, `false` not honoured fails three, and the variable never read fails eight.
 - **The Windows trim test timed out because of its trimmer's pace, not a held lock.**
   After the lock fix the "trim while the others append" test took 5.5 s and 5.9 s on two
   Windows jobs and over ten on the third, which read as appends waiting out the five-second
@@ -17572,7 +17674,8 @@ is where a schema meets it.
   maps that file to `config` in `BARRELLED`, the way it maps the `util` leaves, so
   an ejected `repl.ts` imports the published function.
 - **The history path is the app's.** `replHistoryFile(name)` is `state(name,
-  'history')`, the XDG state directory `paths.ts` resolves; nothing picks one for the
+  'history')`, the XDG state directory `paths.ts` resolves, unless the person running the app
+  has set its variable (SIG-766, above); nothing picks one for the
   app, because a REPL does not know the app's name. Lines are kept only where
   somebody types.
 - **Where nobody is typing it reads lines.** Input that is not a terminal, output

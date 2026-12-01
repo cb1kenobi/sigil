@@ -4172,6 +4172,27 @@ is not recorded. A file that cannot be used is reported once to `onError` and th
 carries on in memory. `createHistory()` is the same thing on its own, to share between
 REPLs in one process.
 
+**The person running the app can turn history off, or move it.** `replHistoryFile()` reads
+an environment variable per app, named from the name it is given -- `MYCLI_HISTORY` for
+`replHistoryFile('mycli')`, `MY_CLI_V2_HISTORY` for `my-cli.v2`, `ACME_DEPLOY_HISTORY` for
+`@acme/deploy` -- and it means what `NODE_REPL_HISTORY` means to Node. Unset is the usual
+place; **set and empty** (or blank) is no file, so lines stay in memory and nothing is
+written; **anything else is the file to use** instead, with a `~` expanded and a relative
+path taken from the working directory. It is read once, when `replHistoryFile()` is called.
+
+```sh
+MYCLI_HISTORY= mycli repl             # not saved
+MYCLI_HISTORY=~/work/.history mycli repl
+```
+
+An app picks its own name with `replHistoryFile('mycli', { env: 'MY_TOOL_HISTORY' })`, or
+gives its users no switch with `{ env: false }`; `{ file: 'other' }` in the same object is
+the file in its state directory, as the second argument `replHistoryFile('mycli', 'other')`
+always was. `replHistoryEnv('mycli')` answers the variable's name, for the app's own help
+to print. It applies to **`replHistoryFile()` only**: a path an app hands to `historyFile`
+itself is its own choice and nothing in the environment moves it. A variable names one file,
+so an app that keeps two under one name gives each its own `env`.
+
 **Where nobody is typing** -- input that is not a terminal, output that is not, or
 `accessible: true` -- it reads lines from stdin with no editing, popup or footer, so
 `echo 'deploy prod' | mycli repl` runs `deploy prod` and ends. No prompt is written to
@@ -4188,6 +4209,9 @@ import { replHistoryFile } from '@ttylabs/sigil/components/repl-history';
 const { exitCode } = await commandRepl({ schema, historyFile: replHistoryFile('mycli') });
 process.exitCode = exitCode;
 ```
+
+Its history is `repl()`'s, and so is the way to turn it off: `MYCLI_HISTORY=` keeps it in
+memory, as above, wherever `historyFile` came from `replHistoryFile()`.
 
 `repl()` with the app's parser behind it: each line is split the way a shell would
 split it -- quotes and backslashes, and nothing expanded -- and run through `main()`

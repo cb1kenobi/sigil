@@ -1548,8 +1548,9 @@ export interface ReplOptions
     Omit<ReplProps, 'onExit' | 'onSubmit' | 'popup' | 'props' | 'submitBlank' | 'value' | 'width'> {
   /**
    * The file lines are kept in, shared with every REPL that names it. See
-   * `replHistoryFile()` for where an app's belongs. Without one, history lasts as
-   * long as this call.
+   * `replHistoryFile()` for where an app's belongs, and for the environment variable that
+   * lets the person running the app turn it off -- which it does not read for a path you
+   * pass yourself. Without one, history lasts as long as this call.
    */
   historyFile?: string;
   /** How many lines of history are kept. Defaults to 1,000. */

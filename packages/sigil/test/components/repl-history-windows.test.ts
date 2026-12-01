@@ -1,7 +1,7 @@
 import { createHistory } from '../../src/components/repl-history.js';
 import { tempDir } from '../temp.js';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -21,6 +21,9 @@ const failures = vi.hoisted(() => ({
   appendCode: 'EBUSY',
   lock: 0,
   lockForever: false,
+  /** How many links to a lock are refused with `linkCode` and nothing else is. */
+  link: 0,
+  linkCode: 'EPERM',
   unlink: 0,
 }));
 
@@ -36,6 +39,19 @@ vi.mock('node:fs', async (original) => {
       }
       return actual.appendFileSync(...args);
     }) as typeof actual.appendFileSync,
+    linkSync: ((...args: Parameters<typeof actual.linkSync>) => {
+      if (String(args[1]).endsWith('.lock')) {
+        if (failures.link > 0) {
+          failures.link -= 1;
+          throw busy(failures.linkCode);
+        }
+        if (failures.lockForever || failures.lock > 0) {
+          failures.lock -= 1;
+          throw busy('EPERM');
+        }
+      }
+      return actual.linkSync(...args);
+    }) as typeof actual.linkSync,
     openSync: ((...args: Parameters<typeof actual.openSync>) => {
       if (String(args[0]).endsWith('.lock') && (failures.lockForever || failures.lock > 0)) {
         failures.lock -= 1;
@@ -66,6 +82,8 @@ afterEach(() => {
   failures.appendCode = 'EBUSY';
   failures.lockForever = false;
   failures.lock = 0;
+  failures.link = 0;
+  failures.linkCode = 'EPERM';
   failures.unlink = 0;
 });
 
@@ -153,7 +171,8 @@ describe('a history on Windows', () => {
     const file = join(tempDir('sigil-history-posix-'), 'history');
     const errors: unknown[] = [];
     const history = createHistory({ file, onError: (error) => errors.push(error) });
-    failures.lock = 1;
+    // the link and the create after it are both refused, and neither is somebody being in the way
+    failures.lock = 2;
 
     // the lock throws, which is reported and does not stop the line being written
     history.add('one');
@@ -161,4 +180,34 @@ describe('a history on Windows', () => {
     expect(errors.length).toBeGreaterThan(0);
     expect(readFileSync(file, 'utf8')).toBe('"one"\n');
   });
+
+  it.each([
+    ['windows', 'EPERM'],
+    ['windows', 'EBUSY'],
+    ['linux', 'EPERM'],
+    ['linux', 'ENOTSUP'],
+    ['linux', 'EXDEV'],
+  ])(
+    'should lock the old way where a hard link is refused for good (%s, %s), and leave nothing behind',
+    (platform, code) => {
+      Object.defineProperty(process, 'platform', {
+        value: platform === 'windows' ? 'win32' : 'linux',
+      });
+      const dir = tempDir('sigil-history-nolink-');
+      const file = join(dir, 'history');
+      const errors: unknown[] = [];
+      failures.link = 1000;
+      failures.linkCode = code;
+      const history = createHistory({ file, onError: (error) => errors.push(error) });
+
+      history.add('one');
+      history.add('two');
+
+      // a file system with no hard links is not a fault and not a lock that is held
+      expect(errors).toEqual([]);
+      expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n');
+      expect(existsSync(`${file}.lock`)).toBe(false);
+      expect(readdirSync(dir)).toEqual([basename(file)]);
+    }
+  );
 });

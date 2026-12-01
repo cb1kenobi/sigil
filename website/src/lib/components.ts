@@ -940,6 +940,7 @@ export const HELPERS: Readonly<Record<string, readonly string[]>> = {
   ],
   "A REPL's history, to share between sessions or keep in a file of your own": [
     'createHistory',
+    'replHistoryEnv',
     'replHistoryFile',
   ],
   'The parts a form control of your own is built from': [
