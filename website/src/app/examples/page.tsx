@@ -9,7 +9,7 @@ import {
   recordingHref,
   startCommand,
 } from '@/lib/gallery';
-import { recordings } from '@/lib/gallery-data';
+import { type Recording, recordings } from '@/lib/gallery-data';
 import { pageMetadata } from '@/lib/seo';
 import { repoFileUrl } from '@/lib/site';
 
@@ -52,7 +52,8 @@ export default function Examples() {
         </div>
 
         {GALLERY.map((entry) => {
-          const size = sizes.get(entry.slug);
+          // `recordings()` throws for a missing file, so there is always one
+          const size = sizes.get(entry.slug) as Recording;
 
           return (
             <section
@@ -68,15 +69,13 @@ export default function Examples() {
                 <p className="text-[15px] text-muted">Written in {entry.syntax}</p>
               </div>
               <p className="max-w-[44em] text-[16px] text-fg-body">{entry.blurb}</p>
-              {size === undefined ? null : (
-                <RecordingPlayer
-                  columns={size.columns}
-                  label={`A recording of the ${entry.title} example`}
-                  poster={entry.poster}
-                  rows={size.rows}
-                  src={recordingHref(entry.slug)}
-                />
-              )}
+              <RecordingPlayer
+                columns={size.columns}
+                label={`A recording of the ${entry.title} example`}
+                poster={entry.poster}
+                rows={size.rows}
+                src={recordingHref(entry.slug)}
+              />
               <p className="flex flex-wrap items-center gap-x-5 gap-y-2 text-small text-muted">
                 <code className="font-mono">{startCommand(entry.slug)}</code>
                 <a

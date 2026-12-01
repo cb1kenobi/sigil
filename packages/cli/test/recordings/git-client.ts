@@ -100,6 +100,12 @@ function repository(): { dir: string; env: Record<string, string | undefined> } 
     GIT_AUTHOR_EMAIL: 'ada@example.com',
     GIT_AUTHOR_NAME: 'Ada Lovelace',
     GIT_CEILING_DIRECTORIES: home,
+    // git reads `$XDG_CONFIG_HOME/git/ignore` and `attributes` whatever
+    // `GIT_CONFIG_GLOBAL` says, which is how a user's own ignore file hid a file
+    // of the recording's
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: join(home, '.config'),
     GIT_COMMITTER_DATE: NOW,
     GIT_COMMITTER_EMAIL: 'ada@example.com',
     GIT_COMMITTER_NAME: 'Ada Lovelace',

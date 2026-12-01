@@ -63,6 +63,40 @@ const SLICE_MS = 16;
  */
 export const EPOCH: number = Date.UTC(2026, 10, 4, 9, 41, 0);
 
+/** The real timer, taken before the clock is faked: the one wait a script may make in real time. */
+const realSetTimeout = globalThis.setTimeout;
+
+/**
+ * The environment a recording runs in, which is not the machine's.
+ *
+ * `createTestTerminal({ env })` pins what the terminal detects from, and an app
+ * reads more than that: a component asks `unicodeSupported()` with the process's
+ * own environment and platform, so on Windows with no `TERM` every border was
+ * drawn in ASCII, and `COLORFGBG` on a light terminal chose the light scheme.
+ * Every variable is dropped but the few a child process needs to be found and to
+ * make a temp directory, and `TERM` is the one a terminal that draws Unicode
+ * has -- which is also what makes Windows answer yes.
+ */
+const KEPT_VARIABLES = new Set([
+  'COMSPEC',
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'WINDIR',
+]);
+
+function pinEnvironment(): void {
+  for (const name of Object.keys(process.env)) {
+    if (!KEPT_VARIABLES.has(name.toUpperCase())) {
+      vi.stubEnv(name, undefined);
+    }
+  }
+  vi.stubEnv('TERM', 'xterm-256color');
+}
+
 /** The clock's functions that a recording moves. `setImmediate` is left real, deliberately. */
 const FAKED = [
   'clearInterval',
@@ -89,6 +123,8 @@ export class Recorder {
    * once for each stage a slow machine happened to reach it in.
    */
   idle: (() => Promise<void>) | undefined;
+  /** Real milliseconds to wait after the app starts, with the virtual clock held. */
+  bootMs = 0;
   readonly term: TestTerminal;
   readonly title: string;
   readonly size: Size;
@@ -133,6 +169,11 @@ export class Recorder {
     opts: Omit<AppOptions, 'detect' | 'terminal'> = {}
   ): Promise<App> {
     this.#app = runApp(root, { ...opts, detect: false, terminal: this.term.terminal });
+    if (this.bootMs > 0) {
+      await new Promise((resolve) => {
+        realSetTimeout(resolve, this.bootMs);
+      });
+    }
     await this.advance(100);
     return this.#app;
   }
@@ -253,6 +294,14 @@ export class Recorder {
   }
 }
 
+/** A clock over the timers a recording moves, for an app that is handed one. */
+export const clock = {
+  every(ms: number, fn: () => void): () => void {
+    const id = setInterval(fn, ms);
+    return () => clearInterval(id);
+  },
+};
+
 /** One scripted session. */
 export interface Script {
   /** The example's directory name, which is also the recording's. */
@@ -273,6 +322,16 @@ export interface Script {
    * time.
    */
   readonly warm?: boolean;
+  /**
+   * Real milliseconds to give the app after it starts, with the virtual clock held.
+   *
+   * For an app that loads something as it starts and has nothing to be asked
+   * whether it has finished: the first frame is drawn at once and the load lands
+   * in real time, and a recording is only the same file if it has landed before
+   * the first slice of virtual time. A wait is a bound and not a guarantee, which
+   * is what `waitsFor()` is for where the app can be asked.
+   */
+  readonly bootMs?: number;
   /** How many colours the terminal has: 1 is sixteen, 2 is 256 and 3 is truecolor. Truecolor unless said. */
   readonly colorLevel?: 1 | 2 | 3;
   /** Variables the app reads, in place of the process's. */
@@ -288,6 +347,8 @@ async function once(script: Script): Promise<string> {
     rows: script.rows,
     title: script.title,
   });
+  rec.bootMs = script.bootMs ?? 0;
+  pinEnvironment();
   vi.useFakeTimers({ now: EPOCH, toFake: [...FAKED] });
   try {
     await script.run(rec);
@@ -298,6 +359,7 @@ async function once(script: Script): Promise<string> {
     return rec.cast();
   } finally {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   }
 }
 

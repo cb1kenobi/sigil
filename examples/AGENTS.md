@@ -2043,11 +2043,34 @@ with no VHS; the rest is recorded here.
   the parent, the author and the time, and `%cr` asks git's clock, which would otherwise
   say "6 weeks ago" until the day it said "7".
 
-- **Three comparisons are not made on Windows, and a fourth is not known to hold.** The
-  file manager, the visualizer and the editor print a path or a relative name that the example
-  joins with the platform's separator, so the same session is a different file there. They are
-  `skipIf`'d on `win32`, where the example's own suite is what runs. The git client's recording is
-  compared everywhere, and is the one to look at first if a Windows job fails.
+- **The process's environment is pinned as well as the terminal's.** `createTestTerminal({ env })` is
+  only what the terminal detects from, and the components read more: `unicodeSupported()` takes the
+  process's own environment and platform, so on Windows with no `TERM` six recordings came out in
+  ASCII (the first CI run), and `COLORFGBG` on a light terminal chose the light scheme. `record()`
+  drops every variable but the few a child process needs to be found and to make a temp
+  directory, and sets `TERM=xterm-256color`, which a terminal that draws Unicode has and which
+  makes Windows answer yes. Probed with `TERM=dumb`, `COLORFGBG=0;15` and `process.platform`
+  forced to `win32`, each of which failed before. The git client's own environment is the same
+  rule: `HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` are the temp directory's, because git reads
+  `$XDG_CONFIG_HOME/git/ignore` whatever `GIT_CONFIG_GLOBAL` says.
+
+- **Three comparisons are not made on Windows.** The file manager, the visualizer and the editor
+  print a path or a relative name that the example joins with the platform's separator, so the same
+  session is a different file there. They are `skipIf`'d on `win32`, where the example's own suite
+  is what runs. The other seven are compared everywhere.
+
+- **What a script cannot be asked, it is given real time for.** `cloud-shell` loads its command tree
+  with a dynamic `import()` whose answer lands in real time, and a recording only has one first
+  screen if it has landed before the first slice of virtual time. `bootMs` holds the virtual clock
+  for that many real milliseconds after the app starts. It is a bound and not a guarantee, which is
+  why `waitsFor()` is the answer wherever the app can be asked, and it is the one place a recording
+  could still differ under extreme load -- one run in about 150 differed in review and was not
+  reproduced.
+
+- **Known to move with the toolchain.** The file manager's preview says `64x32 PNG, 255 B`, which
+  is the length of what `encodePng()` makes with `node:zlib`, so a zlib that compresses differently
+  is a recording that is out of date, with `pnpm record` as the answer. `git init` will one day
+  default to SHA-256 objects, which changes every hash in the git client's log in the same way.
 
 - **Size.** A recording is a short session at a size a page holds, under 100 kB, and the
   test fails past it. Truecolor is the default and `colorLevel` is a script's to lower: the

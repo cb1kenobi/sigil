@@ -1,5 +1,5 @@
 import { load } from './examples.ts';
-import { type Script } from './recorder.ts';
+import { clock, type Script } from './recorder.ts';
 import { provideContext } from '@ttylabs/sigil/renderer';
 import { KEYS } from '@ttylabs/sigil/testing';
 
@@ -93,7 +93,6 @@ export const systemMonitor: Script = {
   title: 'system-monitor: a btop-shaped monitor',
   columns: 110,
   rows: 32,
-  env: { TERM: 'xterm-256color' },
   async run(rec) {
     const { App, stylesheet } = await load('system-monitor', 'root.js');
     const { SystemContext } = await load<{ SystemContext: Parameters<typeof provideContext>[0] }>(
@@ -102,12 +101,7 @@ export const systemMonitor: Script = {
     );
     let n = 0;
     const system = {
-      clock: {
-        every(ms: number, fn: () => void) {
-          const id = setInterval(fn, ms);
-          return () => clearInterval(id);
-        },
-      },
+      clock,
       interval: 1000,
       kill: () => {},
       pid: 1,

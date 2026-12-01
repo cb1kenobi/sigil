@@ -1,5 +1,5 @@
 import { load } from './examples.ts';
-import { type Script } from './recorder.ts';
+import { clock, type Script } from './recorder.ts';
 import { provideContext } from '@ttylabs/sigil/renderer';
 import { KEYS } from '@ttylabs/sigil/testing';
 
@@ -27,12 +27,7 @@ export const logBrowser: Script = {
       // a short history: what a reader scrolls back through is not what the
       // recording is of, and fifty thousand lines are built before the first frame
       backlog: 1_500,
-      clock: {
-        every(ms, fn) {
-          const id = setInterval(fn, ms);
-          return () => clearInterval(id);
-        },
-      },
+      clock,
       file: undefined,
       interval: 250,
       maxLines: 200_000,

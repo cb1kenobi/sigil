@@ -68,13 +68,13 @@ export function RecordingPlayer({ columns, label, poster, rows, src }: Recording
           return;
         }
         const player = create(src, element, {
-          // the site's own mono face, with the box drawing and the block elements
-          // its own family carries, which is what a terminal block draws with
           controls: 'auto',
           fit: 'width',
           idleTimeLimit: 3,
           poster: posterAt(poster),
           preload: true,
+          // the site's own mono face, with the box drawing and the block elements
+          // its own family carries, which is what a terminal block draws with
           terminalFontFamily: 'var(--font-mono)',
           // the rows meet, as they do in a terminal block: a border drawn at the
           // default 1.33 has a gap between its rows
@@ -115,23 +115,25 @@ export function RecordingPlayer({ columns, label, poster, rows, src }: Recording
   }, [poster, src]);
 
   return (
-    <div
-      aria-label={label}
-      className="recording rounded-panel border border-line-term bg-terminal"
-      role="group"
-      // a terminal cell is about 0.6 wide and a line-height tall in the player's own face, so
-      // the box is held at the shape the terminal will be and the page does not move
-      style={{
-        aspectRatio: `${columns * 0.6} / ${rows * LINE_HEIGHT}`,
-        maxWidth: `${Math.round(columns * COLUMN_PX)}px`,
-      }}
-    >
-      <div className="h-full w-full" ref={host} />
+    <>
+      <div
+        aria-label={label}
+        className="recording rounded-panel border border-line-term bg-terminal"
+        role="group"
+        // a terminal cell is about 0.6 wide and a line-height tall in the player's own face, so
+        // the box is held at the shape the terminal will be and the page does not move
+        style={{
+          aspectRatio: `${columns * 0.6} / ${rows * LINE_HEIGHT}`,
+          maxWidth: `${Math.round(columns * COLUMN_PX)}px`,
+        }}
+      >
+        <div className="h-full w-full" ref={host} />
+      </div>
       {failed ? (
-        <p className="p-4 font-mono text-small text-muted">
+        <p className="font-mono text-small text-muted">
           The player could not be loaded. <a href={src}>The recording</a> is a plain text file.
         </p>
       ) : null}
-    </div>
+    </>
   );
 }

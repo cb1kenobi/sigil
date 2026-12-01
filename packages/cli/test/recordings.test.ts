@@ -41,6 +41,14 @@ function castFile(name: string): string {
  */
 const POSIX_ONLY = new Set(['disk-usage', 'editor', 'file-manager']);
 
+/**
+ * Names the scripts make up -- a user in a process table, a directory under a made-up
+ * home -- which are also somebody's real user name on a machine that runs the suite as
+ * `root` in a container. A name here cannot be told from the fixture's, which is the
+ * limit of asking whether a recording holds the user's.
+ */
+const MADE_UP = new Set(['dev', 'postgres', 'redis', 'root', 'syslog', 'www']);
+
 describe('a cast', () => {
   it('should write what sources.test.ts refuses as an escape, and read it back as it was', () => {
     // a joiner inside an emoji, a no-break space, the blank braille cell and a
@@ -124,7 +132,10 @@ describe('the recordings of the examples', () => {
         process.cwd(),
         process.env.USER,
         process.env.LOGNAME,
-      ].filter((value): value is string => typeof value === 'string' && value.length > 2);
+      ].filter(
+        (value): value is string =>
+          typeof value === 'string' && value.length > 2 && !MADE_UP.has(value)
+      );
 
       for (const { name, text } of files) {
         for (const value of new Set(mine)) {
@@ -156,7 +167,7 @@ describe('the recordings of the examples', () => {
       // past it has stopped being short -- or has been made at truecolor over
       // something that repaints on every frame
       for (const { name, text } of files) {
-        expect(text.length, name).toBeLessThan(100_000);
+        expect(Buffer.byteLength(text), name).toBeLessThan(100_000);
       }
     });
   });

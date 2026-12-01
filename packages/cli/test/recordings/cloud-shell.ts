@@ -12,6 +12,7 @@ export const cloudShell: Script = {
   columns: 100,
   rows: 30,
   warm: true,
+  bootMs: 250,
   async run(rec) {
     const { App, stylesheet } = await load('cloud-shell', 'root.ui.ts');
     const { EnvironmentContext, appOptions } = await load<{
