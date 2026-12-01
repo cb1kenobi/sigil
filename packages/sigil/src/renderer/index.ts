@@ -552,6 +552,11 @@ export interface Renderer {
    * runtime is *not* its business any more: change the cascade -- `add()`,
    * `remove()`, `replace()` -- and the renderer restyles on its own, so nobody
    * calls `touchSheets()` from outside.
+   *
+   * It is incremental (SIG-392): a frame trusts the marks `drainMarks()` hands it
+   * and visits only what they lead to. So do not call `update()` or
+   * `resolveStyles()` on it, and do not take the tree's marks yourself -- either
+   * leaves an element the frame was never told about with the style it had.
    */
   readonly restyler: Restyler;
   /**
@@ -591,7 +596,12 @@ export interface Renderer {
    * @returns The text, or `''` with nothing selected.
    */
   selectionText(): string;
-  /** The element tree, for anything that wants the marks. */
+  /**
+   * The element tree, for anything that wants to read the marks.
+   *
+   * Reading, not draining: `take()` hands the marks to the caller and the frame
+   * then never sees them, which an incremental restyler cannot recover from.
+   */
   readonly tree: Tree;
 }
 

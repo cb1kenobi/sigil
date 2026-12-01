@@ -2108,6 +2108,12 @@ elements touched, which is the form that does not depend on the machine.
   A writer elsewhere would be undone by the old walk
   on the next frame and is now simply permanent, which is the invariant a new
   caller has to know.
+  The same goes for `view.restyler` and `view.tree`, which are public: calling
+  `update()` or `resolveStyles()` on the first, or `take()` on the second, now
+  leaves an element the frame was never told about with the style it had, where the
+  full walk healed it next frame. Nothing in the repository does, and the two
+  fields' docs now say so.
+
 - **The animator now has to hand the base style back, and that is the part
   somebody will remove.** The old walk wrote the base over every element each
   frame, so an animation that ended was undone by the next settle without anyone
