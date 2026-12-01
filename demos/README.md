@@ -1573,6 +1573,26 @@ row it is on, and the first report afterwards is the one that pays for asking â€
 status line does not move for that one click. `06-panes.js` has nothing to re-learn,
 because a full-screen canvas is always at the origin.
 
+## Signals
+
+|                                                    |                                                                      |
+| -------------------------------------------------- | -------------------------------------------------------------------- |
+| [`signals/01-resource.js`](signals/01-resource.js) | A value that loads: aborts what it superseded, holds its last answer |
+
+Needs no terminal.
+
+```sh
+node demos/signals/01-resource.js
+```
+
+**`01-resource.js`** is the race every loader writes a counter for. A search is
+typed faster than it answers and the first one is the slowest, so by hand the late
+answer for `a` lands after the answer for `abc`. `resource()` aborts the load a new
+key supersedes -- the demo's search stops its timer when the `AbortSignal` fires --
+and an answer from a load that was aborted is never shown, even from a loader that
+ignores the signal. The second half is a load that fails: `get()` rethrows, `error()`
+reads it without the throw, and the next load that lands clears it.
+
 ## The renderer
 
 |                                                |                                                         |
