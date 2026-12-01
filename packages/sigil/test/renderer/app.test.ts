@@ -2,6 +2,7 @@ import { createSinkCanvas } from '../../src/canvas/index.js';
 import { keyHelpEntries } from '../../src/components/index.js';
 import { Pane, paneControl } from '../../src/components/pane.js';
 import { box, type Element, text } from '../../src/element/index.js';
+import { CLIError } from '../../src/error-handler.js';
 import { type Catalog, loadCatalog } from '../../src/i18n/index.js';
 import { type App, AppContext, runApp, useApp } from '../../src/renderer/app.js';
 import { createEffect, onCleanup, onMount, useContext } from '../../src/renderer/index.js';
@@ -970,7 +971,9 @@ describe('runApp()', () => {
       {
         onError: (error) => {
           reports.push((error as Error).message);
-          throw new Error(`re ${(error as Error).message}`);
+          // a CLIError, so that what is said is the line and not a stack: the screen
+          // this reads is a few rows tall and a stack is not
+          throw new CLIError(`re ${(error as Error).message}`);
         },
       }
     );
