@@ -340,7 +340,8 @@ function deepTreeError(error: unknown): unknown {
   if (error instanceof RangeError && /call stack/i.test(error.message)) {
     return new RangeError(
       'The tree is nested too deeply to lay out: layout recurses once per level and ran out of ' +
-        'stack. Real interfaces nest a few dozen levels; about a thousand is the limit.',
+        'stack. Real interfaces nest a few dozen levels; about a thousand is the limit. ' +
+        'A measure callback that recurses without end ends here too.',
       { cause: error }
     );
   }

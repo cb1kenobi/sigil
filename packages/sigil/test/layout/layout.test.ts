@@ -49,8 +49,9 @@ describe('distributeCells', () => {
 });
 
 describe('a tree nested deeper than the stack', () => {
-  // far past any limit, so the answer does not depend on how warm the engine is:
-  // a cold process gave out near 630 levels and a warm one past a thousand
+  // far past any limit, so the answer does not depend on how warm the engine is or
+  // how big a stack the test runs on: a cold main thread gave out near 630 levels,
+  // a warm one past a thousand and a vitest worker thread near 3,200
   const deep = (depth: number): LayoutNode => {
     let node: LayoutNode = box({ height: '1', width: '1' });
     for (let level = 0; level < depth; level++) {

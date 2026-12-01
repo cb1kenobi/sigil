@@ -715,7 +715,26 @@ the entry it belongs to.
 
   A second pass, which a clamp starts, counts what the movable items have already
   moved from their bases against the fraction rather than adding the fraction
-  again, which is what CSS gets by recomputing from the bases. The shrink side
+  again. That is not what CSS does, which resets the unfrozen items to their
+  bases and recomputes, and the two agree on the grow side and not always on the
+  shrink side: shrink weights are scaled by the basis, so an item can already
+  have moved more than the fraction allows and the pass then stops where CSS would
+  take some of it back. Measured over 300,000 random rows without min or max,
+  1,359 differed from CSS by a cell or more that way, though it never invents a cell and the
+  engine before this entry was further out still (`[0, 0, 0, 0]` where CSS
+  has about `[3, 0, 4, 3]`, the branch `[0, 0, 3, 2]`). The same goes for where a
+  clamp is involved at all: `growing` is decided from the bases and every clamped
+  item is frozen, both older shortcuts than this entry, so a first pass can see a
+  free space the clamps are about to change and cap on it -- 1.5% of random rows
+  with min or max ended farther from CSS than before, and once a clamp flips the
+  sign of the free space the fraction no longer applies. Narrowed rather than
+  chased: fractional factors with no clamp in play are CSS, and the rest is the
+  engine's existing approximation of the freeze loop, which a ticket about the
+  freeze loop would fix for every factor and not only these. A `flex-grow` below
+  one is also a basis the measure does not know about: `maxContentMain()` still
+  assumes a grower takes its content, so a fractional grower reaches the
+  documented unsettled-width overlap that two integer growers already do, and
+  `minimumMain()` reports no floor for a `flex-shrink: 0.5` child. The shrink side
   leaves the box overflowing by what was not taken back -- `flex-shrink: 0.5` on a
   thirty-wide box in a twenty-wide row is twenty-five, which is CSS and is not
   fixed. Two factors that sum to one or more, and every integer factor, are
@@ -754,13 +773,14 @@ the entry it belongs to.
   `remeasureLine()`, and a child is measured at more than one width on the way; an
   explicit stack there is a rewrite of the engine that every entry above is about,
   to move a limit from about 600-1,100 to about 3,900, where the style walk takes
-  over, for a depth nobody builds. 2,000 levels is not a user interface. What is done instead is that the
-  failure says what it is. `layoutTree()` and `measureSubtree()` catch a stack
+  over, for a depth nobody builds. 2,000 levels is not a user interface. What is
+  done instead is that the failure says what it is. `layoutTree()` and `measureSubtree()` catch a stack
   overflow and rethrow a `RangeError` -- still one, so a caller who catches that
   keeps catching it, with the original as its `cause` -- reading `The tree is nested
   too deeply to lay out`. Only a `RangeError` whose message names a call stack is
-  rewritten; any other, a caller's `measure` callback included, goes through as it
-  was. It costs one `try` on the way in and nothing measurable. What it does not
+  rewritten; any other goes through as it was. A caller's `measure` callback that
+  recurses without end is a stack overflow too and is relabelled, with the original
+  as its `cause` and a sentence in the message that says so. It costs one `try` on the way in and nothing measurable. What it does not
   cover is the style walk: `renderToString()` of a tree deep enough to overflow
   `settleStyles()` before layout is reached still throws the bare engine message,
   and that walk is in `element/paint.ts`, which is not this file's to change.
