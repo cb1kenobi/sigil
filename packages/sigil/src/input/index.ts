@@ -42,7 +42,6 @@
  */
 
 import {
-  type DecodeOptions,
   decodeKeys,
   hasStringEnd,
   type Key,
@@ -72,11 +71,8 @@ import {
 } from '../terminal/index.js';
 import { HELD_KEYS, type HeldKeysProbe } from '../util/held-keys.js';
 import { timed as timedOn } from '../util/timed.js';
-import { MAX_TIMER_DELAY } from '../util/timer.js';
 import {
   type CapabilityReply,
-  isCapabilityResponse,
-  parseCapabilityResponse,
   QUERY_TIMEOUT,
   type QueryOptions,
   queryCursor,
@@ -88,20 +84,24 @@ import {
   parseMouseReport,
   type WheelDirection,
 } from './mouse.js';
+// the matcher is the half of key sequences that knows about time, and it is a module
+// of its own so that it can be built without a router (SIG-398)
+import { createReplies } from './replies.js';
+import { createSequenceMatcher, SEQUENCE_TIMEOUT } from './sequence-matcher.js';
 // `sequence.js` imports nothing but the decoder's own name table, for the reason
 // `hit.js` and `scroll.js` are imported directly: a grammar and a trie are real
 // code, and reaching them through a barrel would put something else behind them
 import {
-  addBinding,
-  createTrie,
   formatKey,
   type KeyPattern,
   KeySpecError,
   parseKeys,
   type SequenceHandler,
-  type SequenceNode,
 } from './sequence.js';
 
+// the constant is defined with the matcher that reads it, and re-exported so that
+// `SEQUENCE_TIMEOUT` is still named where it always was
+export { SEQUENCE_TIMEOUT };
 export { isAbort, type Key, KEY_NAMES } from '../components/keys.js';
 export {
   addBinding,
@@ -163,31 +163,6 @@ export {
  * too long makes Escape feel late.
  */
 export const ESCAPE_TIMEOUT: number = 50;
-
-/**
- * How long a key that is both a binding and a prefix waits to find out which.
- *
- * The same shape as `ESCAPE_TIMEOUT` and **ten times the number**, because the
- * asymmetry points the other way. That one waits for *bytes from a terminal*,
- * which arrive in microseconds unless the link is slow, and its failures are
- * "too short types a stray character into somebody's answer, too long makes
- * Escape feel late". This waits for *a human finger*, which is two orders of
- * magnitude slower, and its failures are: too short and a deliberate `g g` fires
- * `g` twice -- the silent wrong action, which is the half that one is written to
- * protect against -- while too long makes a bound `g` feel broken, which is the
- * annoyance half. Fifty milliseconds would fire `g` twice for essentially
- * everybody, so the trade is taken in the direction that does not act wrongly.
- *
- * Five hundred rather than a number fitted to anything: vim's `timeoutlen` is
- * documented at 1000ms and Emacs waits indefinitely, so those are the two poles,
- * and this sits between them. It only ever arises where an app bound **both** a
- * key and a sequence starting with it, which is the app choosing the ambiguity
- * -- so `InputOptions.sequenceTimeout` is how an app that knows its own bindings
- * picks. A node that is a prefix and *not* a binding waits with no deadline at
- * all, which is Emacs' answer and the right one: there is nothing to disambiguate
- * and any key that does not continue the sequence already cancels it.
- */
-export const SEQUENCE_TIMEOUT: number = 500;
 
 /**
  * How long a paste whose end marker has not come waits for its next byte.
@@ -1270,301 +1245,14 @@ export function createInput(opts: InputOptions = {}): InputRouter {
 
   // -- key sequences --------------------------------------------------------
 
-  const trie = createTrie();
-
-  /**
-   * The empty sequence, shared so that clearing one that is already clear is not
-   * a write.
-   *
-   * `State.set()` compares with `Object.is`, so a fresh `[]` each time would be a
-   * change each time -- and every key that cancels nothing would ask for a frame
-   * to redraw a status line that has not moved. Frozen for the reason every
-   * initial value in the property table is: `readonly` is a TypeScript fiction at
-   * run time, and one caller splicing what the signal published rewrites what
-   * every reader of it sees.
-   */
-  const NO_KEYS: readonly Key[] = Object.freeze([]);
-
-  const sequence = new State<readonly Key[]>(NO_KEYS);
-
-  /** The node a pending sequence has reached, or nothing pending. */
-  let node: SequenceNode | undefined;
-
-  /** The keys that got it there, which is what the signal publishes. */
-  let entered: readonly Key[] = NO_KEYS;
-
-  let seqTimer: ReturnType<typeof setTimeout> | undefined;
-
-  /**
-   * How long an exact match that is also a prefix waits.
-   *
-   * A value that is not a finite number at or above zero falls back, which is
-   * the typewriter's own rule: `Infinity >= 0` is true and node reads a delay
-   * past 2^31-1 as 1, so honouring one asks for "never" and gets "at once". And
-   * a *finite* number past that ceiling is the same trap one step along, so it
-   * is clamped to `MAX_TIMER_DELAY` rather than thrown away: a caller who wrote
-   * one meant "as long as possible", and the longest delay there is the nearest
-   * answer, where falling back to the default would be *shorter* than what they
-   * asked for.
-   */
-  const waitFor =
-    typeof opts.sequenceTimeout === 'number' &&
-    Number.isFinite(opts.sequenceTimeout) &&
-    opts.sequenceTimeout >= 0
-      ? Math.min(opts.sequenceTimeout, MAX_TIMER_DELAY)
-      : SEQUENCE_TIMEOUT;
-
-  /**
-   * Whether a node is still hanging off the trie.
-   *
-   * `parent` is never cleared by a prune -- only the parent's entry for the
-   * child is -- so a walk up the links reaches the root from a node that was
-   * unbound. What says it is still there is the parent still naming it.
-   */
-  function reaches(from: SequenceNode): boolean {
-    let at: SequenceNode = from;
-    while (at.parent) {
-      if (at.parent.children.get(at.spec) !== at) {
-        return false;
-      }
-      at = at.parent;
-    }
-    return at === trie;
-  }
-
-  function clearSeqTimer(): void {
-    if (seqTimer !== undefined) {
-      clearTimeout(seqTimer);
-      seqTimer = undefined;
-    }
-  }
-
-  /** Throws the pending sequence away, timer and all. */
-  function clearSequence(): void {
-    clearSeqTimer();
-    node = undefined;
-    entered = NO_KEYS;
-    sequence.set(NO_KEYS);
-  }
-
-  /**
-   * Runs the bindings a completed sequence reached.
-   *
-   * The pending state is reset by the caller **before** this runs, which is the
-   * order `Show` already keeps for a different reason: a handler that moves the
-   * focus -- and moving the focus is what invalidates a pending sequence -- must
-   * not be clearing state the sequence it completed had already left behind, and
-   * a handler that feeds more keys has to start from a clean one.
-   *
-   * Over a copy and a membership check, which is the rule every handler set here
-   * follows: a sequence whose handler rebinds the same sequence does not hand it
-   * that very completion, and one that unbinds itself is not called twice.
-   *
-   * @param target - The node that was reached.
-   * @param keys - What was pressed to reach it.
-   */
-  function fire(target: SequenceNode, keys: readonly Key[]): void {
-    // eslint-disable-next-line unicorn/no-useless-spread
-    for (const handler of [...target.handlers]) {
-      if (!target.handlers.has(handler)) {
-        continue;
-      }
-      handler(keys);
-      // the fourth place this is asked, and the ordinary way to reach it is a
-      // sequence bound twice whose first handler quits
-      if (stopped) {
-        return;
-      }
-    }
-  }
-
-  /**
-   * Takes a key the trie has a child for.
-   *
-   * Three shapes, and the third is the only one that waits. A node with no
-   * children is an exact match with nothing to disambiguate, so it fires at
-   * once. A node with children and no handler is a prefix, which waits with no
-   * deadline at all -- there is nothing to decide between, and any key that does
-   * not continue it already cancels it. A node with both is the ambiguous case
-   * `SEQUENCE_TIMEOUT` is for.
-   *
-   * `from` is passed rather than read off `entered`, which is what makes this a
-   * function of its arguments: the second call site offers a key from the
-   * **root**, where the trail has to be empty whatever `entered` holds -- and a
-   * handler reached from the commit just above it can have started a sequence of
-   * its own by calling `feed()`. Measured on the ambient version: `g` committed,
-   * its handler fed a `d`, and the outer `d` was then taken with the inner one
-   * already in `entered` -- so one keystroke left a pending `d d` and the `d d`
-   * binding fired with **three** keys.
-   */
-  function take(key: Key, next: SequenceNode, from: readonly Key[]): void {
-    clearSeqTimer();
-    const keys: readonly Key[] = Object.freeze([...from, key]);
-
-    if (next.children.size === 0) {
-      clearSequence();
-      fire(next, keys);
-      return;
-    }
-
-    node = next;
-    entered = keys;
-    sequence.set(keys);
-
-    if (next.handlers.size > 0) {
-      // the node and the keys are captured rather than read back, because the
-      // pending state moving is what clears this timer -- so those two cannot
-      // part. The **trie** can, which is a thing this comment used to deny: a
-      // disposer called while the deadline is running can take the handler off
-      // the very node it was armed for, and what is left is a pure prefix, which
-      // waits with no deadline at all. So the handlers are asked again on the
-      // way out, and firing an empty set there would have thrown the sequence
-      // away for nothing. Not unref'd, which matches the key timeout beside it:
-      // the router holds stdin resumed for as long as it runs, so it is never
-      // the timer keeping the process alive while the router is running, and a
-      // key part way through a sequence is a user mid action rather than a probe
-      // nobody is awaiting. While it *is* running, which is the clause this
-      // used to leave off: `endAll()` deliberately leaves both pending states
-      // where they are, so between the stream ending and a `stop()` that never
-      // came this can hold the loop for up to one deadline. Bounded, once, and
-      // the price of the commit `endAll()` keeps -- where unref'ing would drop
-      // that commit in exactly the process that was about to exit anyway
-      seqTimer = setTimeout(
-        timed(() => {
-          seqTimer = undefined;
-          if (next.handlers.size === 0) {
-            return;
-          }
-          try {
-            clearSequence();
-            fire(next, keys);
-          } catch (error) {
-            failed(error);
-          }
-        }),
-        waitFor
-      );
-    }
-  }
-
-  /**
-   * Drops the last key of the pending sequence.
-   *
-   * Deliberately **not** re-armed even where what is left is a binding as well
-   * as a prefix: Backspace is the user editing the sequence, and committing the
-   * shorter binding on a deadline after an explicit undo is the opposite of what
-   * they asked for.
-   */
-  function pop(current: SequenceNode): void {
-    clearSeqTimer();
-    if (entered.length <= 1) {
-      clearSequence();
-      return;
-    }
-    // a real node rather than the root, because more than one key got here
-    node = current.parent;
-    entered = Object.freeze(entered.slice(0, -1));
-    sequence.set(entered);
-  }
-
-  /**
-   * Offers a key to the trie, after every function binding has seen it.
-   *
-   * **The rule, which is the Ctrl-C guarantee stated positively: a pending
-   * sequence claims a key only where the app bound a continuation on it.**
-   * Anything else ends the sequence and is then offered from the root, so it
-   * reaches the focused element and the Tab default exactly as it would have.
-   * Nothing is swallowed that the app did not itself name.
-   *
-   * Ending it is not discarding it. A key that reached the trie and did not
-   * continue the sequence has **answered** the question the deadline was waiting
-   * on, so the exact match at the node reached fires on the way past -- `g` bound
-   * and `g g` bound, `g` then `x`, means `g`. At the node reached and no further,
-   * because committing an ancestor means saying what becomes of the keys after
-   * it, which is a typeahead replay rather than a rule. **This paragraph is load
-   * bearing**: it was the sentence above on its own for one version, and a body
-   * aligned to that sentence is the discarded-keystroke defect back.
-   *
-   * Escape clears and Backspace pops, and both sit *above* the commit and *under*
-   * the claims-a-continuation rule -- a continuation the app explicitly bound on
-   * either wins, which is the same call Tab already gets, where a component that
-   * wants it keeps it by stopping the event. Above the commit because those two
-   * are the user saying "forget it", where a key is the user saying which of the
-   * two they meant. Nothing is stuck either way, because a key that does not
-   * continue the sequence has already ended it.
-   *
-   * @param key - The key.
-   * @returns Whether the sequence machinery claimed it.
-   */
-  function sequenceStep(key: Key): boolean {
-    // a pending node whose path was unbound while the sequence was part way
-    // through is nothing pending, and the disposer cannot say so: `sequence.ts`
-    // knows nothing about the router on purpose. Asked here instead, which is a
-    // walk of two or three links and only while something is pending
-    if (node && !reaches(node)) {
-      clearSequence();
-    }
-
-    const spec = formatKey(key);
-
-    if (node) {
-      const next = node.children.get(spec);
-      if (next) {
-        take(key, next, entered);
-        return true;
-      }
-
-      // a modifier makes it a different key, so Alt-Escape is not Escape and
-      // `ctrl+h` is not Backspace -- those fall through to the commit below
-      if (!key.ctrl && !key.meta && key.name === 'escape') {
-        clearSequence();
-        return true;
-      }
-      if (!key.ctrl && !key.meta && key.name === 'backspace') {
-        pop(node);
-        return true;
-      }
-
-      // the sequence is over, and a key that reached the trie and did not
-      // continue it has **answered** the question the deadline was waiting on:
-      // `g` bound and `g g` bound, `g` then `x`, means `g` -- which is what vim
-      // does and the only reading that does not silently lose a keystroke the
-      // user deliberately made. The first version discarded it, so a bound `g`
-      // fired only if nothing was pressed for half a second.
-      //
-      // At the node reached and no further. Committing an *ancestor* would mean
-      // deciding that the keys after it were spent on nothing and then saying
-      // what becomes of them, which is a typeahead replay rather than a rule --
-      // so a node with no handler cancels, exactly as before.
-      //
-      // And Escape and Backspace are above this rather than below it, which is
-      // the whole distinction: those are the user saying "forget it", where a
-      // key is the user saying which of the two they meant
-      const reached = node;
-      const keys = entered;
-      clearSequence();
-      if (reached.handlers.size > 0) {
-        fire(reached, keys);
-        if (stopped) {
-          return true;
-        }
-      }
-    }
-
-    // and then from the root, because a key that ended one sequence may start
-    // another: `g` pending with `d d` bound means `d` begins that one rather
-    // than being spent on cancelling
-    const start = trie.children.get(spec);
-    if (start) {
-      // from the root, so the trail is empty -- and `entered` is deliberately
-      // not what says so: a handler the commit above just ran may have started
-      // a sequence of its own
-      take(key, start, NO_KEYS);
-      return true;
-    }
-
-    return false;
-  }
+  // `stopped` is declared with the router below and read only when a key runs
+  const matcher = createSequenceMatcher({
+    failed,
+    sequenceTimeout: opts.sequenceTimeout,
+    stopped: () => stopped,
+    timed,
+  });
+  const { sequence } = matcher;
 
   const focus: FocusRing = {
     current,
@@ -1590,7 +1278,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
         // pending sequence as gone. A focus change *caused by* a completing
         // sequence costs nothing here -- `fire()` is handed the keys and the
         // state is already clear by the time the handler can move anything
-        clearSequence();
+        matcher.clear();
 
         // the state is what `:focus` matches, so moving focus restyles both ends
         // of the move and nothing else. Committed whole before any
@@ -1784,7 +1472,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
         // key has observed rather than acted, and cancelling there would make
         // a sequence unenterable in any app that logs its keystrokes
         if (!paste) {
-          clearSequence();
+          matcher.clear();
         }
         return true;
       }
@@ -1802,7 +1490,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     // already follows -- so a pasted `gg` must not fire a `g g` binding, and a
     // paste arriving mid-sequence must not be able to cancel one either.
     // Content cannot drive a binding in either direction
-    if (!paste && sequenceStep(key)) {
+    if (!paste && matcher.step(key)) {
       return true;
     }
 
@@ -2566,7 +2254,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     // exists: two readers of one chunk that disagree about where the last key
     // starts is the bug it was written against, and `strings` is a second way
     // for them to disagree
-    let opts = final ? { ...decoding(), final: true } : decoding();
+    let opts = final ? { ...replies.decoding(), final: true } : replies.decoding();
     const joined = held + input;
     // and decided before anything is routed, because a handler among these keys
     // can `feed()`: a tail held while it ran was joined to what it fed, so the
@@ -2607,7 +2295,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     // resumes where it stopped rather than starting again (SIG-550)
     if (length > HELD_LIMIT && !isString) {
       length = 0;
-      opts = { ...decoding(), final: true };
+      opts = { ...replies.decoding(), final: true };
     }
     const ready = length === 0 ? joined : joined.slice(0, joined.length - length);
     const tail = length === 0 ? '' : joined.slice(joined.length - length);
@@ -2650,7 +2338,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     if (held !== '' && held === tail) {
       armExpiry(isString);
     }
-    settleSatisfied();
+    replies.settleSatisfied();
   }
 
   /**
@@ -2666,8 +2354,8 @@ export function createInput(opts: InputOptions = {}): InputRouter {
    * one route the framing does not close.
    *
    * So a held control string with a query outstanding is not put on a timer at
-   * all, and `settle()` flushes whatever is left when the last query goes. A held
-   * *key* is untouched, which is what keeps that Ctrl-C at fifty milliseconds.
+   * all, and the decoder's `idle()` flushes whatever is left when the last query
+   * goes. A held *key* is untouched, which is what keeps that Ctrl-C at fifty milliseconds.
    * With no query outstanding a tail that is a reply on its face still waits
    * `QUERY_TIMEOUT` rather than `ESCAPE_TIMEOUT` (`expiryFor()`).
    *
@@ -2677,7 +2365,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
   function armExpiry(isString: boolean): void {
     // there is never a timer already armed to clear here, and the three things
     // that make that true are the deferred settle, `keys()` clearing on the way
-    // in, and `settle()` arming only where nothing is armed. The fourth was a
+    // in, and `idle()` arming only where nothing is armed. The fourth was a
     // **false** claim until it was measured: this comment said nothing at all
     // could arm one before this runs, and a handler that calls `feed()` from
     // inside the routing does -- so the guard for that is in `keys()`, which
@@ -2687,7 +2375,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     // armed a timer that this one then assigned over, orphaning it -- and it is
     // gone because nothing can reach it, which is a thing to know before somebody
     // moves the settle back
-    if (pending.size > 0 && isString) {
+    if (replies.outstanding && isString) {
       return;
     }
     timer = setTimeout(timed(expire), expiryFor(held));
@@ -2737,7 +2425,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     // held `ESC [` or `ESC O` is the Alt key it was rather than `unknown`. Only
     // here -- `keys()` reads with more possibly on its way, which is what holds
     // a split arrow key long enough to become one
-    for (const key of decodeKeys(rest, { ...decoding(), final: true })) {
+    for (const key of decodeKeys(rest, { ...replies.decoding(), final: true })) {
       if (stopped) {
         return;
       }
@@ -2747,122 +2435,24 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     // definition a read that did not finish, so a *whole* reply cannot be in one
     // -- and the day that stops being true, the alternative to this line is a
     // query that waits out its deadline over an answer it was already handed
-    settleSatisfied();
+    replies.settleSatisfied();
   }
 
-  /**
-   * Every query still waiting for its reply.
-   *
-   * A set rather than one, because a probe and a cursor request may legitimately
-   * be outstanding at once and each wants its own deadline. A reply is offered to
-   * all of them: matching by shape rather than by which query was written is the
-   * rule the batched probe already follows, since a terminal that does not
-   * understand one query answers nothing for it and position says nothing.
-   */
-  interface Pending {
-    cursor: boolean;
-    replies: CapabilityReply[];
-    settle(): void;
-    timer: ReturnType<typeof setTimeout> | undefined;
-    until: QueryOptions['until'];
-  }
-
-  const pending = new Set<Pending>();
-
-  /**
-   * Queries whose `until` fired, settled once the whole chunk has been read.
-   *
-   * Settling inside the routing is what the sentinel made expensive: DA1 is
-   * written last, so its reply normally arrives last -- but a terminal that
-   * reorders, or a multiplexer that answers for itself first, can put the DA1 in
-   * front of a reply in the *same chunk*, and a probe that settled on the spot had
-   * already stopped collecting by the time the next key was routed. The reply was
-   * then dropped rather than read, since `takeReply()` claims it either way. So a
-   * satisfied query waits for the end of the chunk, which costs nothing and is
-   * what "matched by shape rather than by position" was supposed to mean.
-   */
-  const satisfied = new Set<Pending>();
-
-  /** Settles every query the chunk just satisfied. */
-  function settleSatisfied(): void {
-    // eslint-disable-next-line unicorn/no-useless-spread
-    for (const it of [...satisfied]) {
-      it.settle();
-    }
-    satisfied.clear();
-  }
-
-  /**
-   * How the decoder should read an OSC or DCS introducer right now.
-   *
-   * `ESC ]` is both the OSC introducer and Alt-], and only a reader that has
-   * asked the terminal a question knows which. So this is on exactly while one is
-   * outstanding, which closes a reply whose read split between the introducer and
-   * its payload and costs Alt-] only inside that window.
-   */
-  function decoding(): DecodeOptions {
-    return { strings: pending.size > 0 };
-  }
-
-  /**
-   * Offers a decoded sequence to whatever is waiting for a reply.
-   *
-   * @param sequence - Exactly what the terminal sent.
-   * @returns Whether it was a reply, and so must not be dispatched as a key.
-   */
-  function takeReply(sequence: string): boolean {
-    const found = parseCapabilityResponse(sequence);
-    if (!found) {
-      return false;
-    }
-
-    // a cursor position report is byte for byte Shift-F3 under xterm's
-    // `modifyFunctionKeys`, so it is a reply only while somebody asked for one.
-    // Everything else `isCapabilityResponse()` claims is a shape no keyboard
-    // produces and is a reply whether or not it was asked for
-    if (!isCapabilityResponse(sequence)) {
-      let wanted = false;
-      for (const it of pending) {
-        if (it.cursor) {
-          wanted = true;
-          break;
-        }
+  const replies = createReplies({
+    // the last query going is what puts a control string held on its behalf back
+    // on the key timeout, where it is re-read with `strings` off and an `ESC ]`
+    // becomes the Alt-] it always was. Armed rather than flushed, because flushing
+    // would dispatch keys from inside the handling of a reply
+    idle(): void {
+      if (held !== '' && timer === undefined) {
+        // the wait on a reply starts when nothing else was waiting on it
+        replyHeldAt = undefined;
+        timer = setTimeout(timed(expire), expiryFor(held));
       }
-      if (!wanted) {
-        return false;
-      }
-    }
-
-    // over a copy and a membership check, which is the rule every handler set
-    // here follows: `until` may settle a query, and settling removes it
-    // eslint-disable-next-line unicorn/no-useless-spread
-    for (const it of [...pending]) {
-      if (!pending.has(it)) {
-        continue;
-      }
-      it.replies.push(found);
-      let done: boolean;
-      try {
-        done = it.until?.(found, it.replies) === true;
-      } catch {
-        // a predicate that throws ends its own probe rather than the process.
-        // This runs inside the stream's `data` listener, so letting it escape is
-        // an uncaught exception -- and it would leave the query outstanding with
-        // its deadline armed and the decoder still reading an `ESC ]` as an
-        // answer. The caller gets what arrived, which is what a deadline would
-        // have given it anyway
-        done = true;
-      }
-      if (done) {
-        satisfied.add(it);
-      }
-    }
-
-    // dropped where nobody was waiting, rather than dispatched. A reply that
-    // arrived late, or one the terminal sent unasked, is still not a key -- and
-    // putting it in somebody's answer is the failure this whole path is for
-    return true;
-  }
+    },
+    stopped: () => stopped,
+    write: (bytes) => terminal.write(bytes),
+  });
 
   /**
    * Bindings, then the focused element and its ancestors, then the default.
@@ -2888,7 +2478,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
   function routeKey(key: Key): void {
     // before anything else, because everything else is a place a reply must not
     // reach: a binding, a focused text prompt, or the Tab default
-    if (takeReply(key.sequence)) {
+    if (replies.take(key.sequence)) {
       return;
     }
 
@@ -2954,11 +2544,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     // a probe first, because the stream ending is the strongest possible answer
     // to "will a reply arrive": no. Waiting out the deadline after that is a
     // frame held up for nothing
-    // eslint-disable-next-line unicorn/no-useless-spread
-    for (const it of [...pending]) {
-      it.settle();
-    }
-    satisfied.clear();
+    replies.settleAll();
 
     // every handler runs whatever an earlier one threw, and what they threw goes
     // on once they have: one owner's broken handler must not leave another owner
@@ -3115,7 +2701,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
       }
 
       const patterns = parseKeys(first);
-      const off = addBinding(trie, patterns, second);
+      const off = matcher.bind(patterns, second);
       if (help === undefined) {
         return off;
       }
@@ -3262,7 +2848,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
           // refuses an empty spec, and `"space "` does not reach that refusal
           // because the blank token is dropped and one key is left
           const patterns = [first, ...parseKeys(keys)];
-          const off = addBinding(trie, patterns, handler);
+          const off = matcher.bind(patterns, handler);
           let unlist: (() => void) | undefined;
           try {
             unlist = help === undefined ? undefined : describe(patterns, help);
@@ -3312,74 +2898,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     },
 
     query(opts: QueryOptions): Promise<CapabilityReply[]> {
-      return new Promise<CapabilityReply[]>((resolve) => {
-        // a router that has been stopped writes nothing and waits for nothing:
-        // there is nobody left reading stdin, so the reply could only ever be
-        // the timeout. Resolved rather than rejected, for the reason the
-        // interface gives
-        if (stopped) {
-          resolve([]);
-          return;
-        }
-
-        // written before anything is armed, which reads backwards and is the
-        // point. `terminal.write()` swallows the far end going away and returns
-        // `false`, and it *throws* for a fault that is not that -- so a write
-        // inside the arming would reject this promise with a deadline still
-        // running and the decoder still reading an `ESC ]` as an answer. Nothing
-        // is registered until the question has actually been asked, so the one
-        // thing a failed write can cost is the answer. There is no synchronous
-        // reply to race: a terminal answers on a later turn of the loop, and a
-        // harness that feeds bytes does it after this call returns
-        if (!terminal.write(opts.write)) {
-          // the far end is gone, so waiting out the deadline is a frame held up
-          // for an answer that cannot arrive
-          resolve([]);
-          return;
-        }
-
-        const it: Pending = {
-          cursor: opts.cursor === true,
-          replies: [],
-          settle(): void {
-            // idempotent, because three things settle a query -- the reply, the
-            // deadline, and the router stopping -- and two of them can race
-            if (!pending.delete(it)) {
-              return;
-            }
-            if (it.timer) {
-              clearTimeout(it.timer);
-              it.timer = undefined;
-            }
-            // a control string held on this query's behalf has nothing left to
-            // wait for, so it goes back on the key timeout -- where it is
-            // re-read with `strings` off and an `ESC ]` becomes the Alt-] it
-            // always was. Armed rather than flushed here, because flushing
-            // would dispatch keys from inside the handling of a reply
-            if (pending.size === 0 && held !== '' && timer === undefined) {
-              // the wait on a reply starts when nothing else was waiting on it
-              replyHeldAt = undefined;
-              timer = setTimeout(timed(expire), expiryFor(held));
-            }
-            resolve(it.replies);
-          },
-          timer: undefined,
-          until: opts.until,
-        };
-
-        pending.add(it);
-        it.timer = setTimeout(
-          () => {
-            it.timer = undefined;
-            it.settle();
-          },
-          Math.max(0, opts.timeout ?? QUERY_TIMEOUT)
-        );
-        // a timer nothing is waiting for must not be what keeps the process
-        // alive: a CLI whose last frame has been painted should exit, and a probe
-        // is by construction something nobody is blocking on
-        it.timer.unref?.();
-      });
+      return replies.query(opts);
     },
 
     reconcile(): boolean {
@@ -3401,11 +2920,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
       // A query left outstanding is a promise nobody will ever settle, and the
       // caller of a probe is usually a frame -- so this is the same rule
       // `onEnd()` exists for, one layer along
-      // eslint-disable-next-line unicorn/no-useless-spread
-      for (const it of [...pending]) {
-        it.settle();
-      }
-      satisfied.clear();
+      replies.settleAll();
 
       const off = stdin.off ?? stdin.removeListener;
       off?.call(stdin, 'data', onData);
@@ -3482,7 +2997,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
       // is cleared here the way the key timeout is, so it cannot fire into a
       // router with no listeners left. The bindings themselves are deliberately
       // kept, which is what `stop()` already does with a function binding
-      attempt(clearSequence);
+      attempt(matcher.clear);
 
       // left as it was found: paused, undestroyed, and readable by whatever
       // reads it next
