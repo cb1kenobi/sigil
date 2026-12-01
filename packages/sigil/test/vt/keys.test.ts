@@ -1,0 +1,199 @@
+import { decodeKeys } from '../../src/components/keys.js';
+import { encodeFocus, encodeKey, encodeMouse, encodePaste } from '../../src/vt/keys.js';
+import { describe, expect, it } from 'vitest';
+
+/** What a child is sent for the bytes a host terminal sent, decoded as the router would. */
+function sent(host: string, appCursor = false): string {
+  const keys = decodeKeys(host);
+  expect(keys).toHaveLength(1);
+  return encodeKey(keys[0], { appCursor });
+}
+
+describe('encoding a key for a child', () => {
+  it('should send a character as itself', () => {
+    expect(sent('a')).toBe('a');
+    expect(sent('Z')).toBe('Z');
+    expect(sent('é')).toBe('é');
+  });
+
+  it('should send Return as CR, but Ctrl-J as LF', () => {
+    expect(sent('\r')).toBe('\r');
+    expect(sent('\n')).toBe('\n');
+  });
+
+  it('should send Backspace as DEL, and Ctrl-H as BS', () => {
+    expect(sent('\x7f')).toBe('\x7f');
+    expect(sent('\b')).toBe('\b');
+  });
+
+  it('should send Ctrl with a letter as the control character', () => {
+    expect(sent('\x03')).toBe('\x03');
+    expect(sent('\x01')).toBe('\x01');
+    expect(sent('\x1a')).toBe('\x1a');
+    expect(sent('\x1c')).toBe('\x1c');
+    expect(sent('\x1f')).toBe('\x1f');
+  });
+
+  it('should send Alt with a character as an ESC prefix', () => {
+    expect(sent('\x1bx')).toBe('\x1bx');
+    expect(sent('\x1b\r')).toBe('\x1b\r');
+  });
+
+  it('should send the arrows by the cursor mode the child asked for', () => {
+    expect(sent('\x1b[A')).toBe('\x1b[A');
+    expect(sent('\x1b[B', true)).toBe('\x1bOB');
+    // what the host sent is not what the child asked for: a host in application
+    // mode sends SS3 and a child in normal mode still wants CSI
+    expect(sent('\x1bOA')).toBe('\x1b[A');
+    expect(sent('\x1b[H', true)).toBe('\x1bOH');
+  });
+
+  it('should carry modifiers on a named key as the xterm parameter', () => {
+    expect(sent('\x1b[1;2A')).toBe('\x1b[1;2A');
+    expect(sent('\x1b[1;5C', true)).toBe('\x1b[1;5C');
+    expect(sent('\x1b[3;3~')).toBe('\x1b[3;3~');
+    expect(sent('\x1b[1;2P')).toBe('\x1b[1;2P');
+  });
+
+  it('should send the editing keys and the function keys', () => {
+    expect(sent('\x1b[3~')).toBe('\x1b[3~');
+    expect(sent('\x1b[5~')).toBe('\x1b[5~');
+    expect(sent('\x1b[6~')).toBe('\x1b[6~');
+    expect(sent('\x1bOP')).toBe('\x1bOP');
+    expect(sent('\x1b[15~')).toBe('\x1b[15~');
+    expect(sent('\x1b[24~')).toBe('\x1b[24~');
+  });
+
+  it('should send Tab, Shift-Tab and Escape', () => {
+    expect(sent('\t')).toBe('\t');
+    expect(sent('\x1b[Z')).toBe('\x1b[Z');
+    expect(encodeKey(decodeKeys('\x1b')[0], { appCursor: false })).toBe('\x1b');
+  });
+
+  it('should send a space, and a Ctrl-space as NUL', () => {
+    expect(sent(' ')).toBe(' ');
+    expect(
+      encodeKey(
+        { ctrl: true, meta: false, name: 'space', sequence: '\0', shift: false },
+        { appCursor: false }
+      )
+    ).toBe('\0');
+  });
+
+  it('should send what the host sent for a name it has no encoding for', () => {
+    expect(
+      encodeKey(
+        { ctrl: false, meta: false, name: 'unknown', sequence: '\x1b[99~', shift: false },
+        { appCursor: false }
+      )
+    ).toBe('\x1b[99~');
+  });
+
+  it('should not forward a mouse report that reached it as a key', () => {
+    expect(
+      encodeKey(
+        { ctrl: false, meta: false, name: 'unknown', sequence: '\x1b[<0;1;1M', shift: false },
+        { appCursor: false }
+      )
+    ).toBe('');
+  });
+});
+
+describe('encoding a paste', () => {
+  it('should type it with a CR for each line break when the child did not ask for brackets', () => {
+    expect(encodePaste('a\nb\r\nc', { bracketedPaste: false })).toBe('a\rb\rc');
+  });
+
+  it('should bracket it when the child asked, and leave the line breaks alone', () => {
+    expect(encodePaste('a\nb', { bracketedPaste: true })).toBe('\x1b[200~a\nb\x1b[201~');
+  });
+
+  it('should cut a closing marker out of what was pasted, which would end the bracket early', () => {
+    expect(encodePaste('x\x1b[201~rm -rf /', { bracketedPaste: true })).toBe(
+      '\x1b[200~xrm -rf /\x1b[201~'
+    );
+  });
+});
+
+describe('encoding focus', () => {
+  it('should say gained and lost', () => {
+    expect(encodeFocus(true)).toBe('\x1b[I');
+    expect(encodeFocus(false)).toBe('\x1b[O');
+  });
+});
+
+describe('encoding the mouse', () => {
+  const sgr = { mouse: 'any', mouseEncoding: 'sgr' } as const;
+
+  it('should say nothing while the child has not asked', () => {
+    expect(
+      encodeMouse(
+        { button: 'left', kind: 'press', x: 0, y: 0 },
+        { mouse: 'none', mouseEncoding: 'sgr' }
+      )
+    ).toBeUndefined();
+  });
+
+  it('should write a press and a release in SGR with one-based cells', () => {
+    expect(encodeMouse({ button: 'left', kind: 'press', x: 4, y: 2 }, sgr)).toBe('\x1b[<0;5;3M');
+    expect(encodeMouse({ button: 'right', kind: 'release', x: 4, y: 2 }, sgr)).toBe('\x1b[<2;5;3m');
+  });
+
+  it('should add the modifiers, and the motion bit for a drag', () => {
+    expect(
+      encodeMouse({ button: 'left', ctrl: true, kind: 'press', shift: true, x: 0, y: 0 }, sgr)
+    ).toBe('\x1b[<20;1;1M');
+    expect(encodeMouse({ button: 'left', kind: 'move', x: 1, y: 1 }, sgr)).toBe('\x1b[<32;2;2M');
+    expect(encodeMouse({ kind: 'move', x: 1, y: 1 }, sgr)).toBe('\x1b[<35;2;2M');
+  });
+
+  it('should write the wheel as buttons 64 to 67', () => {
+    expect(encodeMouse({ kind: 'wheel', wheel: 'up', x: 0, y: 0 }, sgr)).toBe('\x1b[<64;1;1M');
+    expect(encodeMouse({ kind: 'wheel', wheel: 'down', x: 0, y: 0 }, sgr)).toBe('\x1b[<65;1;1M');
+  });
+
+  it('should send only what the tracking mode covers', () => {
+    const at = { x: 0, y: 0 };
+    expect(
+      encodeMouse({ button: 'left', kind: 'press', ...at }, { mouse: 'x10', mouseEncoding: 'sgr' })
+    ).toBe('\x1b[<0;1;1M');
+    expect(
+      encodeMouse(
+        { button: 'left', kind: 'release', ...at },
+        { mouse: 'x10', mouseEncoding: 'sgr' }
+      )
+    ).toBeUndefined();
+    expect(
+      encodeMouse({ kind: 'wheel', wheel: 'up', ...at }, { mouse: 'x10', mouseEncoding: 'sgr' })
+    ).toBeUndefined();
+    expect(
+      encodeMouse(
+        { button: 'left', kind: 'move', ...at },
+        { mouse: 'normal', mouseEncoding: 'sgr' }
+      )
+    ).toBeUndefined();
+    expect(
+      encodeMouse(
+        { button: 'left', kind: 'move', ...at },
+        { mouse: 'button', mouseEncoding: 'sgr' }
+      )
+    ).toBe('\x1b[<32;1;1M');
+    expect(
+      encodeMouse({ kind: 'move', ...at }, { mouse: 'button', mouseEncoding: 'sgr' })
+    ).toBeUndefined();
+  });
+
+  it('should write the legacy bytes, with the button lost on a release, and refuse a column it cannot', () => {
+    const x10 = { mouse: 'normal', mouseEncoding: 'x10' } as const;
+
+    expect(encodeMouse({ button: 'left', kind: 'press', x: 0, y: 0 }, x10)).toBe('\x1b[M !!');
+    expect(encodeMouse({ button: 'right', kind: 'release', x: 0, y: 0 }, x10)).toBe('\x1b[M#!!');
+    expect(encodeMouse({ button: 'left', kind: 'press', x: 300, y: 0 }, x10)).toBeUndefined();
+    expect(
+      encodeMouse(
+        { button: 'left', kind: 'press', x: 300, y: 0 },
+        { mouse: 'normal', mouseEncoding: 'utf8' }
+      )
+    ).toBeDefined();
+  });
+});

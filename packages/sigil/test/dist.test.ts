@@ -1224,6 +1224,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/table': [300, 153_510],
   'components/tabs': [428, 218_795],
   'components/tasks': [439, 224_755],
+  // added by SIG-287: the view's own module and the stack it is drawn with, plus the
+  // emulator it reads -- 188,699 B over 34 modules, of which `vt` itself is 28,637 B
+  'components/terminal-view': [369, 188_699],
   'components/text-area': [448, 229_126],
   // SIG-399: `promptWindow()` came out of the prompt module; was 269,004 B at SIG-635
   'components/text-field': [373, 190_744],
@@ -1274,6 +1277,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // string the minifier cannot shorten, and the rest is `__` and `baseDir()`
   trash: [55, 27_768],
   updates: [45, 22_578],
+  // added by SIG-287: the parser, the screen model, the key encoding and the pipe spawn
+  // -- 28,637 B over 6 modules, most of it the width tables the screen measures with
+  vt: [56, 28_637],
   width: [10, 4_960],
   which: [3, 1_446],
   wrap: [20, 10_152],

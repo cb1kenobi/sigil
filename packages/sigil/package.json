@@ -357,6 +357,10 @@
       "types": "./dist/components/tasks.d.mts",
       "default": "./dist/components/tasks.mjs"
     },
+    "./components/terminal-view": {
+      "types": "./dist/components/terminal-view.d.mts",
+      "default": "./dist/components/terminal-view.mjs"
+    },
     "./components/text-area": {
       "types": "./dist/components/text-area.d.mts",
       "default": "./dist/components/text-area.mjs"
@@ -500,6 +504,10 @@
     "./updates": {
       "types": "./dist/updates.d.mts",
       "default": "./dist/updates.mjs"
+    },
+    "./vt": {
+      "types": "./dist/vt.d.mts",
+      "default": "./dist/vt.mjs"
     },
     "./width": {
       "types": "./dist/width.d.mts",

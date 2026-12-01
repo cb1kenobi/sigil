@@ -1,0 +1,248 @@
+# `packages/sigil/src/vt` — deliberate decisions
+
+These are the decisions about this directory, and about `TerminalView` in
+`src/components/terminal-view.ts`, which is the element that draws it. Claude Code
+loads this file when it works with files here; other agents should read it before
+changing anything in this area. The root [AGENTS.md](../../../../AGENTS.md) holds the
+rules that apply everywhere and still applies in full.
+
+## Deliberate decisions — do not "fix" these
+
+### A terminal emulator, and the element that draws it
+
+`@ttylabs/sigil/vt` is the emulator -- a parser, a screen model, the encoding of
+keys, pastes and the mouse back to a program, and a pipe spawn -- and
+`@ttylabs/sigil/components/terminal-view` is the element (SIG-287). It is
+`packages/sigil`'s own code with no dependency and nothing beyond `node:child_process`
+and `TextDecoder`, which is what the zero-dependency rule asks of it.
+
+- **Two entries, and neither is `/terminal`.** `@ttylabs/sigil/terminal` is a
+  program writing to a terminal; this is the terminal. A name that can be mistaken for
+  that one is a name an import gets wrong at midnight, so the emulator is `vt` -- what
+  the escape-sequence dialect it reads is called, and what xterm's own documents call
+  it -- and the element is `TerminalView`, in the family `ListView`, `CodeView` and
+  `DiffView` already are. An app that never imports either pays nothing: measured as of
+  this change, `vt` is **28,637 B over six modules**, most of it the width tables the
+  screen measures a character with, and `components/terminal-view` is **188,699 B over
+  34 modules** -- the renderer and the canvas it is drawn through, like every
+  component. The ceilings in `test/dist.test.ts` are about 2x each. The emulator is
+  not folded into the root entry or the components barrel's own graph, so a command
+  that answers `--version` never loads a screen model.
+- **The subset is VT100 plus xterm's colours, and what is outside it is dropped.**
+  Cursor movement, erase, insert and delete, scroll regions, tab stops, `DECSC` and
+  `DECRC`, origin, insert, line-feed and wraparound modes, the DEC line-drawing set
+  through `SO`/`SI` and `ESC ( 0`; SGR with the sixteen, the 256 cube and 24-bit,
+  and bold, dim, italic, underline, inverse, hidden, strikethrough and overline; the
+  alternate screen (47, 1047, 1049); the cursor's visibility and `DECSCUSR` shape;
+  application cursor and keypad keys; bracketed paste; focus and mouse reporting
+  (9, 1000, 1002, 1003, 1005, 1006); `OSC 0` and `OSC 2` titles; `OSC 8` links.
+  What a program sends outside that is parsed to its end and ignored, never printed,
+  which is what a terminal does with a sequence it does not know and what keeps a
+  half-supported program from scribbling its escape codes across the box. Not done,
+  and each is a follow-up rather than an oversight: synchronized output (2026, which
+  is accepted and has no effect), the Kitty keyboard protocol, Sixel and other
+  images, `DECCOLM`, double-width lines, `OSC 7` and the colour queries, and the
+  alternate-scroll mode that turns a wheel into arrows.
+- **A third reader of SGR, and not a third table.** The root entries record why the
+  styler's table in `src/ansi` and the wrapper's in `src/wrap/sgr-state.ts` are two:
+  one writes codes for a style, the other reads codes to know what to reopen, and a
+  shared module would be a coupling for a few numbers. The emulator is a third thing
+  again -- a reader that turns parameters into a **pen** of the canvas's own numbers
+  (`ATTR` bits, the packed `Color`) -- and it imports those from
+  `src/canvas/style.ts`, which is where a cell's style is defined, so a cell and the
+  canvas it is drawn into cannot disagree about what bit 4 or colour `0x100` means.
+  What it does carry a copy of is the _grammar_, which has already been wrong twice
+  in this repository: a semicolon colour is five parameters, or six when the
+  colour-space slot is written empty and **only** then (`38;2;;255;0;0`), because a
+  non-empty slot is as likely to be a red channel; the colon form is one parameter and
+  has nothing after it to skip; and a `0` among the channels is a channel and not a
+  reset. All three are tests in `test/vt/emulator.test.ts`.
+- **The parser reads characters, and drops C1.** The caller decodes UTF-8 -- the
+  emulator does, with a streaming `TextDecoder`, so a character a pipe split across
+  two reads survives -- and the parser only has to hold a surrogate pair that a string
+  ended in the middle of. U+0080 to U+009F are dropped rather than read as controls: in
+  UTF-8 they are characters, and honouring U+009B as a CSI would let text that merely
+  contains one steer a screen. DEL is dropped. `CAN` and `SUB` abandon a sequence, a
+  control character inside a sequence runs and the sequence goes on (`ESC [ 5 LF A`
+  is a line feed and then up five), and `ESC` inside a string either ends it with
+  `\` or abandons it. A string that never ends cannot be kept: an OSC is capped at
+  **8 KiB** and one that goes over is thrown away whole, because half a URL is a link
+  to somewhere nobody wrote; a DCS, APC, PM or SOS is swallowed without being kept,
+  and a BEL does not end one. A parameter is clamped to 65,535 and more than 32 are
+  ignored.
+- **A cell is typed arrays and a string, and the second column of a wide character
+  is `''`.** A screen is `columns x rows` and a history is thousands more, so a row is
+  `Line`: a string per cell and a typed array each for foreground, background,
+  attributes and link -- an object per cell is an allocation per character printed.
+  A blank is a space so painting a row is joining its characters; the tail of a wide
+  character is the empty string, which tells a reader the cell before it is the other
+  half and prints as nothing, since that cell's own width already covered it. An
+  overwrite that would leave half a wide character blanks the other half. An erase
+  uses the pen's **background** and keeps no foreground (back-colour-erase), because
+  `less` and `vim` clear a line in a colour and expect the whole line in it.
+- **Graphemes are joined by three rules, and they are all the emulator knows.** A
+  zero-width character joins the cell before it, an emoji after U+200D joins the
+  previous cluster, and the second regional indicator of a pair does. If that makes
+  the cluster two columns wide where it was written into one -- a variation selector,
+  a flag -- the next cell becomes its tail when it is free to. It is not a grapheme
+  segmenter: `graphemeWidth()` measures what was joined, and a sequence this does not
+  recognise is two cells, which is where a real terminal disagrees with itself too.
+  Bidi controls (`\p{Bidi_Control}`) are dropped, since a grid has no direction to
+  reorder in, and a title loses control and format characters the way a message does.
+- **The history is the main screen's, bounded, and only for a region that starts at
+  the top.** 1000 rows by default, `0` for none, `ED 3` drops it. The alternate screen
+  has none, and a region that does not start at row 0 -- a status line pinned beneath
+  a scrolling pane -- scrolls without feeding it, as do lines a program deletes with
+  `DL`: a deleted line is gone, not history. A row leaves the top by being moved
+  rather than copied, and the oldest is cut when the limit is passed. The element
+  scrolls it: Shift with Page Up and Page Down by half a screen, and the wheel by
+  three rows when the child has not taken the mouse; output arriving while the view is
+  scrolled back moves the offset with it so the rows being read stay where they are,
+  and any key the view sends snaps it to the live screen. On the alternate screen the
+  page keys are the child's, because a full-screen program wants them.
+- **Nothing reflows.** A resize cuts or pads each line to the new width, and what was
+  wrapped stays wrapped where it was -- `Line.wrapped` is kept for a copy to join,
+  and nothing reads it to re-flow. Reflow is a different data structure (logical lines)
+  and the programs this exists for redraw on a resize anyway. Rows are what a shrink
+  loses from the top **into the history** while the cursor is below the new bottom, so
+  the line being typed stays in view, and what a grow takes back from it; a buffer
+  without the cursor is cut and padded at the bottom. A resize resets the scroll
+  region and the pending wrap, as xterm does.
+- **The terminal answers what a program asks, and nothing it was not asked.** A cursor
+  position report (counted from the region in origin mode), the status report, the
+  primary and secondary device attributes and the text-area size come back through the
+  `reply` event -- because `vim` asks for two of them before it draws and waits.
+  The device attributes are a VT100 with the advanced video option and a version of
+  zero: a truthful answer for what it is, and not a claim to be xterm that a program
+  would then use features of. `OSC 52` is dropped, so a child cannot write the
+  clipboard of the person watching it; the colour queries (`OSC 4`, `10`, `11`) are
+  dropped because a cell grid has no palette of its own to answer with.
+- **Keys are re-encoded from what they are, in a module of their own.**
+  `src/vt/keys.ts` is the encoding half of the decoder in `src/components/keys.ts`,
+  and it is **not** in `src/input/` (SIG-398 was refactoring `createInput()` there at
+  the same time, and an encoder only the emulator needs has no business in the router).
+  A key is not forwarded as the bytes the host sent, because those are the host's: a
+  terminal in application cursor mode sent `ESC O A` and a child in normal mode still
+  wants `ESC [ A`. So `encodeKey()` takes a decoded `Key` and the emulator's modes
+  and writes the child's own spelling -- CR for Return and LF for Ctrl-J, which the
+  decoder names alike; DEL for Backspace and BS for Ctrl-H; `ESC [ 1 ; m A` with the
+  xterm modifier parameter for a modified named key; an `ESC` prefix for Alt with a
+  character. A key with no encoding falls back to what the host sent, except a mouse
+  report that reached it as a key, which is nothing: it must not be typed into a shell.
+- **A paste is bracketed when the child asked, and the closing marker is cut out of
+  it.** A paste that carried `ESC [ 201 ~` would end the bracket early and have the
+  rest read as keys, which is the whole of what bracketing is meant to prevent. Without
+  brackets a paste is typed, with a CR for each line break, as xterm does.
+- **Bindings come first, and Tab is the child's.** The router consults bindings before
+  the focused element, so `input.bind('ctrl+q', quit)` always works and a view can
+  never be the reason an app cannot be quit -- which is why `TerminalView` has no
+  "release key" option of its own. With `onInput` every other key the focused view is
+  sent is the child's, Tab and Escape included, because that is what a terminal is for;
+  without it the view claims none and is read-only. Shift with the page keys is the one
+  pair kept, as in a terminal's own window.
+- **The mouse is the child's while it asks, and Shift takes it back.** A child that
+  turned on a tracking mode is sent presses, releases, drags and the wheel, in the
+  encoding it chose -- SGR where it asked, otherwise the legacy bytes, which stop at
+  column 223 and so send nothing past it rather than something wrong; the UTF-8 form
+  stops at 2015. The tracking mode decides what is sent: X10 a press alone, normal adds
+  the release and the wheel, button adds motion with a button held, and any adds motion
+  with none. Shift is how a terminal lets a person select over a program that has the
+  mouse, so a shifted event is not sent and the router's own selection gets it.
+- **The cursor is drawn by inverting its cell, and only while the view has the focus.**
+  `onFocusChange` writes a `State` the paint reads, which is what repaints it: a
+  focus is a _state_ of the element and a `raw`'s paint does not follow it, so reading
+  `self.states` in the paint -- the first version -- drew nothing when the focus moved
+  until something else repainted. A hidden cursor is not drawn, and the shape is an
+  underline for an underline and an inverted cell for a block or a bar, since a cell
+  cannot draw half of itself. It is not the hardware cursor, which the renderer owns
+  for the whole app. A child that asked to hear about the focus (`1004`) is sent
+  `ESC [ I` and `ESC [ O`.
+
+### What a child sees, and what a pty has to match
+
+SIG-288 settled how a child gets a pseudo-terminal and deferred the package until the
+element could say what it needs; the answers are here, so that SIG-336 matches an
+interface rather than inventing one. They are written for the surface
+`spawnInEmulator()` returns -- `write`, `resize`, `kill` and `exited`, beside the
+`process` it wraps -- which is the shape the pty package should implement.
+
+- **No pty, so pipes, and the emulator is useful for what draws anyway.** A child over
+  pipes reads `isTTY` as false, and a shell, an editor or `top` will refuse to draw.
+  What it suits is a program that draws on request -- a build tool, a test runner,
+  anything with `--color=always` -- so the spawn asks politely: `TERM=xterm-256color`,
+  `COLORTERM=truecolor`, `FORCE_COLOR=3`, and `COLUMNS` and `LINES` from the emulator,
+  over the parent's environment and under the caller's. `NO_COLOR` is left as the
+  parent had it, since a person who set it meant it. Both stdout and stderr go to the
+  one emulator, which has no order between them: the one thing a pty gives that pipes
+  cannot, and a limit rather than a bug.
+- **Bytes, and the emulator decodes.** `write()` takes `string | Uint8Array`, and
+  a `Uint8Array` goes through a streaming UTF-8 decoder the emulator owns, so a
+  multi-byte character split across two reads costs nothing to the caller --
+  `packages/sigil/docs/testing.md` records what decoding each chunk on its own does to
+  one. So the pty package should hand over **whatever it already has without decoding
+  it**: Bun's `data` callback delivers `Uint8Array` and goes straight in; node-pty
+  delivers strings on Windows and may deliver either on POSIX, and a string goes in as
+  it is. It must not call `setEncoding()` and decode twice, and it must not
+  `toString()` a chunk, which is the one way to split a character. A string and bytes
+  may be mixed on one emulator, but a character half-decoded when a string arrives
+  stays held, so a source should be one or the other.
+- **`SIGHUP` ends it.** `kill()` sends `SIGHUP` on POSIX, which is what closing a
+  terminal does and what node-pty's own `kill()` sends; Bun's sends `SIGTERM` and
+  `ChildProcess.kill()`'s default is the same, so the pty package should pass the
+  signal **explicitly** to both backends rather than inherit either default. A platform
+  with no signals calls `kill()` with none, and on Windows the exit then comes back as
+  `0xC000013A` with no `signal`: an exit reason built from `signal` alone reads nothing
+  there, so a caller should read `code` as well. `exited` is `{ code, signal }` and
+  resolves on `close`, after both pipes have drained, so the last of what the child
+  wrote is on the screen before anybody is told it ended. A pty on Windows reports its
+  exit about a second late, because it waits for ConPTY's output to drain; `exited`
+  has the same meaning there and the same promise, just later.
+- **The element owns the resize, and the app delivers it.** `TerminalView` is the only
+  thing that knows the box, so it resizes the emulator and calls `onResize({ cols,
+  rows })` -- the first time it knows its box and whenever it changes -- and holds no
+  child. What happens next is `resize(cols, rows)` on the spawn: a pty's `resize()`,
+  and over pipes a `SIGWINCH`, which a program that re-reads `COLUMNS` and `LINES` may
+  act on and one that asks the terminal will not, since there is none. The pty package
+  implements the same method and it is true there. The emulator is resized **first**, so
+  by the time the child hears, the screen it will draw on already has the new size.
+- **Replies are written back.** What the emulator says to the program -- a cursor
+  position, the device attributes -- is the `reply` event, and `spawnInEmulator()`
+  writes it to stdin. A pty implementation must do the same, or a program that asks
+  waits for an answer that never comes; `vim` does, and the recorded session in
+  `test/vt/sessions.ts` is the proof.
+- **`sigil package`.** Under Node the pty package carries a native module, which
+  `sigil package` already refuses (a single-binary app cannot hold an external), and
+  that is the pty package's to say. `vt` and `spawnInEmulator()` carry nothing external
+  and package like any other code. Whether the build should report the pty case is
+  SIG-336's decision and was not made here.
+
+### What the tests are made of
+
+- **Recorded sessions, replayed.** `test/vt/sessions.ts` holds what real programs wrote
+  to a pty -- `vim` editing and scrolling, `less`, `nano`, `top`, `ls` and `git log`
+  with colour -- recorded by `scripts/record-vt-session.py` at a fixed size after fixed
+  keys, because a parser tested only against what its author thought of is tested
+  against the author. The bytes are fixed, so a replay is deterministic whatever the
+  program prints today. The expected screens were read off the emulator once and then
+  checked against what each program showed, so they say what a terminal drew rather
+  than merely what this one does. Every session is also replayed a character at a time
+  and as bytes cut at every seventh, which falls inside a multi-byte character wherever
+  there is one, and must leave the same screen. `scripts/record-vt-session.py` is
+  Python because Node has no pty; it is run by hand, and nothing in the suite needs it.
+- **A test never types a character it cannot see.** The wide, combining, joining and
+  bidi characters in `emulator.test.ts` are built from code points with
+  `String.fromCodePoint()`, for the rule `sources.test.ts` holds the tree to: a format
+  character in source is invisible in an editor and a diff.
+
+### Follow-ups, and what is deliberately not here
+
+- **The hardware cursor, and a blinking one.** The cell is inverted and does not
+  blink; the shape and blink the program asked for are on `emulator.cursor` for a
+  caller that wants more.
+- **Selection over a program that tracks the mouse**, beyond Shift handing the events
+  back, and copying from the history.
+- **Synchronized output (2026)**, which would hold a frame back while a program draws.
+- **Alternate scroll**, a wheel turned into arrow keys on the alternate screen.
+- **The Kitty keyboard protocol**, which would let a view send keys the legacy
+  encoding cannot say at all.
+- **`@ttylabs/pty`** (SIG-336), against the surface above.

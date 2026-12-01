@@ -1,0 +1,159 @@
+/**
+ * Running a program and showing its output in an emulator, over pipes.
+ *
+ * Node has no pseudo-terminal and `@ttylabs/sigil` takes no dependency to get
+ * one, so this is the version that needs nothing: the child's stdout and stderr
+ * are the emulator's input, and what the person types is its stdin. The child
+ * sees pipes, reads `isTTY` as false and may well decline to draw -- which is why
+ * the environment asks politely (`TERM`, `COLORTERM`, `FORCE_COLOR`, `COLUMNS` and
+ * `LINES`) and why the programs this suits are the ones that draw anyway: build
+ * tools, test runners, anything with a `--color=always`. A shell, an editor or
+ * `top` needs the pty `@ttylabs/pty` is for (SIG-336), which gives a child a
+ * terminal of its own and implements the same four-method surface this returns.
+ *
+ * ```js
+ * const vt = createEmulator({ cols: 80, rows: 24 });
+ * const child = spawnInEmulator(vt, 'npm', ['test']);
+ * await child.exited;
+ * ```
+ */
+
+import type { Emulator } from './emulator.js';
+import { type ChildProcess, spawn } from 'node:child_process';
+
+export interface SpawnInEmulatorOptions {
+  /** Where the child runs. Defaults to the working directory. */
+  cwd?: string;
+  /**
+   * The child's environment, over the defaults below and the parent's own.
+   * `undefined` removes a variable.
+   */
+  env?: Record<string, string | undefined>;
+}
+
+/** How a child ended. */
+export interface ChildExit {
+  /** Its exit code, or `null` when a signal ended it. */
+  readonly code: number | null;
+  /** The signal that ended it, or `null`. */
+  readonly signal: NodeJS.Signals | null;
+}
+
+/** A child running into an emulator. The same four things a pty gives. */
+export interface EmulatorChild {
+  /** The child, for anything else a caller needs of one. */
+  readonly process: ChildProcess;
+  /** Resolves when the child has ended and everything it wrote has been given to the emulator. */
+  readonly exited: Promise<ChildExit>;
+  /**
+   * Ends the child.
+   *
+   * `SIGHUP`, which is what closing a terminal does and what a pty's `kill()`
+   * sends, so swapping the pipes for a pty changes nothing for the program. A
+   * platform with no signals ends the process the one way it can.
+   */
+  kill(): void;
+  /**
+   * Tells the child the screen is now this size.
+   *
+   * With pipes there is nothing to tell it with: a size is a property of a
+   * terminal, and this child has none. It is sent `SIGWINCH` where there is one,
+   * which a program that re-reads `COLUMNS` and `LINES` may act on and one that
+   * asks the terminal will fail to. A pty is what makes it true.
+   */
+  resize(cols: number, rows: number): void;
+  /** Writes to the child's stdin: keys, a paste, a terminal's own replies. */
+  write(data: string): void;
+}
+
+/**
+ * Starts a program with its output going to an emulator.
+ *
+ * What the emulator says back -- a cursor position report, a device report -- is
+ * written to the child's stdin, so a program that asks the terminal a question
+ * is answered rather than left waiting.
+ *
+ * @param emulator - Where the child's output goes.
+ * @param command - What to run. Not a shell command line: `spawn()`'s own rule.
+ * @param args - Its arguments.
+ * @param options - Where it runs and what it sees.
+ * @returns The child, as a pty would give it.
+ */
+export function spawnInEmulator(
+  emulator: Emulator,
+  command: string,
+  args: readonly string[] = [],
+  options: SpawnInEmulatorOptions = {}
+): EmulatorChild {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    COLORTERM: 'truecolor',
+    COLUMNS: String(emulator.cols),
+    FORCE_COLOR: '3',
+    LINES: String(emulator.rows),
+    TERM: 'xterm-256color',
+    ...options.env,
+  };
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) {
+      delete env[name];
+    }
+  }
+
+  const child = spawn(command, [...args], {
+    cwd: options.cwd,
+    env: env as NodeJS.ProcessEnv,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  const write = (data: string): void => {
+    if (child.stdin?.writable) {
+      child.stdin.write(data);
+    }
+  };
+  // a child that closes its stdin before we write to it is not an error in the
+  // app, and an unhandled `EPIPE` on the stream is what would make it one
+  child.stdin?.on('error', () => {});
+
+  // two pipes into one screen have no order between them, which is the one thing
+  // a pty gives that this cannot: the interleaving is whatever the kernel read first
+  child.stdout?.on('data', (chunk: Uint8Array) => emulator.write(chunk));
+  child.stderr?.on('data', (chunk: Uint8Array) => emulator.write(chunk));
+  const stopReplying = emulator.on('reply', write);
+
+  const exited = new Promise<ChildExit>((resolve) => {
+    let ended: ChildExit | undefined;
+    // `close` rather than `exit`: it comes after both pipes have drained, so the
+    // last of what the child wrote is on the screen before anyone is told it ended
+    child.once('error', (error) => {
+      emulator.write(`\r\n${String(error.message)}\r\n`);
+      ended = { code: null, signal: null };
+    });
+    child.once('exit', (code, signal) => {
+      ended = { code, signal };
+    });
+    child.once('close', (code, signal) => {
+      stopReplying();
+      resolve(ended ?? { code, signal });
+    });
+  });
+
+  return {
+    exited,
+    kill() {
+      if (process.platform === 'win32') {
+        child.kill();
+      } else {
+        child.kill('SIGHUP');
+      }
+    },
+    process: child,
+    resize() {
+      if (process.platform !== 'win32' && child.exitCode === null) {
+        child.kill('SIGWINCH');
+      }
+    },
+    write,
+  };
+}

@@ -1,0 +1,391 @@
+/**
+ * A terminal view: another program's screen, drawn in a box.
+ *
+ * A multiplexer, a task runner that shows each job's live output and an SSH client
+ * all do one thing: they take what a program wrote to a terminal -- cursor moves,
+ * clears, colours, the alternate screen -- and draw the result inside a region of
+ * their own. `taskLog` shows a subprocess's output as lines, which works until the
+ * program moves the cursor or redraws a progress bar; this is the emulator behind
+ * `@ttylabs/sigil/vt` given a box.
+ *
+ * ```js
+ * import { TerminalView } from '@ttylabs/sigil/components/terminal-view';
+ * import { createEmulator, spawnInEmulator } from '@ttylabs/sigil/vt';
+ *
+ * const vt = createEmulator();
+ * const child = spawnInEmulator(vt, 'npm', ['test']);
+ * const view = TerminalView({
+ *   emulator: vt,
+ *   onInput: (data) => child.write(data),
+ *   onResize: ({ cols, rows }) => child.resize(cols, rows),
+ *   props: { 'flex-grow': 1 },
+ * });
+ * ```
+ *
+ * It owns three things and nothing else. It **draws** the emulator's grid -- what
+ * is on the screen, or what is scrolled back to -- through the canvas, so a
+ * theme's background shows through a cell the program left default. It **sizes**
+ * the emulator to the box the layout gives it and says so, once, when that
+ * changes. And it **encodes** what the person does -- keys, a paste, the mouse --
+ * as the bytes a terminal would send, and hands them to `onInput`. It does not
+ * start a program or hold a pipe: `spawnInEmulator()` does that over pipes, and
+ * the pty package will do it over a terminal. `AGENTS.md` has the reasons, and the
+ * answers to what the pty package has to match.
+ */
+
+import type { Painter } from '../canvas/index.js';
+import { ATTR } from '../canvas/style.js';
+import { type Element, type ElementPropsWithout } from '../element/index.js';
+import type { KeyEvent, MouseEvent, PasteEvent } from '../input/index.js';
+import { onCleanup, trackedRaw } from '../renderer/index.js';
+import { State, untrack } from '../signals/index.js';
+import type { Emulator } from '../vt/emulator.js';
+import { encodeFocus, encodeKey, encodeMouse, encodePaste, type MouseReport } from '../vt/keys.js';
+import { WIDE_TAIL } from '../vt/line.js';
+import { refuseOwnedHooks } from './owned-hooks.js';
+
+/** The size the child is told, in cells. */
+export interface TerminalSize {
+  readonly cols: number;
+  readonly rows: number;
+}
+
+export interface TerminalViewProps {
+  /**
+   * The emulator this draws and sizes. The app writes the child's output to it:
+   * the view follows what the emulator says changed.
+   */
+  emulator: Emulator;
+  /**
+   * What the person's keys, pastes and mouse turned into, as bytes for the child.
+   *
+   * Without it the view is read-only: it draws, scrolls its history, and claims
+   * no key. With it, **every** key the view has the focus for is the child's,
+   * Tab included -- which is what a terminal is for, and why a key an app wants
+   * for itself is a binding, since bindings are consulted before the focused
+   * element. Shift with Page Up or Page Down is the one pair kept for scrolling
+   * the history, as in a terminal.
+   */
+  onInput?: (data: string) => void;
+  /**
+   * Called when the child should be told its screen changed size: the first time
+   * the view knows its box, and after that whenever the box changes.
+   *
+   * The view has already resized the emulator by then, so `emulator.cols` and
+   * `emulator.rows` are the new size. What to do about it -- a pty's `resize()`,
+   * a `SIGWINCH` -- is the app's, because the view does not hold the child.
+   */
+  onResize?: (size: TerminalSize) => void;
+  /** Style props, plus `class`, `id` and `key`. */
+  props?: ElementPropsWithout<'onFocusChange' | 'onKey' | 'onMouse' | 'onPaste' | 'onResize'>;
+}
+
+/** The most rows a view is sized to, which is what an emulator will be built at. */
+const MAX = 1000;
+
+/** How many rows one turn of the wheel scrolls the history by. */
+const WHEEL_ROWS = 3;
+
+/** The attributes the cursor adds to the cell it is on, by shape. */
+const CURSOR_ATTRS = { bar: ATTR.inverse, block: ATTR.inverse, underline: ATTR.underline } as const;
+
+/**
+ * Paints one row of the emulator into the canvas, a run of equal cells at a time.
+ *
+ * A run is cells with the same colours, attributes and link, joined into one
+ * `text()` call: a screen is thousands of cells and a call per cell is most of
+ * what painting would cost. The second column of a wide character belongs to the
+ * run of the first, since it prints as nothing and the first already advanced
+ * past it.
+ */
+function paintRow(
+  painter: Painter,
+  emulator: Emulator,
+  index: number,
+  x0: number,
+  y: number,
+  width: number,
+  flip: number
+): void {
+  const line = emulator.line(index);
+  if (line === undefined) {
+    return;
+  }
+  const end = Math.min(width, line.width);
+  let start = 0;
+  while (start < end) {
+    const fg = line.fg[start];
+    const bg = line.bg[start];
+    const attrs = line.attrs[start];
+    const link = line.link[start];
+    let text = line.chars[start];
+    let stop = start + 1;
+    while (stop < end) {
+      const tail = line.chars[stop] === WIDE_TAIL;
+      if (
+        !tail &&
+        (line.fg[stop] !== fg ||
+          line.bg[stop] !== bg ||
+          line.attrs[stop] !== attrs ||
+          line.link[stop] !== link)
+      ) {
+        break;
+      }
+      text += line.chars[stop];
+      stop++;
+    }
+    painter.text(x0 + start, y, text, {
+      attrs: attrs ^ flip,
+      bg,
+      fg,
+      link: emulator.link(link),
+    });
+    start = stop;
+  }
+}
+
+/**
+ * A view of an emulator, filling the box the layout gives it.
+ *
+ * A `raw` element built with `trackedRaw()`, so what its paint reads -- the
+ * emulator's version, and how far back the history is scrolled -- is what it
+ * repaints for. It asks for 80 columns by 24 rows and takes whatever the layout
+ * gives it down to nothing; `flex-grow: 1` is how to have it fill a panel.
+ *
+ * It is focusable. Its cursor is drawn while it has the focus, in the shape the
+ * program asked for, and not while the program has hidden it.
+ *
+ * @param props - The emulator, and what to do with the person's input.
+ * @returns The element: `.sigil-terminal-view`.
+ */
+export function TerminalView(props: TerminalViewProps): Element {
+  refuseOwnedHooks('TerminalView', props.props, [
+    'onFocusChange',
+    'onKey',
+    'onMouse',
+    'onPaste',
+    'onResize',
+  ]);
+  const { emulator } = props;
+  if (typeof emulator?.write !== 'function') {
+    throw new TypeError(`Expected terminal view emulator to be an Emulator`);
+  }
+
+  /** What the paint follows: the emulator's version, which moves with every change. */
+  const version = new State(emulator.version);
+  /** How many rows back from the live screen the view is looking. */
+  const back = new State(0);
+  /** Whether the view has the focus, which is what the cursor is drawn for. */
+  const focused = new State(false);
+  /** The size the child was last told, which is how a first layout is told apart. */
+  let told: TerminalSize | undefined;
+  /** How much history there was when `back` was last looked at, to keep a scrolled view still. */
+  let history = emulator.scrollbackLength;
+
+  onCleanup(
+    emulator.on('change', () => {
+      // output that arrives while the person is reading history must not drag
+      // the view along with it: each row that scrolled off pushes what was on
+      // the screen up by one, so keeping the same rows in view means going back
+      // one further
+      const now = emulator.scrollbackLength;
+      const offset = untrack(() => back.get());
+      if (offset > 0) {
+        back.set(Math.min(now, Math.max(0, offset + (now - history))));
+      }
+      history = now;
+      version.set(emulator.version);
+    })
+  );
+
+  const element = trackedRaw(
+    {
+      // text the person can select and copy: the cells are characters somebody is reading
+      drawsText: true,
+      measure: (available) => ({
+        height: 24,
+        minHeight: 0,
+        minWidth: 0,
+        width: Math.max(0, Math.min(80, available)),
+      }),
+      paint: (painter, box) => {
+        version.get();
+        const offset = Math.min(back.get(), emulator.scrollbackLength);
+        if (box.width <= 0 || box.height <= 0) {
+          return;
+        }
+        const flip = emulator.modes.reverseVideo ? ATTR.inverse : 0;
+        const rows = Math.min(box.height, emulator.rows + offset);
+        for (let row = 0; row < rows; row++) {
+          paintRow(painter, emulator, row - offset, box.x, box.y + row, box.width, flip);
+        }
+
+        const cursor = emulator.cursor;
+        if (
+          offset === 0 &&
+          cursor.visible &&
+          cursor.x < box.width &&
+          cursor.y < box.height &&
+          focused.get()
+        ) {
+          const line = emulator.line(cursor.y);
+          if (line !== undefined && cursor.x < line.width) {
+            const x = cursor.x;
+            painter.text(box.x + x, box.y + cursor.y, line.chars[x] === '' ? ' ' : line.chars[x], {
+              attrs: (line.attrs[x] ^ flip) | CURSOR_ATTRS[cursor.shape],
+              bg: line.bg[x],
+              fg: line.fg[x],
+              link: emulator.link(line.link[x]),
+            });
+          }
+        }
+      },
+    },
+    { focusable: true, ...props.props }
+  );
+  element.addClass('sigil-terminal-view');
+
+  element.onFocusChange = (_, gained): void => {
+    focused.set(gained);
+    // a program that asked to hear about the focus is told, which is what lets an
+    // editor stop blinking and a pager stop refreshing while nobody is looking
+    if (props.onInput !== undefined && emulator.modes.focusEvents) {
+      props.onInput(encodeFocus(gained));
+    }
+  };
+
+  // the box the layout gave, in cells, becomes the emulator's size and then the child's
+  element.onResize = (self: Element): boolean => {
+    const area = self.content ?? self.box;
+    if (area === undefined || area.width < 1 || area.height < 1) {
+      return false;
+    }
+    const size = {
+      cols: Math.min(Math.floor(area.width), MAX),
+      rows: Math.min(Math.floor(area.height), MAX),
+    };
+    emulator.resize(size.cols, size.rows);
+    if (told === undefined || told.cols !== size.cols || told.rows !== size.rows) {
+      told = size;
+      props.onResize?.(size);
+    }
+    return false;
+  };
+
+  /** Scrolls the history by rows, clamped to what there is. */
+  const scrollBy = (rows: number): void => {
+    back.set(Math.min(emulator.scrollbackLength, Math.max(0, untrack(() => back.get()) + rows)));
+  };
+
+  const input = props.onInput;
+
+  element.onKey = (event: KeyEvent): void => {
+    if (event.paste) {
+      return;
+    }
+    const k = event.key;
+    // Shift with the page keys reads the history, as a terminal's own window does.
+    // Not on the alternate screen, which has none -- a full-screen program wants them
+    if (k.shift && !k.ctrl && !k.meta && (k.name === 'pageup' || k.name === 'pagedown')) {
+      if (!emulator.altScreen) {
+        event.stop();
+        const page = Math.max(1, Math.floor(emulator.rows / 2));
+        scrollBy(k.name === 'pageup' ? page : -page);
+        return;
+      }
+    }
+    if (input === undefined) {
+      return;
+    }
+    const data = encodeKey(k, emulator.modes);
+    event.stop();
+    // typing takes the view back to the live screen, which is where it is going
+    if (untrack(() => back.get()) !== 0) {
+      back.set(0);
+    }
+    if (data !== '') {
+      input(data);
+    }
+  };
+
+  element.onPaste = (event: PasteEvent): void => {
+    if (input === undefined) {
+      return;
+    }
+    event.stop();
+    back.set(0);
+    input(encodePaste(event.text, emulator.modes));
+  };
+
+  // a drag that began in the view holds the pointer, and a program that tracks
+  // the mouse wants the moves of it
+  element.hearsDrags = true;
+
+  element.onMouse = (event: MouseEvent): void => {
+    const area = element.content ?? element.box;
+    if (area === undefined) {
+      return;
+    }
+    const x = event.x - area.x;
+    const y = event.y - area.y;
+
+    if (emulator.modes.mouse !== 'none' && !event.shift) {
+      // shift is how a terminal lets a person select over a program that has
+      // taken the mouse, and so it is here: the router's own selection gets it
+      if (input === undefined || x < 0 || y < 0 || x >= emulator.cols || y >= emulator.rows) {
+        return;
+      }
+      const kind =
+        event.kind === 'mousedown'
+          ? 'press'
+          : event.kind === 'mouseup'
+            ? 'release'
+            : event.kind === 'mousemove'
+              ? 'move'
+              : event.kind === 'wheel'
+                ? 'wheel'
+                : undefined;
+      if (kind === undefined) {
+        return;
+      }
+      const report: MouseReport = {
+        button:
+          event.button === 'left' || event.button === 'middle' || event.button === 'right'
+            ? event.button
+            : undefined,
+        ctrl: event.ctrl,
+        kind,
+        meta: event.meta,
+        shift: event.shift,
+        wheel:
+          event.wheel === 'down' ||
+          event.wheel === 'up' ||
+          event.wheel === 'left' ||
+          event.wheel === 'right'
+            ? event.wheel
+            : undefined,
+        x,
+        y,
+      };
+      const data = encodeMouse(report, emulator.modes);
+      if (data !== undefined) {
+        event.stop();
+        input(data);
+      }
+      return;
+    }
+
+    // otherwise the wheel reads the history, on the screen that has one
+    if (event.kind === 'wheel' && !emulator.altScreen) {
+      if (event.wheel === 'up') {
+        event.stop();
+        scrollBy(WHEEL_ROWS);
+      } else if (event.wheel === 'down') {
+        event.stop();
+        scrollBy(-WHEEL_ROWS);
+      }
+    }
+  };
+
+  return element;
+}
