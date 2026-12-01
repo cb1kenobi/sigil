@@ -2396,13 +2396,14 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   test does not assert it.
 
   What is not seen is stated rather than hoped about: a spread into any callee
-  but those five, and a quadratic walk through anything but those five (a
-  `filter()` per entry, say). The timed test would have caught the second where
+  `widest` does not wrap, and a quadratic walk through any operation `moved`
+  does not count (a `filter()` per entry, or `const [head, ...rest] = queue`). The timed test would have caught the second where
   it ran slowly enough and is dropped for it: it could fail only on a quadratic
   parser and could pass one on a fast enough machine, and at 40 times slower
   than a laptop it was within 2x of failing a correct one. The million-value
   tests are dropped for the first, which is the cost accepted: a spread into an
-  unwrapped callee is the one defect they would have caught that these do not.
+  unwrapped callee (`fn.apply(null, inputs)` among them) is a defect they would
+  have caught that these do not.
   No limit is raised. Measured with
   the million-string `values` array allocated and not (SIG-769 asked, because it
   was built once for the whole describe): the other 402 tests took 141 to 158 ms

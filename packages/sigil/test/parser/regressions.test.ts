@@ -3199,8 +3199,9 @@ describe('regressions', () => {
     // main thread's and spreads about 494,000 arguments, so a test at 200,000
     // passed against the code that threw on it in an app, and a million that
     // does throw took 6.7 s on a CI runner, 1.5x under the 10 s limit. What each
-    // test asserts is the widest argument list an array method was called
-    // with, over a size a stack could take whole, so no machine decides it. See
+    // test asserts is a count over a size a stack could take whole -- the widest
+    // argument list an array method was called with, or the entries the array
+    // methods moved -- so no machine decides it. See
     // "No spread as long as argv" in `src/parser/AGENTS.md`
 
     /**
@@ -3213,6 +3214,13 @@ describe('regressions', () => {
      * spread into any other callee, and a quadratic walk through any other
      * operation, is not seen. `Array.prototype` is put back whatever happens.
      */
+    // an index argument as the array methods read it: truncated, counted from
+    // the end when negative, and clamped to the array
+    const at = (value: unknown, fallback: number, length: number): number => {
+      const index = value === undefined ? fallback : Math.trunc(Number(value) || 0);
+      return index < 0 ? Math.max(0, length + index) : Math.min(index, length);
+    };
+
     async function observeArrays<T>(run: () => Promise<T>) {
       const seen = { moved: 0, widest: 0 };
       const holders = new Map<string, object>();
@@ -3234,14 +3242,15 @@ describe('regressions', () => {
               seen.moved += this.length;
             } else if (name === 'splice') {
               // what sits behind the removed entries is what has to move
-              const start = Math.min(Number(args[0] ?? 0), this.length);
-              const count = args.length < 2 ? this.length - start : Number(args[1]);
-              seen.moved += Math.max(0, this.length - start - count);
+              const start = at(args[0], 0, this.length);
+              const count =
+                args.length < 2 ? this.length - start : Math.trunc(Number(args[1]) || 0);
+              seen.moved += Math.max(0, this.length - start - Math.max(0, count));
             } else if (name === 'slice') {
-              const from = Math.min(Number(args[0] ?? 0), this.length);
-              const to =
-                args[1] === undefined ? this.length : Math.min(Number(args[1]), this.length);
-              seen.moved += Math.max(0, to - from);
+              seen.moved += Math.max(
+                0,
+                at(args[1], this.length, this.length) - at(args[0], 0, this.length)
+              );
             }
             if (name !== 'shift' && name !== 'slice') {
               // `splice` takes its entries after the first two
