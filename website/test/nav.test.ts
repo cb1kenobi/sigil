@@ -83,14 +83,14 @@ describe('the sidebar', () => {
     parser: [{ label: 'Commands', href: '/docs/parser#commands' }],
   });
 
-  it('should be Docs, Parser, CLI, Components and About, in that order', () => {
+  it('should be Docs, Parser, CLI, Components, Modules and About, in that order', () => {
     assert.deepEqual(
       sections.map((section) => section.id),
-      ['docs', 'parser', 'cli', 'components', 'about']
+      ['docs', 'parser', 'cli', 'components', 'modules', 'about']
     );
     assert.deepEqual(
       sections.map((section) => section.label),
-      ['Docs', 'Parser', 'CLI', 'Components', 'About']
+      ['Docs', 'Parser', 'CLI', 'Components', 'Modules', 'About']
     );
   });
 
@@ -110,6 +110,8 @@ describe('the sidebar', () => {
       '/docs/components#output',
       '/docs/components#fullscreen',
       '/docs/components',
+      '/docs/modules#drawing',
+      '/docs/modules',
       '/docs/about',
     ]) {
       assert.ok(hrefs.includes(href), href);
