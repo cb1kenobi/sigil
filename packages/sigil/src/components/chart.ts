@@ -503,14 +503,54 @@ function read<T>(source: ChartSource<T>): T {
  */
 function segmentNode(kind: string, segment: Segment): Element {
   return textNode(segment.text, {
-    class: `sigil-chart-${kind}-part${segment.role ? ` ${segment.role}` : ''}`,
+    class: segmentClass(kind, segment),
     'flex-shrink': 0,
     // the room a segment stands for, which is also what `pre` measures it
     // at. Written when `pre` was read as `normal` and a segment of padding
     // measured nothing (SIG-207); the two now say the same thing
-    width: stringWidth(toDisplayText(segment.text)),
+    width: segmentWidth(segment),
     'white-space': 'pre',
   });
+}
+
+/**
+ * The classes of one segment's text.
+ *
+ * @param kind - Which chart.
+ * @param segment - The run.
+ * @returns The part class, and the run's role beside it.
+ */
+function segmentClass(kind: string, segment: Segment): string {
+  return `sigil-chart-${kind}-part${segment.role ? ` ${segment.role}` : ''}`;
+}
+
+/**
+ * The room a segment stands for.
+ *
+ * @param segment - The run.
+ * @returns Its width in cells.
+ */
+function segmentWidth(segment: Segment): number {
+  return stringWidth(toDisplayText(segment.text));
+}
+
+/**
+ * Makes a segment's text say another segment, in place.
+ *
+ * Each write is a no-op where nothing moved, so a run that kept its colour and its
+ * width costs one `setText()` and a run that changed colour costs a class write,
+ * where building a text is an element, a style resolution, a measure and a
+ * layout. `segmentNode()` is the one that says what a segment's text carries, and
+ * this writes each of those and no more.
+ *
+ * @param kind - Which chart.
+ * @param node - The text, built by `segmentNode()`.
+ * @param segment - The run it should now say.
+ */
+function rewriteSegment(kind: string, node: Element, segment: Segment): void {
+  node.setText(segment.text);
+  node.setProp('class', segmentClass(kind, segment));
+  node.setProp('width', segmentWidth(segment));
 }
 
 /**
@@ -2290,7 +2330,7 @@ function liveChart(
   /** The size the layout gave, once it has. */
   let size: Size | undefined;
   /** Each row drawn, and what was drawn in it, so a row that did not change is left alone. */
-  const rows: { element: Element; signature: string | undefined }[] = [];
+  const rows: { element: Element; nodes: Element[]; signature: string | undefined }[] = [];
 
   /**
    * Draws the chart at the size it has, or at the size it asks for until it has
@@ -2314,17 +2354,32 @@ function liveChart(
       const signature = segments.map((s) => `${s.role ?? ''}\u0001${s.text}`).join('\u0002');
       let held = rows[i];
       if (held === undefined) {
-        held = { element: box({ class: `sigil-chart-${kind}-row` }), signature: undefined };
+        held = {
+          element: box({ class: `sigil-chart-${kind}-row` }),
+          nodes: [],
+          signature: undefined,
+        };
         rows.push(held);
         body.append(held.element);
         changed = true;
       }
       if (held.signature !== signature) {
-        for (const child of held.element.children.slice()) {
-          held.element.removeChild(child);
-        }
-        for (const segment of segments) {
-          held.element.append(segmentNode(kind, segment));
+        // the texts the row already has are rewritten, and only the difference
+        // in how many there are is built or dropped: a plot that scrolls by a
+        // sample moves every row's runs without changing how many a row has
+        const { nodes } = held;
+        segments.forEach((segment, at) => {
+          const node = nodes[at];
+          if (node === undefined) {
+            const made = segmentNode(kind, segment);
+            nodes.push(made);
+            held.element.append(made);
+          } else {
+            rewriteSegment(kind, node, segment);
+          }
+        });
+        while (nodes.length > segments.length) {
+          held.element.removeChild(nodes.pop() as Element);
         }
         held.signature = signature;
         changed = true;

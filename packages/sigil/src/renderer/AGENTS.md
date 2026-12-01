@@ -2079,7 +2079,11 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
     because a replaced item rebuilds its row. The table alone was 6.8 ms of the
     frame.
   - **A live chart builds a new element for every segment of every row on every
-    sample** (SIG-379). The charts alone were 6.2 ms.
+    sample** (SIG-379). The charts alone were 6.2 ms. Its texts are rewritten in
+    place now, and the charts alone had fallen to about 2.6 ms by then through
+    SIG-381, so the rewrite took them to about 2.55 ms, changed elements from 447
+    to 17 and allocation from 6.4 to 5.2 MiB a frame. What is left is not
+    elements, and is recorded under "Live charts" in `src/components`.
   - **A frame allocated 21.5 MiB**, most of it in restyling and laying out what
     the two above built (SIG-381). That took it to 14.8 MiB and the frame's p50
     from about 8 ms to about 6.5 ms on the same machine, over a main that had

@@ -7977,20 +7977,54 @@ questions were settled as below. The sabotage runs are in
 - **A gauge pads its percentage to four columns.** Live, a reading going from 9% to
   10% moved the bar a cell. A `detail` the app writes is its own width, and is the
   app's to pad.
-- **A row that did not change is left alone.** The host keeps each row's segments
-  and their classes as a signature and rebuilds only a row whose signature moved,
-  so a tick that scrolls the plot leaves the axis, the x labels and the legend as
-  they were. Simpler than diffing segments, and a chart's rows are few.
-- **The new messages are plain, not `__`.** They are programmer errors -- a
-  capacity, a step, a size that is not a whole number -- of the kind `chart.ts`
-  already threw as plain `RangeError`s, and the key set in `src/i18n/keys.ts` is a
-  generated file every parallel branch adding a key would conflict on.
-- **Not done:** grouped or stacked bars; a sparkline or bars with several series; a
-  time axis that labels more than its two ends; `selectable: false` on a live
-  chart's body, which the printed tree does not set either; and a mouse readout of
-  the value under the pointer, which is a tooltip's job and wants the samples'
-  positions, which a drawing does not keep. SIG-464 did the last, below, by having
-  the drawing say where its crosshair stands.
+- **A row that did not change is left alone, and one that did is rewritten in
+  place (SIG-379).** The host keeps each row's segments and their classes as a
+  signature, and a row whose signature moved has its texts rewritten rather than
+  rebuilt: the text at each index takes the new run's text, class and width,
+  and only the difference in how many runs a row has is built or removed. A tick
+  that scrolls the plot therefore leaves the axis, the x labels and the legend as
+  they were, and moves the plot's rows through the elements they already had. It
+  was a row's texts removed and built again, which a scrolling plot did to every
+  row on every sample.
+
+  **Not one `raw` that paints the plot, again, and the figures are why it stays
+  refused.** The ticket asked, and the first refusal above is about colour, which
+  has not changed: a `raw` paints styles it resolves itself, and a series' colour
+  is a class a theme restyles. What the measurement added is that the elements were
+  not where the time was. Charts alone on the stress workload, interleaved before
+  and after and run eight times each on node 26.10.0: **2.58 to 2.80 ms at p50 and
+  2.55 to 2.72 after**, p99 4.55 to 5.47 before and 3.99 to 4.77 after, and
+  allocated 6.4 MiB a frame before and 5.2 after. Elements changed a frame fell
+  from 447 to 17, which is the claim, and the frame fell 2 to 3% at p50 because
+  that was a small part of it: the rest is the cascade, layout and paint, and
+  `layoutInto()` still walks the whole tree for any text that changed (SIG-771). A
+  `raw` would save the text measure and the restyle of the texts and nothing of
+  that walk, for a colour model the sheet cannot reach.
+
+  **What a rewrite costs a class that moved, and why it is left.** A class write
+  on a text marks the text's siblings for restyling, because a sibling combinator
+  can see it, so a bar that crosses from empty to filled restyles its row. It is
+  the cost of `touchClasses()` and not of the rewrite: the same flip was a removal
+  and an insertion, which `touchChildren()` marks over the whole row. Narrowing it
+  is a change to style invalidation for every element, which this is not the
+  ticket for. Keeping a blank run's old class to skip the write was refused: a
+  theme may paint a background on `.sigil-chart-series-N`, and a blank cell that
+  kept it would draw one.
+
+  **Selection, hit testing and `excludeFromStats` are unchanged, which is what
+  the rewrite was chosen for.** A selection is two cells over the painted grid and
+  `selectable` is a mask over it, and a `text` inherits `selectable` where a `raw`
+  that does not say `drawsText` does not -- so a plot made of texts stays copyable
+  as it is today, and a plot made of one `raw` would stop being, which is a change
+  to what a chart is for the sake of one frame's allocation. A hit test and the
+  paint walk the same boxes in the same shape, since no row's structure moved.
+  `excludeFromStats()` takes an element and a chart never calls it, so a chart is
+  counted in `FrameStats` as it was. The count is pinned by `should leave the texts
+  of a live chart as they were when a sample moves it` in
+  `examples/system-monitor/test/stress.test.js`, on the charts alone, since beside
+  the table they are one share of a count the table dominates; and the identity of
+  a row's texts by `should rewrite the texts of a row that moved, rather than build
+  new ones` in `test/components/chart-live.test.ts`.
 
 ### A vertical bar chart is as wide as its width, and shows its latest bars (SIG-664)
 

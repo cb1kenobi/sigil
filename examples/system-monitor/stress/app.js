@@ -41,8 +41,10 @@ export const stylesheet = `
 /**
  * The workload, and the one way to move it.
  *
- * @param {{ processes?: number, cores?: number, churn?: number, seed?: number }} [opts] -
- *   The machine's, which `machine.js` documents.
+ * @param {{ processes?: number, cores?: number, churn?: number, seed?: number, table?: boolean }} [opts] -
+ *   The machine's, which `machine.js` documents, and `table`: `false` leaves the
+ *   process table off the screen, which is how the charts' own cost is measured
+ *   (SIG-379).
  * @returns {import('./measure.js').Workload & { readonly formatted: number }} `App`
  *   is the screen, which takes no props, as a root does, and `sheets` its
  *   stylesheet; `step()` takes the next reading and writes it to everything on
@@ -117,41 +119,44 @@ export function createStress(opts = {}) {
       value: () => memory.get().used / memory.get().total,
     });
 
-    const table = DataTable({
-      ascii: false,
-      columns: [
-        { align: 'right', header: 'PID', key: 'pid', width: 7 },
-        { header: 'USER', key: 'user', width: 13 },
-        {
-          align: 'right',
-          descendingFirst: true,
-          format: counted((v) => v.toFixed(1)),
-          header: 'CPU%',
-          key: 'cpu',
-          width: 6,
-        },
-        {
-          align: 'right',
-          descendingFirst: true,
-          format: counted((v) => v.toFixed(1)),
-          header: 'MEM%',
-          key: 'mem',
-          width: 6,
-        },
-        {
-          align: 'right',
-          format: counted(formatBytes),
-          header: 'RSS',
-          key: 'rss',
-          width: 9,
-        },
-        { grow: 1, header: 'NAME', key: 'name', minWidth: 8 },
-      ],
-      key: (p) => p.pid,
-      props: { 'flex-grow': 1, 'min-height': 0 },
-      rows,
-      sort: { column: 'cpu', descending: true },
-    });
+    const table =
+      opts.table === false
+        ? undefined
+        : DataTable({
+            ascii: false,
+            columns: [
+              { align: 'right', header: 'PID', key: 'pid', width: 7 },
+              { header: 'USER', key: 'user', width: 13 },
+              {
+                align: 'right',
+                descendingFirst: true,
+                format: counted((v) => v.toFixed(1)),
+                header: 'CPU%',
+                key: 'cpu',
+                width: 6,
+              },
+              {
+                align: 'right',
+                descendingFirst: true,
+                format: counted((v) => v.toFixed(1)),
+                header: 'MEM%',
+                key: 'mem',
+                width: 6,
+              },
+              {
+                align: 'right',
+                format: counted(formatBytes),
+                header: 'RSS',
+                key: 'rss',
+                width: 9,
+              },
+              { grow: 1, header: 'NAME', key: 'name', minWidth: 8 },
+            ],
+            key: (p) => p.pid,
+            props: { 'flex-grow': 1, 'min-height': 0 },
+            rows,
+            sort: { column: 'cpu', descending: true },
+          });
 
     return ui`<box class="stress">
       <box class="charts">
@@ -160,7 +165,7 @@ export function createStress(opts = {}) {
         ${Panel({ ascii: false, class: 'chart-panel', title: () => `cores · ${cores.get().length}` }, bars)}
         ${Panel({ ascii: false, class: 'chart-panel', title: 'memory' }, gauge)}
       </box>
-      ${Panel({ ascii: false, class: 'procs', title: () => `processes · ${rows.get().length}` }, table)}
+      ${table === undefined ? null : Panel({ ascii: false, class: 'procs', title: () => `processes · ${rows.get().length}` }, table)}
     </box>`;
   };
 

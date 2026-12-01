@@ -631,6 +631,61 @@ describe('a live chart’s host', () => {
     picture(root, 20);
     expect(labels()).toBe(before);
   });
+
+  it('should rewrite the texts of a row that moved, rather than build new ones', async () => {
+    const data = new Series(12, [1, 4, 2, 8, 5, 7, 3, 6]);
+    const chart = Sparkline({ ascii: false, data, height: 3, max: 8, min: 0 });
+    const root = column(undefined, chart);
+    picture(root, 12);
+    const texts = () => (chart.children[1]?.children ?? []).flatMap((row) => row.children);
+    const before = texts();
+    expect(before.length).toBeGreaterThan(0);
+    const said = before.map((node) => node.text);
+
+    data.push(2, 8, 1);
+    await flush();
+    const drawn = picture(root, 12);
+    const after = texts();
+    expect(after).toHaveLength(before.length);
+    for (const [i, node] of after.entries()) {
+      expect(node, `text ${i}`).toBe(before[i]);
+    }
+    // and the texts say something else now, so that identity is not the whole claim
+    expect(after.map((node) => node.text)).not.toEqual(said);
+    const fresh = Sparkline({ ascii: false, data: data.get(), height: 3, max: 8, min: 0 });
+    expect(drawn).toEqual(picture(column(undefined, fresh), 12));
+  });
+
+  it('should draw a line chart as a fresh one would after its runs change colour and number', async () => {
+    const up = new Series(24, []);
+    const down = new Series(24, []);
+    const series = (a: Series, b: Series) => [
+      { data: a, label: 'up', role: 'success' as const },
+      { data: b, label: 'down', role: 'error' as const },
+    ];
+    const chart = LineChart({
+      ascii: false,
+      height: 4,
+      series: series(up, down),
+      legend: true,
+    });
+    const root = column(undefined, chart);
+    for (let tick = 0; tick < 40; tick++) {
+      // one series climbs and the other falls, crossing each other, so a row's
+      // runs gain and lose a colour as the lines scroll
+      up.push((tick * 7) % 23);
+      down.push(22 - ((tick * 5) % 23));
+      await flush();
+      const fresh = LineChart({
+        ascii: false,
+        height: 4,
+        series: series(new Series(24, up.get()), new Series(24, down.get())),
+        legend: true,
+      });
+      // coloured, since the colour of a run is the thing a rewritten text can get wrong
+      expect(coloured(root, 30), `tick ${tick}`).toEqual(coloured(column(undefined, fresh), 30));
+    }
+  });
 });
 
 /**

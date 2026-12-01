@@ -28,6 +28,7 @@ const FRAMES = 60;
 /** What the workload measured as of SIG-290, which each ceiling is about double. */
 const MEASURED = Object.freeze({
   cells: 2_114,
+  chartsChanged: 35,
   elements: 1_059,
   formatted: 123,
   frameBytes: 4_142,
@@ -38,6 +39,7 @@ const MEASURED = Object.freeze({
 /** The ceilings, each about twice its measurement; the last test holds them to that. */
 const CEILING = Object.freeze({
   cells: 4_300,
+  chartsChanged: 70,
   elements: 2_200,
   formatted: 250,
   frameBytes: 8_500,
@@ -99,6 +101,19 @@ describe('the full-screen budget', () => {
     // slower by more than the default five allows
     60_000
   );
+
+  it('should leave the texts of a live chart as they were when a sample moves it (SIG-379)', async () => {
+    // the four charts on their own, because beside the table they are one share
+    // of a count the table dominates and no ceiling there could say which moved.
+    // A chart that rebuilt a text for every segment of every row on every sample
+    // changed about 450 elements a frame here, and one that rewrites them changes
+    // only what the data moved
+    const workload = createStress({ table: false });
+    const { frames } = await measureFrames(workload, { frames: FRAMES, warmup: 5 });
+    for (const [i, frame] of frames.entries()) {
+      expect(frame.stats?.changed, `frame ${i}`).toBeLessThanOrEqual(CEILING.chartsChanged);
+    }
+  }, 60_000);
 
   it('should measure the same frames on every run, which is what makes a count a ceiling', async () => {
     const run = async () => {
