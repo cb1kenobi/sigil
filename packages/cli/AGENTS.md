@@ -6094,6 +6094,10 @@ people's software and will move.
   of their own, so the `prompt` entry now imports `@ttylabs/sigil/components/prompt-choice`
   and `.../field-layout` like any sibling: names moved, the entry did not, and it is
   still one file with every prompt in it.
+  What it costs somebody ejecting `prompt` is that the pointer and box glyphs are an
+  import from `prompt-choice` rather than a literal in the copy: to change them they
+  wrap or replace `PROMPT_SYMBOLS` where it is imported, which is the same step
+  `token` and `field-layout` already ask.
 - **An entry lists the classes it draws with, so the rule it has to keep is
   checkable.** A component styles itself with classes and never with colour
   props, because a prop beats a sheet per property and a colour written into a

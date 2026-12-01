@@ -13,6 +13,11 @@ import { boundary, isSpaceCluster, snap } from './editing.js';
  * and `prompt` was 264,315 B over 41 when this was measured. `prompt.ts` re-exports every name it moved,
  * so none changed, and `number()`, `multiline()` and the text area all import the
  * module they actually want.
+ *
+ * `promptWindow()` and `PromptWindow` joined them with SIG-399: the single-line
+ * field's window of a long value, which `text-field` drew through `prompt.ts` and
+ * so loaded the prompt stack for. It is the same kind of thing -- a function of a
+ * string, a caret and a width -- and `prompt.ts` still publishes both names.
  */
 
 /**

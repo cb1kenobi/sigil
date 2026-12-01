@@ -117,7 +117,7 @@ export interface MenuItem<T = unknown> {
 /**
  * A row of a menu: an item, or a separator.
  *
- * The separator is the prompts' own -- `separator()` from the prompt module, or
+ * The separator is the prompts' own -- `separator()` from the prompt module (its home is `prompt-choice`), or
  * `{ separator: '' }` -- drawn as a line across the menu, with its label set into
  * the line when it has one that is not itself a line.
  */

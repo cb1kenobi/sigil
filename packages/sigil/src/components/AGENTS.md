@@ -1763,8 +1763,9 @@ decided once, for all of them. The runs and the sabotage passes are in
   window through components/%s` in `test/dist.test.ts` is what does, with the five
   in its list, sabotaged with a call to `refusePrompt()` for the reason `tokensOf()`
   was: a re-export through `prompt.ts` is transparent to the bundler. The source
-  half is `prompt-choice.test.ts`, which asks that none of the seven components that
-  import a type or a value from the choice module reads it through `./prompt.js`.
+  half is `prompt-choice.test.ts`, which asks that none of the six components that
+  import from the choice module, nor `text-field` and its window, reads it through
+  `./prompt.js`.
 
   **Accessible line mode did not move, and that was measured rather than skipped.**
   The ticket named it as the third seam and it is the largest block of `prompt.ts`

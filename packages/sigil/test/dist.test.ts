@@ -1123,7 +1123,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/calendar': [538, 275_079],
   'components/catalog': [6, 2_800],
   'components/chart': [471, 241_107],
-  // SIG-399: the glyphs came out of the prompt module; was 270,357 B over 53 modules
+  // SIG-399: the glyphs came out of the prompt module; was 270,357 B at SIG-635
   'components/checkbox': [435, 222_627],
   'components/clock': [422, 216_010],
   // added by SIG-465: 263,687 B, the view's module and
