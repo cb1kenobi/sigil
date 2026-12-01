@@ -110,6 +110,8 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
   let known = new Map<string, number>();
   /** The pieces built now, each in the box that carries its gap. */
   const built = new Map<string, Element>();
+  /** The units built now: from `shown.first` up to, not including, `shown.end`. */
+  const shown = { end: 0, first: 0 };
   let control: ScrollControl | undefined;
 
   const above = spacer();
@@ -221,6 +223,8 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       }
     }
 
+    shown.first = first;
+    shown.end = end;
     const want: Element[] = [above];
     for (let at = first; at < end; at++) {
       const unit = units[at] as Unit;
@@ -287,9 +291,9 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
     const y = offset();
     let shift = 0;
     let moved = false;
-    for (const [at, unit] of units.entries()) {
-      const held = built.get(unit.key);
-      const height = held?.box?.height;
+    for (let at = shown.first; at < Math.min(shown.end, units.length); at++) {
+      const unit = units[at] as Unit;
+      const height = built.get(unit.key)?.box?.height;
       if (height === undefined) {
         continue;
       }
