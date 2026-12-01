@@ -2106,8 +2106,8 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   | stress (with charts), p50   | 5.98 to 6.29 ms           | 4.23 to 4.57 ms |
   | stress, elements            | 898 changed, 930 restyled | 447 and 476     |
 
-  Two runs of each stress workload were 13.8 ms and 8.4 ms, and 7.5 ms, which is the
-  load. The stress screen's remaining 447 changed are the four charts, and are
+  One run of the stress workload before was 13.8 ms and two after were 7.5 and 8.4 ms,
+  which is the load. The stress screen's remaining 447 changed are the four charts, and are
   SIG-379's. The ceilings in `stress.test.js` did not move: every count it holds is
   the same to the byte, because none of them counts what was built -- they count
   what a frame **writes** and what is on screen, which the change leaves alone. What

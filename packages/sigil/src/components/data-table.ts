@@ -200,9 +200,9 @@ export interface DataTableProps<T, K = T> {
   props?: ElementPropsWithout<'onKey' | 'onResize'>;
   /**
    * The rows. An array is fixed; a `State` or a `Computed` is followed, keeping the
-   * cursor and the selection on their keys and rebuilding the rows on screen whose
-   * row is a different object than before. Replace the array to change it, and
-   * replace a row to change that row.
+   * cursor and the selection on their keys and writing a replaced row's text into the
+   * cells on screen (a row with a `TableCellView` is built again). Replace the array
+   * to change it, and replace a row to change that row.
    */
   rows: readonly T[] | ListItems<T>;
   /**
@@ -210,8 +210,8 @@ export interface DataTableProps<T, K = T> {
    * `rowClass`. A role class colours the row across every column -- k9s's red for
    * a crashing pod is `(pod) => pod.status === 'CrashLoopBackOff' ? 'sigil-error' :
    * undefined` -- and an app's own class is reached as `.sigil-list-row.crashing`.
-   * Read when the row is built: again when its row object is replaced, which is how
-   * a live table changes a row, and not when a signal it read changes.
+   * Read when the row is built or updated: again when its row object is replaced,
+   * which is how a live table changes a row, and not when a signal it read changes.
    */
   rowClass?: (row: T) => string | readonly string[] | undefined;
   /** Whether to draw a scrollbar. Defaults to `true`. */

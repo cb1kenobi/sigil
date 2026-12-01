@@ -14468,10 +14468,12 @@ How each question was settled, the probes and the sabotage pass are in
   again, which is the old rule, so a hook never has to say how to update everything --
   `DataTable` declines a row with a `TableCellView`, whose element a new reading would
   have to replace under an owner it does not hold, and a row of a layout the table has
-  since changed (which `refresh()` has already dropped). The hook is asked before
+  since changed. The hook is asked before
   anything is written, so a `format` that throws leaves the row as it was; and one that
-  throws out of the list builds the rows it had not reached again, because their
-  places hold other keys than they stand for.
+  throws out of the list builds the rows it had not reached again -- once the window
+  has been rebuilt, which `rekey()` still does before it throws the hook's error,
+  because their places hold other keys than they stand for and a throw that skipped
+  the rebuild drew one process twice (found by review).
 
   What it costs, written down: **a row's element is a place's, not a key's.**
   `rowElement(key)` answers with whichever row shows the key now, and an element held
@@ -15354,10 +15356,16 @@ the probes and the sabotage pass are in
   what it costs is recorded under "A list that is replaced and re-sorted on every
   reading" in the list view's entry. Two things are the table's own. **A row with a
   `TableCellView` in it is built again**, since a view is an element built by `format`
-  under no owner of the update's, and a hook that replaced it would leak what the view
-  started. And **a new layout needs no care here**, because `relayout()` and a new
-  `columns` already call `refresh()`, which drops every place -- the hook is never
-  handed a row of the old widths, and checks the cell count anyway. The measured and
+  and a hook that swapped it into a cell would be starting it under no owner of the
+  update's. The hook still calls `format` for every column before it can see that one
+  returned a view, so a text row that becomes a view row builds the view once and
+  throws it away -- a plain element tree with nothing started, which is why it is the
+  limit rather than a second pass over the columns. And **a new `columns` is not a
+  case the hook has to handle**, but not because it never meets one: `relayout()`
+  settles the layout and then calls `refresh()`, which catches the items up first, so
+  the reading that grows a column runs the hook over the old-width rows once and then
+  builds them all again at the new width. The hook checks the cell count and every
+  cell's type before it writes, for a layout that changed under it. The measured and
   fitted widths are untouched: a column still only grows, and a reading that grows one
   rebuilds the rows in view at the new width, as it did. The stress workload's
   table-alone figure is under "A full-screen performance budget" in `src/renderer`.

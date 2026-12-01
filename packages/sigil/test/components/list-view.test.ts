@@ -1867,15 +1867,19 @@ describe('ListView() with an updateRow (SIG-378)', () => {
     items.set([a, { cpu: 8, id: 'b' }, { cpu: 9, id: 'c' }]);
     // taken by a key, which is where a throw after the list moved to the items goes
     expect(() => host.onKey?.(keyEvent('down'))).toThrow('no update');
-    boom = false;
-    items.set([a, { cpu: 8, id: 'b' }, { cpu: 9, id: 'c' }]);
-    flush();
 
-    // `b` threw and `c` was never reached: both are built again rather than left
-    // showing a key they no longer stand for
+    // `b` threw and `c` was never reached: both were built again by the window the
+    // list rebuilt before it threw, rather than left drawing a key they no longer
+    // stand for
+    boom = false;
     expect(picture(host).slice(0, 3)).toEqual(['❯ a 1%', '  b 8%', '  c 9%']);
     expect(control(host).rowElement('c')).toBe(rowsOf(host)[2]);
     expect(built.sort()).toEqual(['b', 'c']);
+  });
+
+  it('should leave a rowClass of sigil-muted on a row that is not disabled', () => {
+    const { host } = procs([a, b], { rowClass: () => 'sigil-muted' });
+    expect(rowsOf(host).map((row) => row.classes.includes('sigil-muted'))).toEqual([true, true]);
   });
 
   it('should keep a list with no updateRow keeping its rows by key, as it always did', () => {

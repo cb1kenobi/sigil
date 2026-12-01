@@ -617,7 +617,7 @@ export interface ListViewProps<T, K = T> {
    * **everything** the row shows, and a row's own effects must not close over its
    * first item. The list owns the cursor's and the selection's classes, `rowClass`
    * and `disabled` (asked again), and the click, which takes the key the row shows
-   * now. A hook that throws builds the rows it did not reach again, and the throw is
+   * now. A hook that throws builds the rows it did not reach again, and then the throw is
    * the frame's, as `row`'s is. `rowElement(key)` answers with whichever row shows
    * the key now, so it is not an element to hold.
    */
@@ -757,6 +757,8 @@ interface Built<T, K> {
   item: T;
   /** The key the row stands for now: it changes when `updateRow` moves it to another. */
   key: K;
+  /** Whether `disabled` said so when the row was last built or updated. */
+  off: boolean;
   mark: Element | undefined;
   pointer: Element;
   row: Element;
@@ -899,9 +901,21 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
       built.row.addClass(name);
     }
     built.extra = next;
+    // the two classes of a disabled row are put on and taken off with the state, and
+    // never taken off a row that was not disabled: a `rowClass` may return
+    // `sigil-muted` of its own
     const off = props.disabled?.(item) === true;
-    built.row.toggleClass('is-disabled', off);
-    built.row.toggleClass('sigil-muted', off);
+    if (off) {
+      built.row.addClass('is-disabled');
+      built.row.addClass('sigil-muted');
+    } else if (built.off) {
+      for (const name of ['is-disabled', 'sigil-muted']) {
+        if (!next.includes(name)) {
+          built.row.removeClass(name);
+        }
+      }
+    }
+    built.off = off;
   };
 
   /**
@@ -993,6 +1007,7 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
       item,
       key,
       mark,
+      off: false,
       pointer,
       row,
       slot: props.updateRow ? slots[index] : undefined,
@@ -1247,8 +1262,16 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
     }
     items = next;
     keys = nextKeys;
+    // a hook that throws is the frame's, but only once the window has been rebuilt:
+    // the rows it did not reach are built again by that, and a throw that skipped it
+    // left them drawing a key they no longer stand for
+    let failed: { error: unknown } | undefined;
     if (props.updateRow) {
-      updateLive(props.updateRow);
+      try {
+        updateLive(props.updateRow);
+      } catch (error) {
+        failed = { error };
+      }
     }
     const none = next.length === 0;
     scroll.setProps({ display: none ? 'none' : 'flex' });
@@ -1269,6 +1292,9 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
     }
     control.resync();
     follow();
+    if (failed !== undefined) {
+      throw failed.error;
+    }
   };
 
   /** Whether `sync()` is re-keying, which a second ask from inside it waits out. */
