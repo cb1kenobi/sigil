@@ -1,5 +1,5 @@
 import { TerminalView, type TerminalViewProps } from '../../src/components/terminal-view.js';
-import { box } from '../../src/element/index.js';
+import { box, type Element } from '../../src/element/index.js';
 import { runApp } from '../../src/renderer/app.js';
 import { createRoot } from '../../src/renderer/index.js';
 import { createTestTerminal, frame, KEYS } from '../../src/testing/index.js';
@@ -34,25 +34,27 @@ async function mount(
   const sizes: { cols: number; rows: number }[] = [];
   const vt = opts.vt ?? createEmulator({ cols: 10, rows: 3 });
   const term = createTestTerminal({
-    colorLevel: 0,
+    colorLevel: opts.colorLevel ?? 0,
     columns: opts.columns ?? 20,
     rows: opts.rows ?? 6,
   });
+  let element: Element | undefined;
   const app = runApp(
     () =>
-      TerminalView({
+      (element = TerminalView({
         emulator: vt,
         onInput: opts.onInput ?? ((data) => sent.push(data)),
         onResize: (size) => sizes.push(size),
         props: { 'flex-grow': 1 },
         ...(opts.onInput === undefined && 'onInput' in opts ? { onInput: undefined } : {}),
-      }),
+      })),
     { detect: false, mouse: true, terminal: term.terminal }
   );
   apps.push(app);
   await frame(app);
   return {
     app,
+    element: element as Element,
     focus: async () => {
       await term.press(KEYS.tab);
       await frame(app);
@@ -90,6 +92,10 @@ describe('TerminalView', () => {
     expect(m.sizes).toEqual([{ cols: 20, rows: 6 }]);
 
     await frame(m.app);
+    expect(m.sizes).toHaveLength(1);
+
+    // asked again for a size it has already told the child, it tells nobody
+    m.element.onResize?.(m.element);
     expect(m.sizes).toHaveLength(1);
   });
 

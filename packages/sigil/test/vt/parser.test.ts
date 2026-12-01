@@ -179,6 +179,10 @@ describe('the VT parser', () => {
     p.write(`${smile[1]}b`);
 
     expect(joined(p.events)).toEqual([{ print: `a${smile}b` }]);
+    // and never printed half of one, which joining the runs afterwards would hide
+    for (const event of p.events) {
+      expect('print' in event && event.print.isWellFormed()).toBe(true);
+    }
   });
 
   it('should read the same thing whether it arrives whole or one character at a time', () => {

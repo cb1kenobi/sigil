@@ -175,6 +175,19 @@ interface rather than inventing one. They are written for the surface
   parent had it, since a person who set it meant it. Both stdout and stderr go to the
   one emulator, which has no order between them: the one thing a pty gives that pipes
   cannot, and a limit rather than a bug.
+- **A pipe has no line discipline, so the spawn adds the one part of it a display
+  needs and no more.** A tty turns the line feed a program prints into a carriage
+  return and a line feed (`ONLCR`); a pipe does not, and an emulator fed a pipe's
+  bytes draws a staircase, each line starting where the last one ended. So
+  `spawnInEmulator()` maps a bare LF to CR LF on the way in, per stream, remembering
+  a CR that ended the previous read -- and `Emulator` itself does not, because a
+  program under a real pty has had it done already and may write a bare LF on
+  purpose. What it does not add: **echo**, so typed characters reach the child and do
+  not appear unless the child draws them (which is why the demo's child does);
+  **line buffering**, so a child reads each write as it comes; and **signals from
+  keys**, so Ctrl-C is the byte `0x03` and not a `SIGINT`. An app that wants a child
+  stopped calls `kill()`. A pty gives all three back, which is the other half of why
+  a shell needs one.
 - **Bytes, and the emulator decodes.** `write()` takes `string | Uint8Array`, and
   a `Uint8Array` goes through a streaming UTF-8 decoder the emulator owns, so a
   multi-byte character split across two reads costs nothing to the caller --
