@@ -1717,6 +1717,79 @@ decided once, for all of them. The runs and the sabotage passes are in
   283,108 B against 460,800). What does is the `carriers` check for the prompt's
   own message in `test/dist.test.ts`, which is why `text-area` is in its list.
 
+  `prompt-choice` is the fourth, and the window joined `field-layout` (SIG-399).
+  `PROMPT_SYMBOLS` was imported from `prompt.ts` by `log`, `checkbox`, `switch` and
+  `radio-set` (which also took the choice helpers), and `promptWindow()` by
+  `text-field`, so an element that draws a pointer or cuts a long value to the room
+  it has loaded `run()`, the key reader and the terminal: about 62 kB over 13
+  modules, 92 kB for the text field, which is the stack a prompt needs and none of
+  these asks anything of. `prompt-choice.ts` holds what a choice list is made of and
+  the glyphs it is drawn with -- `Choice`, `Separator`, `ChoiceEntry`, `separator()`,
+  `PromptSymbols`, `PROMPT_SYMBOLS`, `promptChoice()`, `promptValue()`,
+  `promptSameValue()` and `promptSeek()` -- and **only what is already published**:
+  the registry's `prompt` entry imports from it, `registry.test.ts` asks the built
+  subpath for every name that import holds, and an unpublished name there is a
+  public one by another route. So `Item`, `toItems()`, `firstOffered()`, `edge()` and
+  `shortOf()` stay in `prompt.ts` -- they are what `select()` and `multiselect()` walk
+  with, and a registry entry would have had to publish all five to import them -- and
+  the module is written under the **published** names (`PROMPT_SYMBOLS`, not
+  `SYMBOL`), which `prompt.ts` imports with an `as` where it reads better short. The
+  window is `promptWindow()` and `PromptWindow` in `field-layout.ts` for the same
+  reason, and `field-layout`'s facade lists them beside the layout. Both facades
+  export these bindings, so `prompt`'s still does and the barrel's `export *` names
+  one thing each.
+
+  Measured with `staticGraph()` before and after, bytes over modules:
+
+  | subpath                        |          before |           after |    change |
+  | ------------------------------ | --------------: | --------------: | --------: |
+  | `components/checkbox`          | 284,782 over 53 | 222,627 over 40 |   -62,155 |
+  | `components/radio-set`         | 286,710 over 53 | 224,555 over 40 |   -62,155 |
+  | `components/switch`            | 285,735 over 53 | 223,580 over 40 |   -62,155 |
+  | `components/log`               | 291,623 over 53 | 230,851 over 42 |   -60,772 |
+  | `components/text-field`        | 282,853 over 51 | 190,744 over 37 |   -92,109 |
+  | `components/prompt-choice`     |             new |      654 over 2 |       new |
+  | `components/field-layout`      | 122,111 over 16 | 122,875 over 16 |      +764 |
+  | `components/text-area`         | 239,472 over 41 | 240,218 over 41 |      +746 |
+  | every prompt, `prompt`, `tree` |               - |               - | +86..+211 |
+
+  The last two rows are what it costs: the window is 764 B of `field-layout`, which
+  the text area imports and does not call, and every prompt now has one module more
+  to import. A hundred or so bytes of import statements against sixty kilobytes is
+  the trade, and it was measured rather than assumed because the window is the one
+  thing here that made a leaf bigger. The ceilings of the five freed entries came
+  down to about 2x what they now measure, and **do not catch the stack coming
+  back** for the reason the paragraph above gives -- the old figures were under
+  the new ceilings too. `should not load the prompt stack to draw a glyph or a
+  window through components/%s` in `test/dist.test.ts` is what does, with the five
+  in its list, sabotaged with a call to `refusePrompt()` for the reason `tokensOf()`
+  was: a re-export through `prompt.ts` is transparent to the bundler. The source
+  half is `prompt-choice.test.ts`, which asks that none of the six components that
+  import from the choice module, nor `text-field` and its window, reads it through
+  `./prompt.js`.
+
+  **Accessible line mode did not move, and that was measured rather than skipped.**
+  The ticket named it as the third seam and it is the largest block of `prompt.ts`
+  -- about a thousand lines from `forcedAccessible()` to `lineMultiselect()` -- but
+  what a split is for here is a subpath that stops loading the stack, and none is
+  freed by it. `text()`, `confirm()`, `select()` and `multiselect()` call `lineText()`,
+  `lineConfirm()` and the rest, so `prompt.mjs` imports the line engine whether it is
+  a module of its own or not, and every component that imports `runPrompt()` imports
+  `prompt.mjs`. The one component outside the prompts that reads it is `repl.ts`,
+  which asks `promptAsLines()` and also takes `promptKeys()` and `listWindow()`, so
+  moving the line mode alone leaves it where it was. A file of 3,700 lines instead of
+  4,500 is not what the ticket's title is about, and a split of the line engine
+  would be a refactor of every prompt's imports taken for the sake of one file's
+  size. Left as one decision rather than three: reopen it when a component that is
+  not a prompt needs only `forcedAccessible()` and `asLines()`.
+
+  What still pulls the prompt stack into something that does not ask a question,
+  measured the same way and left for their own tickets because each is a different
+  seam: `tree-list-view` (a tree list that draws, through `tree.ts`, which is a
+  prompt, and `path.ts` behind it), `group` (`PromptBack` is written in `prompt.ts`
+  and its default message wants the i18n tag, which `prompt-error` deliberately does
+  not import) and `repl` and `command-repl` (`promptKeys()` and `listWindow()`).
+
 - **Named after the file, not the export, with no exceptions.**
   `group-multiselect` rather than `groupMultiselect`. A module exports several
   things -- `prompt.ts` the six prompts and the plumbing under them, `chart.ts`
@@ -16110,7 +16183,10 @@ sabotage pass -- is in
   prompts already publish: `PROMPT_SYMBOLS` (`❯`, `◉`, `◯`), `promptChoice()`,
   `promptValue()` and `promptSameValue()`, so a radio set reads `select()`'s
   choices and compares values the way every prompt does; `labelLine()`; and the
-  `toggle()` prompt's `on` and `off`. Nothing in `prompt.ts` or `toggle.ts` moved.
+  `toggle()` prompt's `on` and `off`. Nothing in `prompt.ts` or `toggle.ts` moved --
+  until SIG-399, which moved the glyphs and the choice helpers into `prompt-choice.ts`
+  (under "A subpath per component") so that these four stop importing the prompt
+  stack for them; every name is still published from `prompt` as well.
 - **What the four share is one module, `control.ts`, and it is published.**
   `controlFlag()` (a boolean or a `State<boolean>`, a truthy string refused),
   `controlCondition()` (SIG-334, below), `controlDisabled()` and

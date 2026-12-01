@@ -55,7 +55,7 @@ import {
 import { unicodeSupported } from './note.js';
 import { rootOf } from './overlay.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
-import type { ChoiceEntry } from './prompt.js';
+import type { ChoiceEntry } from './prompt-choice.js';
 
 export interface DropdownProps<T = unknown> {
   /** Draw the arrow and the list with ASCII only. Defaults to what `unicodeSupported()` says. */

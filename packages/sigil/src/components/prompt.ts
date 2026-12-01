@@ -1,4 +1,3 @@
-import { hasIntroducer } from '../ansi/index.js';
 import {
   box,
   cellStyle,
@@ -36,7 +35,7 @@ import {
   type ParseState,
 } from '../types.js';
 import { envValue } from '../util/env-value.js';
-import { graphemes, graphemeWidth, stringWidth } from '../width/index.js';
+import { graphemes, stringWidth } from '../width/index.js';
 import { wrap } from '../wrap/index.js';
 import { controlFault, holdsControl } from './control-character.js';
 import {
@@ -53,9 +52,25 @@ import {
   wordAfter,
   wordBefore,
 } from './editing.js';
-import { type FieldFrame, type FieldLayout, layoutField, offsetIn } from './field-layout.js';
+import {
+  type FieldFrame,
+  type FieldLayout,
+  layoutField,
+  offsetIn,
+  promptWindow as windowOf,
+} from './field-layout.js';
 import { keyHelp, type KeyHelpSource, keyLabel } from './key-help.js';
 import { type Mounted, type MountOptions, mountLive } from './mount.js';
+import {
+  type Choice,
+  type ChoiceEntry,
+  PROMPT_SYMBOLS as SYMBOL,
+  promptChoice as toChoice,
+  promptSameValue as sameValue,
+  promptSeek as seek,
+  promptValue as valueOf,
+  type Separator,
+} from './prompt-choice.js';
 import { PromptError } from './prompt-error.js';
 import { type Highlighter, tokenClasses, tokensOf } from './token.js';
 
@@ -74,8 +89,24 @@ export {
   type FieldRow,
   layoutField,
   offsetIn,
+  type PromptWindow,
+  promptWindow,
 } from './field-layout.js';
 export { type Highlighter, type HighlightSpan, tokensOf } from './token.js';
+// the choice types and helpers and the glyphs are a module of their own for the
+// same reason (SIG-399): a switch or a radio set draws with them and runs no prompt
+export {
+  type Choice,
+  type ChoiceEntry,
+  type PromptSymbols,
+  PROMPT_SYMBOLS,
+  promptChoice,
+  promptSameValue,
+  promptSeek,
+  promptValue,
+  type Separator,
+  separator,
+} from './prompt-choice.js';
 
 /**
  * Refuses a prompt over an option that cannot be used, naming the prompt.
@@ -111,53 +142,6 @@ export class PromptBack extends Error {
     super(message);
     this.name = 'PromptBack';
   }
-}
-
-/** A choice offered by `select()` and `multiselect()`. */
-export interface Choice<T = unknown> {
-  /**
-   * A longer line about the choice, shown under the list while it is the
-   * highlighted one. For what does not fit in a `hint` beside the label.
-   */
-  description?: string;
-  /**
-   * Whether the choice is on offer. A string is the reason, shown where a hint
-   * would be. The cursor skips a disabled choice, `multiselect()`'s select-all
-   * leaves it alone, and it is never ticked -- `selected` included.
-   */
-  disabled?: boolean | string;
-  /** Shown after the label, dimmed. */
-  hint?: string;
-  /** What is shown. */
-  label: string;
-  /** Whether `multiselect()` starts with it ticked. */
-  selected?: boolean;
-  /** What is shown once answered, when it should be shorter than the label. */
-  short?: string;
-  /** What is returned. The label, if omitted. */
-  value?: T;
-}
-
-/**
- * A line in a choice list that is not a choice: a heading, or a rule between
- * groups. The cursor never lands on one.
- */
-export interface Separator {
-  /** What it says. */
-  readonly separator: string;
-}
-
-/** What a choice list is made of. */
-export type ChoiceEntry<T = unknown> = Choice<T> | Separator | string;
-
-/**
- * Builds a {@link Separator}.
- *
- * @param label - The heading. A short rule if omitted.
- * @returns The entry to put between choices.
- */
-export function separator(label = '────────'): Separator {
-  return Object.freeze({ separator: label });
 }
 
 export interface PromptOptions extends MountOptions {
@@ -665,32 +649,6 @@ export interface MultiselectOptions<T> extends Omit<SelectOptions<T>, 'value'> {
   value?: readonly T[];
 }
 
-/**
- * The glyphs the prompts draw, as one object rather than four literals.
- *
- * Frozen, because it is exported: a shared mutable object one caller can write
- * to is the trap every initial value in the property table is frozen against,
- * and a pointer that changed under `select()` because something else reached
- * for the same glyph is that trap with a frame on it.
- */
-export interface PromptSymbols {
-  /** The pointer on the active row of a list. */
-  readonly cursor: string;
-  /** An unticked box, for a multiselect. */
-  readonly off: string;
-  /** A ticked box. */
-  readonly on: string;
-  /** The mark in front of a question. */
-  readonly question: string;
-}
-
-const SYMBOL: PromptSymbols = Object.freeze({
-  cursor: '❯',
-  off: '◯',
-  on: '◉',
-  question: '?',
-});
-
 /** One line of a choice list: something to pick, or something that only separates. */
 type Item<T> =
   | { choice: Choice<T>; kind: 'choice'; offered: boolean }
@@ -698,10 +656,6 @@ type Item<T> =
 
 function isSeparator<T>(entry: ChoiceEntry<T>): entry is Separator {
   return typeof entry === 'object' && 'separator' in entry;
-}
-
-function toChoice<T>(choice: Choice<T> | string): Choice<T> {
-  return typeof choice === 'string' ? { label: choice, value: choice as T } : choice;
 }
 
 function toItems<T>(entries: readonly ChoiceEntry<T>[]): Item<T>[] {
@@ -716,48 +670,6 @@ function toItems<T>(entries: readonly ChoiceEntry<T>[]): Item<T>[] {
 
 function isOffered<T>(item: Item<T>): item is Extract<Item<T>, { kind: 'choice' }> {
   return item.kind === 'choice' && item.offered;
-}
-
-/**
- * The nearest choice on offer, going one way from a place in the list.
- *
- * A separator and a disabled choice are not on offer, so the cursor steps over
- * them rather than landing and refusing: a cursor you can put on a row that will
- * not take it reads as a key that did nothing. Wrapping is a parameter because
- * it is an option; the walk is at most one lap, so a list with nothing on offer
- * ends where it began rather than looping.
- *
- * A row is on offer when its `offered` is true, which a separator never has --
- * so the same walk serves `groupMultiselect()`, whose group headings are rows
- * that can be on offer, and is published as `promptSeek()` for it. `kind` is in
- * the row type only so that a separator, which has no `offered` at all, still
- * matches it: a type of nothing but optional properties is a weak type, and
- * TypeScript refuses a row that shares no property with one.
- *
- * @param items - The list.
- * @param from - Where the cursor is.
- * @param direction - `1` for down, `-1` for up.
- * @param loop - Whether the ends are joined.
- * @returns Where the cursor goes. `from` if nothing else is on offer that way.
- */
-function seek(
-  items: readonly { readonly kind: string; readonly offered?: boolean }[],
-  from: number,
-  direction: 1 | -1,
-  loop: boolean
-): number {
-  for (let step = 1; step <= items.length; step++) {
-    let at = from + direction * step;
-    if (loop) {
-      at = ((at % items.length) + items.length) % items.length;
-    } else if (at < 0 || at >= items.length) {
-      break;
-    }
-    if (items[at].offered) {
-      return at;
-    }
-  }
-  return from;
 }
 
 /**
@@ -788,6 +700,11 @@ function edge<T>(items: readonly Item<T>[], direction: 1 | -1): number {
   return direction === 1 ? firstOffered(items, 0) : seek(items, items.length, -1, false);
 }
 
+/** What a choice reads as once the question is answered. */
+function shortOf<T>(choice: Choice<T>): string {
+  return choice.short ?? choice.label;
+}
+
 /**
  * What is wrong with ticking this many, judged against `min` and `max`.
  *
@@ -810,33 +727,6 @@ function countComplaint(count: number, min: number, max: number): string | undef
     return __`Choose at most ${max}`;
   }
   return undefined;
-}
-
-function valueOf<T>(choice: Choice<T>): T {
-  return 'value' in choice ? (choice.value as T) : (choice.label as T);
-}
-
-/**
- * Whether two answers are one, the way a `Map` compares keys.
- *
- * Which is how a starting `value` finds the choice it names, in every prompt that
- * has choices, and how `autocompleteMultiselect()` already told one tick from
- * another: `NaN` is itself, `0` is `-0`, and an object is only ever itself -- so a
- * step that builds fresh choice objects every time it runs cannot have its answer
- * found again, and a value that is a string or a stable object can.
- *
- * @param a - One answer.
- * @param b - The other.
- * @returns Whether they are the same.
- */
-function sameValue(a: unknown, b: unknown): boolean {
-  // `Object.is()` for `NaN`, and `===` for the zeroes it tells apart
-  return a === b || Object.is(a, b);
-}
-
-/** What a choice reads as once the question is answered. */
-function shortOf<T>(choice: Choice<T>): string {
-  return choice.short ?? choice.label;
 }
 
 /** What a prompt's tree and its key handling are, built together under an owner. */
@@ -1173,129 +1063,6 @@ function run<T>(opts: PromptOptions, make: () => Handlers<T>): Promise<T> {
       }
     }
   });
-}
-
-/** What a field shows when what was typed is wider than the room for it. */
-interface Window {
-  /** The part before the caret. */
-  before: string;
-  /** The cluster the caret is on, empty past the end of the value. */
-  under: string;
-  /** The part after the caret. */
-  after: string;
-}
-
-/**
- * The part of a value that is on screen, with the caret always in it.
- *
- * A canvas is a fixed number of columns and a field that runs past the edge is
- * clipped there, so a long answer scrolls sideways rather than being cut off --
- * which is what readline does and is the deliberate divergence from what this
- * used to do, where the string was written whole and the terminal wrapped it. A
- * wrapped field cannot work here for a reason worth writing down: there is no
- * inline layout, so the three pieces the caret splits the value into are three
- * flex items, and a wrapped first item leaves the other two beside its *box*
- * rather than after its last line.
- *
- * **The value is segmented once and walked outward from the caret (SIG-368).**
- * This used to drop one cluster at a time and measure what was left with
- * `stringWidth()` each time, so a draw was quadratic in the value's length and a
- * draw is every key: one 4,000-character CJK paste made each later keystroke
- * take a second and a half. Walking out from the caret and adding up each
- * cluster's width keeps the same clusters for the same reason -- the caret's
- * side first, then whatever room the before left for the after -- and a
- * differential test holds it to the old loop over random strings.
- *
- * @param value - What has been typed.
- * @param cursor - Where the caret is, as an offset into it.
- * @param width - How many columns there are.
- * @returns The three pieces, together no wider than `width`.
- */
-function windowOf(value: string, cursor: number, width: number): Window {
-  const room = Math.max(1, width);
-
-  // `stringWidth()` strips escape sequences before it measures, and a value
-  // with nothing `strip()` acts on is one where it strips nothing from any
-  // slice -- so the width of every slice is the sum of its clusters' widths and
-  // the sum can be kept rather than taken again. A tab or a line break is
-  // measured that way like any other cluster. A value holding an `ESC` or a C1
-  // character is measured the old way below, because what `strip()` takes out
-  // of a slice of it depends on where the slice was cut. Typing and pasting
-  // refuse both, so that path is a value the app wrote, or a file name the path
-  // prompt completed, holding one
-  if (!hasIntroducer(value)) {
-    const clusters = graphemes(value);
-    // the cluster the caret is on is the first to end past it, which is the
-    // answer `boundary()` gives -- found in the one segmentation every other
-    // question here is asked of, rather than in a second one of its own
-    let at = 0;
-    let start = 0;
-    while (at < clusters.length && start + clusters[at]!.length <= cursor) {
-      start += clusters[at]!.length;
-      at++;
-    }
-    const end = at < clusters.length ? start + clusters[at]!.length : value.length;
-    const under = value.slice(cursor, end);
-    // the caret always takes a column, whether it is on a character or past
-    // the last one, so the room for the value itself is one less
-    let used = Math.max(1, stringWidth(under));
-
-    // the caret is kept on screen by taking clusters backward from it while
-    // they fit, which is the smallest run of dropped clusters at the front. A
-    // caret inside a cluster, or past the end, has a head that is not a run of
-    // the value's clusters, so that one is segmented on its own -- as it always
-    // was -- and measured from the slice's end rather than from `cursor`
-    const head = value.slice(0, cursor);
-    const own = start === cursor;
-    const behind = own ? clusters : graphemes(head);
-    let from = head.length;
-    for (let i = (own ? at : behind.length) - 1; i >= 0; i--) {
-      const cost = graphemeWidth(behind[i]!);
-      if (used + cost > room) {
-        break;
-      }
-      used += cost;
-      from -= behind[i]!.length;
-    }
-    // and the room the before left over goes to the clusters after the caret,
-    // forward from it, which is the largest run the back can keep
-    let to = end;
-    for (let i = at + 1; i < clusters.length; i++) {
-      const cost = graphemeWidth(clusters[i]!);
-      if (used + cost > room) {
-        break;
-      }
-      used += cost;
-      to += clusters[i]!.length;
-    }
-    return { after: value.slice(end, to), before: head.slice(from), under };
-  }
-
-  const end = boundary(value, cursor, 1);
-  const under = value.slice(cursor, end);
-  // the caret always takes a column, whether it is on a character or past the
-  // last one, so the room for the value itself is one less
-  const caret = Math.max(1, stringWidth(under));
-
-  let before = value.slice(0, cursor);
-  let after = value.slice(end);
-
-  // the caret is kept on screen by dropping clusters from the front, and what
-  // is left over at the end goes by dropping them from the back. Both stop when
-  // there is nothing left to drop: a two-column caret in a one-column field is
-  // a field that cannot hold it, and a loop that insists would never end --
-  // which is a hung process rather than a frame one column too wide
-  while (before !== '' && stringWidth(before) + caret > room) {
-    // the boundary after offset zero, which is the end of the *first* cluster:
-    // asking from one gives the end of the second, so the window jumped two
-    // characters at a time and settled a column narrower than it had room for
-    before = before.slice(boundary(before, 0, 1));
-  }
-  while (after !== '' && stringWidth(before) + caret + stringWidth(after) > room) {
-    after = after.slice(0, boundary(after, after.length, -1));
-  }
-
-  return { after, before, under };
 }
 
 /**
@@ -4728,10 +4495,8 @@ export {
   answered as promptAnswered,
   answerFits as promptAnswerFits,
   countComplaint as promptCountComplaint,
-  seek as promptSeek,
   asLines as promptAsLines,
   answerSlot as promptAnswerSlot,
-  sameValue as promptSameValue,
   promptFooter,
   promptKeys,
   listRows as promptListRows,
@@ -4747,10 +4512,6 @@ export {
   runLine as runLinePrompt,
   setNote as setPromptNote,
   summaryOf as promptSummary,
-  SYMBOL as PROMPT_SYMBOLS,
-  toChoice as promptChoice,
-  valueOf as promptValue,
-  windowOf as promptWindow,
   windowStart as listWindow,
   lineChoice as promptLineChoice,
   lineList as promptLineList,
@@ -4761,5 +4522,4 @@ export type {
   Handlers as PromptHandlers,
   LineForm as PromptLineForm,
   BuiltRows as PromptBuiltRows,
-  Window as PromptWindow,
 };

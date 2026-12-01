@@ -37,8 +37,8 @@ import { stringWidth } from '../width/index.js';
 import { refuseControl } from './control-character.js';
 import { controlCondition, type ControlCondition } from './control.js';
 import { boundary, type Edit, editLine, insertAt, pastedLine, typedText } from './editing.js';
+import { promptWindow } from './field-layout.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
-import { promptWindow } from './prompt.js';
 
 export interface TextFieldProps {
   /**

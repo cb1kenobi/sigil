@@ -701,6 +701,39 @@ describe('what importing the package costs', () => {
     }
   );
 
+  it.each(['checkbox', 'log', 'radio-set', 'switch', 'text-field'])(
+    'should not load the prompt stack to draw a glyph or a window through components/%s',
+    (name) => {
+      // SIG-399: `PROMPT_SYMBOLS` and the choice helpers were written in
+      // `prompt.ts`, and so was `promptWindow()`, so a switch loaded `run()`, the
+      // key reader and the terminal -- about 62 kB over 13 modules -- to draw a pointer.
+      // A **value** imported from the prompt module is what puts the stack back, and
+      // a re-export through it is transparent to the bundler, so `prompt-choice.test.ts`
+      // holds the source half of this
+      const graph = staticGraph(`components/${name}.mjs`);
+
+      expect(carriers(graph, 'Input ended before the prompt was answered'), name).toEqual([]);
+      expect(
+        carriers(staticGraph('components/prompt.mjs'), 'Input ended before the prompt was answered')
+      ).not.toEqual([]);
+    }
+  );
+
+  it('should keep the glyphs and the choice helpers free of the prompt stack', () => {
+    // SIG-399: `prompt-choice` is the object of glyphs and the walk over a list of
+    // choices, which is arithmetic and a frozen object. It was 654 B over two
+    // modules when it was measured, and imports no element, no theme and no input
+    const graph = staticGraph('components/prompt-choice.mjs');
+
+    expect(
+      carriers(graph, 'Input ended before the prompt was answered'),
+      [...graph].join(', ')
+    ).toEqual([]);
+    expect(carriers(graph, 'PROMPT_SYMBOLS').length).toBeGreaterThan(0);
+    expect(graphBytes(graph), [...graph].join(', ')).toBeLessThan(4 * 1024);
+    expect(staticBuiltins(graph)).toEqual([]);
+  });
+
   it('should keep the token seam to the two modules it is, with no theme behind it', () => {
     // `components/token` is `tokensOf()` and the class spelling, and throws the
     // `PromptError` in its own module; the theme's `TOKEN_ROLE` is asked for by
@@ -1090,7 +1123,8 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/calendar': [538, 275_079],
   'components/catalog': [6, 2_800],
   'components/chart': [471, 241_107],
-  'components/checkbox': [529, 270_357],
+  // SIG-399: the glyphs came out of the prompt module; was 270,357 B at SIG-635
+  'components/checkbox': [435, 222_627],
   'components/clock': [422, 216_010],
   // added by SIG-465: 263,687 B, the view's module and
   // `tokensOf()` with the prompt stack it then lived in; SIG-597 moved it out and
@@ -1121,7 +1155,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/editing': [13, 6_224],
   'components/editor': [529, 270_382],
   // SIG-615: the field layout alone, which the text area and `number()` both import
-  'components/field-layout': [235, 120_035],
+  'components/field-layout': [241, 122_875],
   'components/file-picker': [544, 278_258],
   'components/fuzzy': [12, 5_734],
   'components/group': [520, 265_788],
@@ -1137,7 +1171,8 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/list': [522, 267_131],
   // added by SIG-280
   'components/list-view': [497, 254_016],
-  'components/log': [541, 276_815],
+  // SIG-399: as above; was 276,815 B at SIG-635
+  'components/log': [451, 230_851],
   'components/log-stream': [25, 12_625],
   'components/markdown': [365, 186_876],
   'components/markdown-parse': [36, 18_263],
@@ -1161,9 +1196,12 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/path': [535, 273_656],
   'components/progress': [418, 213_934],
   'components/prompt': [519, 265_496],
+  // SIG-399: the glyphs and the choice helpers, 654 B over two modules
+  'components/prompt-choice': [2, 654],
   'components/prompt-error': [1, 178],
   'components/qrcode': [312, 159_675],
-  'components/radio-set': [532, 272_287],
+  // SIG-399: as above; was 272,287 B at SIG-635
+  'components/radio-set': [439, 224_555],
   // SIG-712, measured when it was added: the REPL's module over the prompt stack it
   // shares a key table and a window with, the key-help footer and the console
   // capture -- 302,670 B over 56 modules, which is the autocomplete prompt's 287,168
@@ -1181,12 +1219,14 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/slider': [427, 218_310],
   'components/sort': [524, 268_072],
   'components/spinner': [422, 215_629],
-  'components/switch': [530, 271_312],
+  // SIG-399: as above; was 271,312 B at SIG-635
+  'components/switch': [437, 223_580],
   'components/table': [300, 153_510],
   'components/tabs': [428, 218_795],
   'components/tasks': [439, 224_755],
   'components/text-area': [448, 229_126],
-  'components/text-field': [526, 269_004],
+  // SIG-399: `promptWindow()` came out of the prompt module; was 269,004 B at SIG-635
+  'components/text-field': [373, 190_744],
   'components/toast': [425, 217_177],
   'components/toggle': [521, 266_357],
   'components/token': [2, 655],

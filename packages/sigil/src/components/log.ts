@@ -30,7 +30,7 @@ import { type StyledOptions, themedCascade } from '../theme/index.js';
 import { maxOf, stringWidth } from '../width/index.js';
 import { colorLevelOf } from './color-level.js';
 import { createStreamWrapper } from './log-stream.js';
-import { PROMPT_SYMBOLS } from './prompt.js';
+import { PROMPT_SYMBOLS } from './prompt-choice.js';
 import { OUTCOME_SYMBOLS } from './spinner.js';
 
 /** The glyph in front of each kind of line. */

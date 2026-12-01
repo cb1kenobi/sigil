@@ -36,7 +36,7 @@ import {
 } from './control.js';
 import { labelLine } from './note.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
-import { PROMPT_SYMBOLS } from './prompt.js';
+import { PROMPT_SYMBOLS } from './prompt-choice.js';
 
 export interface SwitchProps {
   /** What the `true` state is called. Defaults to `on`, the `toggle()` prompt's word. */

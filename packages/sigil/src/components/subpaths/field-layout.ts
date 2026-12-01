@@ -5,4 +5,6 @@ export {
   type FieldRow,
   layoutField,
   offsetIn,
+  type PromptWindow,
+  promptWindow,
 } from '../field-layout.js';

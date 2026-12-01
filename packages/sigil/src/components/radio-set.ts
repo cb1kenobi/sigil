@@ -47,7 +47,7 @@ import {
   promptChoice,
   promptSameValue,
   promptValue,
-} from './prompt.js';
+} from './prompt-choice.js';
 
 /**
  * One option: the fields of a `select()` choice that a radio set draws, so one

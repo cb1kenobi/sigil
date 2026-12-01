@@ -281,7 +281,7 @@ describe('one definition of each', () => {
   }
 
   it.each([
-    ['the walk to the next row on offer', /function seek\b/],
+    ['the walk to the next row on offer', /function (?:prompt)?[sS]eek\b/],
     ['the window of built rows', /function builtRows\b/],
     ['the count of decimal places', /function decimal(?:s|Places)\b/],
     ['the longest a timer waits', /\bMAX_(?:TIMER_)?DELAY\b(?::\s*\w+)?\s*=/],
