@@ -41,11 +41,11 @@ describe('replyTo()', () => {
     expect(third).toBe(first);
   });
 
-  it('should keep the short model to the first paragraph, and never cut inside a code fence', () => {
+  it('should keep the short model to the first paragraph, which is never inside a code fence', () => {
     const short = replyTo(asking('hello'), 'sigil-mini');
     expect(short).not.toContain('\n\n');
     expect(replyTo(asking('hello'), 'sigil-1')).toContain('\n\n');
-    // a reply that opens with a fence is whole: cutting it would leave a block open
+    // a reply cut in the middle of a fence would leave a block open on the screen
     for (const asked of ['code', 'install', 'json', 'table']) {
       const reply = replyTo(asking(asked), 'sigil-mini');
       expect((reply.match(/```/g) ?? []).length % 2).toBe(0);

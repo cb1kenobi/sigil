@@ -19,7 +19,7 @@ import { createTestTerminal, ctrl, frame, KEYS, type TestTerminal } from '@ttyla
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The chat run by `runApp()` over a test terminal, once for each syntax: the markup is
@@ -29,6 +29,10 @@ import { afterEach, describe, expect, it } from 'vitest';
  */
 
 const ESC = String.fromCharCode(0x1b);
+
+// a reply streams over the clock, so a test that waits for one is as slow as the machine it
+// is run on, which on a loaded Windows runner is several times this one
+vi.setConfig({ testTimeout: 20_000 });
 
 interface Mounted {
   app: App;
@@ -298,7 +302,13 @@ for (const [syntax, root] of [
         await chat.type('hello');
         await chat.press(KEYS.enter);
         await chat.until((s) => s.includes('canned'), 'the first words');
-        await chat.say('and a table please');
+        await chat.type('and a table please');
+        await chat.press(KEYS.enter);
+        // yours is in the transcript at once, under a reply that has not finished, and the
+        // answer to it is not begun: one reply at a time
+        expect(bubbles(chat.rows())).toHaveLength(3);
+        expect(chat.screen()).not.toContain('thinking...');
+        await chat.idle();
 
         const rows = chat.rows();
         const found = bubbles(rows);
@@ -615,6 +625,9 @@ for (const [syntax, root] of [
         await chat.type('write me some code');
         await chat.press(KEYS.enter);
         await chat.until((s) => s.includes('debounce'), 'the first words');
+        // one more waiting its turn, which a conversation that is gone has no use for
+        await chat.type('hello');
+        await chat.press(KEYS.enter);
         await chat.type('/clear');
         await chat.press(KEYS.enter);
         const cleared = await chat.idle();
@@ -626,6 +639,8 @@ for (const [syntax, root] of [
         await new Promise((resolve) => setTimeout(resolve, 100));
         await chat.settle();
         expect(chat.screen()).not.toContain('debounce');
+        expect(chat.screen()).not.toContain('simulated assistant: my replies');
+        expect(bubbles(chat.rows())).toHaveLength(0);
       });
 
       it('should write the conversation to a Markdown file on /save', async () => {

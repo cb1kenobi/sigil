@@ -213,10 +213,10 @@ export function replyTo(turns: readonly Turn[], model: string): string {
   const text =
     canned?.text ?? (GENERIC[(Math.max(1, asked.length) - 1) % GENERIC.length] as string);
   // the mini model is short: the first paragraph and no more, which is the answer a model
-  // that was asked to be brief gives. A reply that begins with a fence is never cut inside it
+  // that was asked to be brief gives. Every reply opens with a sentence, so the cut is never
+  // inside a code fence, which `replyTo()`'s test holds for each of them
   if (model === 'sigil-mini') {
-    const [first = ''] = text.split('\n\n');
-    return first.startsWith('```') ? text : first;
+    return text.split('\n\n')[0] as string;
   }
   return text;
 }
