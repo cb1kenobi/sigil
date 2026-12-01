@@ -51,12 +51,13 @@ export type FamilyId = (typeof FAMILIES)[number]['id'];
 
 /**
  * One thing an example's capture does once it has drawn: a key by its name in
- * `KEYS` from `@ttylabs/sigil/testing` (or `ctrlC`), text typed as one read, or
+ * `KEYS` from `@ttylabs/sigil/testing` (or `ctrlC` or `ctrlD`), text typed as one read, or
  * time let pass on the capture's clock.
  */
 export type Step =
   | 'backspace'
   | 'ctrlC'
+  | 'ctrlD'
   | 'delete'
   | 'down'
   | 'end'

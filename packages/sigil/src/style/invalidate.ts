@@ -78,6 +78,18 @@ export interface Update {
   readonly paint: ReadonlySet<StyleTarget>;
   /** How many elements were re-resolved. The number the naive claim is about. */
   readonly restyled: number;
+  /**
+   * Every element whose answer from `styleOf()` or `levelOf()` may have changed:
+   * the ones re-resolved and the ones a prop write re-applied.
+   *
+   * Wider than `paint`, and the difference is the point. `paint` is the elements
+   * whose *style* differed by value, and a re-resolved element whose style came
+   * out equal is not in it -- while its colour depth may still have moved, which
+   * a style with no colour in it cannot show. The writer that copies the answer
+   * onto the element tree reads this, so that it touches what the restyler
+   * touched and not the tree.
+   */
+  readonly settled: ReadonlySet<StyleTarget>;
 }
 
 /**
@@ -99,9 +111,26 @@ export class Restyler {
   #alone = new Set<StyleTarget>();
   /** Everything is stale: the sheets changed, or the terminal did. */
   #all = true;
+  readonly #incremental: boolean;
 
-  constructor(cascade: Cascade) {
+  /**
+   * @param cascade - The sheets.
+   * @param options - `incremental` says the caller reports **every** change with
+   *   a `touch*()` call, so an update may trust the marks and visit only what they
+   *   lead to (SIG-392). Left off, an update visits every element, which is what a
+   *   caller that appends to the tree and calls `update()` again relies on: the
+   *   element it never reported is still resolved, because nothing says it was not
+   *   there. The renderer drains the tree's marks before every update, so it is the
+   *   one caller that can promise it.
+   */
+  constructor(cascade: Cascade, options: { incremental?: boolean } = {}) {
     this.#cascade = cascade;
+    this.#incremental = options.incremental === true;
+  }
+
+  /** Whether an update trusts the marks, and so visits only what they lead to. */
+  get incremental(): boolean {
+    return this.#incremental;
   }
 
   /** The style an element last resolved to, if it has been through an update. */
@@ -238,8 +267,14 @@ export class Restyler {
   update(root: StyleTarget): Update {
     const layout = new Set<StyleTarget>();
     const paint = new Set<StyleTarget>();
+    const settled = new Set<StyleTarget>();
     const wanted = this.#all ? undefined : this.#style;
     const alone = this.#alone;
+    // where the walk goes when it is not forced to go everywhere: from a parent,
+    // the children with something marked at or under them. `undefined` is the
+    // whole tree, which is what a stale cascade, a tree with no parent pointers
+    // and a restyler nobody promised to feed all need
+    const route = wanted === undefined || !this.#incremental ? undefined : this.#route(root);
 
     let restyled = 0;
 
@@ -255,12 +290,14 @@ export class Restyler {
         style = this.#resolve(node, parent);
         restyled++;
         changed = before === undefined ? ALL : difference(before, style);
+        settled.add(node);
       } else if (this.#props.has(node)) {
         // the fast path: the kept result answers again, with no selector
         // matched and nothing else touched
         style = applyProps(this.#results.get(node) as CascadeResult, node.props ?? {}, parent);
         this.#styles.set(node, style);
         changed = difference(before as Style, style);
+        settled.add(node);
       }
 
       if (changed.length > 0) {
@@ -296,7 +333,12 @@ export class Restyler {
       const covered = wanted === undefined || wanted.has(node);
       const force = !covered && changed.length > 0;
 
-      for (const child of node.children ?? []) {
+      // an idle frame stops here: a node nothing is marked under has no child
+      // worth visiting, which is what makes the walk cost the marks and not the
+      // tree. A forced node still visits every child, because what a child reads
+      // from its parent is not visible from here
+      const next = force || route === undefined ? node.children : route.get(node);
+      for (const child of next ?? []) {
         walk(child, style, force);
       }
     };
@@ -308,7 +350,55 @@ export class Restyler {
     this.#alone = new Set();
     this.#all = false;
 
-    return { layout, paint, restyled };
+    return { layout, paint, restyled, settled };
+  }
+
+  /**
+   * For each element with something marked under it, the children to descend into.
+   *
+   * Built by climbing from every marked element to the root, which is
+   * proportional to the marks and their depth and is the whole of why a frame
+   * with nothing dirty costs the same at any tree size. A climb that does not end
+   * at `root` returns `undefined` and the caller walks everything, which is the
+   * old answer: it is how a marked element that is not under this root -- or a
+   * `StyleTarget` literal that carries children and no `parent` -- is handled
+   * without this having to tell the two apart.
+   *
+   * @param root - The root the walk starts from.
+   * @returns The children to visit per parent, or `undefined` for the whole tree.
+   */
+  #route(root: StyleTarget): Map<StyleTarget, StyleTarget[]> | undefined {
+    const route = new Map<StyleTarget, StyleTarget[]>();
+    const linked = new Set<StyleTarget>();
+
+    const climb = (marked: StyleTarget): boolean => {
+      let node = marked;
+      while (node !== root && !linked.has(node)) {
+        const above = node.parent;
+        if (above === undefined) {
+          return false;
+        }
+        linked.add(node);
+        const list = route.get(above);
+        if (list) {
+          list.push(node);
+        } else {
+          route.set(above, [node]);
+        }
+        node = above;
+      }
+      return true;
+    };
+
+    for (const group of [this.#style, this.#props, this.#alone]) {
+      for (const node of group) {
+        if (!climb(node)) {
+          return undefined;
+        }
+      }
+    }
+
+    return route;
   }
 
   /**

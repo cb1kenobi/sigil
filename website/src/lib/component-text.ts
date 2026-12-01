@@ -69,6 +69,7 @@ export function viewLabels(
 const CAPS: Readonly<Record<string, string>> = {
   backspace: 'Backspace',
   ctrlC: 'Ctrl C',
+  ctrlD: 'Ctrl D',
   delete: 'Delete',
   down: '↓',
   end: 'End',

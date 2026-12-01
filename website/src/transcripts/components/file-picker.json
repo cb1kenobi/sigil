@@ -140,7 +140,8 @@
     {
       "effect": "cancel",
       "keys": [
-        "ctrlC"
+        "ctrlC",
+        "ctrlD"
       ]
     }
   ],

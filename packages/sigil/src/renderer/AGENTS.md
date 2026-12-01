@@ -1502,7 +1502,8 @@ it.
   so `q` typed into a prompt does not reach the fallback.
 
 - **`exited` is an exit code -- Chris's decision, and the reason is the design
-  rather than the type.** `exit(code = 0)` settles it with `code`; the quit key with
+  rather than the type.** `exit(code = 0)` settles it with `code` -- an integer, or it
+  throws a `TypeError` at the call, the rule `commandLine().end()` shares (SIG-767); the quit key with
   130; a failure that ended the app with 1, after `onError` has written it; the
   refusal below with 1; a throw from the component's body with 1, though it also
   propagates; stdin ending with 129, 128 plus `SIGHUP`, since a terminal that went
@@ -2087,3 +2088,69 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
     is left as it was measured.
   - **Porting the monitor onto the components waits for SIG-378 and SIG-379**
     (SIG-383). Today the port would make it about three times slower per frame.
+
+### A frame writes back what the restyler settled (SIG-392)
+
+`settleStyles()` walked every element on every frame, and so did the restyler
+before it, so a frame with nothing dirty cost O(tree): 5.1 ms at 16,000 rows on
+the `runApp` harness, and a 30 fps spinner in a large app paid it thirty times a
+second. `packages/sigil/scripts/benchmark-frame.mjs` is the harness (a column of
+n rows each `box(text, text)`, median of seven frames) and
+`test/renderer/settle-styles.test.ts` is the same claim as a **count** of
+elements touched, which is the form that does not depend on the machine.
+
+- **The write-back is `Update.settled` and nothing else, for an incremental
+  restyler.** An element's `style`
+  is written in two places, the settle and the animator, and an element neither
+  touched already holds the right one. What this costs is that **nothing else
+  may write `element.style`**, and **every insertion must be marked**, which
+  `drainMarks()` does: a restyler built without `{ incremental: true }` keeps the
+  full walk and the full write-back, and is what `resolveStyles()` callers get.
+  A writer elsewhere would be undone by the old walk
+  on the next frame and is now simply permanent, which is the invariant a new
+  caller has to know.
+  The same goes for `view.restyler` and `view.tree`, which are public: calling
+  `update()` or `resolveStyles()` on the first, or `take()` on the second, now
+  leaves an element the frame was never told about with the style it had, where the
+  full walk healed it next frame. Nothing in the repository does, and the two
+  fields' docs now say so.
+
+- **The animator now has to hand the base style back, and that is the part
+  somebody will remove.** The old walk wrote the base over every element each
+  frame, so an animation that ended was undone by the next settle without anyone
+  asking. `animate()` puts the base back on an element `tick()` reports as moved
+  that has no presented style left. Without it a bar easing to twelve cells
+  stops at eleven for good. Pinned by `should hand the base style back on the
+  frame its last override goes`.
+- **The presented style still goes back on after the second settle, and that
+  rule is unchanged.** `settleResized()`'s settle writes the base only over what
+  it re-resolved, then `animate()` presents every animating element, so an
+  element the second settle did not touch keeps its presented style and one it
+  did is presented over its new base. See "Windowing a long list" in
+  `src/components`.
+- **The colour depth is written with the style and from `settled`, not from
+  `paint`.** Same reason as the entry in `src/style`: a depth change puts nothing
+  in `paint` for an element with no colour in it, and a `raw` painting colours of
+  its own would draw at the old depth. Pinned by `should give a re-resolved
+  element the new colour depth when its style came out equal`.
+- **What is out of scope is layout, and it is SIG-771.** `layoutInto()` still
+  runs over the root for any `marks.layout` or `marks.children`, so a `setText()`
+  on one leaf is still O(tree): 4.5, 17 and 86 ms at 1,000, 4,000 and 16,000
+  rows, unchanged by this. The ticket asked whether incremental layout was in
+  scope, and the answer was no -- it is a design change (a persistent measure
+  cache invalidated up the ancestor chain, and a rule for what is a boundary),
+  where this was a write-back. SIG-771 is blocked on this one and re-measures on
+  its result. Two walks that remain are not on the idle path: `countTree()` runs
+  only when something observes `FrameStats`, and `paint()` only on a frame that
+  painted.
+- **Measured** (ms, median of seven frames, range across three rounds, on a
+  machine other builders were loading):
+
+  | rows   | idle frame, before | after | `setProp` color, before | after |
+  | ------ | ------------------ | ----- | ----------------------- | ----- |
+  | 1,000  | 0.13 to 0.26       | 0.00  | 0.14 to 0.33            | 0.01  |
+  | 4,000  | 0.61 to 1.15       | 0.00  | 0.65 to 0.94            | 0.01  |
+  | 16,000 | 4.51 to 4.86       | 0.00  | 4.29 to 5.04            | 0.01  |
+
+  The two columns went flat. The third column, `setText`, did not move and is
+  not meant to.

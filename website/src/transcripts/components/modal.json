@@ -89,6 +89,22 @@
       ]
     }
   ],
+  "leftUp": [
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "pageUp",
+    "pageDown",
+    "tab",
+    "shiftTab",
+    "backspace",
+    "delete",
+    "ctrlC",
+    "ctrlD"
+  ],
   "registryDescription": "A modal: a dialog over the screen with a focus trap, Escape to dismiss, and a yes-or-no helper",
   "source": "packages/sigil/src/components/modal.ts",
   "views": {

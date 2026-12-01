@@ -599,6 +599,122 @@ describe('the inherit keyword', () => {
   });
 });
 
+describe('the walk an update makes', () => {
+  // SIG-392: the walk used to visit every element on every update, so a frame with
+  // nothing dirty cost O(tree) before anything had been asked to change
+  const sheet = parseStylesheet('text { color: red }');
+
+  /** Three branches of fifty leaves, and how often each branch's child list is read. */
+  const branches = () => {
+    const reads = new Map<Node, number>();
+    const groups = [0, 1, 2].map((n) => {
+      const leaves = Array.from({ length: 50 }, () => el('text'));
+      const group = el(`box#branch${n}`, leaves);
+      const kids = group.children;
+      reads.set(group, 0);
+      Object.defineProperty(group, 'children', {
+        get() {
+          reads.set(group, (reads.get(group) ?? 0) + 1);
+          return kids;
+        },
+      });
+      return group;
+    });
+    const root = el('box', groups);
+    return { groups, leaves: groups.map((g) => g.children), reads, root };
+  };
+
+  it('should read no child list on an update with nothing marked', () => {
+    const { reads, root } = branches();
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    for (const group of reads.keys()) {
+      reads.set(group, 0);
+    }
+
+    const update = restyler.update(as(root));
+
+    expect([...reads.values()]).toEqual([0, 0, 0]);
+    expect(update.settled.size).toBe(0);
+  });
+
+  it('should visit only the path to what a prop write marked', () => {
+    const { groups, leaves, reads, root } = branches();
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+    for (const group of reads.keys()) {
+      reads.set(group, 0);
+    }
+
+    const leaf = leaves[1]?.[7] as Node;
+    leaf.props = { color: 'green' };
+    restyler.touchProps(as(leaf));
+    const update = restyler.update(as(root));
+
+    expect([...update.paint]).toEqual([as(leaf)]);
+    expect([...update.settled]).toEqual([as(leaf)]);
+    // not the branch it is in either: the walk went to the leaf by the route it
+    // was marked along, and did not scan the fifty children to find it
+    expect(groups.map((g) => reads.get(g))).toEqual([0, 0, 0]);
+  });
+
+  it('should settle what was re-resolved to the same answer, which paint leaves out', () => {
+    const { leaves, root } = branches();
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+
+    const leaf = leaves[0]?.[0] as Node;
+    leaf.classes.push('unmatched');
+    restyler.touchClasses(as(leaf));
+    const update = restyler.update(as(root));
+
+    // the leaf and its forty-nine siblings, which a class change restyles sideways
+    expect(update.restyled).toBe(50);
+    expect(update.paint.size).toBe(0);
+    expect(update.settled.size).toBe(50);
+    expect(update.settled.has(as(leaf))).toBe(true);
+  });
+
+  it('should walk everything for a marked element it cannot find a parent for', () => {
+    // a literal with children and no `parent` pointer -- or an element that is not
+    // under this root at all -- gives the climb nowhere to go, and the answer to
+    // that is the old one rather than a guess: the whole tree, so the mark is
+    // still applied
+    const { leaves, root } = branches();
+    const restyler = new Restyler(new Cascade([sheet]), { incremental: true });
+    restyler.update(as(root));
+
+    const leaf = leaves[2]?.[3] as Node;
+    delete leaf.parent;
+    leaf.props = { color: 'green' };
+    restyler.touchProps(as(leaf));
+    const update = restyler.update(as(root));
+
+    expect([...update.paint]).toEqual([as(leaf)]);
+  });
+
+  it('should still resolve an element nobody reported, unless the restyler was promised the marks', () => {
+    // the safety net the walk used to be: a restyler that is not incremental has
+    // not been promised every change is reported, so an element appended without a
+    // `touchChildren()` is resolved all the same. `demos/element/02-overlay.js`
+    // keeps one and appends a menu this way
+    const { groups, root } = branches();
+    const late = el('text');
+    const trusting = new Restyler(new Cascade([sheet]), { incremental: true });
+    const plain = new Restyler(new Cascade([sheet]));
+    trusting.update(as(root));
+    plain.update(as(root));
+
+    late.parent = groups[1];
+    groups[1]?.children.push(late);
+    trusting.update(as(root));
+    plain.update(as(root));
+
+    expect(plain.styleOf(as(late))).toBeDefined();
+    expect(trusting.styleOf(as(late)), 'an incremental one trusts the marks').toBeUndefined();
+  });
+});
+
 describe('an inherit chain', () => {
   // the fix that was one level too shallow: a node restyled because its parent
   // forced it decided about its own children with the narrow rule, so the

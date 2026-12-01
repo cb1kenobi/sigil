@@ -442,6 +442,13 @@ function runsOf(value: string): { text: string; unsafe: boolean }[] {
  * the installer prints a path in. A line holding one is therefore the line
  * somebody can read, and one a terminal does not act on.
  *
+ * A NUL is written the same way, as `$'\x00'`, and is the one character a shell
+ * does not agree about: no argv can hold one, so bash cuts a `$'...'` at it and
+ * zsh keeps it. The line reads as the value to `splitWords()` and to zsh, and as
+ * less than the value to bash. That is a limit of what a shell can say rather than
+ * of this writer, and it is not refused: a candidate has no business holding one,
+ * and throwing from a completion would be a worse answer than a word bash reads short.
+ *
  * With a `context` the line already holds a quote, opened before this text and
  * not yet closed -- which is what `wordAt()` reports -- and the result is what
  * goes after it. The quote is **left open** at the end, so the caller adds the

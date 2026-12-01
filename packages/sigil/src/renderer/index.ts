@@ -552,6 +552,11 @@ export interface Renderer {
    * runtime is *not* its business any more: change the cascade -- `add()`,
    * `remove()`, `replace()` -- and the renderer restyles on its own, so nobody
    * calls `touchSheets()` from outside.
+   *
+   * It is incremental (SIG-392): a frame trusts the marks `drainMarks()` hands it
+   * and visits only what they lead to. So do not call `update()` or
+   * `resolveStyles()` on it, and do not take the tree's marks yourself -- either
+   * leaves an element the frame was never told about with the style it had.
    */
   readonly restyler: Restyler;
   /**
@@ -591,7 +596,12 @@ export interface Renderer {
    * @returns The text, or `''` with nothing selected.
    */
   selectionText(): string;
-  /** The element tree, for anything that wants the marks. */
+  /**
+   * The element tree, for anything that wants to read the marks.
+   *
+   * Reading, not draining: `take()` hands the marks to the caller and the frame
+   * then never sees them, which an incremental restyler cannot recover from.
+   */
   readonly tree: Tree;
 }
 
@@ -639,7 +649,8 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
   const clock = opts.now ?? Date.now;
   const scope: Effects = opts.effects ?? createEffects();
   const cascade = opts.cascade ?? new Cascade([]);
-  const restyler = new Restyler(cascade);
+  // incremental: `drainMarks()` reports every change before every update
+  const restyler = new Restyler(cascade, { incremental: true });
   const animator = new Animator<Element>(cascade);
   const onError = opts.onError ?? ((error: unknown) => defaultErrorHandler(error));
 
@@ -1338,8 +1349,8 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
      * for it -- so `animation: pulse 1s infinite` on a row a **resize** revealed
      * never started, while the same row revealed by a wheel notch did, because
      * `scrollTo()` runs the handler before the frame. And without the *present*,
-     * `settleStyles()` writes the base style over every animating element, so the
-     * frame draws and lays out every animation at its start.
+     * `settleStyles()` writes the base style over every animating element it
+     * re-resolves, so the frame draws and lays out those animations at their start.
      *
      * `tick()` at an unchanged `now` answers the same thing twice: the overrides
      * come out equal, so nothing is reported as moved and the presented objects keep
@@ -1366,6 +1377,17 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       const frame = animator.tick(at);
       for (const [element, style] of frame.styles) {
         element.style = style;
+      }
+      // and an element whose last override has just gone is handed its base style
+      // back. The settle writes only what it re-resolved, so nothing else will:
+      // when it wrote the base over every element each frame, an animation that
+      // ended was undone by the next settle without anybody asking, and now the
+      // presented style it was left holding would stay on screen for good
+      for (const target of frame.paint) {
+        const element = target as Element;
+        if (!frame.styles.has(element)) {
+          element.style = restyler.styleOf(element) ?? element.style;
+        }
       }
       return frame;
     };
