@@ -597,6 +597,44 @@ for (const [syntax, App] of [
       LONG
     );
 
+    it(
+      'should drop the answer of a directory read that was overtaken',
+      async () => {
+        // `docs` answers late, after `h` has sent the manager up: showing it would
+        // put the manager in a directory it was told it had left. Its second
+        // listing is the slow one, the directory above it, which is read after the
+        // read has had its chance to notice it was overtaken -- so what drops the
+        // answer is the resource and not the loader looking at its signal
+        const { root, work } = workspace();
+        let above = 0;
+        const m = await mount(App, work, {
+          wrap: (files) => ({
+            ...files,
+            list: async (dir) => {
+              const entries = await files.list(dir);
+              if (dir === work && ++above === 2) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+              }
+              return entries;
+            },
+          }),
+        });
+        await m.term.press('l');
+        // long enough for the `docs` read to have started, which is not at the key
+        // but at the frame after it: pressed together the two keys are one change
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        await m.term.press('h');
+        await m.settle();
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await m.settle();
+        expect(m.screen()).not.toMatch(/─ docs ─/u);
+        expect(m.screen()).toMatch(/❯ work\//);
+        expect(m.screen()).toContain(basename(root).slice(0, 8));
+        m.app.exit(0);
+      },
+      LONG
+    );
+
     it.skipIf(!ignoresCase())(
       'should take a start spelled in another case as the directory spells it',
       async () => {

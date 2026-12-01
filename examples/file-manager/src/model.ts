@@ -32,7 +32,13 @@ import {
 } from '@ttylabs/sigil/components';
 import { type Element, printable } from '@ttylabs/sigil/element';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
-import { createEffect, onCleanup, onMount, useContext } from '@ttylabs/sigil/renderer';
+import {
+  createEffect,
+  createResource,
+  onCleanup,
+  onMount,
+  useContext,
+} from '@ttylabs/sigil/renderer';
 import { Computed, State, untrack } from '@ttylabs/sigil/signals';
 import { basename, dirname } from 'node:path';
 
@@ -92,8 +98,8 @@ export interface Model {
   readonly parent: Column;
   /** The directory the manager is in, whole, for the header. */
   readonly path: () => string;
-  /** What the preview column shows. */
-  readonly preview: State<PreviewFor>;
+  /** What the preview column shows: the last read, held while the next one runs. */
+  readonly preview: () => PreviewFor;
   /** A row's size label: a file's size, nothing for anything else. */
   readonly sizeOf: (entry: Entry) => string;
   /** The line at the left of the footer: what just happened. */
@@ -113,6 +119,35 @@ export interface Model {
 class Refused extends Error {}
 
 const NOTHING: PreviewFor = { about: '', path: '', preview: { kind: 'note', note: '' } };
+const LOADING: PreviewFor = { ...NOTHING, preview: { kind: 'note', note: 'Loading...' } };
+
+/** Where `go()` asked the manager to be, and which of its two ways of asking it was. */
+interface Target {
+  /** The name to put the cursor on. */
+  readonly select?: string;
+  /** The directory the manager was started in, which is respelled and may be a file. */
+  readonly startup?: boolean;
+  readonly to: string;
+}
+
+/** What reading a target found: the directory, and the one above it. */
+interface Opened {
+  readonly above: Entry[];
+  readonly next: Entry[];
+  readonly select: string | undefined;
+  readonly to: string;
+}
+
+/** A target that could not be read, which names the target so the report says which. */
+class Unreadable extends Error {
+  readonly reason: unknown;
+  readonly target: Target;
+  constructor(target: Target, reason: unknown) {
+    super(`Could not read ${target.to}`);
+    this.reason = reason;
+    this.target = target;
+  }
+}
 
 /**
  * Builds the manager's state, reads and keys. Called once, from a root's body,
@@ -148,10 +183,6 @@ export function createModel(): Model {
   const trashed = new State<{ name: string; original: string; path: string } | undefined>(
     undefined
   );
-  const preview = new State<PreviewFor>({
-    ...NOTHING,
-    preview: { kind: 'note', note: 'Loading...' },
-  });
 
   const shown = new Computed<readonly Entry[]>(() =>
     visibleEntries(listing.get(), { filter: filter.get(), hidden: hidden.get() })
@@ -190,37 +221,71 @@ export function createModel(): Model {
   };
 
   // -- moving about -----------------------------------------------------------
-  /** Which `openDir()` is the latest, so an earlier one that answers late is dropped. */
-  let opening = 0;
+  /**
+   * Reads a directory and the one above it. The one above being unreadable
+   * leaves its column empty, and the one the manager is in still works.
+   */
+  const read = async (to: string, select: string | undefined, signal: AbortSignal) => {
+    const next = sortEntries(await files.list(to));
+    // a read already overtaken has no use for the second listing
+    signal.throwIfAborted();
+    const up = dirname(to);
+    const above = up === to ? [] : sortEntries(await files.list(up).catch(() => []));
+    return { above, next, select, to } satisfies Opened;
+  };
 
   /**
-   * Shows a directory: reads it and the one above it, then puts the cursor on
-   * `select`, or where it was the last time the manager was here, or on the first
-   * row.
-   *
-   * @returns Whether it was read; when it was not, why, and nothing changed.
+   * Reads where the manager was asked to go. The start is respelled first, as the
+   * directory above spells it: `./readme.md` on a file system that ignores case
+   * is `README.md`, and a cursor or a parent column put on the typed spelling
+   * finds no row. Only the last name is respelled. A file named on the command
+   * line opens its directory with the file selected, which is asked of the
+   * directory's listing rather than read off the error's code, which for a
+   * directory read of a file is not the same on every platform.
    */
-  const openDir = async (to: string, select?: string): Promise<unknown> => {
-    const token = ++opening;
-    let next: Entry[];
+  const open = async (target: Target, signal: AbortSignal): Promise<Opened> => {
     try {
-      next = sortEntries(await files.list(to));
+      if (!target.startup) {
+        return await read(target.to, target.select, signal);
+      }
+      const above = dirname(files.start);
+      const typed = basename(files.start);
+      const beside = above === files.start ? [] : await files.list(above).catch(() => []);
+      let found = beside.find((entry) => entry.name === typed);
+      for (const entry of beside) {
+        if (
+          !found &&
+          entry.name.toLowerCase() === typed.toLowerCase() &&
+          (await files.same(entry.path, files.start))
+        ) {
+          found = entry;
+        }
+      }
+      try {
+        return await read(found ? found.path : files.start, undefined, signal);
+      } catch (err) {
+        if (found && found.kind !== 'directory') {
+          const beside = await read(above, found.name, signal).catch(() => undefined);
+          if (beside) {
+            return beside;
+          }
+        }
+        throw err;
+      }
     } catch (err) {
-      // a read overtaken by a newer one is dropped whether it failed or not: its
-      // error is about a directory the manager is no longer going to
-      return token === opening ? err : undefined;
+      throw new Unreadable(target, err);
     }
-    const up = dirname(to);
-    let above: Entry[] = [];
-    if (up !== to) {
-      // the directory above being unreadable leaves its column empty, and the
-      // one the manager is in still works
-      above = sortEntries(await files.list(up).catch(() => []));
-    }
-    if (token !== opening || disposed) {
-      return undefined;
-    }
+  };
 
+  // one read at a time is the resource's to keep: a newer `go()` aborts the one
+  // before it and an answer from the one before is never shown, whether it read
+  // or failed -- its error is about a directory the manager is no longer going to
+  const target = new State<Target>({ startup: true, to: files.start });
+  const opened = createResource(() => target.get(), open);
+
+  /** Shows what was read: puts the cursor on `select`, or where it was the last time the manager was here, or on the first row. */
+  const show = ({ above, next, select, to }: Opened): void => {
+    const up = dirname(to);
     const from = untrack(() => dir.get());
     if (from !== to) {
       const at = untrack(() => cursor.get());
@@ -246,15 +311,33 @@ export function createModel(): Model {
     parentCursor.set(up === to ? undefined : basename(to));
     parentListing.set(above);
     loaded.set(true);
-    return undefined;
   };
 
-  /** Opens a directory, saying why when it cannot be. */
-  const go = async (to: string, select?: string): Promise<void> => {
-    const err = await openDir(to, select);
-    if (err !== undefined) {
-      toast(`${basename(to) || to}: ${cannotRead(err)}`, 'error');
+  createEffect(() => {
+    const err = opened.error();
+    if (err === undefined) {
+      const read = opened.get();
+      if (read) {
+        untrack(() => show(read));
+      }
+      return;
     }
+    if (!(err instanceof Unreadable)) {
+      throw err;
+    }
+    const why = cannotRead(err.reason);
+    if (err.target.startup) {
+      toast(`${files.start}: ${why}`, 'error');
+      problem.set(why);
+      loaded.set(true);
+    } else {
+      toast(`${basename(err.target.to) || err.target.to}: ${why}`, 'error');
+    }
+  });
+
+  /** Opens a directory; why it cannot be is a toast, and nothing changed. */
+  const go = (to: string, select?: string): void => {
+    target.set({ select, to });
   };
 
   const currentEntry = (): Entry | undefined => {
@@ -266,7 +349,7 @@ export function createModel(): Model {
     const here = dir.get();
     const above = dirname(here);
     if (above !== here) {
-      void go(above, basename(here));
+      go(above, basename(here));
     }
   };
 
@@ -275,40 +358,26 @@ export function createModel(): Model {
       return;
     }
     if (entry.kind === 'directory') {
-      void go(entry.path);
+      go(entry.path);
     } else if (parts) {
       // a file has nowhere to go but its preview, which then takes the arrows
       input.focus.focus(parts.preview);
     }
   };
 
-  const reload = (): Promise<void> => go(dir.get());
+  const reload = (): void => go(dir.get());
 
   // -- the preview ------------------------------------------------------------
-  // holding `j` down asks for a preview per row; one read at a time, and a read
-  // that was overtaken is read again for wherever the cursor is when it ends
-  let reading = false;
-  let again = false;
-  const previewWanted = (): void => {
-    if (reading) {
-      again = true;
-      return;
-    }
-    reading = true;
-    void (async () => {
-      do {
-        again = false;
-        const entry = untrack(currentEntry);
-        const next = entry
-          ? await readPreview(files, entry, { hidden: untrack(() => hidden.get()) })
-          : NOTHING;
-        if (!disposed && !again) {
-          preview.set(next);
-        }
-      } while (again && !disposed);
-      reading = false;
-    })();
-  };
+  // holding `j` down asks for a preview per row: each one aborts the read before
+  // it, and the pane keeps the last preview until the next one lands
+  const previewing = createResource(
+    () => {
+      const entry = currentEntry();
+      return { entry, hidden: hidden.get() };
+    },
+    ({ entry, hidden: all }) => (entry ? readPreview(files, entry, { hidden: all }) : NOTHING),
+    { initial: LOADING }
+  );
 
   // -- changing things --------------------------------------------------------
   // one change at a time: a second paste while the first is copying would plan
@@ -328,7 +397,7 @@ export function createModel(): Model {
       } catch (err) {
         toast((err as Error).message, err instanceof Refused ? 'warning' : 'error');
       }
-      await go(
+      go(
         untrack(() => dir.get()),
         select?.()
       );
@@ -665,59 +734,15 @@ export function createModel(): Model {
     };
     key('/', openFilter, 'filter', 2);
     key('.', toggleHidden, 'hidden');
-    key('R', () => void reload(), 'reload', 0);
+    key('R', reload, 'reload', 0);
     onCleanup(() => {
       for (const fn of off) {
         fn();
       }
     });
 
-    // the preview follows the cursor, and the rows and the hidden toggle under it
-    createEffect(() => {
-      shown.get();
-      cursor.get();
-      hidden.get();
-      previewWanted();
-    });
-
     onMount(focusList);
   };
-
-  void (async () => {
-    // the start as the directory above spells it: `./readme.md` on a file system
-    // that ignores case is `README.md`, and a cursor or a parent column put on
-    // the typed spelling finds no row. Only the last name is respelled
-    const above = dirname(files.start);
-    const typed = basename(files.start);
-    const beside = above === files.start ? [] : await files.list(above).catch(() => []);
-    let found = beside.find((entry) => entry.name === typed);
-    for (const entry of beside) {
-      if (
-        !found &&
-        entry.name.toLowerCase() === typed.toLowerCase() &&
-        (await files.same(entry.path, files.start))
-      ) {
-        found = entry;
-      }
-    }
-    const start = found ? found.path : files.start;
-    const err = await openDir(start);
-    if (err === undefined) {
-      return;
-    }
-    // a file named on the command line opens its directory with the file
-    // selected. Asked of the directory's listing rather than read off the
-    // error's code, which for a directory read of a file is not the same on
-    // every platform
-    if (found && found.kind !== 'directory') {
-      if ((await openDir(above, found.name)) === undefined) {
-        return;
-      }
-    }
-    toast(`${files.start}: ${cannotRead(err)}`, 'error');
-    problem.set(cannotRead(err));
-    loaded.set(true);
-  })();
 
   // -- what the roots read ----------------------------------------------------
   const name = (path: string): string => printable(basename(path) || path);
@@ -766,7 +791,7 @@ export function createModel(): Model {
     input,
     parent: { cursor: parentCursor, items: parentShown },
     path: () => printable(dir.get()),
-    preview,
+    preview: previewing.get,
     sizeOf: (entry) => (entry.kind === 'file' ? formatSize(entry.size) : ''),
     status: () => status.get(),
     titles: {
@@ -777,7 +802,7 @@ export function createModel(): Model {
         return here === '' || above === here ? '' : name(above);
       },
       preview: () => {
-        const what = preview.get();
+        const what = previewing.get();
         if (what.path === '') {
           return 'Preview';
         }
