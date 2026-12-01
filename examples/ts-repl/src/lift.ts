@@ -34,6 +34,12 @@ export function lift(js: string): string {
       const name = /^\*?\s*([\p{ID_Start}$_][\p{ID_Continue}$]*)/u.exec(rest)?.[1];
       if (name !== undefined) {
         edits.push({ at: declaration.start, remove: 0, text: `${name} = ` });
+        // a declaration ends at its body's brace and an expression does not, so the
+        // assignment is ended there, or what follows on the line joins it as a call
+        const close = bodyEnd(found.skeleton, declaration.after, found.depth);
+        if (close !== undefined) {
+          edits.push({ at: close, remove: 0, text: ';' });
+        }
       }
       continue;
     }
@@ -77,6 +83,20 @@ export function lift(js: string): string {
     out = out.slice(0, edit.at) + edit.text + out.slice(edit.at + edit.remove);
   }
   return out;
+}
+
+/**
+ * Where the body of a function or a class declaration ends: just past the first `}` at
+ * the top level after its keyword. Its parameters and an `extends` call are inside a
+ * bracket, so the first closing brace at the top level is the body's own.
+ */
+function bodyEnd(skeleton: string, from: number, depth: readonly number[]): number | undefined {
+  for (let i = from; i < skeleton.length; i++) {
+    if (skeleton[i] === '}' && depth[i] === 0) {
+      return i + 1;
+    }
+  }
+  return undefined;
 }
 
 /** The declarators of a declaration, as ranges of the code, split at the commas not inside a bracket. */

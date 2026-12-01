@@ -176,10 +176,20 @@ function data<T>(value: unknown, name: string): T | undefined {
   return found.found ? (found.value as T) : undefined;
 }
 
-/** An array or a typed array too long to list the names of, which are the indexes. */
+/**
+ * A value whose own names are its indexes, too many of them to list.
+ *
+ * Every typed array and `Buffer` is one whatever its length: its `length` is a getter on
+ * the shared prototype, which `data()` does not read, and nobody completes to an index.
+ * An array and a string wrapper -- which is what a string's members are read through --
+ * keep `length` as their own data property, so theirs is asked.
+ */
 function enormous(value: object): boolean {
+  if (ArrayBuffer.isView(value)) {
+    return true;
+  }
   return (
-    (Array.isArray(value) || ArrayBuffer.isView(value)) &&
+    (Array.isArray(value) || types.isStringObject(value)) &&
     (data<number>(value, 'length') ?? 0) > 10_000
   );
 }

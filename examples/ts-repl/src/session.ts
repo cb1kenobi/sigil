@@ -288,11 +288,17 @@ export function createSession(options: SessionOptions = {}): Session {
     // *compiles* may still be a call of a function called `await` -- `await (p)`, `await [p][0]`
     // -- which fails at run time, so those are tried as async first and the script is the
     // fallback. Not when the line declares a function or a class, which as an expression
-    // would declare nothing (`async function f() { await (x) }`)
+    // would declare nothing (`async function f() { await (x) }`) -- and for the same reason
+    // such a line is never tried as one: `function f() {} (await p)` compiles as a call of
+    // the function, and `f` is never declared
+    const found = scan(js, 'js');
+    const declaresFunction = declarations(found).some(
+      (d) => d.keyword === 'function' || d.keyword === 'class'
+    );
     const body = js.replace(/[\s;]+$/, '');
     const asynchronous = (): { async: vm.Script } | undefined => {
       for (const make of [
-        () => `(async () => (\n${body}\n))()`,
+        ...(declaresFunction ? [] : [() => `(async () => (\n${body}\n))()`]),
         // a nested pattern is refused by `lift()`, and that is the error to show
         () => `(async () => {\n${lift(js)}\n})()`,
       ]) {
@@ -305,10 +311,6 @@ export function createSession(options: SessionOptions = {}): Session {
       }
       return undefined;
     };
-    const found = scan(js, 'js');
-    const declaresFunction = declarations(found).some(
-      (d) => d.keyword === 'function' || d.keyword === 'class'
-    );
     if (/\bawait\s*[([]/.test(found.skeleton) && !declaresFunction) {
       const script = asynchronous();
       if (script !== undefined) {

@@ -2,7 +2,7 @@ import { isContinued } from '../src/scan.ts';
 import { createSession, referenceAt, type Session } from '../src/session.ts';
 import { TypeScriptError } from '../src/strip.ts';
 import { types } from 'node:util';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let session: Session;
 beforeEach(() => {
@@ -87,6 +87,18 @@ describe('running a line', () => {
     expect(await evaluate('await (p)')).toBe(5);
     expect(await evaluate('await [p][0]')).toBe(5);
     expect(await evaluate('await (async () => 7)()')).toBe(7);
+  });
+
+  it('should end a function or class declared above an await at its brace, so what follows is not joined to it', async () => {
+    // an `await` after the body used to be refused as a syntax error
+    await evaluate('function one() { return 1 } await one()');
+    // and a bracket after it called the function, or indexed the class
+    await evaluate('function two() { return 2 } (await Promise.resolve(0))');
+    await evaluate('class Three {} [await Promise.resolve(0)]');
+
+    expect(await evaluate('typeof one')).toBe('function');
+    expect(await evaluate('typeof two')).toBe('function');
+    expect(await evaluate('typeof Three')).toBe('function');
   });
 
   it('should give an undeclared declarator undefined beside one that has a value', async () => {
@@ -227,6 +239,24 @@ describe('what can be typed here', () => {
     expect(labels('list.')).toEqual(expect.arrayContaining(['length', 'map', 'push', 'toString']));
     expect(labels('list.')).not.toContain('0');
     expect(labels('"abc".')).toEqual([]);
+  });
+
+  describe('a value with an index per element', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should not list the indexes of a typed array or a long string, which is one name per element', async () => {
+      await evaluate('const bytes = new Uint8Array(20_000)');
+      await evaluate('const text = "x".repeat(20_000)');
+      const listed = vi.spyOn(Object, 'getOwnPropertyNames');
+
+      expect(labels('bytes.')).toEqual(expect.arrayContaining(['length', 'subarray']));
+      expect(labels('text.')).toEqual(expect.arrayContaining(['length', 'slice']));
+
+      const longest = Math.max(...listed.mock.results.map(({ value }) => (value as []).length));
+      expect(longest).toBeLessThan(1000);
+    });
   });
 
   it('should complete a chain through several names', async () => {
