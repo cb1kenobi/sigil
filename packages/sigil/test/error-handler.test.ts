@@ -539,6 +539,43 @@ describe('a crash, which is anything that is not a CLIError', () => {
     expect(out.text).toBe('Error: boom\n    at run (/app\\x1B]0;owned\\x07/deploy.ts:3:9)\n');
   });
 
+  it('should not throw from a stack or a cause that is a getter of somebody’s own', () => {
+    const hostile = new Error('real message');
+    Object.defineProperty(hostile, 'stack', {
+      get() {
+        throw new Error('stack getter');
+      },
+    });
+    const causeful = new Error('with a cause');
+    Object.defineProperty(causeful, 'cause', {
+      get() {
+        throw new Error('cause getter');
+      },
+    });
+
+    for (const err of [hostile, causeful]) {
+      const out = sink();
+      expect(() => errorHandler(err, { stderr: out.stream })).not.toThrow();
+      expect(out.text).toMatch(/^Error: (real message|with a cause)\n/);
+      expect(process.exitCode).toBe(1);
+    }
+  });
+
+  it('should escape the path a stack opens with, which is not a frame', () => {
+    // what a CommonJS `SyntaxError` does: the file and its line come first
+    const err = new SyntaxError('Unexpected token');
+    err.stack =
+      '/app\u001B]0;owned\u0007/bad.cjs:1\nSyntaxError: Unexpected token\n    at wrap (node:internal)';
+    const out = sink();
+
+    errorHandler(err, { stderr: out.stream });
+
+    expect(out.text.split('\n').slice(0, 2)).toEqual([
+      '/app\\x1B]0;owned\\x07/bad.cjs:1',
+      'SyntaxError: Unexpected token',
+    ]);
+  });
+
   it('should write no color to a stream that is not a terminal', () => {
     // nothing forces it, and a sink has no `isTTY`
     vi.stubEnv('FORCE_COLOR', undefined);

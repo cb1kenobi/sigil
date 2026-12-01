@@ -825,7 +825,8 @@ These look like bugs and are not. Each is intentional and covered by tests.
   because there is no parse to be after. See `test/parser/hooks.test.ts`.
 - **`main()` handles errors instead of rejecting.** A thrown value from
   `parse()` or from the command's `run()` is rendered by `errorHandler()` —
-  the message, never a stack — `process.exitCode` is set, and `main()`
+  the message for a `CLIError`, never a stack, and a crash by how the app runs --
+  `process.exitCode` is set, and `main()`
   resolves with `undefined`. Its caller is a bin script, so an unhandled
   rejection dumping a stack is the wrong default. `settings.errorHandler:
   false` rethrows instead; a function replaces the handler.

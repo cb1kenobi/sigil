@@ -190,29 +190,27 @@ describe('what main() prints for the three kinds', () => {
 
     expect(ran.err).toMatch(/^TypeError: Expected settings.crashes to be "message" or "stack"\n/);
   });
+});
 
-  it('should keep the answer through a nested main() that passes the same schema', async () => {
-    const inner = throwing(() => new Error('inner boom'), { crashes: 'message' });
+describe('a nested main() that names no crashes', () => {
+  it('should inherit what the run around it was told, which is how a built shell stays built', async () => {
+    const seen: unknown[] = [];
+    const inner: Schema = {
+      ...throwing(() => new Error('inner boom')),
+      settings: { errorHandler: (_err, ctx) => void seen.push(ctx.crashes) },
+    };
     const outer: Schema = {
-      commands: {
-        relay: {
-          async run(state) {
-            await main({ argv: ['go'], schema: inner, settings: { errorHandler: false } }).catch(
-              (err: unknown) => {
-                throw err;
-              }
-            );
-            void state;
-          },
-        },
-      },
       name: 'outer',
+      async run() {
+        await main({ argv: ['go'], schema: inner });
+      },
       settings: { crashes: 'message' },
     };
 
-    const ran = await runCommand({ argv: ['relay'], schema: outer });
+    await runCommand({ argv: [], schema: outer });
 
-    expect(ran.err).toMatch(GENERIC);
+    // the default handler would have printed the stack of a schema that says nothing
+    expect(seen).toEqual(['message']);
   });
 });
 

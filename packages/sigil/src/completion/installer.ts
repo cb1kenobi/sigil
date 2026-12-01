@@ -1026,7 +1026,7 @@ export async function applyInstall(
   // `create` was an answer about bytes that are no longer there, and the
   // refusal was a property of the plan's age. Found by review
   if (!replaceable(plan, opts.replace === true)) {
-    throw new Error(
+    throw new CLIError(
       `Refusing to replace ${escapeControls(plan.target.file)}, which sigil did not write: ask first, then pass { replace: true }.`
     );
   }
@@ -1108,7 +1108,7 @@ export function applyUninstall(plan: InstallPlan): boolean {
     return false;
   }
   if (!ours(held, plan.target.shell, plan.program)) {
-    throw new Error(
+    throw new CLIError(
       `Refusing to remove ${escapeControls(plan.target.file)}, which sigil did not write.`
     );
   }

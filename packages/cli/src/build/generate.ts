@@ -435,7 +435,10 @@ export function generateBin(options: GenerateBinOptions): string {
     return settings;
   }
   return Object.create(settings, {
-    crashes: { enumerable: true, value: settings.crashes ?? ${quote(crashes)} },
+    crashes: {
+      enumerable: true,
+      value: settings.crashes === undefined ? ${quote(crashes)} : settings.crashes,
+    },
   });
 }`;
 

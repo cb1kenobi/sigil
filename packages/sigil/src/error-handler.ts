@@ -129,18 +129,24 @@ function styledStack(err: unknown, ctx: ErrorContext | undefined): string {
     seen.add(current);
     const stack = current.stack;
     const text = typeof stack === 'string' && stack ? stack : errorLine(current);
+    // where the error's own message sits in the stack, by line: those lines are
+    // the program's text and keep their styling, as an app's own message always
+    // has. Every other line is the file system's -- a frame, or the path a
+    // `SyntaxError` opens with -- and is escaped, since a directory somebody named
+    // with an escape sequence in it must not put one on this terminal
+    const message = current.message;
+    const found = message ? text.indexOf(message) : 0;
+    const first = found < 0 ? -1 : text.slice(0, found).split('\n').length - 1;
+    const last = found < 0 ? -1 : first + message.split('\n').length - 1;
     const lines: string[] = [];
 
-    for (const line of text.split('\n')) {
-      if (/^\s+at /.test(line)) {
-        // a frame is a path, and the path is the file system's rather than the
-        // program's: a directory somebody named with an escape sequence in it must
-        // not be able to put one on this terminal. The header is the error's own
-        // text and keeps its styling, as an app's own message always has
-        const frame = escapeControls(line);
-        lines.push(foreignFrame.test(frame) ? ansi.dim(frame) : frame);
+    for (const [i, line] of text.split('\n').entries()) {
+      const own = i >= first && i <= last;
+      const shown = own ? line : escapeControls(line);
+      if (/^\s+at /.test(line) && !own) {
+        lines.push(foreignFrame.test(shown) ? ansi.dim(shown) : shown);
       } else {
-        lines.push(ansi.heading(line));
+        lines.push(ansi.heading(shown));
       }
     }
 
@@ -150,7 +156,7 @@ function styledStack(err: unknown, ctx: ErrorContext | undefined): string {
 
   // a cause that is not an Error -- a string, say -- is still said, in one line
   if (blocks.length && current !== undefined && !(current instanceof Error)) {
-    blocks.push(`${ansi.bold('Caused by:')}\n${errorMessage(current)}`);
+    blocks.push(`${ansi.bold('Caused by:')}\n${escapeControls(errorMessage(current))}`);
   }
 
   return blocks.join('\n');
@@ -178,7 +184,19 @@ function humanText(err: unknown, ctx: ErrorContext | undefined): string {
     return __`Error: ${genericCrashMessage()}`;
   }
 
-  return err instanceof Error ? styledStack(err, ctx) : errorLine(err);
+  if (!(err instanceof Error)) {
+    return errorLine(err);
+  }
+
+  // a `stack` or a `cause` that is a getter of somebody's own can throw, and this
+  // is the error path, where the only thing worse than a bad error is a second one
+  // hiding it: the one line is always there to fall back to
+  try {
+    return styledStack(err, ctx);
+  } catch (stackErr) {
+    safeLog(stackErr);
+    return errorLine(err);
+  }
 }
 
 /**

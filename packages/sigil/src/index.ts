@@ -4,7 +4,7 @@ import { fireBeforeError, stateFromError } from './error-hooks.js';
 import { assertSerialized, formatFor } from './format.js';
 import { loadCatalog } from './i18n/index.js';
 import { inCall } from './nested-call.js';
-import { guardOutput, writeOut } from './output.js';
+import { guardOutput, runCrashes, writeOut } from './output.js';
 import { useModuleImporter, withModuleImports } from './parser/command/import-module.js';
 import { resolveSettings, salvagedErrorHandler, salvagedSetting } from './parser/settings.js';
 import { fireAfterRun } from './run-hooks.js';
@@ -459,7 +459,9 @@ async function handleError(
     throw reported;
   }
 
-  const crashes = crashesSetting(opts);
+  // the call's own, else what the run around it was told: a nested `main()` that names
+  // none inherits, and a custom handler is handed the answer that is in force
+  const crashes = crashesSetting(opts) ?? runCrashes();
 
   if (typeof handler === 'function') {
     await handler(reported, { crashes, state });

@@ -288,6 +288,10 @@ own is not generated for, and says it in its schema: `settings: { crashes:
 threw, and a serialized error (`--json`) carries the generic message and no
 `name` in the built form.
 
+A Node system error that escapes a `run()` -- `EACCES` on a path the user named,
+`ENOENT` -- is a crash as well: catch it where you know what the user was doing,
+and rethrow it as a `CLIError` that says so.
+
 Two copies of `@ttylabs/sigil` in one app each have a `CLIError` class, and an
 error from one is not an `instanceof` the other. The error handler asks the
 **brand** a `CLIError` carries (`Symbol.for('@ttylabs/sigil.CLIError')`) rather
@@ -346,9 +350,9 @@ error your own code throws keeps its colors.
 when a message of your own quotes something your program did not write:
 
 ```js
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 
-throw new Error(`No branch called "${escapeControls(argv.branch)}"`);
+throw new CLIError(`No branch called "${escapeControls(argv.branch)}"`);
 ```
 
 It takes any value and turns it into a string first. It leaves the backslash
@@ -739,7 +743,7 @@ async run(state) {
     try {
       await main({ argv: step, schema: state.schema, settings: { errorHandler: false } });
     } catch (err) {
-      throw new Error(`step \`${step.join(' ')}\` failed: ${err.message}`);
+      throw new CLIError(`step \`${step.join(' ')}\` failed: ${err.message}`);
     }
   }
 }
@@ -1051,7 +1055,7 @@ value the error.
 ```js
 hooks: {
   beforeError: (err) =>
-    err.code === 'ENOENT' ? new Error('Run `mycli init` first') : undefined,
+    err.code === 'ENOENT' ? new CLIError('Run `mycli init` first') : undefined,
 }
 ```
 

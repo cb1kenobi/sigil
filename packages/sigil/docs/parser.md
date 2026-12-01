@@ -1912,7 +1912,7 @@ await main({
     hooks: {
       beforeError: (err, state) => {
         if (err?.code === 'ENOENT') {
-          return new Error(`${state?.cmd?.name ?? 'cli'}: no such file or directory`);
+          return new CLIError(`${state?.cmd?.name ?? 'cli'}: no such file or directory`);
         }
       },
     },

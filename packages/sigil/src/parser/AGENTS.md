@@ -1533,12 +1533,17 @@ it is a crash.
   Run it again with DEBUG=sigil:error set to see what happened.` -- the route that
   already existed, since the handler logs the whole error before rendering it. The
   exit code is the error's own either way. A thrown string or object has no stack
-  and is the plain line from source. Colour is `createAnsi({ stream })` on the
-  stream the error goes to, so `NO_COLOR` and a pipe are honored and a captured
-  stream gets no escape sequence; the **frames are escaped** (`escapeControls()`),
-  since a path is the file system's and a directory named with a retitle sequence
-  must not reach the terminal, while the header is the error's own text and keeps
-  its styling, which is the rule an app's own message already had.
+  and is the plain line from source. Colour is `supportsColor({ stream })` on the
+  stream the error goes to, with the three SGR pairs written out rather than the
+  styler built (it, and the strip table behind it, were 6.5 KB on every app's
+  entry), so `NO_COLOR` and a pipe are honored and a captured stream gets no
+  escape sequence; every line of the stack **but the error's own
+  message** is escaped (`escapeControls()`) -- the frames, and the path a CommonJS
+  `SyntaxError` opens with -- since a path is the file system's and a directory
+  named with a retitle sequence must not reach the terminal, while the message
+  keeps its styling, which is the rule an app's own message already had. A `stack`
+  or `cause` getter that throws falls back to the one line, so `renderError()`
+  cannot throw.
 - **How "from source" and "built" are told apart: the build says so.** Nothing at
   run time can tell a bundle from the source it came from, and guessing (a
   `NODE_ENV`, `import.meta.url` inside `node_modules`) is wrong for half of the

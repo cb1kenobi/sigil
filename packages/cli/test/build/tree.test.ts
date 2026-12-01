@@ -716,9 +716,11 @@ describe('the generated executable', () => {
       tree,
     });
 
-    expect(built).to.contain('crashes: { enumerable: true, value: settings.crashes ?? "message" }');
+    expect(built).to.contain(
+      'value: settings.crashes === undefined ? "message" : settings.crashes,'
+    );
     expect(built).to.contain('errorHandler(err, { crashes: "message" })');
-    expect(stack).to.contain('crashes: { enumerable: true, value: settings.crashes ?? "stack" }');
+    expect(stack).to.contain('value: settings.crashes === undefined ? "stack" : settings.crashes,');
     expect(stack).to.contain('errorHandler(err, { crashes: "stack" })');
     expect(stack).to.not.contain('"message"');
   });
