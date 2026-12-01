@@ -349,13 +349,13 @@ describe('what importing the package costs', () => {
     }
   );
 
-  it('should reach exactly the fourteen modules the measurement names', () => {
+  it('should reach exactly the fifteen modules the measurement names', () => {
     // the markers say what it must not reach and this says it reaches nothing
     // else at all, which is the only form that catches a parser module arriving
     // as a chunk of its own under a name nothing here could have predicted.
-    // Fourteen: the entry, `paths.mjs`, `i18n.mjs`, and the `transform`, `debug`,
+    // Fifteen: the entry, `paths.mjs`, `i18n.mjs`, and the `transform`, `debug`,
     // `env-value`, `mkdir-owner-sync`, `atomic`, `array-index`, `jsonc`,
-    // `timer`, `error-message`, `escape-controls` and `sleep-sync` chunks --
+    // `timer`, `error-message`, `escape-controls`, `sleep-sync` and `cli-error` chunks --
     // which is the module list the byte figure below is over, so the two
     // cannot come apart.
     // `mkdir-owner-sync` is the write half's: `save()` creates the directory it
@@ -410,7 +410,13 @@ describe('what importing the package costs', () => {
     // a few bytes of import preamble and nothing else: the 2.7 kB since the 41,561 B
     // above is ordinary growth in the modules the entry already had. The root entry does not reach it, and the
     // other two sites sit in graphs whose module counts this file does not pin.
-    expect([...staticGraph('config.mjs')].sort()).toHaveLength(14);
+    //
+    // The fifteenth is the same shape an eighth time, from SIG-602: the config
+    // readers throw `CLIError` for a file that will not parse or read, and the
+    // error handler, the parser and the output subpath all ask whether an error is
+    // one, so it is a leaf of its own and not a copy in each. It is 356 B and
+    // imports nothing.
+    expect([...staticGraph('config.mjs')].sort()).toHaveLength(15);
   });
 
   it('should cost a module rather than a component', () => {
@@ -458,7 +464,12 @@ describe('what importing the package costs', () => {
     // on every app's entry for a three-line predicate
     const graph = staticGraph('output.mjs');
 
-    expect([...graph]).toEqual(['output.mjs']);
+    // and the one leaf it is allowed, which imports nothing: `CLIError`, which the
+    // cut-off write throws (SIG-602). It is the same module the error handler asks
+    // whether an error is one, so it is shared and not a copy here
+    expect([...graph].filter((name) => !/^cli-error-[\w-]+\.mjs$/.test(name))).toEqual([
+      'output.mjs',
+    ]);
     expect(staticBuiltins(graph)).toEqual(['node:fs']);
     expect(graphBytes(graph)).toBeLessThan(4 * 1024);
 
@@ -514,7 +525,16 @@ describe('what importing the package costs', () => {
     // already left under 2.6 KiB of it, so the ceiling moved to 26 KiB -- about
     // 1.2x of the new figure, and still a long way under what a rendering path
     // costs, which is what it is here to catch.
-    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(26 * 1024);
+    //
+    // 26,658 B over seventeen modules as of SIG-602, which raised the ceiling to
+    // 28 KiB. About 3 KB of that is the crash renderer: `errorHandler()` prints a
+    // styled stack from source, `renderError()` is synchronous so it cannot be
+    // imported when needed, and it is on every app's error path whether built or
+    // not. It measured 33,154 B before it stopped using the styler -- two styles
+    // and a color decision are written out, which keeps `ansi/index`, `style` and
+    // `strip` off this graph; only the 1,182 B `color-support`, the 868 B `codes`
+    // and the 356 B `cli-error` come with it.
+    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(28 * 1024);
   });
 
   it('should not drag grapheme segmentation in to suggest a command', () => {

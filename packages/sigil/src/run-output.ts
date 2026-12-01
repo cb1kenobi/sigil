@@ -52,6 +52,12 @@ export interface OutputSink {
 
 /** One call's sinks, where it named them. */
 export interface RunOutput {
+  /**
+   * What a crash prints in this call, as its settings resolved it, so that a
+   * renderer that was handed no settings -- `runApp()` reporting a failed frame --
+   * prints it the way `main()` would.
+   */
+  crashes?: 'message' | 'stack';
   stderr?: OutputSink;
   stdout?: OutputSink;
 }
@@ -75,7 +81,7 @@ shared[LOOKUP] ??= (): RunOutput | undefined => slots.getStore();
  */
 export function withOutput<T>(body: () => Promise<T>): Promise<T> {
   const outer = slots.getStore();
-  return slots.run({ stderr: outer?.stderr, stdout: outer?.stdout }, body);
+  return slots.run({ crashes: outer?.crashes, stderr: outer?.stderr, stdout: outer?.stdout }, body);
 }
 
 /**
@@ -110,6 +116,20 @@ export function useOutput(stdout: unknown, stderr: unknown): void {
   }
   if (refused !== undefined) {
     throw refused;
+  }
+}
+
+/**
+ * Puts what a crash prints in the call's slot, once its settings are merged.
+ *
+ * `undefined` leaves what the slot inherited, as an unnamed sink does.
+ *
+ * @param crashes - `Settings.crashes`, resolved.
+ */
+export function useCrashes(crashes: 'message' | 'stack' | undefined): void {
+  const slot = slots.getStore();
+  if (crashes !== undefined && slot !== undefined) {
+    slot.crashes = crashes;
   }
 }
 

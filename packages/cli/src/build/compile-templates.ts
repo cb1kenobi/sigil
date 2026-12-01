@@ -69,6 +69,7 @@ import { byLocation, type Diagnostic } from './diagnostic.ts';
 import { parseModule } from './parse-module.ts';
 import { TAG_MODULE, templatesIn, type FoundTemplate, type TemplatesOptions } from './templates.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { Expr, parse, type IRNode } from '@ttylabs/sigil/template';
 import MagicString from 'magic-string';
 
@@ -104,7 +105,7 @@ export interface TemplateFailure {
  * earliest template that failed to parse, or, when every template parsed and
  * the module's `compile()` threw, the template `blame()` says it was about.
  */
-export class TemplateCompileError extends Error {
+export class TemplateCompileError extends CLIError {
   /** One-based column of the first failure. */
   readonly column: number;
   /** Every template that failed, the one `line` names first. Never empty. */

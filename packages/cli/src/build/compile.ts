@@ -33,7 +33,7 @@
  * darwin and is not optional there.
  */
 
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -132,7 +132,7 @@ export function hostTarget(): Target {
   const arch = process.arch;
 
   if (!isPlatform(platform) || !isArch(arch)) {
-    throw new Error(
+    throw new CLIError(
       `Cannot package on ${process.platform}-${process.arch}: a binary can be built for ${PLATFORMS.join(', ')} on ${ARCHES.join(' and ')}, and the host is neither.`
     );
   }
@@ -169,7 +169,7 @@ export function parseTarget(text: string): Target {
   const [platform, arch, ...rest] = text.split('-');
 
   if (rest.length || !platform || !arch || !isPlatform(platform) || !isArch(arch)) {
-    throw new Error(
+    throw new CLIError(
       `"${escapeControls(text)}" is not a target. Targets are <platform>-<arch>: ${targets().join(', ')}.`
     );
   }
@@ -258,7 +258,7 @@ export function outputName(name: string, target: Target, among: readonly Target[
 export function assertCompilable(runtime: Runtime, target: Target): void {
   if (runtime === 'bun') {
     if (BUN_UNSUPPORTED.includes(label(target))) {
-      throw new Error(
+      throw new CLIError(
         `Bun cannot build ${label(target)}: it ships no runtime for it. Use --runtime node on a ${label(target)} machine, or drop the target.`
       );
     }
@@ -267,7 +267,7 @@ export function assertCompilable(runtime: Runtime, target: Target): void {
 
   const host = hostTarget();
   if (label(target) !== label(host)) {
-    throw new Error(
+    throw new CLIError(
       `Node cannot cross-compile: a single executable is built by injecting a blob into the host's own node, so ${label(target)} has to be built on ${label(target)}. This is ${label(host)}. Use --runtime bun, which cross-compiles, or build this target on its own machine.`
     );
   }
@@ -348,7 +348,7 @@ export function assertToolchain(
  */
 function assertSignUsable(identity: string | undefined): void {
   if (identity !== undefined && !isIdentity(identity)) {
-    throw new Error(
+    throw new CLIError(
       `A codesigning identity cannot be blank. Pass a real identity, or none at all.`
     );
   }
@@ -568,7 +568,7 @@ export function compileWithBun(options: CompileOptions): CompileResult {
   // before the bracket, for `written()`'s reason: a refusal that wrote nothing
   // must not delete what is at `out`
   if (options.embed === undefined && !isHostTarget(target)) {
-    throw new Error(
+    throw new CLIError(
       `Refusing to compile for ${label(target)} without a verified runtime to embed: bun would download that platform's runtime itself and embed it unchecked.\n  Resolve one with bunTargetRuntime() and pass it as "embed" -- "sigil package" does.`
     );
   }
@@ -609,7 +609,7 @@ function compileBun(bun: string, options: CompileOptions): CompileResult {
       : compileEmbedding(bun, options, embed);
 
   if (run.error) {
-    throw new Error(
+    throw new CLIError(
       `Failed to run bun at ${escapeControls(bun)}: ${escapeControls(run.error.message)}`
     );
   }
@@ -622,7 +622,7 @@ function compileBun(bun: string, options: CompileOptions): CompileResult {
         ? `\n  bun is not a native ${label(target)} build although node reports ${label(target)} (Rosetta?), so it tried to fetch that platform's runtime, which sigil does not allow it to. Use a node and a bun of the same architecture.`
         : '';
 
-    throw new Error(`bun build --compile failed for ${label(target)}:\n${said(run)}${hint}`);
+    throw new CLIError(`bun build --compile failed for ${label(target)}:\n${said(run)}${hint}`);
   }
 
   if (embed !== undefined) {
@@ -813,7 +813,7 @@ function assertEmbedded(out: string, embed: string, bun: string, target: Target)
   // half, not all: a Mach-O runtime's signature is replaced on the way in, so
   // the binary can come out a few hundred kilobytes under the file it embeds
   if (wrote < statSync(embed).size / 2) {
-    throw new Error(
+    throw new CLIError(
       `${escapeControls(bun)} exited cleanly and did not write a binary for ${label(target)} at ${escapeControls(out)}.\n  A Bun that old accepts "compile" in Bun.build() and ignores it; use ${BUN_COMPILES_FROM} or newer.`
     );
   }
@@ -922,13 +922,13 @@ function compileSea(node: string, config: string, options: CompileOptions): Comp
   const run = spawnSync(node, [`--build-sea=${config}`], { encoding: 'utf-8' });
 
   if (run.error) {
-    throw new Error(
+    throw new CLIError(
       `Failed to run node at ${escapeControls(node)}: ${escapeControls(run.error.message)}`
     );
   }
 
   if (run.status !== 0) {
-    throw new Error(`node --build-sea failed:\n${said(run)}`);
+    throw new CLIError(`node --build-sea failed:\n${said(run)}`);
   }
 
   // signed first, then measured. The two used to be one object literal with
@@ -1024,13 +1024,13 @@ function sign(file: string, identity: string): void {
   const run = spawnSync('codesign', ['--sign', identity, '--force', file], { encoding: 'utf-8' });
 
   if (run.error) {
-    throw new Error(
+    throw new CLIError(
       `Failed to run codesign: ${escapeControls(run.error.message)}\n  A macOS binary must be signed to run at all -- an unsigned one is killed before it starts -- so this is not something to skip.`
     );
   }
 
   if (run.status !== 0) {
-    throw new Error(`codesign failed for ${escapeControls(file)}:\n${said(run)}`);
+    throw new CLIError(`codesign failed for ${escapeControls(file)}:\n${said(run)}`);
   }
 }
 
@@ -1062,7 +1062,7 @@ function assertBuildSea(node: string): void {
 
   const [wantMajor, wantMinor] = NODE_BUILD_SEA;
 
-  throw new Error(
+  throw new CLIError(
     `Node ${wantMajor}.${wantMinor} or newer is needed to package with Node, and ${escapeControls(node)} is ${escapeControls(version) || 'not a node'}. Earlier versions build a single executable through postject, an external tool this toolchain will not install for you. Use --runtime bun, or upgrade Node.`
   );
 }
@@ -1084,7 +1084,7 @@ function locate(name: string, why: string): string {
   const found = whichSync(name);
 
   if (!found) {
-    throw new Error(`${name} is not installed, or is not on PATH. ${why}`);
+    throw new CLIError(`${name} is not installed, or is not on PATH. ${why}`);
   }
 
   return found;
@@ -1118,7 +1118,7 @@ function sizeOf(file: string): number {
   try {
     return statSync(file).size;
   } catch {
-    throw new Error(
+    throw new CLIError(
       `The compiler reported success but wrote no binary at ${escapeControls(file)}.`
     );
   }

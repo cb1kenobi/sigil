@@ -58,6 +58,7 @@
 import { isMissing, realPathOf, writeAtomic } from '../config/atomic.js';
 import { __ } from '../i18n/index.js';
 import { baseDir, expand, home } from '../paths.js';
+import { CLIError } from '../util/cli-error.js';
 import { escapeControls, inertError } from '../util/escape-controls.js';
 import {
   addedBy,
@@ -672,7 +673,7 @@ function readOr(path: string): string | undefined {
     // **escaped**, both halves of it: the path is the user's own directory, as
     // the file system holds it, and Node's message quotes it again. A control
     // character in either reached the terminal raw (SIG-576)
-    throw new Error(
+    throw new CLIError(
       __`Failed to read ${escapeControls(path)}: ${escapeControls((e as Error).message)}`
     );
   }

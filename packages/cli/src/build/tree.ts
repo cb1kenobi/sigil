@@ -46,7 +46,7 @@
 import type { Diagnostic } from './diagnostic.ts';
 import { factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
 import { parseModule } from './parse-module.ts';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   type DirectoryRoutes,
   MANIFEST_FILES,
@@ -156,7 +156,7 @@ export function resolveCommandTree(dir: string, options: ResolveOptions = {}): R
   // and emitted a tree where the runtime emits a single command, which is the
   // divergence everything here exists to prevent
   if (readPackage(dir)) {
-    throw new Error(
+    throw new CLIError(
       `Cannot resolve "${escapeControls(dir)}" at build time: its package.json makes it a package rather ` +
         'than a directory of commands, and the runtime names such a package from the module ' +
         'it imports -- which the build cannot read without running it. Declare it under a ' +
@@ -182,7 +182,7 @@ export function resolveCommandTree(dir: string, options: ResolveOptions = {}): R
 function level(dir: string, diagnostics: Diagnostic[], facts: boolean): ResolvedCommand[] {
   const found = readRoutes(dir);
   if (!found) {
-    throw new Error(`Command directory not found: ${escapeControls(dir)}`);
+    throw new CLIError(`Command directory not found: ${escapeControls(dir)}`);
   }
 
   warnManifest(found, diagnostics);
@@ -321,7 +321,7 @@ function resolve(
     // once, in the comment that says both halves come from one `readdir`
     const inside = readRoutes(route.path);
     if (!inside) {
-      throw new Error(`Command directory not found: ${escapeControls(route.path)}`);
+      throw new CLIError(`Command directory not found: ${escapeControls(route.path)}`);
     }
 
     warnManifest(inside, diagnostics);

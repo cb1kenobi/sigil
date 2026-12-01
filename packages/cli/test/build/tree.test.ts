@@ -643,7 +643,7 @@ describe('the generated executable', () => {
       },
     });
 
-    expect(source).to.contain('import { errorHandler, main } from "@scope/runtime";');
+    expect(source).to.contain('import { CLIError, errorHandler, main } from "@scope/runtime";');
     expect(source).to.contain('import { __ } from "@scope/runtime/i18n";');
   });
 
@@ -657,7 +657,7 @@ describe('the generated executable', () => {
     '  .then(compose)',
     '  .then(',
     '    (schema) => main({ schema }),',
-    '    (err) => errorHandler(err),',
+    '    (err) => errorHandler(err, { crashes: "message" }),',
     '  )',
   ].join('\n');
 
@@ -669,7 +669,7 @@ describe('the generated executable', () => {
     // make (`errorHandler: false`) away from the handler meant for the schema
     const source = generateBin({ from: '/app/out', schemaModule: '/app/src/index.ts', tree });
 
-    expect(source).to.contain('import { errorHandler, main } from "@ttylabs/sigil";');
+    expect(source).to.contain('import { CLIError, errorHandler, main } from "@ttylabs/sigil";');
     expect(source).to.contain(`\nawait ${startup};\n`);
     // the spread is its own step, before the last `.then()`: inside that one's
     // fulfilment handler a getter that throws escapes the handler beside it
@@ -677,11 +677,12 @@ describe('the generated executable', () => {
       [
         'function compose(schema) {',
         "  if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {",
-        `    throw new Error(${JSON.stringify(`This app's entry exports no schema: ${SCHEMA_EXPORT}.`)});`,
+        `    throw new CLIError(${JSON.stringify(`This app's entry exports no schema: ${SCHEMA_EXPORT}.`)});`,
         '  }',
         '  return {',
         '    ...schema,',
         '    commands,',
+        '    settings: bake(schema.settings),',
         '  };',
         '}',
       ].join('\n')
@@ -701,6 +702,25 @@ describe('the generated executable', () => {
     expect(source).to.contain(`\nvoid (async () => {\n  await ${startup};\n})();\n`);
     // every `await` in the module is inside that function
     expect(source.slice(0, source.indexOf('void (async () => {'))).to.not.contain('await ');
+  });
+
+  it('should bake a generic crash line, and let the config bake the stack instead', () => {
+    // the one thing that tells a built app from the source it came from is that
+    // the build said so (SIG-602): `message` unless `crashes` in `sigil.json` says
+    // otherwise, and baked beneath the schema's own `settings.crashes`
+    const built = generateBin({ from: '/app/out', schemaModule: '/app/src/index.ts', tree });
+    const stack = generateBin({
+      crashes: 'stack',
+      from: '/app/out',
+      schemaModule: '/app/src/index.ts',
+      tree,
+    });
+
+    expect(built).to.contain('crashes: { enumerable: true, value: settings.crashes ?? "message" }');
+    expect(built).to.contain('errorHandler(err, { crashes: "message" })');
+    expect(stack).to.contain('crashes: { enumerable: true, value: settings.crashes ?? "stack" }');
+    expect(stack).to.contain('errorHandler(err, { crashes: "stack" })');
+    expect(stack).to.not.contain('"message"');
   });
 
   it('should bake no locale when the config named none', () => {
@@ -727,6 +747,7 @@ describe('the generated executable', () => {
       [
         '    ...schema,',
         '    commands,',
+        '    settings: bake(schema.settings),',
         `    version: typeof schema.version === 'string' ? schema.version : "1.2.3",`,
         '    defaultLocale: schema.defaultLocale ?? "de",',
       ].join('\n')

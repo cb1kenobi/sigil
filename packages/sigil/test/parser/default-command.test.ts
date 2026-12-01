@@ -1,3 +1,4 @@
+import { CLIError } from '../../src/error-handler.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { ErrorState, type ParseState, type Schema } from '../../src/types.js';
@@ -772,7 +773,7 @@ describe('default command', () => {
               default: true,
               hooks: { beforeError: (e) => void fired.push(e) },
               run() {
-                throw new Error('build failed');
+                throw new CLIError('build failed');
               },
             },
           },

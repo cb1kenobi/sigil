@@ -89,7 +89,7 @@ import {
 import { command, type AnyCommand } from '@ttylabs/sigil';
 import { PromptError, select, text } from '@ttylabs/sigil/components/prompt';
 import { table } from '@ttylabs/sigil/components/table';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { canReadKeys } from '@ttylabs/sigil/input';
 import { writeOut } from '@ttylabs/sigil/output';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -295,6 +295,7 @@ const pkg: AnyCommand = command({
       const result = await bundleApp({
         app: found.app,
         binName: name,
+        crashes: sigilConfig.crashes,
         defaultLocale: sigilConfig.locale,
         external,
         form: runtime === 'node' ? 'cjs' : 'esm',
@@ -460,7 +461,7 @@ function assertSelfContained(external: readonly string[]): void {
   // it stands
   const named = external.map((pkg) => `"${escapeControls(pkg)}"`).join(', ');
 
-  throw new Error(
+  throw new CLIError(
     `Cannot package an app with external packages: ${named}.\n  An external is the app saying that package must be installed where it runs, and a single binary is the app saying nothing has to be installed -- so the binary could not work. On the node runtime it would be built and reported successfully and then fail on first use, because a single executable cannot resolve anything outside itself.\n  A package carrying a native binding cannot be inlined at all, so an app with one is a "sigil build" plus its node_modules rather than a binary.`
   );
 }
@@ -629,7 +630,7 @@ async function resolveExec(spec: Spec, target: Target): Promise<string> {
   const newest = offered[0]?.version;
 
   if (!newest) {
-    throw new Error(
+    throw new CLIError(
       `${spec.runtime} is not installed${here ? ` in a version that can package itself -- this is ${escapeControls(here.version)}` : ''}, and the list of available versions could not be fetched.\n  Pin one with --runtime ${spec.runtime}@<version> and sigil will download it, or install ${spec.runtime} and run this again.`
     );
   }
@@ -669,7 +670,7 @@ function required(): Error {
   // they act on it
   const [major, minor] = NODE_BUILD_SEA;
 
-  return new Error(
+  return new CLIError(
     `--runtime is required where there is nobody to ask: a packaged binary embeds a runtime, and which one decides what the app runs on.\n  --runtime bun starts faster, is a smaller binary, cross-compiles to almost every target from one machine, and runs the app on Bun.\n  --runtime node runs the app on what its "engines" already names, builds only for the machine it runs on, and needs Node ${major}.${minor} or newer.\n  A version can be pinned -- bun@1.3.14, node@${major}.${minor}.0 -- and is fetched if this machine has not got it.\n  Declare it once as "package": { "runtime": ... } in sigil.json, or run this at a terminal and it will ask.`
   );
 }
@@ -726,7 +727,7 @@ function assertSignable(identity: string | undefined, targets: readonly Target[]
   // bundle and the compile had both run, which is the rule above with a hole
   // the size of one string
   if (!isIdentity(identity)) {
-    throw new Error(
+    throw new CLIError(
       `--sign was given an empty identity. Name a codesigning identity, or drop the flag -- "" is not one, and the only thing it can produce is a codesign failure after the binary has been built.`
     );
   }
@@ -735,7 +736,7 @@ function assertSignable(identity: string | undefined, targets: readonly Target[]
     return;
   }
 
-  throw new Error(
+  throw new CLIError(
     `--sign names a codesigning identity, which only applies to a macOS binary, and none of the targets is one: ${targets.map((target) => label(target)).join(', ')}.\n  Drop --sign, or add a darwin target.`
   );
 }
@@ -860,7 +861,7 @@ function compileAll(
         }
       }
 
-      throw new Error(
+      throw new CLIError(
         `Could not package ${label(target)}${compiled.length ? `, and the ${compiled.length} binar${compiled.length === 1 ? 'y' : 'ies'} built before it have been removed` : ''}.\n${messageOf(e)}`
       );
     }
