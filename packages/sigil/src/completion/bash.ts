@@ -243,7 +243,7 @@ ${pre}_ask() {
   # one argument, joined by a space, and attached: a word of it that looks like
   # an option is then the app's to read as part of a line and not \`completion\`'s
   local IFS=' '
-  # stdin is closed, so a source that runs something which prompts cannot read the
+  # stdin is /dev/null, so a source that runs something which prompts cannot read the
   # user's keys. Only what follows the marker is the answer: a stdout without it
   # is not one, and what a source or a hook printed before it is not part of it
   __out=$(${q} completion "--live=\${${pre}_w[*]:1:$${pre}_c}" 2>/dev/null </dev/null) || return 1
@@ -252,8 +252,11 @@ ${pre}_ask() {
   while IFS= read -r __l; do
     if [ "$__seen" = 1 ]; then
       if [ -n "$__l" ]; then __v[\${#__v[@]}]="$__l"; fi
-    elif [ "$__l" = ${LIVE_MARKER} ]; then
+    fi
+    # the last marker starts the answer, so a source that printed one is not in it
+    if [ "$__l" = ${LIVE_MARKER} ]; then
       __seen=1
+      __v=()
     fi
   done <<< "$__out"
   [ "$__seen" = 1 ] || return 1

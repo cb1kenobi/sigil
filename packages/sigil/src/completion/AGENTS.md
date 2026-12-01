@@ -2105,7 +2105,7 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   list for that slot instead of adding to it, which is what lets a source narrow
   `choices` and what keeps a value from being offered twice. stderr is sent to
   `/dev/null`, so a source that logs does not draw on somebody's prompt, and stdin is
-  closed, so a source that shells out to something that prompts cannot read the user's
+  redirected from `/dev/null`, so a source that shells out to something that prompts cannot read the user's
   keys. **The marker is what makes stdout trustworthy**, which stderr's redirect could
   not: a source or a hook that prints -- `console.log('x')`, a banner -- would
   otherwise become a candidate. What comes **before** the marker is dropped, and the
@@ -2115,7 +2115,17 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   leaves a default command to run on the undeclared `--live`, answers with no marker
   and so with nothing. (Found by review: the first version said such an app
   "answers no query", and it did answer -- with whatever it printed, which a script
-  offered as candidates.)
+  offered as candidates.) The answer starts at the **last** marker line in both
+  shells, and the app leaves out a value that is the marker itself, so neither what a
+  source printed nor a legal value can end or fake it.
+
+  **Two things the protocol does not settle, recorded.** A source that succeeds with an
+  empty list is `0` with a marker and nothing after it, which bash's `-o default` turns
+  into file completion and zsh, which returns `0` and never reaches `_files`, into
+  nothing -- the two shells already disagreed about an empty `COMPREPLY` and this
+  inherits it. And `completion --live=...` typed **inside** a host's `commandLine()`
+  writes to the real stdout and ends the host: it is a hidden protocol flag and the
+  process exit is the point of it, so that is not guarded.
 
   **The query ends the process itself, from the write's own callback.** It calls
   `process.exit()`: a source may have left a handle open --
@@ -2125,7 +2135,7 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   a `writeOut()`: `writeOut()` is synchronous only for a regular file, and into a
   pipe -- which `$(...)` is -- `write()` queues what the pipe will not take yet, and
   `process.exit()` drops the queue. The first version cut an answer at 64 KiB, in the
-  middle of a value, and exited `0`; the fixture's `huge` command is 340 KB. It is why nothing exercises the `completion --live` handler through
+  middle of a value, and exited `0`; the fixture's `huge` command is about 370 KB. It is why nothing exercises the `completion --live` handler through
   `main()` in a test: `process.exit()` would end the worker. `answerLive()` is tested
   in process and the handler by spawning, in `packages/cli/test/completion-live.test.ts`,
   which drives a real bash and a real zsh over a fixture app that imports the built

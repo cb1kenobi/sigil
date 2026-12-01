@@ -1607,7 +1607,7 @@ A script is static, so for a slot with a source it runs
 `mycli completion --live=<the line typed so far>`, a hidden query that answers one
 value per line. That is the one place a tab costs a process, and only at a command where a
 positional or an option has a source; every other slot is the baked-in script it was.
-What the app prints besides the answer is ignored. If the app cannot
+What the app prints before its answer is ignored. If the app cannot
 be run or has nothing to say, the script offers what it carries. A script for an
 app with no source never runs the app and is unchanged. An app with its own
 `completion` command, or `completion: false`, gives no answer the script can read,

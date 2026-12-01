@@ -148,13 +148,19 @@ export const LIVE_MARKER = 'sigil-live-answer';
 
 /**
  * What the query writes: a newline, so that the marker is a line of its own however
- * a source left the one before it, the marker, then one value per line.
+ * a source left the one before it, the marker, then one value per line. The answer
+ * starts at the **last** marker line in both shells, so what a source printed -- the
+ * marker itself included -- is never part of it, and a value that is the marker is
+ * left out because it would be read as one.
  *
  * @param values - What the slot takes.
  * @returns The text.
  */
 export function liveText(values: readonly string[]): string {
-  return `\n${LIVE_MARKER}\n${values.map((value) => `${value}\n`).join('')}`;
+  // a value equal to the marker is not written: the script takes the last marker
+  // line as the start of the answer, and one in the answer would end it early
+  const answer = values.filter((value) => value !== LIVE_MARKER);
+  return `\n${LIVE_MARKER}\n${answer.map((value) => `${value}\n`).join('')}`;
 }
 
 /**

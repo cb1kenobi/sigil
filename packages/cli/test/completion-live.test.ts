@@ -11,7 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
  *
  * A script is static, and a source is a function of an app's data, so a tab on a
  * slot that has one runs the app: `app completion --live=<line typed>`, which
- * answers one value per line. Only a spawned app can show that, and it has to be
+ * answers a marker line and then one value per line. Only a spawned app can show that, and it has to be
  * the built package -- the fixture imports `@ttylabs/sigil` by name -- which is
  * why this is here and the REPL's half of the same feature is in
  * `packages/sigil/test/completion-live.test.ts`. It needs a build first, like
@@ -127,6 +127,12 @@ describe('what a script asks the app', () => {
 
   it('should put what a source printed before the marker, where a script ignores it', () => {
     expect(live('noisy ').stdout).toBe(`NOISE\npartial${M}real\n`);
+  });
+
+  it('should leave out a value that is the marker, and a marker a source printed is not the start', () => {
+    const ran = live('marked ');
+    expect(ran.stdout.endsWith(`${M}x\nafter\n`)).toBe(true);
+    expect(ran.stdout.startsWith('sigil-live-answer\nfake\n')).toBe(true);
   });
 
   it('should not offer the query in a menu, or list it in help', () => {
@@ -260,6 +266,10 @@ describe.skipIf(!bash)('in bash', () => {
     expect(tab([['liveapp', 'noisy', '']])).toEqual([['real']]);
   });
 
+  it('should start the answer at the last marker, whatever a source printed', () => {
+    expect(tab([['liveapp', 'marked', '']])).toEqual([['x', 'after']]);
+  });
+
   it('should take a long answer whole', () => {
     const [offered] = tab([['liveapp', 'huge', 'value-number-1999']]);
     expect(offered).toEqual([
@@ -348,6 +358,16 @@ describe.skipIf(!zsh)('in zsh', () => {
 
   it('should ignore what a source printed, and take only the answer', () => {
     expect(tab(['liveapp', 'noisy', ''])).toEqual(['live:real']);
+  });
+
+  it('should start the answer at the last marker, whatever a source printed', () => {
+    expect(tab(['liveapp', 'marked', ''])).toEqual(['live:x', 'live:after']);
+  });
+
+  it('should take a long answer whole', () => {
+    const offered = tab(['liveapp', 'huge', '']);
+    expect(offered).toHaveLength(20_000);
+    expect(offered.at(-1)).toBe('live:value-number-19999');
   });
 
   it('should take no answer from an app whose own completion command printed something', () => {

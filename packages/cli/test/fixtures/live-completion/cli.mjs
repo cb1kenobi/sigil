@@ -95,6 +95,20 @@ await main({
         ],
         run: done,
       },
+      // a source that prints the marker a script looks for, and returns it as a value
+      marked: {
+        args: [
+          {
+            name: '<v>',
+            complete: () => {
+              console.log('sigil-live-answer');
+              console.log('fake');
+              return ['x', 'sigil-live-answer', 'after'];
+            },
+          },
+        ],
+        run: done,
+      },
       // no source anywhere
       plain: { args: [{ name: '[v]', choices: ['x', 'y'] }], run: done },
     },

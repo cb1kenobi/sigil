@@ -256,7 +256,7 @@ ${pre}_ask() {
   out=$(${q} completion "--live=\${(j: :)typed}" 2>/dev/null </dev/null) || return 1
   vals=("\${(@f)out}")
   # only what follows the marker is the answer: a stdout without it is not one, and
-  # what a source or a hook printed before it is not part of it. stdin is closed, so a
+  # what a source or a hook printed before it is not part of it. stdin is /dev/null, so a
   # source that runs something which prompts cannot read the user's keys
   local -i mark=\${vals[(Ie)${LIVE_MARKER}]}
   (( mark )) || return 1
