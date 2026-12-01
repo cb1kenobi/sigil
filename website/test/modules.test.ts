@@ -1,6 +1,6 @@
 import { docsPage, docsPages } from '../src/lib/docs-pages.ts';
 import { docsSidebar, moduleGroups } from '../src/lib/docs-sidebar.ts';
-import { describe as describeText } from '../src/lib/markdown-doc.ts';
+import { describe as describeText, headingsOf, parseMarkdown } from '../src/lib/markdown-doc.ts';
 import {
   exportsOf,
   firstSentence,
@@ -16,6 +16,7 @@ import {
   MODULES_HREF,
   MODULE_GROUPS,
   NOT_MODULES,
+  moduleGroupHref,
   moduleHref,
   modulesOf,
 } from '../src/lib/modules.ts';
@@ -196,6 +197,31 @@ describe('a module page', () => {
     assert.ok(exportsOf('trash').every((it) => it.description !== ''));
   });
 
+  it('should say what a declaration is and not the one the bundler renamed beside it', () => {
+    // the chunk declares `HostProps$1` first, and its comment is not `HostProps`'s
+    const host = exportsOf('jsx-runtime').find((it) => it.name === 'HostProps');
+
+    assert.match(host?.description ?? '', /^What a host element accepts/u);
+  });
+
+  it('should nest its headings without skipping a level, under the one h1', () => {
+    for (const page of pages) {
+      const depths = headingsOf(parseMarkdown(page.source)).map((heading) => heading.depth);
+
+      assert.equal(depths[0], 1, page.entry.slug);
+      depths.slice(1).forEach((depth, at) => {
+        assert.ok(depth >= 2 && depth <= depths[at]! + 1, `${page.entry.slug}: h${depth}`);
+      });
+    }
+  });
+
+  it("should leave the README's rule between sections, and its stub, out of a page", () => {
+    for (const page of pages) {
+      assert.ok(!/\n---\s*\n+## Exports\n/u.test(page.source), page.entry.slug);
+    }
+    assert.ok(!modulePage('testing')!.source.includes('the whole catalogue of subpaths'));
+  });
+
   it('should be the markdown the route and the corpus both serve', () => {
     for (const entry of MODULES) {
       const page = docsPage(moduleHref(entry.slug));
@@ -220,6 +246,14 @@ describe('a module page', () => {
 });
 
 describe('the modules index', () => {
+  it('should have a heading for each group, which is the anchor the sidebar links to', () => {
+    const ids = new Set(headingsOf(parseMarkdown(modulesIndexSource())).map((it) => it.id));
+
+    for (const group of MODULE_GROUPS) {
+      assert.ok(ids.has(moduleGroupHref(group.id).split('#')[1]!), group.id);
+    }
+  });
+
   it('should link every module, under its group', () => {
     const source = modulesIndexSource();
 

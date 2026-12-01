@@ -184,7 +184,13 @@ function readmePart(heading: string, first: boolean): string {
   const bare = first && isModuleHeading(heading);
   const body = shiftHeadings(section.body, bare ? section.depth - 1 : section.depth - 2);
 
-  return `${bare ? '' : `## ${heading}\n\n`}${body.join('\n').trim()}`;
+  // the README's own rule before its next section is not part of this one
+  const text = body
+    .join('\n')
+    .replace(/\n+---\s*$/u, '')
+    .trim();
+
+  return `${bare ? '' : `## ${heading}\n\n`}${text}`;
 }
 
 /**
@@ -286,7 +292,7 @@ export function firstSentence(doc: string): string {
 /** The comment directly above the declaration of `name` in a declaration file, if it has one. */
 function commentAbove(source: string, name: string): string | undefined {
   const decl = new RegExp(
-    `^(?:export\\s+)?(?:declare\\s+)?(?:abstract\\s+)?(?:function|const|let|var|class|interface|type|enum|namespace)\\s+${name.replaceAll('$', '\\$')}\\b`,
+    `^(?:export\\s+)?(?:declare\\s+)?(?:abstract\\s+)?(?:function|const|let|var|class|interface|type|enum|namespace)\\s+${name.replaceAll('$', '\\$')}(?![\\w$])`,
     'mu'
   ).exec(source);
   if (!decl) {
@@ -416,14 +422,20 @@ function cell(text: string): string {
 /**
  * A module comment as prose for a page, its tags left off and its own headings
  * moved so that none is shallower than `floor`: `h2` for the body of a page that
- * has nothing else to say, `h3` under an Exports heading.
+ * has nothing else to say, `h4` under the `h3` of one of several subpaths.
  */
 function commentProse(comment: string, floor: number): string {
   const lines = comment.split('\n');
   const tag = lines.findIndex((line) => /^@\w/u.test(line));
   const prose = plainLinks((tag === -1 ? lines : lines.slice(0, tag)).join('\n')).split('\n');
 
-  return shiftHeadings(prose, 1 - floor, floor)
+  // the shallowest heading the comment has goes at `floor`, and the rest keep their distance
+  const shallowest = Math.min(
+    6,
+    ...[...proseLines(prose)].flatMap(({ line }) => headingOfLine(line)?.depth ?? [])
+  );
+
+  return shiftHeadings(prose, shallowest - floor, floor)
     .join('\n')
     .trim();
 }

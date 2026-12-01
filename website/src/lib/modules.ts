@@ -44,10 +44,16 @@
  * Imported by the client (the sidebar), so nothing here reads a file.
  */
 
-/** The groups, in the order the index shows them. */
+/**
+ * The groups, in the order the index shows them.
+ *
+ * An id is the slug of the title: the index is generated markdown whose headings
+ * are anchored by their slug, and a group's link in the sidebar is that anchor.
+ * `test/modules.test.ts` holds the two together.
+ */
 export const MODULE_GROUPS = [
   {
-    id: 'text',
+    id: 'terminal-text',
     title: 'Terminal text',
     blurb: 'Styling, wrapping and measuring what is printed.',
   },
@@ -57,12 +63,12 @@ export const MODULE_GROUPS = [
     blurb: 'Elements, styles, layout and the canvas a full-screen app is painted on.',
   },
   {
-    id: 'running',
+    id: 'running-an-app',
     title: 'Running an app',
     blurb: 'The full-screen runner, the renderer under it, the terminal and its input.',
   },
   {
-    id: 'commands',
+    id: 'command-lines',
     title: 'Command lines',
     blurb: 'What a parsed command line, its help, its errors and its output are made of.',
   },
@@ -106,7 +112,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'ansi',
     name: 'ansi',
-    group: 'text',
+    group: 'terminal-text',
     subpaths: ['ansi'],
     description:
       'Chainable ANSI styling, stripping, hyperlinks and color-support detection, with no dependency.',
@@ -115,7 +121,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'wrap',
     name: 'wrap',
-    group: 'text',
+    group: 'terminal-text',
     subpaths: ['wrap'],
     description:
       'Wrap, indent and truncate text that holds ANSI styles, keeping the styles right across the break.',
@@ -124,7 +130,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'width',
     name: 'width',
-    group: 'text',
+    group: 'terminal-text',
     subpaths: ['width'],
     description:
       'How many columns a string takes on a terminal: grapheme clusters and East Asian Width.',
@@ -205,7 +211,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'app',
     name: 'app',
-    group: 'running',
+    group: 'running-an-app',
     subpaths: ['app'],
     description:
       'runApp(): from a component to a running full-screen program, put back on the way out.',
@@ -214,7 +220,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'renderer',
     name: 'renderer',
-    group: 'running',
+    group: 'running-an-app',
     subpaths: ['renderer'],
     description:
       'Components, effects and the frame loop: where signals, elements, style, layout and the canvas become one thing.',
@@ -223,7 +229,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'terminal',
     name: 'terminal',
-    group: 'running',
+    group: 'running-an-app',
     subpaths: ['terminal'],
     description:
       "The terminal's global state: its streams and size, the cursor, raw mode and a live region.",
@@ -232,7 +238,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'input',
     name: 'input',
-    group: 'running',
+    group: 'running-an-app',
     subpaths: ['input'],
     description: 'One owner of stdin: key decoding, focus, the mouse, selection and the clipboard.',
     readme: ['`sigil/input`'],
@@ -242,7 +248,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'help',
     name: 'help',
-    group: 'commands',
+    group: 'command-lines',
     subpaths: ['help'],
     description: 'The generated help screen: render it for a command chain, and hook into it.',
     readme: ['`sigil/help`', 'Help'],
@@ -250,7 +256,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'output',
     name: 'output',
-    group: 'commands',
+    group: 'command-lines',
     subpaths: ['output'],
     description:
       'Write to standard output without being killed by the reader leaving, and know that it landed.',
@@ -259,7 +265,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'error-handler',
     name: 'error-handler',
-    group: 'commands',
+    group: 'command-lines',
     subpaths: ['error-handler'],
     description:
       'Render an error, set the exit code, and throw a UsageError for what the command line got wrong.',
@@ -268,7 +274,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'reference',
     name: 'reference',
-    group: 'commands',
+    group: 'command-lines',
     subpaths: ['reference'],
     description: "An app's command surface as data: every command, option and argument.",
     readme: ['`sigil/reference`'],
@@ -276,7 +282,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'coerce',
     name: 'coerce',
-    group: 'commands',
+    group: 'command-lines',
     subpaths: ['coerce'],
     description: "The parser's coercion on its own: a string into a value of a declared data type.",
     readme: ['`sigil/coerce`'],
@@ -284,7 +290,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'suggest',
     name: 'suggest',
-    group: 'commands',
+    group: 'command-lines',
     subpaths: ['suggest'],
     description: 'The parser\'s "did you mean" rule: the nearest candidate to what was typed.',
     readme: ['`sigil/suggest`'],
@@ -292,7 +298,7 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'i18n',
     name: 'i18n',
-    group: 'commands',
+    group: 'command-lines',
     subpaths: ['i18n', 'i18n-keys'],
     description:
       'Translation: the __ tag, plurals, the locale chain and catalogs, with the English as the key.',
@@ -301,11 +307,12 @@ export const MODULES: readonly ModuleEntry[] = [
   {
     slug: 'testing',
     name: 'testing',
-    group: 'commands',
+    group: 'command-lines',
     subpaths: ['testing'],
     description:
       'Run a command or a full-screen app in a test: a faked terminal, keys and screen assertions.',
-    readme: ['`sigil/testing`', 'Testing'],
+    // not `sigil/testing`, which is the README's stub pointing at this section
+    readme: ['Testing'],
   },
 
   // ----------------------------------------------------------------- system
