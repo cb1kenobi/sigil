@@ -115,7 +115,12 @@ describe('the entry over a pipe', () => {
   it('should print a promise that never settles and carry on, where waiting would end the process', () => {
     const ran = pipe('new Promise(() => {})\n({ then() {} })\n2 + 2\n');
 
-    expect(ran.stdout).toBe('Promise { <pending> }\n{ then: [Function: then] }\n4\n');
+    // what `util.inspect()` says of a promise differs between Node versions (22 adds its
+    // async id symbols), so what is asked is that it is a pending promise, then a thenable,
+    // and that the line after them ran
+    expect(ran.stdout).toMatch(
+      /^Promise \{\s*<pending>[^]*\}\n\{ then: \[Function: then\] \}\n4\n$/
+    );
     expect(ran.stderr).toBe('');
     expect(ran.status).toBe(0);
   });
