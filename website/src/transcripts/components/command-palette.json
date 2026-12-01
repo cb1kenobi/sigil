@@ -89,7 +89,8 @@
       "keys": [
         "enter",
         "escape",
-        "ctrlC"
+        "ctrlC",
+        "ctrlD"
       ]
     }
   ],

@@ -77,6 +77,7 @@ const PROBE = [
   'enter',
   'escape',
   'ctrlC',
+  'ctrlD',
 ] as const satisfies readonly Step[];
 
 type ProbedKey = (typeof PROBE)[number];
@@ -200,11 +201,18 @@ const FOOTER_NAMES: Readonly<Record<string, ProbedKey>> = {
   '→': 'right',
 };
 
-/** The Keys list: the footer's entries, then what else was found to do something. */
-async function keys(entry: ComponentEntry): Promise<KeyRow[]> {
+/**
+ * The Keys list: the footer's entries, then what else was found to do something.
+ *
+ * Also which keys left a run up. The probe presses Ctrl-C until a run ends and
+ * stops after four, and a run still up then looks, in the list alone, exactly
+ * like one that ended: so it is kept with the capture, where a component that
+ * stops answering Ctrl-C changes a committed file instead of passing unseen.
+ */
+async function keys(entry: ComponentEntry): Promise<{ leftUp: ProbedKey[]; rows: KeyRow[] }> {
   const steps = entry.example?.steps ?? [];
-  const [{ probes }, wide] = await Promise.all([
-    run<{ probes: Record<ProbedKey, KeyEffect | 'none'> }>(entry, {
+  const [{ probes, stuck }, wide] = await Promise.all([
+    run<{ probes: Record<ProbedKey, KeyEffect | 'none'>; stuck: ProbedKey[] }>(entry, {
       columns: COLUMNS.rendered,
       probe: PROBE,
       steps,
@@ -231,7 +239,7 @@ async function keys(entry: ComponentEntry): Promise<KeyRow[]> {
     }
   }
 
-  return out;
+  return { leftUp: stuck, rows: out };
 }
 
 /**
@@ -253,7 +261,7 @@ export async function captureComponent(entry: ComponentEntry): Promise<Component
   // a prompt or a full-screen element takes keys; output does not
   const interactive = entry.family !== 'output' && entry.example?.probe !== false;
 
-  const [rendered, narrow, accessible, recipes, keyRows] = await Promise.all([
+  const [rendered, narrow, accessible, recipes, probed] = await Promise.all([
     view(entry, { columns: COLUMNS.rendered, steps }),
     view(entry, { columns: COLUMNS.narrow, steps }),
     lines
@@ -277,7 +285,8 @@ export async function captureComponent(entry: ComponentEntry): Promise<Component
 
   return {
     api,
-    ...(keyRows ? { keys: keyRows } : {}),
+    ...(probed ? { keys: probed.rows } : {}),
+    ...(probed && probed.leftUp.length > 0 ? { leftUp: probed.leftUp } : {}),
     ...(recipes.length > 0 ? { recipes: Object.fromEntries(recipes) } : {}),
     ...(registry === undefined ? {} : { registryDescription: registry }),
     source: sourceOf(entry.exports[0]!),

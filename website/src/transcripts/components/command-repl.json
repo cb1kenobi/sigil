@@ -159,6 +159,12 @@
         "escape",
         "ctrlC"
       ]
+    },
+    {
+      "effect": "answer",
+      "keys": [
+        "ctrlD"
+      ]
     }
   ],
   "source": "packages/sigil/src/components/command-repl.ts",
