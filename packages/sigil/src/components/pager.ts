@@ -40,6 +40,28 @@
  * character was moved or dropped. `wrap: false` is the other answer -- one row per
  * line, cut at the window's edge, with Left and Right shifting the view by half a
  * window -- for a log or a table where a folded row breaks the columns.
+ *
+ * ## A document that grows
+ *
+ * `append()` adds lines, `tail` follows the newest, `&` shows only the lines that
+ * match, `lineClass` draws a line in a role, and `maxLines` drops the oldest -- a
+ * log, held as a pager rather than as a list:
+ *
+ * ```js
+ * const log = createPager({
+ *   content: [],
+ *   lineClass: (line) => (/\bERROR\b/.test(line) ? 'sigil-error' : undefined),
+ *   maxLines: 100_000,
+ *   tail: true,
+ *   wrap: false,
+ * });
+ * stream.on('line', (line) => log.append(line));
+ * ```
+ *
+ * Every one of them does its work for the lines that arrived rather than for the
+ * ones already held -- the fold, the filter and an active search are each extended,
+ * not redone -- which is what makes a pager over a million-line log answer in the
+ * time one over a hundred does.
  */
 
 import { strip } from '../ansi/index.js';
@@ -62,7 +84,8 @@ import {
   type KeyEvent,
 } from '../input/index.js';
 import { writeTo } from '../output.js';
-import { render, type Renderer } from '../renderer/index.js';
+import { createEffect, render, type Renderer } from '../renderer/index.js';
+import { State, untrack } from '../signals/index.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
 import { type StyledOptions, themedCascade } from '../theme/index.js';
 import { errorMessage } from '../util/error-message.js';
@@ -77,20 +100,55 @@ export type PagerSearchMode = 'literal' | 'regex';
 
 export interface PagerOptions {
   /**
+   * A line that may be shown: `false` hides it, wherever the `&` filter would have
+   * kept it. Asked once for every line, when it arrives and again whenever
+   * `pager.accept()` changes the test, so it is a function of the line and not of
+   * anything that moves.
+   *
+   * What a view's own filter -- a level, a source -- is, as opposed to the one the
+   * reader types with `&`, which is a query. Both apply. `index` is the line's
+   * place in the document: counted from the first line **ever** added, so it does
+   * not move when `maxLines` drops the oldest, and it is the number the gutter
+   * shows.
+   */
+  accept?: (line: string, index: number) => boolean;
+  /**
    * The document: one string, split on its newlines, or the lines themselves.
    *
    * Escape sequences are **stripped**, so coloured output can be paged without its
    * SGR showing as `[31m` -- and without its colour, which is the cost: carrying
    * an input's own styling through means turning SGR into styled runs, which is a
-   * second renderer for one component. A tab goes to the next stop of eight, as a
-   * terminal draws it, and every other control character is dropped, as a `text`
-   * element drops it.
+   * second renderer for one component. A line's colour is {@link lineClass}'s.
+   * A tab goes to the next stop of eight, as a terminal draws it, and every other
+   * control character is dropped, as a `text` element drops it.
    *
-   * Read once. A document that changes is a new pager.
+   * What the document starts as. `pager.append()` adds to it, and an empty array
+   * is a document with no line in it yet.
    */
   content: string | readonly string[];
+  /**
+   * A class for a whole line, which is how a line is drawn in a colour: a role
+   * such as `sigil-error`, so a theme recolours it, rather than the colour the
+   * input carried -- that is what {@link PagerOptions.content} says is stripped.
+   *
+   * Asked **once**, when the line arrives, with the line as drawn (escape sequences
+   * already gone) and its index in the document; a class that has to change is a
+   * new line. It goes on the row's box, so every piece of the row inherits it, the
+   * gutter excepted, which is always muted. A folded line carries it on every row.
+   */
+  lineClass?: (line: string, index: number) => string | undefined;
   /** Number each line in a gutter on the left. Defaults to `false`. */
   lineNumbers?: boolean;
+  /**
+   * The most lines held. Past it the **oldest** go, as `append()` adds, which is
+   * what a log that runs for a week needs and what makes it a window over the
+   * newest rather than a leak.
+   *
+   * The gutter goes on counting from the first line ever added, a search keeps the
+   * matches that are still held, and a reader who has scrolled back stays on the
+   * text they were reading rather than on a row number. Unset, nothing is dropped.
+   */
+  maxLines?: number;
   /**
    * Called on `q`. Without one, `q` is not claimed and reaches whatever is
    * around the pager, which is what an element in a bigger app wants.
@@ -101,7 +159,7 @@ export interface PagerOptions {
   /** Whether to draw a scrollbar. Defaults to `true`. */
   scrollbar?: boolean;
   /**
-   * How a query is read. Defaults to `'literal'`.
+   * How a query is read, by `/` and by `&`. Defaults to `'literal'`.
    *
    * `'regex'` reads it as a JavaScript regular expression with the `u` flag. A
    * pattern that does not compile is reported on the status line rather than
@@ -110,6 +168,18 @@ export interface PagerOptions {
    * in `less`, and `a*` does not step through every column of every line.
    */
   search?: PagerSearchMode;
+  /**
+   * Stay on the newest line, the way `tail -f` does: `true` follows from the start,
+   * and a `State` is whether the pager is following now.
+   *
+   * It is `ScrollBox`'s `tail`, with the same rules: while the view is at the end,
+   * lines that `append()` adds keep the end in view; scrolling up -- a key, the
+   * wheel, the thumb -- stops following, and reaching the end again resumes. `F`
+   * toggles it, and the status line says `following` or `paused`. A `State` is
+   * written as the reader scrolls, so an app that shows its own label hands one
+   * over; writing `true` goes to the end and follows.
+   */
+  tail?: boolean | State<boolean>;
   /**
    * Fold a line wider than the window onto the rows below it. Defaults to `true`.
    *
@@ -140,6 +210,29 @@ export interface PagerSearchResult {
 
 /** What `createPager()` returns. */
 export interface Pager {
+  /**
+   * Changes which lines may be shown, which is the `accept` option said again.
+   *
+   * @param test - What a line must pass, or `undefined` to show every line.
+   * @returns How many lines are shown.
+   */
+  accept(test: ((line: string, index: number) => boolean) | undefined): number;
+  /**
+   * Adds lines to the end of the document.
+   *
+   * What a log is: the pager is a view over lines that go on arriving. The new
+   * lines are folded, filtered and searched without touching the old ones, so what
+   * an append costs is the lines it adds -- plus, past `maxLines`, a pass over the
+   * rows to drop the oldest. While `tail` says the pager is following, the end
+   * stays in view; otherwise the reader's place does not move, which is the whole
+   * of what pausing is.
+   *
+   * @param lines - Whole lines, in the form `content` takes: one string split on
+   *   its newlines, or the lines themselves. An empty string adds nothing. A line
+   *   with no newline yet is not a half-line this holds for you -- hold it where
+   *   it is read, and append it when it is whole.
+   */
+  append(lines: string | readonly string[]): void;
   /** Which match is current, zero-based, or `undefined` before a search lands on one. */
   readonly current: number | undefined;
   /**
@@ -158,7 +251,27 @@ export interface Pager {
   readonly element: Element;
   /** The pattern's complaint, where the last query did not compile. */
   readonly error: string | undefined;
-  /** How many lines the document has. */
+  /**
+   * Shows only the lines that match, which is `&` in `less`.
+   *
+   * A view over the document and not an edit of it: the gutter keeps the lines'
+   * own numbers, a search looks only at the lines shown, and clearing the filter
+   * brings every line back. Read the way a search query is, so literal and smart
+   * case unless `search` says `'regex'`. A pattern that does not compile is
+   * reported in {@link Pager.filterError} and leaves the filter that was in force
+   * where it was.
+   *
+   * @param query - What a line must contain. An empty one clears the filter.
+   * @returns How many lines are shown.
+   */
+  filter(query: string): number;
+  /** The complaint of the last filter that did not compile, until one does. */
+  readonly filterError: string | undefined;
+  /** The query lines are being filtered by, or `undefined` for no filter. */
+  readonly filterQuery: string | undefined;
+  /** Whether the pager is following the newest line. Always `false` without `tail`. */
+  readonly following: boolean;
+  /** How many lines the pager holds, shown or not. */
   readonly lineCount: number;
   /** How many matches the last search found. */
   readonly matchCount: number;
@@ -190,6 +303,8 @@ export interface Pager {
    * @returns How many matches there are.
    */
   search(query: string): number;
+  /** How many lines are shown: `lineCount`, less what a filter hides. */
+  readonly shownCount: number;
   /** Clears the search and its highlights. */
   clear(): void;
 }
@@ -379,37 +494,63 @@ export function searchLines(
 
   const matches: PagerMatch[] = [];
   try {
-    for (const [line, value] of lines.entries()) {
-      let empty: number | undefined;
-      let found = false;
-      for (const match of value.matchAll(pattern)) {
-        const start = match.index;
-        const end = start + match[0].length;
-        if (end === start) {
-          empty ??= start;
-          continue;
-        }
-        found = true;
-        matches.push({ end, line, start });
-        if (matches.length >= MAX_MATCHES) {
-          return { matches, truncated: true };
-        }
-      }
-      if (!found && empty !== undefined) {
-        matches.push({ end: empty, line, start: empty });
-        if (matches.length >= MAX_MATCHES) {
-          return { matches, truncated: true };
-        }
-      }
-    }
+    const truncated = scanLines(pattern, lines, lines.keys(), matches);
+    return { matches, truncated };
   } catch (error) {
     // an engine error mid-match -- a pattern nested deeply enough to recurse
     // past the stack -- is the pattern's failure, so it is reported the way one
     // that did not compile is, rather than taking the pager down with it
     return { error: (error as Error).message, matches: [], truncated: false };
   }
+}
 
-  return { matches, truncated: false };
+/**
+ * Collects a pattern's matches over some of the lines, onto the end of a list.
+ *
+ * What `searchLines()` runs over every line and a pager runs over the lines it
+ * shows, and over the ones an `append()` brought, so that a search is extended
+ * rather than done again: one reading of the zero-length rule and one of the cap
+ * for all three. Throws what the engine throws, which is the caller's to report.
+ *
+ * @param pattern - What `searchPattern()` made.
+ * @param lines - The document.
+ * @param which - The indexes to look at, in order.
+ * @param matches - Where they are added. Its length counts against `MAX_MATCHES`.
+ * @returns Whether it stopped at `MAX_MATCHES` rather than at the end.
+ */
+function scanLines(
+  pattern: RegExp,
+  lines: readonly string[],
+  which: Iterable<number>,
+  matches: PagerMatch[]
+): boolean {
+  for (const line of which) {
+    if (matches.length >= MAX_MATCHES) {
+      return true;
+    }
+    let empty: number | undefined;
+    let found = false;
+    for (const match of (lines[line] ?? '').matchAll(pattern)) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (end === start) {
+        empty ??= start;
+        continue;
+      }
+      found = true;
+      matches.push({ end, line, start });
+      if (matches.length >= MAX_MATCHES) {
+        return true;
+      }
+    }
+    if (!found && empty !== undefined) {
+      matches.push({ end: empty, line, start: empty });
+      if (matches.length >= MAX_MATCHES) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -495,6 +636,13 @@ function columnRange(
   return { end: Math.max(end, start ?? line.length), pad, start: start ?? line.length };
 }
 
+/** What `onKey` and the status line read: what is being typed, and which prompt it is. */
+interface Typing {
+  draft: string;
+  /** `/` searches and `&` filters, which differ in what an empty Enter means. */
+  kind: 'filter' | 'search';
+}
+
 /** One row of the window: a line, and the part of it the row shows. */
 interface Row {
   end: number;
@@ -502,9 +650,26 @@ interface Row {
   start: number;
 }
 
-/** What `onKey` and the status line read. */
-interface Typing {
-  draft: string;
+/**
+ * The first index of a sorted list whose value is at least `value`.
+ *
+ * @param list - Sorted ascending.
+ * @param value - What to find the place of.
+ * @param by - Reads the number out of an entry.
+ * @returns The index, which is `list.length` where every entry is smaller.
+ */
+function lowerBound<T>(list: readonly T[], value: number, by: (entry: T) => number): number {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (by(list[mid] as T) < value) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  return low;
 }
 
 /**
@@ -519,30 +684,191 @@ interface Typing {
  */
 export function createPager(opts: PagerOptions): Pager {
   refuseOwnedHooks('createPager', opts.props, ['onKey']);
-  const lines = pagerLines(opts.content);
+  const cap = opts.maxLines;
+  if (cap !== undefined && !(Number.isInteger(cap) && cap >= 1)) {
+    throw new TypeError('Expected pager maxLines to be a positive integer');
+  }
+  const { lineClass } = opts;
+  if (lineClass !== undefined && typeof lineClass !== 'function') {
+    throw new TypeError('Expected pager lineClass to be a function');
+  }
+  if (opts.accept !== undefined && typeof opts.accept !== 'function') {
+    throw new TypeError('Expected pager accept to be a function');
+  }
   const wrap = opts.wrap ?? true;
   const mode = opts.search ?? 'literal';
   const numbers = opts.lineNumbers ?? false;
-  /** The gutter's digits, sized once from the last line's number. */
-  const digits = String(Math.max(1, lines.length)).length;
-  const gutter = numbers ? digits + 1 : 0;
+  const tailState =
+    opts.tail === true ? new State(true) : opts.tail instanceof State ? opts.tail : undefined;
+  /** Whether the pager is following, read without making the reader a dependency. */
+  const following = (): boolean => tailState !== undefined && untrack(() => tailState.get());
 
-  /** The rows of the window, which only a fold makes differ from the lines. */
+  // -- the document -----------------------------------------------------------
+  /** Every line held, oldest first. Indexes here are relative to what is held. */
+  const lines = pagerLines(opts.content);
+  /** What `lineClass` said of each line, parallel to `lines`. Empty without one. */
+  const classes: Array<string | undefined> = [];
+  /** How many lines came off the front, so a line's number in the document is `dropped + i`. */
+  let dropped = 0;
+  if (lineClass) {
+    for (const [index, line] of lines.entries()) {
+      classes.push(lineClass(line, index));
+    }
+  }
+  if (cap !== undefined && lines.length > cap) {
+    dropped = lines.length - cap;
+    lines.splice(0, dropped);
+    classes.splice(0, dropped);
+  }
+
+  /** What `accept` and the `&` filter let through. */
+  let accepts = opts.accept;
+  let filterQuery: string | undefined;
+  let filterPattern: RegExp | undefined;
+  let filterFailure: { error: string; query: string } | undefined;
+  /**
+   * The lines shown, as indexes, or `undefined` where nothing is hidden -- which is
+   * the case that costs nothing for a log with no filter, and the one worth not
+   * holding a number per line for.
+   */
+  let visible: number[] | undefined;
+
+  const passes = (i: number): boolean =>
+    (accepts === undefined || accepts(lines[i] as string, dropped + i)) &&
+    (filterPattern === undefined || (lines[i] as string).search(filterPattern) >= 0);
+
+  const rebuildVisible = (): void => {
+    if (accepts === undefined && filterPattern === undefined) {
+      visible = undefined;
+      return;
+    }
+    const next: number[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (passes(i)) {
+        next.push(i);
+      }
+    }
+    visible = next;
+  };
+  rebuildVisible();
+  const shown = (): number => visible?.length ?? lines.length;
+
+  // -- the gutter -------------------------------------------------------------
+  /** The gutter's digits, sized from the last line's number, and only ever widened. */
+  let digits = String(Math.max(1, dropped + lines.length)).length;
+  let gutter = numbers ? digits + 1 : 0;
+
+  // -- the rows ---------------------------------------------------------------
+  /** The rows of the window, which only a fold or a filter make differ from the lines. */
   let rows: Row[] = [];
-  /** The first row of each line, for finding a match's row. */
+  /** The first row of each line, or `-1` for a line a filter hides. */
   let firstRow: number[] = [];
   /** The columns the text was last laid out in, or `undefined` before a layout. */
   let textWidth: number | undefined;
+  /** The viewport's width, from which the text's is the gutter less. */
+  let viewWidth: number | undefined;
   /** How far the view is shifted right, for `wrap: false`. */
   let column = 0;
 
+  /** Folds one line onto the end of the rows. */
+  const foldInto = (line: number): void => {
+    firstRow[line] = rows.length;
+    const value = lines[line] as string;
+    if (wrap && textWidth !== undefined) {
+      for (const [start, end] of softWrap(value, textWidth)) {
+        rows.push({ end, line, start });
+      }
+    } else {
+      rows.push({ end: value.length, line, start: 0 });
+    }
+  };
+
+  const layoutRows = (): void => {
+    rows = [];
+    firstRow = Array.from<number>({ length: lines.length }).fill(-1);
+    if (visible) {
+      for (const line of visible) {
+        foldInto(line);
+      }
+    } else {
+      for (let line = 0; line < lines.length; line++) {
+        foldInto(line);
+      }
+    }
+  };
+  layoutRows();
+
+  // -- the search -------------------------------------------------------------
   let query: string | undefined;
+  /** What `query` compiled to, or `undefined` where it did not -- an append extends with it. */
+  let queryPattern: RegExp | undefined;
   let found: PagerSearchResult = { matches: [], truncated: false };
   /** The matches on each line, for drawing a row. */
   let byLine = new Map<number, number[]>();
   let current: number | undefined;
   /** Set while a query is being typed. */
   let typing: Typing | undefined;
+
+  const indexMatches = (from = 0): void => {
+    if (from === 0) {
+      byLine = new Map();
+    }
+    for (let index = from; index < found.matches.length; index++) {
+      const line = (found.matches[index] as PagerMatch).line;
+      const list = byLine.get(line);
+      if (list) {
+        list.push(index);
+      } else {
+        byLine.set(line, [index]);
+      }
+    }
+  };
+
+  /** Runs the search over the lines that are shown, and says nothing about where it lands. */
+  const collect = (value: string): void => {
+    query = value;
+    queryPattern = undefined;
+    const failed = (error: unknown): void => {
+      found = { error: (error as Error).message, matches: [], truncated: false };
+      indexMatches();
+    };
+    let pattern: RegExp;
+    try {
+      pattern = searchPattern(value, mode);
+    } catch (error) {
+      failed(error);
+      return;
+    }
+    const matches: PagerMatch[] = [];
+    try {
+      const truncated = scanLines(pattern, lines, visible ?? lines.keys(), matches);
+      found = { matches, truncated };
+      queryPattern = pattern;
+    } catch (error) {
+      // an engine error mid-match is the pattern's failure, as one that did not compile is
+      failed(error);
+      return;
+    }
+    indexMatches();
+  };
+
+  /**
+   * The same search over a changed set of lines, keeping the current match where
+   * it is still one. Not `run()`: that moves the window to the first match, which
+   * a filter that changed under a reader who is following must not do.
+   */
+  const recollect = (): void => {
+    if (query === undefined) {
+      return;
+    }
+    const was = current === undefined ? undefined : found.matches[current];
+    collect(query);
+    const again =
+      was === undefined
+        ? -1
+        : found.matches.findIndex((m) => m.line === was.line && m.start === was.start);
+    current = again === -1 ? undefined : again;
+  };
 
   /**
    * The rows on screen, by index, so a search or a resize can redraw them.
@@ -553,6 +879,8 @@ export function createPager(opts: PagerOptions): Pager {
    * document without searching would otherwise keep every row it ever built.
    */
   const live = new Map<number, Element>();
+  /** The classes `lineClass` put on each row, so a redraw takes the old line's off. */
+  const dressed = new WeakMap<Element, string[]>();
 
   const prune = (): void => {
     for (const [index, row] of live) {
@@ -562,21 +890,25 @@ export function createPager(opts: PagerOptions): Pager {
     }
   };
 
-  const layoutRows = (): void => {
-    rows = [];
-    firstRow = [];
-    for (const [index, line] of lines.entries()) {
-      firstRow.push(rows.length);
-      if (wrap && textWidth !== undefined) {
-        for (const [start, end] of softWrap(line, textWidth)) {
-          rows.push({ end, line: index, start });
-        }
-      } else {
-        rows.push({ end: line.length, line: index, start: 0 });
+  /** Puts the line's own classes on a row, and takes off those of the line it held. */
+  const dress = (row: Element, index: number): void => {
+    const line = rows[index]?.line;
+    const named = line === undefined ? undefined : classes[line];
+    const want = named === undefined ? [] : named.split(/\s+/u).filter(Boolean);
+    const had = dressed.get(row) ?? [];
+    if (want.length === had.length && want.every((name, i) => name === had[i])) {
+      return;
+    }
+    for (const name of had) {
+      if (!want.includes(name)) {
+        row.removeClass(name);
       }
     }
+    for (const name of want) {
+      row.addClass(name);
+    }
+    dressed.set(row, want);
   };
-  layoutRows();
 
   /** Draws one row's cells: the gutter, then the text cut at the matches. */
   const rowContent = (index: number): Element[] => {
@@ -588,7 +920,10 @@ export function createPager(opts: PagerOptions): Pager {
     const out: Element[] = [];
 
     if (numbers) {
-      const label = row.start === 0 && firstRow[row.line] === index ? String(row.line + 1) : '';
+      // the line's number in the document, which a filter does not renumber and a
+      // `maxLines` that dropped the oldest does not either
+      const label =
+        row.start === 0 && firstRow[row.line] === index ? String(dropped + row.line + 1) : '';
       out.push(
         text(`${label.padStart(digits)} `, {
           class: 'sigil-pager-number sigil-muted',
@@ -643,6 +978,7 @@ export function createPager(opts: PagerOptions): Pager {
     for (const [index, row] of live) {
       empty(row);
       row.append(...rowContent(index));
+      dress(row, index);
     }
   };
 
@@ -672,13 +1008,16 @@ export function createPager(opts: PagerOptions): Pager {
           { class: 'sigil-pager-line', 'flex-direction': 'row' },
           ...rowContent(index)
         );
+        dress(row, index);
         live.set(index, row);
         return row;
       },
     },
     scrollbar: opts.scrollbar ?? true,
+    ...(tailState === undefined ? {} : { tail: tailState }),
   });
-  const { viewport } = scrollControl(scroll)!;
+  const control = scrollControl(scroll)!;
+  const { viewport } = control;
 
   // the message gives way to the position rather than the other way round: a
   // long query is cut at the edge, and where the reader is stays readable
@@ -728,6 +1067,30 @@ export function createPager(opts: PagerOptions): Pager {
     viewport.scrollTo(0, Math.max(0, Math.min(maxTop(), Math.trunc(y))));
   };
 
+  /** The row the window starts on, as a line and an offset into it. */
+  const place = (): { line: number; start: number } | undefined => {
+    const row = rows[Math.min(top(), rows.length - 1)];
+    return row === undefined ? undefined : { line: row.line, start: row.start };
+  };
+
+  /** The row a line's text at an offset is on, for a line that is shown. */
+  const rowAt = (line: number, start: number): number => {
+    let row = Math.max(0, firstRow[line] ?? 0);
+    while (rows[row + 1]?.line === line && (rows[row + 1]?.start ?? 0) <= start) {
+      row++;
+    }
+    return row;
+  };
+
+  /** The row a reader's place is now on: its own, or the next line that is shown. */
+  const rowNear = (anchor: { line: number; start: number }): number => {
+    if ((firstRow[anchor.line] ?? -1) >= 0) {
+      return rowAt(anchor.line, anchor.start);
+    }
+    const next = visible?.[lowerBound(visible, anchor.line, (v) => v)];
+    return next === undefined ? Math.max(0, rows.length - 1) : (firstRow[next] ?? 0);
+  };
+
   const drawStatus = (): void => {
     empty(left);
     const say = (value: string, cls: string): void => {
@@ -735,17 +1098,39 @@ export function createPager(opts: PagerOptions): Pager {
     };
 
     if (typing) {
-      say(`/${typing.draft}`, 'sigil-pager-query');
+      say(`${typing.kind === 'filter' ? '&' : '/'}${typing.draft}`, 'sigil-pager-query');
       say(' ', 'sigil-caret');
-    } else if (query !== undefined) {
-      if (found.error !== undefined) {
-        say(__`Invalid pattern: ${query}`, 'sigil-pager-error sigil-error');
-      } else if (found.matches.length === 0) {
-        say(__`No matches for ${query}`, 'sigil-pager-error sigil-error');
-      } else {
-        const total = found.truncated ? `${found.matches.length}+` : String(found.matches.length);
-        say(`/${query}  `, 'sigil-pager-query sigil-muted');
-        say(__`match ${(current ?? 0) + 1} of ${total}`, 'sigil-pager-count');
+    } else {
+      let gap = '';
+      if (filterQuery !== undefined) {
+        say(`&${filterQuery}  `, 'sigil-pager-query sigil-muted');
+        if (shown() === 0) {
+          say(__`No matches for ${filterQuery}`, 'sigil-pager-error sigil-error');
+        } else {
+          say(__`showing ${shown()} of ${lines.length}`, 'sigil-pager-count');
+        }
+        gap = '  ';
+      }
+      if (filterFailure !== undefined) {
+        // after the filter still in force, so the reader is told both that it is
+        // and that what they typed over it did not compile
+        say(gap, 'sigil-pager-count');
+        say(__`Invalid pattern: ${filterFailure.query}`, 'sigil-pager-error sigil-error');
+        gap = '  ';
+      }
+      if (query !== undefined) {
+        if (gap !== '') {
+          say(gap, 'sigil-pager-count');
+        }
+        if (found.error !== undefined) {
+          say(__`Invalid pattern: ${query}`, 'sigil-pager-error sigil-error');
+        } else if (found.matches.length === 0) {
+          say(__`No matches for ${query}`, 'sigil-pager-error sigil-error');
+        } else {
+          const total = found.truncated ? `${found.matches.length}+` : String(found.matches.length);
+          say(`/${query}  `, 'sigil-pager-query sigil-muted');
+          say(__`match ${(current ?? 0) + 1} of ${total}`, 'sigil-pager-count');
+        }
       }
     }
 
@@ -754,7 +1139,8 @@ export function createPager(opts: PagerOptions): Pager {
       rows.length === 0 || height === 0
         ? 100
         : Math.min(100, Math.round(((top() + height) / rows.length) * 100));
-    right.setText(height === 0 ? '' : `${percent}%`);
+    const label = tailState === undefined ? '' : `${following() ? __`following` : __`paused`}  `;
+    right.setText(height === 0 ? '' : `${label}${percent}%`);
   };
 
   /** Puts a match on screen, moving only where it is not already. */
@@ -772,7 +1158,16 @@ export function createPager(opts: PagerOptions): Pager {
       // on a line's third row does not arrive with the start of its sentence
       // scrolled off above it
       const first = firstRow[match.line] ?? row;
-      goTo(height > 0 && row - first < height ? first : row);
+      const to = height > 0 && row - first < height ? first : row;
+      // a paused reader stays paused: this is the pager's own destination, and the
+      // box would judge it against a layout that has not met the lines just appended.
+      // One that is following is being taken away from the end on purpose, which is
+      // a pause the box must hear
+      if (following()) {
+        goTo(to);
+      } else {
+        reanchor(to);
+      }
     }
     if (!wrap && textWidth !== undefined && textWidth > 0) {
       const line = lines[match.line] ?? '';
@@ -784,13 +1179,7 @@ export function createPager(opts: PagerOptions): Pager {
     }
   };
 
-  const rowOf = (match: PagerMatch): number => {
-    let row = firstRow[match.line] ?? 0;
-    while (rows[row + 1]?.line === match.line && (rows[row + 1]?.start ?? 0) <= match.start) {
-      row++;
-    }
-    return row;
-  };
+  const rowOf = (match: PagerMatch): number => rowAt(match.line, match.start);
 
   /** Whether a match's row is inside the window. */
   const onScreen = (which: number | undefined): boolean => {
@@ -829,17 +1218,7 @@ export function createPager(opts: PagerOptions): Pager {
       clear();
       return 0;
     }
-    query = value;
-    found = searchLines(lines, value, mode);
-    byLine = new Map();
-    for (const [index, match] of found.matches.entries()) {
-      const list = byLine.get(match.line);
-      if (list) {
-        list.push(index);
-      } else {
-        byLine.set(match.line, [index]);
-      }
-    }
+    collect(value);
     current = undefined;
     if (found.matches.length > 0) {
       const at = top();
@@ -854,10 +1233,66 @@ export function createPager(opts: PagerOptions): Pager {
 
   const clear = (): void => {
     query = undefined;
+    queryPattern = undefined;
     found = { matches: [], truncated: false };
     byLine = new Map();
     current = undefined;
     refresh();
+    drawStatus();
+  };
+
+  /**
+   * Puts a reader who is not following back on their place, and leaves them not
+   * following.
+   *
+   * The box hears every write of the offset and judges "at the end" against the
+   * **last** layout's range, which does not know the rows just added: a place
+   * that the old range calls the end would resume following, and the next layout
+   * would carry the reader off it. A re-anchor is the pager's own move and says
+   * nothing about the reader, so what it must not do is change that.
+   */
+  const reanchor = (to: number): void => {
+    const was = following();
+    goTo(to);
+    if (tailState !== undefined && following() !== was) {
+      tailState.set(was);
+    }
+  };
+
+  /**
+   * Refolds at a width, keeping the reader on the text they were reading rather
+   * than on a row number that now means something else.
+   *
+   * Not while following: the box carries a pager that is following to its new end
+   * once it has laid the new count out, and writing the old end's place in the
+   * meantime is a scroll the box would hear as the reader leaving it.
+   */
+  const reflow = (width: number): void => {
+    const anchor = place();
+    const stay = following();
+    textWidth = width;
+    if (wrap) {
+      layoutRows();
+    }
+    refresh();
+    if (anchor && !stay) {
+      reanchor(rowNear(anchor));
+    }
+  };
+
+  /** What changed which lines are shown: the rows are laid out again, and the reader stays put. */
+  const refilter = (): void => {
+    const anchor = place();
+    const stay = following();
+    rebuildVisible();
+    layoutRows();
+    recollect();
+    refresh();
+    if (anchor && !stay) {
+      reanchor(rowNear(anchor));
+    }
+    control.resync();
+    prune();
     drawStatus();
   };
 
@@ -878,38 +1313,168 @@ export function createPager(opts: PagerOptions): Pager {
    * refold, the redraw and the re-anchor first, then the resync, because it reads
    * the count the refold produced.
    */
-  const resized = (control: ScrollControl): boolean => {
+  const resized = (scrollBox: ScrollControl): boolean => {
     const size = viewport.content ?? viewport.box;
-    const width = Math.max(0, (size?.width ?? 0) - gutter);
+    viewWidth = size?.width ?? 0;
+    const width = Math.max(0, viewWidth - gutter);
     let changed = false;
     if (width !== textWidth) {
-      // the row the window starts on, as a line and an offset into it, so that a
-      // fold at a new width keeps the reader on the text they were reading rather
-      // than on a row number that now means something else
-      const anchor = rows[Math.min(top(), rows.length - 1)];
-      textWidth = width;
-      if (wrap) {
-        layoutRows();
-      }
-      refresh();
+      reflow(width);
       changed = true;
-      if (anchor) {
-        let row = firstRow[anchor.line] ?? 0;
-        while (rows[row + 1]?.line === anchor.line && (rows[row + 1]?.start ?? 0) <= anchor.start) {
-          row++;
-        }
-        goTo(row);
-      }
     } else if (top() > maxTop()) {
       goTo(maxTop());
     }
     // asked even where the re-anchor scrolled, which re-windowed already: a
     // re-anchor that lands on the row the window was on writes no offset, and the
     // spacer below would go on measuring the old fold
-    const synced = control.resync();
+    const synced = scrollBox.resync();
     prune();
     drawStatus();
     return changed || synced;
+  };
+
+  /**
+   * Drops the oldest lines past `maxLines`, and moves everything that counted them.
+   *
+   * The rows, the first-row table, the shown list and the matches are each shifted
+   * rather than rebuilt, so what a full log pays per append is passes over
+   * numbers -- not folding every line again, and not searching them again, except
+   * a search that had stopped at `MAX_MATCHES` and is under it now, which is run
+   * over what is held: a log that stays over the cap pays for it on every append,
+   * about 2.7 times what an append costs without (6 ms against 2 ms at 50,000
+   * lines). A reader who is not following is moved up by the rows that went, so the text
+   * they were on stays where it is; a reader who is following is carried to the
+   * end by the box, as for any append.
+   */
+  const trim = (): void => {
+    if (cap === undefined || lines.length <= cap) {
+      return;
+    }
+    const over = lines.length - cap;
+    lines.splice(0, over);
+    classes.splice(0, over);
+    dropped += over;
+    if (visible) {
+      visible = visible.slice(lowerBound(visible, over, (v) => v)).map((v) => v - over);
+    }
+    const cut = lowerBound(rows, over, (r) => r.line);
+    rows = rows.slice(cut);
+    for (const row of rows) {
+      row.line -= over;
+    }
+    firstRow = firstRow.slice(over).map((v) => (v < 0 ? -1 : v - cut));
+    const kept = lowerBound(found.matches, over, (m) => m.line);
+    if (found.matches.length > 0) {
+      found = {
+        ...found,
+        matches: found.matches
+          .slice(kept)
+          .map((m) => ({ end: m.end, line: m.line - over, start: m.start })),
+      };
+      current = current === undefined || current < kept ? undefined : current - kept;
+      indexMatches();
+    }
+    if (found.truncated && found.matches.length < MAX_MATCHES && queryPattern !== undefined) {
+      // the cap was reached, and what is held now may be under it again: a search
+      // that says it stopped must have, so it is run over what is left
+      recollect();
+    }
+    if (!following() && cut > 0) {
+      // below the old range by construction, so the box can never hear it as the end
+      goTo(top() - cut);
+    }
+  };
+
+  /** Widens the gutter where the numbers outgrew it, and refolds for the room it took. */
+  const widen = (): void => {
+    if (!numbers) {
+      return;
+    }
+    const needed = String(Math.max(1, dropped + lines.length)).length;
+    if (needed > digits) {
+      digits = needed;
+      gutter = digits + 1;
+      if (viewWidth !== undefined) {
+        reflow(Math.max(0, viewWidth - gutter));
+      }
+    }
+  };
+
+  const append = (more: string | readonly string[]): void => {
+    const added = more === '' ? [] : pagerLines(more);
+    if (added.length === 0) {
+      return;
+    }
+    const was = lines.length;
+    for (const line of added) {
+      lines.push(line);
+    }
+    if (lineClass) {
+      for (let i = was; i < lines.length; i++) {
+        classes.push(lineClass(lines[i] as string, dropped + i));
+      }
+    }
+    const fresh: number[] = [];
+    for (let i = was; i < lines.length; i++) {
+      if (visible === undefined || passes(i)) {
+        visible?.push(i);
+        fresh.push(i);
+        foldInto(i);
+      } else {
+        firstRow[i] = -1;
+      }
+    }
+    // the search is extended over what arrived; the matches already found, and
+    // which of them is current, stay as they were
+    if (queryPattern !== undefined && !found.truncated) {
+      const before = found.matches.length;
+      try {
+        const truncated = scanLines(queryPattern, lines, fresh, found.matches as PagerMatch[]);
+        found = { ...found, truncated };
+        indexMatches(before);
+      } catch (error) {
+        queryPattern = undefined;
+        found = { error: (error as Error).message, matches: [], truncated: false };
+        current = undefined;
+        indexMatches();
+      }
+    }
+    trim();
+    widen();
+    refresh();
+    control.resync();
+    prune();
+    drawStatus();
+  };
+
+  const setFilter = (value: string): number => {
+    if (value === '') {
+      filterQuery = undefined;
+      filterPattern = undefined;
+    } else {
+      try {
+        filterPattern = searchPattern(value, mode);
+      } catch (error) {
+        // the filter that was in force stays in force: a half-typed pattern is not
+        // a reason to show nothing
+        filterFailure = { error: (error as Error).message, query: value };
+        drawStatus();
+        return shown();
+      }
+      filterQuery = value;
+    }
+    filterFailure = undefined;
+    refilter();
+    return shown();
+  };
+
+  const accept = (test: ((line: string, index: number) => boolean) | undefined): number => {
+    if (test !== undefined && typeof test !== 'function') {
+      throw new TypeError('Expected pager accept to be a function');
+    }
+    accepts = test;
+    refilter();
+    return shown();
   };
 
   const page = (): number => Math.max(1, view() - 1);
@@ -923,10 +1488,15 @@ export function createPager(opts: PagerOptions): Pager {
       if (key.name === 'escape') {
         typing = undefined;
       } else if (key.name === 'enter') {
-        const value = typing.draft;
+        const { draft, kind } = typing;
         typing = undefined;
-        // an empty Enter repeats the last search, which is `less`'s `/` then Enter
-        run(value === '' ? (query ?? '') : value);
+        if (kind === 'filter') {
+          // an empty Enter clears, which is `less`'s `&` then Enter
+          setFilter(draft);
+        } else {
+          // an empty Enter repeats the last search, which is `less`'s `/` then Enter
+          run(draft === '' ? (query ?? '') : draft);
+        }
       } else if (key.name === 'backspace') {
         if (typing.draft === '') {
           typing = undefined;
@@ -1009,8 +1579,20 @@ export function createPager(opts: PagerOptions): Pager {
         event.stop();
         return;
       }
-      case '/': {
-        typing = { draft: '' };
+      case '/':
+      case '&': {
+        typing = { draft: '', kind: key.name === '&' ? 'filter' : 'search' };
+        drawStatus();
+        event.stop();
+        return;
+      }
+      case 'F': {
+        // `less`'s `F`, which follows, here a switch: only where there is a tail to
+        // follow, so an element without one lets the key reach the app
+        if (tailState === undefined) {
+          return;
+        }
+        tailState.set(!following());
         drawStatus();
         event.stop();
         return;
@@ -1025,10 +1607,15 @@ export function createPager(opts: PagerOptions): Pager {
         return;
       }
       case 'escape': {
-        if (query === undefined) {
+        // the search first and then the filter, so one Escape undoes the last thing
+        // typed: a reader who searched inside a filter is back in the filter
+        if (query !== undefined) {
+          clear();
+        } else if (filterQuery !== undefined || filterFailure !== undefined) {
+          setFilter('');
+        } else {
           return;
         }
-        clear();
         event.stop();
         return;
       }
@@ -1055,9 +1642,23 @@ export function createPager(opts: PagerOptions): Pager {
     event.stop();
   };
 
+  // a `State` an app handed over is written by it too, and the label under the
+  // pager has to follow. One the pager made is written here and by the box, which
+  // are each followed by a redraw of their own
+  if (opts.tail instanceof State) {
+    createEffect(() => {
+      (opts.tail as State<boolean>).get();
+      untrack(drawStatus);
+    });
+  }
+
   drawStatus();
 
   const pager: Pager = {
+    accept,
+
+    append,
+
     clear,
 
     get current() {
@@ -1076,9 +1677,13 @@ export function createPager(opts: PagerOptions): Pager {
         ['g', __`top`, 0],
         ['G', __`bottom`, 0],
         ['/', __`search`, 2],
+        ['&', __`filter`, 2],
         ['n', __`next match`, 1],
         ['N', __`previous match`, 1],
       ];
+      if (tailState !== undefined) {
+        list.push(['F', __`follow`, 2]);
+      }
       if (!wrap) {
         list.push(['left', __`scroll sideways`, 0], ['right', __`scroll sideways`, 0]);
       }
@@ -1101,7 +1706,23 @@ export function createPager(opts: PagerOptions): Pager {
       return found.error;
     },
 
-    lineCount: lines.length,
+    filter: setFilter,
+
+    get filterError() {
+      return filterFailure?.error;
+    },
+
+    get filterQuery() {
+      return filterQuery;
+    },
+
+    get following() {
+      return following();
+    },
+
+    get lineCount() {
+      return lines.length;
+    },
 
     get matchCount() {
       return found.matches.length;
@@ -1116,6 +1737,10 @@ export function createPager(opts: PagerOptions): Pager {
     },
 
     search: run,
+
+    get shownCount() {
+      return shown();
+    },
   };
   return pager;
 }
