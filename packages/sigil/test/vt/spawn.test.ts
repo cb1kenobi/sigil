@@ -148,7 +148,7 @@ describe('spawnInEmulator', () => {
       // the grandchild says it is running on a pipe of its own before the parent leaves,
       // so how long node takes to start is not what is being timed; then it writes a
       // letter every 100 ms, which is less than the grace
-      const grandchild = `require('node:fs').writeSync(3, 'x'); [50, 150, 250].forEach((t, i) => setTimeout(() => process.stdout.write('abc'[i]), t))`;
+      const grandchild = `require('node:fs').writeSync(3, 'x'); [100, 200, 300, 400].forEach((t, i) => setTimeout(() => process.stdout.write('abcd'[i]), t))`;
       const vt = createEmulator({ cols: 40, rows: 6 });
       const child = spawnInEmulator(vt, process.execPath, [
         '-e',
@@ -158,7 +158,7 @@ describe('spawnInEmulator', () => {
       running.push(child);
       await child.exited;
 
-      expect(vt.text()[0]).toBe('go abc');
+      expect(vt.text()[0]).toBe('go abcd');
     }
   );
 
