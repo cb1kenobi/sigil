@@ -9940,6 +9940,18 @@ does.
   `should stay on the end through a resize, rather than pausing to keep its place`
   is the guard for the first.
 
+  **The pager's own re-anchor never changes whether it is following (found in review).**
+  A reader who is paused and has a filter cleared, an `accept()` widened or the window
+  narrowed is put back on their line with `goTo()`, and the box judges "at the end"
+  against the **last** layout's range, which does not know the rows just added -- so a
+  place that range calls the end set `following` to `true`, and the next layout carried a
+  paused reader to the bottom. The opposite of the hazard above, and the same cause.
+  `reanchor()` writes the offset and then puts the state back if it moved, so the pager's
+  own move says nothing about the reader. A reader who really is at the end afterwards
+  stays paused until they scroll to it, which is the cheaper way to be wrong. And a search
+  that stopped at `MAX_MATCHES` is run again when a trim leaves its matches under the cap,
+  where it had stayed `truncated` over a window full of matches and said none.
+
   **A colour per line is `lineClass(line, index)`, and SGR is still stripped.** The
   ticket's third question, and the entry above had already answered it: keeping the
   input's SGR is a second renderer inside one component. A class is what the rest

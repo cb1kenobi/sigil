@@ -458,7 +458,7 @@ export function useBrowser(): Browser {
         return;
       }
       closePager();
-      // a pager reads its document once, so a resource is a new pager, built under
+      // a resource is a document read once, so each is a new pager, built under
       // a branch of the app's owner so that leaving it disposes what it made
       const made = runWithOwner(owner, () => createBranch());
       branch = made;

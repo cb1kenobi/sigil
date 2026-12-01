@@ -4,7 +4,7 @@
  * `root.ui.ts` beside it is the same component in the `ui` tag -- the same
  * elements, signals and handlers in the same order, though not the same lines --
  * and the smoke test asserts that the two draw the same screen. JSX is what an
- * editor can check, every prop of `DataTable` and `ListView` included, and what
+ * editor can check, every prop of `DataTable` included, and what
  * it costs is a build: this file only ever runs as `sigil build` wrote it.
  * Everything but the markup is `browser.ts`'s, which both twins call.
  */

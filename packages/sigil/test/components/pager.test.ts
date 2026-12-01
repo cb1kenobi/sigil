@@ -951,13 +951,13 @@ describe('a pager over a document that grows', () => {
     });
 
     it('should report a pattern that does not compile and leave the filter in force', () => {
-      const { pager, draw } = growing({ search: 'regex' }, 30, { width: 40 });
+      const { pager, draw } = growing({ search: 'regex' }, 30, { width: 60 });
       pager.filter('line 2');
       expect(() => pager.filter('a(')).not.to.throw();
       expect(pager.filterError).to.be.a('string');
       expect(pager.filterQuery).to.equal('line 2');
       expect(pager.shownCount).to.equal(11);
-      expect(status(draw())).to.match(/^Invalid pattern: a\(/);
+      expect(status(draw())).to.match(/^&line 2 {2}showing 11 of 30 {2}Invalid pattern: a\(/);
       pager.filter('line 3');
       expect(pager.filterError).to.equal(undefined);
     });
@@ -1017,6 +1017,35 @@ describe('a pager over a document that grows', () => {
       expect(rows().filter(Boolean)).to.deep.equal(['line 1']);
       pager.filter('');
       expect(rows().filter(Boolean)).to.have.length(5);
+    });
+
+    it('should leave a paused reader paused, and on their line, when a filter is cleared', () => {
+      const { pager, rows, key } = growing({ tail: true }, 100, { width: 40 });
+      for (let i = 0; i < 90; i++) {
+        key('k');
+      }
+      expect(pager.following).to.equal(false);
+      // line 6 is hidden by the filter, so they are moved to the next one shown
+      pager.filter('line 3');
+      expect(rows()[0]).to.equal('line 30');
+      pager.filter('');
+      expect(pager.following).to.equal(false);
+      expect(rows()[0]).to.equal('line 30');
+    });
+
+    it('should leave a paused reader paused when what is accepted widens', () => {
+      const { pager, rows, key } = growing(
+        { accept: (line) => line.endsWith('0'), tail: true },
+        200,
+        {
+          width: 40,
+        }
+      );
+      key('g');
+      expect(pager.following).to.equal(false);
+      pager.accept(undefined);
+      expect(pager.following).to.equal(false);
+      expect(rows()[0]).to.equal('line 10');
     });
 
     it('should extend a search over a filtered line that arrives', () => {
@@ -1273,6 +1302,15 @@ describe('a pager over a document that grows', () => {
       pager.append(['a zz b']);
       key('G');
       expect(draw(30, 1).join('\n')).to.contain(`${ESC}[7mzz${ESC}[27m`);
+    });
+
+    it('should search again when the lines that went were the ones over the cap', () => {
+      const { pager, draw } = growing({ content: [], maxLines: 10 }, 0, { width: 40 });
+      pager.search('a');
+      pager.append(Array.from({ length: MAX_MATCHES + 5 }, () => 'a'));
+      pager.append(Array.from({ length: 10 }, () => 'a'));
+      expect(pager.matchCount).to.equal(10);
+      expect(status(draw())).to.match(/match 1 of 10$/);
     });
 
     it('should stop at the cap, and say the count is a floor', () => {

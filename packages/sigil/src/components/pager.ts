@@ -1102,16 +1102,20 @@ export function createPager(opts: PagerOptions): Pager {
       say(' ', 'sigil-caret');
     } else {
       let gap = '';
-      if (filterFailure !== undefined) {
-        say(__`Invalid pattern: ${filterFailure.query}`, 'sigil-pager-error sigil-error');
-        gap = '  ';
-      } else if (filterQuery !== undefined) {
+      if (filterQuery !== undefined) {
         say(`&${filterQuery}  `, 'sigil-pager-query sigil-muted');
         if (shown() === 0) {
           say(__`No matches for ${filterQuery}`, 'sigil-pager-error sigil-error');
         } else {
           say(__`showing ${shown()} of ${lines.length}`, 'sigil-pager-count');
         }
+        gap = '  ';
+      }
+      if (filterFailure !== undefined) {
+        // after the filter still in force, so the reader is told both that it is
+        // and that what they typed over it did not compile
+        say(gap, 'sigil-pager-count');
+        say(__`Invalid pattern: ${filterFailure.query}`, 'sigil-pager-error sigil-error');
         gap = '  ';
       }
       if (query !== undefined) {
@@ -1229,6 +1233,24 @@ export function createPager(opts: PagerOptions): Pager {
   };
 
   /**
+   * Puts a reader who is not following back on their place, and leaves them not
+   * following.
+   *
+   * The box hears every write of the offset and judges "at the end" against the
+   * **last** layout's range, which does not know the rows just added: a place
+   * that the old range calls the end would resume following, and the next layout
+   * would carry the reader off it. A re-anchor is the pager's own move and says
+   * nothing about the reader, so what it must not do is change that.
+   */
+  const reanchor = (to: number): void => {
+    const was = following();
+    goTo(to);
+    if (tailState !== undefined && following() !== was) {
+      tailState.set(was);
+    }
+  };
+
+  /**
    * Refolds at a width, keeping the reader on the text they were reading rather
    * than on a row number that now means something else.
    *
@@ -1245,7 +1267,7 @@ export function createPager(opts: PagerOptions): Pager {
     }
     refresh();
     if (anchor && !stay) {
-      goTo(rowNear(anchor));
+      reanchor(rowNear(anchor));
     }
   };
 
@@ -1258,7 +1280,7 @@ export function createPager(opts: PagerOptions): Pager {
     recollect();
     refresh();
     if (anchor && !stay) {
-      goTo(rowNear(anchor));
+      reanchor(rowNear(anchor));
     }
     control.resync();
     prune();
@@ -1340,8 +1362,13 @@ export function createPager(opts: PagerOptions): Pager {
       current = current === undefined || current < kept ? undefined : current - kept;
       indexMatches();
     }
+    if (found.truncated && found.matches.length < MAX_MATCHES && queryPattern !== undefined) {
+      // the cap was reached, and what is held now may be under it again: a search
+      // that says it stopped must have, so it is run over what is left
+      recollect();
+    }
     if (!following() && cut > 0) {
-      goTo(top() - cut);
+      reanchor(top() - cut);
     }
   };
 
