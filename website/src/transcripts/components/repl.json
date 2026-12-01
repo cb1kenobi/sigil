@@ -139,6 +139,12 @@
         "enter",
         "ctrlC"
       ]
+    },
+    {
+      "effect": "answer",
+      "keys": [
+        "ctrlD"
+      ]
     }
   ],
   "registryDescription": "A REPL: a prompt line that comes back, with history, a completion popup anchored at the word, a dim suggestion and a footer",

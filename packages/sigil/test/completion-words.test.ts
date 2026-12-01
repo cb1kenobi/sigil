@@ -10,9 +10,11 @@ import {
 import * as root from '../src/index.js';
 import { parse } from '../src/parser/parse.js';
 import { whichSync } from '../src/which.js';
+import { tempDir } from './temp.js';
 import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeAll, describe, onTestFinished, expect, it, vi, type TestContext } from 'vitest';
 
 /** The values of a line's words, which is the argv a shell would have built. */
 function argv(line: string): string[] {
@@ -655,10 +657,45 @@ describe('quoteWord', () => {
   });
 });
 
-/** A shell on this machine: where it is, which it is, and the name a log shows. */
+type ShellKind = 'bash' | 'zsh';
+
+/** A shell on this machine: which kind, where it is, and the name a log shows. */
 interface RealShell {
+  kind: ShellKind;
   path: string;
   label: string;
+}
+
+/**
+ * The variable that makes a non-interactive bash read a file nobody here wrote:
+ * `BASH_ENV` is a script it runs first, and the one a runner's profile is
+ * likeliest to set. (`ENV` is read by an interactive or `sh`-mode shell only, and
+ * `SHELLOPTS` changes options without changing what the script prints.) zsh has
+ * its own startup files and is run with `-f` instead, which is `NO_RCS`.
+ */
+const STARTUP_VARIABLES = ['BASH_ENV'];
+
+/**
+ * How a shell is run so that the answer is the shell's and not the runner's: the
+ * arguments before `-c`, and an environment without the startup variables above,
+ * in the given locale.
+ */
+function isolated(kind: ShellKind, locale: string): { args: string[]; env: NodeJS.ProcessEnv } {
+  const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: locale, LANG: locale };
+  for (const name of STARTUP_VARIABLES) {
+    delete env[name];
+  }
+  return { args: kind === 'zsh' ? ['-f', '-c'] : ['-c'], env };
+}
+
+/** What a shell printed, read as the bytes it wrote. */
+function runShell(shell: RealShell, locale: string, script: string): string {
+  const { args, env } = isolated(shell.kind, locale);
+  return execFileSync(shell.path, [...args, script], {
+    encoding: 'buffer',
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).toString('utf8');
 }
 
 /**
@@ -667,20 +704,22 @@ interface RealShell {
  * Linux, and CI is where the second kind of Mac and the 5.x Linux come from, so a
  * version is in the name rather than left for somebody to work out from a log.
  * A Windows PATH may name WSL's launcher as `bash`, which is no test subject.
+ *
+ * Run from a `beforeAll` and not while the file is collected: a slow `which`
+ * or a shell that hangs on `--version` is then the hook's timeout and not
+ * collection's, and a shell that is not here is a test that skips naming it.
  */
-function findShells(): { found: RealShell[]; missing: string[] } {
+function findShells(): RealShell[] {
   const found: RealShell[] = [];
-  const missing: string[] = [];
   if (process.platform === 'win32') {
-    return { found, missing: ['bash', 'zsh'] };
+    return found;
   }
   const seen = new Set<string>();
-  const candidates: [string, (string | undefined)[]][] = [
+  const candidates: [ShellKind, (string | undefined)[]][] = [
     ['bash', [whichSync('bash'), '/bin/bash', '/usr/bin/bash', '/opt/homebrew/bin/bash']],
     ['zsh', [whichSync('zsh'), '/bin/zsh', '/usr/bin/zsh']],
   ];
-  for (const [name, paths] of candidates) {
-    let any = false;
+  for (const [kind, paths] of candidates) {
     for (const candidate of paths) {
       if (candidate === undefined || !existsSync(candidate)) {
         continue;
@@ -692,29 +731,31 @@ function findShells(): { found: RealShell[]; missing: string[] } {
       seen.add(real);
       let version: string;
       try {
-        version = execFileSync(real, ['-c', 'printf %s "${BASH_VERSION:-$ZSH_VERSION}"'], {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).trim();
+        const { args, env } = isolated(kind, 'C');
+        version = execFileSync(
+          real,
+          [...args, `printf %s "\${${kind === 'bash' ? 'BASH_VERSION' : 'ZSH_VERSION'}}"`],
+          { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'] }
+        ).trim();
       } catch {
         continue;
       }
-      any = true;
       found.push({
+        kind,
         path: real,
-        label: `${name} ${version.replace(/\(.*$/, '') || '(unknown version)'} at ${real}`,
+        label: `${kind} ${version.replace(/\(.*$/, '') || '(unknown version)'} at ${real}`,
       });
     }
-    if (!any) {
-      missing.push(name);
-    }
   }
-  return { found, missing };
+  return found;
 }
 
 /** The locales to run a shell under: the C locale, and a UTF-8 one where there is one. */
 function findLocales(): string[] {
   const locales = ['C'];
+  if (process.platform === 'win32') {
+    return locales;
+  }
   for (const name of ['C.UTF-8', 'en_US.UTF-8']) {
     try {
       const charmap = execFileSync('locale', ['charmap'], {
@@ -758,66 +799,135 @@ function inContext(value: string, context: WordQuote | undefined): string {
 }
 
 describe('quoteWord against a real shell', () => {
-  const { found, missing } = findShells();
-  const locales = findLocales();
+  let shells: RealShell[] = [];
+  let locales: string[] = ['C'];
 
-  if (process.env.CI !== undefined) {
-    // a passing test prints nothing, so a CI log says which shells ran here
-    console.info(
-      `real shells: ${found.map((shell) => shell.label).join('; ') || 'none'}; locales: ${locales.join(', ')}`
-    );
+  beforeAll(() => {
+    shells = findShells();
+    locales = findLocales();
+    if (process.env.CI !== undefined) {
+      // a passing test prints nothing, so a CI log says which shells ran here
+      console.info(
+        `real shells: ${shells.map((shell) => shell.label).join('; ') || 'none'}; locales: ${locales.join(', ')}`
+      );
+    }
+  });
+
+  /**
+   * Runs `check` for each shell of a kind under each locale, and skips the test,
+   * saying what was not found, when there is none: a CI job which silently lost
+   * a shell reads as a skip with its name, not as a pass.
+   */
+  function eachShell(
+    kind: ShellKind,
+    context: TestContext,
+    check: (run: (script: string) => string, where: string) => void
+  ): void {
+    const ofKind = shells.filter((shell) => shell.kind === kind);
+    if (ofKind.length === 0) {
+      context.skip(
+        process.platform === 'win32' ? `${kind} is not run on Windows` : `${kind} not found`
+      );
+    }
+    for (const shell of ofKind) {
+      for (const locale of locales) {
+        check((script) => runShell(shell, locale, script), `${shell.label}, LC_ALL=${locale}`);
+      }
+    }
   }
 
+  const contexts = [undefined, "'", '"', "$'"] as const;
+
   it.skipIf(process.env.CI === undefined || process.platform !== 'linux')(
-    'should have found a bash 5 or later on a CI Linux runner, or the check below says nothing about it',
+    'should have found a bash 5 or later and a zsh on a CI Linux runner, or the check below says nothing about them',
     () => {
-      expect(found.some((shell) => /^bash [5-9]\./.test(shell.label))).toBe(true);
+      expect(
+        shells.some((shell) => /^bash [5-9]\./.test(shell.label)),
+        `no bash 5 among: ${shells.map((shell) => shell.label).join('; ')}`
+      ).toBe(true);
+      // the workflow installs it: the Ubuntu image does not have one
+      expect(
+        shells.some((shell) => shell.kind === 'zsh'),
+        'no zsh: the workflows install it with apt-get'
+      ).toBe(true);
     }
   );
 
-  if (process.platform !== 'win32' && !locales.some((locale) => /UTF-8/.test(locale))) {
-    it.skip('should be read by each shell under a UTF-8 locale (none found)', () => {});
-  }
+  it('should be read under a UTF-8 locale as well as C', (context) => {
+    if (!locales.some((locale) => /UTF-8/.test(locale))) {
+      context.skip('no UTF-8 locale found');
+    }
+    expect(locales).toContain('C');
+  });
 
-  // a shell that is not here is a skipped test with its name in the log, so that
-  // a CI job which silently lost bash 5 reads as a skip rather than as a pass
-  for (const name of missing) {
-    it.skip(`should be read by ${name} as the value it was given (${name} not found)`, () => {});
-  }
-
-  for (const shell of found) {
-    for (const locale of locales) {
-      const where = `${shell.label}, LC_ALL=${locale}`;
-      const run = (script: string) => {
-        const env = { ...process.env, LC_ALL: locale, LANG: locale };
-        return execFileSync(shell.path, ['-c', script], {
-          encoding: 'buffer',
-          env,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }).toString('utf8');
-      };
-
-      it(`should be read by ${where} as the value it was given`, () => {
+  describe.each(['bash', 'zsh'] as const)('%s', (kind) => {
+    it('should read what it is given as the value it was given', (context) => {
+      eachShell(kind, context, (run, where) => {
         const next = prng(31);
         const values = Array.from({ length: 400 }, () => randomString(next)).filter(
           (v) => v.isWellFormed() && !v.includes('\u0000')
         );
-        for (const context of [undefined, "'", '"', "$'"] as const) {
-          const script = values.map((v) => `printf '%s\\0' ${inContext(v, context)}\n`).join('');
+        for (const quote of contexts) {
+          const script = values.map((v) => `printf '%s\\0' ${inContext(v, quote)}\n`).join('');
 
-          expect(run(script).split('\0').slice(0, -1), JSON.stringify(context)).toEqual(values);
+          expect(run(script).split('\0').slice(0, -1), `${where} ${quote ?? 'bare'}`).toEqual(
+            values
+          );
         }
       });
+    });
 
-      it.each(SHELL_CASES)(`should be read by ${where} for %s`, (_name, value) => {
-        for (const context of [undefined, "'", '"', "$'"] as const) {
-          const script = `printf '%s\\0' ${inContext(value, context)}\n`;
+    for (const [name, value] of SHELL_CASES) {
+      it(`should read ${name} as the value it was given`, (context) => {
+        eachShell(kind, context, (run, where) => {
+          for (const quote of contexts) {
+            const script = `printf '%s\\0' ${inContext(value, quote)}\n`;
 
-          expect(run(script).split('\0').slice(0, -1), JSON.stringify(context)).toEqual([value]);
-        }
+            expect(run(script).split('\0').slice(0, -1), `${where} ${quote ?? 'bare'}`).toEqual([
+              value,
+            ]);
+          }
+        });
       });
     }
-  }
+
+    it('should read a NUL the way the shell does, which is not the way splitWords() does', (context) => {
+      // No argv holds a NUL, so what a shell does with one is its own: bash cuts a
+      // `$'...'` at it and zsh keeps it. quoteWord() writes the escape either way
+      // and splitWords() keeps it, so the line is read as the value in zsh and in
+      // the REPL and as less than the value in bash.
+      const value = 'a\u0000b';
+      // framed in brackets, since a NUL is the one separator that cannot be used
+      const answer = (quote: WordQuote | undefined) =>
+        kind === 'zsh' ? `[${value}]` : `[${quote === "$'" ? 'a' : 'ab'}]`;
+
+      eachShell(kind, context, (run, where) => {
+        for (const quote of [undefined, "$'"] as const) {
+          const script = `printf '[%s]' ${inContext(value, quote)}\n`;
+
+          expect(run(script), `${where} ${quote ?? 'bare'}`).toBe(answer(quote));
+          expect(argv(inContext(value, quote)), JSON.stringify(quote)).toEqual([value]);
+        }
+      });
+    });
+
+    it("should not read the runner's own startup files", (context) => {
+      const dir = tempDir('sigil-words-startup-');
+      const startup = join(dir, 'startup');
+      writeFileSync(startup, 'printf startup\n');
+      // bash runs `BASH_ENV` before a non-interactive script, and zsh runs
+      // `$ZDOTDIR/.zshenv` unless it is told `-f`
+      writeFileSync(join(dir, '.zshenv'), 'printf startup\n');
+      vi.stubEnv('BASH_ENV', startup);
+      vi.stubEnv('ZDOTDIR', dir);
+      // put back as the test ends: the zsh tests after this one must not see them
+      onTestFinished(() => void vi.unstubAllEnvs());
+
+      eachShell(kind, context, (run, where) => {
+        expect(run('printf ok'), where).toBe('ok');
+      });
+    });
+  });
 });
 
 describe('what is shared with bashQuote()', () => {

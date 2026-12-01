@@ -63,6 +63,13 @@ export interface ComponentCapture {
   readonly api: ComponentApi;
   /** The Keys list, for a prompt or a full-screen element. */
   readonly keys?: readonly KeyRow[];
+  /**
+   * The keys after which the probe's example was still running when it was
+   * given up on, one Ctrl-C at a time, so that what those keys did is read from
+   * a run that stayed up and may have read the keys after them too. Absent when
+   * every run ended.
+   */
+  readonly leftUp?: readonly string[];
   /** Each recipe's output, by its id. */
   readonly recipes?: Readonly<Record<string, View>>;
   /** What `sigil add` says of the entry the component is copied in with. */

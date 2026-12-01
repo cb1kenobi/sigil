@@ -122,7 +122,11 @@ declarations. A component's page shows it three ways (80 columns, accessible,
 each key on the running example was seen to do. A run still waiting when its key has been
 tried is given up with Ctrl-C until it ends, or four presses -- a prompt on the first, a REPL with
 a line typed on the third -- and what it never read is thrown away, so an example needs no `probe: false` for
-being a session. `test/component-captures.test.ts` fails when one has gone stale.
+being a session. A run that is still up after those four is not hidden: the keys it followed are
+kept in the capture as `leftUp` (`modal` today, whose example's `await` outlives its app) and
+`capture-transcripts.ts` warns, so a component that stops answering Ctrl-C changes a committed
+file rather than passing unseen -- kept rather than failed on, because `modal` is that
+case on purpose. `test/component-captures.test.ts` fails when one has gone stale.
 The list of components is `src/lib/components.ts`, and
 `test/components.test.ts` fails on an export of `@ttylabs/sigil/components`
 that is neither a component there nor a helper with a reason.

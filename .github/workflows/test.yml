@@ -137,6 +137,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
+      # `completion-words.test.ts` runs `quoteWord()`'s output through every bash
+      # and zsh it finds. macOS has both; the Ubuntu image has bash 5 and no zsh,
+      # so without this the zsh half runs on macOS alone, and the test fails on
+      # Linux if it is still missing. Windows runs neither.
+      - name: Install zsh
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh
+
       - name: Lint
         run: pnpm lint
 

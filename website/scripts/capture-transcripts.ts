@@ -121,6 +121,13 @@ mkdirSync(componentsDir, { recursive: true });
 const components = await captureComponents();
 for (const [slug, capture] of Object.entries(components)) {
   writeFileSync(join(componentsDir, `${slug}.json`), `${JSON.stringify(capture, null, 2)}\n`);
+  // said here as well as kept in the file, for whoever is running this and will not read the diff
+  if (capture.leftUp) {
+    console.warn(
+      `  warning: ${slug}: still running after the probe's Ctrl-C, so its keys were read from a run left up ` +
+        `(${capture.leftUp.join(', ')})`
+    );
+  }
 }
 console.log(
   `  wrote ${relative(process.cwd(), componentsDir)}/  ${Object.keys(components).length} components`

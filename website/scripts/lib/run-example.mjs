@@ -284,8 +284,11 @@ function bytesOf(step) {
     if (step === 'ctrlC') {
       return '\u0003';
     }
+    if (step === 'ctrlD') {
+      return '\u0004';
+    }
     if (!(step in KEYS)) {
-      throw new Error(`no key called "${step}": use a name from KEYS, ctrlC, or { text }`);
+      throw new Error(`no key called "${step}": use a name from KEYS, ctrlC, ctrlD, or { text }`);
     }
     return KEYS[step];
   }
@@ -355,7 +358,10 @@ process.exit(0);
  * colour included (a caret or an inverted tab is only colour), and otherwise
  * did nothing.
  *
- * @param {readonly string[]} keys - The keys, by their names in `KEYS`.
+ * Also `{ stuck }`: the keys after which a run was still up once GIVE_UP Ctrl-C had been
+ * pressed, which the caller keeps with the capture.
+ *
+ * @param {readonly string[]} keys - The keys, by their names in `KEYS`, or `ctrlC` and `ctrlD`.
  */
 async function probe(keys) {
   /** How many Ctrl-C a run gets before it is left up: more than any prompt's way out takes. */
@@ -364,6 +370,8 @@ async function probe(keys) {
   const { StyledScreen } = await import('./styled-screen.ts');
   const RANK = ['none', 'change', 'cancel', 'answer'];
   const probes = {};
+  /** @type {string[]} The keys after which a run was still up when it was given up on. */
+  const stuck = [];
   let runs = 0;
 
   const screen = (bytes) => {
@@ -403,11 +411,16 @@ async function probe(keys) {
         stdin.write('\u0003');
         await advance(FRAME);
       }
+      // reported rather than left to look like a run that ended: the keys below it were
+      // read by an example that was still up, which is also still holding stdin
+      if (run.state() === 'pending' && !stuck.includes(key)) {
+        stuck.push(key);
+      }
       // and what it never read is not left for the next run's prompt to find
       while (stdin.read() !== null) {}
     }
   }
 
-  writeOut(`${JSON.stringify({ probes })}\n`);
+  writeOut(`${JSON.stringify({ probes, stuck })}\n`);
   process.exit(0);
 }

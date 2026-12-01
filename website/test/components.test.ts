@@ -190,7 +190,7 @@ describe('the select() page', () => {
     assert.deepEqual(captured.keys, [
       { effect: 'change', keys: ['up', 'down', 'home', 'end'] },
       { effect: 'answer', keys: ['enter'] },
-      { effect: 'cancel', keys: ['ctrlC'] },
+      { effect: 'cancel', keys: ['ctrlC', 'ctrlD'] },
     ]);
   });
 
@@ -199,5 +199,28 @@ describe('the select() page', () => {
 
     assert.match(output, /No answer, using us-east-1/);
     assert.match(output, /Deploying to us-east-1/);
+  });
+});
+
+describe('the keys the probe presses', () => {
+  it("should list Ctrl-D on a REPL's page, since a REPL ends on it", () => {
+    for (const slug of ['repl', 'command-repl']) {
+      assert.deepEqual(
+        componentCapture(slug).keys?.filter((row) => row.keys.includes('ctrlD')),
+        [{ effect: 'answer', keys: ['ctrlD'] }],
+        slug
+      );
+    }
+  });
+
+  it('should keep which examples were still running when the probe gave up, and name only modal', () => {
+    const left = COMPONENTS.filter((entry) => componentCapture(entry.slug).leftUp !== undefined);
+
+    // a component that stops answering Ctrl-C joins this list, in a diff somebody reads;
+    // `modal` is there for its own reason: the example's `await` outlives the app
+    assert.deepEqual(
+      left.map((entry) => entry.slug),
+      ['modal']
+    );
   });
 });
