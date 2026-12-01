@@ -34,7 +34,7 @@ import {
 } from './control.js';
 import { labelLine } from './note.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
-import { PROMPT_SYMBOLS } from './prompt.js';
+import { PROMPT_SYMBOLS } from './prompt-choice.js';
 
 export interface CheckboxProps {
   /**

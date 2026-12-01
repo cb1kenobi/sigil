@@ -48,7 +48,7 @@ import { isAbort } from './keys.js';
 import type { ModalHost } from './modal.js';
 import { unicodeSupported } from './note.js';
 import { holdInput, opaqueFill, rootOf, topLayer } from './overlay.js';
-import type { Separator } from './prompt.js';
+import type { Separator } from './prompt-choice.js';
 import { placeTooltip, type TooltipSide } from './tooltip.js';
 
 /** One thing a menu offers. */

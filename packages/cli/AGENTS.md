@@ -6090,6 +6090,10 @@ people's software and will move.
   the runtime rather than a decision about a registry. `index.ts`, `mount.ts`
   and `keys.ts` are not entries at all: they are the barrel and the plumbing,
   and what is listed is what somebody would want to _edit_.
+  SIG-399 moved the glyphs and the choice helpers out of `prompt.ts` into a module
+  of their own, so the `prompt` entry now imports `@ttylabs/sigil/components/prompt-choice`
+  and `.../field-layout` like any sibling: names moved, the entry did not, and it is
+  still one file with every prompt in it.
 - **An entry lists the classes it draws with, so the rule it has to keep is
   checkable.** A component styles itself with classes and never with colour
   props, because a prop beats a sheet per property and a colour written into a
