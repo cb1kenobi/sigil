@@ -29,7 +29,7 @@ import {
   ScrollBox,
   scrollControl,
 } from '@ttylabs/sigil/components';
-import { type Element, scrollRange } from '@ttylabs/sigil/element';
+import { type Element, scrollBy } from '@ttylabs/sigil/element';
 import { helpView } from '@ttylabs/sigil/help';
 import type { InputRouter } from '@ttylabs/sigil/input';
 import { type Context, createContext, onCleanup, useContext } from '@ttylabs/sigil/renderer';
@@ -95,8 +95,6 @@ export interface Parts {
   readonly repl: Element;
   /** What `ScrollBox()` returned, which the transcript is in. */
   readonly transcript: Element;
-  /** The column of entries inside it, which grows. */
-  readonly entries: Element;
 }
 
 /** What the help pane is told about the line. */
@@ -307,9 +305,9 @@ export function useShell(): Shell {
     const viewport = parts === undefined ? undefined : scrollControl(parts.transcript)?.viewport;
     if (viewport !== undefined) {
       const page = Math.max(1, (viewport.box?.height ?? 8) - 1);
-      const to = (viewport.scroll?.y ?? 0) + pages * page;
-      // clamped here, since nothing else is: an offset past the end draws nothing
-      viewport.scrollTo(0, Math.min(scrollRange(viewport).y, Math.max(0, to)));
+      // the box follows the end and pauses when this scrolls up, so reaching the bottom
+      // again is what resumes it
+      scrollBy(viewport, 0, pages * page);
     }
   };
 
@@ -327,17 +325,6 @@ export function useShell(): Shell {
   return {
     attach(given: Parts): void {
       parts = given;
-      // the transcript follows what is written to it. The column of entries
-      // is told when it grew, which is after the layout that made it taller
-      given.entries.onResize = () => {
-        const viewport = scrollControl(given.transcript)?.viewport;
-        if (viewport === undefined) {
-          return false;
-        }
-        const was = viewport.scroll?.y;
-        viewport.scrollTo(0, scrollRange(viewport).y);
-        return viewport.scroll?.y !== was;
-      };
       app.input?.focus.focus(given.repl);
     },
     completer: async (text, cursor, signal) => (await loading).completer(text, cursor, signal),

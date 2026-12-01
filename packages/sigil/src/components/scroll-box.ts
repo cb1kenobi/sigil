@@ -84,8 +84,14 @@ import {
   scrollRange,
 } from '../element/index.js';
 import type { KeyEvent, MouseEvent, WheelDirection } from '../input/index.js';
-import { createBranch, getOwner, type Owner, runWithOwner } from '../renderer/index.js';
-import { untrack } from '../signals/index.js';
+import {
+  createBranch,
+  createEffect,
+  getOwner,
+  type Owner,
+  runWithOwner,
+} from '../renderer/index.js';
+import { State, untrack } from '../signals/index.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
 
 /** Which axes a scroll box scrolls, and therefore which bars it draws. */
@@ -353,6 +359,27 @@ export interface ScrollBoxProps {
    * list that draws its own indicator wants.
    */
   scrollbar?: boolean;
+  /**
+   * Stay on the newest end of the content, the way `tail -f` does.
+   *
+   * What a transcript, a log or a chat wants: while the box is at the bottom, content
+   * that grows keeps the bottom in view, whether it is built from `children` or from
+   * `rows`. Scrolling up -- the wheel, a key, a dragged thumb, `scrollTo()` -- stops
+   * following, so what the reader is looking at stays where it is while lines arrive
+   * below it, and reaching the bottom again resumes. Content that shrinks leaves the
+   * box at its new end, which is the bottom, so it follows again.
+   *
+   * `true` follows from the start. A `State` is whether the box is following now: it
+   * is written as the reader scrolls, so an app that shows a `following` or `paused`
+   * label hands one over, and writing `true` goes to the end and follows while
+   * writing `false` stops. Left out, or `false`, the box never moves on its own.
+   *
+   * It follows a **vertical** end, so it is refused on `axis: 'horizontal'`. The move is
+   * made by the frame, after the layout that grew the content and before the paint,
+   * so no frame draws the old end. A bare `arrange()` dispatches nothing and does not
+   * follow -- `renderToString()` does.
+   */
+  tail?: boolean | State<boolean>;
 }
 
 /** The glyph a track cell draws. One cell, so no width arithmetic. */
@@ -661,6 +688,13 @@ export function ScrollBox(props: ScrollBoxProps): Element {
       throw new TypeError(`Expected scroll box ${name} to be a function`);
     }
   }
+  const { tail } = props;
+  if (tail !== undefined && typeof tail !== 'boolean' && !(tail instanceof State)) {
+    throw new TypeError('Expected scroll box tail to be a boolean or a State');
+  }
+  if (tail !== undefined && tail !== false && !vertical) {
+    throw new TypeError(`A scroll box follows the end of a vertical axis, not axis '${axis}'`);
+  }
   // read once, like everything else here but `rows.count`
   const { onResize, onScroll } = props;
 
@@ -757,6 +791,18 @@ export function ScrollBox(props: ScrollBoxProps): Element {
   });
   controls.set(host, control);
 
+  // following the end is a line in the viewport's `onScroll`, and its one piece of
+  // state is whether it is, held in the caller's `State` when it was given one. A
+  // plain `false` is nothing to follow with, so it installs nothing
+  const follow = tail === undefined || tail === false ? undefined : wireTail(viewport, tail);
+  // the clamp and the follow are both answers to a layout, which is the only thing
+  // that knows how far the content reaches: see `keepInRange()`
+  // the follow asked first: a clamp of the other axis in the same frame as growth
+  // writes through `onScroll`, which would read the offset against the grown range
+  // and record a pause nobody asked for
+  const keep = keepInRange(viewport, !(props.rows && props.rows.width === undefined));
+  viewport.onLayout = (): boolean => follow?.layout() === true || keep();
+
   // the viewport's two hooks are the scroll box's, and each runs the window first
   // and the caller's hook after it. That order is the contract the two props
   // document, and it is here -- in one place, owned by the box -- so that a
@@ -766,10 +812,12 @@ export function ScrollBox(props: ScrollBoxProps): Element {
   // had to learn again.
   //
   // Installed only where something listens, so a plain `children` box carries
-  // neither hook and is not collected by `arrange()` at all
-  if (sync || onScroll) {
+  // neither of these two hooks. It does carry `onLayout`, for the clamp, which costs a
+  // `scrollRange()` per box per layout
+  if (sync || onScroll || follow) {
     viewport.onScroll = (): void => {
       sync?.();
+      follow?.scrolled();
       onScroll?.(control);
     };
   }
@@ -785,6 +833,153 @@ export function ScrollBox(props: ScrollBoxProps): Element {
   }
 
   return host;
+}
+
+/**
+ * Makes a viewport follow the end of its content, until the reader scrolls away.
+ *
+ * Two halves, and each is the one place that can answer. **Hearing the content
+ * grow** is `onLayout`: a frame dispatches it after every layout, and a box built
+ * from `children` has nothing smaller to hear -- the wrapper inside the viewport is
+ * squeezed to the room there is, so its own size never moves, and the caller's child
+ * is the caller's to hook. It answers `true` where it scrolled, which lays out
+ * again before anything is drawn. **Hearing the reader** is `onScroll`, because every
+ * writer of the offset arrives there: whether the offset is at the end is the whole
+ * of whether the box is following, so a move that leaves it short pauses and one that
+ * lands on it -- which includes the box's own move to the end -- resumes.
+ *
+ * The end is read from the last layout, which `scrollRange()` is exact about and
+ * which a write does not move. Where the content grew since, a reader who scrolls
+ * to the old end is counted as following and is carried to the new one, which is
+ * what following means.
+ *
+ * @param viewport - The clipping box.
+ * @param tail - Whether to follow from the start, or the `State` that says.
+ * @returns What `onScroll` calls to record where the reader left the offset.
+ */
+function wireTail(
+  viewport: Element,
+  tail: boolean | State<boolean>
+): { layout: () => boolean; scrolled: () => void } {
+  let on = tail === true;
+  const state = tail instanceof State ? tail : undefined;
+  const following = (): boolean => (state ? untrack(() => state.get()) === true : on);
+  const atEnd = (): boolean => (viewport.scroll?.y ?? 0) >= scrollRange(viewport).y;
+
+  if (state) {
+    // an app writing `true` has no layout coming, and the box is where the reader
+    // left it: a mark is what gets a frame to ask `onLayout` again
+    createEffect(() => {
+      if (state.get() === true) {
+        untrack(() => viewport.invalidateMeasure());
+      }
+    });
+  }
+
+  return {
+    layout: (): boolean => {
+      // not an offset the clamp has not met yet: its range is `NaN`, and a follow
+      // that wrote it would read as a pause
+      const at = viewport.scroll;
+      if (!following() || (at && !(Number.isFinite(at.x) && Number.isFinite(at.y))) || atEnd()) {
+        return false;
+      }
+      viewport.scrollTo(viewport.scroll?.x ?? 0, scrollRange(viewport).y);
+      return true;
+    },
+    scrolled: (): void => {
+      // a range of `NaN` is a layout of an offset nothing could place: no answer
+      if (Number.isNaN(scrollRange(viewport).y)) {
+        return;
+      }
+      const now = atEnd();
+      if (state) {
+        if (untrack(() => state.get()) !== now) {
+          state.set(now);
+        }
+      } else {
+        on = now;
+      }
+    },
+  };
+}
+
+/**
+ * Brings a viewport scrolled past the end of its content back to the end.
+ *
+ * What stops a box drawing nothing. `scrollTo()` takes any number because it is on
+ * the element, which does not know how far its content reaches, and a layout
+ * applies the offset as written -- so a large constant, or content that shrank under
+ * a valid one, moves every row out of the clip. The range is only known once the
+ * content has been arranged, so this is asked **after a layout**, by a frame, which
+ * puts the correction before the paint: no frame draws the empty box.
+ *
+ * Here rather than in `scrollTo()`, because `scrollTo()` would clamp against the
+ * *last* layout's content -- an app that appends a line and scrolls to a large
+ * number to mean "the end" would be held one line short -- and a write is not the
+ * only way past the end, since shrinking content has no writer to ask. And here
+ * rather than in the layout engine, because the offset past the end is a thing the
+ * engine's other clipping boxes use on purpose: the text field scrolls by the whole
+ * clusters its window drops, which can leave the offset a column past the range so
+ * that no wide character is cut in half.
+ *
+ * It needs the same answer **twice**. A frame dispatches every handler against one
+ * layout, and an earlier handler may have changed the tree since -- a diff view's
+ * `onResize` rebuilds its rows and scrolls to a hunk, which is past the end of the
+ * content the layout *had*. So the first sighting of an offset past a range asks for
+ * another layout and clamps only if the next one says the same, which costs one
+ * layout in the case that is already a defect and nothing in any other.
+ *
+ * Through `scrollTo()`, the one writer, so a windowed list is re-windowed for the
+ * new offset and `onScroll` hears it. Not a box that is `display: none`, whose
+ * content laid out at nothing: its range is zero, and clamping would forget where
+ * the reader was every time it was hidden.
+ *
+ * @param viewport - The clipping box.
+ * @param across - Whether the x offset is clamped too.
+ * @returns What `onLayout` calls: whether the offset moved or a second look is
+ *   wanted, which are both a layout to ask for.
+ */
+function keepInRange(viewport: Element, across: boolean): () => boolean {
+  /** The offset and range a layout last found out of range, so a second can agree. */
+  let seen: string | undefined;
+  return (): boolean => {
+    const at = viewport.scroll;
+    if (!at || viewport.style.display === 'none') {
+      seen = undefined;
+      return false;
+    }
+    // an offset of `Infinity` lays out as a range of `NaN`, which nothing can be
+    // compared against: bring it to a number first, and the next layout has a range
+    if (!Number.isFinite(at.x) || !Number.isFinite(at.y)) {
+      seen = undefined;
+      // `NaN` is no end and goes to the start; `Infinity` is the end. An x that is
+      // not clamped (see `across`) has no end to go to either
+      const bring = (value: number, end: number): number =>
+        Number.isFinite(value) ? value : value > 0 ? end : 0;
+      viewport.scrollTo(
+        bring(at.x, across ? Number.MAX_SAFE_INTEGER : 0),
+        bring(at.y, Number.MAX_SAFE_INTEGER)
+      );
+      return true;
+    }
+    const max = scrollRange(viewport);
+    // the x range of a windowed list with no declared `rows.width` is the widest row
+    // that happens to be built, so it moves with the window and is not one to clamp to
+    const maxX = across ? max.x : Number.POSITIVE_INFINITY;
+    if (at.x <= maxX && at.y <= max.y) {
+      seen = undefined;
+      return false;
+    }
+    const now = `${at.x},${at.y},${max.x},${max.y}`;
+    if (seen !== now) {
+      seen = now;
+      return true;
+    }
+    seen = undefined;
+    viewport.scrollTo(Math.min(at.x, maxX), Math.min(at.y, max.y));
+    return true;
+  };
 }
 
 /**

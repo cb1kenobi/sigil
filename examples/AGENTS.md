@@ -1907,14 +1907,15 @@ layout places as well -- and it held without a change to `Repl`.
   line, and a line is written. `test/app.test.ts` gives each mount its own file through the
   environment context, the log browser's pattern.
 
-- **The transcript follows its newest output by hearing its own content grow.**
-  `ScrollBox` has no tail for a box built from `children`, so the column of entries has an
-  `onResize`, which a frame calls after the layout that made it taller, and scrolls the
-  viewport to `scrollRange(viewport).y`. It has to be the range: `scrollTo()` takes any
-  number, a layout does not clamp it before it draws, and an offset past the end draws
-  nothing -- measured as a blank transcript, first with a large constant and then from
-  PageDown, which clamps for the same reason. PageUp and PageDown are fallbacks, so they
-  reach the box the line is not using.
+- **The transcript follows its newest output with `ScrollBox`'s `tail` (SIG-750).** It
+  used to hear its own content grow: the column of entries had an `onResize`, which a
+  frame calls after the layout that made it taller, and scrolled the viewport to
+  `scrollRange(viewport).y`, and PageDown clamped for itself, because `scrollTo()`
+  took any number and an offset past the end drew nothing. Both halves are the scroll
+  box's now -- `tail` in both roots, and a clamp at layout -- so the shell carries no
+  range arithmetic, and PageUp pauses the follow while PageDown back to the bottom
+  resumes it. PageUp and PageDown are fallbacks, so they reach the box the line is not
+  using.
 
 - **The command tree is the app's, and it leaves out what a shell has no use for.** The
   parser adds `completion` and `schema`, a script for the user's own shell and the

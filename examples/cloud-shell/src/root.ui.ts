@@ -121,7 +121,11 @@ export function App(): Element {
   const entries = ui`<${For} each=${() => shell.entries.get()} props=${{ class: 'entries' }}>${(
     entry: Entry
   ) => ui`<${EntryView} entry=${entry} prompt=${shell.prompt} />`}</>`;
-  const transcript = ui`<${ScrollBox} props=${{ class: 'transcript' }} children=${() => entries} />`;
+  const transcript = ui`<${ScrollBox}
+    props=${{ class: 'transcript' }}
+    children=${() => entries}
+    tail=${true}
+  />`;
   const repl = ui`<${Repl}
     completer=${shell.completer}
     footer=${(line: string, cursor: number) => ui`<${Pane} help=${shell.help(line, cursor)} />`}
@@ -143,6 +147,6 @@ export function App(): Element {
     ${repl}
   </box>`;
 
-  shell.attach({ entries, repl, transcript });
+  shell.attach({ repl, transcript });
   return root;
 }

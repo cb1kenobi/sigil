@@ -307,6 +307,16 @@ for (const [syntax, root] of [
           .split('\n')
           .filter((row) => row.includes('cloud> config list')).length
       ).toBeGreaterThan(commands.length);
+      // paused, so output arriving while the reader is up does not pull them down
+      const history = shell.screen();
+      await shell.submit('config list');
+      // without the last column, which is the scrollbar's thumb and moves as the content grows
+      const rows = (screen: string): string[] =>
+        screen
+          .split('\n')
+          .slice(0, 12)
+          .map((row) => row.slice(0, -1));
+      expect(rows(shell.screen())).toEqual(rows(history));
       await shell.press(KEYS.pageDown, KEYS.pageDown, KEYS.pageDown);
       expect(shell.screen()).toMatch(/acme-assets\s+US/);
     });
