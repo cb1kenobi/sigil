@@ -2,6 +2,7 @@ import { commandLine } from '../../src/components/command-repl.js';
 import { Repl } from '../../src/components/repl.js';
 import { box, renderToLines } from '../../src/element/index.js';
 import { renderHelp } from '../../src/help/index.js';
+import { main } from '../../src/index.js';
 import { createInput } from '../../src/input/index.js';
 import { flush } from '../../src/signals/index.js';
 import { createTestTerminal, KEYS } from '../../src/testing/index.js';
@@ -43,6 +44,17 @@ function app(): Schema {
         run(): void {
           process.exitCode = 3;
         },
+      },
+      // returns data, and opts in to a serializer
+      list: {
+        format: true,
+        run(): { name: string }[] {
+          return [{ name: 'a' }, { name: 'b' }];
+        },
+      },
+      // returns nothing at all
+      nothing: {
+        run(): void {},
       },
       slow: {
         async run(): Promise<void> {
@@ -196,15 +208,126 @@ describe('commandLine()', () => {
     const err = sink();
     process.exitCode = 9;
 
-    expect(await line.run('deploy dev', { stderr: err, stdout: out })).toBe(0);
+    expect((await line.run('deploy dev', { stderr: err, stdout: out })).exitCode).toBe(0);
     expect(ran).toEqual(['deploy dev']);
-    expect(await line.run('--help', { stderr: err, stdout: out })).toBe(0);
+    expect((await line.run('--help', { stderr: err, stdout: out })).exitCode).toBe(0);
     expect(out.text()).toContain('Usage: ops');
-    expect(await line.run('boom', { stderr: err, stdout: out })).toBe(1);
+    expect((await line.run('boom', { stderr: err, stdout: out })).exitCode).toBe(1);
     expect(err.text()).toContain('it broke');
-    expect(await line.run('fail', { stderr: err, stdout: out })).toBe(3);
+    expect((await line.run('fail', { stderr: err, stdout: out })).exitCode).toBe(3);
     // and the process's is put back each time
     expect(process.exitCode).toBe(9);
+  });
+
+  it('should hand back what the command returned beside its exit code', async () => {
+    const line = await commandLine({ schema: app() });
+
+    const listed = await line.run('list', { stdout: sink() });
+    expect(listed).toEqual({
+      exitCode: 0,
+      format: undefined,
+      value: [{ name: 'a' }, { name: 'b' }],
+    });
+  });
+
+  it('should say which format wrote the value already, and still hand the value back', async () => {
+    const line = await commandLine({ schema: app() });
+    const out = sink();
+
+    const listed = await line.run('list --json', { stdout: out });
+    expect(listed.format).toBe('json');
+    expect(listed.value).toEqual([{ name: 'a' }, { name: 'b' }]);
+    expect(JSON.parse(out.text())).toEqual([{ name: 'a' }, { name: 'b' }]);
+
+    // and a line after it has no format to carry over
+    expect((await line.run('list', { stdout: sink() })).format).toBeUndefined();
+  });
+
+  it('should hand back no value where no command returned one', async () => {
+    const line = await commandLine({ schema: app() });
+    const quiet = { stderr: sink(), stdout: sink() };
+
+    // a value of the previous line is not the next line's
+    await line.run('list', { stdout: sink() });
+    for (const text of ['nothing', '--help', 'boom', 'deploy', 'fail', 'nope']) {
+      const result = await line.run(text, quiet);
+      expect(result.value, text).toBeUndefined();
+      expect(result.format, text).toBeUndefined();
+    }
+    expect((await line.run('boom', quiet)).exitCode).toBe(1);
+  });
+
+  it('should not keep the value of a nested run over the same schema when the command then fails', async () => {
+    const schema = app();
+    (schema.commands as Record<string, unknown>).relist = {
+      async run(state: ParseState): Promise<void> {
+        await main({ argv: ['list'], schema: state.schema, stdout: sink() });
+        throw new Error('then it failed');
+      },
+    };
+    const line = await commandLine({ schema });
+
+    const result = await line.run('relist', { stderr: sink() });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.value).toBeUndefined();
+  });
+
+  it('should fire an afterRun hook declared on a command and the schema once, as main() does', async () => {
+    const schema = app();
+    let fired = 0;
+    const hook = (): void => void fired++;
+    schema.hooks = { afterRun: hook };
+    (schema.commands as Record<string, { hooks?: unknown }>).list.hooks = { afterRun: hook };
+    const line = await commandLine({ schema });
+
+    const result = await line.run('list', { stdout: sink() });
+
+    expect(fired).toBe(1);
+    expect(result.value).toEqual([{ name: 'a' }, { name: 'b' }]);
+  });
+
+  it('should hand back the value for a schema whose hooks is null', async () => {
+    const schema = { ...app(), hooks: null } as unknown as Schema;
+    const line = await commandLine({ schema });
+
+    expect((await line.run('list', { stdout: sink() })).value).toEqual([
+      { name: 'a' },
+      { name: 'b' },
+    ]);
+  });
+
+  it('should keep the value and format of each line when two run at once', async () => {
+    const line = await commandLine({ schema: app() });
+
+    const running = line.run('slow');
+    await settle();
+    const listed = await line.run('list --json', { stdout: sink() });
+    finishSlow();
+    const slow = await running;
+
+    expect(listed.format).toBe('json');
+    expect(listed.value).toEqual([{ name: 'a' }, { name: 'b' }]);
+    // the slow line returned nothing, and is not told what the line that ran during it did
+    expect(slow.value).toBeUndefined();
+    expect(slow.format).toBeUndefined();
+  });
+
+  it("should call the app's own afterRun hook as well as record the value", async () => {
+    const schema = app();
+    const seen: unknown[] = [];
+    const own = ({ result }: { result: { ok: boolean; value?: unknown } }): void =>
+      void seen.push(result.ok ? result.value : 'failed');
+    schema.hooks = { afterRun: own };
+    const line = await commandLine({ schema });
+
+    expect((await line.run('list', { stdout: sink() })).value).toEqual([
+      { name: 'a' },
+      { name: 'b' },
+    ]);
+    expect(seen).toEqual([[{ name: 'a' }, { name: 'b' }]]);
+    // the caller's schema is not written to
+    expect(schema.hooks?.afterRun).toBe(own);
   });
 
   it("should leave the host's exit code when a line fails after the host ended the session", async () => {
@@ -218,7 +341,7 @@ describe('commandLine()', () => {
 
     // the line's own failure is what it resolves with, and `main()` wrote it to the process
     // before the host's code was the later write
-    expect(await running).toBe(1);
+    expect((await running).exitCode).toBe(1);
     expect(process.exitCode).toBe(130);
   });
 
@@ -230,7 +353,7 @@ describe('commandLine()', () => {
     line.end(130);
     finishSlow();
 
-    expect(await running).toBe(0);
+    expect((await running).exitCode).toBe(0);
     expect(process.exitCode).toBe(130);
   });
 
@@ -242,19 +365,19 @@ describe('commandLine()', () => {
     line.dispose();
     finishSlow();
 
-    expect(await running).toBe(1);
+    expect((await running).exitCode).toBe(1);
     expect(process.exitCode).toBe(9);
   });
 
   it('should still put the old exit code back over a failing line while the session goes on', async () => {
     const line = await commandLine({ schema: app() });
     process.exitCode = 9;
-    expect(await line.run('fail')).toBe(3);
+    expect((await line.run('fail')).exitCode).toBe(3);
     expect(process.exitCode).toBe(9);
 
     // an end before the line started is not one while it ran
     line.end(130);
-    expect(await line.run('fail')).toBe(3);
+    expect((await line.run('fail')).exitCode).toBe(3);
     expect(process.exitCode).toBe(9);
   });
 
@@ -277,14 +400,14 @@ describe('commandLine()', () => {
     expect(line.lastExitCode).toBe(0);
     await expect(line.run('halt')).rejects.toThrow('halted');
     expect(line.lastExitCode).toBe(3);
-    expect(await line.run('deploy dev')).toBe(0);
+    expect((await line.run('deploy dev')).exitCode).toBe(0);
     expect(line.lastExitCode).toBe(0);
   });
 
   it('should add exit and history only for a session, and act on it', async () => {
     const bare = await commandLine({ schema: app() });
     expect(bare.at('ex', 2).contexts.map((cmd) => cmd.name)).toEqual(['ops']);
-    expect(await bare.run('exit', { stderr: sink(), stdout: sink() })).toBe(2);
+    expect((await bare.run('exit', { stderr: sink(), stdout: sink() })).exitCode).toBe(2);
 
     const exit = vi.fn();
     const withSession = await commandLine({
@@ -292,7 +415,7 @@ describe('commandLine()', () => {
       session: { exit, history: () => ['deploy dev'] },
     });
     const out = sink();
-    expect(await withSession.run('quit', { stdout: out })).toBe(0);
+    expect((await withSession.run('quit', { stdout: out })).exitCode).toBe(0);
     expect(exit).toHaveBeenCalledTimes(1);
     await withSession.run('history', { stdout: out });
     expect(out.text()).toBe('1  deploy dev\n');

@@ -265,11 +265,6 @@ export function useShell(): Shell {
   const loading = commandLine({
     schema: cloudSchema({
       latency: env.latency,
-      present: (value) => {
-        if (current !== undefined) {
-          add(current, describeValue(value));
-        }
-      },
       world: env.world ?? createWorld(),
     }),
     // `exit` and `history` are commands of the session, added to the tree under
@@ -370,11 +365,16 @@ export function useShell(): Shell {
       current = entry;
       try {
         const line = await loading;
-        const code = await line.run(text, {
+        const { exitCode, format, value } = await line.run(text, {
           stderr: { write: (chunk: string) => void addText(entry, 'err', chunk) },
           stdout: { write: (chunk: string) => void addText(entry, 'out', chunk) },
         });
-        entry.code.set(code);
+        // a format that was selected has written the answer to stdout already, and
+        // drawing the value too would show it twice
+        if (format === undefined && value !== undefined) {
+          add(entry, describeValue(value));
+        }
+        entry.code.set(exitCode);
       } catch (error) {
         // `errorHandler` is the default, so this is a handler that threw
         addText(entry, 'err', error instanceof Error ? error.message : String(error));

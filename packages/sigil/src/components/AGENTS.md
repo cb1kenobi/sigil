@@ -17665,7 +17665,8 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   session -- a REPL's context, an app's `exit()` -- and `history` on whatever holds its
   lines, so they are added only when the caller says what those are, and a bare
   `commandLine()` runs the app's commands and `help`. `run(line, { stdout, stderr })`
-  passes SIG-745's sinks to `main()` and resolves with the exit code. **`lastExitCode`
+  passes SIG-745's sinks to `main()` and resolves with `{ exitCode, format, value }`
+  (SIG-751, below). **`lastExitCode`
   is the code a line left even when it rejected**: under `errorHandler: false` a command
   that sets `process.exitCode = 3` and throws rejects `run()`, whose `finally` has put
   the process's code back by the time a caller's `catch` runs, so the 3 was lost and
@@ -17719,6 +17720,63 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   awaits each line, so nothing is running when its loop ends, and it reports the code in
   its result rather than writing the process's. Covered by
   `test/components/command-line.test.ts`, and end to end by cloud-shell's `entry.test.ts`.
+
+- **`run()` resolves with `{ exitCode, format, value }`, and the value is what the
+  command's `run()` returned (SIG-751).** A host that wants to draw what a command
+  returned -- cloud-shell's table -- had only the exit code, so it registered an
+  `afterRun` hook on the app's schema to catch the value, which put display logic into
+  the schema and reached around `run()`. The return type changed rather than gaining a
+  second accessor: the API was unreleased, and a `lastValue` beside `lastExitCode` is
+  a slot two lines running at once would share, where a result is the line's own.
+  `lastExitCode` stays, because it answers a question the result cannot -- the code of
+  a line that **rejected**.
+
+  **The value comes from the `afterRun` seam and not from what `main()` resolves
+  with.** `main()` answers `result.value ?? state`, the parse state for a command that
+  returned nothing, so reading its return would need a test for "is this the
+  framework's bookkeeping", which a command that returns a state defeats; and it says
+  nothing about whether a format was selected. The hook is handed `result.value` as
+  `run()` returned it and the state that carries `state.format`, which is the notion of
+  a command's result "An `afterRun` hook" in `src/parser/AGENTS.md` keeps one of. So
+  `run()` hands `main()` a **copy of the schema** whose `afterRun` records both and then
+  calls the app's own hook, the way `withReplCommands()` wraps `beforeParse`: per run
+  rather than per line, so nothing is shared and the app's schema is not written to.
+  The wrapper is a different function from the app's, and `collectHooks()` dedupes by
+  identity, so a hook the app declares on a command **and** the schema would fire twice
+  (measured); the wrapper does not call it where a context in the chain declares the
+  same function, since that source has fired it. It records last, after the app's hook,
+  so a nested `main()` that was not awaited cannot leave its value as the outer's. A
+  schema hook fires once for the command that ran, last in the walk, so a nested
+  `main()` over the same schema is overwritten by the outer command; and it is
+  overwritten on a failure too, so a nested run's value does not survive a command that
+  then threw.
+
+  **What `value` is, where nothing returned one.** `undefined` for `--help`,
+  `--version`, a namespace and a parse error, where no command ran and the hook never
+  fires; for a command that threw, where the result is `ok: false`; and for one that
+  returned nothing. The last is the one that cannot be told from "no value", and a host
+  has no use for the difference: there is nothing to draw. `null` is a value, as it is
+  in the hook.
+
+  **What it is where a format was selected.** `--json` makes `main()` serialize the
+  value to the run's `stdout`, so the answer is on screen already. `value` is still
+  the command's return, **not** blanked, and `format` is the selected name (`json`),
+  `undefined` otherwise. Blanking the value would make "the data" and "the data, unless
+  a format drew it" one field with two meanings, and take the data from a host that
+  wants it beside the text -- a test, a log, a status bar. The host's rule is one
+  line, `format === undefined && value !== undefined`, and it is cloud-shell's. A
+  `format` is set whenever the command's `run()` returned, so it can be there beside a
+  non-zero `exitCode`: `afterRun` fires before the serializer, and one that cannot
+  present the value (a `Map` under `json`) leaves stdout empty and the error on stderr.
+  Nothing is drawn then either, which is what the rule wants; a command that sets
+  `process.exitCode` and returns data likewise resolves with both.
+
+  `commandRepl()` is the other caller and still resolves with `{ exitCode }`: an inline
+  REPL has no use for a value its command already printed. Covered by
+  `test/components/command-line.test.ts`, and by cloud-shell's `test/cloud.test.ts`
+  and `test/app.test.ts` for the table and `--json` end to end. The example's own
+  decision -- a serializer is `(value) => string` and a table in a transcript is an
+  element, so the host presents rather than a serializer -- is in its `cloud.ts` header.
 
 - **How an app exposes it is the function, and nothing else yet.** A `repl` command
   scaffolded by `sigil new`, or a `settings.repl` that opens it on a bare invocation,

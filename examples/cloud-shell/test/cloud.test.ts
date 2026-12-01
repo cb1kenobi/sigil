@@ -18,26 +18,24 @@ afterEach(() => {
 
 /** A command line over a world, and what its lines said. */
 async function shell(world: World = createWorld()) {
-  const presented: unknown[] = [];
   const line = await commandLine({
-    schema: cloudSchema({ present: (value) => void presented.push(value), world }),
+    schema: cloudSchema({ world }),
     session: { exit() {}, history: () => [] },
   });
   open.push(line);
 
   return {
     line,
-    presented,
     world,
-    /** Runs a line and answers with what it wrote and how it ended. */
+    /** Runs a line and answers with what it wrote, how it ended, and what its command returned. */
     async run(text: string) {
       let stdout = '';
       let stderr = '';
-      const code = await line.run(text, {
+      const { exitCode, format, value } = await line.run(text, {
         stderr: { write: (chunk) => void (stderr += chunk) },
         stdout: { write: (chunk) => void (stdout += chunk) },
       });
-      return { code, stderr, stdout };
+      return { code: exitCode, format, stderr, stdout, value };
     },
   };
 }
@@ -49,22 +47,21 @@ async function offered(line: CommandLine, text: string): Promise<string[]> {
 }
 
 describe('the command tree', () => {
-  it('should hand a list command answer to whoever presents it, and print nothing itself', async () => {
-    const { presented, run } = await shell();
+  it('should hand a list command answer back from run(), and print nothing itself', async () => {
+    const { run } = await shell();
 
     const ran = await run('compute instances list');
 
-    expect(ran).toEqual({ code: 0, stderr: '', stdout: '' });
-    expect(presented).toHaveLength(1);
-    expect(presented[0]).toEqual([
+    expect(ran).toMatchObject({ code: 0, format: undefined, stderr: '', stdout: '' });
+    expect(ran.value).toEqual([
       expect.objectContaining({ name: 'web-1', status: 'RUNNING' }),
       expect.objectContaining({ name: 'web-2', status: 'RUNNING' }),
       expect.objectContaining({ name: 'batch-1', status: 'TERMINATED' }),
     ]);
   });
 
-  it('should give the same answer as JSON on stdout, and present nothing, when --json asks', async () => {
-    const { presented, run } = await shell();
+  it('should give the same answer as JSON on stdout, and name the format, when --json asks', async () => {
+    const { run } = await shell();
 
     const ran = await run('compute instances list --json');
 
@@ -74,26 +71,27 @@ describe('the command tree', () => {
       expect.objectContaining({ name: 'web-2' }),
       expect.objectContaining({ name: 'batch-1' }),
     ]);
-    // one answer, in one place: a format owns stdout once it is selected
-    expect(presented).toEqual([]);
+    // the value comes back too, with the format that wrote it, so the shell draws nothing more
+    expect(ran.format).toBe('json');
+    expect(ran.value).toEqual(JSON.parse(ran.stdout));
   });
 
   it('should filter a list by an option that has choices', async () => {
-    const { presented, run } = await shell();
+    const { run } = await shell();
 
-    await run('compute instances list --status TERMINATED');
+    const ran = await run('compute instances list --status TERMINATED');
 
-    expect(presented).toEqual([[expect.objectContaining({ name: 'batch-1' })]]);
+    expect(ran.value).toEqual([expect.objectContaining({ name: 'batch-1' })]);
   });
 
   it('should refuse a value outside the choices, naming the option', async () => {
-    const { presented, run } = await shell();
+    const { run } = await shell();
 
     const ran = await run('compute instances list --zone mars');
 
     expect(ran.code).toBe(2);
     expect(ran.stderr).toContain('--zone');
-    expect(presented).toEqual([]);
+    expect(ran.value).toBeUndefined();
   });
 
   it('should name the required option and the required argument that are missing', async () => {
@@ -117,16 +115,18 @@ describe('the command tree', () => {
   });
 
   it('should create what it was asked to and show it in the list after', async () => {
-    const { presented, run, world } = await shell();
+    const { run, world } = await shell();
 
-    await run('compute instances create web-3 --zone europe-west1-b --machine-type e2-small');
+    const created = await run(
+      'compute instances create web-3 --zone europe-west1-b --machine-type e2-small'
+    );
 
     expect(world.instances.map((i) => i.name)).toEqual(['web-1', 'web-2', 'batch-1', 'web-3']);
-    expect(presented.at(-1)).toEqual(
+    expect(created.value).toEqual(
       expect.objectContaining({ machineType: 'e2-small', name: 'web-3', zone: 'europe-west1-b' })
     );
-    await run('compute instances list --zone europe-west1-b');
-    expect(presented.at(-1)).toEqual([
+    const listed = await run('compute instances list --zone europe-west1-b');
+    expect(listed.value).toEqual([
       expect.objectContaining({ name: 'batch-1' }),
       expect.objectContaining({ name: 'web-3' }),
     ]);

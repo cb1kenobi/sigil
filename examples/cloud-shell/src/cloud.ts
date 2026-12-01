@@ -10,11 +10,11 @@
  *
  * Every command **returns data** and the `list` and `describe` ones declare
  * `format: true`, so `--json` gives their answer as JSON on stdout, which the
- * transcript shows as text. Without it the schema's own `afterRun` hook hands the
- * same value to whoever asked to present it -- the shell, which draws an array of
- * records as a real table. That is "run() returns data, a serializer presents
- * it" with the one difference that the presenter is a hook rather than a serializer:
- * a serializer returns a string, and a table in a transcript is an element.
+ * transcript shows as text. Without it `commandLine().run()` hands the same value
+ * back to the shell, which draws an array of records as a real table. That is
+ * "run() returns data, a serializer presents it" with the one difference that the
+ * presenter is the host rather than a serializer: a serializer returns a string,
+ * and a table in a transcript is an element. The schema knows nothing of it.
  *
  * The world moves only when a command moves it, and nothing reads a clock or a
  * random number, so a test knows what a `list` prints.
@@ -117,11 +117,6 @@ export interface CloudOptions {
    * enough that the prompt is seen to be held while it runs. `0` for a test.
    */
   latency?: number;
-  /**
-   * Given what a command returned, once it has returned and no `--format` took
-   * it. The shell draws it; without one the answer is simply not shown.
-   */
-  present?: (value: unknown) => void;
   /** The world to run against. Defaults to a new one. */
   world?: World;
 }
@@ -189,11 +184,11 @@ function wait(ms: number): Promise<void> {
 /**
  * The command tree over a world.
  *
- * @param opts - The world, how long commands take, and where answers go.
+ * @param opts - The world, and how long commands take.
  * @returns The schema, which the shell runs with `commandLine()`.
  */
 export function cloudSchema(opts: CloudOptions = {}): Schema {
-  const { latency = 0, present } = opts;
+  const { latency = 0 } = opts;
   const world = opts.world ?? createWorld();
 
   return {
@@ -455,15 +450,6 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
           Object.assign(world, createWorld());
           return 'The simulated cloud is back as it started.';
         },
-      },
-    },
-    hooks: {
-      afterRun({ result, state }: { result: unknown; state: ParseState }) {
-        const run = result as { ok: boolean; value?: unknown };
-        // a format was selected, so the value is on stdout as that format already
-        if (run.ok && run.value !== undefined && state.format === undefined) {
-          present?.(run.value);
-        }
       },
     },
   };

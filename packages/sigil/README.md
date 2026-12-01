@@ -4247,7 +4247,12 @@ const line = await commandLine({
 Repl({
   completer: line.completer,
   isContinued: line.isContinued,
-  onSubmit: (text) => line.run(text, { stdout: transcript, stderr: transcript }),
+  onSubmit: async (text) => {
+    const { format, value } = await line.run(text, { stdout: transcript, stderr: transcript });
+    if (format === undefined && value !== undefined) {
+      present(value); // a table, say, from what the command returned
+    }
+  },
 });
 // a help pane: the full help for the command the line is in
 const pane = (text, cursor) => helpView({ contexts: [...line.at(text, cursor).contexts] });
@@ -4259,8 +4264,14 @@ const pane = (text, cursor) => helpView({ contexts: [...line.at(text, cursor).co
 the `usage` the inline footer draws. Called in an effect, it runs again when a module
 the line named has been read. `run(line, { stdout, stderr })` runs the line through
 `main()` with its output sent where it is told -- see `stdout` under `main(opts)` -- and
-resolves with the exit code; `lastExitCode` keeps the one a line left even when it
-rejected, which it does only where `errorHandler` is `false`. `session` adds `exit` (`quit`) and `history`, acting on
+resolves with `{ exitCode, format, value }`: the exit code, what the command's `run()`
+returned, and the output format the line selected, if any. `value` is `undefined` where
+no command ran (`--help`, a parse error), where it threw, and where it returned nothing.
+Where `--json` or another format was selected, `main()` wrote the serialized `value` to
+`stdout` -- or reported to `stderr` why it could not, with a non-zero `exitCode` -- and
+`format` names it, so a host that draws `value` itself checks `format === undefined`
+first. A command that set `process.exitCode` and returned data resolves with both. `lastExitCode` keeps the code a line left even when
+it rejected, which it does only where `errorHandler` is `false`. `session` adds `exit` (`quit`) and `history`, acting on
 it; without one a line runs the app's commands and `help`. `commandRepl()` is
 `repl()` over this, so the two cannot come to disagree.
 
