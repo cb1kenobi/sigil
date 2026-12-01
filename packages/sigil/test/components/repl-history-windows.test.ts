@@ -184,6 +184,7 @@ describe('a history on Windows', () => {
   it.each([
     ['windows', 'EPERM'],
     ['windows', 'EBUSY'],
+    ['windows', 'EACCES'],
     ['linux', 'EPERM'],
     ['linux', 'ENOTSUP'],
     ['linux', 'EXDEV'],

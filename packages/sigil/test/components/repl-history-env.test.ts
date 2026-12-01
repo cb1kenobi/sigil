@@ -150,6 +150,12 @@ describe('replHistoryFile() and the variable', () => {
     );
   });
 
+  it('should read null options as none, for a caller without types', () => {
+    expect(replHistoryFile('sigil-hist-app', null as never)).toBe(
+      state('sigil-hist-app', 'history')
+    );
+  });
+
   it('should refuse a variable name that is not one', () => {
     expect(() => replHistoryFile('sigil-hist-app', { env: 'NOT A NAME' })).toThrow(TypeError);
   });

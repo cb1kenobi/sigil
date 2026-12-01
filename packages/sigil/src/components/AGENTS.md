@@ -17564,8 +17564,17 @@ is where a schema meets it.
   name is taken, **with its content from the first instant the name exists**, so no waiter
   reads an empty lock made by this version. The temporary file is made once per `locked()`
   call and not per poll, so the waiter's loop costs one `link` where it cost one `open`, and
-  it is removed in a `finally`, so a throw leaves nothing. mtime is the temporary file's,
-  written an instant earlier, so staleness is unchanged.
+  it is removed in a `finally`, so a throw leaves nothing. **A hard link keeps the times of the
+  file it links, which is the trap in that:** the lock's mtime is when the temporary file was
+  last written and not when the lock was made, so a waiter that got the lock after three
+  seconds of waiting held one the next waiter's look found already stale and deleted by its
+  token -- reproduced by review with two real processes behind a dead one's lock, the second
+  entering while the first was inside. Found by the review of this change and not by the
+  suite, whose clock is fake and whose mtimes are not. The staged file is therefore touched
+  again whenever it is older than `STAGE_FRESH`, 50 ms, before a link is tried, so a lock is at
+  most that much older than it is, out of the three seconds its holder is promised; touching
+  the lock after the link would leave a window in which it is stale and carries the right
+  token. `should not be born stale` pins it and fails with the touch removed.
   **What it does not rest on.** Anything but `EEXIST` from the link goes to the old
   create-then-write, `createLock()`, which reads each answer correctly for itself: `EPERM`,
   `ENOTSUP` or `EXDEV` where the file system has no hard links (FAT, some network shares),
@@ -17573,13 +17582,26 @@ is where a schema meets it.
   answers the link as it answers the create. The worst a link that does not work costs is the
   empty moment it was there to remove, which is the state before this entry and not a new
   one; it is not remembered across calls, so such a directory pays a failed `link` per lock.
+  **What it costs.** Seven calls for an uncontended lock cycle where there were five --
+  open, write, close, link and unlink of the staged file, then the release's read and
+  unlink -- measured by review at about 300 microseconds against 80 on APFS over 5,000
+  cycles, once per appended line, which is nothing beside a person typing; and the staged
+  file's removal happens while the lock is held, retried for up to a quarter of a second,
+  inside the three seconds the holder is promised. Not measured on Windows under a scanner,
+  where each of those calls is the slow part and `STALE_LOCK`'s margin is the number to
+  watch: `packages/cli/test/repl-history.test.ts` prints the trim's time on all nine jobs.
+  **The staged file lives from the call to the lock**, up to the five seconds a waiter
+  waits, so a process killed while it waits -- the loop is synchronous, a signal is delivered
+  after it -- leaves `<file>.<token>.tmp` behind. It holds a token and nothing else, is
+  `0o600`, and nothing reads or sweeps it; one in a rare kill is the cost, and a sweep of
+  old ones on load is the follow-up if it is ever seen.
   **What is checked and what is not.** Verified on the machine this was written on (macOS,
   APFS: `link` is `EEXIST` over an existing name, the lock reads `nlink` 2 and then 1, the
   mode is `0o600`). Linux and Windows are **reasoned from their semantics and run by CI**,
   not here: `link(2)` is `EEXIST` on every Linux file system that supports it, and libuv's
   `uv_fs_link` is `CreateHardLinkW` on NTFS, whose `ERROR_ALREADY_EXISTS` is `EEXIST`; a
   scanner's refusals are the set `contended()` already reads. `repl-history-windows.test.ts`
-  forces `win32` and `linux` and the five codes above over a mocked `link`.
+  forces `win32` and `linux` and each of the refusals above over a mocked `link`.
   **What stays open.** An empty lock can still be made by something that is not this
   version: a process from before SIG-756 or this entry, a crash between the two calls of
   `createLock()` (the fallback), and a lock left by either. A waiter that finds one stale still
@@ -17616,6 +17638,8 @@ is where a schema meets it.
   name with nothing ASCII in it has **no** derived variable -- the app names one or there is
   no switch -- rather than a `_HISTORY` shared by every such app. Not unique, since `a-b` and
   `a_b` meet: an app name is not an identifier and a collision needs two apps with those names.
+  Nor is it kept off variables that mean something else: an app called `node-repl` derives
+  `NODE_REPL_HISTORY`, which is Node's own, and gets `{ env }` or the collision.
   **The app's name for it is `{ env }` on a second argument that is a string today:**
   `replHistoryFile(name, file = 'history')` is now `(name, options: string | { file?, env? })`,
   so `replHistoryFile('mycli', 'other')` is what it was and `{ file, env }` is the new shape.

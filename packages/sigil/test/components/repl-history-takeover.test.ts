@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -35,8 +36,9 @@ const hooks = vi.hoisted(() => ({
   afterLockStat: undefined as (() => void) | undefined,
   /** Runs once, instead of the next unlink of a lock, and may throw. */
   beforeLockUnlink: undefined as (() => void) | undefined,
-  /** When set, the next write to a lock's descriptor throws this. */
+  /** When set, the next write to a descriptor throws this, after `writeSkips` that succeed. */
   writeFails: undefined as string | undefined,
+  writeSkips: 0,
   /** The fake times at which a lock was deleted. */
   deleted: [] as number[],
   /** What each lock held in the instant its name came to exist, however it was made. */
@@ -93,8 +95,13 @@ vi.mock('node:fs', async (original) => {
       return result;
     }) as typeof actual.openSync,
     writeSync: ((...args: Parameters<typeof actual.writeSync>) => {
-      const code = hooks.writeFails;
-      hooks.writeFails = undefined;
+      let code = hooks.writeFails;
+      if (code !== undefined && hooks.writeSkips > 0) {
+        hooks.writeSkips -= 1;
+        code = undefined;
+      } else {
+        hooks.writeFails = undefined;
+      }
       if (code !== undefined) {
         throw Object.assign(new Error(code), { code });
       }
@@ -118,6 +125,7 @@ beforeEach(() => {
   hooks.afterLockStat = undefined;
   hooks.beforeLockUnlink = undefined;
   hooks.writeFails = undefined;
+  hooks.writeSkips = 0;
   hooks.deleted = [];
   hooks.atCreation = [];
   hooks.linkFails = undefined;
@@ -229,6 +237,61 @@ describe('a lock that cannot be written to', () => {
     expect(errors).toHaveLength(1);
     expect(readFileSync(file, 'utf8')).toBe('"one"\n');
     expect(existsSync(`${file}.lock`)).toBe(false);
+    // and the file the token was being written to is not left behind either
+    expect(readdirSync(join(file, '..'))).toEqual([basename(file)]);
+  });
+
+  it('should be removed where it was made by create and write and the write failed', () => {
+    const file = join(tempDir('sigil-history-full-fallback-'), 'history');
+    const errors: unknown[] = [];
+    // the link is refused, so the lock is made in place, and the write into it is the
+    // second one: the first was the staged file's
+    hooks.linkFails = 'ENOTSUP';
+    hooks.writeSkips = 1;
+    hooks.writeFails = 'ENOSPC';
+
+    createHistory({ file, onError: (error) => errors.push(error) }).add('one');
+
+    expect(errors).toHaveLength(1);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(readdirSync(join(file, '..'))).toEqual([basename(file)]);
+  });
+});
+
+describe('a lock made after a wait', () => {
+  it("should not be born stale: its age is the lock's and not the wait's", () => {
+    const file = join(tempDir('sigil-history-born-stale-'), 'history');
+    const lock = `${file}.lock`;
+    // a dead process's lock, young: the waiter has to wait it out, three seconds of the
+    // fake clock, before the lock is its to take
+    writeFileSync(lock, 'dead');
+    let age = Number.NaN;
+    hooks.afterAppend = () => {
+      age = Date.now() - statSync(lock).mtimeMs;
+    };
+
+    createHistory({ file }).add('one');
+
+    // a hard link keeps the times of the file linked, which was made when the call began
+    // -- so the lock was three seconds old as it was taken, and the next waiter that
+    // looked took it over from a holder that had only just begun
+    expect(age).toBeLessThan(500);
+  });
+
+  it('should leave nothing behind when it gives up waiting', () => {
+    const file = join(tempDir('sigil-history-gave-up-'), 'history');
+    const lock = `${file}.lock`;
+    writeFileSync(lock, 'taker');
+    // a live holder for the whole of the wait: a lock from the future is never stale
+    const future = new Date(Date.now() + 600_000);
+    utimesSync(lock, future, future);
+    const errors: unknown[] = [];
+
+    createHistory({ file, onError: (error) => errors.push(error) }).add('one');
+
+    expect(errors).toHaveLength(1);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(readdirSync(join(file, '..')).sort()).toEqual([basename(file), basename(lock)]);
   });
 });
 

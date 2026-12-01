@@ -61,6 +61,7 @@ import {
   readSync,
   statSync,
   unlinkSync,
+  utimesSync,
   writeSync,
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -144,6 +145,19 @@ const BUSY_WAIT = 2000;
  * alone (SIG-756) -- but it is still what bounds how long a release holds the thread.
  */
 const RELEASE_WAIT = 1000;
+
+/**
+ * How old the staged file may be when it is linked, in ms.
+ *
+ * A hard link does not touch the file's times, so a lock made from a file staged when the
+ * call began would carry the age of the call and not of the lock: a waiter that got it
+ * after three seconds would hold a lock that was already stale to the next one, which
+ * deletes it by its token while its holder is working. The staged file is touched again
+ * when it is older than this, so a lock is at most this much older than the moment it was
+ * made, which comes out of the three seconds its holder is promised and is small beside
+ * them.
+ */
+const STAGE_FRESH = 50;
 
 /** How often a waiter looks at whether the lock it waits for is stale, in ms. */
 const LOOK_EVERY = 500;
@@ -252,7 +266,8 @@ export function replHistoryFile(
   name: string,
   options: string | ReplHistoryFileOptions = 'history'
 ): string | undefined {
-  const { file = 'history', env } = typeof options === 'string' ? { file: options } : options;
+  const { file = 'history', env } =
+    typeof options === 'string' ? { file: options } : (options ?? {});
   const variable = replHistoryEnv(name, env);
   const value = variable === undefined ? undefined : process.env[variable];
   if (value === undefined) {
@@ -492,10 +507,22 @@ function locked(file: string, wait: number, fn: () => void): boolean {
   /** The file the lock is linked from. It is removed as soon as the lock is had. */
   const staged = stage(file, token);
   let removed = false;
+  /** When the staged file's times were last set. */
+  let touched = Date.now();
   /** When the lock was last looked at for age. A stat per poll is most of what a waiter costs. */
   let looked = 0;
   try {
     for (;;) {
+      if (Date.now() - touched > STAGE_FRESH) {
+        touched = Date.now();
+        try {
+          const now = new Date();
+          utimesSync(staged, now, now);
+        } catch {
+          // linked as it is: a lock that reads older than it is costs a waiter its
+          // holder's time, which is no reason not to try for it
+        }
+      }
       if (linkLock(lock, token, staged)) {
         removeStaged(staged);
         removed = true;
