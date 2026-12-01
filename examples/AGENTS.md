@@ -973,6 +973,14 @@ screen of code.
   JSX root fails the follow and the wheel tests for that root, and `F` that only
   stops fails the follow test.
 
+- **Sabotage, SIG-387: six, none survived.** `lineClass` dropped from the pager fails the
+  level-role test; `tail` dropped fails the follow, the filtered-follow and the wheel
+  tests; `maxLines` dropped fails the three cap tests; the effect that calls
+  `accept()` dropped fails the level and the pod tests; the title's line count not
+  written after an append fails the cap and the file tests; and `append()` dropped
+  fails the follow, the filter and the cap tests. The old pass above is the
+  `ListView`'s and its entries that name a list are history.
+
 - **A pod in trouble is coloured across its whole row, by the table's
   `rowClass` (SIG-388).** `resourceClass()` in `src/browser.ts` gives a
   `CrashLoopBackOff` pod `sigil-error` and a `Pending` or `ContainerCreating` one

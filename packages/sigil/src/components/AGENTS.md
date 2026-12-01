@@ -10007,6 +10007,26 @@ does.
   between them, and the ticket's "or records why one does not belong" is this sentence
   for the cursor. The README and the example's entry say so.
 
+  **Twenty-one sabotages, twenty caught after five tests were added, and one that
+  cannot be.** A trim that keeps the rows', the shown list's, the first-row table's or
+  the matches' old numbers; no re-anchor of a reader who is not following; a refold that
+  re-anchors while following; a search not extended by an append; `accept` ignored;
+  `dress()` not taking off the old line's classes; the gutter not widened; `F` claimed
+  without a tail; Escape undoing the filter before the search; a bad pattern replacing
+  the filter in force; an empty `append('')` adding a blank line; the gutter and
+  `lineClass` counting from what is held instead of from the first line; a refilter
+  forgetting the current match, and one that lands at the end where the reader's line is
+  hidden; `tail` not passed to the box; an `append()` that does not `resync()`; and
+  `maxLines` ignored at open. The widened gutter, the bad pattern, the absolute index and
+  the kept match each survived the first pass and each has the test that catches it now.
+  What survived and stays: **`resync()` in `refilter()`**. A filter that grows the count
+  from under the window to over it, through `renderToLines()` and through a `page()`
+  screen, draws every line with the call removed, and so does the log browser's `L`. The
+  window is told the count by some other path in each of them and which one was not
+  chased. The scroll box's contract is that a count that moved is said, and a refilter
+  is where it moves, so the call stays; a case where the window does not hear it is a
+  test that belongs here.
+
   **Not done:** carrying the input's colour through (a role per line instead);
   incremental search; `-F` (quit when it fits on one screen); marks; `&!pattern`, which
   `less` has and a caller can write with `accept()`; an `append()` that takes a half
