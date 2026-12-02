@@ -7,10 +7,10 @@
  * tests ask it things as a program would.
  */
 
-import { bodyOf, lift } from './lift.ts';
+import { lift } from './lift.ts';
 import { quietExperimental } from './quiet.ts';
 import { describe, kind, properties, resolve } from './runtime.ts';
-import { declarations, declaredNames, lexicalNames, scan } from './scan.ts';
+import { bodyOf, declarations, declaredNames, lexicalNames, scan } from './scan.ts';
 import { strip, TypeScriptError } from './strip.ts';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';

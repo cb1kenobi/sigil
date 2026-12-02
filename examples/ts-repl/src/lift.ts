@@ -15,7 +15,7 @@
  * message rather than guessed at.
  */
 
-import { declarations, patternNames, scan } from './scan.ts';
+import { bodyOf, declarations, patternNames, scan } from './scan.ts';
 
 /**
  * Rewrites the declarations at the top level of some code into assignments.
@@ -79,39 +79,14 @@ export function lift(js: string): string {
     });
   }
   let out = js;
-  for (const edit of edits.sort((a, b) => b.at - a.at)) {
+  // from the end, and at one place the later edit first: a `;` ending a body goes in
+  // after the declaration that starts straight after the brace has been rewritten
+  const order = edits.map((edit, index) => ({ edit, index }));
+  order.sort((a, b) => b.edit.at - a.edit.at || b.index - a.index);
+  for (const { edit } of order) {
     out = out.slice(0, edit.at) + edit.text + out.slice(edit.at + edit.remove);
   }
   return out;
-}
-
-/**
- * The body of a function or a class declaration: from the first `{` at the top level
- * after its keyword to just past the `}` that closes it. Its parameters and an `extends`
- * call are inside a bracket, so the first braces at the top level are the body's own.
- *
- * @param skeleton - The scan's skeleton of the code.
- * @param from - Where the keyword ends.
- * @param depth - The scan's bracket depth at each character.
- * @returns The range, or `undefined` where the body is not closed.
- */
-export function bodyOf(
-  skeleton: string,
-  from: number,
-  depth: readonly number[]
-): { start: number; end: number } | undefined {
-  let start: number | undefined;
-  for (let i = from; i < skeleton.length; i++) {
-    if (depth[i] !== 0) {
-      continue;
-    }
-    if (start === undefined && skeleton[i] === '{') {
-      start = i;
-    } else if (start !== undefined && skeleton[i] === '}') {
-      return { start, end: i + 1 };
-    }
-  }
-  return undefined;
 }
 
 /** The declarators of a declaration, as ranges of the code, split at the commas not inside a bracket. */

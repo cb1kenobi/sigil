@@ -1,4 +1,4 @@
-import { isContinued } from '../src/scan.ts';
+import { declaredNames, isContinued, lexicalNames } from '../src/scan.ts';
 import { createSession, referenceAt, type Session } from '../src/session.ts';
 import { TypeScriptError } from '../src/strip.ts';
 import { types } from 'node:util';
@@ -99,6 +99,25 @@ describe('running a line', () => {
     expect(await evaluate('typeof one')).toBe('function');
     expect(await evaluate('typeof two')).toBe('function');
     expect(await evaluate('typeof Three')).toBe('function');
+  });
+
+  it('should lift a declaration that follows a function or class body on the same line', async () => {
+    // with no `;` after the brace, the `const` used to be read as part of the function's
+    // statement, left a local of the wrapper, and gone by the next line
+    await evaluate('function g() { return 1 } const viaG = await g()');
+    await evaluate('class H { v = 2 } let viaH = await Promise.resolve(new H().v)');
+    // and with nothing at all between the brace and the keyword
+    await evaluate('function k() { return 3 }var viaK = await k()');
+
+    expect(await evaluate('[viaG, viaH, viaK]')).toEqual([1, 2, 3]);
+    expect(await evaluate('[typeof g, typeof H, typeof k]')).toEqual([
+      'function',
+      'function',
+      'function',
+    ]);
+    // and without an `await`, completion and shadowing see it too
+    expect(declaredNames('function f() {} const x = 1')).toEqual(['f', 'x']);
+    expect(lexicalNames('class C {} let y = 2')).toEqual(['C', 'y']);
   });
 
   it('should wait for an await followed by a bracket on a line that also declares a function or class', async () => {

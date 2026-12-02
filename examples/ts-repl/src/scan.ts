@@ -144,7 +144,10 @@ export interface Declaration {
   readonly start: number;
   /** Where the keyword ends and what it declares begins. */
   readonly after: number;
-  /** Where the statement ends: its `;`, a line break at the top level, or the end. */
+  /**
+   * Where the statement ends: its `;`, a line break at the top level, or the end -- and for
+   * a function or a class, the brace that closes its body.
+   */
   readonly end: number;
 }
 
@@ -171,20 +174,59 @@ export function declarations(found: Scan): Declaration[] {
     if (boundary && depth[i] === 0) {
       const match = START.exec(skeleton.slice(i));
       if (match !== null) {
-        let end = i + match[0].length;
-        while (end < skeleton.length && !(depth[end] === 0 && /[;\n]/.test(skeleton.charAt(end)))) {
-          end++;
-        }
+        const after = i + match[0].length;
         const word = match[0].trim().split(/\s+/).at(-1) as Declaration['keyword'];
-        out.push({ after: i + match[0].length, end, keyword: word, start: i });
+        // a function or a class declaration ends at its body's brace, and what follows it
+        // on the line is a statement of its own: `function f() {} const x = await f()`
+        const body =
+          word === 'function' || word === 'class' ? bodyOf(skeleton, after, depth) : undefined;
+        let end = body?.end ?? after;
+        if (body === undefined) {
+          while (
+            end < skeleton.length &&
+            !(depth[end] === 0 && /[;\n]/.test(skeleton.charAt(end)))
+          ) {
+            end++;
+          }
+        }
+        out.push({ after, end, keyword: word, start: i });
         i = end - 1;
-        boundary = false;
+        boundary = body !== undefined;
         continue;
       }
     }
     boundary = depth[i] === 0 && (char === ';' || char === '}');
   }
   return out;
+}
+
+/**
+ * The body of a function or a class declaration: from the first `{` at the top level
+ * after its keyword to just past the `}` that closes it. Its parameters and an `extends`
+ * call are inside a bracket, so the first braces at the top level are the body's own.
+ *
+ * @param skeleton - The scan's skeleton of the code.
+ * @param from - Where the keyword ends.
+ * @param depth - The scan's bracket depth at each character.
+ * @returns The range, or `undefined` where the body is not closed.
+ */
+export function bodyOf(
+  skeleton: string,
+  from: number,
+  depth: readonly number[]
+): { start: number; end: number } | undefined {
+  let start: number | undefined;
+  for (let i = from; i < skeleton.length; i++) {
+    if (depth[i] !== 0) {
+      continue;
+    }
+    if (start === undefined && skeleton[i] === '{') {
+      start = i;
+    } else if (start !== undefined && skeleton[i] === '}') {
+      return { start, end: i + 1 };
+    }
+  }
+  return undefined;
 }
 
 /**
