@@ -1,5 +1,7 @@
 import { guides } from '../src/lib/guides.ts';
 import { headingsOf, parseMarkdown } from '../src/lib/markdown-doc.ts';
+import { modulePages } from '../src/lib/module-data.ts';
+import { moduleHref } from '../src/lib/modules.ts';
 import { guideHref } from '../src/lib/nav.ts';
 import { optionNames, optionRows, remarkOptionAnchors } from '../src/lib/reference-options.ts';
 import { referenceDocs, referenceHref } from '../src/lib/reference.ts';
@@ -32,6 +34,7 @@ function anchorsOf(source: string, reference: boolean): Set<string> {
 
 const pages = new Map<string, Set<string>>([
   ...guides().map((g) => [guideHref(g.slug), anchorsOf(g.source, false)] as const),
+  ...modulePages().map((m) => [moduleHref(m.entry.slug), anchorsOf(m.source, false)] as const),
   ...referenceDocs().map((d) => [referenceHref(d.slug), anchorsOf(d.body, true)] as const),
 ]);
 
@@ -96,7 +99,11 @@ describe('search records', () => {
 
   it('should mark the commands and options as names and nothing else', () => {
     for (const record of records) {
-      assert.equal(record.symbol === true, record.kind !== 'guide', record.url);
+      assert.equal(
+        record.symbol === true,
+        record.kind !== 'guide' && record.kind !== 'module',
+        record.url
+      );
     }
   });
 });

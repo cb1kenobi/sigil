@@ -2075,9 +2075,10 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
     to the segmenter. A string of one code unit is one cluster now, without
     asking. That took 1.5 to 2 ms off the p50, about 16%, with the bytes
     unchanged. See "One code unit is one cluster" in `src/width`.
-  - **A live `DataTable` rebuilds every row on screen on every update** (SIG-378),
+  - **A live `DataTable` rebuilt every row on screen on every update** (SIG-378),
     because a replaced item rebuilds its row. The table alone was 6.8 ms of the
-    frame.
+    frame. Fixed, and not the way the ticket first read: see "The table's share"
+    below.
   - **A live chart builds a new element for every segment of every row on every
     sample** (SIG-379). The charts alone were 6.2 ms. Its texts are rewritten in
     place now, and the charts alone had fallen to about 2.6 ms by then through
@@ -2090,8 +2091,49 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
     moved to 22.1 MiB in between; the figures are under "Stylesheets and the
     cascade" in `src/style` and "Layout" in `src/layout`, and the table above
     is left as it was measured.
-  - **Porting the monitor onto the components waits for SIG-378 and SIG-379**
-    (SIG-383). Today the port would make it about three times slower per frame.
+  - **Porting the monitor onto the components waited for SIG-378 and SIG-379**
+    (SIG-383), which are both done. When this was written the port would have made it about three times
+    slower per frame.
+
+- **The table's share (SIG-378), and what the fix had to be.** `createStress({ charts:
+  false })` is the table alone and `benchmark.js` runs it as a third workload, `table`.
+  Interleaved with the code before the change, five runs each, on node 24.18.0 on an
+  Apple M5 Pro with a load average of 10 to 30 from other builders (so a busy
+  machine's figures; allocation is `n/a` on 24):
+
+  | workload, frame after frame | before                    | after           |
+  | --------------------------- | ------------------------- | --------------- |
+  | table alone, p50            | 3.78 to 4.32 ms           | 1.76 to 2.10 ms |
+  | table alone, p99            | 6.80 to 9.12 ms           | 2.68 to 3.57 ms |
+  | table alone, elements       | 627 changed, 630 restyled | 0 and 0         |
+  | table alone, GC             | 10% of the time           | 5%              |
+  | stress (with charts), p50   | 5.98 to 6.29 ms           | 4.23 to 4.57 ms |
+  | stress, elements            | 898 changed, 930 restyled | 447 and 476     |
+
+  One run of the stress workload before was 13.8 ms and two after were 7.5 and 8.4 ms,
+  which is the load. The stress screen's remaining 447 changed are the four charts, and are
+  SIG-379's. The ceilings in `stress.test.js` did not move: every count it holds is
+  the same to the byte, because none of them counts what was built -- they count
+  what a frame **writes** and what is on screen, which the change leaves alone. What
+  does separate the table is the elements a frame changes and restyles, so
+  `should write a reading into the rows on screen, building and restyling none` holds
+  them for the table alone at 60 each, a tenth of the rebuild: zero has no "about
+  twice", and the sabotage that makes the table's hook decline fails it with 627.
+
+  **The first fix was the ticket's and it measured nothing.** Updating a replaced
+  row's cells in place and keeping the scroll box's rows keyed changed 44 elements
+  instead of 627, halved the GC and left the frame at 4.05 ms, because the re-sort
+  still moved the slots and a moved child restyles every row in the window
+  (`touchChildren()` marks the parent's subtree). Sorted by pid, where nothing moves,
+  the same hook made the frame half as long. Which is the finding: **the cost of a
+  re-sorted live list is moving rows, and the cost of a replaced one is building
+  them**, and only doing neither is fast. See the list view's entry in
+  `src/components`.
+
+  What is left of the table's 1.8 ms is whole-tree layout on a changed text (SIG-771)
+  and `DataTable`'s measuring of rows it has not seen, per the profile: `layoutInto`
+  about 38%, `measureUncached` and `makeItem` the top of it, then the table's own
+  `measure()` at about 15%.
 
 ### A frame writes back what the restyler settled (SIG-392)
 

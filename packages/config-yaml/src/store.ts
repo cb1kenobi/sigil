@@ -16,7 +16,7 @@ import {
   type WritableConfigStore,
   type WriteOptions,
 } from '@ttylabs/sigil/config';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import { expand } from '@ttylabs/sigil/paths';
 import { Document, LineCounter, parseDocument, type ToStringOptions } from 'yaml';
@@ -236,7 +236,7 @@ export function yaml(path: string, opts: YamlStoreOptions = {}): WritableConfigS
     }
 
     if (!isPlainObject(held)) {
-      throw new Error(__`${escapeControls(source)} must hold an object`);
+      throw new CLIError(__`${escapeControls(source)} must hold an object`);
     }
 
     applyInto(doc, current, held, read);

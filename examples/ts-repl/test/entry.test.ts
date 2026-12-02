@@ -1,0 +1,146 @@
+import { ctrl, runOnTerminal } from '@ttylabs/sigil/testing';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+
+/**
+ * What only the entry can show: the whole process, over a terminal on stdin and stdout
+ * and over a pipe, with the state directory pointed somewhere that is removed.
+ *
+ * The experimental warnings are the first of those. `stripTypeScriptTypes()` and the
+ * dynamic `import()` a script is given each warn once on stderr, and a warning in the
+ * middle of a prompt is the thing a REPL cannot have: `stderr` is asserted empty over a
+ * session that uses both.
+ */
+
+const dir = resolve(import.meta.dirname, '..');
+const entry = join(dir, 'src', 'index.ts');
+
+/** The state directory every run here keeps its history in. */
+const state = mkdtempSync(join(tmpdir(), 'sigil-ts-repl-entry-'));
+afterAll(() => {
+  rmSync(state, { force: true, maxRetries: 5, recursive: true });
+});
+
+describe('the entry over a terminal', () => {
+  it('should run lines, complete, say what is under the caret, and end on Ctrl-D', async () => {
+    const home = mkdtempSync(join(state, 'run-'));
+    const running = runOnTerminal({
+      columns: 100,
+      cwd: home,
+      env: { XDG_STATE_HOME: home },
+      rows: 30,
+      run: entry,
+      stdin: true,
+    });
+    try {
+      await running.waitFor(/TypeScript on Node v\d+/, { timeout: 20_000 });
+      await running.press(...'const answer: number = 41', '\r');
+      await running.waitFor(/undefined/, { timeout: 20_000 });
+
+      // the footer is the running program's: the name under the caret
+      await running.press(...'answer');
+      await running.waitFor(/answer: number/, { timeout: 20_000 });
+      await running.press(...' + 1', '\r');
+      await running.waitFor(/^42$/m, { timeout: 20_000 });
+
+      // a top-level await, and the dynamic import a script is given, which warns the
+      // first time and must not here
+      await running.press(...'(await import("node:path")).sep.length', '\r');
+      await running.waitFor(/^1$/m, { timeout: 20_000 });
+
+      await running.press(ctrl('d'));
+      const ran = await running;
+
+      expect(ran.err, 'nothing on stderr: no experimental warning reached the screen').toBe('');
+      expect(ran.code, 'Ctrl-D is end of input').toBe(0);
+      expect(running.screen.alternate, 'it is inline: there is no alternate screen').toBe(false);
+      const history = readFileSync(join(home, 'ts-repl', 'history'), 'utf-8')
+        .trim()
+        .split('\n');
+      expect(history.map((entry) => JSON.parse(entry) as string)).toContain(
+        'const answer: number = 41'
+      );
+    } finally {
+      running.kill();
+    }
+  }, 60_000);
+});
+
+describe('the entry over a pipe', () => {
+  /** Runs the entry with `input` on stdin and no terminal at either end. */
+  function pipe(input: string, args: string[] = []) {
+    const home = mkdtempSync(join(state, 'pipe-'));
+    return spawnSync(process.execPath, [entry, ...args], {
+      cwd: home,
+      encoding: 'utf-8',
+      env: { ...process.env, XDG_STATE_HOME: home },
+      input,
+      timeout: 30_000,
+    });
+  }
+
+  it('should read lines and print what they came to, with no prompt and no banner', () => {
+    const ran = pipe(
+      [
+        'const x: number = 41',
+        'x + 1',
+        'function f(a: number) {',
+        '  return a * 2',
+        '}',
+        'f(21)',
+        'const r = await Promise.resolve({ a: 1 })',
+        'r',
+        '.help',
+      ].join('\n')
+    );
+
+    expect(ran.stderr).toBe('');
+    expect(ran.status).toBe(0);
+    const lines = ran.stdout.split('\n');
+    expect(lines.slice(0, 6)).toEqual([
+      'undefined',
+      '42',
+      'undefined',
+      '42',
+      'undefined',
+      '{ a: 1 }',
+    ]);
+    expect(ran.stdout).not.toContain('TypeScript on Node');
+    expect(ran.stdout).toContain('.exit');
+  });
+
+  it('should print a promise that never settles and carry on, where waiting would end the process', () => {
+    const ran = pipe('new Promise(() => {})\n({ then() {} })\n2 + 2\n');
+
+    // what `util.inspect()` says of a promise differs between Node versions (22 adds its
+    // async id symbols), so what is asked is that it is a pending promise, then a thenable,
+    // and that the line after them ran
+    expect(ran.stdout).toMatch(
+      /^Promise \{\s*<pending>[^]*\}\n\{ then: \[Function: then\] \}\n4\n$/
+    );
+    expect(ran.stderr).toBe('');
+    expect(ran.status).toBe(0);
+  });
+
+  it('should say what a line did wrong on stderr and go on', () => {
+    const ran = pipe('nope\nenum E { A }\n1 + 1\n');
+
+    expect(ran.stdout).toBe('2\n');
+    expect(ran.stderr).toMatch(/^Uncaught ReferenceError: nope is not defined\n/);
+    expect(ran.stderr).toMatch(/enum is not supported/);
+    expect(ran.status).toBe(0);
+  });
+
+  it('should print the version of the package for --version', () => {
+    const version = (
+      JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8')) as { version: string }
+    ).version;
+    const ran = pipe('', ['--version']);
+
+    expect(ran.stdout).toBe(`${version}\n`);
+    expect(ran.stderr).toBe('');
+  });
+});

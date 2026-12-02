@@ -6,7 +6,7 @@
  *   node demos/parser/08-hooks.js build app.js --added
  *   node demos/parser/08-hooks.js missing
  */
-import { main } from '@ttylabs/sigil';
+import { main, UsageError } from '@ttylabs/sigil';
 
 await main({
   argv: process.argv.length > 2 ? undefined : ['build', 'app.js', '--added'],
@@ -19,7 +19,7 @@ await main({
       // a hook may replace an error, never swallow it
       beforeError: (err) =>
         err.message.startsWith('Unexpected argument')
-          ? new Error(`${err.message} -- try \`hooks --help\``)
+          ? new UsageError(`${err.message} -- try \`hooks --help\``, 'unexpected-argument')
           : undefined,
     },
 

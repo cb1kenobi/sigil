@@ -1,6 +1,7 @@
 import { captureConsole, createLogRing } from '../../src/components/console-capture.js';
 import { enableDebugOverlay } from '../../src/components/debug-overlay.js';
 import { box, type Element, text } from '../../src/element/index.js';
+import { CLIError } from '../../src/error-handler.js';
 import { type App, runApp, useApp } from '../../src/renderer/app.js';
 import { createEffect, onCleanup, onMount } from '../../src/renderer/index.js';
 import { State } from '../../src/signals/index.js';
@@ -209,7 +210,7 @@ describe('runApp() and the console', () => {
         const label = text('');
         createEffect(() => {
           if (boom.get()) {
-            throw new Error('frame broke');
+            throw new CLIError('frame broke');
           }
           label.setText('fine');
         });
@@ -231,7 +232,7 @@ describe('runApp() and the console', () => {
     it('should write the lines before a report made earlier, because they led to it', async () => {
       const { app, writes } = start(() => {
         onMount(() => {
-          throw new Error('mount broke');
+          throw new CLIError('mount broke');
         });
         return text('still up');
       });
@@ -250,7 +251,7 @@ describe('runApp() and the console', () => {
     it('should still write a report after a clean exit, without the lines', async () => {
       const { app, writes } = start(() => {
         onMount(() => {
-          throw new Error('mount broke');
+          throw new CLIError('mount broke');
         });
         return text('still up');
       });
@@ -271,7 +272,7 @@ describe('runApp() and the console', () => {
         const label = text('');
         createEffect(() => {
           if (boom.get()) {
-            throw new Error('frame broke');
+            throw new CLIError('frame broke');
           }
           label.setText('fine');
         });
@@ -293,7 +294,7 @@ describe('runApp() and the console', () => {
       const { app, writes } = start(
         () => {
           onMount(() => {
-            throw new Error('mount broke');
+            throw new CLIError('mount broke');
           });
           return text('x');
         },
@@ -318,7 +319,7 @@ describe('runApp() and the console', () => {
       const { app, writes } = start(
         () => {
           onMount(() => {
-            throw new Error('mount broke');
+            throw new CLIError('mount broke');
           });
           return text('x');
         },
@@ -341,7 +342,7 @@ describe('runApp() and the console', () => {
         () => {
           createEffect(() => {
             if (boom.get()) {
-              throw new Error('frame broke');
+              throw new CLIError('frame broke');
             }
           });
           return text('x');
@@ -381,7 +382,7 @@ describe('runApp() and the console', () => {
         () => {
           createEffect(() => {
             if (boom.get()) {
-              throw new Error('frame broke');
+              throw new CLIError('frame broke');
             }
           });
           return text('x');
@@ -495,7 +496,7 @@ describe('runApp() and the console', () => {
       const { app } = start(() => {
         createEffect(() => {
           if (boom.get()) {
-            throw new Error('frame broke');
+            throw new CLIError('frame broke');
           }
         });
         return text('x');

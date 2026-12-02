@@ -440,6 +440,7 @@ says what to pass, exactly as a run without a terminal gets.
 | [`components/67-treemap.js`](components/67-treemap.js)                                   | A treemap of a bundle: divided, gathered, picked, hovered and zoomed by the app     |
 | [`components/68-repl.js`](components/68-repl.js)                                         | A REPL over a word list: history, a completion popup, a suggestion and a footer     |
 | [`components/69-command-repl.js`](components/69-command-repl.js)                         | An app's own commands as a REPL: completed from the parser, the usage in the footer |
+| [`components/70-terminal-view.js`](components/70-terminal-view.js)                       | A program's screen in a box: a child that redraws in place, typed to and read back  |
 
 `20-key-help.js` is a footer that is `router.bindings()` rather than a string
 somebody typed: each key is described where it is bound, the footer follows the
@@ -876,6 +877,19 @@ rests there, and its `--since` completes from what was read. `help`, `exit` (`qu
 `history` are commands like the rest. Piped, the keys are played through
 `createTestTerminal()` again, and the run sets `errorHandler: false` so that a refused
 line's message lands on that screen rather than on this process's stderr.
+
+`70-terminal-view.js` is `TerminalView()` over a real child process: a few lines of
+Node that draw the way a full-screen program does -- clear the screen, move the cursor
+to a row and erase it to redraw a progress bar in place, keep a prompt on row five --
+run with `spawnInEmulator()`, so its output is the emulator's input. The box shows
+what a terminal would, where a log of the child's output would show every redraw as
+another line. What is typed into the box is encoded and written to the child's stdin,
+which is how `hello`, Backspace and Enter reach it, and Ctrl-D ends the child. Ctrl-Q
+ends the demo and is a binding, which is consulted before the focused box. The child
+runs over pipes, which is all Node has, so it is a program that draws without a
+terminal; the pty package will run one that does not. Piped, the keys are played through
+`createTestTerminal()`, and the screen is printed once the child has drawn what each
+step should produce.
 
 ### Try them without a terminal
 
@@ -1572,6 +1586,26 @@ That throws the canvas's anchor away, so the backend no longer knows which scree
 row it is on, and the first report afterwards is the one that pays for asking — the
 status line does not move for that one click. `06-panes.js` has nothing to re-learn,
 because a full-screen canvas is always at the origin.
+
+## Signals
+
+|                                                    |                                                                      |
+| -------------------------------------------------- | -------------------------------------------------------------------- |
+| [`signals/01-resource.js`](signals/01-resource.js) | A value that loads: aborts what it superseded, holds its last answer |
+
+Needs no terminal.
+
+```sh
+node demos/signals/01-resource.js
+```
+
+**`01-resource.js`** is the race every loader writes a counter for. A search is
+typed faster than it answers and the first one is the slowest, so by hand the late
+answer for `a` lands after the answer for `abc`. `resource()` aborts the load a new
+key supersedes -- the demo's search stops its timer when the `AbortSignal` fires --
+and an answer from a load that was aborted is never shown, even from a loader that
+ignores the signal. The second half is a load that fails: `get()` rethrows, `error()`
+reads it without the throw, and the next load that lands clears it.
 
 ## The renderer
 

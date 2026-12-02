@@ -9,6 +9,7 @@
  */
 
 import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 
 /** How much a diagnostic means. */
@@ -38,7 +39,7 @@ export interface Diagnostic {
  * one-line form of each, so a caller that does not know about this class still
  * says something true, and still says it without a stack.
  */
-export class DiagnosticError extends Error {
+export class DiagnosticError extends CLIError {
   /** What was found, every one of them fatal. */
   readonly diagnostics: readonly Diagnostic[];
 

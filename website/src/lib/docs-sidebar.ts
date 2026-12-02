@@ -1,5 +1,6 @@
 import { COMPONENTS, FAMILIES, componentHref } from './components.ts';
 import { guides } from './guides.ts';
+import { MODULES, MODULE_GROUPS, moduleHref } from './modules.ts';
 import { guideHref, sidebarSections, type SidebarLink, type SidebarSection } from './nav.ts';
 import { referenceDocs, referenceHref } from './reference.ts';
 
@@ -32,6 +33,24 @@ export function parserLinks(): SidebarLink[] {
   return (parser?.sections ?? [])
     .filter((section) => section.id !== '')
     .map((section) => ({ label: section.text, href: `${guideHref('parser')}#${section.id}` }));
+}
+
+/**
+ * Each group's modules, as sidebar sections, for `moduleSidebar()`.
+ *
+ * Built here for the reason `componentFamilies()` is: the list stays out of the
+ * header's client bundle.
+ */
+export function moduleGroups(): SidebarSection[] {
+  return MODULE_GROUPS.map((group) => ({
+    id: group.id,
+    label: group.title,
+    links: MODULES.filter((entry) => entry.group === group.id).map((entry) => ({
+      label: entry.name,
+      href: moduleHref(entry.slug),
+      mono: true,
+    })),
+  }));
 }
 
 /** The whole sidebar. */

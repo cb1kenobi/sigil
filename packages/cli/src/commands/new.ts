@@ -42,6 +42,7 @@ import {
 } from '../scaffold/index.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
 import { confirm, select, text } from '@ttylabs/sigil/components/prompt';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { writeOut, writeTo } from '@ttylabs/sigil/output';
 import { expand } from '@ttylabs/sigil/paths';
 import { which } from '@ttylabs/sigil/which';
@@ -241,20 +242,20 @@ const newApp: AnyCommand = command({
     const parent = parentDir(argv.cwd as string | undefined);
     const blocked = parentProblem(parent);
     if (blocked) {
-      throw new Error(blocked);
+      throw new CLIError(blocked);
     }
     const name = await askName(argv.projectName as string | undefined, yes, parent);
     // asked again of a name that came from the argument, which the prompt never
     // saw; for one that was typed it is the check the prompt already passed
     const problem = nameProblem(name);
     if (problem) {
-      throw new Error(`${problem}: "${name}"`);
+      throw new CLIError(`${problem}: "${name}"`);
     }
 
     const dir = join(parent, name);
     const taken = dirProblem(dir);
     if (taken) {
-      throw new Error(taken);
+      throw new CLIError(taken);
     }
 
     const language = await askLanguage(argv, yes);
@@ -404,7 +405,7 @@ async function askName(given: string | undefined, yes: boolean, parent: string):
     return given;
   }
   if (yes) {
-    throw new Error(
+    throw new CLIError(
       'A project name is required. Pass it as an argument, or drop --yes to be asked.'
     );
   }
@@ -504,30 +505,30 @@ function checkTuiFlags(argv: Record<string, unknown>, yes: boolean): void {
   const named = typeof command === 'string';
 
   if (argv.noTui && (argv.tui || named || argv.syntax !== undefined)) {
-    throw new Error(
+    throw new CLIError(
       `--no-tui says there is no full-screen app, and ${argv.tui ? '--tui' : named ? '--tui-command' : '--syntax'} asks for one.`
     );
   }
   if (argv.tui && named) {
-    throw new Error(
+    throw new CLIError(
       '--tui launches the full-screen app from the app itself and --tui-command from a command. Pass one of them.'
     );
   }
 
   if (named) {
     if (argv.layout === 'single') {
-      throw new Error(
+      throw new CLIError(
         '--tui-command needs a commands directory to put the command in, and --layout single has none. Use --layout multi, or --tui to launch the full-screen app from the app itself.'
       );
     }
     const problem = commandNameProblem(command);
     if (problem) {
-      throw new Error(`${problem}: "${command}"`);
+      throw new CLIError(`${problem}: "${command}"`);
     }
   }
 
   if (argv.syntax !== undefined && yes && !argv.tui && !named) {
-    throw new Error(
+    throw new CLIError(
       '--syntax chooses how a full-screen app is written, and there is none. Add --tui.'
     );
   }
@@ -617,7 +618,9 @@ export async function askSyntax(
   if (tui === undefined) {
     if (argv.syntax !== undefined) {
       // reached only interactively, by a `--syntax` and then a "no" to the app
-      throw new Error('--syntax chooses how a full-screen app is written, and none was asked for');
+      throw new CLIError(
+        '--syntax chooses how a full-screen app is written, and none was asked for'
+      );
     }
     return undefined;
   }

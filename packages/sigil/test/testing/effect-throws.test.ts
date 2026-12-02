@@ -1,4 +1,5 @@
 import { stopwatch } from '../../src/components/clock.js';
+import { CLIError } from '../../src/error-handler.js';
 import { type App, runApp } from '../../src/renderer/app.js';
 import { render } from '../../src/renderer/index.js';
 import { createEffects } from '../../src/signals/index.js';
@@ -40,7 +41,7 @@ function brokenLater(opts: Parameters<typeof stopwatch>[0] = {}) {
     ...opts,
     format: (seconds) => {
       if (source.broken) {
-        throw new Error('format broke');
+        throw new CLIError('format broke');
       }
       return `${seconds}s`;
     },
@@ -67,7 +68,7 @@ describe('a clock whose format throws on a later tick, inside an app', () => {
     vi.advanceTimersByTime(1000);
     await frame(app);
 
-    expect(errors).toEqual([new Error('format broke')]);
+    expect(errors).toEqual([new CLIError('format broke')]);
   });
 
   it('should be shown by the default handler, with the app stopped, when there is no onError', async () => {
@@ -105,7 +106,7 @@ describe('a clock whose format throws on a later tick, read by a bare effect', (
       vi.advanceTimersByTime(1000);
       await Promise.resolve();
 
-      expect(errors).toEqual([new Error('format broke')]);
+      expect(errors).toEqual([new CLIError('format broke')]);
     } finally {
       // disposed before the clock is paused: pausing writes a signal
       stop();
@@ -247,7 +248,7 @@ describe('a clock whose format throws on a later tick, inside render()', () => {
     vi.advanceTimersByTime(1000);
     renderer.frame();
 
-    expect(errors).toEqual([new Error('format broke')]);
+    expect(errors).toEqual([new CLIError('format broke')]);
   });
 
   it('should fall back to the default report when that onError throws, on a frame timer too (SIG-660)', () => {

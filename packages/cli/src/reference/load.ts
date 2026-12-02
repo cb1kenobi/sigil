@@ -45,6 +45,7 @@ import { displayPath } from '../build/diagnostic.ts';
 import { discoverApp, type DiscoveredApp } from '../build/discover.ts';
 import { SCHEMA_EXPORT } from '../build/generate.ts';
 import type { Schema } from '@ttylabs/sigil';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { pathToFileURL } from 'node:url';
 
 /** Where to find an app, and which entry to read. */
@@ -92,7 +93,7 @@ async function schemaFrom(entry: string): Promise<Schema> {
   const schema: unknown = await (typeof declared === 'function' ? declared() : declared);
 
   if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {
-    throw new Error(`${displayPath(entry)} exports no schema: ${SCHEMA_EXPORT}.`);
+    throw new CLIError(`${displayPath(entry)} exports no schema: ${SCHEMA_EXPORT}.`);
   }
 
   return schema as Schema;

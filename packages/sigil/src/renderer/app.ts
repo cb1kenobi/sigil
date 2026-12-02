@@ -73,6 +73,7 @@ import {
 import { type Cascade, parseStylesheet, type Stylesheet } from '../style/index.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
 import { parseTheme, themedCascade } from '../theme/index.js';
+import { CLIError } from '../util/cli-error.js';
 import { assertExitCode } from '../util/exit-code.js';
 import { sleepSync } from '../util/sleep-sync.js';
 import { trimTrailingNewlines } from '../util/trim-trailing-newlines.js';
@@ -1063,7 +1064,7 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
   if (!interactive) {
     // nothing built, nothing drawn: one line, and a code a script can test
     report(
-      new Error(
+      new CLIError(
         'Cannot run an app because stdin or the output is not a terminal: it needs somebody to type and a screen to draw on'
       )
     );

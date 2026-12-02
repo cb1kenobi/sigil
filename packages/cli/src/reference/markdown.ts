@@ -34,7 +34,7 @@
  * renderer has it -- a `<platform>` is not an HTML tag.
  */
 
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { formatValue, listedSpellings } from '@ttylabs/sigil/help';
 import {
   type CommandSurface,
@@ -1049,7 +1049,7 @@ function listed(surface: CommandSurface): { cmd: SurfaceCommand; file: string }[
     // that was not there. Measured. Refused where the `-` collision already is,
     // because both are the same question: can this path be a file name
     if (escapes !== undefined) {
-      throw new Error(
+      throw new CLIError(
         `Cannot write a reference: the command "${cmd.path.join(' ')}" has a path segment ("${escapes}") that cannot be a file name, so its page would be written outside ${fileFor([])}'s directory. Rename it.`
       );
     }
@@ -1064,7 +1064,7 @@ function listed(surface: CommandSurface): { cmd: SurfaceCommand; file: string }[
     const clash = taken.get(file.toLowerCase());
 
     if (clash) {
-      throw new Error(
+      throw new CLIError(
         `Cannot write a reference: "${clash.join(' ')}" and "${cmd.path.join(' ')}" both want ${file}. A page's file name joins the command path with "${JOIN}" and is matched without regard to case, so a command whose own name holds one -- or differs from a sibling's only in case -- collides; rename one of them.`
       );
     }

@@ -1,6 +1,6 @@
 'use client';
 
-import { componentSidebar, isCurrentLink, type SidebarSection } from '@/lib/nav';
+import { componentSidebar, isCurrentLink, moduleSidebar, type SidebarSection } from '@/lib/nav';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -48,14 +48,18 @@ function visibleIn(box: HTMLElement, child: HTMLElement): boolean {
 
 export function DocsSidebar({
   families,
+  groups,
   sections: everything,
 }: {
   /** Each component family's pages, for the sidebar a component's page has instead. */
   families: SidebarSection[];
+  /** Each module group's pages, for the sidebar a module's page has instead. */
+  groups: SidebarSection[];
   sections: SidebarSection[];
 }) {
   const pathname = usePathname();
-  const sections = componentSidebar(families, pathname) ?? everything;
+  const sections =
+    componentSidebar(families, pathname) ?? moduleSidebar(groups, pathname) ?? everything;
   // The path the menu was opened on, and open only while the reader is still on
   // it: following a link leaves the layout mounted, so a plain flag would keep
   // the list they just used over the page they asked for. Derived rather than
