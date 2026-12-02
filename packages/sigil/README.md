@@ -81,7 +81,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Typed argv](#typed-argv)
 - [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `KEYS`
 - [Config files](#config-files) — `createConfig()`, layers, a schema, dotted paths, `save()`
-- [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `testing`, `reference`, `png`, `layout`
+- [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`
 
 ---
 
@@ -6359,6 +6359,55 @@ so neighbours meet with no gap and no overlap.
   `|` and `-`, meeting in `+`, the outline is `+`, `-` and `|`, and a name cut
   short ends in `...`. Your names are drawn as you give them.
 
+#### A terminal view
+
+Another program's screen, drawn in a box: a task runner that shows each job as it
+really looks, a multiplexer, a panel for a build tool that redraws a progress bar.
+`taskLog` shows output as lines, which stops working when a program moves the
+cursor, clears the screen or switches to the alternate one. A `TerminalView`
+draws what a terminal would, from an emulator you write the program's output to.
+
+```js
+import { TerminalView } from '@ttylabs/sigil/components/terminal-view';
+import { createEmulator, spawnInEmulator } from '@ttylabs/sigil/vt';
+
+const vt = createEmulator({ scrollback: 2000 });
+const child = spawnInEmulator(vt, 'npm', ['test']); // over pipes: see sigil/vt
+const view = TerminalView({
+  emulator: vt,
+  onInput: (data) => child.write(data), // keys, pastes, the mouse: as a terminal sends them
+  onResize: ({ cols, rows }) => child.resize(cols, rows),
+  props: { 'flex-grow': 1, 'border-style': 'single' },
+});
+```
+
+- **It draws the emulator's grid and nothing else.** A cell the program left in
+  the terminal's own background shows the view's, so a theme shows through. The
+  cursor is drawn while the view has the focus, in the shape the program asked
+  for, and not while the program has hidden it. The text can be selected and
+  copied like any other. It asks for 80 by 24 and takes what the layout gives it,
+  down to nothing; `flex-grow: 1` fills a panel.
+- **It sizes the emulator to its box** and calls `onResize` with the new size the
+  first time it knows one and whenever the box changes. The view does not hold the
+  child, so telling it is yours.
+- **With `onInput`, every key the focused view gets is the child's**, Tab and
+  Escape included, encoded for the child's own cursor mode (`ESC O A` or
+  `ESC [ A` for Up, whichever it asked for) rather than as the host terminal sent
+  them. A paste is bracketed when the child turned that on, and a mouse press, a
+  release, a drag and the wheel go to a child that asked for them, in the encoding
+  it asked for. Hold **Shift** to take the mouse back from a program that has it,
+  as in a terminal. Without `onInput` the view claims no key and is read-only.
+- **Keep the keys that are yours as bindings**, `input.bind('ctrl+q', quit)`:
+  bindings are consulted before the focused element, so a view can never swallow
+  the one that quits the app.
+- **It scrolls the history on the main screen**: Shift with Page Up and Page Down,
+  and the wheel when the child has not asked for the mouse. Output arriving while
+  you read does not move what you are looking at, and the next key you type takes
+  the view back to the live screen. The alternate screen has no history, so those
+  keys are the child's there.
+- **It follows the focus for a program that asked.** A child that turned on focus
+  reporting is sent `ESC [ I` and `ESC [ O`.
+
 #### A paginator
 
 ```js
@@ -9771,6 +9820,74 @@ gives the smallest sum of absolute values. A palette image is compressed both
 filtered and unfiltered, and the smaller result is kept. The encoder writes no
 timestamp and no ancillary chunks, so the same pixels always give the same
 bytes. That means a screenshot can be committed and diffed.
+
+### `sigil/vt`
+
+A terminal emulator, with nothing but Node's own modules: the bytes a program
+wrote go in, a grid of cells comes out. It is what `TerminalView` draws.
+
+```js
+import { createEmulator, spawnInEmulator } from '@ttylabs/sigil/vt';
+
+const vt = createEmulator({ cols: 80, rows: 24, scrollback: 1000 });
+const child = spawnInEmulator(vt, 'ls', ['--color=always']);
+await child.exited;
+vt.text(); // ['bin  lib  src', '', ...]: one string per row, trailing blanks cut
+vt.line(0).fg; // each cell's colour, with `bg`, `attrs`, `link` and `chars` beside it
+vt.cursor; // { x, y, visible, shape, blink }
+```
+
+**What it understands.** VT100's cursor movement, erases, scroll regions, tab
+stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the
+sixteen, the 256-colour cube and 24-bit, in the semicolon and the colon form --
+with bold, dim, italic, underline, inverse, hidden, strikethrough and overline;
+the alternate screen; the cursor and the keypad modes; bracketed paste; focus
+and mouse reporting; the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
+hyperlinks. Anything else is dropped, as a terminal drops what it does not know:
+it is never printed. `OSC 52`, which would let a program write your clipboard, is
+among what is dropped.
+
+**It answers what a program asks it**, which an editor does before it draws: a
+cursor position report, the device attributes and the text area size come back
+on the `reply` event, and `spawnInEmulator()` writes them to the child.
+
+```js
+vt.on('reply', (data) => child.write(data));
+vt.on('title', (title) => setTitle(title)); // control and format characters are gone
+vt.on('bell', ringBell);
+vt.on('change', repaint); // once per write, however much it changed
+```
+
+**Bytes or text.** `write()` takes either. Bytes are decoded as UTF-8 with a
+decoder that keeps a character split across two reads, which is the way a pipe
+delivers one; a string is taken as it is. Wide characters take two columns, and a
+combining mark, a variation selector, an emoji joined with U+200D and a flag are
+one cell. Nothing reflows when the screen is resized: a line is cut or padded,
+rows a shrink pushes off the top go to the history, and a grow takes them back.
+
+**The history** is rows scrolled off the top of the main screen, a bounded
+`scrollback` of them (1000 by default, `0` for none). `vt.line(-1)` is the one
+that left most recently and `vt.scrollbackLength` how many there are, and `vt.scrolled` how many rows have ever
+moved into it, which keeps counting once it is full. The
+alternate screen has none, and lines a program deletes from the middle of the
+screen are not history.
+
+**What to write to the program** is the other half: `encodeKey(key, vt.modes)`,
+`encodePaste(text, vt.modes)`, `encodeMouse(report, vt.modes)` and
+`encodeFocus(focused)` return the bytes a terminal would send, for the cursor,
+keypad, bracketed-paste and mouse modes the program has switched on.
+
+**`spawnInEmulator()` runs the program over pipes**, because Node has no
+pseudo-terminal. The child sees `isTTY` as false, so a shell, an editor or `top`
+will usually refuse to draw; it suits programs that draw anyway, which is most
+build and test tools given `FORCE_COLOR`, and the environment it sets asks for
+that (`TERM`, `COLORTERM`, `FORCE_COLOR`, `COLUMNS`, `LINES`). `kill()` sends
+`SIGHUP` to the child (and not to what it started), `exited` resolves once its pipes have
+been quiet for a moment after it exits even if a grandchild still holds them, `shell: true`
+runs a command line through the platform's shell (which is what `npm` needs on Windows),
+and `resize()` can only send `SIGWINCH`: there is no terminal to tell
+the size to. A pty package will give a child a real one and match the same four
+methods.
 
 ### `sigil/updates`
 

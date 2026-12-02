@@ -243,6 +243,15 @@ export const MODULES: readonly ModuleEntry[] = [
     description: 'One owner of stdin: key decoding, focus, the mouse, selection and the clipboard.',
     readme: ['`sigil/input`'],
   },
+  {
+    slug: 'vt',
+    name: 'vt',
+    group: 'running-an-app',
+    subpaths: ['vt'],
+    description:
+      'A terminal emulator: run a program, keep its screen as a grid of cells, and send it keys, pastes and the mouse.',
+    readme: ['`sigil/vt`'],
+  },
 
   // -------------------------------------------------------------------- cli
   {
