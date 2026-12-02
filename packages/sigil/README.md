@@ -4157,19 +4157,29 @@ it, for a layout with its own pane below the prompt: the first item is still the
 the word, and the arrows mirror, so Up goes into the popup and Down comes back out. The inline
 `repl()` keeps it below, since its region grows downward.
 
-| Key        | Does                                                                      |
-| ---------- | ------------------------------------------------------------------------- |
-| Enter      | Runs the line, or takes the highlighted completion; see `isContinued`     |
-| Tab        | Completes as bash does (below), or takes the row you moved to with Down   |
-| Down, Up   | Move in the popup once it has a highlight, and walk the history otherwise |
-| Right, End | Take the dim suggestion when the caret is at the end of the line          |
-| Escape     | Puts the popup and the suggestion away until the next edit                |
-| Ctrl-R     | Searches the history; Enter puts the match in the line without running it |
-| Ctrl-C     | Clears the line; on an empty one says how to leave, and a second leaves   |
-| Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise            |
+| Key        | Does                                                                                |
+| ---------- | ----------------------------------------------------------------------------------- |
+| Enter      | Runs the line, or takes the highlighted completion; see `isContinued`               |
+| Tab        | Completes as bash does (below), or takes the row you moved to with Down             |
+| Down, Up   | Move in the popup once it has a highlight, and walk the history otherwise           |
+| Right, End | Take the dim suggestion when the caret is at the end of the line                    |
+| Escape     | Puts the popup and the suggestion away until the next edit                          |
+| Ctrl-R     | Searches the history; Enter puts the match in the line without running it           |
+| Ctrl-S     | The same search the other way: from the oldest line, or forward from a Ctrl-R match |
+| Ctrl-C     | Clears the line; on an empty one says how to leave, and a second leaves             |
+| Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise                      |
 
-The rest are the text field's keys. `help: true` lists them under the line, from the
+Ctrl-S is the line's, like Ctrl-R: an app that binds it elsewhere (a save) loses it while an
+embedded `Repl()` has the focus. The rest are the text field's keys. `help: true` lists them under the line, from the
 same table that dispatches them.
+
+**`highlight`** draws the line as code while it is typed: it takes `TextArea()`'s
+`Highlighter`, and `lang` is handed to it as its second argument, so
+`highlight: highlightCode, lang: 'ts'` colours a TypeScript REPL. It is asked about the
+whole text -- the rows held by `isContinued` and the line, joined with `\n` -- so a template
+literal or a block comment that runs over a row is one span, and the line is left in the
+scrollback in the same colours. The dim suggestion is not highlighted. A highlighter that
+throws is reported once to `onError` and the line is drawn plain from then on.
 
 **Completion** is `autocomplete()`'s source contract with a range:
 `(line, cursor, signal) => { from, to, items }`, where `items` are the strings or

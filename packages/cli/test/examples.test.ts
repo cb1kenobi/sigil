@@ -206,6 +206,18 @@ function quitKeys(example: string): string[] {
   return QUIT[example] ?? ['q'];
 }
 
+/**
+ * The examples that are not full-screen apps: they draw inline, in the scrollback, with
+ * `repl()`, and have no root component, no alternate screen and nothing to refuse piped.
+ * Every other rule here is about an app that takes the screen, so these are held to the
+ * manifest and to what is true of them instead -- that the entry exists, is run by `node`
+ * as it is, and has a test of its own that spawns it. An explicit list and not an inferred
+ * rule, for the reason the quit table above is: an example that stopped having a root
+ * would otherwise be one that stopped being checked, and calling that inline is a
+ * decision somebody makes (`examples/AGENTS.md`, SIG-716).
+ */
+const INLINE: ReadonlySet<string> = new Set(['ts-repl']);
+
 const COLUMNS = 60;
 const ROWS = 16;
 
@@ -439,7 +451,35 @@ describe('the examples', () => {
     });
   });
 
-  for (const example of found) {
+  for (const example of found.filter(({ name }) => INLINE.has(name))) {
+    describe(`${example.name} (inline)`, () => {
+      it('should follow the inline contract', () => {
+        const { manifest } = example;
+        expect(manifest.name, 'the package name').toBe(`@ttylabs/example-${example.name}`);
+        expect(manifest.private, 'an example is never published').toBe(true);
+        expect(manifest.type, 'an example is an ES module').toBe('module');
+        expect(manifest.dependencies?.['@ttylabs/sigil']).toBe('workspace:*');
+        // it is run as it is: a build would be a second thing to be out of date
+        expect(manifest.scripts?.build, 'an inline example is not built').toBeUndefined();
+        expect(manifest.bin, 'and has no bin').toBeUndefined();
+        expect(manifest.scripts?.start, 'run by plain node').toMatch(/^node src\/index\.ts$/);
+        expect(example.roots, 'it has no root component: it takes no screen').toEqual([]);
+        expect(existsSync(join(example.dir, 'src', 'index.ts')), 'src/index.ts').toBe(true);
+      });
+
+      it('should have an entry test of its own, which spawns the entry', () => {
+        // what the full-screen half of this file does for every entry, and what this one
+        // cannot: the entry decides where the history goes, and what reaches stderr
+        const test = join(example.dir, 'test', 'entry.test.ts');
+        expect(existsSync(test), `${relative(root, test)} spawns the entry`).toBe(true);
+        const text = readFileSync(test, 'utf-8');
+        expect(text, 'the entry test spawns src/index.ts').toContain("'index.ts'");
+        expect(text, 'and asserts nothing reached stderr').toMatch(/\.err\b[^\n]*toBe\(''\)/);
+      });
+    });
+  }
+
+  for (const example of found.filter(({ name }) => !INLINE.has(name))) {
     describe(example.name, () => {
       // the cold import, paid here and not inside whichever test happens to be
       // first. `within()` is what names the hang -- the hook's own timeout is a
