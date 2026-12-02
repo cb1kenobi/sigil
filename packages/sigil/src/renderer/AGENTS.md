@@ -2080,15 +2080,19 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
     frame. Fixed, and not the way the ticket first read: see "The table's share"
     below.
   - **A live chart builds a new element for every segment of every row on every
-    sample** (SIG-379). The charts alone were 6.2 ms.
+    sample** (SIG-379). The charts alone were 6.2 ms. Its texts are rewritten in
+    place now, and the charts alone had fallen to about 2.6 ms by then through
+    SIG-381, so the rewrite took them to about 2.55 ms, changed elements from 447
+    to between 11 and 35 and allocation from 6.4 to 5.2 MiB a frame. What is left is not
+    elements, and is recorded under "Live charts" in `src/components`.
   - **A frame allocated 21.5 MiB**, most of it in restyling and laying out what
     the two above built (SIG-381). That took it to 14.8 MiB and the frame's p50
     from about 8 ms to about 6.5 ms on the same machine, over a main that had
     moved to 22.1 MiB in between; the figures are under "Stylesheets and the
     cascade" in `src/style` and "Layout" in `src/layout`, and the table above
     is left as it was measured.
-  - **Porting the monitor onto the components waits for SIG-379** (SIG-383), SIG-378
-    being done. When this was written the port would have made it about three times
+  - **Porting the monitor onto the components waited for SIG-378 and SIG-379**
+    (SIG-383), which are both done. When this was written the port would have made it about three times
     slower per frame.
 
 - **The table's share (SIG-378), and what the fix had to be.** `createStress({ charts:

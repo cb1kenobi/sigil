@@ -41,9 +41,11 @@ export const stylesheet = `
 /**
  * The workload, and the one way to move it.
  *
- * @param {{ processes?: number, cores?: number, churn?: number, seed?: number, charts?: boolean }} [opts] -
- *   The machine's, which `machine.js` documents, and `charts`: `false` leaves the
- *   four charts off the screen, so what is measured is the table alone (SIG-378).
+ * @param {{ processes?: number, cores?: number, churn?: number, seed?: number, charts?: boolean, table?: boolean }} [opts] -
+ *   The machine's, which `machine.js` documents; `charts`: `false` leaves the
+ *   four charts off the screen, so what is measured is the table alone (SIG-378),
+ *   and `table`: `false` leaves the process table off, so what is measured is the
+ *   charts alone (SIG-379).
  * @returns {import('./measure.js').Workload & { readonly formatted: number }} `App`
  *   is the screen, which takes no props, as a root does, and `sheets` its
  *   stylesheet; `step()` takes the next reading and writes it to everything on
@@ -51,7 +53,7 @@ export const stylesheet = `
  *   change however many signals it writes. `formatted` counts the table's
  *   `format` calls so far.
  */
-export function createStress({ charts: withCharts = true, ...opts } = {}) {
+export function createStress({ charts: withCharts = true, table: withTable = true, ...opts } = {}) {
   const machine = createMachine(opts);
   const first = machine.step();
 
@@ -127,7 +129,8 @@ export function createStress({ charts: withCharts = true, ...opts } = {}) {
     </box>`;
   };
 
-  const App = () => {
+  /** The process table's panel, built when the screen has it. */
+  const buildTable = () => {
     const table = DataTable({
       ascii: false,
       columns: [
@@ -164,13 +167,14 @@ export function createStress({ charts: withCharts = true, ...opts } = {}) {
       sort: { column: 'cpu', descending: true },
     });
 
-    const procs = Panel(
+    return Panel(
       { ascii: false, class: 'procs', title: () => `processes · ${rows.get().length}` },
       table
     );
-
-    return ui`<box class="stress">${withCharts ? buildCharts() : undefined}${procs}</box>`;
   };
+
+  const App = () =>
+    ui`<box class="stress">${withCharts ? buildCharts() : undefined}${withTable ? buildTable() : undefined}</box>`;
 
   return {
     App,
