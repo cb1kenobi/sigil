@@ -20,7 +20,7 @@
  * random number, so a test knows what a `list` prints.
  */
 
-import type { ParseState, Schema } from '@ttylabs/sigil';
+import { CLIError, type ParseState, type Schema } from '@ttylabs/sigil';
 
 /** A virtual machine. */
 export interface Instance {
@@ -166,7 +166,7 @@ function instanceRow(i: Instance): Record<string, string> {
 function find<T extends object>(things: readonly T[], kind: string, name: string, key: keyof T): T {
   const found = things.find((thing) => thing[key] === name);
   if (found === undefined) {
-    throw new Error(`The ${kind} "${name}" was not found.`);
+    throw new CLIError(`The ${kind} "${name}" was not found.`);
   }
   return found;
 }
@@ -261,7 +261,7 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
                 async run(state: ParseState) {
                   const argv = argvOf<{ machineType: string; name: string; zone: string }>(state);
                   if (world.instances.some((i) => i.name === argv.name)) {
-                    throw new Error(`The instance "${argv.name}" already exists.`);
+                    throw new CLIError(`The instance "${argv.name}" already exists.`);
                   }
                   await wait(latency);
                   const n = world.instances.length + 2;
@@ -315,7 +315,7 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
                   // the cloud finds out after it has tried, as a real one does: a zone
                   // that is out of capacity is the one failure that arrives late
                   if (argv.zone === FULL_ZONE) {
-                    throw new Error(
+                    throw new CLIError(
                       `The zone "${argv.zone}" does not have enough resources available to fulfill the request.`
                     );
                   }
@@ -381,7 +381,7 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
                     state
                   );
                   if (world.buckets.some((b) => b.name === argv.name)) {
-                    throw new Error(`The bucket "${argv.name}" already exists.`);
+                    throw new CLIError(`The bucket "${argv.name}" already exists.`);
                   }
                   await wait(latency);
                   const created: Bucket = {

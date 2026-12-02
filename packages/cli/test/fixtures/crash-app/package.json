@@ -1,0 +1,7 @@
+{
+  "name": "crash-app",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

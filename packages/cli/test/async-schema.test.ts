@@ -129,6 +129,15 @@ describe('an async schema built to the same help as from source', () => {
       expect(ran.code).toBe(1);
     });
 
+    it('should print a schema that crashed as a crash, which built is one generic line', async () => {
+      const ran = await spawnNode(targets[kind]!, out, ['--help'], { ASYNC_SCHEMA: 'crash' });
+
+      expect(ran.stderr).toBe(
+        'Error: Something went wrong. Run it again with DEBUG=sigil:error set to see what happened.\n'
+      );
+      expect(ran.code).toBe(1);
+    });
+
     it('should leave a rejection main() was asked to make as a rejection', async () => {
       // `errorHandler: false` is the app saying it wants the throw, so the
       // entry's own handling must cover the schema and nothing after it: an

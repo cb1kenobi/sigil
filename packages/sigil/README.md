@@ -34,9 +34,11 @@ cjs src/index.ts [ 'a', 'b' ] true
 ```
 
 `main()` reads `process.argv`, matches a command, validates, and runs it — or
-runs a `run` on the schema itself, where the app has no subcommands. An error
-becomes a message on stderr and a non-zero exit code — never a stack trace,
-because the caller is a bin script.
+runs a `run` on the schema itself, where the app has no subcommands. A failure
+you report on purpose becomes a message on stderr and a non-zero exit code,
+never a stack trace, because the caller is a bin script. A crash is printed by
+how the app runs: [the three kinds of failure](#clierror-and-usageerror) are
+below.
 
 **[docs/getting-started.md](docs/getting-started.md)** builds a small app from
 `sigil new`'s scaffold.
@@ -94,6 +96,7 @@ import {
   renderError, // an error as the string that would be printed
   errorExitCode, // the exit code an error implies
   errorMessage, // what a thrown value says, as one line
+  CLIError, // a failure you report on purpose: the message alone, exit 1
   UsageError, // what the parser throws for a mistake in how the program was run
   splitWords, // a typed line as the words a shell would split it into
   wordAt, // the word under a cursor, and where a completion for it goes
@@ -204,13 +207,38 @@ try {
 }
 ```
 
-### `UsageError`
+### `CLIError` and `UsageError`
 
-Two things go wrong and they are not the same: the user ran the program wrongly,
-or the program is broken. Everything the parser rejects about argv is a
-`UsageError` — an `Error` subclass, so `instanceof` tells the two apart in a
-`beforeError` hook, a custom `errorHandler` or a `catch`. It exits with **2**,
-where anything else exits with **1**, and neither is printed with a stack.
+Three things go wrong and they are not the same. The user ran the program
+wrongly. The program refuses to do something, on purpose, and says why. Or the
+program is broken. The error handler tells them apart by asking one question of
+what was thrown: **is it a `CLIError`?** If it is, the message is for the person
+running the program and is printed alone, with no stack. If it is not, it is a
+crash.
+
+```js
+import { CLIError } from '@ttylabs/sigil';
+
+class NoSuchProject extends CLIError {
+  constructor(name) {
+    super(`No project called "${name}"`, { code: 'no-such-project' });
+  }
+}
+
+throw new CLIError('The deploy key has expired', { exitCode: 3 });
+```
+
+A `CLIError` exits with **1**, or with the `exitCode` it was given. Its optional
+`code` is a string of your own choosing, not translated, which a script reads off
+the serialized error (`{ "error": { "code": "no-such-project", ... } }`) where the
+message may be in another language. An app subclasses it for its own deliberate
+failures, and the framework's own refusals are `CLIError`s: `runApp()` without a
+terminal, a config file it cannot read, a prompt with nobody to ask, and the
+toolchain's every `sigil build` and `sigil.json` complaint.
+
+`UsageError` is the `CLIError` for what the person typed. Everything the parser
+rejects about argv is one, so `instanceof` tells the two apart in a
+`beforeError` hook, a custom `errorHandler` or a `catch`. It exits with **2**.
 
 ```js
 import { UsageError } from '@ttylabs/sigil';
@@ -228,12 +256,48 @@ not. The kinds are `unknown-option`, `unknown-command`, `unexpected-argument`,
 one from a `transform` or a `run()` of your own to have a check you wrote
 reported the way the parser's are: `new UsageError('Port 80 is reserved',
 'invalid-value')`. A `transform` that throws a plain `Error` is **not** guessed
-at — the parser cannot tell a rejected value from a bug — and exits with 1.
+at -- the parser cannot tell a rejected value from a bug -- and is a crash.
 [docs/parser.md](docs/parser.md#usage-errors) has the whole table.
 
-`exitCode` is an ordinary property, so a hook can change what a particular usage
-error exits with. An exit code of `2` for a bad invocation is new; a script that
-tests for non-zero is unaffected.
+`exitCode` is an ordinary property, so a hook can change what a particular error
+exits with. An exit code of `2` for a bad invocation is new; a script that tests
+for non-zero is unaffected.
+
+#### A crash
+
+Anything that is not a `CLIError` is a crash: a `TypeError` out of `run()`, an
+invalid schema, a plain `throw new Error()`. What it prints depends on how the
+app runs, and `settings.crashes` is the knob:
+
+- **From source** (unset, or `'stack'`), the real error with its real name and
+  its stack, styled: the first line in bold red, the frames inside `node:` and
+  `node_modules` dimmed, and a `cause` beneath a `Caused by:` heading. Colors are
+  off for a stream that is not a terminal and under `NO_COLOR`.
+- **Built** (`'message'`), one generic line and no stack:
+  `Error: Something went wrong. Run it again with DEBUG=sigil:error set to see
+  what happened.` The message and the name are left out, since they are the
+  author's and not the user's, and the exit code is the error's own, `1` unless it
+  named another. `DEBUG=sigil:error` logs the whole error, stack included.
+
+`sigil build` bakes `'message'` into the executable it writes, so a built app
+needs nothing. `crashes` in `sigil.json` changes what is baked
+(`{ "crashes": "stack" }` for a tool whose users are developers), and a
+`settings.crashes` on the schema beats both. An app that bundles an entry of its
+own is not generated for, and says it in its schema: `settings: { crashes:
+'message' }`. The same form is used by `runApp()` when it reports a frame that
+threw, and a serialized error (`--json`) carries the generic message and no
+`name` in the built form.
+
+A Node system error that escapes a `run()` -- `EACCES` on a path the user named,
+`ENOENT` -- is a crash as well: catch it where you know what the user was doing,
+and rethrow it as a `CLIError` that says so.
+
+Two copies of `@ttylabs/sigil` in one app each have a `CLIError` class, and an
+error from one is not an `instanceof` the other. The error handler asks the
+**brand** a `CLIError` carries (`Symbol.for('@ttylabs/sigil.CLIError')`) rather
+than the class, so a message an app's plugin threw is not reported as a crash
+for that reason. Your own `catch` should still use `instanceof`: there it is your
+copy that you hold.
 
 `errorMessage()` is the message on its own, without the `Error: ` prefix, from
 `@ttylabs/sigil` or `@ttylabs/sigil/error-handler`. It takes anything that can be
@@ -286,9 +350,9 @@ error your own code throws keeps its colors.
 when a message of your own quotes something your program did not write:
 
 ```js
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 
-throw new Error(`No branch called "${escapeControls(argv.branch)}"`);
+throw new CLIError(`No branch called "${escapeControls(argv.branch)}"`);
 ```
 
 It takes any value and turns it into a string first. It leaves the backslash
@@ -679,7 +743,7 @@ async run(state) {
     try {
       await main({ argv: step, schema: state.schema, settings: { errorHandler: false } });
     } catch (err) {
-      throw new Error(`step \`${step.join(' ')}\` failed: ${err.message}`);
+      throw new CLIError(`step \`${step.join(' ')}\` failed: ${err.message}`);
     }
   }
 }
@@ -829,6 +893,7 @@ the keys in the table below land on `state.settings`.
 | `allowUnexpectedArguments` | `false`  | permit positionals no argument declared               |
 | `allowUnknownOptions`      | `true`   | undeclared options produce values instead of erroring |
 | `assertCwd`                | `true`   | fail early if the working directory is gone           |
+| `crashes`                  | see text | what a crash prints: `'stack'`, or `'message'`        |
 | `errorHandler`             | built-in | `false` rethrows; a function replaces it              |
 | `helpExitCode`             | `0`      | the exit code after printing help                     |
 | `suggestions`              | `true`   | offer the nearest command or option a typo missed     |
@@ -990,7 +1055,7 @@ value the error.
 ```js
 hooks: {
   beforeError: (err) =>
-    err.code === 'ENOENT' ? new Error('Run `mycli init` first') : undefined,
+    err.code === 'ENOENT' ? new CLIError('Run `mycli init` first') : undefined,
 }
 ```
 
@@ -4157,19 +4222,29 @@ it, for a layout with its own pane below the prompt: the first item is still the
 the word, and the arrows mirror, so Up goes into the popup and Down comes back out. The inline
 `repl()` keeps it below, since its region grows downward.
 
-| Key        | Does                                                                      |
-| ---------- | ------------------------------------------------------------------------- |
-| Enter      | Runs the line, or takes the highlighted completion; see `isContinued`     |
-| Tab        | Completes as bash does (below), or takes the row you moved to with Down   |
-| Down, Up   | Move in the popup once it has a highlight, and walk the history otherwise |
-| Right, End | Take the dim suggestion when the caret is at the end of the line          |
-| Escape     | Puts the popup and the suggestion away until the next edit                |
-| Ctrl-R     | Searches the history; Enter puts the match in the line without running it |
-| Ctrl-C     | Clears the line; on an empty one says how to leave, and a second leaves   |
-| Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise            |
+| Key        | Does                                                                                |
+| ---------- | ----------------------------------------------------------------------------------- |
+| Enter      | Runs the line, or takes the highlighted completion; see `isContinued`               |
+| Tab        | Completes as bash does (below), or takes the row you moved to with Down             |
+| Down, Up   | Move in the popup once it has a highlight, and walk the history otherwise           |
+| Right, End | Take the dim suggestion when the caret is at the end of the line                    |
+| Escape     | Puts the popup and the suggestion away until the next edit                          |
+| Ctrl-R     | Searches the history; Enter puts the match in the line without running it           |
+| Ctrl-S     | The same search the other way: from the oldest line, or forward from a Ctrl-R match |
+| Ctrl-C     | Clears the line; on an empty one says how to leave, and a second leaves             |
+| Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise                      |
 
-The rest are the text field's keys. `help: true` lists them under the line, from the
+Ctrl-S is the line's, like Ctrl-R: an app that binds it elsewhere (a save) loses it while an
+embedded `Repl()` has the focus. The rest are the text field's keys. `help: true` lists them under the line, from the
 same table that dispatches them.
+
+**`highlight`** draws the line as code while it is typed: it takes `TextArea()`'s
+`Highlighter`, and `lang` is handed to it as its second argument, so
+`highlight: highlightCode, lang: 'ts'` colours a TypeScript REPL. It is asked about the
+whole text -- the rows held by `isContinued` and the line, joined with `\n` -- so a template
+literal or a block comment that runs over a row is one span, and the line is left in the
+scrollback in the same colours. The dim suggestion is not highlighted. A highlighter that
+throws is reported once to `onError` and the line is drawn plain from then on.
 
 **Completion** is `autocomplete()`'s source contract with a range:
 `(line, cursor, signal) => { from, to, items }`, where `items` are the strings or
@@ -6603,7 +6678,12 @@ puts classes of the app's own on that box beside them -- a string or an array, a
 `class` prop takes -- so a stylesheet reaches a row by its state, and a role class
 such as `sigil-error` colours the whole row. It is asked when the row is built, as
 `row` is: again when the item is replaced, and not when a signal it read changes.
-Every row is `rowHeight` cells tall (1 by default), fixed rather than measured.
+`updateRow(item, key, content)` changes that for a list that is replaced and
+re-sorted on every reading: it is handed the element `row` returned, with the item and
+key now at that row's place, and rewrites it, so nothing is built and no row moves
+-- the list keeps its rows by place rather than by key while it has one, and a hook
+that returns `false` builds that row again. `DataTable` supplies one for its text
+cells. Every row is `rowHeight` cells tall (1 by default), fixed rather than measured.
 
 Filtering is the app's: make `items` a `Computed` over a `TextField`'s value and
 `rankBy()`, and the list sees only that its items changed. `find: true` turns on
@@ -6767,7 +6847,9 @@ rows _are_ a list's, built through `row`. `rows` replaces `items`, as `table()` 
 
 **Rows that change every second keep the selection.** Rows are identified by
 `key`, so a new array of rows keeps the ticks on their keys wherever the sort puts
-them, and only the rows whose object was replaced are rebuilt. The **cursor keeps
+them, and a replaced row object writes its new text into the cells already on
+screen, so a reading builds and restyles nothing (a row with a `TableCellView` in it
+is built again, since a view is an element). The **cursor keeps
 its place** on screen by default and takes whichever row is there now -- htop's
 default, because a table sorted by CPU re-sorts every tick and a highlight that rode
 with its row would jump every second. `follow: true` keeps it on its row's key
@@ -7837,6 +7919,35 @@ instead and Left and Right shift the view by half a window, which is what a log
 or a table wants. `lineNumbers: true` adds a gutter, numbering a folded line once.
 Escape sequences in the input are stripped rather than drawn, and tabs go to the
 next stop of eight.
+
+A pager over a document that **grows** is a log viewer, and that is the same
+component: `append()` adds lines, and what it costs is the lines it adds.
+
+```js
+const log = createPager({
+  content: [],
+  lineClass: (line) => (/\bERROR\b/.test(line) ? 'sigil-error' : undefined),
+  maxLines: 100_000,
+  tail: true,
+  wrap: false,
+});
+log.describe(input);
+stream.on('line', (line) => log.append(line));
+```
+
+`tail` is the scroll box's: while the view is at the end, an append keeps the end
+in view; scrolling up pauses it, reaching the end resumes, and `F` toggles it. The
+status line says `following` or `paused`, and a `State` you pass as `tail` is
+written as the reader scrolls, for a label of your own. `&` shows only the lines
+that match -- read the way `/` reads a query -- and the gutter keeps the lines' own
+numbers; an empty `&` clears it, and Escape clears the search and then the filter.
+`accept(line, index)` is a filter of your own beside it, for a level or a source,
+and `pager.accept(test)` changes it. `lineClass(line, index)` names a class for a
+whole line, once, when it arrives -- a role such as `sigil-error`, so a theme
+recolours it, since the escape sequences in the input are still stripped. `maxLines`
+drops the oldest lines past it, and a line's `index` goes on counting from the first
+one ever added. There is no cursor: a pager moves the window, and a list whose rows
+are acted on is `ListView`.
 
 `page()` takes the alternate screen and gives it back on `q` or Ctrl-C. Where the
 output or the input is not a terminal it writes the document out as it was given
@@ -9127,6 +9238,46 @@ owner, which disposes it when the component goes. Reach for it only when you
 have your own owner, and dispose what you adopt — an adopter that never does
 leaks the effect.
 
+#### `resource()`
+
+A value that loads. `resource(key, load)` calls `load(key, signal)` whenever
+`key()` changes, and reads answer the last value a load produced while the next
+one runs, so a preview pane does not blank between two files:
+
+```js
+import { resource, State } from '@ttylabs/sigil/signals';
+import { readFile } from 'node:fs/promises';
+
+const path = new State('a.txt');
+const text = resource(
+  () => path.get(),
+  (path, signal) => readFile(path, { encoding: 'utf8', signal })
+);
+
+text.get(); // undefined, then the file, then the next one when `path` changes
+text.pending(); // true while a read is in flight
+text.error(); // what the last load threw, without the rethrow `get()` does
+text.dispose();
+```
+
+`signal` fires when a newer load starts or the resource is disposed, which
+`fs`, `fetch` and `child_process` all take. What a superseded load answers is
+dropped whether it resolved, rejected, or ignored the signal, so no counter and
+no "am I still mounted" check is needed after an `await`. `get()` throws what the
+last load threw, as a `Computed` does, and goes on throwing until a later load
+succeeds and replaces it. `error()` is the way to read a failure without the
+throw; it notifies by `Object.is`, so two failures with one primitive reason do
+not notify twice. Pass `{ initial }` for something other than `undefined` before
+the first answer. `pending()` turns true when the effect starts the load, which
+under the renderer is the frame after the key changed; an answer for the old key
+that lands before then is dropped all the same.
+
+Tracking is the key's: only what `key()` reads starts a load, which is why there
+are two functions rather than one `async` body, where everything after the first
+`await` goes untracked. Under a component use `createResource()` from
+`@ttylabs/sigil/renderer`, which runs the load in the app's scope and aborts it
+when the component goes.
+
 `createEffects()` gives an independent scope — its own watcher, scheduler, queue,
 and error handler — for when one global is not enough: two canvases with
 different frame loops, or a test that wants isolation.
@@ -9309,13 +9460,13 @@ import { createConfigSync, json, object } from '@ttylabs/sigil/config';
 ```
 
 It imports no parser module at all, which makes it usable from an app that does
-not use sigil's parser. The subpath is about 44 kB over fourteen modules — `paths`,
+not use sigil's parser. The subpath is about 45 kB over fifteen modules — `paths`,
 the type coercion, i18n, the debug logger, the environment-variable rule the
 parser shares, the directory creation the update cache shares, the atomic write
 the completion installer shares, the array-index rule the output formats share,
 the JSONC reader a routed directory's `commands.json` shares, the timer limit
 the input router shares, `errorMessage()`, `escapeControls()`, the blocking `sleepSync()` the renderer's exit path and the REPL history
-lock share, and the module itself — which is a module
+lock share, `CLIError`, and the module itself — which is a module
 rather than anything like `sigil/components`.
 
 ### `sigil/testing`

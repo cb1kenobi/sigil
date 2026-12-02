@@ -8,7 +8,7 @@
 /**
  * Every message the framework itself can print, keyed on its English.
  *
- * 324 keys, which is what a catalog has to carry to translate sigil's own
+ * 332 keys, which is what a catalog has to carry to translate sigil's own
  * output whole. `sigil check` reads this to say which of them an app's
  * catalogs are missing -- and the other way round, so a reworded English
  * sentence shows up as one missing key and one orphan rather than as silence.
@@ -32,6 +32,7 @@ export const SIGIL_KEYS: readonly string[] = [
   '(default: {0})',
   '(empty)',
   '(format: {0})',
+  '(forward search: {0}) ',
   '(search: {0}) ',
   '(skip)',
   '({0} to submit)',
@@ -175,6 +176,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'Selected: {0}, {1} not shown',
   'Set up completion for {0}, detected {1}:',
   'Show help for a command',
+  'Something went wrong. Run it again with DEBUG=sigil:error set to see what happened.',
   'Suppress progress, not results',
   'The "{0}" command presents no output formats, so "{1}" cannot be asked for.',
   'The command to describe',
@@ -234,8 +236,11 @@ export const SIGIL_KEYS: readonly string[] = [
   'exit',
   'exited with {0}',
   'expand',
+  'filter',
   'first',
   'first tab',
+  'follow',
+  'following',
   'from $SHELL',
   'from {0}',
   'from {0} to {1}',
@@ -280,6 +285,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'page',
   'page down',
   'page up',
+  'paused',
   'pgdn',
   'pgup',
   'pick',
@@ -294,11 +300,13 @@ export const SIGIL_KEYS: readonly string[] = [
   'scroll',
   'scroll sideways',
   'search',
+  'search forward',
   'search history',
   'select',
   'select all',
   'setting "{0}"',
   'shift-{0}',
+  'showing {0} of {1}',
   'something is already there',
   'sort',
   'space',

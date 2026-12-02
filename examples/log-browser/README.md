@@ -43,21 +43,23 @@ A table (pods, services, deployments):
 | `/`                    | Filter by namespace and name, fuzzily, as you type            |
 | `l`                    | The current pod's logs                                        |
 
-The log:
+The log is a pager, so these are the pager's keys:
 
-| Key         | Does                                                                      |
-| ----------- | ------------------------------------------------------------------------- |
-| ↑ PgUp Home | Move up, which stops following                                            |
-| End, `F`    | Back to the newest line, following again. `F` also stops following        |
-| `/`         | Search. Enter goes to the next line that matches. An empty search repeats |
-| `n` `N`     | The next and the previous match, wrapping at the ends                     |
-| `&`         | Show only the lines that match. An empty filter shows them all            |
-| `L`         | Show only this level and worse: debug, info, warn, error, then all again  |
+| Key                      | Does                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| ↑ PgUp Home, `k` `b` `g` | Move up, which stops following                                                  |
+| End, `G`                 | Back to the newest line, following again                                        |
+| `F`                      | Stop following, or start again                                                  |
+| `/`                      | Search. Enter goes to the first match below the window. An empty search repeats |
+| `n` `N`                  | The next and the previous match, wrapping at the ends                           |
+| `&`                      | Show only the lines that match. An empty filter shows them all                  |
+| `L`                      | Show only this level and worse: debug, info, warn, error, then all again        |
 
 A query is read the way the pager reads one. It is literal, so `.` and `(` are
 themselves. It is smart case, so `error` matches either case and `Error`
-matches only that. Both the log and the describe pager call `searchPattern()`
-from `@ttylabs/sigil/components`, so they agree.
+matches only that. Both the log and the describe view are pagers, so they
+agree without sharing anything. Escape clears a search, then a filter, then goes
+back a view.
 
 ## What it shows
 
@@ -76,16 +78,21 @@ from `@ttylabs/sigil/components`, so they agree.
   are matched with `rankBy()`, the ranking the command palette uses.
 - **A drill-in.** Enter on a row opens `kubectl describe` for it in a pager,
   built for that row and disposed when you leave.
-- **A log that follows.** The cursor sits on the newest line, and new lines
-  bring it with them. Move up and it stops, and the title says `paused`. End
-  or `F` starts it again. With `--mouse`, a wheel scroll up stops it too,
-  rather than the next line pulling you back down. All of that is the
-  `ListView`'s `tail` prop; the app holds the state for the label and `F`.
+- **A log that follows.** The pager's `tail`: while the view is at the newest
+  line, new lines keep it there. Move up and it stops, and the status line under
+  the log says `paused`. End or `F` starts it again. With `--mouse`, a wheel
+  scroll up stops it too, rather than the next line pulling you back down. The
+  app holds the `State` it hands as `tail`, and `F` is the pager's.
 - **Levels in colour.** A line is drawn in its level's role (`sigil-error`,
-  `sigil-warn`, `sigil-muted`), so a theme recolours it. What a search matched
-  is drawn reversed.
+  `sigil-warn`, `sigil-muted`), so a theme recolours it. That is the pager's
+  `lineClass`, asked once for each line as it arrives. What a search matched is
+  drawn reversed.
+- **A filter you type and a filter the app owns.** `&` is the pager's: the lines
+  that match. `L` and the pod that `l` opens are the
+  app's, through `accept()`, since a level and a pod are not a query. Both apply.
 - **Tens of thousands of lines.** The simulated log opens with 50,000 lines of
-  history and holds up to 200,000. Only the lines on screen are built.
+  history and holds up to 200,000, which is the pager's `maxLines`. Only the
+  lines on screen are built.
 
 ## How much a line costs
 
@@ -94,47 +101,24 @@ history: a batch of new lines arriving, a page up, a search and the `n` after
 it, and a filter. Each figure is the work and the frame that draws it, by wall
 clock, at 120 by 40. Run it with `node scripts/measure.ts` after `pnpm build`.
 
-As of SIG-295, on node 26.10.0 on an Apple M5 Pro, the quietest of several
-runs printed this. Other agents were running suites on the machine, so later
-runs were up to twice as slow at every size.
+As of SIG-387, when the log became a pager, on node 26.10.0 on an Apple M5 Pro,
+the quietest of three runs printed this. Other agents were running suites on
+the machine, so later runs were up to twice as slow at every size.
 
 | lines   | open ms | append ms | page up ms | search ms | n ms | & ms  | elements |
 | ------- | ------- | --------- | ---------- | --------- | ---- | ----- | -------- |
-| 500     | 47      | 5.01      | 2.83       | 20.99     | 4.31 | 23.74 | 597      |
-| 5,000   | 17      | 4.68      | 3.69       | 17.65     | 4.17 | 21.38 | 598      |
-| 50,000  | 98      | 6.59      | 2.77       | 20.65     | 3.86 | 19.98 | 597      |
-| 200,000 | 342     | 17.90     | 3.43       | 36.53     | 7.40 | 32.65 | 598      |
+| 500     | 37      | 2.11      | 1.02       | 1.58      | 1.13 | 1.59  | 495      |
+| 5,000   | 20      | 1.95      | 1.02       | 2.86      | 1.03 | 1.70  | 495      |
+| 50,000  | 118     | 1.40      | 0.83       | 5.18      | 0.95 | 3.73  | 495      |
+| 200,000 | 409     | 4.01      | 0.88       | 17.51     | 0.89 | 14.14 | 495      |
 
-At 50,000 lines, a batch cost 1.6 ms more than at 500, and the tree held the
-same number of elements. Most of a batch at any size was the frame itself. A
-batch did grow with the lines held. At 200,000 lines, about 11 ms of the 18
-went on `ListView` re-keying every row. The search and the filter figures were
-taken while each forced a frame for opening the prompt line and another for
-closing it, which SIG-384 has since removed.
-
-As of SIG-386, a batch costs about the same at every size. `ListView` tells
-when its new items are the old ones with some dropped off the front and some
-added at the end. Then it keys only the added items and the first one, which
-is how it finds where the old ones start, and its selection places only the
-added keys. It still compares every kept item and every kept key with the
-ones it had, which is two comparisons a line and no hashing. The log also
-stopped testing every line it shows to find the ones the cap dropped, since
-those are all at the front. The figures are the
-best of six runs of each build, taken in turn on node 26.10.0 on an Apple M5
-Pro, while other agents were running suites on the machine:
-
-| lines   | append ms before | append ms after |
-| ------- | ---------------- | --------------- |
-| 500     | 3.01             | 2.96            |
-| 5,000   | 2.61             | 2.37            |
-| 50,000  | 4.15             | 2.49            |
-| 200,000 | 12.29            | 3.52            |
-
-At 200,000 lines the log is at its cap, so every batch drops lines off the
-front as well as adding them, which is the case the change had to cover. What
-is left at that size is about half a millisecond more than at 500 lines. It is
-copying arrays of 200,000 lines: the log's own, the lines shown, and the
-list's keys. The other columns did not move.
+Before it, as a `ListView` (SIG-295 and SIG-386), a batch was 2 to 3.5 ms at
+every size, a search about 20 ms and a filter about 20 to 30 ms. The pager does
+less per batch because it holds strings and not rows, and its search and filter
+run over those strings and not over a list of line objects. At 200,000 lines the
+log is at its cap, so every batch drops lines off the front as well as adding
+them; the pager shifts the rows it keeps rather than folding them again, which
+is the 4 ms.
 
 `fifty thousand lines` in `test/app.test.ts` asserts the part that does not
 depend on the machine: the tree holds fewer than 2,000 elements with 50,000
@@ -150,7 +134,7 @@ lines in the log.
 | `src/root.ui.ts`     | `App` in the `ui` tag, the same elements in the same order         |
 | `src/browser.ts`     | `useBrowser()`: the state, the keys and the clock both roots share |
 | `src/cluster.ts`     | The simulated cluster: seeded, on its own clock                    |
-| `src/logs.ts`        | Log lines: levels, filtering, search, and following a file         |
+| `src/logs.ts`        | Log lines: levels, the level and pod filter, and following a file  |
 | `src/common.ts`      | The stylesheet                                                     |
 | `scripts/measure.ts` | The figures above                                                  |
 | `test/`              | The pure parts, and both roots over a test terminal                |
@@ -166,5 +150,6 @@ smoke test compare the two syntaxes' first screens.
 
 - A real cluster. The resource and log shapes are `kubectl`'s, and that is as
   far as it goes.
-- The log in a pager. The pager reads its document once, and has no filter and
-  no colour per line (SIG-387), so the log is a `ListView` with its own search.
+- A cursor in the log. A pager moves the window and has nothing selected, so a
+  line cannot be picked to copy or to act on. A log whose lines are acted on
+  wants the `ListView` this used to be.
