@@ -14558,8 +14558,9 @@ How each question was settled, the probes and the sabotage pass are in
   holds, with no owner to dispose it and no layout, which is a worse thing to hand
   an app than `undefined`. The element is **one build's**: a row built again for a
   replaced item, by `refresh()`, or by scrolling out and back, is a new element and
-  the old one is detached, so the call is for the moment of need and not for
-  holding -- there is no reactive version, since a stale one cannot be told apart
+  the old one is detached -- and in a list with an `updateRow` (SIG-378) it is
+  **one place's**, which shows another key once the items change -- so the call is
+  for the moment of need and not for holding -- there is no reactive version, since a stale one cannot be told apart
   from a current one by its holder. Pinned in `test/components/list-view.test.ts`
   and `data-table.test.ts`.
 
@@ -14578,6 +14579,75 @@ How each question was settled, the probes and the sabotage pass are in
   move in the same turn went to, once it is revealed, with no frame between` in
   `data-table.test.ts` and the dashboard's `should open the menu beside a row the same
   read scrolled to` are the guards; the second fails with the `reveal()` taken out.
+
+- **A list that is replaced and re-sorted on every reading keeps its rows by place,
+  not by key, when it has an `updateRow` (SIG-378).** A live table replaces every row
+  object on every reading and re-sorts, and the rule above -- a replaced item is a row
+  built again -- made that a window of rows built, restyled and laid out again each
+  frame: 627 of the table's 656 elements changed and 630 restyled, 3.8 to 4.3 ms of a
+  frame for a table with nothing else on the screen. Two things cost, and only the
+  first was the ticket's: building the elements, and **moving** them. The scroll box
+  keeps a built row by its key, so a re-sort `insertBefore`s slots, and a moved child is
+  `touchChildren()` on the parent, which marks the parent's whole subtree for the
+  restyler -- `:nth-child()` and the sibling combinators are the reason, and it is
+  right. A first version that only updated an item's cells in place, and left the slots
+  keyed, changed 44 elements and restyled the same 630: **the frame did not get faster
+  at all**, 4.05 ms to 4.05. So the answer is not "update on replace", it is "do not
+  move": with an `updateRow` the list's token for the scroll box is the row's
+  **index**, one per place, and on every change of the items each built row is handed
+  the item and key that are at its place now (`updateLive()`, from `rekey()`, after the
+  selection and before the window). The rows stay where they are in the tree; a
+  re-sort writes text. 1.76 to 2.10 ms, and 0 elements changed and restyled in a steady
+  frame. A list with no `updateRow` is unchanged and keeps rows by key, which is right
+  for a log or a tree whose rows are not all replaced at once and where `rowElement()`
+  holding one key's element is worth something.
+
+  **Where it belongs: the mechanism in `ListView`, the cells in `DataTable`'s hook.**
+  The ticket's second question. The list is the only layer that knows a row is kept,
+  moved or built again, so the _when_ has to be there -- and the tree list view can
+  pass a hook of its own, which it has not, because its rows draw guides and a twisty
+  from state and a replaced row there is the rare case. What a row **is** is whatever
+  `row` returned, so the _how_ cannot be: `updateRow(item, key, content)` is handed
+  that element and rewrites it. A generic in-place update with no hook was not
+  possible, and one for string rows alone would have been a second rule for the one
+  kind of row nobody has a live table of. `DataTable`'s hook writes each cell's text
+  with `setText()`, which does nothing for a value that did not change and marks
+  layout, not style, for one that did.
+
+  **The rule that a replaced item reaches the screen stays**, and is what the hook
+  is for: it is called for every row whose place holds another item or another key,
+  and it returns whether it brought the row up to date. `false` builds that place
+  again, which is the old rule, so a hook never has to say how to update everything --
+  `DataTable` declines a row with a `TableCellView`, whose element a new reading would
+  have to replace under an owner it does not hold, and a row of a layout the table has
+  since changed. The hook is asked before
+  anything is written, so a `format` that throws leaves the row as it was; and one that
+  throws out of the list builds the rows it had not reached again -- once the window
+  has been rebuilt, which `rekey()` still does before it throws the hook's error,
+  because their places hold other keys than they stand for and a throw that skipped
+  the rebuild drew one process twice (found by review).
+
+  What it costs, written down: **a row's element is a place's, not a key's.**
+  `rowElement(key)` answers with whichever row shows the key now, and an element held
+  across a change of the items shows another process afterwards -- "ask where it is
+  needed rather than holding the answer" was already the documented use, and the
+  dashboard's menu anchors and reads in one turn. A click takes the key the row shows
+  now (`built.key`, which the hook moves) and not the one it was built for, which would
+  have selected the wrong process after the first re-sort; `should take a click on a
+  row for the key it shows now` fails without it. `row(item, key)` is not called again
+  for a row that was updated, so a `row` whose effects close over its first item is the
+  app's to avoid when it passes an `updateRow`, and the prop's own documentation says
+  so. `rowClass` and `disabled` are asked again for an updated row, and only the
+  classes that differ are touched: taking one off and putting it back is two restyles
+  of a row whose class did not change, for every row of every reading.
+
+  Not done, and the floor that is left: **layout is still O(tree) on a frame that
+  changes a text** (SIG-771), which is now most of what the table costs -- about a third
+  of a frame in the profile, with `measureUncached` and `makeItem` the top of it -- and
+  `DataTable`'s own `measure()` of every row it has not seen, which is about 15% and is
+  the cost of a column that grows on a reading rather than one that declares its
+  `width`. A string row and a row with a view in it are built again. The tree list
+  view does not pass a hook.
 
 **The contract a table and a tree build on.** Either of two layers, and
 `ListView` itself is built on the lower one, which is the evidence it is enough:
@@ -15430,6 +15500,28 @@ the probes and the sabotage pass are in
   overridden for the table, since a list sorted by something live has the same
   question and one answer is better than two. A table sorted by something stable
   holds a wheel scroll indefinitely, which is tested.
+- **A table's rows are written, not built, when a reading replaces them (SIG-378).**
+  `DataTable` passes `ListView` an `updateRow` that writes each text cell's new string
+  with `setText()`, so a live table -- every row object replaced and the rows re-sorted
+  on every reading -- builds nothing, moves nothing and restyles nothing in a steady
+  frame, and the list keeps its rows by place while it has the hook. Where it sits and
+  what it costs is recorded under "A list that is replaced and re-sorted on every
+  reading" in the list view's entry. Two things are the table's own. **A row with a
+  `TableCellView` in it is built again**, since a view is an element built by `format`
+  and a hook that swapped it into a cell would be starting it under no owner of the
+  update's. The hook still calls `format` for every column before it can see that one
+  returned a view, so a text row that becomes a view row builds the view once and
+  throws it away -- a plain element tree with nothing started, which is why it is the
+  limit rather than a second pass over the columns. And **a new `columns` is not a
+  case the hook has to handle**, but not because it never meets one: `relayout()`
+  settles the layout and then calls `refresh()`, which catches the items up first, so
+  the reading that grows a column runs the hook over the old-width rows once and then
+  builds them all again at the new width. The hook checks the cell count and every
+  cell's type before it writes, for a layout that changed under it. The measured and
+  fitted widths are untouched: a column still only grows, and a reading that grows one
+  rebuilds the rows in view at the new width, as it did. The stress workload's
+  table-alone figure is under "A full-screen performance budget" in `src/renderer`.
+
 - **The cursor keeps its place by default, and `follow` makes it ride with its
   row.** The first version followed the row's key always, which reads well for a
   list and was unusable for the table it was built for: sorted by a live column,

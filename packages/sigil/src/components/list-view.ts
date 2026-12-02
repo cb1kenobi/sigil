@@ -601,6 +601,28 @@ export interface ListViewProps<T, K = T> {
    */
   selected?: Iterable<K> | State<ReadonlySet<K>>;
   /**
+   * Brings a row that is on screen up to date with the item and key now at its place,
+   * **in place**: the new item, its key and the element `row` returned. Returns
+   * whether it did. `true` keeps the row's element and its owner and builds nothing;
+   * `false` builds that place again, which is what a list with no `updateRow` does
+   * for every row whose item was replaced.
+   *
+   * A list with an `updateRow` keeps its rows by **place** rather than by key: a
+   * re-sort moves no row in the tree, it hands each the item and key that are at its
+   * place now. That is the point of it -- a live table replaces every row object and
+   * re-sorts on every reading, and building a row's elements again, or moving them,
+   * is most of what a frame costs. It is called when the items change, for each row
+   * in view whose place holds another item or another key, and only where `row`
+   * returned an element (a string row is built again). So the hook must rewrite
+   * **everything** the row shows, and a row's own effects must not close over its
+   * first item. The list owns the cursor's and the selection's classes, `rowClass`
+   * and `disabled` (asked again), and the click, which takes the key the row shows
+   * now. A hook that throws builds the rows it did not reach again, and then the throw is
+   * the frame's, as `row`'s is. `rowElement(key)` answers with whichever row shows
+   * the key now, so it is not an element to hold.
+   */
+  updateRow?: (item: T, key: K, content: Element) => boolean;
+  /**
    * `j` and `k` to move, and `g` and `G` to the ends, which is `less`'s spelling
    * and the pager's. Off by default for the reason `find` is.
    */
@@ -650,7 +672,8 @@ export interface ListControl<K> {
    * the row's `.sigil-list-row` box, and **it is the element of one build**: a row
    * is built again when its item is replaced by a different object, when it leaves
    * the window and comes back, and on `refresh()`, and each build is a new element
-   * the old one is detached from. So ask where it is needed rather than holding
+   * the old one is detached from. With an `updateRow` it is **one place's** instead,
+   * and shows another key once the items change. So ask where it is needed rather than holding
    * the answer across a change of the items or a scroll.
    *
    * Takes the items as they are now, as `reveal()` does. It reads nothing
@@ -723,10 +746,24 @@ interface Model {
 const MODELS = new WeakMap<Element, Model>();
 
 /** One row on screen: the parts a move of the cursor or the selection restyles. */
-interface Built {
+interface Built<T, K> {
+  /** What `row` returned, when it was an element: what `updateRow` is handed. */
+  content: Element | undefined;
+  /** The classes `rowClass` gave this row, so an update can take them off again. */
+  extra: string[];
+  /** The place the row was built for, which a list with an `updateRow` keeps it at. */
+  index: number;
+  /** The item the row shows now. */
+  item: T;
+  /** The key the row stands for now: it changes when `updateRow` moves it to another. */
+  key: K;
+  /** Whether `disabled` said so when the row was last built or updated. */
+  off: boolean;
   mark: Element | undefined;
   pointer: Element;
   row: Element;
+  /** The token the scroll box holds this row under, when the list keeps rows by place. */
+  slot: object | undefined;
 }
 
 /**
@@ -741,7 +778,15 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
   if (!Array.isArray(source) && typeof (source as ListItems<T> | undefined)?.get !== 'function') {
     throw new TypeError(`Expected list items to be an array, a State or a Computed`);
   }
-  for (const name of ['disabled', 'key', 'label', 'onActivate', 'row', 'rowClass'] as const) {
+  for (const name of [
+    'disabled',
+    'key',
+    'label',
+    'onActivate',
+    'row',
+    'rowClass',
+    'updateRow',
+  ] as const) {
     if (props[name] !== undefined && typeof props[name] !== 'function') {
       throw new TypeError(`Expected list ${name} to be a function`);
     }
@@ -792,12 +837,23 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
    * together, so a replaced item is a row the scroll box has not seen and builds.
    */
   let tokens = new Map<K, { item: T; token: object }>();
+  /**
+   * With an `updateRow`, each row's identity for the scroll box is its **place**
+   * instead: one token per index, which the list keeps until it asks for that row
+   * to be built again. A row then never moves in the tree when the items are
+   * re-sorted -- the list hands it the item and key that are at its place now --
+   * since moving it marks every row in the window for restyling (SIG-378).
+   */
+  let slots: object[] = [];
   /** The rows on screen, by key. */
-  const live = new Map<K, Built>();
+  const live = new Map<K, Built<T, K>>();
   /** Whether the list has the focus, which only the current row shows. */
   let focused = false;
 
   const tokenAt = (index: number): object => {
+    if (props.updateRow) {
+      return (slots[index] ??= {});
+    }
     const key = keys[index] as K;
     const item = items[index] as T;
     let held = tokens.get(key);
@@ -809,7 +865,7 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
   };
 
   /** Puts the cursor's and the selection's classes on one row. */
-  const paint = (key: K, built: Built, now: K | undefined, chosen: ReadonlySet<K>): void => {
+  const paint = (key: K, built: Built<T, K>, now: K | undefined, chosen: ReadonlySet<K>): void => {
     const on = key === now;
     built.row.toggleClass('is-current', on);
     built.row.toggleClass('sigil-focus', on && focused);
@@ -824,6 +880,96 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
 
   /** Double-click bookkeeping: the row last clicked, and when. */
   let lastClick: { at: number; key: K } | undefined;
+
+  /**
+   * Puts the classes an item asks for on its row box: `rowClass`'s, which an update
+   * takes off again first, and `is-disabled` with `sigil-muted`.
+   */
+  const classRow = (item: T, built: Built<T, K>): void => {
+    const extra = props.rowClass?.(item);
+    const next = (typeof extra === 'string' ? extra.split(/\s+/) : [...(extra ?? [])]).filter(
+      (name) => name !== ''
+    );
+    // only what differs is touched: a class taken off and put back is two restyles
+    // for a row whose class did not change, on every row of every reading
+    for (const name of built.extra) {
+      if (!next.includes(name)) {
+        built.row.removeClass(name);
+      }
+    }
+    for (const name of next) {
+      built.row.addClass(name);
+    }
+    built.extra = next;
+    // the two classes of a disabled row are put on and taken off with the state, and
+    // never taken off a row that was not disabled: a `rowClass` may return
+    // `sigil-muted` of its own
+    const off = props.disabled?.(item) === true;
+    if (off) {
+      built.row.addClass('is-disabled');
+      built.row.addClass('sigil-muted');
+    } else if (built.off) {
+      for (const name of ['is-disabled', 'sigil-muted']) {
+        if (!next.includes(name)) {
+          built.row.removeClass(name);
+        }
+      }
+    }
+    built.off = off;
+  };
+
+  /**
+   * Hands each row built the item and key now at its place, which is how a list with
+   * an `updateRow` takes new items: a row whose place holds what it held is left
+   * alone, one whose place holds another item or key is updated in place, and one
+   * the hook declines is built again at the same place.
+   */
+  const updateLive = (update: NonNullable<typeof props.updateRow>): void => {
+    const rows = [...live.values()];
+    const now = untrack(() => current.get());
+    const chosen = untrack(() => selected.get());
+    let done = 0;
+    try {
+      for (; done < rows.length; done++) {
+        const built = rows[done] as Built<T, K>;
+        const at = built.index;
+        if (at >= keys.length) {
+          // past the end of a list that shrank: pruned by the window, which no
+          // longer reaches it, and never put back on a key
+          continue;
+        }
+        const item = items[at] as T;
+        const key = keys[at] as K;
+        if (built.item === item && built.key === key) {
+          continue;
+        }
+        if (built.content === undefined || update(item, key, built.content) !== true) {
+          slots[at] = {};
+          continue;
+        }
+        built.item = item;
+        built.key = key;
+        classRow(item, built);
+        // the cursor's classes go on after the app's, as at a build
+        paint(key, built, now, chosen);
+      }
+    } catch (error) {
+      // the rows after the one that threw were not brought up to date, and their
+      // places hold other keys than they stand for: built again, like a refusal
+      for (let i = done; i < rows.length; i++) {
+        slots[(rows[i] as Built<T, K>).index] = {};
+      }
+      throw error;
+    } finally {
+      live.clear();
+      for (const built of rows) {
+        // a refused row is built again, and the new build is what the key names
+        if (slots[built.index] === built.slot && built.index < keys.length) {
+          live.set(built.key, built);
+        }
+      }
+    }
+  };
 
   const buildRow = (index: number): Element => {
     const item = items[index] as T;
@@ -854,17 +1000,19 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
       ...(mark ? [mark] : []),
       body
     );
-    const extra = props.rowClass?.(item);
-    for (const name of typeof extra === 'string' ? extra.split(/\s+/) : (extra ?? [])) {
-      if (name !== '') {
-        row.addClass(name);
-      }
-    }
-    const off = props.disabled?.(item) === true;
-    if (off) {
-      row.addClass('is-disabled');
-      row.addClass('sigil-muted');
-    }
+    const built: Built<T, K> = {
+      content: typeof drawn === 'string' ? undefined : drawn,
+      extra: [],
+      index,
+      item,
+      key,
+      mark,
+      off: false,
+      pointer,
+      row,
+      slot: props.updateRow ? slots[index] : undefined,
+    };
+    classRow(item, built);
 
     // the click rather than the press, so the press keeps its default action --
     // focusing the list -- and a press dragged off the row picks nothing
@@ -873,6 +1021,8 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
         return;
       }
       event.stop();
+      // the key it stands for now, which `updateRow` may have moved
+      const key = built.key;
       // a row the items have dropped since it was drawn is not one to pick
       catchUp();
       const at = selection.indexOf(key);
@@ -896,7 +1046,6 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
       selection.toggle(key);
     };
 
-    const built: Built = { mark, pointer, row };
     live.set(key, built);
     paint(
       key,
@@ -908,8 +1057,8 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
     // new item is built before the old one goes, so the old one checks it is still
     // the one on record before taking it off
     onCleanup(() => {
-      if (live.get(key) === built) {
-        live.delete(key);
+      if (live.get(built.key) === built) {
+        live.delete(built.key);
       }
       const held = tokens.get(key);
       if (held !== undefined && held.token === token) {
@@ -1113,6 +1262,17 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
     }
     items = next;
     keys = nextKeys;
+    // a hook that throws is the frame's, but only once the window has been rebuilt:
+    // the rows it did not reach are built again by that, and a throw that skipped it
+    // left them drawing a key they no longer stand for
+    let failed: { error: unknown } | undefined;
+    if (props.updateRow) {
+      try {
+        updateLive(props.updateRow);
+      } catch (error) {
+        failed = { error };
+      }
+    }
     const none = next.length === 0;
     scroll.setProps({ display: none ? 'none' : 'flex' });
     empty.setProps({ display: none ? 'flex' : 'none' });
@@ -1132,6 +1292,9 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
     }
     control.resync();
     follow();
+    if (failed !== undefined) {
+      throw failed.error;
+    }
   };
 
   /** Whether `sync()` is re-keying, which a second ask from inside it waits out. */
@@ -1424,6 +1587,7 @@ export function ListView<T, K = T>(props: ListViewProps<T, K>): Element {
       refresh(): void {
         catchUp();
         tokens = new Map();
+        slots = [];
         control.resync();
       },
       reveal: (key) => {
