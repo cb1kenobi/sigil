@@ -72,7 +72,7 @@ import {
 } from './_inspect.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
 import { relative, resolve } from 'node:path';
 
@@ -168,6 +168,7 @@ const build: AnyCommand = command({
       beforeWrite: (modules) => clean(out, guard, modules),
       bin,
       binName: name,
+      crashes: sigilConfig.crashes,
       defaultLocale: sigilConfig.locale,
       external: (argv.external as string[] | undefined) ?? config.external ?? [],
       out,
@@ -264,7 +265,7 @@ function assertBuildable(found: Inspection, bin: string | undefined): void {
   const walked = found.commands.find((cmd) => cmd.kind !== 'inline');
   if (walked) {
     // a walked name is a file's name, and `main()` prints this as it stands
-    throw new Error(
+    throw new CLIError(
       `Cannot combine --bin with a filesystem command directory: "${escapeControls(walked.name)}" was found by walking, and a built executable has no directories to walk. Write the commands out in the schema, or drop --bin and let the build generate the executable.`
     );
   }

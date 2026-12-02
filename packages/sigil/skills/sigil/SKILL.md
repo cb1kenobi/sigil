@@ -44,7 +44,7 @@ examples on GitHub (`cb1kenobi/sigil`).
 | Add subcommands                  | a directory under `src/commands/`                     | [Add subcommands](../../docs/getting-started.md#add-subcommands), [Routes](../../docs/parser.md#routes)                   |
 | Add an option or an argument     | `@ttylabs/sigil`                                      | [Options and arguments](#options-and-arguments), [Declaring options](../../README.md#declaring-options)                   |
 | Share options between commands   | `@ttylabs/sigil` (`options()`)                        | [Sharing options](../../docs/parser.md#sharing-options-between-commands)                                                  |
-| Fail with a message and a code   | nothing: throw an `Error`                             | [Errors and exit codes](#errors-and-exit-codes), [Errors](../../docs/parser.md#errors)                                    |
+| Fail with a message and a code   | `@ttylabs/sigil` (`CLIError`)                         | [Errors and exit codes](#errors-and-exit-codes), [Errors](../../docs/parser.md#errors)                                    |
 | Print JSON for scripts           | nothing: `format: true` and return data               | [Output for people and for scripts](#output-for-people-and-for-scripts), [Output formats](../../README.md#output-formats) |
 | Color and text layout            | `@ttylabs/sigil/ansi`, `/wrap`, `/width`              | [`sigil/ansi`](../../README.md#sigilansi), [`sigil/wrap`](../../README.md#sigilwrap)                                      |
 | Ask a question                   | `@ttylabs/sigil/components/prompt`                    | [Prompts and progress](#prompts-and-progress), [Prompts](../../README.md#prompts)                                         |
@@ -187,14 +187,17 @@ not "fix" them. The full list is
 
 ## Errors and exit codes
 
-- **To fail, throw an `Error`.** `main()` writes `Error: <message>` to stderr
-  with no stack, sets the exit code to 1 and resolves rather than rejecting.
-  Give the error an integer `exitCode` from 0 to 255 for another code:
-  `throw Object.assign(new Error('There is no version 0'), { exitCode: 2 })`.
-  What the parser rejects about argv is a `UsageError` (from `@ttylabs/sigil`)
-  with a `code` such as `missing-option`, and exits 2; throw one yourself for a
-  bad invocation your own code finds. Test for it with `instanceof`, not the
-  message.
+- **To fail on purpose, throw a `CLIError`** (from `@ttylabs/sigil`). `main()`
+  writes `Error: <message>` to stderr with no stack, sets the exit code to 1 and
+  resolves rather than rejecting. Give it an `exitCode` from 0 to 255 for another
+  code: `throw new CLIError('There is no version 0', { exitCode: 2 })`. What the
+  parser rejects about argv is a `UsageError`, a `CLIError` with a `code` such as
+  `missing-option`, which exits 2; throw one yourself for a bad invocation your
+  own code finds. Test for either with `instanceof`, not the message.
+- **Anything else thrown is a crash**, and is not for the user to read: from
+  source `main()` prints the stack, and a built app prints one generic line, so a
+  plain `Error` you meant as a message is hidden once built. `settings.crashes`
+  (`'stack'` or `'message'`, or `"crashes"` in `sigil.json`) overrides which.
 - **Never call `process.exit()`.** sigil sets `process.exitCode` so buffered
   output still flushes; do the same.
 - **Write messages for the person running the CLI.** They are all the user

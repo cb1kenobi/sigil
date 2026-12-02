@@ -132,7 +132,10 @@ const unbarred = (line: string): string => line.slice(0, -4);
 const cursorRow = (it: Mounted): string =>
   unbarred(it.term.viewport.find((line) => /^[│|] [❯>] /.test(line)) ?? '');
 
-/** The log lines on screen. */
+/** Every row of the screen, as one string, for a file's lines which carry no clock of their own. */
+const screenLines = (it: Mounted): string => it.term.viewport.map(unbarred).join('\n');
+
+/** The log lines on screen, oldest first. */
 const logLines = (it: Mounted): string[] =>
   it.term.viewport.filter((line) => /\d\d:\d\d:\d\d\.\d{3} /.test(line)).map(unbarred);
 
@@ -325,53 +328,50 @@ describe.each([
 
   it("should open the current pod's logs on l, and only that pod's", async () => {
     const it = await mount(root);
-    const name = /\b(api-\S+)/.exec(cursorRow(it))?.[1] as string;
+    const name = /\b(api-\S+)/.exec(it.term.viewport.find((line) => /❯|>/.test(line)) ?? '')?.[1];
+    expect(name).toBeDefined();
     await it.press('l');
-    expect(it.screen()).toMatch(new RegExp(`logs · ${name} · \\d+ of 500 lines`));
+    expect(it.screen()).toMatch(new RegExp(`logs · ${name} · 500 lines`));
     const lines = logLines(it);
     expect(lines.length).toBeGreaterThan(5);
     for (const line of lines) {
-      expect(line).toContain(name);
+      expect(line).toContain(name as string);
     }
     await it.escape();
     expect(it.screen()).toMatch(/pods · 18/);
   });
 
-  it('should follow new lines, stop when the cursor leaves the newest, and start again on End', async () => {
+  it('should follow new lines, stop when the reader moves up, and start again on End', async () => {
     const it = await mount(root);
     await it.press(':', 'l', 'o', 'g', 's', KEYS.enter);
     expect(it.screen()).toMatch(/following/);
-    const first = cursorRow(it);
-    // the newest line is the last one drawn, and the cursor is on it
-    expect(logLines(it).at(-1)).toBe(first);
+    const first = logLines(it).at(-1);
 
     await it.tick(4);
     expect(it.screen()).toMatch(/following/);
-    const newest = cursorRow(it);
+    const newest = logLines(it).at(-1);
     expect(newest).not.toBe(first);
-    expect(logLines(it).at(-1)).toBe(newest);
 
     // reading history: the next lines arrive under the screen, not on it
     await it.press(KEYS.up);
     expect(it.screen()).toMatch(/paused/);
     const reading = logLines(it);
-    const held = cursorRow(it);
     await it.tick(4);
-    expect(cursorRow(it)).toBe(held);
     expect(logLines(it)).toStrictEqual(reading);
 
     await it.press(KEYS.end);
     expect(it.screen()).toMatch(/following/);
     await it.tick(2);
-    expect(logLines(it).at(-1)).toBe(cursorRow(it));
-    expect(cursorRow(it)).not.toBe(held);
+    expect(logLines(it).at(-1)).not.toBe(reading.at(-1));
+    expect(logLines(it).at(-1)).toMatch(/\d\d:\d\d:\d\d\.\d{3} /);
 
     // and it goes on following while another view is up
     await it.press(':', 'p', 'o', KEYS.enter);
+    const before = logLines(it);
     await it.tick(4);
     await it.press(':', 'l', 'o', 'g', KEYS.enter);
     expect(it.screen()).toMatch(/following/);
-    expect(logLines(it).at(-1)).toBe(cursorRow(it));
+    expect(logLines(it).at(-1)).not.toBe(before.at(-1));
 
     // F stops and starts it too
     await it.press('F');
@@ -395,34 +395,56 @@ describe.each([
     const it = await mount(root);
     await it.press(':', 'l', 'o', 'g', 's', KEYS.enter);
     await it.press('/', 'u', 'p', 's', 't', 'r', 'e', 'a', 'm', KEYS.enter);
-    expect(cursorRow(it)).toMatch(/upstream ledger: connection refused/);
-    const found = /^\D*(\S+)/.exec(cursorRow(it))?.[1];
-    const status = /\/upstream: line (\d+) of 500, (\d+) lines match/.exec(it.screen());
-    expect(status).not.toBeNull();
-    const [, at, count] = status as RegExpExecArray;
+    const found = /\/upstream {2}match 1 of (\d+)/.exec(it.screen());
+    expect(found).not.toBeNull();
+    const count = (found as RegExpExecArray)[1] as string;
     expect(Number(count)).toBeGreaterThan(1);
+    expect(logLines(it)[0]).toMatch(/upstream/);
 
-    // n wraps round to the first match, so N comes back to where we were
+    // n steps on and N comes back
     await it.press('n');
-    expect(cursorRow(it)).toMatch(/upstream/);
-    expect(it.screen()).not.toMatch(new RegExp(`line ${at} of`));
+    expect(it.screen()).toMatch(new RegExp(`match 2 of ${count}`));
     await it.press('N');
-    expect(it.screen()).toMatch(new RegExp(`line ${at} of 500`));
-    expect(cursorRow(it)).toContain(found);
+    expect(it.screen()).toMatch(new RegExp(`match 1 of ${count}`));
+    await it.escape();
+    expect(it.screen()).not.toMatch(/match 1 of/);
 
     // & keeps only the lines that match, case-insensitively until a capital is typed
     await it.press('&', 'u', 'p', 's', 't', 'r', 'e', 'a', 'm', KEYS.enter);
-    expect(it.screen()).toMatch(new RegExp(`logs · all pods · ${count} of 500 lines`));
+    expect(it.screen()).toMatch(new RegExp(`&upstream {2}showing ${count} of 500`));
     expect(logLines(it).length).toBeGreaterThan(0);
     for (const line of logLines(it)) {
       expect(line).toContain('upstream');
     }
-    expect(it.screen()).toMatch(/&upstream/);
-    await it.press('&', KEYS.backspace, KEYS.backspace, KEYS.backspace, KEYS.backspace);
-    await it.press(KEYS.backspace, KEYS.backspace, KEYS.backspace, KEYS.backspace);
-    await it.press('U', 'p', 's', 't', 'r', 'e', 'a', 'm', KEYS.enter);
-    expect(it.screen()).toMatch(/0 of 500 lines/);
-    expect(it.screen()).toContain('No lines match');
+    // an empty one shows every line again
+    await it.press('&', KEYS.enter);
+    expect(it.screen()).not.toMatch(/&upstream/);
+    await it.press('&', 'U', 'p', 's', 't', 'r', 'e', 'a', 'm', KEYS.enter);
+    expect(it.screen()).toMatch(/No matches for Upstream/);
+    // Escape clears the filter before it leaves the view
+    await it.escape();
+    expect(it.screen()).toMatch(/logs · /);
+    expect(it.screen()).not.toMatch(/Upstream/);
+    expect(logLines(it).length).toBeGreaterThan(5);
+  });
+
+  it('should keep following a filtered log, with the new lines that match', async () => {
+    const it = await mount(root);
+    await it.press(':', 'l', 'o', 'g', 's', KEYS.enter);
+    await it.press('&', ...'upstream', KEYS.enter);
+    expect(it.screen()).toMatch(/following/);
+    const shown = logLines(it);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const line of shown) {
+      expect(line).toContain('upstream');
+    }
+    await it.tick(40);
+    expect(it.screen()).toMatch(/following/);
+    const later = logLines(it);
+    expect(later.at(-1)).not.toBe(shown.at(-1));
+    for (const line of later) {
+      expect(line).toContain('upstream');
+    }
   });
 
   it('should show the less urgent levels or not, on L', async () => {
@@ -436,57 +458,47 @@ describe.each([
     }
     await it.press('L', 'L');
     expect(it.screen()).toMatch(/showing every level/);
+    expect(logLines(it).some((line) => / (INFO|DEBUG) /.test(line))).toBe(true);
   });
 
   it("should draw a line in its level's role, and what the search matched reversed", async () => {
     const it = await mount(root);
-    await it.press(
-      ':',
-      'l',
-      'o',
-      'g',
-      's',
-      KEYS.enter,
-      '/',
-      'u',
-      'p',
-      's',
-      't',
-      'r',
-      'e',
-      'a',
-      'm'
-    );
+    await it.press(':', 'l', 'o', 'g', 's', KEYS.enter, '/', ...'upstream');
     await it.press(KEYS.enter);
     // the screen keeps characters and not their colours, so this reads the tree
     // the colours are drawn from: a role class on the line, `match` on the run
-    const lines = walk(it.app.view.root).filter((el) => el.classes.includes('log-line'));
-    const error = lines.find((el) => el.children.some((run) => run.text.includes('upstream')));
+    const rows = () =>
+      walk(it.app.view.root).filter((el) => el.classes.includes('sigil-pager-line'));
+    const text = (row: Element): string => row.children.map((run) => run.text).join('');
+    const error = rows().find((row) => text(row).includes('upstream'));
     expect(error?.classes).toContain('sigil-error');
-    const runs = error?.children ?? [];
     expect(
-      runs.filter((run) => run.classes.includes('match')).map((run) => run.text)
+      (error?.children ?? [])
+        .filter((run) => run.classes.includes('sigil-pager-match'))
+        .map((run) => run.text)
     ).toStrictEqual(['upstream']);
     // a search redraws the lines already on screen, not only the ones it scrolls
     // to: a line in view is found where it is, and the view does not move
     const time = /\d\d:\d\d:\d\d\.\d{3}/.exec(logLines(it).at(-3) ?? '')?.[0] as string;
     await it.press('/', ...time, KEYS.enter);
     const found = walk(it.app.view.root).find(
-      (el) => el.classes.includes('match') && el.text === time
+      (el) => el.classes.includes('sigil-pager-match') && el.text === time
     );
     expect(found).toBeDefined();
 
     // and every line on screen in its own level's role
     const roles = { DEBUG: 'sigil-muted', ERROR: 'sigil-error', WARN: 'sigil-warn' };
-    expect(lines.length).toBeGreaterThan(10);
-    for (const line of lines) {
-      const text = line.children.map((run) => run.text).join('');
-      const level = / (DEBUG|INFO|WARN|ERROR) /.exec(text)?.[1] as string;
+    expect(rows().length).toBeGreaterThan(10);
+    for (const row of rows()) {
+      const level = / (DEBUG|INFO|WARN|ERROR) /.exec(text(row))?.[1] as string;
       const role = roles[level as keyof typeof roles];
+      const own = row.classes.filter(
+        (name) => name.startsWith('sigil-') && name !== 'sigil-pager-line'
+      );
       if (role === undefined) {
-        expect(line.classes.filter((name) => name.startsWith('sigil-'))).toStrictEqual([]);
+        expect(own).toStrictEqual([]);
       } else {
-        expect(line.classes).toContain(role);
+        expect(own).toStrictEqual([role]);
       }
     }
   });
@@ -497,11 +509,11 @@ describe('a log at its cap', () => {
     const it = await mount(tag, { backlog: 500, maxLines: 510 });
     await it.press(':', 'l', 'o', 'g', 's', KEYS.enter);
     await it.press(KEYS.home);
-    const first = cursorRow(it);
+    const first = logLines(it)[0];
     await it.tick(12);
     expect(it.screen()).toMatch(/logs · all pods · 510 lines/);
     await it.press(KEYS.home);
-    expect(cursorRow(it)).not.toBe(first);
+    expect(logLines(it)[0]).not.toBe(first);
   });
 
   it('should open held to its cap when the backlog is longer', async () => {
@@ -528,7 +540,7 @@ describe('a log file', () => {
     const it = await mount(tag, { file });
     expect(it.screen()).toContain('file: ');
     expect(it.screen()).toMatch(/logs · .*app\.log · 3 lines/);
-    expect(cursorRow(it)).toContain('could not reach db');
+    expect(screenLines(it)).toContain('could not reach db');
 
     // half a line is held until its newline arrives
     appendFileSync(file, '2026-11-10T09:00:03Z INFO recon');
@@ -537,11 +549,12 @@ describe('a log file', () => {
     appendFileSync(file, 'nected\n');
     await it.tick();
     expect(it.screen()).toMatch(/4 lines/);
-    expect(cursorRow(it)).toContain('INFO reconnected');
+    expect(screenLines(it)).toContain('INFO reconnected');
 
     await it.press('L', 'L', 'L');
-    expect(it.screen()).toMatch(/1 of 4 lines/);
+    expect(it.screen()).toMatch(/showing error and worse/);
     expect(it.screen()).toContain('could not reach db');
+    expect(it.screen()).not.toContain('INFO reconnected');
   });
 });
 
@@ -558,7 +571,7 @@ describe('a log file longer than the cap', () => {
     const it = await mount(tag, { file, maxLines: 10 });
     expect(it.screen()).toMatch(/big\.log · 10 lines/);
     await it.press(KEYS.home);
-    expect(cursorRow(it)).toContain('line 21');
+    expect(screenLines(it)).toContain('line 21');
     expect(it.screen()).not.toMatch(/line 20\b/);
   });
 });

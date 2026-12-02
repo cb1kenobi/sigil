@@ -7977,20 +7977,55 @@ questions were settled as below. The sabotage runs are in
 - **A gauge pads its percentage to four columns.** Live, a reading going from 9% to
   10% moved the bar a cell. A `detail` the app writes is its own width, and is the
   app's to pad.
-- **A row that did not change is left alone.** The host keeps each row's segments
-  and their classes as a signature and rebuilds only a row whose signature moved,
-  so a tick that scrolls the plot leaves the axis, the x labels and the legend as
-  they were. Simpler than diffing segments, and a chart's rows are few.
-- **The new messages are plain, not `__`.** They are programmer errors -- a
-  capacity, a step, a size that is not a whole number -- of the kind `chart.ts`
-  already threw as plain `RangeError`s, and the key set in `src/i18n/keys.ts` is a
-  generated file every parallel branch adding a key would conflict on.
-- **Not done:** grouped or stacked bars; a sparkline or bars with several series; a
-  time axis that labels more than its two ends; `selectable: false` on a live
-  chart's body, which the printed tree does not set either; and a mouse readout of
-  the value under the pointer, which is a tooltip's job and wants the samples'
-  positions, which a drawing does not keep. SIG-464 did the last, below, by having
-  the drawing say where its crosshair stands.
+- **A row that did not change is left alone, and one that did is rewritten in
+  place (SIG-379).** The host keeps each row's segments and their classes as a
+  signature, and a row whose signature moved has its texts rewritten rather than
+  rebuilt: the text at each index takes the new run's text, class and width,
+  and only the difference in how many runs a row has is built or removed. A tick
+  that scrolls the plot therefore leaves the axis, the x labels and the legend as
+  they were, and moves the plot's rows through the elements they already had. It
+  was a row's texts removed and built again, which a scrolling plot did to every
+  row on every sample.
+
+  **Not one `raw` that paints the plot, again, and the figures are why it stays
+  refused.** The ticket asked, and the first refusal above is about colour, which
+  has not changed: a `raw` paints styles it resolves itself, and a series' colour
+  is a class a theme restyles. What the measurement added is that the elements were
+  not where the time was. Charts alone on the stress workload, interleaved before
+  and after and run eight times each on node 26.10.0: **2.58 to 2.80 ms at p50 and
+  2.55 to 2.72 after**, p99 4.55 to 5.47 before and 3.99 to 4.77 after, and
+  allocated 6.4 MiB a frame before and 5.2 after. Elements changed a frame fell
+  from 447 to between 11 and 35 (17 on the last frame the benchmark prints), which
+  is the claim, and the frame fell 2 to 3% at p50 because
+  that was a small part of it: the rest is the cascade, layout and paint, and
+  `layoutInto()` still walks the whole tree for any text that changed (SIG-771). A
+  `raw` would save the text measure and the restyle of the texts and nothing of
+  that walk, for a colour model the sheet cannot reach.
+
+  **What a rewrite costs a class that moved, and why it is left.** A class write
+  on a text marks the text's siblings for restyling, because a sibling combinator
+  can see it, so a bar that crosses from empty to filled restyles its row. It is
+  the cost of `touchClasses()` and not of the rewrite: the same flip was a removal
+  and an insertion, which `touchChildren()` marks over the whole row. Narrowing it
+  is a change to style invalidation for every element, which this is not the
+  ticket for. Keeping a blank run's old class to skip the write was refused: a
+  theme may paint a background on `.sigil-chart-series-N`, and a blank cell that
+  kept it would draw one.
+
+  **Selection, hit testing and `excludeFromStats` are unchanged, which is what
+  the rewrite was chosen for.** A selection is two cells over the painted grid and
+  `selectable` is a mask over it, and a `text` inherits `selectable` where a `raw`
+  that does not say `drawsText` does not -- so a plot made of texts stays copyable
+  as it is today, and a plot made of one `raw` would stop being, which is a change
+  to what a chart is for the sake of one frame's allocation. A hit test and the
+  paint walk the same boxes in the same shape, since no row's structure moved.
+  `excludeFromStats()` takes an element and a chart never calls it, so a chart is
+  counted in `FrameStats` as it was. The count is pinned by `should leave the texts
+  of a live chart as they were when a sample moves it` in
+  `examples/system-monitor/test/stress.test.js`, on the charts alone, since beside
+  the table they are one share of a count the table dominates; and the identity of
+  a row's texts by `should rewrite the texts of a row that moved, rather than build
+  new ones` in `test/components/chart-live.test.ts`.
 
 ### A vertical bar chart is as wide as its width, and shows its latest bars (SIG-664)
 
@@ -9843,7 +9878,8 @@ does.
   for the reason `highlightRuns()` gives: a lone combining mark is not drawn.
 - **Escape sequences in the input are stripped, not drawn.** Carrying an input's
   own colour through means turning SGR into styled runs, which is a second
-  renderer inside one component. Tabs go to the next stop of eight, measured in
+  renderer inside one component. A line's colour is `lineClass()`'s, a role the
+  app names (SIG-387, below). Tabs go to the next stop of eight, measured in
   columns, and every other control character is dropped by the rule a `text`
   element already applies. One trailing newline ends the last line rather than
   adding an empty one.
@@ -9882,23 +9918,174 @@ does.
   want, the page size, the trailing newline, tabs by column, a straddling wide
   character, and the piped write.
 - **`searchPattern()` is the reading of a query, published on its own
-  (SIG-295).** The log browser's log is a `ListView` rather than a pager (the
-  pager reads its document once, and SIG-387 has the rest). It still had to read
+  (SIG-295).** The log browser's log was a `ListView` rather than a pager (the
+  pager read its document once; SIG-387 below is the rest). It still had to read
   `/` and `&` the way the pager does, literal and smart case. That rule was four
   lines inside `searchLines()`, and copying them is the drift the one-definition
   rule exists for. So they are `searchPattern(query, mode)`, which
-  `searchLines()` now calls and the example imports. It throws where
+  `searchLines()` now calls and the example imports -- and which the pager's own
+  `&` now calls too, since SIG-387 gave the example's filter to the pager. It throws where
   `searchLines()` reports: a function that hands back a `RegExp` has nowhere
   else to put the complaint. The flags are `gu`, plus `i` where the query has no
   capital. `String.search()` and `matchAll()` are the readers that ignore the
   global flag's `lastIndex`, so the doc names them. The pager's own suite
   passes unchanged, and `searchPattern()` has two tests of its own.
-- **Not done:** carrying the input's colour through; incremental search; `-F`
-  (quit when it fits on one screen); a follow mode that tails a growing input --
-  the content is read once, which is now the whole of the reason: the count that
-  grows while nobody scrolls is `resync()` since SIG-209, so what is left is a
-  `content` that can be appended to, and that is the pager's own API; marks; `&` to
-  filter to matching lines; a horizontal scrollbar for `wrap: false`.
+- **A pager over a document that grows: `append()`, `tail`, `&`, `lineClass` and
+  `maxLines` (SIG-387).** The log browser wanted the pager for its log view and
+  could not use it, for three reasons recorded here as "Not done" -- the document
+  was read once, there was no `&`, and colour was stripped. Each is answered below,
+  and the strongest proof is `examples/log-browser`, whose log view **is** a pager
+  now, with follow, filter, search and a colour per line, and about 270 fewer lines of app code.
+
+  **The document grows by `append()`, not by `content` being a `State`.** The
+  ticket's first question. A `State<readonly string[]>` would make the pager
+  re-read an array it cannot tell the changes of: an append, a trim and a
+  replacement all arrive as a new array, so the pager would have to diff to find
+  the lines it had not seen -- the cost the example's `ListView` paid in SIG-386
+  and the reason that code exists. An `append(lines)` says what happened, so the
+  fold, the filter and an active search are **extended** for the new lines and
+  nothing else, and the lines already held are never read again. It takes what
+  `content` takes -- a string split on its newlines, or the lines -- and whole lines
+  only: an empty string adds nothing, and a half-written line is held where it is
+  read (`fileFeed()` does) rather than here, because a pager that held a partial
+  line would have to say whether the next append continues it, and nothing writes
+  that down. `content` is still what the document starts as, and `[]` is a document
+  with nothing in it yet. A caller whose lines live in a `State` writes one effect.
+
+  **Follow is `ScrollBox`'s `tail`, passed through, with `F` and a status label.**
+  The pager's offset is the scroll box's, so the follow SIG-750 gave it is the
+  whole mechanism: while at the end an append keeps the end, scrolling up pauses,
+  reaching the end resumes, and the move is made by the frame after the layout that
+  grew the content. `tail: true` makes the pager its own `State`, so the status line
+  can say `following` or `paused` and `pager.following` can be read; a `State` the
+  app passes is the same one, written as the reader scrolls and heard when the app
+  writes `true`. Named `tail` for `ScrollBox` and `ListView`, which have the same
+  option with the same meaning. `F` toggles it and is claimed **only where there is
+  a tail**, so an element without one lets `F` reach the app; `less`'s own `F` is
+  "follow until Ctrl-C", and a switch is that plus a way back. The debug overlay's
+  follow is the other way round, as its entry says, and stays its own.
+
+  **Three things must not write the offset while the pager is following, and each
+  was a pause nobody asked for.** A refold at a new width, a refilter and an
+  `append()` that trimmed all used to re-anchor the reader by writing the offset,
+  and a write the box hears against the **last** layout's range reads as the reader
+  leaving the end -- the same hazard `tail`'s own entry records for a clamp of the
+  other axis. So while following, none of them scrolls: the new count is `resync()`ed
+  and the box carries the pager to the new end after the layout that knows it.
+  `should stay on the end through a resize, rather than pausing to keep its place`
+  is the guard for the first.
+
+  **The pager's own re-anchor never changes whether it is following (found in review).**
+  A reader who is paused and has a filter cleared, an `accept()` widened or the window
+  narrowed is put back on their line with `goTo()`, and the box judges "at the end"
+  against the **last** layout's range, which does not know the rows just added -- so a
+  place that range calls the end set `following` to `true`, and the next layout carried a
+  paused reader to the bottom. The opposite of the hazard above, and the same cause.
+  `reanchor()` writes the offset and then puts the state back if it moved, so the pager's
+  own move says nothing about the reader. It is every write of the offset the pager
+  makes for itself while paused -- the refilter, the refold, and `reveal()`, which a
+  search or `n` calls (round 2: an `append()` since the last frame made a match past the
+  old range read as the end, and the reader was carried past it). A trim moves the
+  offset **up**, below the old range by construction, so it needs none. A reader who really is at the end afterwards
+  stays paused until they scroll to it, which is the cheaper way to be wrong. And a search
+  that stopped at `MAX_MATCHES` is run again when a trim leaves its matches under the cap,
+  where it had stayed `truncated` over a window full of matches and said none. A log that
+  stays over the cap pays that search on every append (6 ms against 2 ms at 50,000 lines),
+  which is the price of a count that is true. Not done: `G` at the true end of a paused pager
+  writes no offset, so it does not resume following; `F` does.
+
+  **A colour per line is `lineClass(line, index)`, and SGR is still stripped.** The
+  ticket's third question, and the entry above had already answered it: keeping the
+  input's SGR is a second renderer inside one component. A class is what the rest
+  of the framework colours with, so a theme recolours it -- the log browser's
+  `LEVEL_ROLE` is the same table it had, now returned from `lineClass`. It is asked
+  **once**, when the line arrives, with the line as it is drawn (escapes already
+  gone), and cached beside it. It is on the row's **box**, so every piece of the
+  row inherits it as the example's rows did, the gutter excepted since that is
+  always muted, and a folded line carries it on every row. A class is not
+  `string[]` on a prop: the one string is what `class` already takes everywhere,
+  and a row that must change class is a line that must change, which is a new line.
+  The rows on screen are redrawn in place, so `dress()` takes off what the line
+  that row used to hold had put on -- a trim moves rows under the same elements.
+
+  **`&` is a view over the lines, and the numbers map back.** The ticket's fourth
+  question. `filter(query)` and `&` keep the lines that match, read by
+  `searchPattern()` so `/` and `&` agree; `visible` is the indexes of the lines
+  shown, and **is `undefined` where nothing is hidden**, which is the case that holds
+  no number per line for a log with no filter. Rows are folded for the shown lines
+  only, and `firstRow` is `-1` for a line a filter hides. The gutter keeps the
+  lines' own numbers -- a filtered pager is `grep -n`'s output rather than a renumbered
+  one, which is what makes a number a reference. A search looks only at the lines
+  shown, as `less` does, and `PagerMatch.line` is an index into the lines held, so
+  `searchLines()` -- which has no idea there is a filter -- is unchanged and the pager
+  runs the same `scanLines()` over a subset. An empty `&` clears, where an empty `/`
+  repeats: `less` does both and they are different questions. A pattern that does not
+  compile is reported (`filterError`, and on the status line) and **leaves the filter
+  that was in force**, because a half-typed regex is not a reason to show nothing.
+  Escape undoes the last thing typed: the search first, then the filter. A refilter
+  keeps the reader on their line, or on the next one shown where theirs is hidden, or
+  at the end where none is.
+
+  **`accept(line, index)` is the app's own filter, beside the reader's.** A level and
+  a pod are not a query -- the log browser filters by both, with `L` and `l` -- and
+  without something the port would have lost them. It is one predicate, an option and
+  a method (`pager.accept(test)`), applied together with `&` and asked once per line
+  when it arrives and again for every line when it changes. It is deliberately not a
+  second filter _prompt_: an app that wants one has the app's own keys, and the
+  pager's `&` is the reader's. `undefined` is "nothing hidden" and costs the pager
+  nothing.
+
+  **`maxLines` drops the oldest, and the document goes on counting from the first.**
+  A pager over a log that runs for a week is a leak without one, and the example had
+  `maxLines: 200_000` before. A line's **index** -- in `lineClass`, `accept` and the
+  gutter -- is its place in the document counted from the first line ever added, so
+  it does not move when the oldest go. Internally every index is relative to what is
+  held, with `dropped` the offset between the two, and the public numbers add it. A trim
+  **shifts** what it keeps rather than rebuilding it: the rows and the shown list are
+  sliced and renumbered, the first-row table is sliced, and the matches are sliced and
+  renumbered, so what a full log pays per append is passes over numbers -- not folding
+  and searching every line again. Measured on the log browser at its 200,000-line cap:
+  about 4 ms for a batch that adds and drops, against 3.5 ms with `ListView`. A reader
+  who is not following is moved up by the rows that went, so the text they were on stays
+  where it is, and is at the top if that text was dropped. A search keeps the matches
+  still held and the current one where it survived, else none. The gutter is widened
+  when the numbers outgrow it (99 to 100) and everything refolds for the room it took;
+  it never narrows, since a gutter that moved back would move every line.
+
+  **The example's `ListView` log had a cursor, and a pager has none.** `n` and `N` moved
+  a selected line and the status said `line 40 of 500, 12 lines match`; the pager moves
+  the window and says `match 3 of 12`, and highlights the matches. That is a different
+  and less precise thing -- nothing is selected to copy or to act on -- and it is what
+  moving the log to a pager costs. It is also the pager's own rule everywhere else, and
+  an app whose rows are _acted on_ wants the list and not the pager: that is the line
+  between them, and the ticket's "or records why one does not belong" is this sentence
+  for the cursor. The README and the example's entry say so.
+
+  **Twenty-one sabotages, twenty caught after five tests were added, and one that
+  cannot be.** A trim that keeps the rows', the shown list's, the first-row table's or
+  the matches' old numbers; no re-anchor of a reader who is not following; a refold that
+  re-anchors while following; a search not extended by an append; `accept` ignored;
+  `dress()` not taking off the old line's classes; the gutter not widened; `F` claimed
+  without a tail; Escape undoing the filter before the search; a bad pattern replacing
+  the filter in force; an empty `append('')` adding a blank line; the gutter and
+  `lineClass` counting from what is held instead of from the first line; a refilter
+  forgetting the current match, and one that lands at the end where the reader's line is
+  hidden; `tail` not passed to the box; an `append()` that does not `resync()`; and
+  `maxLines` ignored at open. The widened gutter, the bad pattern, the absolute index and
+  the kept match each survived the first pass and each has the test that catches it now.
+  What survived and stays: **`resync()` in `refilter()`**. A filter that grows the count
+  from under the window to over it, through `renderToLines()` and through a `page()`
+  screen, draws every line with the call removed, and so does the log browser's `L`. The
+  window is told the count by some other path in each of them and which one was not
+  chased. The scroll box's contract is that a count that moved is said, and a refilter
+  is where it moves, so the call stays; a case where the window does not hear it is a
+  test that belongs here.
+
+  **Not done:** carrying the input's colour through (a role per line instead);
+  incremental search; `-F` (quit when it fits on one screen); marks; `&!pattern`, which
+  `less` has and a caller can write with `accept()`; an `append()` that takes a half
+  line; `accept` being a `State`, which is one effect; and a horizontal scrollbar for
+  `wrap: false`.
 
 ### A tree: `tree()`, `selectTree()` and `directoryTree()`
 
@@ -14406,8 +14593,9 @@ How each question was settled, the probes and the sabotage pass are in
   holds, with no owner to dispose it and no layout, which is a worse thing to hand
   an app than `undefined`. The element is **one build's**: a row built again for a
   replaced item, by `refresh()`, or by scrolling out and back, is a new element and
-  the old one is detached, so the call is for the moment of need and not for
-  holding -- there is no reactive version, since a stale one cannot be told apart
+  the old one is detached -- and in a list with an `updateRow` (SIG-378) it is
+  **one place's**, which shows another key once the items change -- so the call is
+  for the moment of need and not for holding -- there is no reactive version, since a stale one cannot be told apart
   from a current one by its holder. Pinned in `test/components/list-view.test.ts`
   and `data-table.test.ts`.
 
@@ -14426,6 +14614,75 @@ How each question was settled, the probes and the sabotage pass are in
   move in the same turn went to, once it is revealed, with no frame between` in
   `data-table.test.ts` and the dashboard's `should open the menu beside a row the same
   read scrolled to` are the guards; the second fails with the `reveal()` taken out.
+
+- **A list that is replaced and re-sorted on every reading keeps its rows by place,
+  not by key, when it has an `updateRow` (SIG-378).** A live table replaces every row
+  object on every reading and re-sorts, and the rule above -- a replaced item is a row
+  built again -- made that a window of rows built, restyled and laid out again each
+  frame: 627 of the table's 656 elements changed and 630 restyled, 3.8 to 4.3 ms of a
+  frame for a table with nothing else on the screen. Two things cost, and only the
+  first was the ticket's: building the elements, and **moving** them. The scroll box
+  keeps a built row by its key, so a re-sort `insertBefore`s slots, and a moved child is
+  `touchChildren()` on the parent, which marks the parent's whole subtree for the
+  restyler -- `:nth-child()` and the sibling combinators are the reason, and it is
+  right. A first version that only updated an item's cells in place, and left the slots
+  keyed, changed 44 elements and restyled the same 630: **the frame did not get faster
+  at all**, 4.05 ms to 4.05. So the answer is not "update on replace", it is "do not
+  move": with an `updateRow` the list's token for the scroll box is the row's
+  **index**, one per place, and on every change of the items each built row is handed
+  the item and key that are at its place now (`updateLive()`, from `rekey()`, after the
+  selection and before the window). The rows stay where they are in the tree; a
+  re-sort writes text. 1.76 to 2.10 ms, and 0 elements changed and restyled in a steady
+  frame. A list with no `updateRow` is unchanged and keeps rows by key, which is right
+  for a log or a tree whose rows are not all replaced at once and where `rowElement()`
+  holding one key's element is worth something.
+
+  **Where it belongs: the mechanism in `ListView`, the cells in `DataTable`'s hook.**
+  The ticket's second question. The list is the only layer that knows a row is kept,
+  moved or built again, so the _when_ has to be there -- and the tree list view can
+  pass a hook of its own, which it has not, because its rows draw guides and a twisty
+  from state and a replaced row there is the rare case. What a row **is** is whatever
+  `row` returned, so the _how_ cannot be: `updateRow(item, key, content)` is handed
+  that element and rewrites it. A generic in-place update with no hook was not
+  possible, and one for string rows alone would have been a second rule for the one
+  kind of row nobody has a live table of. `DataTable`'s hook writes each cell's text
+  with `setText()`, which does nothing for a value that did not change and marks
+  layout, not style, for one that did.
+
+  **The rule that a replaced item reaches the screen stays**, and is what the hook
+  is for: it is called for every row whose place holds another item or another key,
+  and it returns whether it brought the row up to date. `false` builds that place
+  again, which is the old rule, so a hook never has to say how to update everything --
+  `DataTable` declines a row with a `TableCellView`, whose element a new reading would
+  have to replace under an owner it does not hold, and a row of a layout the table has
+  since changed. The hook is asked before
+  anything is written, so a `format` that throws leaves the row as it was; and one that
+  throws out of the list builds the rows it had not reached again -- once the window
+  has been rebuilt, which `rekey()` still does before it throws the hook's error,
+  because their places hold other keys than they stand for and a throw that skipped
+  the rebuild drew one process twice (found by review).
+
+  What it costs, written down: **a row's element is a place's, not a key's.**
+  `rowElement(key)` answers with whichever row shows the key now, and an element held
+  across a change of the items shows another process afterwards -- "ask where it is
+  needed rather than holding the answer" was already the documented use, and the
+  dashboard's menu anchors and reads in one turn. A click takes the key the row shows
+  now (`built.key`, which the hook moves) and not the one it was built for, which would
+  have selected the wrong process after the first re-sort; `should take a click on a
+  row for the key it shows now` fails without it. `row(item, key)` is not called again
+  for a row that was updated, so a `row` whose effects close over its first item is the
+  app's to avoid when it passes an `updateRow`, and the prop's own documentation says
+  so. `rowClass` and `disabled` are asked again for an updated row, and only the
+  classes that differ are touched: taking one off and putting it back is two restyles
+  of a row whose class did not change, for every row of every reading.
+
+  Not done, and the floor that is left: **layout is still O(tree) on a frame that
+  changes a text** (SIG-771), which is now most of what the table costs -- about a third
+  of a frame in the profile, with `measureUncached` and `makeItem` the top of it -- and
+  `DataTable`'s own `measure()` of every row it has not seen, which is about 15% and is
+  the cost of a column that grows on a reading rather than one that declares its
+  `width`. A string row and a row with a view in it are built again. The tree list
+  view does not pass a hook.
 
 **The contract a table and a tree build on.** Either of two layers, and
 `ListView` itself is built on the lower one, which is the evidence it is enough:
@@ -15278,6 +15535,28 @@ the probes and the sabotage pass are in
   overridden for the table, since a list sorted by something live has the same
   question and one answer is better than two. A table sorted by something stable
   holds a wheel scroll indefinitely, which is tested.
+- **A table's rows are written, not built, when a reading replaces them (SIG-378).**
+  `DataTable` passes `ListView` an `updateRow` that writes each text cell's new string
+  with `setText()`, so a live table -- every row object replaced and the rows re-sorted
+  on every reading -- builds nothing, moves nothing and restyles nothing in a steady
+  frame, and the list keeps its rows by place while it has the hook. Where it sits and
+  what it costs is recorded under "A list that is replaced and re-sorted on every
+  reading" in the list view's entry. Two things are the table's own. **A row with a
+  `TableCellView` in it is built again**, since a view is an element built by `format`
+  and a hook that swapped it into a cell would be starting it under no owner of the
+  update's. The hook still calls `format` for every column before it can see that one
+  returned a view, so a text row that becomes a view row builds the view once and
+  throws it away -- a plain element tree with nothing started, which is why it is the
+  limit rather than a second pass over the columns. And **a new `columns` is not a
+  case the hook has to handle**, but not because it never meets one: `relayout()`
+  settles the layout and then calls `refresh()`, which catches the items up first, so
+  the reading that grows a column runs the hook over the old-width rows once and then
+  builds them all again at the new width. The hook checks the cell count and every
+  cell's type before it writes, for a layout that changed under it. The measured and
+  fitted widths are untouched: a column still only grows, and a reading that grows one
+  rebuilds the rows in view at the new width, as it did. The stress workload's
+  table-alone figure is under "A full-screen performance budget" in `src/renderer`.
+
 - **The cursor keeps its place by default, and `follow` makes it ride with its
   row.** The first version followed the row's key always, which reads well for a
   list and was unusable for the table it was built for: sorted by a live column,
@@ -17438,6 +17717,57 @@ is where a schema meets it.
   from inside the key's handler -- a router stopped there drops the rest of the read --
   and `takeTypeAhead()` / `typeAhead()` hand the queue to the next mount. Found by the
   first review round, which pressed `x{\ra}\r` and lost `a}\r`.
+- **Ctrl-S is the other direction of the same search, and a fresh one starts at the oldest
+  entry (SIG-716, SIG-743).** `Search` carries `forward`, and `searchFrom(from)` walks the way
+  it says: Ctrl-R towards the oldest from the newest, Ctrl-S towards the newest from the
+  oldest, with the same smart case and the same rule that a search that found nothing stays
+  where it is until the next character looks again from the end it started at (`origin()`).
+  **A second press of either, or a press of the other, steps from the match it is on** --
+  Ctrl-S after two Ctrl-Rs walks back the way they came, which is what readline's pair is
+  for. The decision is where a Ctrl-S that starts a search begins. readline begins at
+  the entry being edited, which on a fresh line is the end, so its first Ctrl-S finds nothing
+  and says so; here it begins at the **oldest**, because a key that does nothing the first
+  time it is pressed is one nobody presses twice, and it makes the pair cover the whole
+  history from either end. Costed against the alternative: a user who wanted the readline
+  behaviour has Ctrl-R, and one who wants the first line they typed has Ctrl-S. The prompt
+  is `(forward search: query) ` and Enter, Escape and every other key are Ctrl-R's. In a real
+  terminal Ctrl-S is the flow-control key `XOFF`, which raw mode turns off (`libuv` clears
+  `IXON`), so it reaches the REPL; a terminal in cooked mode never does, and the line mode
+  has no keys at all. Priority 1 in the key help beside Ctrl-R, so it is the first thing a
+  narrow terminal drops. **An embedded `Repl()` takes Ctrl-S**: like Ctrl-R it is the line's
+  and is not passed on, so a full-screen app that binds Ctrl-S to save loses it while the line
+  has the focus. No example does, and there is no opt-out; the app that wants the key puts its
+  binding on something that has the focus when the line does not. Pinned by the `Ctrl-S` block in `repl.test.ts`: first and second
+  press, turning a Ctrl-R round, no newer match, backspace looking again from the oldest,
+  Enter not running the match, Escape, and case. `examples/ts-repl` is the caller that asked
+  for it.
+- **A line can be highlighted as it is typed, and a highlighter that fails does not take the
+  line with it (SIG-716).** `highlight` and `lang` are `TextArea`'s -- a `Highlighter` and
+  the language handed as its second argument -- and the answer is read through `tokensOf()`
+  and drawn with `codeRun()`, so a token is `sigil-token sigil-token-<name>` and its role
+  from `TOKEN_ROLE`, exactly as in a text area, a code view and a diff. It is asked about the
+  **whole text** (held rows and the line, joined with `\n`), so a template literal or a block
+  comment that runs over a row is one span and the rows after it are the same block; and about
+  a history entry shown by Ctrl-R or Ctrl-S on its own, with its line breaks flattened as they
+  are drawn. The text on either side of the caret is a row of runs and no longer one text
+  node, and a held row is a box of runs after its prompt, which is what made it possible; a
+  run is a `white-space: pre` text with its width fixed, so a line is drawn as wide as it was.
+  Tokens are per code unit and a control character is taken out **per run**, after the
+  boundaries are found, so `clean()` cannot move one; a boundary never falls inside a grapheme
+  cluster (a hook that changes token per code unit would otherwise draw an accent and its letter
+  as two fixed-width texts and lose the accent, or split a joined emoji; found by review round 1
+  of SIG-716), which `boundary()` settles for text that is not ASCII. **The dim suggestion is not highlighted**, since it is not what was
+  typed and a keyword-coloured ghost reads as a promise. The last text and its tokens are kept,
+  so a draw that only moved the caret does not ask again (asserted by counting). The submitted
+  line is drawn in the same colours when the region is given up, which is what the scrollback
+  keeps. **A highlighter that throws, or names a token no class can carry, is reported once to
+  `onError`, after the frame, and the line is plain from then on**: it is called on every
+  keystroke, so an `onError` that writes to the console would otherwise write on every one,
+  and a line editor whose colours went wrong is still one. This is the opposite of
+  `TextArea`, which lets a hook's throw out of the component -- a text area is a value the
+  app is editing and a REPL is the thing a person is typing a command into. Highlighting
+  changes nothing about what is drawn in columns, which `should draw the same text as it does
+  with no highlighter` asserts over a held row and a popup.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw
@@ -17819,7 +18149,10 @@ is where a schema meets it.
 - **Not done, and why.** A history search that is incremental in the scrollback,
   multiline editing inside one line (the held lines are above and cannot be edited), and
   a `disabled` condition: none was asked for, and each is a decision to make with a
-  caller in hand. The rest of what was left out is SIG-743's list.
+  caller in hand. The rest of what was left out is SIG-743's list, and what is left of
+  it after `examples/ts-repl` (SIG-716) took Ctrl-S is editing inside held rows, a
+  `disabled` condition and catching a bare `process.stdout.write()` -- the TypeScript REPL
+  needed none of them, for the reasons it records in `examples/AGENTS.md`.
 
 ### An app's own commands as a REPL (SIG-713)
 

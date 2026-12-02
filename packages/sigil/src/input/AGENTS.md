@@ -748,6 +748,53 @@ the entry it belongs to.
   rule in `src/components/mount.ts` and is recorded under "A prompt whose terminal
   write fails" in `src/components`.
 
+- **`createInput()` is split along its two narrowest seams, and the rest is one
+  closure on purpose until somebody has a reason** (SIG-398). It was one function
+  of about 2,400 lines holding five state machines that talked through shared
+  `let`s -- sequences, focus, the mouse, paste, and the terminal's replies -- and
+  nothing in it could be tested without building the whole of it over a stream.
+  The two that had the narrowest interfaces came out, each as a factory taking an
+  explicit context, each in a module of its own, each with a test that builds no
+  router:
+
+  - `sequence-matcher.ts` is **`createSequenceMatcher()`**: the pending
+    sequence, its one deadline, and the step that offers a key to the trie. It
+    owns the trie (`bind()` is `addBinding()` over it) and the `sequence` signal.
+    Its context is three things, which is the whole of what the closure read: the
+    router's `stopped`, asked after every handler a sequence runs; `timed`, the
+    wrapper a timer's callback goes through; and `failed`, where a throw from the
+    deadline goes. `sequenceTimeout` rides in the same object and is normalised
+    **in the module**, so the fall-back and the clamp are asserted on the unit.
+    `SEQUENCE_TIMEOUT` moved with it and is re-exported from `index.ts`, which is
+    where it is still named.
+  - `replies.ts` is **`createReplies()`**: the set of outstanding queries, the
+    claiming of a decoded sequence as a reply, and `query()`. Its context is
+    `stopped`, `write`, and **`idle()`**, which it calls when the last query
+    settles. That one is the only call back into the reader: a control string held
+    on a query's behalf goes back on the key timeout, and that is the reader's
+    tail and the reader's timer, so the decoder says _when_ and the router does
+    it. The reader asks two things of it, `decoding()` and `outstanding`, and is
+    handed one back.
+
+  **The context is not `{ dispatch, schedule }`**, which is what the ticket
+  suggested before anybody had read what the closure used. Neither unit
+  dispatches a key -- the matcher is handed one and says whether it claimed it --
+  and a `schedule` would have been a second way to say `timed`, which already is
+  the rule `util/timed.ts` owns. The shape follows what the code read.
+
+  What stays in `createInput()` is deliberate and is the follow-up list rather
+  than an oversight: **the chunk reader** (`consume()`, `keys()`, the held tail and
+  its escape timer, `expire()`), which is interleaved with the paste markers and
+  cannot come out without the paste; **paste**, **the mouse** (hover, capture,
+  routing), **focus**, and the router object that wires them. The decoder was not
+  the reader on purpose -- "terminal-reply decoding" in the ticket is the half
+  that decides _whether a decoded sequence is somebody's reply_, which has a
+  narrow interface, and not the half that decides _where a read ends_, which does
+  not. `test/input/sequence.test.ts`, `capabilities.test.ts` and the rest were
+  **not edited** in the move, and are the proof it changed nothing; the two new
+  files pin the units' own contracts. `render()` in the renderer has the same
+  shape and is not touched.
+
 ### Key sequences
 
 A binding was one key, so `g g`, `Ctrl-X Ctrl-S` and a leader key were all
@@ -1320,6 +1367,14 @@ the absence here is settled rather than pending.
   re-entrancy finding is the entry under "Asking the terminal what it is" in
   `src/terminal`, since it is reachable from a bare `bind()` handler and has
   nothing to do with sequences.
+
+- **The matcher is `src/input/sequence-matcher.ts`, and everything above is true of
+  it unchanged.** The order in `dispatch()` -- function bindings, then the trie --
+  is still the router's; what moved is the pending state, the timer and the step
+  (SIG-398, recorded under "Input and focus" above). `test/input/sequence-matcher.test.ts`
+  pins the entries here that need no router: the three shapes of `take()`, the
+  commit at the node reached, the trail handed rather than read, the clamp, and
+  a disposer called under a running deadline.
 
 ### The mouse
 

@@ -22,6 +22,7 @@ const SETTING_KEYS = [
   'allowUnexpectedArguments',
   'allowUnknownOptions',
   'assertCwd',
+  'crashes',
   'errorHandler',
   'helpExitCode',
   'suggestions',
@@ -95,6 +96,12 @@ export function resolveSettings(schema: Schema | undefined, call?: Settings): Se
     const named = read(call, key);
     const value = named !== undefined ? named : read(declared, key);
 
+    // a typo here is a stack printed to the people running a built app, or a
+    // generic line for the person writing it, so it is refused rather than guessed at
+    if (key === 'crashes' && value !== undefined && value !== 'message' && value !== 'stack') {
+      throw new TypeError('Expected settings.crashes to be "message" or "stack"');
+    }
+
     if (value !== undefined) {
       merged[key] = value;
     }
@@ -132,19 +139,36 @@ export function salvagedErrorHandler(
   schema: Schema | undefined,
   call?: Settings
 ): Settings['errorHandler'] {
+  return salvagedSetting(schema, call, 'errorHandler');
+}
+
+/**
+ * One setting, when the merge failed: the call's, then the schema's, each in its
+ * own `try`, as `salvagedErrorHandler()` reads the handler.
+ *
+ * @param schema - The schema.
+ * @param call - The settings the caller passed.
+ * @param key - Which setting.
+ * @returns Its value, or `undefined` for the default.
+ */
+export function salvagedSetting<K extends keyof Settings>(
+  schema: Schema | undefined,
+  call: Settings | undefined,
+  key: K
+): Settings[K] | undefined {
   try {
-    const handler = read(call, 'errorHandler');
-    if (handler !== undefined) {
-      return handler;
+    const value = read(call, key);
+    if (value !== undefined) {
+      return value;
     }
   } catch {
-    // an unreadable call handler is not a reason to ignore the schema's
+    // an unreadable call setting is not a reason to ignore the schema's
   }
 
   try {
-    return read(schema?.settings, 'errorHandler');
+    return read(schema?.settings, key);
   } catch {
-    // the built-in handler reports the original error
+    // the default stands, and the original error is what gets reported
   }
 
   return undefined;

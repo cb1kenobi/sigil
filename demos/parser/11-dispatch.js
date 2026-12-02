@@ -1,4 +1,4 @@
-import { Internal, main } from '@ttylabs/sigil';
+import { CLIError, Internal, main } from '@ttylabs/sigil';
 /**
  * One command running another, without going anywhere near `process.argv`.
  *
@@ -147,7 +147,7 @@ async function release(state) {
     try {
       await run(state, step);
     } catch (err) {
-      throw new Error(`step \`${step.join(' ')}\` failed: ${err.message}`);
+      throw new CLIError(`step \`${step.join(' ')}\` failed: ${err.message}`);
     }
   }
 

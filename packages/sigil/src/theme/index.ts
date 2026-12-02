@@ -168,6 +168,7 @@ export const FRAMEWORK_CSS = `
  *   .sigil-qrcode  .sigil-qrcode-body
  *   .sigil-image
  *   .sigil-treemap
+ *   .sigil-terminal-view
  *   .sigil-help  .sigil-help-heading  .sigil-help-note
  *   .sigil-session
  *   .sigil-palette  .sigil-palette-list  .sigil-palette-row

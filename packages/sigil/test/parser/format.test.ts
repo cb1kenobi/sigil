@@ -1,6 +1,6 @@
 import { completionSpec } from '../../src/completion/spec.js';
 import { commandCatalog } from '../../src/components/catalog.js';
-import { errorHandler, renderError } from '../../src/error-handler.js';
+import { CLIError, errorHandler, renderError } from '../../src/error-handler.js';
 import main from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { commandSurface } from '../../src/reference/surface.js';
@@ -1367,7 +1367,7 @@ describe('a serialized error', () => {
         list: {
           format: true,
           run: () => {
-            throw new Error('boom');
+            throw new CLIError('boom');
           },
         },
       },
@@ -1402,7 +1402,7 @@ describe('a serialized error', () => {
       },
     } as never;
 
-    expect(renderError(new Error('boom'), { state })).toBe('Error: boom');
+    expect(renderError(new CLIError('boom'), { state })).toBe('Error: boom');
   });
 
   /**
@@ -1416,7 +1416,7 @@ describe('a serialized error', () => {
     const written: string[] = [];
     const state = { format: 'json', schema: {} } as never;
 
-    errorHandler(new Error('boom'), {
+    errorHandler(new CLIError('boom'), {
       render: () => {
         throw new Error('renderer');
       },
@@ -1426,7 +1426,7 @@ describe('a serialized error', () => {
       } as never,
     });
 
-    expect(JSON.parse(written.join(''))).toEqual({ error: { message: 'boom', name: 'Error' } });
+    expect(JSON.parse(written.join(''))).toEqual({ error: { message: 'boom', name: 'CLIError' } });
   });
 
   /**

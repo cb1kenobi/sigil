@@ -1,4 +1,10 @@
-import { errorExitCode, errorHandler, errorMessage, renderError } from '../src/error-handler.js';
+import {
+  CLIError,
+  errorExitCode,
+  errorHandler,
+  errorMessage,
+  renderError,
+} from '../src/error-handler.js';
 import type { ErrorContext, ParseState } from '../src/types.js';
 import { createWriteStream, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,25 +46,26 @@ describe('errorHandler', () => {
 
   it('should render an error message without a stack trace', () => {
     const out = sink();
-    errorHandler(new Error('Missing required options: --foo'), { stderr: out.stream });
+    errorHandler(new CLIError('Missing required options: --foo'), { stderr: out.stream });
 
     expect(out.text).toBe('Error: Missing required options: --foo\n');
     expect(out.text).not.toContain('at ');
     expect(process.exitCode).toBe(1);
   });
 
-  it('should render a TypeError by its message', () => {
+  it('should render a CLIError subclass by its message, whatever its name', () => {
+    class Refused extends CLIError {}
     const out = sink();
-    errorHandler(new TypeError('Expected schema to be an object'), { stderr: out.stream });
+    errorHandler(new Refused('Expected schema to be an object'), { stderr: out.stream });
 
     expect(out.text).toBe('Error: Expected schema to be an object\n');
   });
 
   it('should render an error with no message by its name', () => {
     const out = sink();
-    errorHandler(new RangeError(), { stderr: out.stream });
+    errorHandler(new CLIError(''), { stderr: out.stream });
 
-    expect(out.text).toBe('Error: RangeError\n');
+    expect(out.text).toBe('Error: CLIError\n');
   });
 
   it('should render values that are not errors', () => {
@@ -78,7 +85,7 @@ describe('errorHandler', () => {
   });
 
   it('should survive a message getter that throws', () => {
-    const err = new Error('never read');
+    const err = new CLIError('never read');
     Object.defineProperty(err, 'message', {
       get() {
         throw new Error('getter exploded');
@@ -86,11 +93,11 @@ describe('errorHandler', () => {
     });
 
     // `name` is the next best thing it has to say for itself
-    expect(renderError(err)).toBe('Error: Error');
+    expect(renderError(err)).toBe('Error: CLIError');
   });
 
   it('should survive message and name getters that both throw', () => {
-    const err = new Error('never read');
+    const err = new CLIError('never read');
     for (const key of ['message', 'name']) {
       Object.defineProperty(err, key, {
         get() {
@@ -129,7 +136,7 @@ describe('errorHandler', () => {
 
   it('should write exactly one trailing newline', () => {
     const out = sink();
-    errorHandler(new Error('trailing'), {
+    errorHandler(new CLIError('trailing'), {
       render: () => 'already newlined\n\n',
       stderr: out.stream,
     });
@@ -144,7 +151,7 @@ describe('errorHandler', () => {
   it('should not stall on an argument made of newlines', () => {
     const out = sink();
     const run = '\n'.repeat(200_000);
-    errorHandler(new Error(`Unexpected argument "${run}"`), { stderr: out.stream });
+    errorHandler(new CLIError(`Unexpected argument "${run}"`), { stderr: out.stream });
 
     expect(out.text).toBe(`Error: Unexpected argument "${run}"\n`);
   });
@@ -240,7 +247,7 @@ describe('errorHandler', () => {
         await new Promise((settle) => stream.once('open', settle));
         stream.write('line 1\n');
         stream.write('line 2\n');
-        errorHandler(new Error('boom'), { stderr: stream });
+        errorHandler(new CLIError('boom'), { stderr: stream });
         stream.write('line 3\n');
         await new Promise((settle) => stream.end(settle));
 
@@ -295,7 +302,7 @@ describe('errorHandler', () => {
     const state = { cmd: { name: 'build' } } as unknown as ParseState;
     let seen: ErrorContext | undefined;
 
-    errorHandler(new Error('nope'), {
+    errorHandler(new CLIError('nope'), {
       render: (err, ctx) => {
         seen = ctx;
         return `usage: ${(err as Error).message}`;
@@ -310,7 +317,7 @@ describe('errorHandler', () => {
 
   it('should fall back to the default renderer when a custom one throws', () => {
     const out = sink();
-    errorHandler(new Error('the real error'), {
+    errorHandler(new CLIError('the real error'), {
       render: () => {
         throw new Error('renderer exploded');
       },
@@ -338,7 +345,7 @@ describe('errorHandler', () => {
 
   it('should coerce a renderer that does not return a string', () => {
     const out = sink();
-    errorHandler(new Error('nope'), {
+    errorHandler(new CLIError('nope'), {
       render: () => 42 as unknown as string,
       stderr: out.stream,
     });
@@ -351,7 +358,13 @@ describe('errorMessage', () => {
   it('should be the message renderError() prints, without the prefix', () => {
     // one definition: the components, the signals graph, the command loader and
     // the toolchain all ask this, and so does the error handler
-    for (const err of [new Error('boom'), 'a string', null, Object.create(null), { name: 'X' }]) {
+    for (const err of [
+      new CLIError('boom'),
+      'a string',
+      null,
+      Object.create(null),
+      { name: 'X' },
+    ]) {
       expect(renderError(err)).toBe(`Error: ${errorMessage(err)}`);
     }
   });
@@ -383,5 +396,224 @@ describe('errorMessage', () => {
   it('should be the same function on the root entry', async () => {
     const root = await import('../src/index.js');
     expect(root.errorMessage).toBe(errorMessage);
+  });
+});
+
+describe('a crash, which is anything that is not a CLIError', () => {
+  const GENERIC = /^Error: Something went wrong\. Run it again with DEBUG=sigil:error set/;
+
+  let exitCode: typeof process.exitCode;
+
+  beforeEach(() => {
+    exitCode = process.exitCode;
+    vi.stubEnv('FORCE_COLOR', '0');
+  });
+
+  afterEach(() => {
+    process.exitCode = exitCode;
+    vi.unstubAllEnvs();
+  });
+
+  it('should print the real name, message and stack from source, and exit 1', () => {
+    const out = sink();
+    errorHandler(new TypeError("Cannot read properties of undefined (reading 'x')"), {
+      stderr: out.stream,
+    });
+
+    expect(out.text).toMatch(/^TypeError: Cannot read properties of undefined \(reading 'x'\)\n/);
+    expect(out.text).toMatch(/\n {4}at /);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('should print one generic line, and nothing the error said, when built', () => {
+    const out = sink();
+    errorHandler(new TypeError('secret path /home/author/app.ts'), {
+      crashes: 'message',
+      stderr: out.stream,
+    });
+
+    expect(out.text).toMatch(GENERIC);
+    expect(out.text.trimEnd().split('\n')).toHaveLength(1);
+    expect(out.text).not.toContain('secret');
+    expect(out.text).not.toContain('TypeError');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('should keep the exit code a crash asks for, and the generic line', () => {
+    const out = sink();
+    errorHandler(Object.assign(new Error('boom'), { exitCode: 4 }), {
+      crashes: 'message',
+      stderr: out.stream,
+    });
+
+    expect(out.text).toMatch(GENERIC);
+    expect(process.exitCode).toBe(4);
+  });
+
+  it('should print a CLIError by its message alone in both forms', () => {
+    for (const crashes of ['message', 'stack'] as const) {
+      const out = sink();
+      errorHandler(new CLIError('No branch called "main"'), { crashes, stderr: out.stream });
+
+      expect(out.text).toBe('Error: No branch called "main"\n');
+    }
+  });
+
+  it('should read the form off the parse state when the context names none', () => {
+    const out = sink();
+    const state = { settings: { crashes: 'message' } } as unknown as ParseState;
+    errorHandler(new Error('boom'), { state, stderr: out.stream });
+
+    expect(out.text).toMatch(GENERIC);
+  });
+
+  it('should let the context beat the state', () => {
+    const out = sink();
+    const state = { settings: { crashes: 'message' } } as unknown as ParseState;
+    errorHandler(new Error('boom'), { crashes: 'stack', state, stderr: out.stream });
+
+    expect(out.text).toMatch(/^Error: boom\n {4}at /);
+  });
+
+  it('should print the cause chain beneath a heading, and stop at a cycle', () => {
+    const a = new Error('outer', { cause: new Error('inner') });
+    const looped = new Error('loops');
+    (looped as { cause?: unknown }).cause = looped;
+    const out = sink();
+
+    errorHandler(a, { stderr: out.stream });
+    errorHandler(looped, { stderr: out.stream });
+
+    expect(out.text).toMatch(/^Error: outer\n[\s\S]*\nCaused by:\nError: inner\n/);
+    expect(out.text.match(/Caused by:/g)).toHaveLength(1);
+  });
+
+  it('should leave a thrown string as the plain line, there being no stack to show', () => {
+    const out = sink();
+    errorHandler('just a string', { stderr: out.stream });
+
+    expect(out.text).toBe('Error: just a string\n');
+  });
+
+  it('should dim the frames inside Node and node_modules, and not the app’s own', () => {
+    vi.stubEnv('FORCE_COLOR', '1');
+    const err = new Error('boom');
+    err.stack = [
+      'Error: boom',
+      '    at run (/app/src/commands/deploy.ts:3:9)',
+      '    at load (/app/node_modules/dep/index.js:1:1)',
+      '    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)',
+    ].join('\n');
+    const out = sink();
+
+    errorHandler(err, { stderr: out.stream });
+
+    const lines = out.text.split('\n');
+    expect(lines[0]).toBe('\u001B[1;31mError: boom\u001B[22;39m');
+    expect(lines[1]).toBe('    at run (/app/src/commands/deploy.ts:3:9)');
+    expect(lines[2]).toBe('\u001B[2m    at load (/app/node_modules/dep/index.js:1:1)\u001B[22m');
+    expect(lines[3]).toContain('\u001B[2m');
+  });
+
+  it('should read a CLIError from another copy of the package as one, which instanceof cannot', async () => {
+    vi.resetModules();
+    const other = await import('../src/util/cli-error.js');
+    const foreign = new other.CLIError('from a plugin', { exitCode: 5 });
+    const out = sink();
+
+    // two copies are two classes, which is the case the brand exists for
+    expect(foreign).not.toBeInstanceOf(CLIError);
+    errorHandler(foreign, { crashes: 'message', stderr: out.stream });
+
+    expect(out.text).toBe('Error: from a plugin\n');
+    expect(process.exitCode).toBe(5);
+  });
+
+  it('should not let a path in a frame put a sequence on the terminal', () => {
+    const err = new Error('boom');
+    err.stack = 'Error: boom\n    at run (/app\u001B]0;owned\u0007/deploy.ts:3:9)';
+    const out = sink();
+
+    errorHandler(err, { stderr: out.stream });
+
+    expect(out.text).toBe('Error: boom\n    at run (/app\\x1B]0;owned\\x07/deploy.ts:3:9)\n');
+  });
+
+  it('should not throw from a stack or a cause that is a getter of somebody’s own', () => {
+    const hostile = new Error('real message');
+    Object.defineProperty(hostile, 'stack', {
+      get() {
+        throw new Error('stack getter');
+      },
+    });
+    const causeful = new Error('with a cause');
+    Object.defineProperty(causeful, 'cause', {
+      get() {
+        throw new Error('cause getter');
+      },
+    });
+
+    for (const err of [hostile, causeful]) {
+      const out = sink();
+      expect(() => errorHandler(err, { stderr: out.stream })).not.toThrow();
+      expect(out.text).toMatch(/^Error: (real message|with a cause)\n/);
+      expect(process.exitCode).toBe(1);
+    }
+  });
+
+  it('should escape the path a stack opens with, which is not a frame', () => {
+    // what a CommonJS `SyntaxError` does: the file and its line come first
+    const err = new SyntaxError('Unexpected token');
+    err.stack =
+      '/app\u001B]0;owned\u0007/bad.cjs:1\nSyntaxError: Unexpected token\n    at wrap (node:internal)';
+    const out = sink();
+
+    errorHandler(err, { stderr: out.stream });
+
+    expect(out.text.split('\n').slice(0, 2)).toEqual([
+      '/app\\x1B]0;owned\\x07/bad.cjs:1',
+      'SyntaxError: Unexpected token',
+    ]);
+  });
+
+  it('should write no color to a stream that is not a terminal', () => {
+    // nothing forces it, and a sink has no `isTTY`
+    vi.stubEnv('FORCE_COLOR', undefined);
+    vi.stubEnv('NO_COLOR', undefined);
+    const out = sink();
+    errorHandler(new Error('boom'), { stderr: out.stream });
+
+    expect(out.text).not.toContain('\u001B');
+  });
+
+  it('should be one line without a name in the serialized form when built', () => {
+    const state = {
+      format: 'json',
+      schema: {},
+      settings: {},
+    } as unknown as ParseState;
+
+    expect(JSON.parse(renderError(new TypeError('secret'), { crashes: 'message', state }))).toEqual(
+      {
+        error: { message: expect.stringMatching(/^Something went wrong\./) },
+      }
+    );
+    expect(JSON.parse(renderError(new TypeError('real'), { crashes: 'stack', state }))).toEqual({
+      error: { message: 'real', name: 'TypeError' },
+    });
+  });
+
+  it('should put a CLIError’s code in the serialized form, whatever class it is', () => {
+    class Refused extends CLIError {}
+    const state = { format: 'json', schema: {}, settings: {} } as unknown as ParseState;
+
+    expect(
+      JSON.parse(
+        renderError(new Refused('no such project', { code: 'no-such-project' }), {
+          crashes: 'message',
+          state,
+        })
+      )
+    ).toEqual({ error: { code: 'no-such-project', message: 'no such project', name: 'CLIError' } });
   });
 });

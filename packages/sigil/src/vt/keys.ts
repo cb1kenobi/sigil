@@ -1,0 +1,302 @@
+/**
+ * What a terminal sends a program when a key is pressed, the mouse moves or text
+ * is pasted: the encoding half of an emulator.
+ *
+ * `src/input/sequence.ts` and `decodeKeys()` read keys *from* a terminal. This
+ * is the same table run the other way, for a terminal that is itself a program:
+ * the router decoded a key the person pressed, and the child on the other side
+ * of the emulator has to be handed the bytes a terminal would have sent for it.
+ * They are not the bytes the router read -- a host terminal in normal cursor mode
+ * sent `ESC [ A` for Up, while a child that asked for application mode wants
+ * `ESC O A` -- so a key is re-encoded from what it *is*, with the emulator's
+ * modes as the only other input.
+ *
+ * It lives in a module of its own, beside the emulator and away from the router,
+ * so that the input layer is not touched by something only the emulator needs.
+ *
+ * ```js
+ * encodeKey({ name: 'up', ctrl: false, meta: false, shift: false, sequence: '' }, vt.modes);
+ * // '\x1b[A', or '\x1bOA' once the child has sent ESC [ ? 1 h
+ * ```
+ */
+
+import type { Key } from '../components/keys.js';
+import type { EmulatorModes } from './emulator.js';
+
+/** The modes the encoding of a key depends on. */
+export type KeyModes = Pick<EmulatorModes, 'appCursor'>;
+
+/** The CSI final of each key that is `ESC [ final`, and `ESC O final` in application mode. */
+const CURSOR_KEYS: Record<string, string> = {
+  down: 'B',
+  end: 'F',
+  home: 'H',
+  left: 'D',
+  right: 'C',
+  up: 'A',
+};
+
+/** The number in `ESC [ number ~` for each key that is one. */
+const TILDE_KEYS: Record<string, number> = {
+  delete: 3,
+  f5: 15,
+  f6: 17,
+  f7: 18,
+  f8: 19,
+  f9: 20,
+  f10: 21,
+  f11: 23,
+  f12: 24,
+  insert: 2,
+  menu: 29,
+  pagedown: 6,
+  pageup: 5,
+};
+
+/** F1 to F4, which are `ESC O P` to `ESC O S` and never `~` keys. */
+const SS3_KEYS: Record<string, string> = { f1: 'P', f2: 'Q', f3: 'R', f4: 'S' };
+
+/** What xterm adds to a key's number to say which modifiers were held. */
+function modifierParam(key: Key): number {
+  return 1 + (key.shift ? 1 : 0) + (key.meta ? 2 : 0) + (key.ctrl ? 4 : 0);
+}
+
+/**
+ * The control character Ctrl makes of a key, if it makes one.
+ *
+ * Letters are the common case. The rest are the punctuation a Ctrl chord has
+ * always been able to reach, which is what `readOne()` decodes `0x1c` to `0x1f`
+ * back from -- and `?` is DEL, the one that is not a subtraction.
+ */
+function controlOf(char: string): string | undefined {
+  const code = char.charCodeAt(0);
+  if (char.length === 1) {
+    if (code >= 0x61 && code <= 0x7a) {
+      return String.fromCharCode(code - 0x60);
+    }
+    if (code >= 0x41 && code <= 0x5a) {
+      return String.fromCharCode(code - 0x40);
+    }
+    if (code >= 0x5b && code <= 0x5f) {
+      return String.fromCharCode(code - 0x40);
+    }
+    if (char === '@' || char === ' ' || char === '`') {
+      return '\0';
+    }
+    if (char === '?') {
+      return '\x7f';
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Encodes a key for a child.
+ *
+ * Alt is the usual `ESC` prefix on a character and a modifier parameter on a
+ * named key, which is what xterm does and what every program reading a terminal
+ * expects.
+ *
+ * @param key - The key as the router decoded it.
+ * @param modes - The emulator's modes: only application cursor matters.
+ * @returns What to write to the child. `''` for a key with no encoding, which is
+ *   a key that was never sent to a terminal in the first place.
+ */
+export function encodeKey(key: Key, modes: KeyModes): string {
+  const { name } = key;
+  const modified = key.shift || key.meta || key.ctrl;
+  const prefix = key.meta ? '\x1b' : '';
+
+  const cursor = CURSOR_KEYS[name];
+  if (cursor !== undefined) {
+    if (modified) {
+      return `\x1b[1;${modifierParam(key)}${cursor}`;
+    }
+    return modes.appCursor ? `\x1bO${cursor}` : `\x1b[${cursor}`;
+  }
+
+  const tilde = TILDE_KEYS[name];
+  if (tilde !== undefined) {
+    return modified ? `\x1b[${tilde};${modifierParam(key)}~` : `\x1b[${tilde}~`;
+  }
+
+  const ss3 = SS3_KEYS[name];
+  if (ss3 !== undefined) {
+    return modified ? `\x1b[1;${modifierParam(key)}${ss3}` : `\x1bO${ss3}`;
+  }
+
+  switch (name) {
+    case 'enter': {
+      // the decoder names `\r` and `\n` alike, and a program reads them differently:
+      // Return is CR, and LF is what Ctrl-J sends
+      return prefix + (key.sequence === '\n' ? '\n' : '\r');
+    }
+    case 'tab': {
+      return key.shift ? '\x1b[Z' : `${prefix}\t`;
+    }
+    case 'backspace': {
+      // DEL is what a terminal sends for the key and BS is Ctrl-H; the decoder
+      // names both `backspace`, so the byte the host sent says which
+      return prefix + (key.sequence === '\b' ? '\b' : '\x7f');
+    }
+    case 'escape': {
+      return `${prefix}\x1b`;
+    }
+    case 'space': {
+      return prefix + (key.ctrl ? '\0' : ' ');
+    }
+    default: {
+      break;
+    }
+  }
+
+  // a character: one code point, taken whole
+  if ([...name].length === 1) {
+    const base = key.ctrl ? (controlOf(name) ?? name) : name;
+    return prefix + base;
+  }
+
+  // a name this table does not know: the bytes the host sent are the best
+  // answer there is, and a key that was never sent to a terminal has none
+  return key.sequence.startsWith('\x1b[<') ? '' : key.sequence;
+}
+
+/** What closes a bracketed paste. */
+const END_PASTE = '\x1b[201~';
+
+/**
+ * Wraps pasted text for a child.
+ *
+ * With bracketed paste on, the text goes between `ESC [ 200 ~` and `ESC [ 201 ~`
+ * so the program can tell it from typing -- and **the closing marker is cut out
+ * of it**, since a paste that carries one would end the bracket early and let
+ * whatever follows be read as keys. Without it, a paste is typed: a line break
+ * is the CR a terminal sends for Return.
+ *
+ * @param text - What was pasted.
+ * @param modes - The emulator's modes.
+ * @returns What to write to the child.
+ */
+export function encodePaste(text: string, modes: Pick<EmulatorModes, 'bracketedPaste'>): string {
+  if (modes.bracketedPaste) {
+    // one pass, cutting a marker as soon as the text kept so far ends in one, which
+    // also takes out the marker that cutting another joins the halves of -- and
+    // costs the length of the paste however deeply a crafted one nests them
+    const kept: string[] = [];
+    for (const char of text) {
+      kept.push(char);
+      if (char === '~' && kept.length >= END_PASTE.length) {
+        const tail = kept.slice(-END_PASTE.length).join('');
+        if (tail === END_PASTE) {
+          kept.length -= END_PASTE.length;
+        }
+      }
+    }
+    return `\x1b[200~${kept.join('')}${END_PASTE}`;
+  }
+  return text.replaceAll(/\r\n|\n/g, '\r');
+}
+
+/**
+ * What a terminal sends when it gains or loses the focus, for a program that
+ * turned on focus reporting.
+ *
+ * @param focused - Whether it gained the focus.
+ * @returns The report.
+ */
+export function encodeFocus(focused: boolean): string {
+  return focused ? '\x1b[I' : '\x1b[O';
+}
+
+/** A pointer event for a child, in the terminal's own cells. */
+export interface MouseReport {
+  /** Which button, for a press, a release and motion with one held. */
+  readonly button?: 'left' | 'middle' | 'right';
+  readonly ctrl?: boolean;
+  readonly kind: 'move' | 'press' | 'release' | 'wheel';
+  readonly meta?: boolean;
+  readonly shift?: boolean;
+  /** Which way the wheel turned, for `wheel`. */
+  readonly wheel?: 'down' | 'left' | 'right' | 'up';
+  /** The column, zero-based, within the terminal. */
+  readonly x: number;
+  /** The row, zero-based, within the terminal. */
+  readonly y: number;
+}
+
+const BUTTONS = { left: 0, middle: 1, right: 2 };
+const WHEELS = { down: 65, left: 66, right: 67, up: 64 };
+
+/**
+ * Encodes a pointer event for a child, if the child asked to hear it.
+ *
+ * What a child asked for is `modes.mouse`: `x10` is a press and nothing else,
+ * `normal` adds the release and the wheel, `button` adds motion while a button
+ * is held, and `any` adds motion with nothing held. How it is written is
+ * `modes.mouseEncoding`: SGR's decimals, which have no limit, or the legacy
+ * single byte per coordinate. It stops at column 95 here, since a report is text and
+ * a byte above 127 is two bytes of it.
+ *
+ * @param report - The event.
+ * @param modes - The emulator's modes.
+ * @returns What to write to the child, or `undefined` when it did not ask for this
+ *   event or cannot be told where it was.
+ */
+export function encodeMouse(
+  report: MouseReport,
+  modes: Pick<EmulatorModes, 'mouse' | 'mouseEncoding'>
+): string | undefined {
+  const { mouse, mouseEncoding } = modes;
+  if (mouse === 'none') {
+    return undefined;
+  }
+
+  let code: number;
+  if (report.kind === 'wheel') {
+    if (mouse === 'x10' || report.wheel === undefined) {
+      return undefined;
+    }
+    code = WHEELS[report.wheel];
+  } else {
+    code = BUTTONS[report.button ?? 'left'];
+    if (report.kind === 'release') {
+      if (mouse === 'x10') {
+        return undefined;
+      }
+      // the legacy encoding cannot say which button was let go
+      if (mouseEncoding !== 'sgr') {
+        code = 3;
+      }
+    } else if (report.kind === 'move') {
+      if (mouse === 'x10' || mouse === 'normal') {
+        return undefined;
+      }
+      if (report.button === undefined && mouse !== 'any') {
+        return undefined;
+      }
+      // motion with nothing held is button 3, plus the motion bit
+      code = report.button === undefined ? 3 : code;
+      code += 32;
+    }
+  }
+
+  // X10 mode reports a press alone, with no modifiers
+  if (mouse !== 'x10') {
+    code += (report.shift ? 4 : 0) + (report.meta ? 8 : 0) + (report.ctrl ? 16 : 0);
+  }
+
+  const x = report.x + 1;
+  const y = report.y + 1;
+  if (mouseEncoding === 'sgr') {
+    return `\x1b[<${code};${x};${y}${report.kind === 'release' ? 'm' : 'M'}`;
+  }
+
+  // the report is text, which the child reads as UTF-8: a coordinate past 95 is a
+  // byte above 127 in the legacy form, and as text that is two bytes, which is the
+  // other encoding
+  const limit = mouseEncoding === 'utf8' ? 2015 : 95;
+  if (x > limit || y > limit) {
+    return undefined;
+  }
+  return `\x1b[M${String.fromCodePoint(32 + code, 32 + x, 32 + y)}`;
+}

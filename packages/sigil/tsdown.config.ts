@@ -177,6 +177,7 @@ const config: UserConfig = defineConfig({
     themes: './src/theme/themes.ts',
     trash: './src/trash/index.ts',
     updates: './src/updates/index.ts',
+    vt: './src/vt/index.ts',
     width: './src/width/index.ts',
     which: './src/which.ts',
     wrap: './src/wrap/index.ts',

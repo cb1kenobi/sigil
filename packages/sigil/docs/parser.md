@@ -1238,6 +1238,7 @@ export default {
 | `allowUnexpectedArguments` | `false` | Permit undeclared positional arguments                      |
 | `allowUnknownOptions`      | `true`  | Collect undeclared options instead of throwing              |
 | `assertCwd`                | `true`  | Fail early if the working directory is gone                 |
+| `crashes`                  | —       | What a crash prints: `'stack'`, or one generic `'message'`  |
 | `errorHandler`             | —       | `false` to rethrow, or a function to render errors yourself |
 | `helpExitCode`             | `0`     | Exit code `main()` sets after printing help                 |
 | `suggestions`              | `true`  | Offer the nearest command or option a typo missed           |
@@ -1708,17 +1709,18 @@ $ echo $?
 2
 ```
 
-The message and nothing else. A parser error's message is written for the person
+The message and nothing else. A `CLIError`'s message is written for the person
 running the CLI, so a stack trace would only bury it. The whole error is logged
 through the debug logger, so `DEBUG=sigil:error` brings the stack back when you
-want it.
+want it. What is _not_ a `CLIError` is a crash, and is printed by how the app runs
+([below](#a-crash)).
 
 `errorHandler()` sets `process.exitCode` rather than calling `process.exit()`,
 so buffered stdout still flushes. The code is `1`, unless the thrown value
 carries an `exitCode` that is an integer from 0 to 255 — an explicit `0`
 included, which is how a future `--help` short-circuit will exit cleanly. A
 `UsageError` carries an `exitCode` of `2`, which is why the run above exits
-with it.
+with it, and a plain `CLIError` carries `1`.
 Anything that is not an `Error` renders too: a thrown string, an object with a
 `message`, even `null`.
 
@@ -1728,30 +1730,93 @@ stack is exactly what the handler exists to avoid.
 
 ### Usage errors
 
-Two kinds of thing go wrong, and they are not the same to the person reading
+Three kinds of thing go wrong, and they are not the same to the person reading
 the terminal, to a script, or to a hook. **The user ran the program wrongly**:
-a flag nothing declares, a missing argument, a value that is not a number. Or
-**the program is broken**: a `TypeError` out of `run()`, an invalid schema, a
-command module that will not load. The first is `UsageError`, exported from
-`@ttylabs/sigil` and from `@ttylabs/sigil/error-handler`, so a caller can
-branch with `instanceof`; the second is whatever was thrown.
+a flag nothing declares, a missing argument, a value that is not a number.
+**The program refuses, on purpose**: no terminal to draw on, a config file it
+cannot read, a deploy key that has expired. Or **the program is broken**: a
+`TypeError` out of `run()`, an invalid schema, a command module that will not
+load.
+
+The first two are `CLIError`s, and the error handler asks one question of what it
+was handed: is it a `CLIError`? `CLIError` is the base class every deliberate
+report extends, and `UsageError` is its subclass for the first kind. Both are
+exported from `@ttylabs/sigil` and from `@ttylabs/sigil/error-handler`, so a
+caller can branch with `instanceof`; the third is whatever was thrown.
 
 ```js
-import { UsageError } from '@ttylabs/sigil';
+import { CLIError, UsageError } from '@ttylabs/sigil';
 
 hooks: {
   beforeError(err) {
     if (err instanceof UsageError && err.code === 'missing-option') {
       // the user left something out: not worth paging anybody
+    } else if (!(err instanceof CLIError)) {
+      // a crash: this one is worth paging somebody for
     }
   },
 },
 ```
 
 A `UsageError` exits with **2** — the code bash builtins, `getopt` and Python's
-`argparse` use for "you ran me wrong" — and everything else exits with **1**. Both are
-still `Error`s with a message written for the person running the CLI, and
-neither is printed with a stack.
+`argparse` use for "you ran me wrong" — a plain `CLIError` exits with **1**, and
+a crash exits with **1** too. A `CLIError` is printed as its message with no
+stack. An app subclasses `CLIError` for its own deliberate failures:
+
+```js
+import { CLIError } from '@ttylabs/sigil';
+
+class NoSuchProject extends CLIError {
+  constructor(name) {
+    super(`No project called "${name}"`, { code: 'no-such-project', exitCode: 4 });
+  }
+}
+```
+
+`code` is optional and open-ended on a `CLIError`: a string of the subclass's own
+choosing, not translated, which is present in the serialized error. It is a closed
+union on `UsageError` (`UsageErrorCode`), where it is always set. `exitCode`
+defaults to `1` and is an ordinary property.
+
+The framework's own refusals are `CLIError`s: `runApp()` run without a terminal, a
+prompt asked where there is nobody to answer or interrupted with Ctrl-C
+(`PromptError`), the output being cut off (`The output was cut off`), a missing
+working directory, a config file that cannot be read or does not parse or holds
+a value its setting rejects (including the XML and YAML stores), and everything
+`sigil build`, `sigil new`, `sigil add`, `sigil package` and `sigil reference` say
+about what they could not do. What is **not** is an invalid declaration -- the
+`TypeError` for a schema with an option nothing can type, a command module that
+will not load -- which is a mistake in the program found when the schema is built,
+and is a crash.
+
+#### A crash
+
+Anything that is not a `CLIError`. From source it prints the real error, with its
+real name and a styled stack: the first line in bold red, the frames inside
+`node:` and `node_modules` dimmed, and a `cause` beneath a `Caused by:` heading.
+Built, it prints one generic line, with no name, message or stack, and says how
+to see the rest:
+
+```
+$ mycli deploy
+Error: Something went wrong. Run it again with DEBUG=sigil:error set to see what happened.
+```
+
+`settings.crashes` is `'stack'` or `'message'` and chooses between the two. Unset,
+an app prints the stack, and `sigil build` bakes `'message'` into the executable
+it generates, so nothing has to be set for the two to differ. `"crashes"` in
+`sigil.json` changes what is baked, and a `crashes` on the schema's `settings`
+wins over both. An app that bundles an entry of its own is not generated for,
+so it says `settings: { crashes: 'message' }` itself. Any other value is a
+`TypeError`.
+
+A `--format json` crash is the same thing as data: built, the message is the
+generic sentence and there is no `name`; from source, it is the real message and
+name, never the stack.
+
+The check is the brand a `CLIError` carries, not `instanceof`: two copies of
+`@ttylabs/sigil` in one app have two classes, and an error from one must not be
+printed as a crash by the other.
 
 `err.code` says which kind of usage error it is. It is not translated, so unlike
 the message it is safe to branch on:
@@ -1771,8 +1836,8 @@ the message it is safe to branch on:
 `invalid-value` covers a value from the environment as well as from argv, since
 a variable somebody exported is something somebody typed. A `default` the type
 rejects (`default: 'eight'` on an `int`) is a mistake in the schema rather than
-in the invocation, and stays a plain `Error`, as does everything an invalid
-schema throws. `choices` follows the same rule: a `default` outside its own
+in the invocation, and stays a plain `Error` -- a crash -- as does everything an
+invalid schema throws. `choices` follows the same rule: a `default` outside its own
 `choices` is a plain `Error` naming the option (`The default "z" for option
 --mode is not one of its choices`), while a value from argv or the environment
 outside them, or one an `afterParse` hook wrote over a default, is
@@ -1801,8 +1866,9 @@ options: {
 
 With `--format json`, the serialized error carries the same facts:
 `{ "error": { "message": "...", "name": "UsageError", "code": "missing-option" } }`.
-`code` is absent for anything that is not a usage error, and `exitCode` is
-deliberately not in the payload because the process already carries it.
+`code` is there for any `CLIError` that has one and absent for a crash, and
+`exitCode` is deliberately not in the payload because the process already
+carries it.
 
 **Upgrading.** Exit code `2` for a bad invocation is a change for anything that
 checked for `1`. A script that only tests for non-zero is unaffected, and a test
@@ -1846,7 +1912,7 @@ await main({
     hooks: {
       beforeError: (err, state) => {
         if (err?.code === 'ENOENT') {
-          return new Error(`${state?.cmd?.name ?? 'cli'}: no such file or directory`);
+          return new CLIError(`${state?.cmd?.name ?? 'cli'}: no such file or directory`);
         }
       },
     },

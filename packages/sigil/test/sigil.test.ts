@@ -1,3 +1,4 @@
+import { CLIError } from '../src/error-handler.js';
 import { main } from '../src/index.js';
 import type { ErrorContext, ParseState } from '../src/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -88,7 +89,7 @@ describe('sigil', () => {
           commands: {
             build: {
               run() {
-                throw new Error('build failed');
+                throw new CLIError('build failed');
               },
             },
           },
@@ -109,7 +110,7 @@ describe('sigil', () => {
             build: {
               run: async () => {
                 await Promise.resolve();
-                throw Object.assign(new Error('deploy failed'), { exitCode: 4 });
+                throw Object.assign(new CLIError('deploy failed'), { exitCode: 4 });
               },
             },
           },
@@ -161,7 +162,7 @@ describe('sigil', () => {
             commands: {
               build: {
                 run() {
-                  throw new Error('build failed');
+                  throw new CLIError('build failed');
                 },
               },
             },
@@ -181,7 +182,7 @@ describe('sigil', () => {
           commands: {
             build: {
               run() {
-                throw new Error('build failed');
+                throw new CLIError('build failed');
               },
             },
           },
@@ -295,7 +296,7 @@ describe('sigil', () => {
           commands: {
             build: {
               run() {
-                throw new Error('build failed');
+                throw new CLIError('build failed');
               },
             },
           },
@@ -327,7 +328,7 @@ describe('sigil', () => {
             build: {
               run: async () => {
                 await Promise.resolve();
-                throw new Error('deploy failed');
+                throw new CLIError('deploy failed');
               },
             },
           },
@@ -351,7 +352,7 @@ describe('sigil', () => {
             build: {
               hooks: { beforeError: () => void calls.push('build') },
               run() {
-                throw new Error('build failed');
+                throw new CLIError('build failed');
               },
             },
           },
@@ -377,7 +378,7 @@ describe('sigil', () => {
           },
           hooks: {
             beforeError: () =>
-              Object.assign(new Error('Could not read the project file'), { exitCode: 3 }),
+              Object.assign(new CLIError('Could not read the project file'), { exitCode: 3 }),
           },
         },
       });
@@ -465,7 +466,7 @@ describe('sigil', () => {
       const stderr = captureStderr();
       await main({
         get argv(): string[] {
-          throw new Error('bad argv getter');
+          throw new CLIError('bad argv getter');
         },
         schema: { hooks: { beforeError: (err) => void calls.push(err) } },
       });
@@ -486,7 +487,7 @@ describe('sigil', () => {
         argv: [],
         schema: { hooks: { beforeError: (err) => void calls.push(err) } },
         get settings(): undefined {
-          throw new Error('bad settings getter');
+          throw new CLIError('bad settings getter');
         },
       });
       stderr.restore();
@@ -655,7 +656,7 @@ describe('sigil', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('step failed');
+              throw new CLIError('step failed');
             },
           },
           build: {

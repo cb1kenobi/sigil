@@ -95,6 +95,7 @@ export * from './subpaths/checkbox.js';
 export * from './subpaths/radio-set.js';
 export * from './subpaths/slider.js';
 export * from './subpaths/switch.js';
+export * from './subpaths/terminal-view.js';
 export {
   FRAMEWORK_CSS,
   frameworkSheet,

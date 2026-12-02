@@ -11,7 +11,7 @@
  * first, sending from a detached process so no run waits on the network, and the
  * test that keeps a typed value out of the event.
  */
-import { main, UsageError } from '@ttylabs/sigil';
+import { CLIError, main } from '@ttylabs/sigil';
 
 /** The runs `afterRun` recorded, so `beforeError` does not record them again. */
 const recorded = new WeakSet();
@@ -34,7 +34,11 @@ const commandOf = (state) =>
 
 // a message repeats what was typed; a code and a class name do not
 const errorOf = (err) =>
-  err instanceof UsageError ? err.code : err instanceof Error ? err.name : typeof err;
+  err instanceof CLIError && err.code !== undefined
+    ? err.code
+    : err instanceof Error
+      ? err.name
+      : typeof err;
 
 const schema = {
   name: 'demo',
