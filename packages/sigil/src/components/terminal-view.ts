@@ -334,14 +334,21 @@ export function TerminalView(props: TerminalViewProps): Element {
     if (area === undefined) {
       return;
     }
-    const x = event.x - area.x;
-    const y = event.y - area.y;
+    let x = event.x - area.x;
+    let y = event.y - area.y;
 
     if (emulator.modes.mouse !== 'none' && !event.shift && input !== undefined) {
       // shift is how a terminal lets a person select over a program that has
       // taken the mouse, and so it is here: the router's own selection gets it
       if (x < 0 || y < 0 || x >= emulator.cols || y >= emulator.rows) {
-        return;
+        // a press or a wheel outside the screen is not the child's; a drag that left it
+        // is, and is held to its edge the way xterm holds it -- dropping the release
+        // would leave the child thinking the button is still down
+        if (event.kind !== 'mouseup' && event.kind !== 'mousemove') {
+          return;
+        }
+        x = Math.max(0, Math.min(x, emulator.cols - 1));
+        y = Math.max(0, Math.min(y, emulator.rows - 1));
       }
       const kind =
         event.kind === 'mousedown'

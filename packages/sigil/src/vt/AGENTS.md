@@ -152,6 +152,10 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   the release and the wheel, button adds motion with a button held, and any adds motion
   with none. Shift is how a terminal lets a person select over a program that has the
   mouse, so a shifted event is not sent and the router's own selection gets it.
+  A drag that began in the view and left it is still the child's: its moves and its
+  release are held to the nearest edge cell, as xterm holds them, rather than dropped.
+  Dropping the release left the child with the button down, so vim stayed in its drag
+  selection and the next click carried the old drag on.
 - **The cursor is drawn by inverting its cell, and only while the view has the focus.**
   `onFocusChange` writes a `State` the paint reads, which is what repaints it: a
   focus is a _state_ of the element and a `raw`'s paint does not follow it, so reading

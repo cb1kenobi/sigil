@@ -45,7 +45,7 @@ async function mount(
         emulator: vt,
         onInput: opts.onInput ?? ((data) => sent.push(data)),
         onResize: (size) => sizes.push(size),
-        props: { 'flex-grow': 1 },
+        props: opts.props ?? { 'flex-grow': 1 },
         ...(opts.onInput === undefined && 'onInput' in opts ? { onInput: undefined } : {}),
       })),
     { detect: false, mouse: true, terminal: term.terminal }
@@ -296,6 +296,15 @@ describe('TerminalView', () => {
     await m.press('\x1b[<0;5;3M', '\x1b[<0;5;3m', '\x1b[<64;1;1M');
 
     expect(m.sent).toEqual(['\x1b[<0;5;3M', '\x1b[<0;5;3m', '\x1b[<64;1;1M']);
+  });
+
+  it('should release a drag that ends outside the screen, at its edge, so the child is not left holding the button', async () => {
+    // a 10x3 view on a 20x6 terminal
+    const m = await mount({ columns: 20, rows: 6, props: { height: 3, width: 10 } });
+    await m.write('\x1b[?1002h\x1b[?1006h');
+    await m.press('\x1b[<0;2;2M', '\x1b[<32;15;5M', '\x1b[<0;15;5m');
+
+    expect(m.sent).toEqual(['\x1b[<0;2;2M', '\x1b[<32;10;3M', '\x1b[<0;10;3m']);
   });
 
   it('should let shift take the mouse back from a child that has it', async () => {
