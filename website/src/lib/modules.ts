@@ -268,8 +268,11 @@ export const MODULES: readonly ModuleEntry[] = [
     group: 'command-lines',
     subpaths: ['error-handler'],
     description:
-      'Render an error, set the exit code, and throw a UsageError for what the command line got wrong.',
-    readme: ['`errorHandler`, `renderError`, `errorExitCode`, `errorMessage`', '`UsageError`'],
+      'Render an error, set the exit code, and tell a failure the app reports on purpose from a crash.',
+    readme: [
+      '`errorHandler`, `renderError`, `errorExitCode`, `errorMessage`',
+      '`CLIError` and `UsageError`',
+    ],
   },
   {
     slug: 'reference',

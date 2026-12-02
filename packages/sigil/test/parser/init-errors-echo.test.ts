@@ -355,7 +355,8 @@ describe('an error raised on the way to a command', () => {
       expect(ran.err).toContain(
         `The "x${escaped}" command declares the "f${escaped}" output format`
       );
-      expect(ran.err.trimEnd()).not.toMatch(RAW);
+      // the stack is several lines, and a line break is a control character
+      expect(ran.err.replaceAll('\n', '')).not.toMatch(RAW);
     });
 
     it(`should escape ${kind} in the name of a command that presents no formats`, async () => {
@@ -368,7 +369,8 @@ describe('an error raised on the way to a command', () => {
       const ran = await runCommand({ argv: ['db', `x${raw}`, '--json'], schema });
 
       expect(ran.err).toContain(`The "x${escaped}" command presents no output formats`);
-      expect(ran.err.trimEnd()).not.toMatch(RAW);
+      // the stack is several lines, and a line break is a control character
+      expect(ran.err.replaceAll('\n', '')).not.toMatch(RAW);
     });
   }
 });
@@ -405,7 +407,8 @@ describe('a name `\\s` lets through and a name nothing validates', () => {
       const ran = await runCommand({ argv: [], schema });
 
       expect(ran.err).toContain(`Missing required options: --x${escaped}`);
-      expect(ran.err.trimEnd()).not.toMatch(RAW);
+      // the stack is several lines, and a line break is a control character
+      expect(ran.err.replaceAll('\n', '')).not.toMatch(RAW);
     });
   }
 });
@@ -561,6 +564,6 @@ describe('what `sigil reference` and the surface snapshot print of a refused sch
       schema: { options: { '--x': { alias: [`--al${ESC}ias`] } }, run() {} },
     });
 
-    expect(ran.err).toBe('Error: Invalid option alias "--al\\x1Bias"\n');
+    expect(ran.err).toMatch(/^TypeError: Invalid option alias "--al\\x1Bias"\n {4}at /);
   });
 });

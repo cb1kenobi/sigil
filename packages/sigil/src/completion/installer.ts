@@ -58,6 +58,7 @@
 import { isMissing, realPathOf, writeAtomic } from '../config/atomic.js';
 import { __ } from '../i18n/index.js';
 import { baseDir, expand, home } from '../paths.js';
+import { CLIError } from '../util/cli-error.js';
 import { escapeControls, inertError } from '../util/escape-controls.js';
 import {
   addedBy,
@@ -672,7 +673,7 @@ function readOr(path: string): string | undefined {
     // **escaped**, both halves of it: the path is the user's own directory, as
     // the file system holds it, and Node's message quotes it again. A control
     // character in either reached the terminal raw (SIG-576)
-    throw new Error(
+    throw new CLIError(
       __`Failed to read ${escapeControls(path)}: ${escapeControls((e as Error).message)}`
     );
   }
@@ -1025,7 +1026,7 @@ export async function applyInstall(
   // `create` was an answer about bytes that are no longer there, and the
   // refusal was a property of the plan's age. Found by review
   if (!replaceable(plan, opts.replace === true)) {
-    throw new Error(
+    throw new CLIError(
       `Refusing to replace ${escapeControls(plan.target.file)}, which sigil did not write: ask first, then pass { replace: true }.`
     );
   }
@@ -1107,7 +1108,7 @@ export function applyUninstall(plan: InstallPlan): boolean {
     return false;
   }
   if (!ours(held, plan.target.shell, plan.program)) {
-    throw new Error(
+    throw new CLIError(
       `Refusing to remove ${escapeControls(plan.target.file)}, which sigil did not write.`
     );
   }

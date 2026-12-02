@@ -58,7 +58,7 @@ import { CONFIG_FILES, readSigilConfig, type SigilConfig } from '../config.ts';
 import { reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
 import { table } from '@ttylabs/sigil/components/table';
 import type { TextRun } from '@ttylabs/sigil/element';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { SIGIL_KEYS } from '@ttylabs/sigil/i18n-keys';
 import { writeOut } from '@ttylabs/sigil/output';
 import { existsSync, lstatSync, readFileSync, rmSync, statSync, type BigIntStats } from 'node:fs';
@@ -634,15 +634,17 @@ export function bundleFailure(
  * (`PARSE_ERROR`) but no `syscall`. `package`'s `quoting()` asks for a `code`
  * alone, which is enough where only Node's errors reach it.
  *
- * The error is kept rather than replaced when it is one, so its class, its
- * `code` and an `exitCode` it carries all survive; only the message changes.
+ * An error that is already a `CLIError` is kept, so its class survives. Any other
+ * is wrapped in one, since the build reporting that it failed is a deliberate
+ * report whatever Node or rolldown called the cause: it is kept as the `cause`,
+ * and its `code` and `exitCode` are carried across.
  *
  * @param error - What bundling threw.
- * @returns The same error, or one built from a value that was not an error.
+ * @returns A `CLIError`, built from a value that was not an error if need be.
  */
 export function escaped(error: unknown): unknown {
   if (!(error instanceof Error)) {
-    return new Error(escapeMessage(String(error)));
+    return new CLIError(escapeMessage(String(error)));
   }
 
   const message = isSystemError(error)
@@ -651,7 +653,21 @@ export function escaped(error: unknown): unknown {
   if (message !== error.message) {
     error.message = message;
   }
-  return error;
+
+  // anything that left a bundle is a refusal the person running it is owed the
+  // sentence of, and not a crash in the toolchain: a file system error the build
+  // met, rolldown's own report. The original is the `cause`, so nothing it
+  // carried is lost to `DEBUG=sigil:error`; its `code` and `exitCode` are kept
+  if (error instanceof CLIError) {
+    return error;
+  }
+
+  const { code, exitCode } = error as { code?: unknown; exitCode?: unknown };
+  return new CLIError(error.message, {
+    cause: error,
+    ...(typeof code === 'string' && { code }),
+    ...(typeof exitCode === 'number' && { exitCode }),
+  });
 }
 
 /**
@@ -784,7 +800,7 @@ export function failure(found: Inspection, counts: { errors: number; warnings: n
   // (SIG-447)
   const where = escapeControls(found.app.manifest.name ?? found.app.root);
 
-  return new Error(
+  return new CLIError(
     `${errors} error${errors === 1 ? '' : 's'}${
       warnings ? ` and ${warnings} warning${warnings === 1 ? '' : 's'}` : ''
     } in ${where}`
@@ -1003,7 +1019,7 @@ export function clean(out: string, guard: OutputGuard, modules: readonly string[
       // the app and the command line chose (SIG-447)
       const named = escapeControls(displayPath(relative(landsAt(guard.root), module) || module));
       const shown = escapeControls(displayPath(target));
-      throw new Error(
+      throw new CLIError(
         (module === removed
           ? `Refusing to remove ${shown}, which is ${named}, a module the app is built from. `
           : `Refusing to empty ${shown}, which holds ${named}, a module the app is built from. `) +
@@ -1264,7 +1280,7 @@ export function assertCleanable(out: string, guard: OutputGuard): void {
 
   if (holdsApp(target, root) || (!wanted && holdsApp(landing, landsAt(root)))) {
     if (wanted) {
-      throw new Error(
+      throw new CLIError(
         `Refusing to empty ${escapeControls(displayPath(target))}, which holds the app itself. ` +
           `Name a directory inside it, or pass --no-clean.`
       );
@@ -1276,7 +1292,7 @@ export function assertCleanable(out: string, guard: OutputGuard): void {
       const write = join(target, name);
       const held = heldFile(write, reads) ?? heldFile(landsAt(write), reads);
       if (held) {
-        throw new Error(refusal(write, held, root, false));
+        throw new CLIError(refusal(write, held, root, false));
       }
     }
     return;
@@ -1284,7 +1300,7 @@ export function assertCleanable(out: string, guard: OutputGuard): void {
 
   const held = heldFile(target, reads) ?? (wanted ? undefined : heldFile(landing, reads));
   if (held) {
-    throw new Error(refusal(target, held, root, wanted));
+    throw new CLIError(refusal(target, held, root, wanted));
   }
 }
 

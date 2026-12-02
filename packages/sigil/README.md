@@ -34,9 +34,11 @@ cjs src/index.ts [ 'a', 'b' ] true
 ```
 
 `main()` reads `process.argv`, matches a command, validates, and runs it — or
-runs a `run` on the schema itself, where the app has no subcommands. An error
-becomes a message on stderr and a non-zero exit code — never a stack trace,
-because the caller is a bin script.
+runs a `run` on the schema itself, where the app has no subcommands. A failure
+you report on purpose becomes a message on stderr and a non-zero exit code,
+never a stack trace, because the caller is a bin script. A crash is printed by
+how the app runs: [the three kinds of failure](#clierror-and-usageerror) are
+below.
 
 **[docs/getting-started.md](docs/getting-started.md)** builds a small app from
 `sigil new`'s scaffold.
@@ -94,6 +96,7 @@ import {
   renderError, // an error as the string that would be printed
   errorExitCode, // the exit code an error implies
   errorMessage, // what a thrown value says, as one line
+  CLIError, // a failure you report on purpose: the message alone, exit 1
   UsageError, // what the parser throws for a mistake in how the program was run
   splitWords, // a typed line as the words a shell would split it into
   wordAt, // the word under a cursor, and where a completion for it goes
@@ -204,13 +207,38 @@ try {
 }
 ```
 
-### `UsageError`
+### `CLIError` and `UsageError`
 
-Two things go wrong and they are not the same: the user ran the program wrongly,
-or the program is broken. Everything the parser rejects about argv is a
-`UsageError` — an `Error` subclass, so `instanceof` tells the two apart in a
-`beforeError` hook, a custom `errorHandler` or a `catch`. It exits with **2**,
-where anything else exits with **1**, and neither is printed with a stack.
+Three things go wrong and they are not the same. The user ran the program
+wrongly. The program refuses to do something, on purpose, and says why. Or the
+program is broken. The error handler tells them apart by asking one question of
+what was thrown: **is it a `CLIError`?** If it is, the message is for the person
+running the program and is printed alone, with no stack. If it is not, it is a
+crash.
+
+```js
+import { CLIError } from '@ttylabs/sigil';
+
+class NoSuchProject extends CLIError {
+  constructor(name) {
+    super(`No project called "${name}"`, { code: 'no-such-project' });
+  }
+}
+
+throw new CLIError('The deploy key has expired', { exitCode: 3 });
+```
+
+A `CLIError` exits with **1**, or with the `exitCode` it was given. Its optional
+`code` is a string of your own choosing, not translated, which a script reads off
+the serialized error (`{ "error": { "code": "no-such-project", ... } }`) where the
+message may be in another language. An app subclasses it for its own deliberate
+failures, and the framework's own refusals are `CLIError`s: `runApp()` without a
+terminal, a config file it cannot read, a prompt with nobody to ask, and the
+toolchain's every `sigil build` and `sigil.json` complaint.
+
+`UsageError` is the `CLIError` for what the person typed. Everything the parser
+rejects about argv is one, so `instanceof` tells the two apart in a
+`beforeError` hook, a custom `errorHandler` or a `catch`. It exits with **2**.
 
 ```js
 import { UsageError } from '@ttylabs/sigil';
@@ -228,12 +256,48 @@ not. The kinds are `unknown-option`, `unknown-command`, `unexpected-argument`,
 one from a `transform` or a `run()` of your own to have a check you wrote
 reported the way the parser's are: `new UsageError('Port 80 is reserved',
 'invalid-value')`. A `transform` that throws a plain `Error` is **not** guessed
-at — the parser cannot tell a rejected value from a bug — and exits with 1.
+at -- the parser cannot tell a rejected value from a bug -- and is a crash.
 [docs/parser.md](docs/parser.md#usage-errors) has the whole table.
 
-`exitCode` is an ordinary property, so a hook can change what a particular usage
-error exits with. An exit code of `2` for a bad invocation is new; a script that
-tests for non-zero is unaffected.
+`exitCode` is an ordinary property, so a hook can change what a particular error
+exits with. An exit code of `2` for a bad invocation is new; a script that tests
+for non-zero is unaffected.
+
+#### A crash
+
+Anything that is not a `CLIError` is a crash: a `TypeError` out of `run()`, an
+invalid schema, a plain `throw new Error()`. What it prints depends on how the
+app runs, and `settings.crashes` is the knob:
+
+- **From source** (unset, or `'stack'`), the real error with its real name and
+  its stack, styled: the first line in bold red, the frames inside `node:` and
+  `node_modules` dimmed, and a `cause` beneath a `Caused by:` heading. Colors are
+  off for a stream that is not a terminal and under `NO_COLOR`.
+- **Built** (`'message'`), one generic line and no stack:
+  `Error: Something went wrong. Run it again with DEBUG=sigil:error set to see
+  what happened.` The message and the name are left out, since they are the
+  author's and not the user's, and the exit code is the error's own, `1` unless it
+  named another. `DEBUG=sigil:error` logs the whole error, stack included.
+
+`sigil build` bakes `'message'` into the executable it writes, so a built app
+needs nothing. `crashes` in `sigil.json` changes what is baked
+(`{ "crashes": "stack" }` for a tool whose users are developers), and a
+`settings.crashes` on the schema beats both. An app that bundles an entry of its
+own is not generated for, and says it in its schema: `settings: { crashes:
+'message' }`. The same form is used by `runApp()` when it reports a frame that
+threw, and a serialized error (`--json`) carries the generic message and no
+`name` in the built form.
+
+A Node system error that escapes a `run()` -- `EACCES` on a path the user named,
+`ENOENT` -- is a crash as well: catch it where you know what the user was doing,
+and rethrow it as a `CLIError` that says so.
+
+Two copies of `@ttylabs/sigil` in one app each have a `CLIError` class, and an
+error from one is not an `instanceof` the other. The error handler asks the
+**brand** a `CLIError` carries (`Symbol.for('@ttylabs/sigil.CLIError')`) rather
+than the class, so a message an app's plugin threw is not reported as a crash
+for that reason. Your own `catch` should still use `instanceof`: there it is your
+copy that you hold.
 
 `errorMessage()` is the message on its own, without the `Error: ` prefix, from
 `@ttylabs/sigil` or `@ttylabs/sigil/error-handler`. It takes anything that can be
@@ -286,9 +350,9 @@ error your own code throws keeps its colors.
 when a message of your own quotes something your program did not write:
 
 ```js
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 
-throw new Error(`No branch called "${escapeControls(argv.branch)}"`);
+throw new CLIError(`No branch called "${escapeControls(argv.branch)}"`);
 ```
 
 It takes any value and turns it into a string first. It leaves the backslash
@@ -679,7 +743,7 @@ async run(state) {
     try {
       await main({ argv: step, schema: state.schema, settings: { errorHandler: false } });
     } catch (err) {
-      throw new Error(`step \`${step.join(' ')}\` failed: ${err.message}`);
+      throw new CLIError(`step \`${step.join(' ')}\` failed: ${err.message}`);
     }
   }
 }
@@ -829,6 +893,7 @@ the keys in the table below land on `state.settings`.
 | `allowUnexpectedArguments` | `false`  | permit positionals no argument declared               |
 | `allowUnknownOptions`      | `true`   | undeclared options produce values instead of erroring |
 | `assertCwd`                | `true`   | fail early if the working directory is gone           |
+| `crashes`                  | see text | what a crash prints: `'stack'`, or `'message'`        |
 | `errorHandler`             | built-in | `false` rethrows; a function replaces it              |
 | `helpExitCode`             | `0`      | the exit code after printing help                     |
 | `suggestions`              | `true`   | offer the nearest command or option a typo missed     |
@@ -990,7 +1055,7 @@ value the error.
 ```js
 hooks: {
   beforeError: (err) =>
-    err.code === 'ENOENT' ? new Error('Run `mycli init` first') : undefined,
+    err.code === 'ENOENT' ? new CLIError('Run `mycli init` first') : undefined,
 }
 ```
 
@@ -9346,13 +9411,13 @@ import { createConfigSync, json, object } from '@ttylabs/sigil/config';
 ```
 
 It imports no parser module at all, which makes it usable from an app that does
-not use sigil's parser. The subpath is about 44 kB over fourteen modules — `paths`,
+not use sigil's parser. The subpath is about 45 kB over fifteen modules — `paths`,
 the type coercion, i18n, the debug logger, the environment-variable rule the
 parser shares, the directory creation the update cache shares, the atomic write
 the completion installer shares, the array-index rule the output formats share,
 the JSONC reader a routed directory's `commands.json` shares, the timer limit
 the input router shares, `errorMessage()`, `escapeControls()`, the blocking `sleepSync()` the renderer's exit path and the REPL history
-lock share, and the module itself — which is a module
+lock share, `CLIError`, and the module itself — which is a module
 rather than anything like `sigil/components`.
 
 ### `sigil/testing`

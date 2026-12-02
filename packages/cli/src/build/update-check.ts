@@ -36,6 +36,7 @@ import {
 } from './literals.ts';
 import { locate, parseModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import {
   checkedChecker,
   customChecker,
@@ -196,7 +197,7 @@ function checkerFor(
     default: {
       const name = declared.package ?? packageName;
       if (!name) {
-        throw new Error(
+        throw new CLIError(
           'An "npm" update check needs a package name: set "updateCheck.package" in sigil.json, ' +
             'or give the app\'s package.json a "name".'
         );
@@ -463,7 +464,7 @@ export function assertUpdateCheckDeclared(
       ? 'This app sets updateCheck in its schema'
       : `This app imports ${UPDATE_CHECK_SPECIFIER}`;
 
-  throw new Error(
+  throw new CLIError(
     `${how}, and a binary has no default to fall back on.\n` +
       'Declare "updateCheck" in sigil.json -- "npm", "github" or "custom" for where to look, ' +
       'or "none" to say it checks nothing here.\n' +

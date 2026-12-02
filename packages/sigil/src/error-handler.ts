@@ -1,12 +1,15 @@
+import { ESC } from './ansi/codes.js';
+import { supportsColor } from './ansi/color-support.js';
 import debug from './debug/index.js';
 import { assertSerialized, formatFor, type SerializedError } from './format.js';
 import { __ } from './i18n/index.js';
-import { isStreamGone, runStream, writeTo } from './output.js';
+import { isStreamGone, runCrashes, runStream, writeTo } from './output.js';
 import type { ErrorContext, ErrorHandlerOptions } from './types.js';
+import { isCLIError } from './util/cli-error.js';
 import { errorMessage, readString } from './util/error-message.js';
+import { escapeControls } from './util/escape-controls.js';
 import { safeLog as safeLogTo } from './util/safe-log.js';
 import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
-import { UsageError } from './util/usage-error.js';
 
 export type { ErrorContext, ErrorHandler, ErrorHandlerOptions, ErrorRenderer } from './types.js';
 // published here, and written in a leaf module so that a layer below this one
@@ -15,8 +18,10 @@ export { errorMessage } from './util/error-message.js';
 // and the one spelling of a value a message echoes, which the parser's own
 // messages use and `sigil add` imports from here rather than copying
 export { escapeControls } from './util/escape-controls.js';
-// and the error a usage mistake is thrown as, which a custom handler or a
+// and the errors a failure is reported with on purpose: the base class every one
+// extends, and the subclass for what the user typed, which a custom handler or a
 // `beforeError` hook asks `instanceof` of
+export { CLIError, type CLIErrorOptions } from './util/cli-error.js';
 export { UsageError, type UsageErrorCode } from './util/usage-error.js';
 
 const { log } = debug('sigil:error');
@@ -51,6 +56,150 @@ function errorLine(err: unknown): string {
 }
 
 /**
+ * What a crash says when it may not say what it was.
+ *
+ * Written for the person running a built app, who cannot do anything with
+ * `Cannot read properties of undefined` and should not be shown a path on the
+ * author's machine: it names no error and no frame, and tells them how to get
+ * the rest. `DEBUG=sigil:error` is the route that already existed, since the
+ * handler logs the whole error before it renders it.
+ *
+ * @returns The sentence, translated.
+ */
+function genericCrashMessage(): string {
+  return __`Something went wrong. Run it again with DEBUG=sigil:error set to see what happened.`;
+}
+
+/**
+ * What a crash prints, as the context resolved it.
+ *
+ * `crashes` on the context is what `main()` resolved from the call's settings and
+ * the schema's, the state's own settings are the second place to look, and the
+ * running `main()` call's is the third -- for a renderer that was handed neither,
+ * as `runApp()` is when it reports a failed frame. None of them says:
+ * `'stack'`, which is what a program run from source is owed -- and `sigil
+ * build` is what bakes `'message'` into one that is not.
+ *
+ * @param ctx - What the error path knows.
+ * @returns How to print a crash.
+ */
+function crashMode(ctx: ErrorContext | undefined): 'message' | 'stack' {
+  return ctx?.crashes ?? ctx?.state?.settings?.crashes ?? runCrashes() ?? 'stack';
+}
+
+/**
+ * The frames that are somebody else's, which are dimmed so the app's own stand out.
+ *
+ * `node:` is Node's own and `node_modules` is a dependency's -- which includes
+ * this package, whose frames are never the app author's to fix.
+ */
+const foreignFrame = /node:|node_modules/;
+
+/**
+ * An error with its stack, laid out for a person at a terminal.
+ *
+ * The error's own text -- name, message, however many lines -- in bold red, then
+ * one line per frame, dimmed when the frame is inside Node or a dependency, and
+ * then the `cause` chain beneath a `Caused by:` heading. The chain is bounded and
+ * cycle-safe, because a cause can point back at the thing it caused.
+ *
+ * Only an `Error` that has a stack string gets any of this: a thrown string or a
+ * plain object has nothing to lay out and is the one-line form.
+ *
+ * @param err - What was thrown.
+ * @param ctx - What the error path knows, for the color decision.
+ * @returns The text to write to stderr.
+ */
+function styledStack(err: unknown, ctx: ErrorContext | undefined): string {
+  // two styles and a color decision, written out rather than built from the
+  // styler: the styler's module and its strip table are the bulk of a build of
+  // `index.mjs`, and every app's error path would pay for them to print a stack
+  // that only a source run ever prints
+  const styled = supportsColor({ stream: ctx?.stderr ?? process.stderr }) > 0;
+  const ansi = {
+    bold: (text: string): string => (styled ? `${ESC}[1m${text}${ESC}[22m` : text),
+    dim: (text: string): string => (styled ? `${ESC}[2m${text}${ESC}[22m` : text),
+    heading: (text: string): string => (styled ? `${ESC}[1;31m${text}${ESC}[22;39m` : text),
+  };
+  const seen = new Set<unknown>();
+  const blocks: string[] = [];
+  let current: unknown = err;
+
+  while (current instanceof Error && !seen.has(current) && blocks.length < 5) {
+    seen.add(current);
+    const stack = current.stack;
+    const text = typeof stack === 'string' && stack ? stack : errorLine(current);
+    // where the error's own message sits in the stack, by line: those lines are
+    // the program's text and keep their styling, as an app's own message always
+    // has. Every other line is the file system's -- a frame, or the path a
+    // `SyntaxError` opens with -- and is escaped, since a directory somebody named
+    // with an escape sequence in it must not put one on this terminal
+    const message = current.message;
+    const found = message ? text.indexOf(message) : 0;
+    const first = found < 0 ? -1 : text.slice(0, found).split('\n').length - 1;
+    const last = found < 0 ? -1 : first + message.split('\n').length - 1;
+    const lines: string[] = [];
+
+    for (const [i, line] of text.split('\n').entries()) {
+      const own = i >= first && i <= last;
+      const shown = own ? line : escapeControls(line);
+      if (/^\s+at /.test(line) && !own) {
+        lines.push(foreignFrame.test(shown) ? ansi.dim(shown) : shown);
+      } else {
+        lines.push(ansi.heading(shown));
+      }
+    }
+
+    blocks.push(`${blocks.length ? ansi.bold('Caused by:') + '\n' : ''}${lines.join('\n')}`);
+    current = current.cause;
+  }
+
+  // a cause that is not an Error -- a string, say -- is still said, in one line
+  if (blocks.length && current !== undefined && !(current instanceof Error)) {
+    blocks.push(`${ansi.bold('Caused by:')}\n${escapeControls(errorMessage(current))}`);
+  }
+
+  return blocks.join('\n');
+}
+
+/**
+ * What a thrown value is printed as, which is the one place the three kinds of
+ * failure part.
+ *
+ * A `CLIError` is a failure somebody reported on purpose, so its message is the
+ * whole of what is printed. Anything else is a crash and is printed by how the
+ * program runs: its stack from source, a generic line when built. A thrown
+ * string or object has no stack to show and is the plain line from source.
+ *
+ * @param err - The thrown value.
+ * @param ctx - What the error path knows.
+ * @returns The text to write to stderr.
+ */
+function humanText(err: unknown, ctx: ErrorContext | undefined): string {
+  if (isCLIError(err)) {
+    return errorLine(err);
+  }
+
+  if (crashMode(ctx) === 'message') {
+    return __`Error: ${genericCrashMessage()}`;
+  }
+
+  if (!(err instanceof Error)) {
+    return errorLine(err);
+  }
+
+  // a `stack` or a `cause` that is a getter of somebody's own can throw, and this
+  // is the error path, where the only thing worse than a bad error is a second one
+  // hiding it: the one line is always there to fall back to
+  try {
+    return styledStack(err, ctx);
+  } catch (stackErr) {
+    safeLog(stackErr);
+    return errorLine(err);
+  }
+}
+
+/**
  * What a serialized error says about itself.
  *
  * Built from the same `errorMessage()` the human form prints, so the two
@@ -62,9 +211,14 @@ function errorLine(err: unknown): string {
  * @param err - The thrown value.
  * @returns The payload.
  */
-function errorPayload(err: unknown): SerializedError {
+function errorPayload(err: unknown, ctx?: ErrorContext): SerializedError {
+  // a crash that may not say what it was says nothing a script could key on, either
+  if (!isCLIError(err) && crashMode(ctx) === 'message') {
+    return { error: { message: genericCrashMessage() } };
+  }
+
   const name = err !== null && typeof err === 'object' ? readString(err, 'name') : undefined;
-  const code = err instanceof UsageError ? readString(err, 'code') : undefined;
+  const code = isCLIError(err) ? readString(err, 'code') : undefined;
 
   return {
     error: {
@@ -79,9 +233,12 @@ function errorPayload(err: unknown): SerializedError {
  * The default error renderer: the message, or the error serialized in the
  * format argv selected.
  *
- * No stack trace -- the messages the parser throws are the user-facing text.
- * The whole error, stack and all, is logged through the debug logger, so
- * `DEBUG=sigil:error` brings it back when a stack is actually wanted.
+ * A `CLIError` is a failure somebody reported on purpose, and its message is the
+ * user-facing text: printed alone, with no stack. Anything else is a **crash**,
+ * and what a crash prints depends on how the program runs (`Settings.crashes`): a
+ * styled stack from source, one generic line when built. The whole error, stack
+ * and all, is logged through the debug logger either way, so `DEBUG=sigil:error`
+ * brings it back when a stack is actually wanted.
  *
  * ## The third form through the seam that already had two
  *
@@ -144,14 +301,14 @@ export function renderError(err: unknown, ctx?: ErrorContext): string {
   const name = state?.format;
 
   if (name === undefined) {
-    return errorLine(err);
+    return humanText(err, ctx);
   }
 
   try {
-    return assertSerialized(formatFor(state!.schema, name)(errorPayload(err)), name);
+    return assertSerialized(formatFor(state!.schema, name)(errorPayload(err, ctx)), name);
   } catch (formatErr) {
     safeLog(formatErr);
-    return errorLine(err);
+    return humanText(err, ctx);
   }
 }
 
@@ -197,7 +354,7 @@ export function errorHandler(err: unknown, opts: ErrorHandlerOptions = {}): void
   // the running call's sink where `main()` was handed one (SIG-745), so a host that
   // captured the run gets its error too
   const stderr = opts.stderr ?? runStream('stderr');
-  const ctx: ErrorContext = { state: opts.state };
+  const ctx: ErrorContext = { crashes: opts.crashes, state: opts.state, stderr };
 
   // the full error, stack and all, is one `DEBUG=sigil:error` away
   safeLog(err);

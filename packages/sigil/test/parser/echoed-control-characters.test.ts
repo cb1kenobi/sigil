@@ -1,4 +1,5 @@
 import { parseJsonc } from '../../src/config/jsonc.js';
+import { CLIError } from '../../src/error-handler.js';
 import { runCommand } from '../../src/testing/command.js';
 import type { Schema } from '../../src/types.js';
 import { checkValue } from '../../src/util/transform.js';
@@ -275,7 +276,7 @@ describe('a value echoed into an error message', () => {
       {
         name: 'mycli',
         run() {
-          throw new Error(`${ESC}[31mred${ESC}[39m`);
+          throw new CLIError(`${ESC}[31mred${ESC}[39m`);
         },
       },
       1

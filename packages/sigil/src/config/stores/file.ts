@@ -1,5 +1,6 @@
 import { __ } from '../../i18n/index.js';
 import { expand } from '../../paths.js';
+import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { DEFAULT_STEP, editJsonc } from '../jsonc-write.js';
 import { parseJsonc } from '../jsonc.js';
@@ -64,7 +65,7 @@ function fileStore(path: string): WritableConfigStore {
     // would make every key of every layer below it vanish -- so it is refused
     // where it was read rather than discovered as a missing setting later
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      throw new Error(__`${escapeControls(source)} must hold an object`);
+      throw new CLIError(__`${escapeControls(source)} must hold an object`);
     }
 
     // `wouldLose` is **absent** even over a comment-rich file -- the field is
