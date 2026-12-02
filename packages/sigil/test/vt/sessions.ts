@@ -1,7 +1,7 @@
 /**
  * Sessions recorded from real programs, as the bytes they wrote to a terminal.
  *
- * Each one is what `scripts/record-vt-session.py` captured from a program run
+ * Each one is what `scripts/record-vt-session.mjs` captured from a program run
  * under a pty of the stated size, with `TERM=xterm-256color`, after the stated
  * keys were typed at it. They are the evidence the parser was written against
  * programs rather than against the author's idea of them: `vim`, `less`,

@@ -254,15 +254,16 @@ interface rather than inventing one. They are written for the surface
 
 - **Recorded sessions, replayed.** `test/vt/sessions.ts` holds what real programs wrote
   to a pty -- `vim` editing and scrolling, `less`, `nano`, `top`, `ls` and `git log`
-  with colour -- recorded by `scripts/record-vt-session.py` at a fixed size after fixed
+  with colour -- recorded by `scripts/record-vt-session.mjs` at a fixed size after fixed
   keys, because a parser tested only against what its author thought of is tested
   against the author. The bytes are fixed, so a replay is deterministic whatever the
   program prints today. The expected screens were read off the emulator once and then
   checked against what each program showed, so they say what a terminal drew rather
   than merely what this one does. Every session is also replayed a character at a time
   and as bytes cut at every seventh, which falls inside a multi-byte character wherever
-  there is one, and must leave the same screen. `scripts/record-vt-session.py` is
-  Python because Node has no pty; it is run by hand, and nothing in the suite needs it.
+  there is one, and must leave the same screen. `scripts/record-vt-session.mjs` runs
+  under Bun, because Node has no pty and Bun gives a spawned child one; it is run by hand,
+  and nothing in the suite needs it.
 - **A test never types a character it cannot see.** The wide, combining, joining and
   bidi characters in `emulator.test.ts` are built from code points with
   `String.fromCodePoint()`, for the rule `sources.test.ts` holds the tree to: a format
