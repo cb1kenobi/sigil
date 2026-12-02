@@ -3,6 +3,12 @@
     "interface": "PageOptions",
     "options": [
       {
+        "description": "A line that may be shown: `false` hides it, wherever the `&` filter would have kept it. Asked once for every line, when it arrives and again whenever `pager.accept()` changes the test, so it is a function of the line and not of anything that moves.",
+        "name": "accept",
+        "optional": true,
+        "type": "(line: string, index: number) => boolean"
+      },
+      {
         "description": "Milliseconds between frames. Defaults to the renderer's thirty a second.",
         "default": "the renderer's thirty a second",
         "name": "frameMs",
@@ -10,11 +16,23 @@
         "type": "number"
       },
       {
+        "description": "A class for a whole line, which is how a line is drawn in a colour: a role such as `sigil-error`, so a theme recolours it, rather than the colour the input carried -- that is what `PagerOptions.content` says is stripped.",
+        "name": "lineClass",
+        "optional": true,
+        "type": "(line: string, index: number) => string | undefined"
+      },
+      {
         "description": "Number each line in a gutter on the left. Defaults to `false`.",
         "default": "`false`",
         "name": "lineNumbers",
         "optional": true,
         "type": "boolean"
+      },
+      {
+        "description": "The most lines held. Past it the **oldest** go, as `append()` adds, which is what a log that runs for a week needs and what makes it a window over the newest rather than a leak.",
+        "name": "maxLines",
+        "optional": true,
+        "type": "number"
       },
       {
         "description": "Track the mouse, so the wheel scrolls and the thumb drags. Defaults to `false`.",
@@ -37,7 +55,7 @@
         "type": "boolean"
       },
       {
-        "description": "How a query is read. Defaults to `'literal'`.",
+        "description": "How a query is read, by `/` and by `&`. Defaults to `'literal'`.",
         "default": "`'literal'`",
         "name": "search",
         "optional": true,
@@ -49,6 +67,12 @@
         "name": "stdin",
         "optional": true,
         "type": "InputStream"
+      },
+      {
+        "description": "Stay on the newest line, the way `tail -f` does: `true` follows from the start, and a `State` is whether the pager is following now.",
+        "name": "tail",
+        "optional": true,
+        "type": "boolean | State<boolean>"
       },
       {
         "description": "The terminal to take over. Defaults to the process's.",

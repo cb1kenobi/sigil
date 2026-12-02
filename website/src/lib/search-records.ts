@@ -31,7 +31,7 @@ import type { Root, RootContent } from 'mdast';
  */
 
 /** What the results list groups by. */
-export type SearchKind = 'guide' | 'command' | 'option';
+export type SearchKind = 'guide' | 'module' | 'command' | 'option';
 
 export interface SearchRecord {
   /** The record's identity as well as its link: two records may not share one. */
@@ -103,7 +103,7 @@ function headingCount(node: Root | RootContent): number {
  * so a repeated heading gets the `-1` the page gives it rather than a second
  * record at the first one's address.
  */
-function guideRecords(guide: DocsPage): SearchRecord[] {
+function guideRecords(guide: DocsPage, kind: SearchKind = 'guide'): SearchRecord[] {
   const tree = parseMarkdown(guide.markdown);
   const ids = headingsOf(tree);
   const { href } = guide;
@@ -119,7 +119,7 @@ function guideRecords(guide: DocsPage): SearchRecord[] {
     records.push({
       url: section.url,
       title: section.title,
-      kind: 'guide',
+      kind,
       ...(section.url === href ? {} : { page: guide.title }),
       body: squash(`${section.title} ${section.text.join(' ')}`),
     });
@@ -145,7 +145,14 @@ function guideRecords(guide: DocsPage): SearchRecord[] {
 function guideSource(): SearchRecord[] {
   return docsPages()
     .filter((page) => page.kind === 'guide')
-    .flatMap(guideRecords);
+    .flatMap((page) => guideRecords(page));
+}
+
+/** The modules, one record per section, as the guides are. */
+function moduleSource(): SearchRecord[] {
+  return docsPages()
+    .filter((page) => page.kind === 'module')
+    .flatMap((page) => guideRecords(page, 'module'));
 }
 
 /**
@@ -202,7 +209,7 @@ function referenceSource(): SearchRecord[] {
 }
 
 /** Every source. The order the results list groups them in is `GROUPS` in `site-search.tsx`. */
-const SOURCES: readonly (() => SearchRecord[])[] = [guideSource, referenceSource];
+const SOURCES: readonly (() => SearchRecord[])[] = [guideSource, moduleSource, referenceSource];
 
 /**
  * Every record, checked.

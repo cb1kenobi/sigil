@@ -41,6 +41,12 @@
         "type": "boolean"
       },
       {
+        "description": "Says which stretches of the line are which tokens, so that it is drawn as code as it is typed: `highlightCode()` from `@ttylabs/sigil/components/highlight` is one.",
+        "name": "highlight",
+        "optional": true,
+        "type": "Highlighter"
+      },
+      {
         "description": "Where earlier lines are kept. A `History` is shared with whoever else holds it; without one the REPL keeps its own in memory.",
         "name": "history",
         "optional": true,
@@ -70,6 +76,12 @@
         "name": "isContinued",
         "optional": true,
         "type": "(line: string) => boolean | Promise<boolean>"
+      },
+      {
+        "description": "The language, handed to `highlight` as its second argument.",
+        "name": "lang",
+        "optional": true,
+        "type": "string"
       },
       {
         "description": "The locale to render the framework's own messages in, which outranks every environment variable.",

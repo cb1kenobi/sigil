@@ -4222,19 +4222,29 @@ it, for a layout with its own pane below the prompt: the first item is still the
 the word, and the arrows mirror, so Up goes into the popup and Down comes back out. The inline
 `repl()` keeps it below, since its region grows downward.
 
-| Key        | Does                                                                      |
-| ---------- | ------------------------------------------------------------------------- |
-| Enter      | Runs the line, or takes the highlighted completion; see `isContinued`     |
-| Tab        | Completes as bash does (below), or takes the row you moved to with Down   |
-| Down, Up   | Move in the popup once it has a highlight, and walk the history otherwise |
-| Right, End | Take the dim suggestion when the caret is at the end of the line          |
-| Escape     | Puts the popup and the suggestion away until the next edit                |
-| Ctrl-R     | Searches the history; Enter puts the match in the line without running it |
-| Ctrl-C     | Clears the line; on an empty one says how to leave, and a second leaves   |
-| Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise            |
+| Key        | Does                                                                                |
+| ---------- | ----------------------------------------------------------------------------------- |
+| Enter      | Runs the line, or takes the highlighted completion; see `isContinued`               |
+| Tab        | Completes as bash does (below), or takes the row you moved to with Down             |
+| Down, Up   | Move in the popup once it has a highlight, and walk the history otherwise           |
+| Right, End | Take the dim suggestion when the caret is at the end of the line                    |
+| Escape     | Puts the popup and the suggestion away until the next edit                          |
+| Ctrl-R     | Searches the history; Enter puts the match in the line without running it           |
+| Ctrl-S     | The same search the other way: from the oldest line, or forward from a Ctrl-R match |
+| Ctrl-C     | Clears the line; on an empty one says how to leave, and a second leaves             |
+| Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise                      |
 
-The rest are the text field's keys. `help: true` lists them under the line, from the
+Ctrl-S is the line's, like Ctrl-R: an app that binds it elsewhere (a save) loses it while an
+embedded `Repl()` has the focus. The rest are the text field's keys. `help: true` lists them under the line, from the
 same table that dispatches them.
+
+**`highlight`** draws the line as code while it is typed: it takes `TextArea()`'s
+`Highlighter`, and `lang` is handed to it as its second argument, so
+`highlight: highlightCode, lang: 'ts'` colours a TypeScript REPL. It is asked about the
+whole text -- the rows held by `isContinued` and the line, joined with `\n` -- so a template
+literal or a block comment that runs over a row is one span, and the line is left in the
+scrollback in the same colours. The dim suggestion is not highlighted. A highlighter that
+throws is reported once to `onError` and the line is drawn plain from then on.
 
 **Completion** is `autocomplete()`'s source contract with a range:
 `(line, cursor, signal) => { from, to, items }`, where `items` are the strings or
@@ -6619,7 +6629,12 @@ puts classes of the app's own on that box beside them -- a string or an array, a
 `class` prop takes -- so a stylesheet reaches a row by its state, and a role class
 such as `sigil-error` colours the whole row. It is asked when the row is built, as
 `row` is: again when the item is replaced, and not when a signal it read changes.
-Every row is `rowHeight` cells tall (1 by default), fixed rather than measured.
+`updateRow(item, key, content)` changes that for a list that is replaced and
+re-sorted on every reading: it is handed the element `row` returned, with the item and
+key now at that row's place, and rewrites it, so nothing is built and no row moves
+-- the list keeps its rows by place rather than by key while it has one, and a hook
+that returns `false` builds that row again. `DataTable` supplies one for its text
+cells. Every row is `rowHeight` cells tall (1 by default), fixed rather than measured.
 
 Filtering is the app's: make `items` a `Computed` over a `TextField`'s value and
 `rankBy()`, and the list sees only that its items changed. `find: true` turns on
@@ -6783,7 +6798,9 @@ rows _are_ a list's, built through `row`. `rows` replaces `items`, as `table()` 
 
 **Rows that change every second keep the selection.** Rows are identified by
 `key`, so a new array of rows keeps the ticks on their keys wherever the sort puts
-them, and only the rows whose object was replaced are rebuilt. The **cursor keeps
+them, and a replaced row object writes its new text into the cells already on
+screen, so a reading builds and restyles nothing (a row with a `TableCellView` in it
+is built again, since a view is an element). The **cursor keeps
 its place** on screen by default and takes whichever row is there now -- htop's
 default, because a table sorted by CPU re-sorts every tick and a highlight that rode
 with its row would jump every second. `follow: true` keeps it on its row's key
@@ -7853,6 +7870,35 @@ instead and Left and Right shift the view by half a window, which is what a log
 or a table wants. `lineNumbers: true` adds a gutter, numbering a folded line once.
 Escape sequences in the input are stripped rather than drawn, and tabs go to the
 next stop of eight.
+
+A pager over a document that **grows** is a log viewer, and that is the same
+component: `append()` adds lines, and what it costs is the lines it adds.
+
+```js
+const log = createPager({
+  content: [],
+  lineClass: (line) => (/\bERROR\b/.test(line) ? 'sigil-error' : undefined),
+  maxLines: 100_000,
+  tail: true,
+  wrap: false,
+});
+log.describe(input);
+stream.on('line', (line) => log.append(line));
+```
+
+`tail` is the scroll box's: while the view is at the end, an append keeps the end
+in view; scrolling up pauses it, reaching the end resumes, and `F` toggles it. The
+status line says `following` or `paused`, and a `State` you pass as `tail` is
+written as the reader scrolls, for a label of your own. `&` shows only the lines
+that match -- read the way `/` reads a query -- and the gutter keeps the lines' own
+numbers; an empty `&` clears it, and Escape clears the search and then the filter.
+`accept(line, index)` is a filter of your own beside it, for a level or a source,
+and `pager.accept(test)` changes it. `lineClass(line, index)` names a class for a
+whole line, once, when it arrives -- a role such as `sigil-error`, so a theme
+recolours it, since the escape sequences in the input are still stripped. `maxLines`
+drops the oldest lines past it, and a line's `index` goes on counting from the first
+one ever added. There is no cursor: a pager moves the window, and a list whose rows
+are acted on is `ListView`.
 
 `page()` takes the alternate screen and gives it back on `q` or Ctrl-C. Where the
 output or the input is not a terminal it writes the document out as it was given
@@ -9142,6 +9188,46 @@ since a throw returns nothing. Most apps never need it: the renderer's
 owner, which disposes it when the component goes. Reach for it only when you
 have your own owner, and dispose what you adopt — an adopter that never does
 leaks the effect.
+
+#### `resource()`
+
+A value that loads. `resource(key, load)` calls `load(key, signal)` whenever
+`key()` changes, and reads answer the last value a load produced while the next
+one runs, so a preview pane does not blank between two files:
+
+```js
+import { resource, State } from '@ttylabs/sigil/signals';
+import { readFile } from 'node:fs/promises';
+
+const path = new State('a.txt');
+const text = resource(
+  () => path.get(),
+  (path, signal) => readFile(path, { encoding: 'utf8', signal })
+);
+
+text.get(); // undefined, then the file, then the next one when `path` changes
+text.pending(); // true while a read is in flight
+text.error(); // what the last load threw, without the rethrow `get()` does
+text.dispose();
+```
+
+`signal` fires when a newer load starts or the resource is disposed, which
+`fs`, `fetch` and `child_process` all take. What a superseded load answers is
+dropped whether it resolved, rejected, or ignored the signal, so no counter and
+no "am I still mounted" check is needed after an `await`. `get()` throws what the
+last load threw, as a `Computed` does, and goes on throwing until a later load
+succeeds and replaces it. `error()` is the way to read a failure without the
+throw; it notifies by `Object.is`, so two failures with one primitive reason do
+not notify twice. Pass `{ initial }` for something other than `undefined` before
+the first answer. `pending()` turns true when the effect starts the load, which
+under the renderer is the frame after the key changed; an answer for the old key
+that lands before then is dropped all the same.
+
+Tracking is the key's: only what `key()` reads starts a load, which is why there
+are two functions rather than one `async` body, where everything after the first
+`await` goes untracked. Under a component use `createResource()` from
+`@ttylabs/sigil/renderer`, which runs the load in the app's scope and aborts it
+when the component goes.
 
 `createEffects()` gives an independent scope — its own watcher, scheduler, queue,
 and error handler — for when one global is not enough: two canvases with

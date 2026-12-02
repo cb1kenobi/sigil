@@ -45,6 +45,17 @@ const CEILING = Object.freeze({
   styles: 14,
 });
 
+/**
+ * What the table alone is held to (SIG-378): elements changed and restyled in a frame.
+ *
+ * A table that replaces and re-sorts every row on every reading changed 627 elements
+ * and restyled 630 of them while a row was built again for every replaced item, and
+ * neither is more than 0 now, since a reading is written into the cells on screen.
+ * Zero has no "about twice", so the ceiling is a tenth of the rebuild instead: far
+ * above anything the table does, and well below a window of rows built again.
+ */
+const TABLE = Object.freeze({ changed: 60, restyled: 60 });
+
 describe('the full-screen budget', () => {
   it(
     'should hold a 200x60 screen that changes every frame under its ceilings',
@@ -99,6 +110,20 @@ describe('the full-screen budget', () => {
     // slower by more than the default five allows
     60_000
   );
+
+  it('should write a reading into the rows on screen, building and restyling none, when the whole table is replaced and re-sorted', async () => {
+    const workload = createStress({ charts: false });
+    const { frames } = await measureFrames(workload, { frames: FRAMES, warmup: 5 });
+
+    const stats = frames.map((frame) => frame.stats);
+    for (const [i, frame] of stats.entries()) {
+      const at = `frame ${i}`;
+      // the table did paint, or the counts below are about a screen that never moved
+      expect(frame?.painted, at).toBe(true);
+      expect(frame?.changed, at).toBeLessThanOrEqual(TABLE.changed);
+      expect(frame?.resolved, at).toBeLessThanOrEqual(TABLE.restyled);
+    }
+  }, 60_000);
 
   it('should measure the same frames on every run, which is what makes a count a ceiling', async () => {
     const run = async () => {
