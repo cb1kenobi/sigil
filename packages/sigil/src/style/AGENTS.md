@@ -1774,12 +1774,49 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   median catches it with the same fifty-fold headroom while an outlier no longer
   decides the colour of the build. The threshold did not move, because the
   threshold was never the problem.
-- **A class change restyles the subtree and the siblings, not the tree.** A
-  combinator reaches downwards and sideways from an element, never up, so those
-  are the only elements whose match can depend on it. Sideways is the half that
-  is easy to forget and visible immediately when wrong: `:nth-child()` and
-  `+`/`~` mean inserting a child changes what its siblings match, and none of
-  those siblings changed in any way an element-level check would see.
+- **A class change restyles the subtree, and the siblings only where a sheet reads
+  them (SIG-817).** A combinator reaches downwards and sideways from an element,
+  never up, so those are the only elements whose match can depend on it. Sideways
+  is the half that is easy to forget and visible immediately when wrong, and it
+  is **two** different things that were one sentence: inserting or removing a
+  child changes what its siblings match through `:nth-child()`, `:first-child`,
+  `:last-child` and `+`/`~`, and none of those siblings changed in any way an
+  element-level check would see -- that is `touchChildren()`, which marks the
+  parent's whole subtree and is not conditional. A _class_ or a _state_ changing
+  on an element reaches a sibling only through `+` or `~`, because a structural
+  pseudo-class reads where an element sits and never what its neighbours carry,
+  and a class does not move it. So `touchClasses()` marks the siblings only when
+  `Cascade.readsSiblings()` says some selector in some sheet has a sibling
+  combinator, and that is the **narrower** test the ticket asked for: it named
+  `:nth-*` as well, and that half is declined because nothing about it can be
+  wrong -- a position changes by an insertion, a removal or a move, each of which
+  marks the parent. The engine has no `:has()`, no `:nth-child(... of S)` and no
+  attribute selectors, which are the three things that would make it otherwise;
+  adding one means this flag has to read it.
+
+  The framework's own sheet has no sibling combinator in any of its 36 selectors
+  and neither has a built-in theme, so for an app that writes none the answer is
+  always "no": a class write on a text in a live chart restyled 222 elements a
+  frame before and 13 after, and the frame fell from 2.58 to 1.80 ms at p50 on
+  `createStress({ table: false })`, interleaved over five runs each. An app whose
+  own sheet has one pays what it paid, and that is a sheet-wide switch rather
+  than a per-class one: tracking which classes the sibling rules mention would
+  narrow it further and is not done: the switch is one boolean the cascade
+  answers in constant time, where the narrow one is a set of left-hand classes,
+  types and states per sheet that every sheet change has to rebuild, for an app
+  that has chosen to write a sibling rule and has not asked for it to be cheap.
+
+  Like `reaches()` it reads every rule, one inside a media query that does not
+  apply included, so a resize cannot make it stale, and it is thrown away with
+  the bucket index when a sheet is added, removed or replaced -- a theme swapped
+  at runtime is one of the three. The restyler that holds marks made under the old
+  answer is not left stale by that: the cascade's own `onChange()` is what makes
+  the renderer call `touchSheets()`, which re-matches everything. `should restyle
+  the siblings once a sheet that reads them is added after the first frame` in
+  `test/style/invalidate.test.ts` and its twin in `test/renderer/renderer.test.ts`
+  are the sabotage that says so: a flag that stays false, or one that is never
+  recomputed, fails both.
+
 - **A `focus-within` change restyles the element it is on, unless a selector reads
   it through a combinator (SIG-372).** A focus move flips `focus-within` on every
   ancestor of both ends -- the ones they share included, since the router blurs

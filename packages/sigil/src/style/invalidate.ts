@@ -184,10 +184,14 @@ export class Restyler {
    */
   touchClasses(node: StyleTarget): void {
     this.#markSubtree(node);
-    // sideways as well: `:nth-child()` and `+`/`~` mean a sibling's match can
-    // depend on this one. Cheaper than it looks -- a parent's other children,
-    // not the whole tree
-    this.#markSiblings(node);
+    // sideways as well, when a sheet can see it: `+` and `~` mean a sibling's
+    // match can depend on this one's classes. Cheaper than it looks -- a parent's
+    // other children, not the whole tree -- and skipped when no rule reads a
+    // sibling, which is nearly every sheet (SIG-817). `:nth-child()` is not a
+    // reason: it reads where an element sits and not what its neighbours are
+    if (this.#cascade.readsSiblings()) {
+      this.#markSiblings(node);
+    }
   }
 
   /**
