@@ -16576,12 +16576,14 @@ measurements, the review findings and the sabotage pass are in
     and an edit that finds it set lexes the lot.
     Pinned (SIG-851) by a lexer that throws on the third line of an edit that makes
     the rest of the value a comment, then an edit on a line it never reached, compared
-    with a fresh area: with the flag taken out the later lines draw as code. The
+    with a fresh area: with the flag taken out the later lines draw as code. A second test does the
+    same for a value the app wrote, which is the flag in `rehighlight()`. The
     per-language fuzz is run twice (SIG-852), once at colour level 1 and once at level
     3 under a sheet that gives every `TOKEN_ROLE` name a colour of its own, because the
-    default sheet shares eight roles among eighteen names and a token labelled as its
-    sibling draws the same picture there. A name `highlightCode()` emits that the sheet
-    does not list fails the second run, so a new token kind has to join the list.
+    default sheet shares seven roles among eighteen names and a token labelled as its
+    sibling draws the same picture there. A name the fuzz's languages emit that the sheet
+    does not list fails the second run, so a new token kind has to join the list;
+    a name only Markdown emits (`emphasis`, `strong`) is not fuzzed.
   - **The area keeps one state and one list of spans per line, spliced on an
     edit.** `begun[i]` is the state line `i` starts in, `spans[i]` is what was said
     of it. An edit that replaces `n` lines with `m` splices both -- a `concat` over
