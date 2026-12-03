@@ -426,6 +426,32 @@ describe('MarkdownViewer', () => {
       }
     });
 
+    it('should land on the end with the first End when the last piece was drawn before', () => {
+      // the end piece is known and the ones above it in the last screen are not
+      const footer = 'footer '.repeat(30).trim();
+      const body = (count: number): string => `${tall(count)}\n\n${footer}`;
+      const source = new State(body(20));
+      const width = 44;
+      const height = 12;
+      const view = mount(source, height);
+      view.draw(width);
+      view.host.onKey?.(keyEvent('end'));
+      for (let i = 0; i < 6; i++) {
+        view.draw(width);
+      }
+      view.host.onKey?.(keyEvent('home'));
+      view.draw(width);
+      source.set(body(26));
+      flush();
+      view.draw(width);
+      view.host.onKey?.(keyEvent('end'));
+      for (let i = 0; i < 6; i++) {
+        view.draw(width);
+      }
+      const rows = whole(source.get(), width);
+      expect(view.draw(width)).toStrictEqual(slice(rows, rows.length - height, height));
+    });
+
     it('should not follow an End that the reader leaves with a key before it settles', () => {
       const source = tall(40);
       const width = 44;
@@ -542,6 +568,29 @@ describe('MarkdownViewer', () => {
       view.host.onKey?.(keyEvent('home'));
       settled(view);
       // down by pages, each drawn, so that what is read has been measured
+      for (let page = 0; page < 40; page++) {
+        view.host.onKey?.(keyEvent('pagedown'));
+        settled(view);
+      }
+      expect(settled(view)).toStrictEqual(endOf(text));
+      text = `${text}\n\n${'x'.repeat(25)}\n\n${'y'.repeat(25)}`;
+      source.set(text);
+      flush();
+      expect(settled(view)).toStrictEqual(endOf(text));
+    });
+
+    it('should follow again when the reader pages onto an end that changed while they were away', () => {
+      let text = `${tall(12)}\n\nThe reply`;
+      const source = new State(text);
+      const view = mount(source, height, { tail: true });
+      settled(view);
+      view.host.onKey?.(keyEvent('home'));
+      settled(view);
+      // the end changes while the reader is at the top, so it is not drawn
+      text = `${text}\n\nOne more line.`;
+      source.set(text);
+      flush();
+      settled(view);
       for (let page = 0; page < 40; page++) {
         view.host.onKey?.(keyEvent('pagedown'));
         settled(view);

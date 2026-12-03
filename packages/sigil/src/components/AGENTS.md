@@ -13860,7 +13860,9 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   guessed end, and moved that one past rows nobody had been shown. What tells them
   apart is the key, so the viewer hears one: it wraps the scroll box's `onKey`, and
   `End` is an **intent** (`pinned`) to be at the end of the document, held until the
-  view is there and the last piece has been drawn -- `settle()`, asked after every
+  view is there and every piece in it has been drawn (`viewMeasured()`: the last
+  piece alone is not enough, since the ones above it in the last screen can still
+  be guesses even when it is known) -- `settle()`, asked after every
   height that moved, a new document and a new height -- and dropped when the reader
   scrolls off it. A move the viewer makes itself is not the reader leaving
   (`moveTo()`). Only the key makes the intent: a scrollbar drag or a
@@ -13939,8 +13941,12 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   scroll box's contract -- `true`, or a `State` that is written as the reader
   scrolls and goes to the end when written `true` -- over the viewer's `pinned`.
   Following is the same intent as an `End`, held for good: scrolling off the end
-  drops it, and scrolling **onto** it picks it up again only when the last piece
-  has been drawn, so a Page Down that was clamped at a guess does not resume
+  drops it, and scrolling **onto** it picks it up again only when what is in view
+  has been drawn -- at the scroll if it already has been, and otherwise from the
+  layout that draws it (`arriving`, the reader's own and cleared by an app writing
+  `false`), since a wheel notch to the end of a document that changed while they were
+  away fires before the frame that draws the new last piece, and no later scroll
+  comes once they are there. So a Page Down that was clamped at a guess does not resume
   following and is not carried past the rows between it and the end. `End` while
   following is the same as resuming. The `tail` is the viewer's own and is not
   passed to the scroll box, which would fight it for the offset. Growth is

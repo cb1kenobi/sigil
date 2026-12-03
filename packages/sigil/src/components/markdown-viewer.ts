@@ -60,7 +60,7 @@ export interface MarkdownViewerProps extends Omit<MarkdownOptions, 'stream' | 'w
    * goes to the end and follows while `false` stops.
    *
    * The end it follows is the document's, and not the end of what has been drawn:
-   * see "Heights are a guess until drawn" in `AGENTS.md`.
+   * see "A Markdown viewer" in `AGENTS.md`.
    */
   tail?: boolean | State<boolean>;
 }
@@ -174,6 +174,14 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
    * piece has been drawn: a jump to the end is made, and then it is over.
    */
   let pinned = tail === true || (tail instanceof State && untrack(() => tail.get()) === true);
+  /**
+   * Whether the reader has scrolled onto the end of a document that is following
+   * and has not yet seen it drawn, so what is there may still be a guess: it is
+   * the end, and following resumes, when a layout says so. It is the reader's and
+   * nobody else's -- an app that wrote `false` to the `State` at the end is not
+   * a reader who arrived there.
+   */
+  let arriving = false;
   /** Whether the offset is being written by the viewer rather than the reader. */
   let writing = false;
 
@@ -264,8 +272,20 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
   /** The offset that shows the end of the document, by the heights it has now. */
   const endOffset = (): number => Math.max(0, (tops[units.length] ?? 0) - viewHeight());
 
-  /** Whether the last piece has been drawn, so its height is the layout's. */
-  const endMeasured = (): boolean => units.at(-1)?.measured ?? true;
+  /**
+   * Whether every piece in view has been drawn, so the heights there are the
+   * layout's. At the end of the document with that true, the view is the last rows
+   * of it and not a guess at where they are: what stops a jump, and what following
+   * resumes on.
+   */
+  const viewMeasured = (): boolean => {
+    for (let at = shown.first; at < Math.min(shown.end, units.length); at++) {
+      if (!(units[at] as Unit).measured) {
+        return false;
+      }
+    }
+    return true;
+  };
 
   /** Moves the offset as the viewer's own doing, which is not the reader leaving the end. */
   const moveTo = (y: number): void => {
@@ -303,8 +323,18 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
    * @returns Whether it moved the offset, which asks for another layout.
    */
   const settle = (): boolean => {
-    if (!pinned || !control || width <= 0 || viewHeight() <= 0) {
+    if (!control || width <= 0 || viewHeight() <= 0) {
       return false;
+    }
+    if (!pinned) {
+      // a reader who came back to the end of a document that changed while they
+      // were away is at it only once it has been drawn, which is after the scroll
+      // that brought them: so this is asked after a layout and not only by one
+      if (!arriving || offset() < endOffset() || !viewMeasured()) {
+        return false;
+      }
+      arriving = false;
+      pin(true);
     }
     const to = endOffset();
     if (offset() !== to) {
@@ -314,7 +344,7 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
     }
     // there, and what is there is what the layout gave: a jump is over. Following
     // is not
-    if (!follows && endMeasured()) {
+    if (!follows && viewMeasured()) {
       pin(false);
     }
     return false;
@@ -517,19 +547,24 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
     },
     onScroll: (given) => {
       control = given;
+      sync();
       // the reader scrolling off the end stops it, and scrolling onto it -- where
-      // what is there is the last piece as drawn, and not a guess at where it is --
-      // starts it again. The viewer's own moves are neither
+      // what is there is as drawn, and not a guess at where it is -- starts it
+      // again, or does once `settle()` finds it so after the layout. The viewer's
+      // own moves are neither
       if (!writing && width > 0 && viewHeight() > 0) {
         if (pinned) {
           if (offset() < endOffset()) {
             pin(false);
           }
-        } else if (follows && endMeasured() && offset() >= endOffset()) {
-          pin(true);
+        } else if (follows) {
+          arriving = offset() >= endOffset();
+          if (arriving && viewMeasured()) {
+            arriving = false;
+            pin(true);
+          }
         }
       }
-      sync();
     },
     props: hostProps,
     scrollbar,
@@ -567,6 +602,7 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       untrack(() => {
         if (on !== pinned) {
           pinned = on;
+          arriving = false;
           settle();
         }
       });
