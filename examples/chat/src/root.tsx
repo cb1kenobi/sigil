@@ -47,7 +47,7 @@ function MessageView(props: { chat: Chat; message: Message }): Element {
   }
   return (
     <box class="message message-assistant">
-      <text class="sigil-muted">{() => whoLabel(message)}</text>
+      <text class="who-assistant">{() => whoLabel(message)}</text>
       <box class="bubble bubble-assistant">
         <AssistantBody columns={chat.columns} message={message} />
       </box>

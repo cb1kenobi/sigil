@@ -2277,14 +2277,16 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
 - **A bubble is a side and a border, with nothing behind the words.** A cell grid has
   no rounded corner with a tail, so who spoke is said by the **side**, which survives
   colour level 0, a monochrome theme and a screen reader reading rows, and by the
-  **border**, cyan for you and grey for the assistant. The label above each bubble
+  **border**, cyan for you and magenta for the assistant. The label above each bubble
   (`you`, the model's name) is the third, for a reader who cannot tell sides apart, and
-  `you` is in your border's cyan, which Chris asked for: it ties the name to the bubble.
-  The first version also tinted your bubble, grey in a dark terminal and white in a
-  light one, and Chris asked for it to go: a slab of colour under the words read as a
-  selection rather than as a bubble. `should draw your name and your border in cyan,
-  with nothing behind your words` asserts SGR 36 on your name, still in force at the
-  border under it, and no background SGR at all, in either scheme.
+  each is in its border's colour, which Chris asked for: it ties the name to the bubble.
+  The assistant's was grey at first, and Chris asked for magenta so that the screen has
+  some colour in it. The first version also tinted your bubble, grey in a dark terminal
+  and white in a light one, and Chris asked for it to go: a slab of colour under the
+  words read as a selection rather than as a bubble. `should draw each name and its
+  border in its colour, with nothing behind the words` asserts SGR 36 on your name and
+  35 on the model's, each still in force at the border under it, and no background SGR
+  at all, in either scheme.
 - **Nothing moves sideways while a reply arrives, and two things had to hold for it.**
   Chris saw his own bubble slide to the right while a reply streamed in. The scroll
   box's content is a **row**, so `.messages`, a column inside it, was as wide as its
@@ -2337,7 +2339,12 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   `/mo` and Tab is `/model ` with the models offered. The footer is the usage of the
   command the line names, or the commands it could still be, or the keys. A message
   that has to begin with a slash starts with a space: the leading character is what is
-  asked, and there is no escape syntax to remember.
+  asked, before anything is trimmed, and there is no escape syntax to remember. A message
+  is then trimmed at both ends, so the space is not sent. It used to be trimmed at the
+  end only, and Chris saw what that meant: a bubble drew leading spaces and dropped
+  trailing ones, so the same message looked different depending on which end the
+  spaces were at. The indentation of a later line is kept, since a message of several
+  lines may be code.
 - **History is `Repl`'s and is what was typed.** `createHistory({ file })` over
   `replHistoryFile('chat')`, so Up recalls your last message and the assistant's replies
   are not in it, and a command is, as in any shell. A multiline message is one entry and

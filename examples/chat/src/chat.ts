@@ -454,15 +454,19 @@ export function useChat(): Chat {
     },
     onExit: () => app.exit(0),
     onSubmit: (line) => {
-      const text = line.replace(/\s+$/, '');
       // what you send, and what a command answers, is what you came to see. A reply that
       // starts later is not: it is added to a transcript the reader may have scrolled away
       // from, and must not take them back to the end
       following.set(true);
-      if (text.startsWith('/')) {
-        run(text);
+      // the first character decides, before anything is trimmed, so that a leading space
+      // is how a message starts with a slash. Then a message is trimmed at both ends: a
+      // space at either end is not something anybody meant to send, and a bubble drew the
+      // leading ones and dropped the trailing ones. The indentation of a later line is
+      // kept, since a message of several lines may be code
+      if (line.startsWith('/')) {
+        run(line);
       } else {
-        send(text);
+        send(line.trim());
       }
     },
     popup: 'above',

@@ -11,10 +11,9 @@
  *
  * A cell grid has no rounded corner with a tail, so a bubble says who spoke two ways
  * at once: **the side** it sits on, which no theme and no colour level can take away,
- * and **the border**, cyan for you and grey for the assistant, with your name above it
- * in the same cyan. There is no background:
- * a tint behind your words was tried, and a slab of grey under the text read as a
- * highlight rather than as a bubble.
+ * and **the border**, cyan for you and magenta for the assistant, each with the name
+ * above it in the same colour. There is no background: a tint behind your words was
+ * tried, and a slab of grey under the text read as a highlight rather than as a bubble.
  *
  * `.messages` grows to the transcript's width, and that is what keeps your bubble still.
  * The scroll box's content is a row, so a column inside it is as wide as its widest
@@ -46,7 +45,8 @@ export const stylesheet = `
   .bubble { flex-direction: column; max-width: 80%; border: round; padding: 0 1 }
   .who-user { color: cyan }
   .bubble-user { border-color: cyan }
-  .bubble-assistant { border-color: gray }
+  .who-assistant { color: magenta }
+  .bubble-assistant { border-color: magenta }
   .body { flex-direction: column }
   .prompt { flex-direction: column; padding: 0 1 }
 `;

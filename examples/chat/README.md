@@ -37,8 +37,9 @@ words in your message and nothing else.
   window from the first word of a reply, so a reply grows down and nothing beside it
   moves. Both are laid out again when the window is resized: a code block is folded to
   the new width and a paragraph wraps to it. Who spoke is said by the **side** a bubble
-  is on and by its **border**, cyan for you and grey for the assistant, with your name
-  in cyan above yours and nothing behind the words. At colour level 0 the side and the labels are what is left.
+  is on and by its **border**, cyan for you and magenta for the assistant, with the name
+  above each in its colour and nothing behind the words. At colour level 0 the side and
+  the labels are what is left.
 - **A reply is Markdown**: headings, lists, tables and quotes, and a fenced code
   block highlighted by the language its fence names. It is drawn again every time a
   piece arrives, so a `**` that has not closed yet is two asterisks until it does.
@@ -55,7 +56,8 @@ words in your message and nothing else.
   message of several lines comes back as several lines.
 - **Commands** start with a slash, and only a slash at the very start of the message.
   They complete from a popup above the line and show their usage in the footer. A
-  message that has to begin with a slash starts with a space.
+  message that has to begin with a slash starts with a space, which is not sent: a
+  message is trimmed at both ends, and keeps the indentation of its later lines.
 
 | Command          | Does                                                                       |
 | ---------------- | -------------------------------------------------------------------------- |

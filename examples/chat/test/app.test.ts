@@ -483,18 +483,19 @@ for (const [syntax, root] of [
     });
 
     describe('the colour of a bubble', () => {
-      it('should draw your name and your border in cyan, with nothing behind your words', async () => {
+      it('should draw each name and its border in its colour, with nothing behind the words', async () => {
         for (const colorScheme of ['dark', 'light'] as const) {
           const chat = await mount(root, { colorLevel: 1, colorScheme });
           await chat.say('hi');
 
           const output = chat.term.output;
-          // cyan, SGR 36, in front of your name, and still in force at the top border
-          // under it: only cursor moves come between the two, since the frame does not
-          // say a colour twice
-          expect(output, colorScheme).toMatch(
-            new RegExp(`${ESC}\\[(?:[0-9;]*;)?36myou(?:[^${ESC}]|${ESC}\\[[0-9]*[A-H])*╭`)
-          );
+          // a colour in front of a name, and still in force at the top border under it:
+          // only cursor moves come between the two, since the frame does not say a colour
+          // twice. Cyan, SGR 36, for you, and magenta, 35, for the assistant
+          const named = (sgr: number, name: string): RegExp =>
+            new RegExp(`${ESC}\\[(?:[0-9;]*;)?${sgr}m${name}(?:[^${ESC}]|${ESC}\\[[0-9]*[A-H])*╭`);
+          expect(output, colorScheme).toMatch(named(36, 'you'));
+          expect(output, colorScheme).toMatch(named(35, 'sigil-1'));
           // and no background at all, of either intensity
           expect(output, colorScheme).not.toMatch(
             new RegExp(`${ESC}\\[(?:[0-9;]*;)?(?:4[0-7]|10[0-7])m`)
@@ -577,6 +578,41 @@ for (const [syntax, root] of [
         await chat.press(KEYS.enter);
         await chat.settle();
         expect(bubbles(chat.rows())).toHaveLength(2);
+      });
+
+      it('should trim a message at both ends, and keep the indentation of a later line', async () => {
+        const chat = await mount(root);
+        await chat.say('   hello   ');
+
+        const [yours] = bubbles(chat.rows());
+        expect(yours?.lines).toEqual(['hello']);
+        // as wide as the word, so neither end kept a space the layout would have drawn
+        expect((yours?.right as number) - (yours?.left as number) + 1).toBe('hello'.length + 4);
+
+        await chat.type('  if (x) {');
+        await chat.press(KEYS.escape + KEYS.enter);
+        await chat.type('  return');
+        await chat.press(KEYS.escape + KEYS.enter);
+        await chat.type('}  ');
+        await chat.press(KEYS.enter);
+        await chat.idle();
+        const code = bubbles(chat.rows()).find((bubble) => bubble.lines[0]?.startsWith('if'));
+        // `lines` is trimmed by the helper, so the indentation is read off the screen
+        const rows = chat.rows();
+        const left = (code?.left as number) + 2;
+        expect(rows[(code?.top as number) + 1]?.slice(left)).toMatch(/^if \(x\) \{ /);
+        expect(rows[(code?.top as number) + 2]?.slice(left)).toMatch(/^  return /);
+      });
+
+      it('should send a slash after a leading space as words, without the space', async () => {
+        const chat = await mount(root);
+        await chat.say(' /help');
+
+        const [yours] = bubbles(chat.rows());
+        expect(yours?.lines).toEqual(['/help']);
+        expect((yours?.right as number) - (yours?.left as number) + 1).toBe('/help'.length + 4);
+        // a message, so no command ran
+        expect(chat.screen()).not.toContain('Esc stops a reply');
       });
 
       it('should not start a new line on a command, which is one line', async () => {
