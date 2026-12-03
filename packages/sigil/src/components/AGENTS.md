@@ -18272,7 +18272,17 @@ is where a schema meets it.
   and `EPERM`, `EBUSY` and `EACCES` on Windows, where a lock mid-delete or under a scanner
   answers the link as it answers the create. The worst a link that does not work costs is the
   empty moment it was there to remove, which is the state before this entry and not a new
-  one; it is not remembered across calls, so such a directory pays a failed `link` per lock.
+  one. **Remembered per history file (SIG-780)**: a refusal that is `EPERM`, `ENOTSUP`,
+  `EOPNOTSUPP`, `EXDEV` or `ENOSYS` **and is followed by a create that works** is kept for the
+  life of the process, keyed by the lock's resolved path, and the lock is then made in place with
+  no staged file at all -- so such a directory pays one failed `link` and not one per appended
+  line. The create is the evidence: a lock that is held answers the create as it answered the
+  link, so a refusal followed by a held lock proves nothing about the file system and is not
+  kept. `EBUSY` and `EACCES` are never kept, on any platform, because on Windows they are a
+  scanner or a lock mid-delete and say nothing about hard links. Wrongly kept costs the empty
+  moment SIG-762 removed and nothing else, and it ends with the process. The memory is a module
+  `Set`, not a property of a history, because two histories over one file are one file
+  system.
   **What it costs.** Seven calls for an uncontended lock cycle where there were five --
   open, write, close, link and unlink of the staged file, then the release's read and
   unlink -- measured by review at about 300 microseconds against 80 on APFS over 5,000
@@ -18284,8 +18294,15 @@ is where a schema meets it.
   **The staged file lives from the call to the lock**, up to the five seconds a waiter
   waits, so a process killed while it waits -- the loop is synchronous, a signal is delivered
   after it -- leaves `<file>.<token>.tmp` behind. It holds a token and nothing else, is
-  `0o600`, and nothing reads or sweeps it; one in a rare kill is the cost, and a sweep of
-  old ones on load is the follow-up if it is ever seen.
+  `0o600`. **Swept on load (SIG-780):** `createHistory()` removes every `<file>.<pid>.<random>.tmp`
+  beside its file whose mtime is older than `STALE_LOCK`, once, before it reads the file. A live
+  waiter touches its staged file every `STAGE_FRESH`, so a live one is never that old; the one
+  exception is a staged file whose touch was refused, which is old and in use, so this process's
+  own staged files are also skipped by path (`inFlight`, a module `Set`) and not only by age.
+  The name is matched by shape, so `<file>.bak`, another history's files and anything with a
+  token that is not a process id and a base-36 number are never touched. A file that cannot be
+  removed is left for the next load. A sweep is one `readdir` per history built, which is once
+  per REPL and not per line.
   **What is checked and what is not.** Verified on the machine this was written on (macOS,
   APFS: `link` is `EEXIST` over an existing name, the lock reads `nlink` 2 and then 1, the
   mode is `0o600`). Linux and Windows are **reasoned from their semantics and run by CI**,
@@ -18302,8 +18319,8 @@ is where a schema meets it.
   those: a directory every process of which links does not have it, and a mixed fleet of
   versions closes it as the old ones go.
   A lock this user can delete and not read is still taken over by an unconditional unlink.
-  The temporary file of a process killed between creating it and removing it is left, holding
-  a token and nothing else; nothing reads it.
+  The temporary file of a process killed between creating it and removing it is left until
+  the next load of that history after it is `STALE_LOCK` old, which removes it.
   `repl-history-takeover.test.ts` pins it. `should never be what a waiter finds` reads the
   lock **inside** the create, from the mock of `openSync` and `linkSync`, which is the window
   the empty lock lived in: one thread cannot be a waiter and a holder inside the same two

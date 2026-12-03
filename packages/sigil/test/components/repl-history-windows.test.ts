@@ -1,6 +1,6 @@
 import { createHistory } from '../../src/components/repl-history.js';
 import { tempDir } from '../temp.js';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,6 +24,10 @@ const failures = vi.hoisted(() => ({
   /** How many links to a lock are refused with `linkCode` and nothing else is. */
   link: 0,
   linkCode: 'EPERM',
+  /** How many links to a lock have been asked for. */
+  links: 0,
+  /** Called, and then the link is answered `EEXIST`, once: somebody else's lock is in the way. */
+  taken: undefined as (() => void) | undefined,
   unlink: 0,
 }));
 
@@ -41,6 +45,13 @@ vi.mock('node:fs', async (original) => {
     }) as typeof actual.appendFileSync,
     linkSync: ((...args: Parameters<typeof actual.linkSync>) => {
       if (String(args[1]).endsWith('.lock')) {
+        failures.links += 1;
+        if (failures.taken !== undefined) {
+          const taken = failures.taken;
+          failures.taken = undefined;
+          taken();
+          throw busy('EEXIST');
+        }
         if (failures.link > 0) {
           failures.link -= 1;
           throw busy(failures.linkCode);
@@ -84,6 +95,8 @@ afterEach(() => {
   failures.lock = 0;
   failures.link = 0;
   failures.linkCode = 'EPERM';
+  failures.links = 0;
+  failures.taken = undefined;
   failures.unlink = 0;
 });
 
@@ -211,4 +224,89 @@ describe('a history on Windows', () => {
       expect(readdirSync(dir)).toEqual([basename(file)]);
     }
   );
+});
+
+describe('a history on a file system without hard links', () => {
+  it('should ask for the link once for a file, and not for every line (SIG-780)', () => {
+    const dir = tempDir('sigil-history-nolink-once-');
+    const file = join(dir, 'history');
+    failures.link = 1000;
+    failures.linkCode = 'EXDEV';
+    const history = createHistory({ file });
+
+    history.add('one');
+    history.add('two');
+    history.add('three');
+
+    expect(failures.links).toBe(1);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n"three"\n');
+    expect(readdirSync(dir)).toEqual([basename(file)]);
+  });
+
+  it('should remember it for the file and not for the directory', () => {
+    failures.link = 1000;
+    failures.linkCode = 'ENOTSUP';
+    const dir = tempDir('sigil-history-nolink-file-');
+    createHistory({ file: join(dir, 'one') }).add('a');
+    createHistory({ file: join(dir, 'two') }).add('b');
+
+    expect(failures.links).toBe(2);
+  });
+
+  it.each(['EBUSY', 'EACCES'])(
+    'should not take %s for a file system without links, which is somebody holding the lock',
+    (code) => {
+      failures.link = 1000;
+      failures.linkCode = code;
+      const history = createHistory({ file: join(tempDir('sigil-history-busy-'), 'history') });
+
+      history.add('one');
+      history.add('two');
+
+      expect(failures.links).toBe(2);
+    }
+  );
+
+  it('should not remember a refusal where the lock was held and so was not made', () => {
+    asWindows();
+    const file = join(tempDir('sigil-history-held-'), 'history');
+    // a lock that is in the way answers the link with `EPERM` and the create too
+    failures.link = 1;
+    failures.linkCode = 'EPERM';
+    failures.lock = 1;
+    const history = createHistory({ file });
+
+    history.add('one');
+    history.add('two');
+
+    // the first try was refused by the link and by the create, the second linked, and so
+    // did the next line's: a link that works here is still asked for
+    expect(failures.links).toBe(3);
+  });
+
+  it('should leave a staged file of its own alone when another history sweeps (SIG-780)', () => {
+    const dir = tempDir('sigil-history-inflight-');
+    const file = join(dir, 'history');
+    const history = createHistory({ file });
+    let sweptWith: string[] = [];
+    // the lock is taken, so this call is waiting with its staged file made: a second
+    // history over the same file loads, which is the sweep, and the file is as old as a
+    // dead process's
+    failures.taken = () => {
+      const long = new Date(Date.now() - 60_000);
+      for (const name of readdirSync(dir)) {
+        if (name.endsWith('.tmp')) {
+          utimesSync(join(dir, name), long, long);
+        }
+      }
+      createHistory({ file });
+      sweptWith = readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+    };
+
+    history.add('one');
+
+    expect(sweptWith).toHaveLength(1);
+    expect(readFileSync(file, 'utf8')).toBe('"one"\n');
+    expect(readdirSync(dir)).toEqual([basename(file)]);
+  });
 });

@@ -128,6 +128,34 @@ describe('a REPL history trim', () => {
   });
 });
 
+describe('a REPL history append', () => {
+  it('should take far less than the three seconds a lock may stand before it is taken over', async () => {
+    const staleLock = 3000;
+    const { createHistory } = await import('@ttylabs/sigil/components/repl-history');
+    const file = join(tempDir('sigil-repl-append-time-'), 'history');
+    const history = createHistory({ file, max: 10_000, onError: (error) => void error });
+    const took: number[] = [];
+
+    for (let i = 0; i < 300; i++) {
+      const started = performance.now();
+      history.add(`entry ${i}`);
+      took.push(performance.now() - started);
+    }
+
+    took.sort((a, b) => a - b);
+    // printed for the reason the trim's time is: an append is a lock taken and released
+    // -- a staged file made, linked and removed, then the lock read and deleted -- and
+    // each of those calls is a scanned one on the Windows jobs (SIG-780)
+    console.info(
+      `append of 300 entries, ${process.platform}: ` +
+        `median ${took[150]?.toFixed(2)} ms, p95 ${took[284]?.toFixed(2)} ms, ` +
+        `max ${took.at(-1)?.toFixed(2)} ms`
+    );
+    expect(took.at(-1)).toBeLessThan(staleLock / 2);
+    expect(entries(file)).toHaveLength(300);
+  });
+});
+
 describe('a REPL history shared by processes', () => {
   it('should keep every line of four writers appending at once', async () => {
     const file = join(tempDir('sigil-repl-writers-'), 'history');
