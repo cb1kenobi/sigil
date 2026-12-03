@@ -2094,8 +2094,25 @@ live region, and what a line prints goes into the scrollback above them.
   kept, so one that failed halfway is not taken for a binding. `debugger` is not evaluated.
   What is out of scope: a program that reaches the _host_ global (`process.exit.constructor(
   'return globalThis')()`) and redefines `process` or `navigator` there, which is host
-  tampering and not a thing a completion should be written against. A call, an index or a literal before
-  the dot (`foo().`, `a[0].`, `'abc'.`) is not a chain of names and completes to nothing.
+  tampering and not a thing a completion should be written against. A call or an index before
+  the dot (`foo().`, `a[0].`) is not a chain of names and completes to nothing.
+  **A primitive literal is the one thing before a dot that is not a name and is still
+  answered (SIG-813)**: `'abc'.`, `"abc".`, a template with no substitution, `(42).`, `42..`,
+  `1.5.`, `10n.`, `true.` and any of them in parentheses. The rule above is "stop at anything
+  that would have to run", and a literal is not a call: what it is, is known from how it is
+  written, so `literalEndingAt()` in `src/scan.ts` reads only its kind off the lexer's own
+  spans and hands back `''`, `0`, `0n` or `false` as a stand-in -- nothing the person typed is
+  evaluated.
+  The names are then read off the wrapper's prototype by the same descriptor walk as any
+  other value, with a getter listed and not read, and **the wrapper is made by the context's
+  own `Object`**, captured when the context is made as the global is: the host's would answer
+  for the host's `String.prototype` and miss `String.prototype.shout = ...`, which `node` offers.
+  What it does not answer, and is stated rather than found: `42.` (the dot is the number's own),
+  a call with a literal for an argument (`f(42).`) or after a call, a tagged template, a
+  template with a substitution (its value is a string, but the line is code and not a literal),
+  a regular expression (an object, with `lastIndex` and a flag set that the stand-in cannot
+  say), a sum in parentheses, and `null` and `undefined`, which have no properties. The footer
+  names the literal as it was typed (`'abc'.length`, `number`).
   The inspector route was not taken because it runs code under a flag the engine owns,
   needs the context's id out of a debugger protocol, and answers the question for
   expressions this is not trying to answer: `foo().` completing from what `foo` returns
@@ -2138,7 +2155,9 @@ live region, and what a line prints goes into the scrollback above them.
   `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` into a `TypeScriptError` that says types are
   stripped and nothing is compiled, lists the three, and says a const object does for an
   enum; it is printed as it is, and any other error is `Uncaught <name>: <message>`.
-  A line that is not TypeScript at all stays the `SyntaxError` the parser gave it.
+  A line that is not TypeScript at all stays the `SyntaxError` the parser gave it, and
+  carries the stripper's own error as its `cause`, which is the only place the position of
+  that error is (SIG-814, "A line is held" below).
 
 - **Top-level `await` is a rewrite of the declarations above it, and has limits that are
   written down rather than guessed at.** A script cannot `await` and an async function
@@ -2148,30 +2167,60 @@ live region, and what a line prints goes into the scrollback above them.
   from the lexer's blanked copy, which erased every string, template and regular expression
   in them (round 2). `lift()` writes the `const`, `let`, `var`,
   `function` and `class` at the **top level** (found with the lexer's own bracket depth,
-  `src/scan.ts`) as assignments, and an assignment to an undeclared name in sloppy mode
+  `src/scan.ts`), and a `var` below it that no function scopes, as assignments, and an assignment to an undeclared name in sloppy mode
   makes a global, which is what `node`'s REPL does with a parser. So such a binding is a
   global and not a `const`: it can be assigned to and declared again, where a plain
   `const` declared twice is `Identifier has already been declared`, as in `node`. A
-  declaration with no initializer is `undefined`, a line made of declarations prints
-  `undefined` where `node` prints its last expression, and a pattern that **nests**
-  (`{ a: { b } }`) above an `await` is refused with a message, not rewritten wrongly. The
-  alternative was a parser, which is a dependency, and `@ttylabs/sigil` carries none.
-  **A line with `await (` or `await [` is tried as async first**, because those compile as a
-  script -- a call of a function called `await` -- and fail at run time, unless it declares a
-  function or a class, which as an expression would declare nothing (`async function f() {
-  await (x) }` goes to the script, where `await` inside it is the function's); every other
-  line is a script first and async only when it does not compile. The cost: a `const h =
-  async () => { await (x) }` on a line of its own is lifted and so is a global and not a
-  `const`. A declarator
-  with nothing to assign is `undefined` one at a time (`let a, b = await p`). Not lifted: a
-  `var` below the top level (`if (x) { var y = await z }`), and a function declared after the
-  `await` that calls it, whose hoisting the assignment gives up. **A line's value is boxed**:
-  `run()` resolves with `{ value }`, because a promise returned from an async function is
-  adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
-  process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
-  `node` prints `Promise { 3 }`. Only an `await` in the line waits, and one that never settles
-  still ends the process the same way, since nothing is left to keep it alive while a line runs
-  (the terminal is given back and stdin is not being read).
+  declaration with no initializer is `undefined`. The alternative was a parser, which is a dependency, and `@ttylabs/sigil`
+  carries none. **SIG-810 closed the four gaps this entry used to list**, each with the
+  lexer and the engine and no parser:
+  - **A line's value is its last statement, where that is an expression.** The body of an
+    async function throws it away, so `const x = await p; x + 1` printed `undefined` where
+    `node` prints `2`. `lift()` tries each place a statement could start, latest first (after a
+    `;`, after a line break the next line does not continue, after a function or class), composes
+    the lifted code before it with `return (` the rest `)` after it, and asks the engine whether
+    that compiles: the engine is what says which start is a real one, so `list\n  .map(f)`
+    (a line break the next line continues, which a start list that took every line break
+    would split into `list` and a method with no object) is one expression and `a +\nb` is
+    too. A line that **ends in a declaration** has no value, as in `node` (`const x = await p`
+    is `undefined`), and so does one that ends in a statement that is not an expression
+    (`if`, `for`). Not every ambiguity is the engine's to settle: `x\n(y)` and `x\n-1` are
+    one statement to a parser and two to a start list, and the start list refuses a next line
+    that begins with a character that continues one (`CONTINUES`) rather than asking.
+  - **A `function` at the top level is hoisted.** Its assignment goes to the front of the
+    body, since a declaration is there before the line runs: `r = await f(); function f() {}`
+    printed a `TypeError`. A class is not moved, because it is not there before the line
+    runs in `node` either.
+  - **A `var` in a block, a branch, a loop, a `switch` or the head of a `for`, with no
+    function around it, is lifted as a top-level one is.** Which brace is a block is read off
+    what stands before it (`opensBlock()` in `src/scan.ts`): `if (x) {`, `else {`, `try {` and a
+    statement start are blocks, and `=> {`, `foo(x) {`, a class body and an object are **not**,
+    so a `var` that is not certainly the program's is left to the function it is in -- the safe
+    direction to be wrong in. A `for (var x of xs)` loses only its keyword, since the loop
+    assigns it. A nested `var` with no initializer keeps what it had rather than being set to
+    `undefined`, because a loop reaches it again; a top-level one is still `undefined`, which
+    is the older rule. A `var` that is **never reached** is not declared, where `node` hoists it
+    as `undefined`: the assignment is where the global is made.
+  - **A pattern that nests is rewritten, to any depth.** It was refused with a message,
+    and the refusal was never needed: an assignment pattern takes a nested pattern exactly as
+    a declaration does, so `{ a: { b } } = x` is already the rewrite. What `patternNames()`
+    now reads, to any depth, is a name, a default, a rest, a computed key and a hole, and what
+    it does not read (a member expression as a target, which is an assignment and not a
+    declaration) leaves the line as it was for the engine to name.
+    **A line with `await (` or `await [` is tried as async first**, because those compile as a
+    script -- a call of a function called `await` -- and fail at run time, unless it declares a
+    function or a class, which as an expression would declare nothing (`async function f() {
+    await (x) }` goes to the script, where `await` inside it is the function's); every other
+    line is a script first and async only when it does not compile. The cost: a `const h =
+    async () => { await (x) }` on a line of its own is lifted and so is a global and not a
+    `const`. A declarator
+    with nothing to assign is `undefined` one at a time (`let a, b = await p`). **A line's value is boxed**:
+    `run()` resolves with `{ value }`, because a promise returned from an async function is
+    adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
+    process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
+    `node` prints `Promise { 3 }`. Only an `await` in the line waits, and one that never settles
+    still ends the process the same way, since nothing is left to keep it alive while a line runs
+    (the terminal is given back and stdin is not being read).
 
 - **A line is held on brackets, a template literal and a block comment, and nothing else.**
   `isContinued()` is `scan()`'s `open > 0` or `unfinished`: the lexer that colours the line
@@ -2182,11 +2231,25 @@ live region, and what a line prints goes into the scrollback above them.
   `repl()`'s own multiline rule draws ("there is no bracket or quote matching, because what
   a finished line is belongs to the language") -- stopping at the cases that cannot be a
   complete statement is what a callback this size can say without a grammar.
-  **For an open bracket the engine has the last word**: a lexer cannot tell a division from a
+  **For an open bracket the stripper has the last word**: a lexer cannot tell a division from a
   regular expression after a `)`, so `if (ok) /\(/.test(s)` counts a bracket open that is in
-  a regex, and a line that stripped and compiled is finished whatever was counted, which is
-  `isContinued()`'s second look. Without it that line could not be submitted at all. A line
-  that does not compile is held, which is every real open bracket.
+  a regex, and a line the stripper parses is finished whatever was counted, which is
+  `isContinued()`'s second look. Without it that line could not be submitted at all. **A
+  line it does not parse is held only where the error is at the end of the text (SIG-814).**
+  That is every real open bracket -- `foo(1,`, `x = {\n  b:`, `function f() {` -- and not
+  `if (ok) /\(/.test(s) foo bar`, whose error is at `foo`, which no row can mend: it used
+  to be held for ever, the user never seeing the error. The ticket suggested "any error
+  but unexpected end of input", and that is not available: the engine says `missing )
+  after argument list` for `foo(1`, which is open, and says the same for `foo(1 2`, which is
+  not, and in the async wrapper a real open bracket is `Unexpected token '}'`. The stripper's
+  messages are no better (`Expression expected` is at the end for `foo(1,` and mid-line for
+  `foo(,)`), so what is read is **its position**: the error's stack is the line it is on and,
+  under it, a row of `^` at the character it did not accept -- and **no such row where the
+  text ran out**, since there is no character to point at. `strip()` keeps that error as the
+  `cause` of the `SyntaxError` it throws, and `ranOut()` reads it. It is the format of an
+  experimental feature, and a Node that prints it differently reads as "ran out", which is
+  the old behavior: the line is held. Pinned by the cases above in `test/session.test.ts`,
+  with `foo(1` and `foo(await x,` among those that must still hold.
 
 - **The REPL's own commands are `.help`, `.clear` and `.exit`, and a dot followed by a
   digit is a number.** `node` has eight; the rest (`.load`, `.save`, `.editor`, `.break`)
