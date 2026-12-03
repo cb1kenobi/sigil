@@ -49,6 +49,7 @@ import {
   type Context,
   createContext,
   createEffect,
+  createResource,
   onCleanup,
   onMount,
   useContext,
@@ -197,6 +198,21 @@ const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/',
 
 const NOTHING: DiffContent = { key: '', note: '', sections: [], title: 'Diff' };
 
+/** What the pane says until git has first answered, and what the diff resource starts from. */
+const LOADING: DiffContent = { ...NOTHING, note: 'Loading...' };
+
+/**
+ * What the diff is a diff of, which is the key of its resource: the selection of
+ * the list the pane is showing, and the file as the last status read it. A new key
+ * is a new load, and the one it overtook is dropped.
+ */
+type DiffKey =
+  | { readonly kind: 'branches'; readonly name: string | undefined }
+  | { readonly kind: 'commits'; readonly sha: string | undefined }
+  | { readonly kind: 'files'; readonly file: FileChange | undefined }
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'problem' };
+
 /**
  * What the diff pane shows, as the blocks a `DiffView` draws: each section's
  * heading and prose, and its patches -- each hunk a stop of the cursor.
@@ -316,7 +332,13 @@ export function createModel(): Model {
   /** What the commit dialog holds between one opening and the next. */
   const draft = new State('');
 
-  const content = new State<DiffContent>({ ...NOTHING, note: 'Loading...' });
+  const content = new State<DiffContent>(LOADING);
+  /**
+   * How many times the repository has been read, which the diff is keyed on as
+   * well as on the selection: a refresh can leave every file as it was and still
+   * have changed what a branch's log or a commit's patch says.
+   */
+  const revision = new State(0);
   const cursor = new State(0);
   const position = new State<DiffViewPosition>({ maxX: 0, width: 0, x: 0, y: 0 });
   const lines: DiffViewLines = {
@@ -333,9 +355,13 @@ export function createModel(): Model {
   const stop = new AbortController();
   let disposed = false;
   let chain: Promise<unknown> = Promise.resolve();
-  const queue = <T>(task: () => Promise<T>): Promise<T | undefined> => {
+  // a job may carry a signal, and one that has fired by the time its turn comes
+  // is skipped rather than run: that is how a diff somebody has already moved
+  // past is dropped from the line. A job that has started is left to finish,
+  // since nothing it does is worth a half-written index
+  const queue = <T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined> => {
     const next = chain.then(async () => {
-      if (disposed) {
+      if (disposed || signal?.aborted) {
         return undefined;
       }
       busy.set(busy.get() + 1);
@@ -411,61 +437,95 @@ export function createModel(): Model {
     branches.set(refs);
     commits.set(log);
     loaded.set(true);
+    revision.set(untrack(() => revision.get()) + 1);
   };
 
-  /** Reads everything again, and the diff after it. */
-  const refresh = (): Promise<void> =>
-    queue(readRepository)
-      .catch(failed)
-      .then(() => {
-        diffWanted();
-      });
+  /** Reads everything again, and the diff after it, which is keyed on the read. */
+  const refresh = (): Promise<void> => queue(readRepository).catch(failed);
 
   // -- the diff ---------------------------------------------------------------
-  let diffQueued = false;
-  /** Asks for the diff of the current selection, once however many times it is asked. */
-  const diffWanted = (): void => {
-    if (diffQueued) {
+  // a resource over the selection: holding `j` down asks for a diff a row, and
+  // each overtakes the one before it. A diff that has not started is dropped from
+  // the queue, one that has is read to its end and its answer is dropped when it
+  // lands, and the pane keeps the last diff until the next one does. The queue is
+  // still what runs git, so a diff never overlaps an action
+  const diffs = createResource(
+    (): DiffKey => {
+      const said = problem.get();
+      if (said) {
+        return { kind: 'problem' };
+      }
+      if (!loaded.get()) {
+        return { kind: 'loading' };
+      }
+      revision.get();
+      switch (subject.get()) {
+        case 'files': {
+          const path = fileCursor.get();
+          return { file: files.get().find((it) => it.path === path), kind: 'files' };
+        }
+        case 'branches':
+          return { kind: 'branches', name: branchCursor.get() };
+        case 'commits':
+          return { kind: 'commits', sha: commitCursor.get() };
+      }
+    },
+    async (key, signal): Promise<DiffContent> => {
+      if (key.kind === 'loading') {
+        return LOADING;
+      }
+      if (key.kind === 'problem') {
+        return { ...NOTHING, note: 'Run it inside a repository, or name one: git-client <dir>' };
+      }
+      const read = await queue(() => readDiff(key), signal);
+      if (read === undefined) {
+        // the app went, or the signal fired before this job's turn: nobody is
+        // waiting, and the resource drops what a superseded load says
+        throw new DOMException('The diff was not read', 'AbortError');
+      }
+      return read;
+    },
+    { initial: LOADING }
+  );
+
+  // what the resource holds is what the pane shows, and a failure is a toast
+  createEffect(() => {
+    const err = diffs.error();
+    if (err !== undefined) {
+      untrack(() => failed(err));
       return;
     }
-    diffQueued = true;
-    void queue(async () => {
-      diffQueued = false;
-      const next = await readDiff();
-      if (!disposed) {
-        if (next.key !== untrack(() => content.get().key)) {
-          cursor.set(0);
-        }
-        content.set(next);
-        const count = untrack(() => hunks.get().length);
-        if (untrack(() => cursor.get()) >= count) {
-          cursor.set(Math.max(0, count - 1));
-        }
+    const next = diffs.get();
+    untrack(() => {
+      if (next.key !== content.get().key) {
+        cursor.set(0);
       }
-    }).catch(failed);
-  };
+      content.set(next);
+      const count = hunks.get().length;
+      if (cursor.get() >= count) {
+        cursor.set(Math.max(0, count - 1));
+      }
+    });
+  });
 
   /** The patch of `git diff` with these arguments, read into files. */
   const patch = async (args: readonly string[]): Promise<PatchFile[]> =>
     readPatch(await run(['diff', ...DIFF, ...args]));
 
-  const readDiff = async (): Promise<DiffContent> => {
-    if (problem.get()) {
-      return { ...NOTHING, note: 'Run it inside a repository, or name one: git-client <dir>' };
-    }
-    switch (untrack(() => subject.get())) {
-      case 'files':
-        return readFileDiff();
+  const readDiff = (
+    key: Exclude<DiffKey, { kind: 'loading' | 'problem' }>
+  ): Promise<DiffContent> => {
+    switch (key.kind) {
       case 'branches':
-        return readBranchLog();
+        return readBranchLog(key.name);
       case 'commits':
-        return readCommit();
+        return readCommit(key.sha);
+      case 'files':
+        return readFileDiff(key.file);
     }
   };
 
-  const readFileDiff = async (): Promise<DiffContent> => {
-    const path = untrack(() => fileCursor.get());
-    const file = untrack(() => files.get()).find((it) => it.path === path);
+  const readFileDiff = async (file: FileChange | undefined): Promise<DiffContent> => {
     if (!file) {
       return { ...NOTHING, key: 'files', note: 'No changes: the working tree is clean' };
     }
@@ -538,8 +598,7 @@ export function createModel(): Model {
     return { key, note: 'No changes', sections, title };
   };
 
-  const readBranchLog = async (): Promise<DiffContent> => {
-    const name = untrack(() => branchCursor.get());
+  const readBranchLog = async (name: string | undefined): Promise<DiffContent> => {
     if (name === undefined) {
       return { ...NOTHING, key: 'branches', note: 'No branches yet' };
     }
@@ -560,8 +619,7 @@ export function createModel(): Model {
     };
   };
 
-  const readCommit = async (): Promise<DiffContent> => {
-    const sha = untrack(() => commitCursor.get());
+  const readCommit = async (sha: string | undefined): Promise<DiffContent> => {
     if (sha === undefined) {
       return { ...NOTHING, key: 'commits', note: 'No commits yet' };
     }
@@ -1022,15 +1080,6 @@ export function createModel(): Model {
       if (found !== undefined && found !== 'diff' && found !== untrack(() => subject.get())) {
         subject.set(found);
       }
-    });
-
-    // the diff follows the selection of whichever list it is showing
-    createEffect(() => {
-      subject.get();
-      fileCursor.get();
-      branchCursor.get();
-      commitCursor.get();
-      diffWanted();
     });
 
     onMount(() => input.focus.focus(lists.files));
