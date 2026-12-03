@@ -16574,6 +16574,14 @@ measurements, the review findings and the sabotage pass are in
     `spans` a line short for good. The whole-value path heals on the next edit by
     construction; this one has a flag set while it lexes and cleared when it is done,
     and an edit that finds it set lexes the lot.
+    Pinned (SIG-851) by a lexer that throws on the third line of an edit that makes
+    the rest of the value a comment, then an edit on a line it never reached, compared
+    with a fresh area: with the flag taken out the later lines draw as code. The
+    per-language fuzz is run twice (SIG-852), once at colour level 1 and once at level
+    3 under a sheet that gives every `TOKEN_ROLE` name a colour of its own, because the
+    default sheet shares eight roles among eighteen names and a token labelled as its
+    sibling draws the same picture there. A name `highlightCode()` emits that the sheet
+    does not list fails the second run, so a new token kind has to join the list.
   - **The area keeps one state and one list of spans per line, spliced on an
     edit.** `begun[i]` is the state line `i` starts in, `spans[i]` is what was said
     of it. An edit that replaces `n` lines with `m` splices both -- a `concat` over
