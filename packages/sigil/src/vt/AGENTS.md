@@ -259,9 +259,16 @@ interface rather than inventing one. They are written for the surface
   the default action, so after the groups are hung up the hook is removed and the
   signal raised again if nothing else listens, and a host that handles the signal
   itself handles it as before -- except that its children have been hung up first,
-  which is what the signal asked of a child over a terminal anyway. What is **not**
-  covered is `SIGKILL` of the host, or one that crashes outright: the group is left
-  running with nobody to end it. `resize()` still signals the child alone, which is
+  which is what the signal asked of a child over a terminal anyway. The groups are let go
+  when a signal is heard, so a host that handles one and carries on has its
+  children out of the hooks' reach from then on (`kill()` is the child alone, and
+  the `exit` hook is gone), which is the price of standing down like the terminal
+  does. What is **not** covered is `SIGKILL` of the host, or one that crashes
+  outright: the group is left running with nobody to end it. And a group is held
+  until `close`, so a descendant that left it (its own `setsid`) while keeping the
+  pipes leaves a held pid for a group that may be empty; if the host outlives a
+  wraparound of pids, `kill()` could signal a stranger's group of the same user.
+  There is no cheap check that would be right, and it is a limit rather than a bug. `resize()` still signals the child alone, which is
   all `SIGWINCH` was ever for here.
   **Windows has no group to signal, and `kill()` ends the child alone there.**
   `taskkill /T` is the equivalent and was not taken, because nothing here can measure

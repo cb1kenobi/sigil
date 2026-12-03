@@ -10008,7 +10008,10 @@ been quiet for a moment after it exits even if a grandchild still holds them, `s
 runs a command line through the platform's shell (which is what `npm` needs on Windows),
 and `resize()` can only send `SIGWINCH`: there is no terminal to tell
 the size to. A pty package will give a child a real one and match the same four
-methods.
+methods. On a POSIX platform the child leads a process group and a session of its own, so it's
+not sent the host's Ctrl-C or a hung-up terminal by the kernel and has no controlling terminal;
+instead the host hangs up every child it still holds when it exits or is sent `SIGINT`,
+`SIGTERM` or `SIGHUP`. A host killed with `SIGKILL` leaves them running.
 
 ### `sigil/updates`
 

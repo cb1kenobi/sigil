@@ -385,13 +385,15 @@ describe.skipIf(process.platform === 'win32')('a host that ends with a child run
     expect(ended.signal).toBe('SIGTERM');
   });
 
-  it('should leave a host that handles SIGTERM to handle it', async () => {
+  it('should leave a host that handles SIGTERM to handle it, and not raise it again', async () => {
+    // the host counts what it was sent and ends a moment later, so a signal raised a
+    // second time over a listener of its own is a second call and a different code
     const ended = await host(
-      `process.on('SIGTERM', () => process.exit(7));`,
+      `let calls = 0; process.on('SIGTERM', () => { calls++; setTimeout(() => process.exit(70 + calls), 300); });`,
       `setInterval(() => {}, 1000);`,
       true
     );
 
-    expect(ended).toMatchObject({ code: 7, signal: null });
+    expect(ended).toMatchObject({ code: 71, signal: null });
   });
 });
