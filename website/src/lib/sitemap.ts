@@ -1,4 +1,5 @@
 import { COMPONENTS, COMPONENTS_HREF, componentHref } from './components.ts';
+import { GALLERY_HREF } from './gallery.ts';
 import { markdownPages } from './guides.ts';
 import { lastModified } from './last-modified.ts';
 import { MODULES, MODULES_HREF, moduleHref } from './modules.ts';
@@ -118,8 +119,21 @@ function modules(): Entry[] {
   ];
 }
 
+/**
+ * The examples gallery: one page, dated by the list that decides what it shows.
+ *
+ * A recording is a file of its own and changes without the page's source doing
+ * so, but a date is the commit date of one file (`lastModified()`), and the list
+ * is the file whose edit is a change to what the page says.
+ */
+function gallery(): Entry[] {
+  const modified = lastModified('src/lib/gallery.ts');
+
+  return [{ url: absoluteUrl(GALLERY_HREF), ...(modified ? { lastModified: modified } : {}) }];
+}
+
 /** Every section, in the order its entries are listed. */
-const SECTIONS: readonly (() => Entry[])[] = [home, docs, components, modules, reference];
+const SECTIONS: readonly (() => Entry[])[] = [home, docs, components, modules, gallery, reference];
 
 /** @returns The entries, absolute and without duplicates. */
 export function sitemapEntries(): Entry[] {

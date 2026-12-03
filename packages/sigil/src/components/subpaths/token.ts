@@ -1,1 +1,7 @@
-export { type Highlighter, type HighlightSpan, tokenClasses, tokensOf } from '../token.js';
+export {
+  type Highlighter,
+  type HighlightSpan,
+  type LineLexer,
+  tokenClasses,
+  tokensOf,
+} from '../token.js';

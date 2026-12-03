@@ -1490,18 +1490,59 @@ below with the measurements.
   run inside, Close and Quit -- which ask with dialogs of their own, and so refuse
   while one is open -- did nothing from the palette (review round 1).
 
-- **A preview costs its element count on every key, so it is drawn live only
-  while it is small.** Measured as of this change, on arm64 macOS: a key beside
-  a 2 kB README is 6.4 ms; beside this file at 51 kB, about 9,000 elements, 145
-  ms drawn live and 44.5 ms with the rebuild waiting for a pause -- because a
-  frame lays the whole tree out again once any text in it changes, and the area
-  changing is a text changing, so the preview is laid out on every key whether
-  or not it was rebuilt. So `LIVE_LIMIT` is 16 kB, past it the rebuild waits for
-  200 ms without a change, and past 256 kB the preview says it is too long: the
-  components' 919 kB decisions file took seven seconds to build and a second a
-  key with it showing. Windowing the preview by block was measured and refused:
-  most of a decisions file is one list, which is one block. The README has the
-  full table.
+- **A preview costs what is in view, and no longer what is in the document
+  (SIG-468).** It was `markdownView()`, which builds the whole document, and a
+  frame lays the whole tree out again once any text in it changes -- which a key
+  in the area beside it always does -- so a preview cost its element count on
+  every key whether or not it was rebuilt. SIG-296 measured 145 ms a key beside
+  this file at 51 kB, 9,000 elements, and answered with three limits: drawn live to
+  16 kB (`LIVE_LIMIT`), after 200 ms without a key to 256 kB (`PAUSE`), and "Too
+  long to preview" past that (`MAX_PREVIEW`). Windowing by block was measured and
+  refused there, because most of a decisions file is one list and a list is one
+  block; `MarkdownViewer` windows by block **and by list item**, builds the pieces
+  in view, and holds the rest as spacers ("A Markdown viewer" in
+  `packages/sigil/src/components`). `LIVE_LIMIT` and `PAUSE` are gone, and
+  `MAX_PREVIEW` is 2 MB.
+
+  Measured on arm64 macOS on a quiet machine, a key into the text area with the
+  preview showing, the median of forty, four runs each in a process of its own at
+  160 by 45 (the `key` figure of the editor's `README.md`):
+
+  | File   | Before, drawn live | Before, after a pause      | After           |
+  | ------ | ------------------ | -------------------------- | --------------- |
+  | 2 kB   | --                 | 5.5 to 5.6 ms              | 5.2 to 5.5 ms   |
+  | 51 kB  | 104.6 to 108.2 ms  | 17.6 to 18.0 ms            | 8.2 to 8.6 ms   |
+  | 136 kB | 301 to 307 ms      | 87 to 90 ms, or 295 to 299 | 10.7 to 11.5 ms |
+  | 255 kB | --                 | 579 to 588 ms              | 14.3 to 14.9 ms |
+  | 919 kB | --                 | too long, 9.1 to 9.3 ms    | 38.3 to 39.3 ms |
+  | 1.3 MB | --                 | too long                   | 50.3 to 51.7 ms |
+
+  "Before, after a pause" at 136 kB is two answers because it is two regimes: a
+  key took 90 ms and the 200 ms timer never fired between keys, or something
+  stalled once, the timer fired, the rebuild took 215 ms, and the next key found
+  the timer due again -- so half the runs sat in each, and the median of forty
+  is whichever the run fell into. Opening the 51 kB file went from 161 to 169 ms
+  to 33 to 34, and the 255 kB file from 646 to 661 to 42 to 43. The 3.9 MB file
+  (the decisions file three times over) was 197 to 293 ms a key on a loaded
+  machine, and is what 2 MB is extrapolated from: a key is about 100 ms there.
+  What is left per key is `parseMarkdown()` over the whole source, linear and
+  20 to 38 ms a megabyte, which is why there is still a limit and why it is a
+  megabyte count and not an element count.
+
+- **The preview scrolls to the top for a new document and keeps its place for the
+  same one.** The viewer anchors on the piece at the top across a change of
+  source, so typing above the view does not move what is being read; switching
+  tabs is the preview's own `scrollTo(0, 0)`, written by an effect over the
+  subject. A preview put away -- `source` is `undefined` -- has drawn nothing, so
+  the same document shown again starts from the top, as a document opened does.
+  `should draw a key in a long document at once, with only what is in view built`
+  is the regression: a 20,000-item list, one block and over 256 kB, whose
+  heading is edited and shows in the preview in the frame the key was typed in,
+  with a count of the viewer's pieces on screen under the height of the screen.
+  The test it replaced waited for a pause under fake timers, and the pause is gone
+  with it. Of SIG-296's sabotages below, "the preview always and never waiting" was
+  about `LIVE_LIMIT` and `PAUSE` and has nothing left to be about; "no preview
+  limit" is `MAX_PREVIEW`'s and its test is unchanged.
 
 - **A highlighted 50,000-line file is 29.5 ms a key, and the same file as text is
   2.3.** The difference is `highlightCode()` over the whole value on every key,
@@ -1534,7 +1575,9 @@ below with the measurements.
   the conditional was deleted, above.
 
 - **The editor's timing is the test's, because a timer the app arms is a timer a
-  loaded machine fires late (SIG-690).** `should wait for a pause before drawing
+  loaded machine fires late (SIG-690).** The pause this is about, and the test,
+  went with SIG-468; what is recorded is why the next timer an example arms is
+  held by its test rather than raced. `should wait for a pause before drawing
   the preview of a long document again` failed in three builders' full runs on
   2026-11-24 and 25, while other worktrees ran their suites, and passed alone. It
   asserted that the preview was **not** redrawn after a key and then waited for it
@@ -2307,3 +2350,121 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
 - **Not done:** the mouse (and so the wheel; the keys scroll); a windowed Markdown view,
   which is SIG-468's; a reply that is rendered as it is cut rather than rebuilt; and a
   `newline` key on `Repl`.
+
+### Recordings of the examples, for the website gallery (SIG-298)
+
+Every example is interactive, so a page cannot run one, and what a page can do is
+play what one did. `website/public/recordings/<name>.cast` is a scripted session of
+each, as asciicast v2, played at `/examples` by `asciinema-player`. The scripts are
+`packages/cli/test/recordings/<name>.ts`, one per example, and the recorder is
+`recorder.ts` beside them; `packages/cli/test/recordings.test.ts` runs each script
+again and fails on a recording that is not what it records now, which is what a change
+to an example, a component or a theme does to every screen it draws. `pnpm record` writes
+them again -- it is that test with vitest's `-u`, and it needs a build, as the suite does.
+Chris settled the format, the player, and that the tooling is the testing terminal alone,
+with no VHS; the rest is recorded here.
+
+- **A recording is what the app wrote, not a picture of it.** `Screen` keeps characters and
+  not colour, so a frame read back from it would be monochrome. The recorder takes every byte
+  the app writes to its terminal -- the alternate screen, the cursor, the colour, the diffs --
+  and `asciinema-player` replays them as a terminal would. `Screen` is what a script asks
+  "is this on screen" of: `rec.expect()` throws, with the screen, when a script has stopped
+  doing what it says, so a changed example fails the test loudly and does not record a
+  screen nobody meant to show.
+
+- **The clock is virtual, and that is what makes the file the same bytes every run.** The
+  timer functions, `Date` and `performance` are vitest's fake ones, started at a fixed
+  instant, and only the recorder moves them: a key costs 140 ms, a typed character 65 ms,
+  and a pause is as long as the script says. The app's own frame timer, its toasts, its
+  animations and its live data run on that clock, so they draw as they would on a real one,
+  at the same times every run. A recording carries no `timestamp`, `env` or `command` in
+  its header, each of which is optional and names the machine or the day. `setImmediate`
+  stays real because it is what the testing terminal waits on. Stressed by running the file
+  twelve times at once, which is how a nondeterministic frame shows itself.
+
+- **Something slower than a tick is waited on in real time with the virtual clock held.**
+  An app that runs `git` finishes a call at a time the machine picks, and a frame drawn
+  between two of its answers is a different recording on a slower machine. `waitsFor()`
+  runs before every slice of virtual time, and it waits until nothing is outstanding for
+  four turns running -- a landed answer queues the next question within a turn, so one quiet
+  turn is the gap between the two. No frame is drawn while it waits, so the frame that
+  shows the answer is drawn once, on the clock. The git client is the one example that
+  needs it; `cloud-shell` loads its command tree with a dynamic `import()`, which is a
+  real wait on the first run and not on the second, so its script is `warm`: run once and
+  thrown away, then recorded.
+
+- **Nothing in a recording belongs to the machine.** The test reads every file for the repository's
+  path, the temp directory, the home directory, the host name and the user's name, and for any
+  `sigil-recording` temp prefix. The file manager and the disk usage visualizer print a whole path
+  -- one in its header, the other as the root it scans -- and a real directory has the
+  machine's. So they run over `MemoryFs`, a file system in memory with POSIX paths, through the
+  `FilesContext` and `DiskContext` each already has for its own tests: the made-up home
+  directory is `/home/dev`, the visualizer's gigabytes are numbers and not files, and the
+  trash is `/trash`. The editor and the git client read real files, in a directory under a fresh
+  temp one called `larkspur`, and neither prints more of it than that name. The git client's
+  repository is made with a fixed identity, a fixed date on every commit, and `GIT_TEST_DATE_NOW`
+  at the recording's instant -- git's own hook for its test suite -- because a hash is the content,
+  the parent, the author and the time, and `%cr` asks git's clock, which would otherwise
+  say "6 weeks ago" until the day it said "7".
+
+- **The process's environment is pinned as well as the terminal's.** `createTestTerminal({ env })` is
+  only what the terminal detects from, and the components read more: `unicodeSupported()` takes the
+  process's own environment and platform, so on Windows with no `TERM` six recordings came out in
+  ASCII (the first CI run), and `COLORFGBG` on a light terminal chose the light scheme. `record()`
+  drops every variable but the few a child process needs to be found and to make a temp
+  directory, and sets `TERM=xterm-256color`, which a terminal that draws Unicode has and which
+  makes Windows answer yes. Probed with `TERM=dumb`, `COLORFGBG=0;15` and `process.platform`
+  forced to `win32`, each of which failed before. The git client's own environment is the same
+  rule: `HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` are the temp directory's, because git reads
+  `$XDG_CONFIG_HOME/git/ignore` whatever `GIT_CONFIG_GLOBAL` says.
+
+- **Three comparisons are not made on Windows.** The file manager, the visualizer and the editor
+  print a path or a relative name that the example joins with the platform's separator, so the same
+  session is a different file there. They are `skipIf`'d on `win32`, where the example's own suite
+  is what runs. The other nine are compared everywhere.
+
+- **The REPL is recorded inline, and offers only what follows a dot.** `ts-repl` is not
+  full-screen, so it has no `runApp()` for `start()` to call: `startInline()` hands the
+  script the terminal, the script starts `startRepl()` on it with its output written to
+  that terminal, and `end()` aborts it once the recording has stopped. It is the one
+  recording that does not end on the alternate screen, which its script says with
+  `inline`. Two things the real entry does are left out because they are the machine's:
+  the banner names the Node version, and a bare name completes from the context's
+  globals, which differ between runtimes -- Node 26 offers `QuotaExceededError` after a
+  `q` where 24 offers nothing, so the same keys were a different file on the CI job that
+  ran 26. The script passes `banner: false` and a completer over the same session that
+  answers only after a `.`, where what is offered is the program's own: a property of
+  `p` and of `Math`. Checked by recording on Node 24 and comparing on 22 and 26.
+
+- **The chat asks for one long reply, because every piece of one is a frame.** A reply
+  is drawn again each time a few characters land, so what it costs the file is its
+  length: the first script asked three questions at 100 by 30 and came to 129 kB, over
+  the 100 kB the size test allows. The recording is one long reply (the code, which is
+  the one that shows highlighting), a `/model` switch through the popup, and a greeting
+  from `sigil-mini`, which answers with its first paragraph: 61 kB at 90 by 26. The
+  simulated assistant waits on `setTimeout`, so the virtual clock paces it and the real
+  `pace` of 25 ms is kept. Checked on Node 22, 24 and 26.
+
+- **What a script cannot be asked, it is given real time for.** `cloud-shell` loads its command tree
+  with a dynamic `import()` whose answer lands in real time, and a recording only has one first
+  screen if it has landed before the first slice of virtual time. `bootMs` holds the virtual clock
+  for that many real milliseconds after the app starts. It is a bound and not a guarantee, which is
+  why `waitsFor()` is the answer wherever the app can be asked, and it is the one place a recording
+  could still differ under extreme load -- one run in about 150 differed in review and was not
+  reproduced.
+
+- **Known to move with the toolchain.** The file manager's preview says `64x32 PNG, 255 B`, which
+  is the length of what `encodePng()` makes with `node:zlib`, so a zlib that compresses differently
+  is a recording that is out of date, with `pnpm record` as the answer. `git init` will one day
+  default to SHA-256 objects, which changes every hash in the git client's log in the same way.
+
+- **Size.** A recording is a short session at a size a page holds, under 100 kB, and the
+  test fails past it. Truecolor is the default and `colorLevel` is a script's to lower: the
+  visualizer's cushion shading repaints the whole treemap on every move, which was 273 kB at
+  truecolor and 40 kB at sixteen colours -- the sixteen the map is designed to degrade to.
+
+- **`.cast` is `eol=lf` in `.gitattributes`.** A recording is compared byte for byte, and a
+  Windows checkout would otherwise hand the test a file whose line endings are not the
+  string it made. Control characters are JSON escapes, so the file holds no raw `ESC`; every
+  character `sources.test.ts` refuses -- the format characters, every space but the ordinary
+  one, the default-ignorable code points -- is written as an escape too, by `cast.ts`.

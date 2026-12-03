@@ -1,0 +1,36 @@
+/*
+ * The gallery's player, in the site's own colours.
+ *
+ * `asciinema-player` draws a terminal from sixteen colours and a foreground and
+ * background, named by a class on the player: `asciinema-player-theme-<name>`.
+ * These are the tokens `globals.css` gives a terminal block -- its ground, its
+ * foreground and its green, yellow, red and blue -- so a recording looks like
+ * the other terminals on the site. The brights are lighter steps of the same
+ * hues, and the bright black is the dim grey sigil draws a border and a hint in,
+ * which has to stay readable on the ground and stay quieter than the text.
+ */
+.asciinema-player-theme-sigil {
+  --term-color-foreground: #d9d7e0;
+  --term-color-background: #0c0b10;
+  --term-color-0: #2a2833;
+  --term-color-1: #f08a7a;
+  --term-color-2: #7fd69c;
+  --term-color-3: #e6c477;
+  --term-color-4: #8db4f0;
+  --term-color-5: #a68bff;
+  --term-color-6: #7fd0d6;
+  --term-color-7: #d9d7e0;
+  --term-color-8: #6c697a;
+  --term-color-9: #ff9d8f;
+  --term-color-10: #9be8b3;
+  --term-color-11: #f4d68d;
+  --term-color-12: #a8c8f8;
+  --term-color-13: #bda8ff;
+  --term-color-14: #9fe0e5;
+  --term-color-15: #f4f2f8;
+}
+
+/* The terminal is the page's, so the player's own box has no ground of its own to show. */
+.recording .ap-player {
+  border-radius: 0;
+}

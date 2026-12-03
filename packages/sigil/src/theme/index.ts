@@ -277,7 +277,7 @@ export const FRAMEWORK_CSS = `
  *   .sigil-markdown-cell  .sigil-markdown-strike-marker  .sigil-markdown-task
  *   .sigil-markdown-task-done  .sigil-markdown-footnote-ref  .sigil-markdown-footnotes
  *   .sigil-markdown-footnote  .sigil-markdown-footnote-marker
- *   .sigil-markdown-footnote-body
+ *   .sigil-markdown-footnote-body  .sigil-markdown-viewer  .sigil-markdown-unit
  * A class with no rule is still a hook; giving it an empty rule would be a
  * declaration that says nothing and a line for somebody to wonder about. Most of
  * them are here because a role carries what they used to say, which is the point

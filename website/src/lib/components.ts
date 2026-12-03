@@ -663,6 +663,16 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     related: ['diff', 'scroll-box'],
   },
   {
+    slug: 'markdown-viewer',
+    name: 'MarkdownViewer',
+    family: 'fullscreen',
+    description:
+      'A Markdown document in a scrolling pane that builds only the part in view, so a long one costs a screenful.',
+    exports: ['MarkdownViewer'],
+    example: { steps: ['tab', 'pageDown'] },
+    related: ['markdown', 'scroll-box', 'diff-view'],
+  },
+  {
     slug: 'code-view',
     name: 'codeView()',
     family: 'fullscreen',

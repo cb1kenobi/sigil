@@ -400,6 +400,13 @@ out as a patch of its own, which is how the
 takes the cursor inside the hunk, `x` picks lines, and `hunkLinesPatch()` writes
 just those as a patch, which is how it stages part of one.
 
+**A Markdown document.** [`MarkdownViewer`](../src/components/markdown-viewer.ts) shows
+one in a scrolling pane, and builds only the part in view, so a long README or a
+changelog costs a screenful: a list is taken apart into its items, and the pieces in
+sight are all that is built. It is what the [editor](../../../examples/editor)'s
+preview is, and it follows a `source` that changes as it is typed. `markdownView()`
+is the whole document at once, for a width.
+
 **A treemap.** [`Treemap`](../src/components/treemap.ts) draws a tree of sizes
 as nested rectangles, each as big as its share, so the largest items stand out
 at a glance. It reads your own nodes through `size`, `children` and `key`, so

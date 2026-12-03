@@ -13775,6 +13775,136 @@ there is the bars, which are drawn on every line.
   which `MAX_NESTING` bounds at 100. That is the shape of the block algorithm
   rather than the renderer's measure, and it is not this change.
 
+### A Markdown viewer: only the part in view, in pieces of unequal height (SIG-468)
+
+`src/components/markdown-viewer.ts`, `MarkdownViewer`, and `@ttylabs/sigil/components/markdown-viewer`.
+A scrolling pane over a document that builds the pieces in view and two spacers for
+the rest. It came from the editor example (SIG-296), whose preview of a 51 kB file
+cost 145 ms a key there (105 ms when measured again on a quiet machine), because `markdownView()` builds the whole document and a frame
+lays out the whole tree again whenever any text in it changes. Measurements are
+under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
+
+- **A component beside `markdownView()`, and `markdownView()` is unchanged.** The
+  ticket's open question was whether windowing could be the default. It cannot
+  without changing what an existing caller sees: `markdownView()` returns
+  `{ element, width }`, a tree for a width, which `markdown()` renders to a string
+  and the file manager's preview puts in a box of its own. A windowed tree is a
+  scroll box with a height, spacers and a layout hook, and a caller that put the
+  element in a column would get a pane it did not ask for. So the whole document
+  stays what it was, byte for byte -- every test of it passed unedited, and `list()`
+  is now `listBuilder()` and a loop, so the two cannot draw an item differently --
+  and the window is a new name. It is `MarkdownViewer` and not `MarkdownView`
+  because that is already the type `markdownView()` returns.
+- **The pieces are a block, or one item of a list.** The ticket's own finding: a
+  long list is one block and is most of a long document, so windowing by block
+  does nothing for it. `markdownParts()` takes the document apart, and each part
+  says how to build itself, a guess at its height, the gap the whole document puts
+  after it, and a key. A list item is built by the list's own builder -- the
+  markers, their width and whether the room is too narrow to indent are settled
+  once for the list -- so it is the item `list()` would have drawn. Its box carries
+  `.sigil-markdown-unit` and the list's classes, `.sigil-markdown-list` and
+  `-ul` or `-ol`, so a selector through a list still reaches its items; what is
+  gone is the one box around all the items, so `:first-child` and sibling
+  selectors on items do not. The gap between pieces is `padding-bottom` on that
+  box, which is what `row-gap` is in the whole.
+- **Not windowed below an item or a block: a table's rows, a code block's lines, a
+  quote's blocks, a nested list.** Each is one piece. An item holding a list of ten
+  thousand items is one piece, and so is a code block of ten thousand lines, and
+  so is a table; each costs what it cost before, and nothing else does. Table rows
+  need the columns measured over every row, which `tableBlock()` already does in
+  one pass, and code lines need the highlighter's spans cut by offset, which
+  `codeBlock()` already does; both can be split when a document turns up that needs
+  it, and neither was needed to bring a decisions file from seven seconds down.
+- **A piece's height is a guess until it has been drawn, and the layout's after.**
+  The choices were three. Fixed-height `rows` is the scroll box's tier and its
+  reason for refusing anything else is recorded above: a height that disagrees
+  with the layout is a scrollbar that lies, and rows of a document are not one
+  height. Measuring every piece up front, with a layout of its own, costs the
+  layout of the whole document, which is what this removes -- and it would be a
+  layout against `themedCascade()` and not the app's sheets, which is the only
+  cascade a component can reach, so an app that gave `.sigil-markdown-heading` a
+  margin would have every height wrong with nothing to say so. So a piece is held
+  to `estimateRows()` -- its text over the room, and a row for each row of a table
+  -- until it is built, and `onLayout` on the viewer's own body reads the height
+  the real layout gave each built piece and replaces the guess. What a guess costs
+  is the scrollbar for the part nobody has scrolled through, which settles as it is
+  read. A jump to the end lands by the guess, and the pieces there are drawn at
+  their height and make the document longer than it was thought, so the first
+  `End` can land short and the second is the end. Pinning the offset to the end as
+  the last pieces were measured was written and taken out in review: it cannot tell
+  an `End` from a Page Down the scroll box clamped at the guessed end, and moved
+  that one past rows nobody had been shown. `should know how long the document is once it has been drawn
+  through` is the claim, and `should keep what is read where it is, scrolling up
+  into what was never drawn` is what stops the guess being visible.
+- **A piece that starts above the top of the view moves the offset by what it
+  changed.** The browser's scroll anchoring, and for the same reason: scrolling up
+  into a piece that has not been drawn lays it out at its true height, which is not
+  its guess, and without moving the offset everything the reader was looking at
+  slides by the difference. The rule is a piece that is wholly above the view, or
+  reaches into it and has only ever been guessed at: a piece that reaches into the
+  view and has been drawn before, or took the height of one that had -- the piece
+  being typed in -- changes at its far end, which is not the reader's to be moved
+  by. The first version moved the view for any piece starting above it, and
+  typing at the end of a paragraph that straddled the top slid the preview one row
+  for each row the paragraph wrapped to. With the shift taken out, and only that, the test that
+  scrolls up a row at a time through a document jumped into the middle of fails.
+- **The window is `ScrollBox`'s own mechanism with prefix sums.** The scroll box's
+  `rows` cannot hold pieces of unequal height, so the viewer keeps the content
+  box itself: the two spacers from `scroll-box.ts` -- `spacer()` is exported there
+  and is not in the subpath, so the one declaration the feature rests on, `flex-shrink: 0`,
+  is written once -- and the pieces in view between them, found by binary search
+  over where each piece starts. The viewport's `onScroll` and `onResize` are the
+  scroll box's, which is why it needs nothing from the layout engine that `rows`
+  did not. `onLayout` was the one new hook, and it is on an element of the viewer's
+  own rather than on the scroll box, which has none to hand a caller.
+- **The width is the layout's, and a new width is a new document.** A piece is laid
+  out for a width, so `onResize` with a different one drops everything measured and
+  everything built, and the piece that was at the top stays at the top, and how far into it the view
+  was. Where it is now is read off what an edit left of the document -- the pieces
+  the two share at the start and at the end -- and not looked up by key: an edited
+  piece has a new key, and a piece that is repeated has a key its twins share, so
+  an edit to one TODO item among a hundred made the key name the one below it.
+  Inside the run an edit replaced it is the piece at the same position, which is
+  the one typed in, and how far into it the view was is clamped to what it now
+  holds. Hidden, nothing is measured: a layout that gives
+  an element no size does not dispatch `onLayout` to what is inside it, which was
+  found by writing a guard against measuring a box with no width, sabotaging it and
+  seeing every test pass -- so it is not there.
+- **What was measured survives an edit, and what an edit replaced inherits it.**
+  A key is the piece's content as JSON, and for a list item what the list says
+  about it besides -- its marker, the width of the marker column, whether it is
+  flat and tight -- with a count when two pieces are equal, so that four copies of
+  one section are four pieces and not one element placed four times. Heights are
+  kept by key. A run of pieces an edit replaced takes the heights of the run it
+  replaced rather than a guess, where the two are the same length and the edit left
+  something at one end -- with nothing left it is another document that happens to
+  have as many pieces, except when it is one piece long, where the piece is in view
+  and drawn at once: a character typed into a paragraph moves what is below it by
+  nothing, and a guess would move every piece under it by the error.
+  It is the case the editor is in on every key. The gap after a piece is where
+  it is and not what it is, so it is kept out of what is measured; otherwise
+  appending a block to a document would change the last piece's height.
+- **The document is read again whole on every change, and that is what a key costs
+  now.** The parse is linear, 20 to 38 ms a megabyte on a machine with other
+  builders running, and the rest of what a change does -- keys, estimates, the
+  heights -- is about 10 ms a megabyte beside it. An incremental parse is a
+  different ticket and the numbers do not ask for one yet. The editor refuses a
+  document past 2 MB, where a key costs about 100 ms; it was 256 kB.
+- **Not in `sigil add`.** The registry copies a component with its imports
+  rewritten to published subpaths, and this one imports `markdownParts()`,
+  `markdownContext()` and `spacer()`, which are parts and not published. Ejecting it
+  would mean publishing the first two, which is the document taken apart and is a
+  reasonable thing to offer, and is a decision of its own. Its page on the website
+  lists no `sigil add` line for the same reason.
+- **At the end, the view does not follow growth.** A piece being typed in at the
+  end of the document moves the end away from the view; the reader at the bottom
+  stays where they are, and a block appended below is not followed. `tail` is the
+  scroll box's way to follow an end and the viewer does not offer it.
+- **Not done:** the pieces under an item or a block, above; an incremental parse;
+  the horizontal axis, which no piece asks for since a document wraps; and
+  following a caret, which is the editor's to do through `scrollControl()` if it
+  ever wants the preview to track the source.
+
 ### Line forms that list, browse, sort and search (SIG-228)
 
 `selectRow()`, `groupMultiselect()`, `sort()`, `date()`, `pickDate()`,
@@ -16064,9 +16194,13 @@ was reached, the measurements and the sabotage pass are in
   frame reads the spans of the lines it draws; a name is checked once, through
   `tokensOf()` itself. Over 50,000 lines with a regex highlighter a keystroke costs
   **about 20ms**, half of it the hook: a whole-value hook is O(value) by
-  definition, and an incremental one -- the lines that changed, and the state at
-  the start of them -- is SIG-289's to design, since it is the highlighter that
-  knows what state it carries.
+  definition. A highlighter that carries `lines` -- `highlightCode()` does, for
+  JavaScript, TypeScript, JSON, YAML and a diff -- is driven a line at a time
+  instead: the area keeps the state each line starts in and the spans of each line
+  as offsets into the line, and an edit lexes the lines it changed and as many
+  after as it takes to reach one that ends in the state it ended in before
+  (SIG-382, under "Syntax highlighting" below). A highlighter without it, or for
+  a language it cannot read that way, is asked for the whole value as above.
 - **The keys: Enter is a newline, Tab is the ring's unless `tab` says what it
   types, and Escape and Shift-Tab are never the area's.** A form needs Tab to
   leave a field, and an editor needs it to indent, so the answer is the app's and
@@ -16220,8 +16354,8 @@ was reached, the measurements and the sabotage pass are in
   claimed, the prompt's own case. Three more on `pastedBlock()`'s pattern -- a tab
   dropped, a line break dropped, nothing dropped -- each fail the prompt's tests.
 - **Not done:** undo; soft wrap; `charLimit`; select-all, a double-click word and
-  a scroll bar; indenting a selection with Tab; an incremental highlight; and
-  `multiline()` onto the element.
+  a scroll bar; indenting a selection with Tab; an incremental highlight for the
+  shell and Markdown (SIG-382 did the rest); and `multiline()` onto the element.
 
 ### Syntax highlighting: a lexer per language, and one seam for four components (SIG-289)
 
@@ -16340,14 +16474,157 @@ measurements, the review findings and the sabotage pass are in
   one.** The order is what the text area's filing assumes ("a highlighter emits its
   spans in order, so that is almost always a step or two"), and the merge is why an
   invalid run in JSON is one span rather than one per character.
-- **Measured, as of this change, on node 26.10 on arm64 macOS.** 1.93 MB of this
+- **Measured, as of SIG-289, on node 26.10 on arm64 macOS.** 1.93 MB of this
   repository's TypeScript, 52,603 lines, in about 28 ms; this file, 844 kB of
-  Markdown, in about 16 ms. So over the text area's 50,000 lines a keystroke costs
-  what the regex highlighter its entry measured costs, about 20 ms, and an
-  incremental highlight -- the lines that changed and the state at the start of
-  them -- is still the way under that. It is a follow-up (SIG-382): the lexers carry
-  their state in locals today, and lifting it into something a line can resume from
-  changes every one of them.
+  Markdown, in about 16 ms. So over the text area's 50,000 lines a keystroke cost
+  what the regex highlighter its entry measured costs, about 20 ms, which is what
+  "An incremental highlight" below is the way under.
+- **An incremental highlight: a `Highlighter` may carry `lines`, and the text area
+  reads it (SIG-382).** An edit now lexes the lines it changed and as many after
+  them as it takes to reach one that ends in the state it ended in before, which
+  over 50,000 lines of TypeScript is **one line**, and a keystroke in the editor's
+  50,000-line file is **0.6 ms against 24 ms** (see the measurements below). The
+  decisions, in the order the ticket asked them:
+
+  - **The seam is a property of the function, not a second prop and not a second
+    type to pass.** `Highlighter` is an interface now: the same
+    `(code, lang?) => spans`, plus an optional `lines`, a `LineLexer` --
+    `{ start(lang), line(text, state, next?), equal?(a, b), peeks?(state) }`, in
+    `token.ts` beside it. A plain function is still a `Highlighter` and every seam
+    that takes one takes it as before (the whole existing suite passed unedited),
+    and a highlighter with `lines` is _still callable_ with the whole value, so
+    `markdown()`, `diff()`, `codeView()` and `multiline()` -- which have no use for
+    state, since each hands over a value that is read once -- keep calling it and
+    never see the property. Only `TextArea()` reads `lines`. So an app passes
+    `highlight: highlightCode` exactly as it did and gets the incremental path for
+    the languages that have one, with nothing to switch on. A separate prop was
+    refused because it would have been a second thing to keep in agreement with
+    `highlight` and `lang`, and an either-or `highlight` because the four seams
+    that only ever want the whole value would each have had to unwrap it.
+  - **`start(lang)` answers `undefined` for a language it cannot read a line at a
+    time**, and the area then asks the whole function, as it always did. That is
+    what lets one highlighter be incremental for some languages and whole for
+    the rest, which `highlightCode()` is today: JavaScript, TypeScript, JSON, YAML
+    and a diff are read a line at a time and the shell and Markdown are one pass
+    over the value, below.
+  - **A line's spans are offsets into the line, and one past its end is its line
+    break.** Line-relative is the point: an edit above a line moves nothing the
+    area has filed for it, where a span into the whole value shifts every offset
+    after the edit and the filing would be redone for all of them. A token that
+    runs on over a break ends at `text.length + 1` and its next piece starts at `0`
+    with the same token, so a block comment over three lines is three spans and the
+    whole value joins them by adjacency -- which `Spans` already did, so
+    `highlightCode(code)` is byte for byte what it was. That is the contract an
+    external highlighter writes to, and it is the whole of it.
+  - **The whole-value answer is the line answer folded, so they cannot disagree.**
+    `highlightCode()` for those five languages is `lexLines()` over their
+    `LineLexer`, the one definition: there is no second lexer to drift from the
+    first, which is the failure `scanQuoted` and `calledAt` being shared already
+    avoid. Checked against the old whole-document lexers kept in a scratch copy:
+    every one of this repository's 2,575 JavaScript, TypeScript, JSON, YAML, diff,
+    Markdown and shell files, and 20,000 random programs per language built from
+    each lexer's own punctuation, agree span for span except where a deliberate
+    difference below says otherwise. The Markdown and shell random inputs are in
+    that count because a fenced block is lexed by the lexers that moved.
+  - **The state is an immutable value with an equality, and the default equality
+    is `Object.is`.** That is what makes `equal` unnecessary for a lexer whose
+    state is a number or a boolean -- YAML's is the indentation of the open block
+    scalar, a diff's and JSON's a boolean -- and for one that hands back the
+    object it was given while nothing changed, which the script lexer does. The
+    script state is the five things its old locals carried across a line break
+    (`operand`, `lastKeyword`, `member`, brace `depth` and the `${` holes) and the
+    four that cross a line break themselves (an open block comment, template text,
+    a string whose line ended in a backslash, and the one line a `#!` may be on).
+    **The holes are a persistent list rather than an array**, because an array is
+    copied to be changed and `${` on every line of a file is a stack as deep as the
+    file: the first version copied it and `linear time` in `highlight.test.ts`
+    caught it at 188x for 8x the input. Each hole carries a hash of the stack below
+    it, because two stacks that differ only at the bottom share no tail and `equal()`
+    is asked once per line an edit reads on through: without the hash that is a walk
+    of the whole stack per line, the square of the file (review found it; `linear
+    time` cannot, since it never calls `equal`).
+  - **A line that depends on the line after it says so with `peeks(state)`.** A
+    `---` is a diff's file header only when a `+++` follows, and a JSON string is a
+    key when its colon is first on the next line, so those two lines read `next`
+    and the area re-lexes the line above an edit when the state there peeks --
+    `first - 1` rather than `first`, one more line lexed per keystroke in those two
+    languages and none in the others. It is one line of reach on purpose: a JSON
+    key whose colon is two blank lines down was a property when the whole value was
+    read and is a string now, which is the one deliberate difference a lexer has
+    from its old self besides the next.
+  - **Where `lines` and the old lexers deliberately differ.** A regular expression
+    that ends in a backslash before a line break used to be carried over it as one
+    span (`/a\<newline>b/`), which no JavaScript engine reads as a regular
+    expression, and is a failed regular expression now; and a JSON string that ends
+    in a backslash before a line break no longer continues onto the next line, since
+    JSON has no such string. Both are the fuzz's two exclusions, and a string in
+    JavaScript still continues over a backslash and a break.
+  - **Whole-value reading is about 30% slower for the five languages and nothing
+    is slower for the others.** 5.7 MB of this repository's TypeScript, 146,686
+    lines, took **50.6 ms to 51.9 ms** before and takes **66.5 ms to 68.4 ms**
+    after, three runs each on an otherwise loaded machine: an object for the line's
+    answer, one for its spans and one for its state, per line. It is what a
+    per-line protocol costs and it is paid by the seams that read a value once, in
+    tens of microseconds for anything a screen shows. Not chased: the incremental
+    path is what makes the number matter less, and an allocation-free line protocol
+    would be a worse interface for an external implementer to write to.
+  - **The area lexes before it tells the app, and a lexer that throws makes the
+    next edit lex everything.** `changed()` used to call `onChange` first, so a
+    handler that threw on an edit that changed the line count left `begun` and
+    `spans` a line short for good. The whole-value path heals on the next edit by
+    construction; this one has a flag set while it lexes and cleared when it is done,
+    and an edit that finds it set lexes the lot.
+  - **The area keeps one state and one list of spans per line, spliced on an
+    edit.** `begun[i]` is the state line `i` starts in, `spans[i]` is what was said
+    of it. An edit that replaces `n` lines with `m` splices both -- a `concat` over
+    `slice`s, which is the area's own rule for the paste that overflowed the stack,
+    and holey so a line nothing marked costs nothing -- and lexes from the first
+    changed line, stopping at the first line **past the edit** that starts in the
+    state it started in before. Past the edit, not past the first line: a line
+    inside it is new and has no state to compare. A name is checked once through
+    `tokensOf()` and a layer made once per token, as the whole-value path did, and
+    both are the same two functions now.
+  - **How a tree-sitter highlighter (SIG-380) fits, and what it will have to ask
+    for.** It is a `Highlighter` that carries `lines`, and nothing in core changes
+    to let one exist: `start(lang)` answers `undefined` for a language it has no
+    grammar for (the area then uses its whole-value function), and a state for one
+    it has. What a state _is_ for a parser is the part to design, because a
+    grammar's unit is a tree and the seam's is a line. The honest fit is a state
+    that names a position in a parse the highlighter keeps in its own session --
+    `{ session, row }` -- with `line(text, state)` answering the spans its
+    highlight query gives for that row of the tree, and noticing that the row it is
+    handed differs from the row it parsed and re-parsing incrementally from there
+    with `tree.edit()`. `equal` then asks whether the capture state at the end of
+    the row is the one it was, which is the stopping rule tree-sitter's own
+    `changed_ranges()` computes, and `peeks` is `false` since a query sees the
+    whole tree. What the seam does not hand it is the edit as an edit --
+    `(first, removed, inserted)` -- so a highlighter has to recover from the rows it
+    is shown what `tree.edit()` takes; and a pure `line()` is a contract a session
+    bends. Both are known limits rather than surprises: if SIG-380 finds the
+    recovery too clumsy the extension is an optional `edited?(state, first,
+    removed, inserted)` that the area calls before it re-lexes, which is additive
+    and breaks no lexer written to this seam, and it was not added here because
+    nothing could exercise it. What it cannot be is asynchronous, for the reason
+    the first entry above gives.
+  - **Not done: the shell and Markdown.** `start()` answers `undefined` for them
+    and a text area over either is read whole, as before. The shell keeps a stack
+    of what each open parenthesis was, a queue of here-document delimiters that
+    has become the next line's body, whether it is inside a single or a
+    double-quoted string and the `${`/`finder()` memos that keep it linear --
+    several times what the script lexer carries, in a lexer that is itself 350
+    lines of locals closing over `code`. Markdown embeds the other lexers in a
+    fence, so its state is a fence and the _inner_ lexer's state, which only
+    exists once the shell has one; and its HTML comment and inline scans read
+    across lines. They are the next two tickets, in that order, and each is a
+    port of one function to the same protocol with the same differential check.
+  - **Measured, as of this change, on node 26.10 on arm64 macOS, under load.** A
+    keystroke in the middle of the editor example's 50,000-line TypeScript file:
+    **median 24.0 ms** before (23.9 to 24.4 over five runs of forty, floor 23.0)
+    and **0.60 ms** after (0.59 to 0.61, floor 0.51), against 0.54 ms for the same
+    file with no highlighter at all -- the frame, the layout, and the edit itself.
+    The first lex of the whole file is unchanged in kind and about 30% slower in
+    cost, as above.
+
 - **What each language does not read**, written on its lexer rather than repeated
   here: JSX tags, the command inside a backquoted shell substitution, a YAML scalar
   quoted over several lines, an indented Markdown code block. Each is drawn as
