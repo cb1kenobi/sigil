@@ -100,8 +100,8 @@ The cost that dominated a source file is named rather than worked around. A
 highlighted 50,000-line file spent nearly all of its 29.5 ms highlighting the
 whole value again, which the plain-text line beside it shows; that was before
 SIG-382, and the text area now lexes only the lines an edit changed for
-TypeScript, JavaScript, JSON, YAML and a diff -- the table is as it was measured,
-and Markdown and shell files are still read whole.
+TypeScript, JavaScript, JSON, the shell (SIG-848), YAML and a diff -- the table is as
+it was measured, and Markdown files are still read whole.
 
 A preview used to cost what its element count cost, on every key and not only when
 it was rebuilt, because a frame lays the whole tree out again once a text in it

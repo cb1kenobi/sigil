@@ -248,7 +248,7 @@ describe('a text area whose highlighter is incremental', () => {
 
 describe('a text area and a highlighter that cannot read a language a line at a time', () => {
   it('should ask for the whole value where the lexer has no state for the language', async () => {
-    for (const lang of ['markdown', 'sh', 'python', undefined]) {
+    for (const lang of ['markdown', 'python', undefined]) {
       const counts = counting();
       const { frame, term } = mount({
         highlight: counts.highlight,
