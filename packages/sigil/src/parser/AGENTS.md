@@ -1585,7 +1585,10 @@ it is a crash.
   The bake into `schema.settings` is the one place a `settings` that is not an
   object takes away: `main()` refuses it, `crashesSetting()` has no half left to
   salvage, and the crash that refusal is fell through to `'stack'` -- a built app
-  printing a stack to its users for exactly the app whose settings are broken. So
+  printing a stack to its users for exactly the app whose settings are broken. A
+  `crashes` that is neither answer (`'messages'`) fails the merge the same way, and
+  what was salvaged was the typo itself, so `crashesSetting()` keeps a salvaged
+  value only if it is one of the two. So
   `sigil build` writes the same answer a second time, under
   `Symbol.for('@ttylabs/sigil.builtCrashes')` on the object its `compose()` hands
   `main()`: a data property of a literal, which reading cannot throw on, and

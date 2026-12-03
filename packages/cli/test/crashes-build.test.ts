@@ -96,6 +96,14 @@ describe('a crash, from source and built', () => {
     expect(ran.code).toBe(1);
   });
 
+  it('should print one generic line built when settings.crashes is a value neither answer', async () => {
+    // the merge refuses it, and what was salvaged from the schema was the typo itself
+    const ran = await spawnNode(built, app, ['crash'], { CRASHES: 'messages' });
+
+    expect(ran.stderr).toBe(GENERIC);
+    expect(ran.code).toBe(1);
+  });
+
   it('should still print the stack from source when settings could not be read at all', async () => {
     const ran = await spawnNode(source, app, ['crash'], { BAD_SETTINGS: '1' });
 

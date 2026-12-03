@@ -30,6 +30,8 @@ const apps: App[] = [];
 // styled lines. The tests that are about color say what they mean themselves
 beforeEach(() => {
   vi.stubEnv('NO_COLOR', '1');
+  // `FORCE_COLOR` outranks `NO_COLOR`, so one exported outside would color the report anyway
+  vi.stubEnv('FORCE_COLOR', undefined);
 });
 
 /** Runs an app over a test terminal, remembering it so a failed test still ends it. */

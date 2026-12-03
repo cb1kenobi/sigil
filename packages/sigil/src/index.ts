@@ -516,7 +516,11 @@ function crashesSetting(opts: AppOptions): Settings['crashes'] {
     // the options object's own `settings` getter may be what threw, so it is
     // read inside a `try` of its own as `errorHandlerSetting()` reads it
     try {
-      return salvagedSetting(appSchema(opts), opts?.settings, 'crashes');
+      // a salvaged value is whatever the object held, and the merge may have failed
+      // because it was not one of the two -- `'messages'` is what refused it, and
+      // a crash must not print as a stack on its account
+      const salvaged = salvagedSetting(appSchema(opts), opts?.settings, 'crashes');
+      return salvaged === 'message' || salvaged === 'stack' ? salvaged : undefined;
     } catch {
       return undefined;
     }
