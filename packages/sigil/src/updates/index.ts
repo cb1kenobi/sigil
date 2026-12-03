@@ -30,6 +30,10 @@ export type { BakedUpdateConfig } from './host.js';
 export { compiledHost } from './host.js';
 export { isFreshStamp } from './stamp.js';
 
+/**
+ * What `check()` takes: the package to look up, where to look, how often to ask, and how long to
+ * wait for an answer.
+ */
 export interface CheckOptions {
   cacheDir?: string;
   checkInterval?: number;
@@ -108,6 +112,10 @@ export interface UpdateCheckOptions extends Partial<
   message?: (notice: UpdateNotice) => string | undefined;
 }
 
+/**
+ * Looks up the latest version of a package and returns it beside the one running, asking at most
+ * once per interval.
+ */
 export async function check(
   opts: CheckOptions
 ): Promise<{ current: string; latest: string | undefined }> {

@@ -27,6 +27,10 @@ import { createBranch, createEffect, type Owner, runWithOwner } from './owner.js
 /** Whatever `when` produced, where it counts as present. */
 type Truthy<T> = Exclude<T, false | null | undefined>;
 
+/**
+ * What `Show` takes: the value that decides, how to build the branch, and what to show in its
+ * absence.
+ */
 export interface ShowProps<T> {
   /** Built when `when` is absent. */
   fallback?: () => Element;
@@ -133,6 +137,10 @@ export function Show<T>(props: ShowProps<T>): Element {
   return host;
 }
 
+/**
+ * What `For` takes: the list to read, how to build a row, and what to show while the list is
+ * empty.
+ */
 export interface ForProps<T> {
   /** Read reactively. */
   each: () => readonly T[];

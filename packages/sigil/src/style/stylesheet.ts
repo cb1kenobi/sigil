@@ -215,6 +215,7 @@ export interface Rule {
   readonly selectors: readonly Selector[];
 }
 
+/** A parsed stylesheet: its rules, its `@keyframes`, and the origin it cascades from. */
 export interface Stylesheet {
   /**
    * The `@keyframes` this sheet declares, by name.
@@ -229,6 +230,10 @@ export interface Stylesheet {
   readonly rules: readonly Rule[];
 }
 
+/**
+ * What `parseStylesheet()` takes: the origin a sheet cascades from, and the layer its unlayered
+ * rules go in.
+ */
 export interface StylesheetOptions {
   /**
    * The layer for rules that are not inside an `@layer` block.

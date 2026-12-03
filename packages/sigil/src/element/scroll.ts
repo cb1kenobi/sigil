@@ -97,6 +97,7 @@ export function scrollBy(viewport: Element, dx: number, dy: number): boolean {
   return true;
 }
 
+/** What `scrollIntoView()` takes: how many cells to keep visible past the element on every side. */
 export interface ScrollIntoViewOptions {
   /**
    * Cells to keep visible past the element on every side.

@@ -131,6 +131,9 @@ const ATTR_CODES: [bit: number, on: number, off: number][] = [
  */
 const SHARED_OFF = new Map<number, number>([[22, ATTR.bold | ATTR.dim]]);
 
+/**
+ * What one cell is drawn with: its attributes, foreground and background colours, and hyperlink.
+ */
 export interface Style {
   attrs: number;
   bg: Color;

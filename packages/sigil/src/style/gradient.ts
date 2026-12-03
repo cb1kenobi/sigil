@@ -37,6 +37,7 @@ import { parseColor } from './value.js';
  */
 export type GradientStop = Color | string;
 
+/** What the gradient helpers take: the colour level to render for. */
 export interface GradientOptions {
   /**
    * How much colour the destination can render. Defaults to the level detected
@@ -49,6 +50,7 @@ export interface GradientOptions {
 /** The character sets a box may be drawn with, as `border-style` spells them. */
 export type GradientBorder = 'ascii' | 'bold' | 'double' | 'round' | 'single';
 
+/** What `gradientBox()` takes besides the gradient options: the border set and the padding. */
 export interface GradientBoxOptions extends GradientOptions {
   /** The border's character set. Defaults to `round`. */
   border?: GradientBorder;

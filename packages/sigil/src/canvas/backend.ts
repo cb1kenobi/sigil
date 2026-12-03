@@ -83,6 +83,7 @@ export type Draw = (painter: Painter, canvas: Canvas) => void;
  */
 export type CursorProbe = () => Promise<{ column: number; row: number } | undefined>;
 
+/** A canvas bound to a terminal, which owns how a frame reaches the screen. */
 export interface CanvasBackend {
   /** Whether this backend still holds the screen. */
   readonly active: boolean;
@@ -192,6 +193,10 @@ export interface CanvasBackend {
   write(text: string, to?: 'stderr'): void;
 }
 
+/**
+ * What `createInlineCanvas()` takes: the terminal, and how many rows and columns the canvas
+ * occupies.
+ */
 export interface InlineCanvasOptions {
   /** How many rows the canvas occupies. Defaults to one. */
   height?: number;
@@ -207,6 +212,7 @@ export interface InlineCanvasOptions {
   width?: number;
 }
 
+/** What `createFullscreenCanvas()` takes: the terminal to draw through. */
 export interface FullscreenCanvasOptions {
   /** The terminal to draw through. Defaults to the process's. */
   terminal?: Terminal;
@@ -564,6 +570,10 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
  */
 const ORIGIN: { x: number; y: number } = Object.freeze({ x: 0, y: 0 });
 
+/**
+ * Takes the alternate screen and returns a backend that draws to it, giving the screen back when
+ * it stops.
+ */
 export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): CanvasBackend {
   const terminal = opts.terminal ?? defaultTerminal;
   const canvas = createCanvas({

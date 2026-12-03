@@ -91,6 +91,10 @@ export interface ProcessLike {
   removeListener(event: string, listener: (...args: unknown[]) => void): unknown;
 }
 
+/**
+ * What `createTerminal()` takes: the streams, the environment, and the process to attach handlers
+ * to, each the real one by default.
+ */
 export interface TerminalOptions {
   /**
    * The colour level this terminal has, when somebody knows it.
@@ -124,6 +128,10 @@ export interface LiveClaim {
   release(): void;
 }
 
+/**
+ * The terminal a program writes to: its size, its streams, the cursor, and the modes it has
+ * switched on, which it puts back on exit.
+ */
 export interface Terminal {
   /**
    * Whether the terminal is wrapping a paste in markers, whoever asked it to.

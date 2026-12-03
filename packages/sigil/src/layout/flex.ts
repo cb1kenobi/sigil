@@ -281,6 +281,7 @@ interface Block {
   width: number;
 }
 
+/** What `layoutTree()` takes: the width available, and the height where there is a limit. */
 export interface LayoutOptions {
   /** The height available. `undefined` lets the tree be as tall as it needs. */
   height?: number;

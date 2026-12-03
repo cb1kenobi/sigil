@@ -22,6 +22,10 @@ export const BLANK = ' ';
 /** What the second column of a wide character holds. */
 export const WIDE_TAIL = '';
 
+/**
+ * One row of an emulated screen: the characters, colours, attributes and links it holds, column by
+ * column.
+ */
 export class Line {
   /** One bit per attribute, in `ATTR`'s numbering. */
   readonly attrs: Uint8Array;

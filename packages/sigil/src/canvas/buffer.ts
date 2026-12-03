@@ -71,6 +71,10 @@ const CONTROL = /[\u0000-\u001F\u007F-\u009F]/;
 /** The right-hand half of a wide cluster. Never painted, never drawn. */
 export const CONTINUATION = '';
 
+/**
+ * A grid of cells holding a grapheme cluster and a style for each, with a clip that limits what
+ * may be painted.
+ */
 export class CellBuffer {
   #chars: string[];
   #styles: Int32Array;

@@ -239,6 +239,7 @@ export function wipeMask(width: number, height: number, direction: WipeDirection
   return { height: h, threshold: -1, values, width: w };
 }
 
+/** What `irisMask()` takes: where the iris opens from, and how many rows a column is worth. */
 export interface IrisOptions {
   /**
    * How many rows a column is worth, for the distance that decides the shape.

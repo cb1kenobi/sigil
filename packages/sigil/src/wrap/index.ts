@@ -19,6 +19,10 @@ export const DEFAULT_WIDTH = 80;
  */
 export const MAX_WIDTH = 100;
 
+/**
+ * What `terminalWidth()` reads to say how wide the terminal is: the stream, `COLUMNS`, a fallback,
+ * and a cap.
+ */
 export interface TerminalWidthOptions {
   /** The environment to read `COLUMNS` from. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
@@ -86,6 +90,10 @@ function positive(value: string | number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
 }
 
+/**
+ * How `wrap()` breaks a text: the width, the indentation, and whether a word too long for a line
+ * is broken.
+ */
 export interface WrapOptions {
   /**
    * Whether the text is what is left of a longer one after a row that ended where

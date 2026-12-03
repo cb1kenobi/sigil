@@ -80,6 +80,7 @@ export interface SignalSubtle {
   watched: typeof watched;
 }
 
+/** The shape of the `Signal` namespace: `State`, `Computed`, and the `subtle` functions. */
 export interface SignalNamespace {
   Computed: typeof Computed;
   State: typeof State;

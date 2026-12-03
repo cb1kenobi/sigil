@@ -116,6 +116,10 @@ interface Buffer {
   rows: string[][];
 }
 
+/**
+ * A terminal screen to replay output against, with scrollback, a viewport and a cursor, so a test
+ * asserts what a user would see.
+ */
 export class Screen {
   column = 0;
   /** Whether the cursor is hidden, so a test can assert who put it back. */

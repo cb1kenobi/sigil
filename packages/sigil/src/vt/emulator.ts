@@ -66,6 +66,7 @@ export interface EmulatorCursor {
   readonly y: number;
 }
 
+/** What `createEmulator()` takes: the columns and rows, and how much scrollback to keep. */
 export interface EmulatorOptions {
   /** Columns. Defaults to 80. */
   cols?: number;
@@ -202,6 +203,7 @@ function channel(n: number): number {
   return n >= 0 && n <= 255 ? n : -1;
 }
 
+/** A terminal emulator: the bytes a program wrote go in, and a grid of cells comes out. */
 export class Emulator {
   readonly #listeners: { [E in keyof EmulatorEvents]: Set<(...args: EmulatorEvents[E]) => void> } =
     { bell: new Set(), change: new Set(), reply: new Set(), title: new Set() };

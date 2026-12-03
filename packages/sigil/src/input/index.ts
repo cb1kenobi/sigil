@@ -288,6 +288,7 @@ export interface KeyEvent {
   readonly target: Element | undefined;
 }
 
+/** A function that handles one key event. */
 export type KeyHandler = (event: KeyEvent) => void;
 
 /**
@@ -306,6 +307,7 @@ export interface PasteEvent {
   readonly text: string;
 }
 
+/** A function that handles one paste. */
 export type PasteHandler = (event: PasteEvent) => void;
 
 /**
@@ -360,6 +362,7 @@ export interface MouseEvent {
   readonly y: number;
 }
 
+/** A function that handles one mouse event. */
 export type MouseHandler = (event: MouseEvent) => void;
 
 /**
@@ -389,6 +392,10 @@ export interface MouseSurface {
   readonly width: number;
 }
 
+/**
+ * What tracking the mouse takes: whether to report the pointer with nothing held, and the surface
+ * to translate a report against.
+ */
 export interface MouseOptions {
   /**
    * Whether to report the pointer with nothing held, which is what `:hover`
@@ -485,6 +492,7 @@ export interface KeyHold {
   release(): void;
 }
 
+/** The focus order of a tree: the focused element as a signal, and the ways to move it. */
 export interface FocusRing {
   /**
    * The focused element, as a signal.
@@ -535,6 +543,10 @@ export interface LeaderBindings {
   readonly key: string;
 }
 
+/**
+ * Routes keys, paste and mouse reports through the app's bindings, and then to the focused
+ * element.
+ */
 export interface InputRouter {
   /**
    * Adds an app-level binding, which sees every key before anything focused.
@@ -785,6 +797,10 @@ export interface InputRouter {
   stop(): void;
 }
 
+/**
+ * What `createInput()` takes: the terminal and its stdin, the root element, and whether to track
+ * the mouse and paste.
+ */
 export interface InputOptions {
   /**
    * Whether to track the mouse, and what to translate a report against.
