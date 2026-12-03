@@ -1456,6 +1456,23 @@ where the terminal says it can send it. **The key an app binds is `'shift+enter'
   `src/vt/keys.ts` re-encodes a key from what it _is_ and so hands a child the bytes a
   legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter; the
   child's own Kitty support is the `vt` ticket this one feeds.
+- **Whether it was granted is `InputRouter.keyboard`, a `State<boolean>` (SIG-859).**
+  The chat wanted to name the key that works in the terminal it is in, and nothing exposed
+  the answer: the router asks, pushes and forgets, and `Capabilities.keyboard` is the
+  probe's, which `runApp()` does not hand an app. The smallest thing that says it is one
+  field on the router the app already holds. It is a signal and not a getter because the
+  answer arrives after the first frame -- `sequence` is the same shape for the same reason
+  -- so a footer reading it is redrawn when the terminal answers, where a plain boolean read
+  at the first frame would say Alt-Enter in every terminal for ever. `true` is exactly "this
+  router pushed the mode": it is set where `hadKeyboard` is and back to `false` where the
+  pop is, so a terminal that never answers, an app that did not ask, and a stream that is
+  not a TTY are all `false`, which is the answer an app wants for "can I tell the user to
+  press Shift-Enter". What it does not say is that a terminal which sends `CSI 13;2u` for
+  another reason -- the user's own configuration, a multiplexer -- would also be heard:
+  decoding does not wait for it, and an app that names a key from this names the one it
+  knows works. It follows the router and not the screen, so it stays `true` across the
+  moment between leaving one screen and the push on the next that `Terminal.keyboardProtocol`
+  describes.
 - **What was not done.** `modifyOtherKeys` is decoded and **not requested**: it has no
   reliable query (`CSI ? 4 m` is answered by xterm and few others), and the terminals
   that speak only it are the ones the legacy fallback is already kind to. `ctrl+shift+a`

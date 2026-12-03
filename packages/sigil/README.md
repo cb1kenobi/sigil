@@ -4284,11 +4284,15 @@ one `onSubmit` and one history entry. There is no bracket or quote matching: wha
 finished line is belongs to the language.
 
 **`newline`** names a key that puts a line break in the line where Enter would run it:
-`newline: 'alt+enter'`. The line is cut at the caret and what was before it is held above,
+`newline: 'alt+enter'`, or a list of keys that each do it, `['shift+enter', 'alt+enter']`.
+The line is cut at the caret and what was before it is held above,
 as `isContinued` holds a row; the whole is still one `onSubmit` and one history entry.
 There is no default, because Shift-Enter is the same byte as Enter in a terminal without the
 Kitty keyboard protocol, and Alt-Enter is an escape and a return, which a terminal can send
-(Terminal.app and iTerm2 only with Option set to act as Meta or Esc+). The key must be one the
+(Terminal.app and iTerm2 only with Option set to act as Meta or Esc+). `'shift+enter'` fires
+only where the terminal was asked for the protocol (`runApp(App, { keyboard: true })`) and
+granted it, which `app.input.keyboard.get()` says, so list it beside `'alt+enter'` rather
+than instead of it. The key must be one the
 line does not already answer: the first binding wins, so `'enter'` or `'up'` here is never reached.
 Once a line is broken, the rows above are not editable: Up, Down and Backspace do not go back
 into them, and Ctrl-C clears the whole.

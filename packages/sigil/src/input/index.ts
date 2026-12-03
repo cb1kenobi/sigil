@@ -666,6 +666,19 @@ export interface InputRouter {
    */
   readonly hovered: Element | undefined;
   /**
+   * Whether the terminal granted the keyboard protocol, so `shift+enter` is a key of its
+   * own here and not Enter.
+   *
+   * `false` until the terminal has answered `InputOptions.keyboard`'s query, and
+   * `false` for good where it never does -- or where the option was not given, or where
+   * the terminal's own stream is not a TTY. A signal because the answer arrives after
+   * the first frame, and what an app wants it for is to *say* which key works, in a
+   * footer that has already been drawn. It is `true` once this router pushed the
+   * mode and `false` again on `stop()`, and it says nothing of a terminal that sends
+   * `CSI 13;2u` because somebody else asked it to: that decodes whatever this says.
+   */
+  readonly keyboard: State<boolean>;
+  /**
    * Declares a leader key, under which sequences are bound.
    *
    * @param key - One key, as a spec.
@@ -2707,6 +2720,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
   // that it is also what pops it. Later than the two above, because the answer is
   // the thing it waits for
   let hadKeyboard = false;
+  const keyboard = new State(false);
 
   let stopped = false;
 
@@ -2846,6 +2860,8 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     get hovered() {
       return hovering[0];
     },
+
+    keyboard,
 
     leader(key: string): LeaderBindings {
       const patterns = parseKeys(key);
@@ -3038,6 +3054,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
       if (hadKeyboard) {
         attempt(() => terminal.disableKeyboardProtocol());
       }
+      keyboard.set(false);
 
       // and the hover states go, without dispatching the leave a moving pointer
       // would have. Nothing will ever clear them otherwise -- the reports have
@@ -3088,6 +3105,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
         // answer, and a mode pushed after its `stop()` would be nobody's to pop
         if (flags !== undefined && !stopped) {
           hadKeyboard = terminal.enableKeyboardProtocol();
+          keyboard.set(hadKeyboard);
         }
       } catch {
         // a write that failed is a stream that is gone, which is the same answer

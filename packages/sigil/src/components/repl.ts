@@ -181,17 +181,20 @@ export interface ReplProps {
   maxItems?: number;
   /**
    * A key that puts a line break in the line, where Enter would submit it: `'alt+enter'`,
-   * spelled as `input.bind()` spells a key, and one key rather than a sequence.
-   * Without it the line has no key for one, and a line is several rows only by way of
+   * spelled as `input.bind()` spells a key, and one key rather than a sequence -- or a list
+   * of them, `['shift+enter', 'alt+enter']`, each answering the same way (SIG-859). Without
+   * it the line has no key for one, and a line is several rows only by way of
    * `isContinued()` (SIG-855).
    *
    * The line is cut at the caret, and what was before it is held above as a row of its
    * own, which is what `isContinued()` does at the end of one: the whole text is still
    * one history entry and one `onSubmit()`. Alt-Enter is the one that works in every
-   * terminal; a plain Shift-Enter arrives as Enter in most, and is not offered by default
-   * for that reason. A paste never takes this route -- its line breaks are spaces.
+   * terminal; a plain Shift-Enter arrives as Enter unless the terminal was asked for the
+   * keyboard protocol (`runApp({ keyboard: true })`) and granted it, so `'shift+enter'` is
+   * not offered by default and is listed beside `'alt+enter'` rather than instead of it.
+   * A paste never takes this route -- its line breaks are spaces.
    */
-  newline?: string;
+  newline?: readonly string[] | string;
   /**
    * Where the popup opens: `'below'` the line, the default, or `'above'` it (SIG-746).
    *
@@ -374,8 +377,12 @@ export function createRepl(props: ReplProps): ReplController {
   if (props.highlight !== undefined && typeof props.highlight !== 'function') {
     throw new TypeError('Expected a REPL highlight to be a function');
   }
-  if (props.newline !== undefined && typeof props.newline !== 'string') {
-    throw new TypeError('Expected a REPL newline to be a key name');
+  if (
+    props.newline !== undefined &&
+    typeof props.newline !== 'string' &&
+    !(Array.isArray(props.newline) && props.newline.every((key) => typeof key === 'string'))
+  ) {
+    throw new TypeError('Expected a REPL newline to be a key name or a list of them');
   }
   if (props.historySearch !== undefined && typeof props.historySearch !== 'boolean') {
     throw new TypeError('Expected a REPL historySearch to be a boolean');
@@ -493,7 +500,9 @@ export function createRepl(props: ReplProps): ReplController {
     keys.on('ctrl+s', () => forward(), { description: __`search forward`, priority: 1 });
   }
   if (props.newline !== undefined) {
-    keys.on(props.newline, () => breakLine(), { description: __`new line`, priority: 2 });
+    for (const key of typeof props.newline === 'string' ? [props.newline] : props.newline) {
+      keys.on(key, () => breakLine(), { description: __`new line`, priority: 2 });
+    }
   }
   keys.on(
     'right',

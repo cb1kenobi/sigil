@@ -72,7 +72,9 @@ words in your message and nothing else.
 | Key              | Does                                             |
 | ---------------- | ------------------------------------------------ |
 | Enter            | Send the message                                 |
-| Alt-Enter        | Start a new line in it                           |
+| Shift-Enter      | Start a new line in it, where the terminal can   |
+|                  | report it (see below)                            |
+| Alt-Enter        | Start a new line in it, in every terminal        |
 | Up, Down         | Walk the history, or the popup where one is open |
 | Tab              | Complete a command, or a model after `/model`    |
 | Escape           | Stop the reply that is arriving                  |
@@ -80,11 +82,14 @@ words in your message and nothing else.
 | Ctrl-D           | On an empty line, leave                          |
 | Ctrl-C           | Leave, with 130                                  |
 
-**Alt-Enter is the new line, and Shift-Enter is not**, because a terminal without the
-Kitty keyboard protocol sends Shift-Enter as the same byte as Enter, and sigil does
-not read that protocol yet: there is nothing for a binding to hear. Alt-Enter is an
-escape and a return, which every terminal can send. A terminal that can be told what to
-send for a key can be told to send those two for Shift-Enter, and then it works.
+**Shift-Enter is the new line where the terminal can report it**, and the line under the
+prompt says so. The chat asks the terminal for the Kitty keyboard protocol (kitty, Ghostty,
+WezTerm, foot, Alacritty, iTerm2), and when the terminal answers the footer changes from
+`Alt-Enter new line` to `Shift-Enter new line`. Where it does not answer -- Terminal.app,
+xterm, a multiplexer that does not pass extended keys through -- Shift-Enter is the same
+byte as Enter, and Alt-Enter is the new line: an escape and a return, which every terminal
+can send, though Terminal.app and iTerm2 send it only with Option set to act as Meta or
+Esc+. Alt-Enter keeps working where Shift-Enter does too.
 
 ## How it is made
 
