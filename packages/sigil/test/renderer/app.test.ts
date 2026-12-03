@@ -10,7 +10,7 @@ import { State } from '../../src/signals/index.js';
 import { Cascade, parseStylesheet } from '../../src/style/index.js';
 import { createTestTerminal, ctrl, KEYS, tick } from '../../src/testing/index.js';
 import { parseTheme } from '../../src/theme/index.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * `runApp()`: the seven steps every interactive program used to write by hand,
@@ -23,6 +23,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  */
 
 const apps: App[] = [];
+
+// a test terminal claims to be a TTY, and the report of a failed frame is colored by the
+// stream it goes to (SIG-822) -- so what the machine running the suite exports
+// (`GITHUB_ACTIONS`, `TERM`) would decide whether a stack arrives as text or as
+// styled lines. The tests that are about color say what they mean themselves
+beforeEach(() => {
+  vi.stubEnv('NO_COLOR', '1');
+});
 
 /** Runs an app over a test terminal, remembering it so a failed test still ends it. */
 function start(component: () => Element, opts: Parameters<typeof runApp>[1] = {}) {
@@ -38,6 +46,7 @@ afterEach(async () => {
     await app.exited;
   }
   process.exitCode = undefined;
+  vi.unstubAllEnvs();
 });
 
 describe('runApp()', () => {
@@ -989,6 +998,31 @@ describe('runApp()', () => {
     const said = term.lines.join('\n');
     expect(said).toContain('re cleanup broke');
     expect(said).toContain('re timer frame broke');
+  });
+
+  // SIG-822: the report was colored by asking `process.stderr`, which is not the
+  // stream an app on a terminal of its own writes to
+  describe('the color of a crash it reports', () => {
+    /** Fails the first frame with a plain `Error`, which is a crash and prints a stack. */
+    const crash = (): Element => {
+      const label = text('x');
+      label.onResize = () => {
+        throw new Error('styled frame broke');
+      };
+      return label;
+    };
+
+    it("should style a crash for the app's terminal, not for process.stderr", async () => {
+      // what makes a TTY colored, said here rather than inherited from the machine
+      vi.stubEnv('NO_COLOR', undefined);
+      vi.stubEnv('FORCE_COLOR', undefined);
+      vi.stubEnv('TERM', 'xterm-256color');
+      expect(process.stderr.isTTY).toBeFalsy();
+      const { app, term } = start(crash);
+
+      expect(await app.exited).toBe(1);
+      expect(term.output).toContain('\u001B[1;31mError: styled frame broke\u001B[22;39m');
+    });
   });
 
   // SIG-342: the default report trimmed with an unanchored `/[\r\n]+$/`, which is

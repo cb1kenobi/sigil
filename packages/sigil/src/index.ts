@@ -461,7 +461,10 @@ async function handleError(
 
   // the call's own, else what the run around it was told: a nested `main()` that names
   // none inherits, and a custom handler is handed the answer that is in force
-  const crashes = crashesSetting(opts) ?? runCrashes();
+  // and failing both, what the build said about the app: it is read off the schema
+  // object and not out of its `settings`, so a `settings` nobody could read is not
+  // what decides that a built app prints a stack
+  const crashes = crashesSetting(opts) ?? runCrashes() ?? builtCrashes(opts);
 
   if (typeof handler === 'function') {
     await handler(reported, { crashes, state });
@@ -517,6 +520,39 @@ function crashesSetting(opts: AppOptions): Settings['crashes'] {
     } catch {
       return undefined;
     }
+  }
+}
+
+/**
+ * The key `sigil build` writes what it baked for `Settings.crashes` under, on the schema
+ * object it hands `main()`. A `Symbol.for()` so that the generated entry, which is text,
+ * and this module agree on it without importing each other.
+ */
+const BUILT_CRASHES = Symbol.for('@ttylabs/sigil.builtCrashes');
+
+/**
+ * What a build said a crash prints, read from where an unreadable `settings` cannot
+ * take it away.
+ *
+ * `sigil build` bakes `'message'` into `schema.settings`, and `resolveSettings()` fails
+ * on a `settings` that is not an object -- so for exactly the app whose settings are
+ * broken, the answer the build gave was in the one place that could not be read, and
+ * the crash printed a stack to the people a built app exists to spare one. The same
+ * answer is written beside `settings`, as a data property of the object the generated
+ * entry made, which reading cannot throw on.
+ *
+ * It is the last place asked, after the settings, the schema's own `crashes` and the
+ * running call's: a default the build chose, which anything stated outranks.
+ *
+ * @param opts - The app options.
+ * @returns `'message'` or `'stack'` for a built app, `undefined` for one run from source.
+ */
+function builtCrashes(opts: AppOptions): Settings['crashes'] {
+  try {
+    const baked = (appSchema(opts) as Record<symbol, unknown> | undefined)?.[BUILT_CRASHES];
+    return baked === 'message' || baked === 'stack' ? baked : undefined;
+  } catch {
+    return undefined;
   }
 }
 
