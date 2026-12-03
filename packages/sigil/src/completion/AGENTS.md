@@ -2180,9 +2180,10 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   the schema marked by `hosted()` in `command-line.ts`, a `Symbol.for()` key so that
   two copies of the package agree, and the handler asks `isHosted(state.schema)`.
   Marked in `run()` rather than by `withReplCommands()`, because that is only applied
-  for a `session` and a host with its own `Repl()` has none. A nested `main()` over a
-  different schema inside a hosted line is not marked,
-  and that edge is left as it was.
+  for a `session` and a host with its own `Repl()` has none. A nested `main()` inside a hosted
+  line is marked only if it was handed `state.schema` itself: a command holding the
+  app's own schema object, which is the usual case, runs it unmarked, and `--live`
+  there still writes and exits. Measured, and left as it was.
   The test is in `test/components/command-line.test.ts`, and a run that does not come
   back is how it fails when the guard is removed.
 

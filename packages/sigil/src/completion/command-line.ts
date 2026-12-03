@@ -721,8 +721,8 @@ const HOSTED = Symbol.for('@ttylabs/sigil.hosted');
  * `commandLine().run()` hands `main()` this copy, so that a command which only
  * makes sense as its own process -- the `completion --live` query, which writes
  * to the real stdout and ends the process -- can tell it is not in one. The mark
- * is a symbol-keyed property: nothing that reads a schema by name sees it, and it
- * is carried across the copies `withReplCommands()` and a hook wrapper make.
+ * is a symbol-keyed property, so nothing that reads a schema by name sees it. It
+ * is applied last, over the copy the hook wrappers made.
  *
  * @param schema - The schema a line is run against.
  * @returns The marked copy.
