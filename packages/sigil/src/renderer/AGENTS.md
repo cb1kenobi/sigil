@@ -1163,6 +1163,113 @@ the entry it belongs to.
   ported would be a guess with nothing to check it against. `runWithOwner()` is
   the seam either will use, which is why it is public now.
 
+- **`render()` is split along the five seams that had a narrow interface, and the
+  rest is one closure on purpose until somebody has a reason** (SIG-788). It was
+  one function of 1,262 lines -- `index.ts` was 1,877 -- holding several state
+  machines that talked through shared `let`s, and nothing in it could be tested
+  without a terminal, a canvas, a restyler and a tree. It is 811 lines now, and
+  the five that came out each took an explicit context, a module of their own and
+  a test that builds no renderer, with the code moved verbatim so each comment
+  stayed with its rule. `SIG-398` did the same to `createInput()` (see "Input and
+  focus" in `src/input`), and the rule it recorded held here too: **list what each
+  one reads from the closure before choosing a context**, because the context is
+  that list and nothing the ticket would have guessed. What the closure held, and
+  what each read:
+
+  | state machine        | its state                                    | what it read from the closure                                                                                                                                                                  |
+  | -------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | the media context    | `refined`, `chosen`                          | `opts` (four options), `terminal`, `cascade`, and `disposed`/`failed`. It writes out through `publishMedia()` only: `restyler.touchMedia()`, `animator.touchMedia()`, `full`, `requestFrame()` |
+  | the frame timer      | `scheduled`, `timer`, `dueAt`, `last`        | `clock`, `frameMs`, `disposed`/`failed`, and `runFrame()` to call. `runFrame()` and `unmount()` each touched the timer's state directly                                                        |
+  | the error reporter   | `told`                                       | `onError`, and nothing else                                                                                                                                                                    |
+  | the layout           | `resized`                                    | `root`, `backend`, `terminal`, `autoHeight`, `autoWidth`                                                                                                                                       |
+  | the frame stats      | `stats`, `frames`, `excluded`                | `root`, `backend.canvas.stats`, `clock`, `gatherStats`, and what `settle()` had in hand                                                                                                        |
+  | the failure path     | `disposed`, `failed`                         | everything: the timer, both handler sets, `offResize`, `offCascade`, the scope and the scheduler and handler it saved, `owner`, `backend`, `terminal`                                          |
+  | the settle           | `full`, `repaint`, `sheetsMoved`, `settling` | everything the above read, and `selected`                                                                                                                                                      |
+  | the selection        | `selected`, `repaint`                        | the settle and the resize listener read both; a paint pass draws it                                                                                                                            |
+  | the two handler sets | `frameHandlers`, `disposeHandlers`           | `tell()`, `failTold()`, the stats, and the teardown                                                                                                                                            |
+
+  The first five came out:
+
+  - `media.ts` is **`createMedia()`**: the scheme chain, what a reply refined, the
+    raise-only rule for a level, and the rule that says whether something is a
+    _change_. Its context is `cascade`, `terminal`, `options` (the app's four, read
+    on every call and never copied), **`live()`** and **`changed()`**. `changed()` is
+    the one call back out and is told rather than asked, because what a moved
+    context implies -- a full re-match, the animator, `full`, a frame -- is the
+    renderer's and is the same for a resize, a scheme and a reply. `live()` is
+    `!disposed && !failed`, because those are `let`s and a value passed in would
+    freeze them.
+  - `frame-timer.ts` is **`createFrameTimer()`**: the pacing arithmetic, the rule
+    that a request wanting a frame sooner replaces the one pending, and the one
+    timer. Its context is `clock`, `frameMs`, `live()` and **`run(onTimer)`**. The
+    two other places that touched its state became two calls: `begin()` is what the
+    frame does as it starts (drop whatever was pending, note when it ran) and
+    `cancel()` is what the unmount does.
+  - `reporter.ts` is **`createReporter()`**: what `onError` threw for each error a
+    frame told it, the failure those make, and the two ways it is written when
+    nothing is on the stack to catch it. Its context is `onError` alone, which is
+    why it came out cleanest. `fail()` stays in the closure: it ends the renderer,
+    and gives the screen back before asking this to say why.
+  - `layout-pass.ts` is **`createLayoutPass()`**: sizing an auto canvas from its
+    content and arranging into it, and the `resized` set that is cleared at the
+    top of it. Its context is `backend`, `terminal`, the two `auto` flags and
+    **`root()`**, which is a function because the tree does not exist when the
+    pass is built.
+  - `frame-stats.ts` is **`createFrameStats()`**: the frame count, the excluded
+    subtrees and the one walk. Its context is `canvasStats()`, `clock`, `gather` and
+    `root()`. `FrameStats` itself stays in `index.ts`, where it is documented and
+    exported, and this imports it as a type, which is the cycle `selection.ts`
+    already has.
+
+  **The names survive in `render()`** as aliases of what came out --
+  `requestFrame`, `publishMedia`, `readMedia`, `layoutInto`, `tell`, `report` and
+  the rest -- so every entry in this tree and the others that says "`publishMedia()`
+  does ..." is still a name that can be found in the function it describes, and a
+  reader is sent to the module by the alias's definition. Prose that names where
+  one is written is the thing to update if it moves again.
+
+  What stays is deliberate and is the follow-up list rather than an oversight.
+  **The failure path** (`fail()`, `release()`, `teardown()`, `unmount()`) touches
+  everything in the table above and a context for it would be the closure's
+  own variables handed over one at a time. **The settle** (`settle()`, `animate()`,
+  `drainMarks()`, `runFrame()`) is the closure's spine: it reads nearly every `let`,
+  and `animate()` closes over `sheetsMoved`, which the cascade listener sets from
+  outside. **The selection** is two `let`s and a few lines read by the settle and
+  the resize listener, and its interface would be wider than the code. **The
+  handler sets** are a `Set` and a loop that calls `tell()`. Taking any of these out
+  now would be a new way to say what the closure already says.
+
+  **Not edited: `renderer.test.ts` and the rest of `test/renderer`**, which are the
+  proof the move changed nothing -- 434 tests pass unchanged. The five new files
+  pin the units' own contracts: `media.test.ts`, `reporter.test.ts`,
+  `frame-timer.test.ts`, `frame-stats.test.ts` and `layout-pass.test.ts`, each
+  sabotaged (see below). Two things were measured rather than assumed. **Cost**: the
+  system monitor's stress workload, interleaved before and after on a shared
+  machine, is frame p50 4.11 to 4.31 ms before and 4.10 to 4.31 ms after, with the
+  p99 inside the same spread -- the extra call a request or a record costs is not
+  visible. **Size**: the renderer entry is 36 modules and 185,911 B before and
+  186,975 B after, 1,064 B for five factories' return objects, far from the ceiling
+  in `test/dist.test.ts`.
+
+  What each test is not vacuous about, by the sabotage that fails it. In
+  `media.ts`: swapping `chosen` and the app's scheme fails two; recording a reply's
+  scheme only where it differs fails "remember a scheme that agreed"; dropping the
+  `level > 0` re-check fails "judge raise-only against the level on screen", and
+  `>=` for `>` fails "not publish a level the screen already has", which are the two
+  halves of "asked again after the await". In `frame-timer.ts`: dropping the
+  `clearTimeout` of the replaced timer, `cancel()` leaving `scheduled` set, and
+  `begin()` not noting `last` each fail one. In `reporter.ts`: `failTold()` taking
+  the last throw instead of the first, `tell()` rethrowing, and `report()` ending its
+  loop at the first throw each fail. **Two survive and are recorded rather than
+  hidden.** `Math.min(offered, ...)` on an auto width is not reached by any
+  input found: the measure is offered `offered` and no fixture came back wider, so
+  the clamp is defence and the test for the screen's height is the one that pins
+  its neighbour. And
+  `reporter.clear()` at the end of `runFrame()` is unobservable from a renderer, as
+  it was before the move: a non-empty `told` means the frame is about to fail, and a
+  renderer that has failed runs no further frame -- so it is declared, the way
+  `frameStats.clear()` is, and pinned on the unit only.
+
 #### Whether the explicit control flow is tolerable, and what the answer is worth
 
 SIG-78 asked whether `Show` and `For` in place of an `if` and a `.map()` are
