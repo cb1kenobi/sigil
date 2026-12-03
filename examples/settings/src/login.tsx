@@ -16,11 +16,11 @@
 
 import type { Account } from './account.ts';
 import { type Login, LOGIN_CHECKS } from './checks.ts';
-import { createForm, touchOnLeave } from './form.ts';
 import { Problem } from './rows.tsx';
 import { type ModalHandle, type ModalHost, openModal } from '@ttylabs/sigil/components/modal';
 import { TextField } from '@ttylabs/sigil/components/text-field';
 import type { Element } from '@ttylabs/sigil/element';
+import { createForm, touchOnLeave } from '@ttylabs/sigil/form';
 import type { InputRouter } from '@ttylabs/sigil/input';
 import { State } from '@ttylabs/sigil/signals';
 

@@ -1271,8 +1271,13 @@ function sameKeys(a: readonly unknown[], b: readonly unknown[]): boolean {
  * `flex-shrink: 0` is load bearing and is the entry in `wireRows()`'s own note.
  * The height is written by the sync rather than declared here, because it is what
  * changes on every window.
+ *
+ * Exported for the markdown viewer, which windows by pieces of unequal height and
+ * so cannot use `rows` -- and which needs the same two boxes, with the same
+ * declaration, rather than a copy of a line a measurement says everything rests
+ * on. Not in the subpath: it is a part, not a component.
  */
-function spacer(): Element {
+export function spacer(): Element {
   return box({ class: 'sigil-scroll-spacer', 'flex-shrink': 0, height: 0 });
 }
 

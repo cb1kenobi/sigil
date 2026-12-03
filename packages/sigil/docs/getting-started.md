@@ -291,7 +291,7 @@ export default {
 
 ```ts
 // src/commands/db/migrate.ts
-import { command } from '@ttylabs/sigil';
+import { CLIError, command } from '@ttylabs/sigil';
 
 export default command({
   desc: 'Run pending migrations',
@@ -301,7 +301,7 @@ export default command({
 
   run({ argv }) {
     if (argv.to < 1) {
-      throw Object.assign(new Error(`There is no version ${argv.to}`), { exitCode: 2 });
+      throw new CLIError(`There is no version ${argv.to}`, { exitCode: 2 });
     }
     process.stdout.write(`Migrating to version ${argv.to}\n`);
   },
@@ -335,11 +335,14 @@ Two things to notice:
   mean the _option_ must be given, not only that it takes a value. This is
   different from Commander and yargs. Use `[version]` for an option that is
   optional but takes a value, as `--env` does.
-- **A thrown error is the command's failure.** `main()` prints its message and
-  sets the exit code. The exit code is 1 unless the error has an integer
-  `exitCode` property, as this one does, so `my-cli db migrate --to 0` exits
-  with 2. A mistake in how the program was run, such as a missing argument, is
-  a `UsageError` and exits with 2 too.
+- **A `CLIError` is a failure you meant to report.** `main()` prints its message,
+  with no stack, and sets the exit code. The exit code is 1 unless the error was
+  given an `exitCode`, as this one is, so `my-cli db migrate --to 0` exits with 2.
+  A mistake in how the program was run, such as a missing argument, is a
+  `UsageError`, a `CLIError` of its own, and exits with 2 too. Anything else that
+  is thrown is a crash: from source `main()` prints its stack, and a built app
+  prints one generic line (`sigil build` bakes that in), so throw a `CLIError`
+  for what you want a user to read.
 
 `db` has no `run`, so naming it lists what is under it.
 

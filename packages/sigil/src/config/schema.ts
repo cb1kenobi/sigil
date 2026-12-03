@@ -1,4 +1,5 @@
 import { __ } from '../i18n/index.js';
+import { CLIError } from '../util/cli-error.js';
 import { envValue } from '../util/env-value.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { assertChoices, checkValue, DATA_TYPES, transformValue } from '../util/transform.js';
@@ -173,7 +174,7 @@ function coerceSetting(value: Record<string, unknown>, it: Setting, where: strin
       // scalar there is a mistake worth reporting -- and the environment layer
       // below still wraps, for the parser's reason
       if (!Array.isArray(at)) {
-        throw new Error(__`Expected a list of values`);
+        throw new CLIError(__`Expected a list of values`);
       }
       // through `copyValue()` because a coercion is the **third** door of the
       // prototype guard: `type: 'json'` turns a string into an object, and an
@@ -189,7 +190,7 @@ function coerceSetting(value: Record<string, unknown>, it: Setting, where: strin
     assertChoices(it.setting.choices, one, settingLabel(it.path));
     writePath(value, it.parts, copyValue(one, where));
   } catch (e: unknown) {
-    throw new Error(
+    throw new CLIError(
       __`Invalid value for "${escapeControls(it.path)}" in ${escapeControls(where)}: ${(e as Error).message}`
     );
   }

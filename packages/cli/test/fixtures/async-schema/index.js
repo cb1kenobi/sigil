@@ -8,14 +8,20 @@
 // of its own; `null` resolves to something that is not a schema; `getter`
 // carries a getter that throws when the entry spreads the schema; and `rethrow`
 // asks `main()` to rethrow its own errors with `errorHandler: false`, which has
-// to stay a rejection rather than be rendered by the entry. `throwing.js`
+// to stay a rejection rather than be rendered by the entry; `crash` rejects with
+// a plain `Error`, which is a crash rather than a refusal. `throwing.js`
 // beside this is the sync function that throws.
+import { CLIError } from '@ttylabs/sigil';
+
 export default async () => {
   const mode = process.env.ASYNC_SCHEMA;
 
   await Promise.resolve();
   if (mode === 'reject') {
-    throw Object.assign(new Error('schema rejected'), { exitCode: 4 });
+    throw new CLIError('schema rejected', { exitCode: 4 });
+  }
+  if (mode === 'crash') {
+    throw new Error('schema crashed');
   }
   if (mode === 'null') {
     return null;
@@ -25,7 +31,7 @@ export default async () => {
     // and a second would be two schemas in one module
     return {
       get settings() {
-        throw new Error('getter threw');
+        throw new CLIError('getter threw');
       },
     };
   }

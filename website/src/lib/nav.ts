@@ -1,4 +1,5 @@
 import { COMPONENTS_HREF, FAMILIES, familyHref, type FamilyId } from './components.ts';
+import { MODULES_HREF, MODULE_GROUPS, moduleGroupHref, type ModuleGroupId } from './modules.ts';
 
 /**
  * The site's top-level sections: what the header's nav and the phone menu list,
@@ -123,7 +124,17 @@ export interface SidebarLink {
 /** A labelled group of links in the sidebar. */
 export interface SidebarSection {
   /** What the section is, for a key and for a test; not shown. */
-  id: 'docs' | 'parser' | 'cli' | 'components' | 'about' | 'all-components' | FamilyId;
+  id:
+    | 'docs'
+    | 'parser'
+    | 'cli'
+    | 'components'
+    | 'modules'
+    | 'about'
+    | 'all-components'
+    | 'all-modules'
+    | FamilyId
+    | ModuleGroupId;
   /** Shown over the links; none for a section that is one link back. */
   label?: string;
   links: SidebarLink[];
@@ -164,6 +175,15 @@ export function sidebarSections(source: SidebarSource): SidebarSection[] {
         { label: 'All components', href: COMPONENTS_HREF },
       ],
     },
+    {
+      id: 'modules',
+      label: 'Modules',
+      links: [
+        // the groups, as the index's sections, from the one list of them
+        ...MODULE_GROUPS.map((group) => ({ label: group.title, href: moduleGroupHref(group.id) })),
+        { label: 'All modules', href: MODULES_HREF },
+      ],
+    },
     { id: 'about', label: 'About', links: [{ label: 'What is sigil?', href: ABOUT_HREF }] },
   ];
 }
@@ -198,6 +218,31 @@ export function componentSidebar(
         },
         family,
       ]
+    : undefined;
+}
+
+/**
+ * The sidebar on a module's page: back to the index, and the module's group with
+ * the module marked.
+ *
+ * `componentSidebar()` for the modules, for the same reason: a reader on `trash`
+ * is choosing between the system modules, and the rest is a click away through
+ * "All modules" and the header.
+ *
+ * @param groups - Each group's modules, as `docsSidebar.ts` builds them.
+ * @param pathname - The current path.
+ * @returns The scoped sidebar, or nothing for a page that is not a module's.
+ */
+export function moduleSidebar(
+  groups: readonly SidebarSection[],
+  pathname: string
+): SidebarSection[] | undefined {
+  const group = groups.find((section) =>
+    section.links.some((link) => isCurrentLink(link, pathname))
+  );
+
+  return group
+    ? [{ id: 'all-modules', links: [{ label: '← All modules', href: MODULES_HREF }] }, group]
     : undefined;
 }
 

@@ -546,3 +546,77 @@ the entry it belongs to.
   The fix for a component's method is usually not in the method: SIG-321's three
   leaks were in the renderer and in this drain, and the renderer's half is under
   "A root and a frame run untracked" in `src/renderer/AGENTS.md`.
+
+### A resource: an async value, built on the graph and not in it
+
+`resource()` (`src/signals/resource.ts`) and the renderer's `createResource()`
+(SIG-532) are a key, a load that runs from it, and the last thing the load said.
+Nothing in `graph.ts` knows about them: the proposal's graph is synchronous on
+purpose, switching to a native `Signal` is an import change, and a resource is
+three `Computed`s over one `State` plus one effect, so it moves with whichever
+graph is underneath. The decisions, each of which was a "to settle" on the ticket:
+
+- **Two functions, not one.** `resource(() => key, (key, signal) => load)`, not
+  `asyncComputed(async (signal) => ...)`. An async body tracks what it reads
+  before its first `await` and nothing after, which is the trap `refuseAsync()`
+  exists for on effects, and it fails the same way: a read after the `await`
+  works until the day it changes and nothing re-runs. The key function is
+  synchronous, so tracking is exactly what it reads, and the load is `untrack`ed
+  so that a signal it happens to read cannot start another load. Refused rather
+  than offered beside the other: two spellings of one primitive is how one of
+  them comes to be the one people write.
+- **A read before the first value is the initial value, never a throw.**
+  `undefined`, or `{ initial }`, typed accordingly (`Resource<V | undefined>`
+  without one). A "not ready" error a `<Loading>` boundary catches was the third
+  option and is not built: it needs the boundary to mean anything, the examples
+  get their value from `pending()` and the held value alone, and an error a
+  reader has to know to catch is a worse default than a value it can ignore.
+  `<Loading>` is a follow-up and can be written over `pending()` without a change
+  here.
+- **`get()` rethrows the last error and `error()` reads it without the throw.**
+  The error is kept like a `Computed`'s, held until the next load settles rather
+  than cleared when it starts -- a held error is the same rule as a held value --
+  and `pending()` is what says one is running. A rejection with `undefined` is
+  replaced by an `Error`, because `error() !== undefined` is how a caller asks.
+  An effect that has to react to a failure reads `error()`, which notifies by
+  `Object.is` -- two failures with one primitive reason are one change; one that reads
+  `get()` in a tracked scope is being handed a throw, as it would be by a
+  `Computed`.
+- **A superseded load never reports, and "superseded" is one fact.** Each run of
+  the effect owns one `AbortController`, and the effect's cleanup aborts it, which
+  runs before the next run and at disposal. A load that lands is the answer only
+  if its controller was not aborted, so there is no counter, no token and no
+  `disposed` flag: aborted is exactly superseded or disposed -- plus one more
+  test, because the effect that aborts runs up to a frame after the key changed
+  under the renderer: a load that lands in that gap is dropped if the key has
+  moved on from the one it started with (`moved()`, which reads the key
+  untracked), found in review. `pending()` is still `false` in that gap, since
+  nothing has started the next load. It is dropped
+  whether it resolved, rejected -- `AbortError` included -- or never looked at
+  the signal. The signal fires on a load that has already finished too, when it
+  is superseded or the owner goes; the loader may hold it past its own promise,
+  as a response body read later does.
+- **The effect is the caller's to choose, which is how it is owned.**
+  `signals` sits below the owner tree and cannot import it, so `resource()` takes
+  `{ effect }` and defaults to the module's `effect()`, and `createResource()` is
+  that with `createEffect()`: the load starts in the app's own scope, under its
+  scheduler and error handler, and the owner's disposal disposes it. A resource
+  made with the default effect and no owner is the caller's to `dispose()`.
+- **No `refetch()`, and the same key does not load again.** The key is a
+  `Computed` read with `Object.is` (or `{ equals }`), so a key that recomputes to
+  the same value starts nothing. To load again, make the key a new value: an
+  object built per request, or a counter in the key. A method would be a second
+  way to start a load that has to agree with the first about what is pending.
+- **A disposed resource is frozen, not reset.** It keeps its held value, its
+  error and whatever `pending()` said, and starts nothing: the owner it belonged
+  to is gone, and writing three signals on the way out is work for readers that
+  are going too.
+- **Not done:** the git client's diff loads, which are serialised through one
+  `queue()` so that two gits never write one index -- a resource would run beside
+  that queue rather than in it -- and the autocomplete race of SIG-529, which is a
+  component's own `onSearch` rather than a resource's. Both are follow-ups.
+
+The acceptance test is `examples/file-manager`: its `opening` token, its
+`reading`/`again` loop and the `disposed` checks after every `await` in the reads
+are gone. What is left of `disposed` there guards a toast and the change chain,
+which are not reads. Pinned in `test/signals/resource.test.ts`.

@@ -42,7 +42,7 @@
 
 import { word } from '../shell.ts';
 import { displayPath, type Diagnostic, type Severity } from './diagnostic.ts';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -154,7 +154,7 @@ export function typeCheck(options: TypeCheckOptions): TypeCheckResult {
   // naming: left to the spawn it comes back as a non-zero exit with "Cannot
   // find module" on stderr, which reads as the app failing to type-check
   if (options.tsc !== undefined && !existsSync(options.tsc)) {
-    throw new Error(`Failed to run the type checker at ${shownPath(options.tsc)}: no such file`);
+    throw new CLIError(`Failed to run the type checker at ${shownPath(options.tsc)}: no such file`);
   }
 
   const tsc = options.tsc ?? findTsc(cwd);
@@ -185,14 +185,14 @@ export function typeCheck(options: TypeCheckOptions): TypeCheckResult {
   // with a space in it -- a Windows profile directory, often -- is two
   // arguments to the shell it is pasted into
   if ((run.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS') {
-    throw new Error(
+    throw new CLIError(
       `The type checker at ${shownPath(tsc)} printed more than ${formatBytes(limit)} on one stream, which is more than the build reads, and was stopped; run \`tsc --noEmit -p ${rerun(cwd, project)}\` in ${shownPath(cwd)} to see what it found`
     );
   }
 
   // Node's own sentence, which names the file it failed to start as it stands
   if (run.error) {
-    throw new Error(
+    throw new CLIError(
       `Failed to run the type checker at ${shownPath(tsc)}: ${escapeControls(run.error.message)}`
     );
   }

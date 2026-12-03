@@ -1387,6 +1387,22 @@ export interface Settings {
   allowUnknownOptions?: boolean;
   assertCwd?: boolean;
   /**
+   * What the built-in error handler prints for a crash: an error that is not a
+   * `CLIError`, which is to say one nobody meant the user to read.
+   *
+   * - `'stack'`: the error's own name, message and stack, styled, with the frames
+   *   inside `node:` and `node_modules` dimmed and the `cause` chain beneath.
+   * - `'message'`: one generic line and no stack, which is what a person running
+   *   a built app is owed -- and the line says how to get the rest
+   *   (`DEBUG=sigil:error`).
+   *
+   * Unset, an app run from source prints the stack, and `sigil build` bakes
+   * `'message'` into the app it writes, so a built app does not. `crashes` in
+   * `sigil.json` changes what is baked. A `CLIError` is never a crash, so this has
+   * no say over `UsageError` or any error an app throws on purpose.
+   */
+  crashes?: 'message' | 'stack';
+  /**
    * How `main()` deals with an error thrown by `parse()` or by the matched
    * command's `run()`.
    *
@@ -1423,8 +1439,17 @@ export interface Settings {
  * reads the matched command off `state` to print the relevant usage line.
  */
 export interface ErrorContext {
+  /**
+   * What a crash prints, as `Settings.crashes` resolved it. Absent is `'stack'`.
+   */
+  crashes?: 'message' | 'stack';
   /** The parse state, when parsing got far enough to produce one. */
   state?: ParseState;
+  /**
+   * The stream the rendered error is bound for, which is what says whether a
+   * stack may be colored. Absent, `process.stderr`.
+   */
+  stderr?: { readonly isTTY?: boolean; write(text: string): unknown };
 }
 
 /**

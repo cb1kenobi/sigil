@@ -63,7 +63,7 @@ import { writeDiagnostics, writeSummary } from '../report.ts';
 import { word } from '../shell.ts';
 import { appRuns } from './_inspect.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
 import { commandSurface, inputSchemasJson } from '@ttylabs/sigil/reference';
 import { readFileSync } from 'node:fs';
@@ -285,7 +285,7 @@ const reference: AnyCommand = command({
     // refused before the app is loaded, since nothing it says changes the answer:
     // each is an artifact of its own and `--out` names one destination
     if ([argv.json, argv.jsonSchema, argv.skill].filter(Boolean).length > 1) {
-      throw new Error(
+      throw new CLIError(
         'Choose one of --json, --json-schema and --skill: each is an artifact of its own.'
       );
     }
@@ -300,8 +300,19 @@ const reference: AnyCommand = command({
     // one file rather than a directory of them, which is what decides how
     // `--out` is read below
     const json = form === 'json' || form === 'json-schema';
-    const { app, schema } = await loadAppSchema({ cwd, entry: argv.entry as string | undefined });
-    const surface = await commandSurface(schema);
+    // what the app's own code or declaration refuses while it is read is this
+    // command's answer -- `sigil reference` could not describe the app, and the
+    // reason is the sentence -- and not a crash in the toolchain, whatever class
+    // the app threw it as (SIG-602). The original is the `cause`
+    let loaded: Awaited<ReturnType<typeof loadAppSchema>>;
+    let surface: Awaited<ReturnType<typeof commandSurface>>;
+    try {
+      loaded = await loadAppSchema({ cwd, entry: argv.entry as string | undefined });
+      surface = await commandSurface(loaded.schema);
+    } catch (err) {
+      throw err instanceof CLIError ? err : new CLIError(errorMessage(err), { cause: err });
+    }
+    const { app } = loaded;
     const document = (): string =>
       form === 'json-schema' ? inputSchemasJson(surface) : snapshotJson(surface);
 
@@ -322,7 +333,7 @@ const reference: AnyCommand = command({
 
     if (named === undefined) {
       if (argv.check) {
-        throw new Error(
+        throw new CLIError(
           form === 'json-schema'
             ? 'Nothing to check: name a destination with --out.'
             : `Nothing to check: name a destination with --out, or set "reference": { "${
@@ -348,7 +359,7 @@ const reference: AnyCommand = command({
     const files: ReferenceFile[] = json
       ? [{ body: document(), file: basename(dest) }]
       : form === 'skill'
-        ? skillFiles(surface, { schemaCommand: schema.schema !== false })
+        ? skillFiles(surface, { schemaCommand: loaded.schema.schema !== false })
         : referencePages(surface).map(({ body, file }) => ({ body, file }));
     const dir = json ? dirname(dest) : dest;
 
@@ -382,7 +393,7 @@ const reference: AnyCommand = command({
 
       // the manifest's name, or the root, as `failure()` names them: `main()`
       // prints this as it stands (SIG-457)
-      throw new Error(
+      throw new CLIError(
         `The command reference is ${changes.length} file${
           changes.length === 1 ? '' : 's'
         } out of date in ${escapeControls(app.manifest.name ?? app.root)}`

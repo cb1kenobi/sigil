@@ -47,7 +47,7 @@ Here is a command to test. It adds up its arguments:
 
 ```ts
 // src/commands/sum.ts
-import { command } from '@ttylabs/sigil';
+import { CLIError, command } from '@ttylabs/sigil';
 
 export default command({
   desc: 'Add numbers up',
@@ -59,7 +59,7 @@ export default command({
   run({ argv }) {
     const total = argv.numbers.reduce((sum, n) => sum + n, 0);
     if (argv.max !== undefined && total > argv.max) {
-      throw Object.assign(new Error(`${total} is over the limit of ${argv.max}`), { exitCode: 2 });
+      throw new CLIError(`${total} is over the limit of ${argv.max}`, { exitCode: 2 });
     }
     process.stdout.write(`${total}\n`);
   },

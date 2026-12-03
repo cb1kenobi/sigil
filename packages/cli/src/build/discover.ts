@@ -75,7 +75,7 @@ import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
 import type { ResolvedCommand } from './tree.ts';
 import { physicalPath } from '@ttylabs/sigil/config';
-import { errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   defaultTypeMessage,
   descReturnMessage,
@@ -194,7 +194,7 @@ export function discoverApp(cwd: string, options: DiscoverOptions = {}): Discove
   // asked first, because every error after this one would be a worse version
   // of the same message
   if (!manifest.dependencies.includes(RUNTIME)) {
-    throw new Error(
+    throw new CLIError(
       `${escapeControls(displayPath(manifest.path))} does not depend on ${RUNTIME}, so there is no sigil app here to check`
     );
   }
@@ -204,7 +204,7 @@ export function discoverApp(cwd: string, options: DiscoverOptions = {}): Discove
     : findEntry(root, readManifestEntries(manifest.path));
 
   if (!entry) {
-    throw new Error(
+    throw new CLIError(
       `No entry module found in ${escapeControls(displayPath(root))}. Looked for ${ENTRY_NAMES.map((name) => `${name}.*`).join(', ')} and what the manifest names; pass --entry to name one`
     );
   }
@@ -226,7 +226,7 @@ export function readManifest(root: string): AppManifest {
   try {
     raw = readFileSync(path, 'utf-8');
   } catch {
-    throw new Error(
+    throw new CLIError(
       `No package.json in ${escapeControls(displayPath(root))}; sigil runs from an app's root`
     );
   }
@@ -235,7 +235,7 @@ export function readManifest(root: string): AppManifest {
   try {
     json = JSON.parse(raw) as Record<string, unknown>;
   } catch (e: unknown) {
-    throw new Error(
+    throw new CLIError(
       `Failed to parse ${escapeControls(path)}: ${escapeControls((e as Error).message)}`
     );
   }
@@ -329,7 +329,7 @@ function resolveEntry(root: string, entry: string): string {
   const path = isAbsolute(entry) ? entry : resolve(root, entry);
 
   if (!isFile(path)) {
-    throw new Error(`Entry module not found: ${escapeControls(displayPath(path))}`);
+    throw new CLIError(`Entry module not found: ${escapeControls(displayPath(path))}`);
   }
 
   return path;

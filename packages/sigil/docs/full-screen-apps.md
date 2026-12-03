@@ -360,8 +360,10 @@ every change of the items moves the cursor to the last row. Moving off the last
 row stops following, and so does scrolling it out of view, so a reader is not
 pulled back down while reading. End, or a move back onto the last row, starts it
 again. Pass a `State<boolean>` as `tail` to show "following" or "paused": the
-list writes it as the reader moves, and the app can write it too. The [log
-browser](../../../examples/log-browser) follows a log of 50,000 lines this way.
+list writes it as the reader moves, and the app can write it too. A log of lines
+nobody selects wants a pager instead, whose `tail` is the same idea over a
+window: the [log browser](../../../examples/log-browser) follows a log of 50,000
+lines that way.
 
 **A tree.** [`TreeListView`](../src/components/tree-list-view.ts) is a list of a
 tree's open rows. Right opens a closed branch. Left closes an open branch, or
@@ -397,6 +399,13 @@ out as a patch of its own, which is how the
 [git client](../../../examples/git-client) stages a single hunk. With `lines`, Enter
 takes the cursor inside the hunk, `x` picks lines, and `hunkLinesPatch()` writes
 just those as a patch, which is how it stages part of one.
+
+**A Markdown document.** [`MarkdownViewer`](../src/components/markdown-viewer.ts) shows
+one in a scrolling pane, and builds only the part in view, so a long README or a
+changelog costs a screenful: a list is taken apart into its items, and the pieces in
+sight are all that is built. It is what the [editor](../../../examples/editor)'s
+preview is, and it follows a `source` that changes as it is typed. `markdownView()`
+is the whole document at once, for a width.
 
 **A treemap.** [`Treemap`](../src/components/treemap.ts) draws a tree of sizes
 as nested rectangles, each as big as its share, so the largest items stand out

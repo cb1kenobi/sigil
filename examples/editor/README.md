@@ -70,15 +70,18 @@ it; Alt-Backspace still deletes a word.
   area moves its caret there and scrolls it into view, and the footer's
   `Ln 12, Col 1` follows, because both read that one state. A number past the
   last line goes to the last.
-- **The preview.** `markdownView()` at the width its pane is given, with code
-  blocks highlighted by the same lexer, rebuilt when the source changes. Its edge
-  drags, and the palette hides it.
+- **The preview.** `MarkdownViewer` at the width its pane is given, with code
+  blocks highlighted by the same lexer, read again when the source changes. It
+  builds only the part in view, so a key costs a screenful however long the file
+  is, and it keeps its place while you type. Its edge drags, and the palette hides
+  it.
 
 ## What it costs
 
 Typing, measured on arm64 macOS as of this change: a key into the text area and
 the frame that draws it, the median of forty, at 160 by 45. Opening is reading
-the file and drawing its first frame.
+the file and drawing its first frame. The Markdown rows have the preview showing,
+and were measured again for SIG-468; the rest are SIG-296's.
 
 | File                                      | Open   | A key   |
 | ----------------------------------------- | ------ | ------- |
@@ -86,20 +89,28 @@ the file and drawing its first frame.
 | TypeScript, 5,000 lines                   | 11 ms  | 4.5 ms  |
 | TypeScript, 50,000 lines (3.3 MB)         | 40 ms  | 29.5 ms |
 | The same 50,000 lines as `.txt`           | 11 ms  | 2.3 ms  |
-| Markdown, 2 kB (this repository's README) | 16 ms  | 6.4 ms  |
-| Markdown, 12 kB, preview drawn live       | 34 ms  | 29.9 ms |
-| Markdown, 51 kB, preview after a pause    | 136 ms | 44.5 ms |
-| Markdown, 919 kB, too long to preview     | 20 ms  | 7.4 ms  |
+| Markdown, 2 kB (this repository's README) | 21 ms  | 5.3 ms  |
+| Markdown, 51 kB                           | 34 ms  | 8.4 ms  |
+| Markdown, 136 kB                          | 40 ms  | 11 ms   |
+| Markdown, 255 kB                          | 43 ms  | 14.6 ms |
+| Markdown, 919 kB                          | 100 ms | 38.7 ms |
+| Markdown, 1.3 MB                          | 120 ms | 51 ms   |
 
-The two costs that dominate are named rather than worked around. A highlighted
-50,000-line file spent nearly all of its 29.5 ms highlighting the whole value
-again, which the plain-text line beside it shows; that was before SIG-382, and the
-text area now lexes only the lines an edit changed for TypeScript, JavaScript, JSON,
-YAML and a diff -- the table is as it was measured, and Markdown and shell files
-are still read whole. A preview costs what its element count costs, on every key and not
-only when it is rebuilt, because a frame lays the whole tree out again once a
-text in it changes. So the preview is drawn as it is typed up to 16 kB, after
-200 ms without a key past that, and not at all past 256 kB.
+The cost that dominated a source file is named rather than worked around. A
+highlighted 50,000-line file spent nearly all of its 29.5 ms highlighting the
+whole value again, which the plain-text line beside it shows; that was before
+SIG-382, and the text area now lexes only the lines an edit changed for
+TypeScript, JavaScript, JSON, YAML and a diff -- the table is as it was measured,
+and Markdown and shell files are still read whole.
+
+A preview used to cost what its element count cost, on every key and not only when
+it was rebuilt, because a frame lays the whole tree out again once a text in it
+changes: 105 ms beside the 51 kB file, which is why it waited 200 ms for a pause
+past 16 kB and refused a file past 256 kB. It builds the part in view now, so what
+is left per key is reading the Markdown again -- a few milliseconds a hundred
+kilobytes -- and the preview is drawn as it is typed at any size, up to 2 MB. A
+key is 51 ms at 1.3 MB and about 200 ms at 3.9 MB, so 2 MB, about 100 ms, is where
+the preview says it is too long instead.
 
 ## Layout
 
@@ -111,7 +122,7 @@ text in it changes. So the preview is drawn as it is typed up to 16 kB, after
 | `src/documents.ts`  | A document: its text, what was saved, dirty, its tab label                  |
 | `src/palette.ts`    | The command palette, in a dialog                                            |
 | `src/go-to-line.ts` | The dialog that asks Go to line for a line number                           |
-| `src/preview.ts`    | The Markdown preview, in a scroll box                                       |
+| `src/preview.ts`    | The Markdown preview, a `MarkdownViewer`                                    |
 | `src/workspace.ts`  | `WorkspaceContext`: the directory, and reading and writing a file           |
 | `test/`             | The editor over a test terminal, against a directory each test makes        |
 

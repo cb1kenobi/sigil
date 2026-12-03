@@ -1,10 +1,12 @@
 /**
  * An error that is about what the person at the keyboard typed.
  *
- * A leaf module with no imports, so the parser, the error handler and the
- * published entry can all ask it without a cycle. `@ttylabs/sigil` and
- * `@ttylabs/sigil/error-handler` publish it.
+ * A leaf module whose only import is the class it extends, so the parser, the
+ * error handler and the published entry can all ask it without a cycle.
+ * `@ttylabs/sigil` and `@ttylabs/sigil/error-handler` publish it.
  */
+
+import { CLIError } from './cli-error.js';
 
 /**
  * Which kind of usage error it is. Stable, and not translated: a message is
@@ -41,19 +43,18 @@ export const USAGE_EXIT_CODE = 2;
 /**
  * What the user typed was not something the app can run.
  *
- * Thrown by the parser for every problem with argv, and by an app's own
+ * A `CLIError` of the kind about argv, with a closed `code` and the exit code
+ * `2`. Thrown by the parser for every problem with argv, and by an app's own
  * `transform` or `run()` that wants the same treatment: the message alone is
- * rendered, with no stack, and the process exits `2`. Anything that is _not_ a
- * `UsageError` -- a `TypeError` out of `run()`, an invalid schema -- is a defect
- * in the program rather than in how it was invoked, and is reported as one.
+ * rendered, with no stack. Anything that is _not_ a `CLIError` -- a `TypeError`
+ * out of `run()`, an invalid schema -- is a defect in the program rather than in
+ * how it was invoked, and is reported as a crash.
  *
  * `exitCode` is an ordinary property, so a hook can change what one exits with.
  */
-export class UsageError extends Error {
+export class UsageError extends CLIError {
   /** Which kind of usage error this is. */
-  readonly code: UsageErrorCode;
-  /** The exit code the error handler sets. `2` unless changed. */
-  exitCode: number = USAGE_EXIT_CODE;
+  declare readonly code: UsageErrorCode;
 
   /**
    * @param message - What to tell the user, already translated.
@@ -61,9 +62,8 @@ export class UsageError extends Error {
    * @param options - A `cause`, when the error wraps another.
    */
   constructor(message: string, code: UsageErrorCode, options?: { cause?: unknown }) {
-    super(message, options);
+    super(message, { ...options, code, exitCode: USAGE_EXIT_CODE });
     this.name = 'UsageError';
-    this.code = code;
   }
 }
 

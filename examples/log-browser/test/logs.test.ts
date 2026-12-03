@@ -1,26 +1,8 @@
-import {
-  appendLines,
-  countMatches,
-  fileFeed,
-  filterLines,
-  type Level,
-  levelOf,
-  type LogLine,
-  matchRuns,
-  nextMatch,
-} from '../src/logs.ts';
+import { acceptLine, fileFeed, levelOf, type LogLine, sourceOf } from '../src/logs.ts';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-
-let n = 0;
-const line = (text: string, level: Level = levelOf(text), source = ''): LogLine => ({
-  id: n++,
-  level,
-  source,
-  text,
-});
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -47,86 +29,44 @@ describe('levelOf()', () => {
   });
 });
 
-describe('appendLines()', () => {
-  it('should add at the end, and drop the oldest past the cap', () => {
-    const a = [line('a'), line('b')];
-    const next = appendLines(a, [line('c'), line('d')], 3);
-    expect(next.map((l) => l.text)).toStrictEqual(['b', 'c', 'd']);
-    expect(a).toHaveLength(2);
+describe('sourceOf()', () => {
+  it('should read the pod a simulated line names', () => {
+    expect(sourceOf('09:00:01.250 WARN  api-7d9f-x2k4q slow query')).toBe('api-7d9f-x2k4q');
+    expect(sourceOf('09:00:01.250 INFO  web-1 GET /')).toBe('web-1');
   });
 
-  it('should hand back the same array for an empty batch, so nothing is woken', () => {
-    const a = [line('a')];
-    expect(appendLines(a, [], 10)).toBe(a);
+  it('should answer nothing for a line that is not in the cluster’s shape', () => {
+    expect(sourceOf('2026-11-10T09:00:00Z INFO starting')).toBe('');
+    expect(sourceOf('just a line')).toBe('');
+    expect(sourceOf('')).toBe('');
   });
 });
 
-describe('filterLines()', () => {
-  const all = [
-    line('DEBUG cache hit', 'debug', 'api'),
-    line('INFO GET /', 'info', 'web'),
-    line('WARN slow Query', 'warn', 'api'),
-    line('ERROR query failed', 'error', 'db'),
-  ];
+describe('acceptLine()', () => {
+  it('should let everything through as nothing at all, which the pager does not have to track', () => {
+    expect(acceptLine('debug', undefined)).toBeUndefined();
+  });
 
   it('should keep a level and the ones worse than it', () => {
-    expect(filterLines(all, { filter: '', level: 'warn', source: undefined })).toHaveLength(2);
+    const test = acceptLine('warn', undefined) as (text: string) => boolean;
+    expect(test('09:00:00.000 DEBUG api-1 cache hit')).toBe(false);
+    expect(test('09:00:00.000 INFO  api-1 GET /')).toBe(false);
+    expect(test('09:00:00.000 WARN  api-1 slow')).toBe(true);
+    expect(test('09:00:00.000 ERROR api-1 failed')).toBe(true);
   });
 
-  it('should keep one source', () => {
-    expect(filterLines(all, { filter: '', level: 'debug', source: 'api' })).toHaveLength(2);
+  it('should keep one pod, and not a line that only mentions it', () => {
+    const test = acceptLine('debug', 'api-1') as (text: string) => boolean;
+    expect(test('09:00:00.000 INFO  api-1 GET /')).toBe(true);
+    expect(test('09:00:00.000 INFO  api-2 calling api-1')).toBe(false);
+    expect(test('2026-11-10T09:00:00Z INFO api-1 starting')).toBe(false);
   });
 
-  it('should read the filter as the pager reads a query: literal, and smart case', () => {
-    const by = (filter: string) =>
-      filterLines(all, { filter, level: 'debug', source: undefined }).map((l) => l.text);
-    expect(by('query')).toStrictEqual(['WARN slow Query', 'ERROR query failed']);
-    expect(by('Query')).toStrictEqual(['WARN slow Query']);
-    expect(by('/')).toStrictEqual(['INFO GET /']);
-    expect(by('.')).toStrictEqual([]);
-  });
-});
-
-describe('nextMatch()', () => {
-  const all = ['a', 'xa', 'b', 'xb', 'xc'].map((t) => line(t));
-
-  it('should find the next match after the cursor, and wrap at the end', () => {
-    expect(nextMatch(all, 'x', 1, 1)).toBe(3);
-    expect(nextMatch(all, 'x', 4, 1)).toBe(1);
-    expect(nextMatch(all, 'x', -1, 1)).toBe(1);
-  });
-
-  it('should go backwards with -1, and wrap at the top', () => {
-    expect(nextMatch(all, 'x', 3, -1)).toBe(1);
-    expect(nextMatch(all, 'x', 1, -1)).toBe(4);
-    expect(nextMatch(all, 'x', -1, -1)).toBe(4);
-  });
-
-  it('should come back to the cursor itself when it is the only match', () => {
-    expect(nextMatch(all, 'xc', 4, 1)).toBe(4);
-  });
-
-  it('should answer -1 for no match, and for no query', () => {
-    expect(nextMatch(all, 'zz', 0, 1)).toBe(-1);
-    expect(nextMatch(all, '', 0, 1)).toBe(-1);
-    expect(countMatches(all, 'x')).toBe(3);
-    expect(countMatches(all, '')).toBe(0);
-  });
-});
-
-describe('matchRuns()', () => {
-  it('should cut a line into what matched and what did not', () => {
-    expect(matchRuns('GET /a GET /b', 'get')).toStrictEqual([
-      { match: true, text: 'GET' },
-      { match: false, text: ' /a ' },
-      { match: true, text: 'GET' },
-      { match: false, text: ' /b' },
-    ]);
-  });
-
-  it('should be one run where there is no query or no match', () => {
-    expect(matchRuns('abc', '')).toStrictEqual([{ match: false, text: 'abc' }]);
-    expect(matchRuns('abc', 'z')).toStrictEqual([{ match: false, text: 'abc' }]);
+  it('should ask both of a line', () => {
+    const test = acceptLine('error', 'db-1') as (text: string) => boolean;
+    expect(test('09:00:00.000 ERROR db-1 down')).toBe(true);
+    expect(test('09:00:00.000 ERROR api-1 down')).toBe(false);
+    expect(test('09:00:00.000 INFO  db-1 up')).toBe(false);
   });
 });
 

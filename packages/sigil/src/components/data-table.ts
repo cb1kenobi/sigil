@@ -200,9 +200,9 @@ export interface DataTableProps<T, K = T> {
   props?: ElementPropsWithout<'onKey' | 'onResize'>;
   /**
    * The rows. An array is fixed; a `State` or a `Computed` is followed, keeping the
-   * cursor and the selection on their keys and rebuilding the rows on screen whose
-   * row is a different object than before. Replace the array to change it, and
-   * replace a row to change that row.
+   * cursor and the selection on their keys and writing a replaced row's text into the
+   * cells on screen (a row with a `TableCellView` is built again). Replace the array
+   * to change it, and replace a row to change that row.
    */
   rows: readonly T[] | ListItems<T>;
   /**
@@ -210,8 +210,8 @@ export interface DataTableProps<T, K = T> {
    * `rowClass`. A role class colours the row across every column -- k9s's red for
    * a crashing pod is `(pod) => pod.status === 'CrashLoopBackOff' ? 'sigil-error' :
    * undefined` -- and an app's own class is reached as `.sigil-list-row.crashing`.
-   * Read when the row is built: again when its row object is replaced, which is how
-   * a live table changes a row, and not when a signal it read changes.
+   * Read when the row is built or updated: again when its row object is replaced,
+   * which is how a live table changes a row, and not when a signal it read changes.
    */
   rowClass?: (row: T) => string | readonly string[] | undefined;
   /** Whether to draw a scrollbar. Defaults to `true`. */
@@ -779,6 +779,27 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
     scrollbar: props.scrollbar,
     selected: props.selected,
     tail: props.tail,
+    // a replaced row object writes its cells' text and builds nothing (SIG-378)
+    updateRow: (row, _key, content) => {
+      const list = untrack(() => readSpecs());
+      const columns = layout.shown.map((i) => list[i] as Spec<T>);
+      const cells = content.children;
+      // a row of another layout is built again, and so is one with a view in it,
+      // whose element a new reading would have to replace under no owner: both
+      // are asked before anything is written, so a `format` that throws, or a
+      // refusal, leaves the row as it was
+      if (cells.length !== columns.length || cells.some((cell) => cell.type !== 'text')) {
+        return false;
+      }
+      const next = columns.map((spec) => cellOf(row, spec));
+      if (next.some((cell) => cell.view)) {
+        return false;
+      }
+      for (const [i, cell] of next.entries()) {
+        (cells[i] as Element).setText(cell.text);
+      }
+      return true;
+    },
     vim: props.vim,
   });
   const control = listControl<K>(list_) as ListControl<K>;

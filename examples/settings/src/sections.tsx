@@ -8,7 +8,6 @@
  */
 
 import { AccountContext, type Settings } from './account.ts';
-import { type Form, touchOnLeave } from './form.ts';
 import { openLogin } from './login.tsx';
 import { Problem, Row } from './rows.tsx';
 import { useApp } from '@ttylabs/sigil/app';
@@ -20,6 +19,7 @@ import { describeSwitch, Switch } from '@ttylabs/sigil/components/switch';
 import { TextField } from '@ttylabs/sigil/components/text-field';
 import { showToast } from '@ttylabs/sigil/components/toast';
 import type { Element } from '@ttylabs/sigil/element';
+import { type Form, touchOnLeave } from '@ttylabs/sigil/form';
 import type { InputRouter } from '@ttylabs/sigil/input';
 import { onCleanup, useContext } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';

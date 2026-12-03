@@ -12,6 +12,7 @@
  * those two are the whole of the design.
  */
 
+import { CLIError } from '../src/error-handler.js';
 import { main } from '../src/index.js';
 import type { AfterRunHook, AfterRunHookData, ParseState } from '../src/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -440,7 +441,7 @@ describe('afterRun', () => {
 
   describe('a run that threw', () => {
     it('should fire with the error as the result', async () => {
-      const boom = new Error('nope');
+      const boom = new CLIError('nope');
       let result: AfterRunHookData['result'] | undefined;
       const schema = {
         hooks: { afterRun: (d: AfterRunHookData) => void (result = d.result) },
@@ -473,7 +474,7 @@ describe('afterRun', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('nope');
+              throw new CLIError('nope');
             },
           },
         },
@@ -493,7 +494,7 @@ describe('afterRun', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('nope');
+              throw new CLIError('nope');
             },
           },
         },
@@ -515,7 +516,7 @@ describe('afterRun', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('nope');
+              throw new CLIError('nope');
             },
           },
         },
@@ -535,7 +536,7 @@ describe('afterRun', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('nope');
+              throw new CLIError('nope');
             },
           },
         },
@@ -626,7 +627,7 @@ describe('afterRun', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('the real failure');
+              throw new CLIError('the real failure');
             },
           },
         },
@@ -775,7 +776,7 @@ describe('afterRun', () => {
           boom: {
             run: (state: ParseState) => {
               (state as { contexts: unknown }).contexts = 42;
-              throw new Error('the real failure');
+              throw new CLIError('the real failure');
             },
           },
         },
@@ -801,7 +802,7 @@ describe('afterRun', () => {
                   throw new Error('hostile schema');
                 },
               });
-              throw new Error('the real failure');
+              throw new CLIError('the real failure');
             },
           },
         },
@@ -848,7 +849,7 @@ describe('afterRun', () => {
           boom: {
             run: (state: ParseState) => {
               (state as { contexts: unknown }).contexts = 42;
-              throw new Error('the real failure');
+              throw new CLIError('the real failure');
             },
           },
         },
@@ -919,7 +920,7 @@ describe('afterRun', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('nope');
+              throw new CLIError('nope');
             },
           },
         },
@@ -981,7 +982,7 @@ describe('afterRun', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('nope');
+              throw new CLIError('nope');
             },
           },
         },
@@ -1039,7 +1040,7 @@ describe('afterRun', () => {
         (err as { exitCode: number }).exitCode = 3;
       };
       const boom = () => {
-        throw new Error('the real failure');
+        throw new CLIError('the real failure');
       };
 
       const viaAfterRun = captureStderr();
@@ -1117,7 +1118,7 @@ describe('afterRun', () => {
       // work would be a special case nobody asked for. What it reaches is
       // `beforeError`'s own reach -- which may replace an error and may never
       // suppress it
-      const replace = (): Error => new Error('replaced');
+      const replace = (): Error => new CLIError('replaced');
 
       const viaAfterRun = captureStderr();
       await main({
@@ -1131,7 +1132,7 @@ describe('afterRun', () => {
           commands: {
             boom: {
               run: () => {
-                throw new Error('the real failure');
+                throw new CLIError('the real failure');
               },
             },
           },
@@ -1148,7 +1149,7 @@ describe('afterRun', () => {
           commands: {
             boom: {
               run: () => {
-                throw new Error('the real failure');
+                throw new CLIError('the real failure');
               },
             },
           },
@@ -1319,7 +1320,10 @@ describe('afterRun', () => {
       stderr.restore();
 
       expect(seen).toEqual(['beforeError']);
-      expect(stderr.text).toBe('Error: Invalid run function in "noop" command\n');
+      // a declaration the app got wrong is a crash from source, so it is the
+      // stack and not just the line -- see "A usage error is a class, and a
+      // crash is whatever was thrown" in `src/parser/AGENTS.md`
+      expect(stderr.text).toMatch(/^TypeError: Invalid run function in "noop" command\n {4}at /);
     });
 
     it('should fire nothing for a command whose run was left out', async () => {
@@ -1534,7 +1538,7 @@ describe('afterRun', () => {
             commands: {
               build: {
                 run: () => {
-                  throw new Error('the real failure');
+                  throw new CLIError('the real failure');
                 },
               },
             },
@@ -1616,7 +1620,7 @@ describe('afterRun', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('inner');
+              throw new CLIError('inner');
             },
           },
           build: {

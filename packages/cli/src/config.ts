@@ -30,7 +30,7 @@
  */
 
 import { createConfigSync, json, type ConfigLayer, type ConfigSchema } from '@ttylabs/sigil/config';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
@@ -184,6 +184,21 @@ export interface ReferenceConfig {
 /** `sigil.json`, as it is on disk. */
 export interface SigilConfig {
   readonly build?: BuildConfig;
+  /**
+   * What a crash prints in the built app: `'stack'` or `'message'`.
+   *
+   * Top level rather than under `build`, for the reason `locale` is: it is a
+   * fact about how the app behaves rather than a bundler knob. Left out, a built
+   * app prints one generic line and a source run prints a styled stack, which is
+   * the answer for nearly everyone -- this is the override, for a tool whose users
+   * are developers and want the stack, or an app that never wants one.
+   *
+   * It is baked into the generated entry and not read at run time, for the
+   * reason `locale` is. A `crashes` the app's own schema declares in `settings`
+   * wins over it. An app that bundles an entry of its own is not generated for,
+   * so says it in its schema.
+   */
+  readonly crashes?: 'message' | 'stack';
   /** Where ejected components land, relative to the app. */
   readonly components?: string;
   /**
@@ -283,6 +298,7 @@ export const CONFIG_SCHEMA: ConfigSchema = {
   'build.shake': { type: 'bool' },
   'build.sourcemap': { type: 'bool' },
   components: { type: 'string' },
+  crashes: { choices: ['message', 'stack'], type: 'string' },
   locale: { type: 'string' },
   'package.out': { type: 'string' },
   // a free string rather than `choices`, because the value is a *spec* --
@@ -324,7 +340,7 @@ function configLayer(root: string): ConfigLayer {
   if (found.length > 1) {
     // the root is whatever the file system calls it, and `main()` prints this as
     // it stands (SIG-456)
-    throw new Error(`${escapeControls(root)} has both ${found.join(' and ')}; keep one.`);
+    throw new CLIError(`${escapeControls(root)} has both ${found.join(' and ')}; keep one.`);
   }
 
   // the `.json` one when there is neither, because that is the one `sigil new`
@@ -382,6 +398,7 @@ export function readSigilConfig(root: string): SigilConfig {
 
   const build = readSection(config.get('build'), 'build', file);
   const components = readName(config.get('components'), 'components', file);
+  const crashes = config.get('crashes') as SigilConfig['crashes'];
   const locale = readName(config.get('locale'), 'locale', file);
   const packaging = readSection(config.get('package'), 'package', file);
   const reference = readSection(config.get('reference'), 'reference', file);
@@ -395,6 +412,7 @@ export function readSigilConfig(root: string): SigilConfig {
     ...(components !== undefined && {
       components: readRelative(components, 'components', file),
     }),
+    ...(crashes !== undefined && { crashes }),
     ...(locale !== undefined && { locale }),
     ...(packaging && { package: readPackage(packaging as PackageConfig, file) }),
     ...(reference && { reference: readReference(reference as ReferenceConfig, file) }),
@@ -438,7 +456,7 @@ function readSection(
     return undefined;
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${file}: "${name}" must be an object`);
+    throw new CLIError(`${file}: "${name}" must be an object`);
   }
 
   // the declared fields and nothing else, which is what the hand-written reader
@@ -477,7 +495,7 @@ function readName(value: unknown, field: string, file: string): string | undefin
     return undefined;
   }
   if (!value) {
-    throw new Error(`${file}: "${field}" must be a non-empty string`);
+    throw new CLIError(`${file}: "${field}" must be a non-empty string`);
   }
   return value as string;
 }
@@ -497,7 +515,7 @@ function readName(value: unknown, field: string, file: string): string | undefin
  */
 function readRelative(value: string, field: string, file: string): string {
   if (isAbsolute(value)) {
-    throw new Error(`${file}: "${field}" must be relative to the app`);
+    throw new CLIError(`${file}: "${field}" must be relative to the app`);
   }
   return value;
 }
@@ -549,7 +567,7 @@ function readPackage(packaging: PackageConfig, file: string): PackageConfig {
   readName(packaging.runtime, 'package.runtime', file);
 
   if (packaging.target?.some((target) => !target)) {
-    throw new Error(`${file}: "package.target" must be an array of targets`);
+    throw new CLIError(`${file}: "package.target" must be an array of targets`);
   }
 
   return packaging;
@@ -576,7 +594,7 @@ function readBuild(build: BuildConfig, file: string): BuildConfig {
     ['build.safelist', build.safelist, 'class names'],
   ] as const) {
     if (names?.some((name) => !name)) {
-      throw new Error(`${file}: "${field}" must be an array of ${what}`);
+      throw new CLIError(`${file}: "${field}" must be an array of ${what}`);
     }
   }
 
@@ -607,7 +625,7 @@ function readUpdateCheck(updateCheck: UpdateCheckConfig, file: string): UpdateCh
   const { type } = updateCheck;
 
   if (!type) {
-    throw new Error(
+    throw new CLIError(
       `${file}: "updateCheck.type" is required; it is one of ${UPDATE_CHECK_FIELDS.map(
         ([name]) => `"${name}"`
       ).join(', ')}`
@@ -619,7 +637,7 @@ function readUpdateCheck(updateCheck: UpdateCheckConfig, file: string): UpdateCh
   // anything else -- kept because this list and that one are two places and
   // the failure of them disagreeing is a field silently going unchecked
   if (!allowed) {
-    throw new Error(`${file}: "updateCheck.type" must be a known kind, got "${type}"`);
+    throw new CLIError(`${file}: "updateCheck.type" must be a known kind, got "${type}"`);
   }
 
   for (const field of FIELDS.updateCheck) {
@@ -627,7 +645,7 @@ function readUpdateCheck(updateCheck: UpdateCheckConfig, file: string): UpdateCh
       continue;
     }
     if (!allowed.includes(field)) {
-      throw new Error(`${file}: "updateCheck.${field}" does not belong to a "${type}" check`);
+      throw new CLIError(`${file}: "updateCheck.${field}" does not belong to a "${type}" check`);
     }
     // `prefix` is left out on purpose: an empty one is how a GitHub check
     // says the tag is already the version. A custom check refuses an empty one,
@@ -638,15 +656,15 @@ function readUpdateCheck(updateCheck: UpdateCheckConfig, file: string): UpdateCh
   }
 
   if (type === 'github' && !updateCheck.repo) {
-    throw new Error(`${file}: a "github" check needs "updateCheck.repo"`);
+    throw new CLIError(`${file}: a "github" check needs "updateCheck.repo"`);
   }
 
   if (type === 'custom' && (!updateCheck.url || !updateCheck.path?.length)) {
-    throw new Error(`${file}: a "custom" check needs "updateCheck.url" and "updateCheck.path"`);
+    throw new CLIError(`${file}: a "custom" check needs "updateCheck.url" and "updateCheck.path"`);
   }
 
   if (updateCheck.path?.some((key) => !key)) {
-    throw new Error(`${file}: "updateCheck.path" must be an array of keys`);
+    throw new CLIError(`${file}: "updateCheck.path" must be an array of keys`);
   }
 
   return updateCheck;

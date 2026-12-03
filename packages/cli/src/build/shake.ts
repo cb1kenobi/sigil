@@ -74,7 +74,7 @@ import { landsAt } from './discover.ts';
 import { unwrapShallow } from './literals.ts';
 import { MODULE_RE, parseModule } from './parse-module.ts';
 import { walk } from './walk.ts';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import MagicString from 'magic-string';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -465,7 +465,7 @@ function readFile(path: string, into: Evidence): void {
   try {
     collectLiterals(program, into);
   } catch (error) {
-    throw new Error(
+    throw new CLIError(
       `Could not read ${escapeControls(path)} for the utility shake: ${escapeControls(
         error instanceof Error ? error.message : String(error)
       )}. \`--no-shake\`, or \`build.shake: false\` in sigil.json, builds without it.`,

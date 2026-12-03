@@ -63,17 +63,18 @@ and a press on the slider's track moves the thumb there and drags it.
 
 ## Layout
 
-| File               | What it is                                                               |
-| ------------------ | ------------------------------------------------------------------------ |
-| `src/index.ts`     | The schema `sigil build` compiles: `runApp()` as its `run`, mouse on     |
-| `src/root.tsx`     | `App`, the whole screen: the sidebar, the save bar, and `stylesheet`     |
-| `src/sections.tsx` | The four sections, each a component over the one form                    |
-| `src/login.tsx`    | The login dialog                                                         |
-| `src/rows.tsx`     | A labelled row, and the error line under a field                         |
-| `src/form.ts`      | `createForm()`: values, what was saved, checks, touched, dirty and valid |
-| `src/checks.ts`    | What can be wrong with each value, as plain functions                    |
-| `src/account.ts`   | `AccountContext`: loading, saving and signing in, replaceable in tests   |
-| `test/`            | The form and the checks on their own, and the app over a fake terminal   |
+| File               | What it is                                                             |
+| ------------------ | ---------------------------------------------------------------------- |
+| `src/index.ts`     | The schema `sigil build` compiles: `runApp()` as its `run`, mouse on   |
+| `src/root.tsx`     | `App`, the whole screen: the sidebar, the save bar, and `stylesheet`   |
+| `src/sections.tsx` | The four sections, each a component over the one form                  |
+| `src/login.tsx`    | The login dialog                                                       |
+| `src/rows.tsx`     | A labelled row, and the error line under a field                       |
+| `src/checks.ts`    | What can be wrong with each value, as plain functions                  |
+| `src/account.ts`   | `AccountContext`: loading, saving and signing in, replaceable in tests |
+| `test/`            | The checks on their own, and the app over a fake terminal              |
+
+The form state itself is `@ttylabs/sigil/form`.
 
 `App` takes no props. It reaches the router and `exit()` through `useApp()`,
 and the account through `AccountContext`, so `test/settings.test.ts` runs it
