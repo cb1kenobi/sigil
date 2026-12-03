@@ -123,7 +123,7 @@ describe('a file that cannot be read', () => {
     // handler: a plain `Error` there is a crash, and built it is the one generic
     // line with the message left out -- which is what the person who mistyped a
     // file name needs most to read (SIG-820)
-    it.concurrent(`should name the file, as a message and not as a crash: ${label}`, () => {
+    it(`should name the file, as a message and not as a crash: ${label}`, () => {
       expect(existsSync(file), `${file} is missing: run \`pnpm build\``).toBe(true);
       const missing = join(cwd, 'no-such.log');
       const ran = spawnSync(process.execPath, [file, missing], { cwd, encoding: 'utf8' });

@@ -2507,12 +2507,12 @@ throwing `Error` for everything and leaving the class to the one place it matter
 - **A plain `Error`, on purpose.** Every `The <app> needs keys: run it with runApp() on a
   terminal`: `useApp().input` is `undefined` only when `runApp()` refused to start, and it
   refuses **before** the component is called, with a `CLIError` of its own. So the guard is
-  unreachable under `runApp()`; what reaches it is a component built some other way -- a test
-  that renders `App` bare, an embedder -- which is the program being wrong, and a stack is the
+  unreachable under `runApp()`; what reaches it is a component run some other way -- one given an `AppContext` with
+  no `input`, as a test or an embedder can -- which is the program being wrong, and a stack is the
   thing for that. The dashboard's `DataTable() returned an element it has no control for` is an
   invariant. The two `measure` scripts (`log-browser/scripts/measure.ts`,
   `system-monitor/stress/measure.js`) are run by hand by the person changing the app.
 - **Pinned by `a file that cannot be read` in `log-browser/test/entry.test.ts`**, which spawns
   both entries -- the built `bin` and `src/ui.ts` -- with a file that is not there and reads stderr:
-  the message, no stack, no generic line, exit `1`. It is the built one that fails when the class is
-  wrong (a source run prints the message either way, with a stack under it).
+  the message, no stack, no generic line, exit `1`. Both fail when the class is wrong: the built one
+  for the missing message and the generic line, the source one for the stack under it.
