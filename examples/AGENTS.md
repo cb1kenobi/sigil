@@ -714,7 +714,8 @@ commit message in a text area. What it settled:
   turn, so holding `j` asked for one diff and could not drop one that had
   started. The key is the selection of the list the pane is showing, the file as
   the last status read it, and a `revision` counter that `readRepository()`
-  bumps -- the counter because a refresh can leave every file as it was and still
+  bumps (and `refresh()` bumps when the read threw, so a failed refresh still
+  reads the diff again) -- the counter because a refresh can leave every file as it was and still
   change a branch's log or a commit's patch, and `resource()` does not load the
   same key twice. The loader hands `queue()` its `AbortSignal`, and `queue()`
   skips a job whose signal has fired by its turn, so a diff somebody moved past

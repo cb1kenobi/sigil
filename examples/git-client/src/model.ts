@@ -441,7 +441,13 @@ export function createModel(): Model {
   };
 
   /** Reads everything again, and the diff after it, which is keyed on the read. */
-  const refresh = (): Promise<void> => queue(readRepository).catch(failed);
+  const refresh = (): Promise<void> =>
+    queue(readRepository).catch((err) => {
+      failed(err);
+      // a read that failed halfway still leaves the diff to be read again, as it
+      // always was: what an action wrote is not what the pane shows
+      revision.set(untrack(() => revision.get()) + 1);
+    });
 
   // -- the diff ---------------------------------------------------------------
   // a resource over the selection: holding `j` down asks for a diff a row, and
