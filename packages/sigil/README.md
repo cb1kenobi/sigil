@@ -4291,7 +4291,7 @@ There is no default, because Shift-Enter is the same byte as Enter in a terminal
 Kitty keyboard protocol, and Alt-Enter is an escape and a return, which a terminal can send
 (Terminal.app and iTerm2 only with Option set to act as Meta or Esc+). `'shift+enter'` fires
 only where the terminal was asked for the protocol (`runApp(App, { keyboard: true })`) and
-granted it, which `app.input.keyboard.get()` says, so list it beside `'alt+enter'` rather
+granted it, which `app.input?.keyboard.get()` says, so list it beside `'alt+enter'` rather
 than instead of it. The key must be one the
 line does not already answer: the first binding wins, so `'enter'` or `'up'` here is never reached.
 Once a line is broken, the rows above are not editable: Up, Down and Backspace do not go back

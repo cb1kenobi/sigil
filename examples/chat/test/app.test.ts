@@ -598,17 +598,24 @@ for (const [syntax, root] of [
           expect(bubbles(chat.rows())[0]?.lines).toEqual(['first line', 'second line']);
         });
 
-        it('should keep Alt-Enter working where Shift-Enter is heard', async () => {
-          const chat = await mount(root);
-          await chat.press(GRANTED);
-          await chat.until((s) => s.includes(SHIFT_KEYS_HINT), 'the footer to name Shift-Enter');
+        // legacy Alt-Enter, and what a terminal that granted the protocol sends for it
+        it.each([
+          ['an escape and a return', KEYS.escape + KEYS.enter],
+          ['CSI 13;3u', `${ESC}[13;3u`],
+        ])(
+          'should keep Alt-Enter working where Shift-Enter is heard, as %s',
+          async (_name, altEnter) => {
+            const chat = await mount(root);
+            await chat.press(GRANTED);
+            await chat.until((s) => s.includes(SHIFT_KEYS_HINT), 'the footer to name Shift-Enter');
 
-          await chat.type('first line');
-          await chat.press(KEYS.escape + KEYS.enter);
-          await chat.type('second line');
-          const rows = chat.rows();
-          expect(rows[promptRow(rows) + 1]).toContain('... second line');
-        });
+            await chat.type('first line');
+            await chat.press(altEnter);
+            await chat.type('second line');
+            const rows = chat.rows();
+            expect(rows[promptRow(rows) + 1]).toContain('... second line');
+          }
+        );
 
         it('should send on a plain Enter in a terminal that never answers, as it always did', async () => {
           const chat = await mount(root);

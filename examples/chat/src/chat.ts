@@ -120,8 +120,8 @@ export interface Chat {
 /**
  * The text the line shows, and the keys under it, as one string each for both syntaxes.
  *
- * The one that is true in every terminal: Alt-Enter is an escape and a return, which all of
- * them can send.
+ * The one that is true until the terminal says otherwise: Alt-Enter is an escape and a return,
+ * which every terminal can send, though some only with Option set to act as Meta.
  */
 export const KEYS_HINT = 'Enter send, Alt-Enter new line, Up recall, / commands';
 

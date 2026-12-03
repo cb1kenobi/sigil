@@ -3054,7 +3054,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
       if (hadKeyboard) {
         attempt(() => terminal.disableKeyboardProtocol());
       }
-      keyboard.set(false);
+      attempt(() => keyboard.set(false));
 
       // and the hover states go, without dispatching the leave a moving pointer
       // would have. Nothing will ever clear them otherwise -- the reports have

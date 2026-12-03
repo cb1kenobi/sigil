@@ -72,9 +72,8 @@ words in your message and nothing else.
 | Key              | Does                                             |
 | ---------------- | ------------------------------------------------ |
 | Enter            | Send the message                                 |
-| Shift-Enter      | Start a new line in it, where the terminal can   |
-|                  | report it (see below)                            |
-| Alt-Enter        | Start a new line in it, in every terminal        |
+| Shift-Enter      | Start a new line in it (see below)               |
+| Alt-Enter        | Start a new line in it (see below)               |
 | Up, Down         | Walk the history, or the popup where one is open |
 | Tab              | Complete a command, or a model after `/model`    |
 | Escape           | Stop the reply that is arriving                  |
