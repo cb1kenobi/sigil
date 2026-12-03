@@ -23,7 +23,7 @@ import { describe, expect, it } from 'vitest';
  * keystroke costs in a text area over a long script.
  *
  * The lexer is also checked against the whole-value lexer it replaced, over every
- * shell file and fenced block in the repository and a few million random programs;
+ * shell file and fenced block in the repository and 1.7 million random programs;
  * that one is not kept (there is one definition of the shell now), and its figures
  * are in `src/components/AGENTS.md`.
  */
@@ -65,7 +65,6 @@ describe('the shell, a line at a time', () => {
       { end: 4, start: 0, token: 'function' },
       { end: 10, start: 5, token: 'string' },
     ]);
-    expect(a!.spans).toHaveLength(2);
     expect(b!.spans).toEqual([{ end: 4, start: 0, token: 'string' }]);
     expect(lines.equal!(a!.state, b!.state)).toBe(true);
     expect(c!.spans).toEqual([{ end: 6, start: 0, token: 'string' }]);
@@ -280,9 +279,9 @@ describe('the shell, a line at a time', () => {
     expect(lines.equal!(run('cat <<A <<B')[0]!.state, run('cat <<A <<C')[0]!.state)).toBe(false);
     expect(lines.equal!(run('cat <<A')[0]!.state, run('cat <<-A')[0]!.state)).toBe(false);
     // and a here-document half read is not the one not begun
-    const [queued, half] = run('cat <<A <<B', 'x', 'A');
-    expect(lines.equal!(queued!.state, half!.state)).toBe(true);
-    expect(lines.equal!(queued!.state, run('cat <<A <<B', 'x', 'A')[2]!.state)).toBe(false);
+    const [queued, body, popped] = run('cat <<A <<B', 'x', 'A');
+    expect(lines.equal!(queued!.state, body!.state)).toBe(true);
+    expect(lines.equal!(queued!.state, popped!.state)).toBe(false);
   });
 
   it('should not say that a state is the one of another language', () => {
@@ -768,6 +767,31 @@ describe('the shell, in linear time', () => {
       pair(16_000),
       8,
       'equal() over stacks',
+      undefined,
+      24
+    );
+    expect(growth).toBeLessThan(24);
+  });
+
+  it('should not walk two equal stacks that share nothing when a queue says they differ', () => {
+    const { lines: lexer } = highlightCode;
+    // a here-document queued before a string that every line closes and reopens, with a
+    // paren pushed on each: edit the delimiter and every line after it has a stack of
+    // its own nodes, equal to the old one's, and a queue that is not
+    const pair = (count: number): { a: unknown[]; b: unknown[] } => {
+      const rest = Array.from({ length: count }, () => '" ( "');
+      return { a: states(['<<a "', ...rest]), b: states(['<<b "', ...rest]) };
+    };
+    const small = pair(8);
+    expect(small.a.some((state, k) => lexer.equal!(state, small.b[k]!))).toBe(false);
+    const all = ({ a, b }: { a: unknown[]; b: unknown[] }): boolean =>
+      a.some((state, k) => lexer.equal!(state, b[k]!));
+    const growth = growthOf(
+      all,
+      pair(2_000),
+      pair(16_000),
+      8,
+      'equal() over fresh stacks',
       undefined,
       24
     );

@@ -16559,7 +16559,7 @@ measurements, the review findings and the sabotage pass are in
     in a backslash before a line break no longer continues onto the next line, since
     JSON has no such string. Both are the fuzz's two exclusions, and a string in
     JavaScript still continues over a backslash and a break.
-  - **Whole-value reading is about 30% slower for the six languages and nothing
+  - **Whole-value reading was about 30% slower for the five languages SIG-382 moved and nothing
     is slower for the others, and SIG-850 took about half of that back.** 5.7 MB of
     this repository's TypeScript, 146,686 lines, took **50.6 ms to 51.9 ms** before
     and takes **66.5 ms to 68.4 ms** after, three runs each on an otherwise loaded
@@ -16644,8 +16644,11 @@ measurements, the review findings and the sabotage pass are in
     - **`parens` is a list that shares its tail, with a hash**, for the reason the
       script lexer's holes are: `(` on every line is a stack as deep as the file, and
       a copy per line is its square. `equal()` stops at the first node two stacks
-      share and tells two that share none apart by hash before any walk, because it
-      is asked once per line an edit reads on through.
+      share and tells two that share none and differ apart by hash before any walk,
+      because it is asked once per line an edit reads on through. Two that are
+      equal and share nothing -- every line of a re-lex pushes its own nodes -- are
+      walked in full, so `sameShell()` asks the bounded queue first and the stacks
+      only once everything else is the same.
     - **The queue is an array that is shared and grown in place by one state, and a
       range of it.** `<<a '` closed and reopened on every line adds one entry to a
       queue that is already there on every line, and a copy per line is the square
@@ -16680,24 +16683,26 @@ measurements, the review findings and the sabotage pass are in
       `mode` has `'again'` beside `'double'` and is the only reason it does. Whether
       `b` should be a command is another ticket; the test pins it so the answer is
       changed on purpose.
-      Checked against the whole-value lexer it replaced, kept in a scratch copy and
-      run over every shell file and fenced shell block in the repository (499), every
-      other text file read as shell, and 1.7 million random programs of up to 150
-      pieces built from the lexer's own punctuation (quotes, `$(`, `$((`,
-      here-documents with and without `-`, backslashes and breaks, `case`, `;;`,
-      `\r`): **no difference** but the one above. That copy is not kept -- there is one
-      definition of the shell now -- so what stands in its place is
-      `test/components/highlight-shell.test.ts`: the carried state pinned a field at
-      a time, an edit read from its first changed line and compared with a fresh
-      read for 1,500 random programs of six edits each (which is what `equal()` has
-      to be right about), the text area's own keystroke fuzz, the per-key line
-      counts, and the growth of `equal()` over deep stacks and long queues.
-      Sabotaged: `equal()` ignoring the mode, the queue, the stack or the hash, a
-      queue copied per line, the brace memo, the queue cap, the `'again'` override,
-      a continued word not drawn or not continued, a `$'` that a backslash does not
-      carry, and a body line that ignores a string: all caught. The `a[x\\<newline>]`
-      case needed its own pin, and `pattern` left out of the state's identity
-      survived until a line that changes only it was written.
+
+    Checked against the whole-value lexer it replaced, kept in a scratch copy and
+    run over every shell file and fenced shell block in the repository (499), every
+    other text file read as shell, and 1.7 million random programs of up to 150
+    pieces built from the lexer's own punctuation (quotes, `$(`, `$((`,
+    here-documents with and without `-`, backslashes and breaks, `case`, `;;`,
+    `\r`): **no difference** but the one above. That copy is not kept -- there is one
+    definition of the shell now -- so what stands in its place is
+    `test/components/highlight-shell.test.ts`: the carried state pinned a field at
+    a time, an edit read from its first changed line and compared with a fresh
+    read for 1,500 random programs of six edits each (which is what `equal()` has
+    to be right about), the text area's own keystroke fuzz, the per-key line
+    counts, and the growth of `equal()` over deep stacks and long queues.
+    Sabotaged: `equal()` ignoring the mode, the queue, the stack or the hash, a
+    queue copied per line, the brace memo, the queue cap, the `'again'` override,
+    a continued word not drawn or not continued, a `$'` that a backslash does not
+    carry, and a body line that ignores a string: all caught. The `a[x\\<newline>]`
+    case needed its own pin, and `pattern` left out of the state's identity
+    survived until a line that changes only it was written.
+
   - **Not done: Markdown.** `start()` answers `undefined` for it and a text area
     over one is read whole, as before. It embeds the other lexers in a fence, so its
     state is a fence and the _inner_ lexer's state, which the shell now has; and

@@ -1128,7 +1128,7 @@ interface HereQueue {
 type ShellMode = 'again' | 'ansi' | 'code' | 'double' | 'single' | 'word';
 
 /**
- * What a shell line carries to the next: the locals `lexShell()` had across the whole
+ * What a shell line carries to the next: the locals the whole-value lexer had across the
  * value. `command`, `naming` and `wantIn` start every line afresh -- a line break is
  * the end of a command -- except where it is inside a string or a word, which is
  * why they are here at all.
@@ -1221,8 +1221,10 @@ function sameShell(a: ShellState, b: ShellState): boolean {
       a.naming === b.naming &&
       a.pattern === b.pattern &&
       a.wantIn === b.wantIn &&
-      sameParens(a.parens, b.parens) &&
-      sameQueue(a.heredocs, b.heredocs))
+      // the queue first: it is bounded, and two stacks that are equal but share no
+      // nodes -- every line of a re-lex pushes its own -- are walked in full
+      sameQueue(a.heredocs, b.heredocs) &&
+      sameParens(a.parens, b.parens))
   );
 }
 
