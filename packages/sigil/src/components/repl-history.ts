@@ -461,8 +461,14 @@ function linkLock(lock: string, token: string, staged: string): boolean {
     // free to create: the link is what was wrong and not the lock, so it is not asked
     // again for this lock (SIG-780). A lock that was held answers the create as it
     // answered the link, and `EBUSY` and `EACCES` are somebody holding it, so neither is
-    // evidence about the file system
-    if (made && code !== undefined && NO_LINKS.has(code)) {
+    // evidence about the file system. Nor is `EPERM` on Windows, where a lock mid-delete
+    // answers it, and can be gone by the time the create is tried
+    if (
+      made &&
+      code !== undefined &&
+      NO_LINKS.has(code) &&
+      !(code === 'EPERM' && process.platform === 'win32')
+    ) {
       refused.add(resolve(lock));
     }
     return made;
@@ -485,7 +491,7 @@ const refused = new Set<string>();
 const inFlight = new Set<string>();
 
 /** What `stage()` makes between the file name and `.tmp`: a process id, a dot, a random number in base 36. */
-const TOKEN_NAME = /^\d+\.[a-z0-9]+$/;
+const TOKEN_NAME = /^\d+\.[a-z0-9]{8,13}$/;
 
 /**
  * Removes the staged files that a dead process left behind (SIG-780).

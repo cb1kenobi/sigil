@@ -227,20 +227,39 @@ describe('a history on Windows', () => {
 });
 
 describe('a history on a file system without hard links', () => {
-  it('should ask for the link once for a file, and not for every line (SIG-780)', () => {
-    const dir = tempDir('sigil-history-nolink-once-');
-    const file = join(dir, 'history');
-    failures.link = 1000;
-    failures.linkCode = 'EXDEV';
+  it.each(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'])(
+    'should ask for the link once for a file, and not for every line (SIG-780, %s)',
+    (code) => {
+      Object.defineProperty(process, 'platform', { value: 'linux' });
+      const dir = tempDir('sigil-history-nolink-once-');
+      const file = join(dir, 'history');
+      failures.link = 1000;
+      failures.linkCode = code;
+      const history = createHistory({ file });
+
+      history.add('one');
+      history.add('two');
+      history.add('three');
+
+      expect(failures.links).toBe(1);
+      expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n"three"\n');
+      expect(readdirSync(dir)).toEqual([basename(file)]);
+    }
+  );
+
+  it('should not take EPERM on Windows for a file system without links, where it is a lock mid-delete', () => {
+    asWindows();
+    const file = join(tempDir('sigil-history-win-eperm-'), 'history');
+    // refused once, as a lock that is being deleted answers, and gone by the create
+    failures.link = 1;
+    failures.linkCode = 'EPERM';
     const history = createHistory({ file });
 
     history.add('one');
     history.add('two');
     history.add('three');
 
-    expect(failures.links).toBe(1);
-    expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n"three"\n');
-    expect(readdirSync(dir)).toEqual([basename(file)]);
+    expect(failures.links).toBe(3);
   });
 
   it('should remember it for the file and not for the directory', () => {

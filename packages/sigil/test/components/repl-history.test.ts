@@ -339,8 +339,8 @@ describe('createHistory() and the files a dead process left', () => {
 
   it('should remove a staged token file from a dead process on load, and leave a fresh one (SIG-780)', () => {
     const file = fileIn('sigil-history-sweep-');
-    const old = stray(file, '4242.abc123', 60_000);
-    const fresh = stray(file, '4243.def456', 100);
+    const old = stray(file, '4242.abc123def456', 60_000);
+    const fresh = stray(file, '4243.def456ghi789', 100);
 
     createHistory({ file });
 
@@ -351,10 +351,11 @@ describe('createHistory() and the files a dead process left', () => {
   it('should touch nothing that is not one of its own token files', () => {
     const file = fileIn('sigil-history-sweep-other-');
     const other = `${file}.other`;
-    const lookalike = `${file}.4242.abc123.bak`;
-    const unrelated = join(dirname(file), 'history2.4242.abc123.tmp');
+    const lookalike = `${file}.4242.abc123def456.bak`;
+    const unrelated = join(dirname(file), 'history2.4242.abc123def456.tmp');
+    const backup = `${file}.2024.backup.tmp`;
     const named = `${file}.not-a-token.tmp`;
-    for (const path of [other, lookalike, unrelated, named]) {
+    for (const path of [other, lookalike, unrelated, named, backup]) {
       writeFileSync(path, 'x');
       const then = new Date(Date.now() - 60_000);
       utimesSync(path, then, then);
@@ -362,7 +363,7 @@ describe('createHistory() and the files a dead process left', () => {
 
     createHistory({ file });
 
-    for (const path of [other, lookalike, unrelated, named]) {
+    for (const path of [other, lookalike, unrelated, named, backup]) {
       expect(existsSync(path), basename(path)).toBe(true);
     }
   });

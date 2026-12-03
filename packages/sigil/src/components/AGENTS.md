@@ -18278,8 +18278,13 @@ is where a schema meets it.
   no staged file at all -- so such a directory pays one failed `link` and not one per appended
   line. The create is the evidence: a lock that is held answers the create as it answered the
   link, so a refusal followed by a held lock proves nothing about the file system and is not
-  kept. `EBUSY` and `EACCES` are never kept, on any platform, because on Windows they are a
-  scanner or a lock mid-delete and say nothing about hard links. Wrongly kept costs the empty
+  kept. `EBUSY` and `EACCES` are never kept, and `EPERM` is not kept on Windows, because there they
+  are a scanner or a lock mid-delete and say nothing about hard links -- and a lock mid-delete
+  can be gone between the refused link and the create that follows it, which the first draft
+  took for proof (found by review, and `should not take EPERM on Windows` pins it). The cost
+  is that a Windows volume that really has no links (FAT, exFAT) is asked each time, as it was
+  before this entry; `CreateHardLinkW` there may also answer with an errno outside the set,
+  which is reasoned and not run. Wrongly kept costs the empty
   moment SIG-762 removed and nothing else, and it ends with the process. The memory is a module
   `Set`, not a property of a history, because two histories over one file are one file
   system.
@@ -18288,9 +18293,17 @@ is where a schema meets it.
   unlink -- measured by review at about 300 microseconds against 80 on APFS over 5,000
   cycles, once per appended line, which is nothing beside a person typing; and the staged
   file's removal happens while the lock is held, retried for up to a quarter of a second,
-  inside the three seconds the holder is promised. Not measured on Windows under a scanner,
-  where each of those calls is the slow part and `STALE_LOCK`'s margin is the number to
-  watch: `packages/cli/test/repl-history.test.ts` prints the trim's time on all nine jobs.
+  inside the three seconds the holder is promised. **Measured on Windows (SIG-780)**, on the
+  three `windows-latest` jobs of the PR that added the line, which have Defender in the loop:
+  `packages/cli/test/repl-history.test.ts` times 300 uncontended appends in one process --
+  each a `sync()`, the lock cycle and the write -- and the trim beside it. Node 22: append
+  median 1.14 ms, p95 6.58 ms, max 31.1 ms; trim of 1,500 entries median 8.5 ms, max 13.0 ms.
+  Node 24: append 2.09 / 5.23 / 16.3 ms; trim 12.0 / 93.3 ms. Node 26: append 2.44 / 17.3 /
+  35.2 ms; trim 14.2 / 41.3 ms. Against macOS on APFS, about 0.4 ms median per append, that is
+  three to six times the median and a worst case of 35 ms, which is a hundredth of
+  `STALE_LOCK` and not the margin to watch. The trim's worst case, 93 ms, is three percent of it.
+  One run of each, on shared runners: the shape of the cost and not a benchmark. The test
+  fails if an append or a trim exceeds half of `STALE_LOCK`.
   **The staged file lives from the call to the lock**, up to the five seconds a waiter
   waits, so a process killed while it waits -- the loop is synchronous, a signal is delivered
   after it -- leaves `<file>.<token>.tmp` behind. It holds a token and nothing else, is
@@ -18299,8 +18312,9 @@ is where a schema meets it.
   waiter touches its staged file every `STAGE_FRESH`, so a live one is never that old; the one
   exception is a staged file whose touch was refused, which is old and in use, so this process's
   own staged files are also skipped by path (`inFlight`, a module `Set`) and not only by age.
-  The name is matched by shape, so `<file>.bak`, another history's files and anything with a
-  token that is not a process id and a base-36 number are never touched. A file that cannot be
+  The name is matched by shape -- digits, a dot, then 8 to 13 of `[a-z0-9]` -- so `<file>.bak`,
+  another history's files and `<file>.2024.backup.tmp` are not touched. A user's own file
+  that is exactly that shape and old would be: that is the cost of a sweep with no marker. A file that cannot be
   removed is left for the next load. A sweep is one `readdir` per history built, which is once
   per REPL and not per line.
   **What is checked and what is not.** Verified on the machine this was written on (macOS,

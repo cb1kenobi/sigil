@@ -133,7 +133,8 @@ describe('a REPL history append', () => {
     const staleLock = 3000;
     const { createHistory } = await import('@ttylabs/sigil/components/repl-history');
     const file = join(tempDir('sigil-repl-append-time-'), 'history');
-    const history = createHistory({ file, max: 10_000, onError: (error) => void error });
+    const errors: unknown[] = [];
+    const history = createHistory({ file, max: 10_000, onError: (error) => errors.push(error) });
     const took: number[] = [];
 
     for (let i = 0; i < 300; i++) {
@@ -151,6 +152,8 @@ describe('a REPL history append', () => {
         `median ${took[150]?.toFixed(2)} ms, p95 ${took[284]?.toFixed(2)} ms, ` +
         `max ${took.at(-1)?.toFixed(2)} ms`
     );
+    // a lock that failed is an append that went unlocked, which is not the cycle timed
+    expect(errors).toEqual([]);
     expect(took.at(-1)).toBeLessThan(staleLock / 2);
     expect(entries(file)).toHaveLength(300);
   });
