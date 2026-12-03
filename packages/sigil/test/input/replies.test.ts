@@ -241,6 +241,15 @@ describe('a query whose predicate reaches back into the decoder', () => {
 
   // `until` is typed to return a boolean and a caller that returns something
   // else is not obeyed by accident: only `true` ends a probe early
+  // the twin of the rule below: `cursor` is read as `=== true` too, so a truthy
+  // value does not make a query one whose reply is a cursor report
+  it('should treat only cursor: true as a request for a cursor position', () => {
+    const { replies } = build();
+    void replies.query({ cursor: 1 as unknown as boolean, write: CURSOR_POSITION });
+
+    expect(replies.take(CURSOR_REPLY)).to.equal(false);
+  });
+
   it('should be satisfied only by a predicate that returns true', async () => {
     const { replies } = build();
     void replies.query({ until: () => 1 as unknown as boolean, write: DA1 });
@@ -363,21 +372,26 @@ describe('settling everything', () => {
   });
 });
 
-// What no test here pins, and why (SIG-789). A mutation pass over `replies.ts` and
-// the router's side of it left these standing after the tests above were added,
-// and each is the same behaviour spelled another way rather than a rule the suite
-// is missing:
+// What no test here pins, and why (SIG-789). Of the mutants a pass over
+// `replies.ts` and the router's side of it generated, these were left standing
+// after the tests above were added, each the same behaviour spelled another way
+// rather than a rule the suite is missing:
 //
 // - `satisfied.clear()` in `settleSatisfied()` and in `settleAll()`. `settle()` is
 //   idempotent -- it returns at once for a query no longer in `pending` -- so an
-//   entry left behind is settled a second time to nothing. Only what the set
-//   retains until the next chunk differs, and it is private.
+//   entry left behind is settled a second time to nothing. It is also never
+//   released and is walked again on every chunk, which is a cost and not a
+//   behaviour: nothing a test can read differs.
 // - The `break` in `take()` once a cursor query is found. It stops a scan; the
 //   answer is `wanted` either way.
 // - `it.timer = undefined` after `clearTimeout()` in `settle()`, the `if (it.timer)`
-//   around it, and the same assignment in the timer's own callback. `clearTimeout()`
-//   of `undefined` or of a timer that already fired does nothing, and nothing reads
-//   `timer` after a query has settled.
+//   around it, and the same assignment in the timer's own callback.
+//   `clearTimeout()` of `undefined` or of a timer that already fired does nothing,
+//   and nothing reads `timer` after a query has settled.
 // - The `settleSatisfied()` at the end of the router's `expire()`. Its comment says
 //   it is unreachable today: a held tail is a read that did not finish, so it cannot
 //   hold a whole reply for `until` to have fired on.
+//
+// Not generated, and not pinned: the `Math.min` and `Math.max` in the router's
+// `expiryFor()`. Fake timers cannot fire a timer late, so the elapsed time that
+// would make the delay negative cannot be reached from here.

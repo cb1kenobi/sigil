@@ -153,7 +153,7 @@ export function createReplies(context: ReplyContext): Replies {
    * @param sequence - Exactly what the terminal sent.
    * @returns Whether it was a reply, and so must not be dispatched as a key.
    */
-  function takeReply(sequence: string): boolean {
+  function take(sequence: string): boolean {
     const found = parseCapabilityResponse(sequence);
     if (!found) {
       return false;
@@ -293,6 +293,6 @@ export function createReplies(context: ReplyContext): Replies {
     query,
     settleAll,
     settleSatisfied,
-    take: takeReply,
+    take,
   };
 }
