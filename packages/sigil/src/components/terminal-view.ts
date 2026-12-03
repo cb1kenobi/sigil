@@ -231,12 +231,13 @@ export function TerminalView(props: TerminalViewProps): Element {
         syncExpired = false;
         stopSync();
       } else {
-        // a frame begun since the last change is a new one: it gets its own second,
-        // and a hold that timed out for the one before does not carry over to it
+        // a frame begun since the last change is a new one, and a hold that timed
+        // out for the one before does not carry over to it. A timer already running
+        // is left alone, so a program that ends one frame and begins the next in
+        // every write is still painted once a second rather than never
         if (emulator.syncFrames !== syncFrame) {
           syncFrame = emulator.syncFrames;
           syncExpired = false;
-          stopSync();
         }
         if (syncExpired) {
           version.set(emulator.version);

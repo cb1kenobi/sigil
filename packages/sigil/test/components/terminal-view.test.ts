@@ -363,7 +363,22 @@ describe('TerminalView', () => {
       expect(m.term.viewport[0]).toBe('twothree');
     });
 
-    it('should give a frame begun in the same write as the end of the last one its own second', async () => {
+    it('should still paint once a second when every write ends a frame and begins the next', async () => {
+      const m = await mount();
+      await m.write('one');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await m.write('\x1b[?2026h\x1b[H\x1b[2JF0');
+      const seen = new Set<string>();
+      for (let i = 1; i <= 30; i++) {
+        vi.advanceTimersByTime(100);
+        await m.write(`\x1b[?2026l\x1b[?2026h\x1b[H\x1b[2JF${i}`);
+        seen.add(m.term.viewport[0]);
+      }
+
+      expect(seen.size).toBeGreaterThan(2);
+    });
+
+    it('should paint a frame that began in the write that ended the last one when the second is up', async () => {
       const m = await mount();
       await m.write('one');
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -372,11 +387,8 @@ describe('TerminalView', () => {
       await m.write('\x1b[?2026l\x1b[?2026h\x1b[H\x1b[2JB');
       expect(m.term.viewport[0]).toBe('one');
 
-      // the first frame's second is up, and the second frame's is not
+      // the second counts from the first frame, and what is shown is the frame as it stands
       vi.advanceTimersByTime(100);
-      await frame(m.app);
-      expect(m.term.viewport[0]).toBe('one');
-      vi.advanceTimersByTime(900);
       await frame(m.app);
       expect(m.term.viewport[0]).toBe('B');
     });

@@ -208,14 +208,15 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   flag is set a `change` still moves the scrolled-back offset along but does not
   repaint, and the repaint comes when the flag clears. A timer of one second, the time
   kitty, WezTerm and foot give a frame, ends the hold for a program that never resets
-  it; the rest of that frame is then not held again. A frame is told from the one
-  before it by `emulator.syncFrames`, which counts the times the mode was set while it
-  was not, because the view only sees the flag as each write left it: a write that ends
-  one frame and begins the next leaves it set, and the count is what gives that next
-  frame its own second and ends a hold that had timed out for the one before. The
-  frame that ended inside such a write is never painted, only the one that follows --
-  the screen it was drawn over has been overwritten by then, and a frame skipped is
-  what a terminal that paints at a rate does too. The timer is `unref()`'d and cleared with
+  it; the rest of that frame is then not held again. A frame is told from the one before it by `emulator.syncFrames`, which counts the
+  times the mode was set while it was not, because the view only sees the flag as each
+  write left it: a write that ends one frame and begins the next leaves it set. The
+  count ends a hold that had timed out for the frame before, and does **not** restart a
+  timer that is already running -- restarting it per frame painted nothing at all for a
+  program that ends and begins a frame in every write, so the bound is one second
+  between paints. What that paints at the second is the frame as it stands, which can
+  be a part of the next one; the frame that ended inside such a write is never shown,
+  and a frame skipped is what a terminal that paints at a rate does too. The timer is `unref()`'d and cleared with
   the view. What it does not hold is a repaint the view is asked for for another reason
   -- the focus moving, a scroll -- which reads the emulator as it stands, and a half
   drawn frame can show then. That is rare and one frame long, and a snapshot of the

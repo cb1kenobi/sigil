@@ -1070,11 +1070,21 @@ describe('resizing', () => {
     expect(vt.scrollbackLength).toBe(0);
   });
 
-  it('should cut the main screen at the bottom under 47 and 1047, whatever an earlier DECSC left', () => {
+  it('should cut the main screen at the bottom under 47, whatever an earlier DECSC left', () => {
     const vt = make(5, 6);
     vt.write('a\r\nb\r\nc\r\nd\r\ne\r\nf\x1b7\x1b[2;1H\x1b[?47h');
     vt.resize(5, 3);
     vt.write('\x1b[?47l');
+
+    expect(rows(vt)).toEqual(['a', 'b', 'c']);
+    expect(vt.cursor.y).toBe(1);
+  });
+
+  it('should cut the main screen at the bottom under 1047, whatever an earlier 1049 left', () => {
+    const vt = make(5, 6);
+    vt.write('a\r\nb\r\nc\r\nd\r\ne\r\nf\x1b[?1049h\x1b[?1049l\x1b[2;1H\x1b[?1047h');
+    vt.resize(5, 3);
+    vt.write('\x1b[?1047l');
 
     expect(rows(vt)).toEqual(['a', 'b', 'c']);
     expect(vt.cursor.y).toBe(1);

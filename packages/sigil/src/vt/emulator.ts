@@ -250,10 +250,10 @@ export class Emulator {
   #savedAlt: Saved | undefined;
   #scrollback: Line[] = [];
   #scrolled = 0;
-  #syncFrames = 0;
   #scrollBottom = 0;
   #scrollTop = 0;
   #shape: CursorShape = 'block';
+  #syncFrames = 0;
   #tabs: boolean[] = [];
   #title = '';
   #version = 0;
