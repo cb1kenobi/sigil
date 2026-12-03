@@ -1305,6 +1305,8 @@ export function createPager(opts: PagerOptions): Pager {
   };
 
   const run = (value: string): number => {
+    // a search is the pager's own say about the status line, and it would be hidden
+    notice = undefined;
     if (value === '') {
       clear();
       return 0;
@@ -1538,6 +1540,7 @@ export function createPager(opts: PagerOptions): Pager {
   };
 
   const setFilter = (value: string): number => {
+    notice = undefined;
     // a leading `!` hides the lines that match, as in `less`, and `\!` is how a
     // pattern that really begins with one is written. A `!` and nothing after it
     // has no pattern to hide, so it clears like an empty one rather than hiding
@@ -1665,7 +1668,7 @@ export function createPager(opts: PagerOptions): Pager {
     if (marking) {
       const kind = marking;
       marking = undefined;
-      if (plain && /^[a-z]$/iu.test(key.name)) {
+      if (plain && /^[a-zA-Z]$/u.test(key.name)) {
         if (kind === 'set') {
           setMark(key.name);
         } else {

@@ -10030,7 +10030,8 @@ does.
   `maxLines` dropped says `Mark a is gone: its line was dropped` on the status line, and one
   a filter hides says so, and a letter nothing set says so; **each leaves the view where it
   was**, because jumping somewhere else would claim that place was the mark. The message
-  stays until the next key. A jump is the pager's own move and follows `reveal()`'s rule:
+  stays until the next key, search or filter -- not a scroll, since a following pager scrolls
+  on every append and the message would be gone before it was read. A jump is the pager's own move and follows `reveal()`'s rule:
   a reader who is following is leaving the end on purpose and the box hears it, and one
   who is paused stays paused. Anything but a letter after `m` or `'` drops the prompt and
   is **not claimed** (Escape is), so Tab still moves the focus and an app's key still

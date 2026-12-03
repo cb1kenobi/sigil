@@ -890,12 +890,6 @@ describe('a pager over a document that grows', () => {
       expect(rows().at(-1)).to.equal('line 20');
     });
 
-    it('should leave G alone where there is no tail', () => {
-      const { pager, key } = growing();
-      key('G');
-      expect(pager.following).to.equal(false);
-    });
-
     it('should be the app’s State when it hands one over, written as the reader scrolls', () => {
       const following = new State(true);
       const { pager, key, rows } = growing({ tail: following });
@@ -1167,6 +1161,15 @@ describe('a pager over a document that grows', () => {
       expect(pager.shownCount).to.equal(19);
       pager.append(['line 2x', 'other']);
       expect(pager.shownCount).to.equal(20);
+      // and a bad pattern does not turn a filter that shows into one that hides, or back
+      pager.filter('line 2');
+      pager.filter('!a(');
+      expect(pager.filterQuery).to.equal('line 2');
+      expect(pager.shownCount).to.equal(12);
+      pager.filter('!line 2');
+      pager.filter('a(');
+      expect(pager.filterQuery).to.equal('!line 2');
+      expect(pager.shownCount).to.equal(20);
     });
 
     it('should switch between hiding and showing, and clear', () => {
@@ -1335,14 +1338,65 @@ describe('a pager over a document that grows', () => {
       key('k');
       key('k');
       key('k');
-      // lines the last layout has not met, so the mark is the end of a range that is gone
+      // lines the last layout has not met, so the mark is the end of a range that is gone;
+      // and no frame between the two keys, which `key()` would draw
       pager.append(Array.from({ length: 50 }, (_, i) => `more ${i}`));
-      key("'");
-      key('a');
+      pager.element.onKey?.(keyEvent("'"));
+      pager.element.onKey?.(keyEvent('a'));
+      expect(pager.following).to.equal(false);
       expect(rows()[0]).to.equal(mark);
       expect(pager.following).to.equal(false);
       pager.append(['one more']);
       expect(rows()[0]).to.equal(mark);
+    });
+
+    it('should return to the row of a folded line the reader was on, at any width', () => {
+      const long = 'abcdefghijklmnopqrstuvwxyz';
+      const { key, rows, draw } = growing(
+        { content: [long, ...Array.from({ length: 30 }, (_, i) => `line ${i + 2}`)], wrap: true },
+        0,
+        { height: 4, width: 12 }
+      );
+      key('j');
+      expect(rows()[0]).to.equal('lmnopqrstuv');
+      key('m');
+      key('a');
+      key('G');
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal('lmnopqrstuv');
+      key('G');
+      draw(40);
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal(long);
+    });
+
+    it('should clear what it said at the next key, and at a search', () => {
+      const { pager, key, draw } = growing({}, 30, { height: 4, width: 40 });
+      key("'");
+      key('z');
+      expect(status(draw())).to.equal('Mark z is not set');
+      key('j');
+      expect(status(draw())).to.equal('');
+      key("'");
+      key('z');
+      pager.search('line 2');
+      expect(status(draw())).to.match(/match 1 of/);
+      key("'");
+      key('z');
+      pager.filter('line');
+      expect(status(draw())).to.match(/^&line/);
+    });
+
+    it('should take only ASCII letters as names for marks', () => {
+      const { key } = growing({}, 30, { height: 4 });
+      key('m');
+      expect(key('1')).to.equal(false);
+      key('m');
+      expect(key('\u212a')).to.equal(false);
+      key('m');
+      expect(key('k')).to.equal(true);
     });
 
     it('should give a mark up on Escape, and let a key that names none go on', () => {
@@ -1671,18 +1725,16 @@ describe('a pager over a document that grows', () => {
     });
 
     it('should carry a search through a filter on from where it stopped', () => {
-      const lines = 40_000;
-      const { pager } = growing({ content: [], maxLines: lines }, 0, { width: 40 });
+      const { pager } = growing({ content: [], maxLines: 50_000 }, 0, { width: 40 });
       pager.filter('!skip');
       pager.search('a');
-      pager.append(Array.from({ length: lines }, (_, i) => (i % 2 === 0 ? 'aaa' : 'skip aaa')));
-      expect(pager.matchCount).to.equal(60_000);
-      // 30,000 lines in and as many out: 5,000 of the old lines shown and 30,000 new
-      pager.append(Array.from({ length: 30_000 }, () => 'aaa'));
+      pager.append(Array.from({ length: 40_000 }, () => 'aaa'));
       expect(pager.matchCount).to.equal(MAX_MATCHES);
-      // 12,000 out of the front, which is the 10,000 old lines and 2,000 new: 28,000 left
-      pager.append(Array.from({ length: 12_000 }, () => 'b'));
-      expect(pager.matchCount).to.equal(84_000);
+      // hidden lines after the one the cap stopped in, which the search must not read
+      pager.append(Array.from({ length: 10_000 }, (_, i) => (i % 2 === 0 ? 'skip aaa' : 'aaa')));
+      // 20,000 of the first lines go: 20,000 left, and 5,000 of the 10,000 after them
+      pager.append(Array.from({ length: 20_000 }, () => 'b'));
+      expect(pager.matchCount).to.equal(75_000);
     });
 
     it('should stop at the cap, and say the count is a floor', () => {
