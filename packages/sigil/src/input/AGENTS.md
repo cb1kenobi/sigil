@@ -879,6 +879,47 @@ the entry it belongs to.
   `ringPosition()` answers `0` because it is not in the document order -- which is
   exactly where the start-over branch lands.
 
+- **The mouse's routing is `pointer.ts`, and `mouse.ts` stays the grammar**
+  (SIG-787). **`createPointer()`** owns the chain under the pointer (`hovering`),
+  the capture (`pressed`), the probe latch (`locating`), the router-level mouse
+  handlers (`mousers`), and the functions that turn a report into events:
+  `routeMouse()`, `deliver()`, `bubble()`, `setHover()`, `overhear()`,
+  `relocate()`, `onCanvas()`, `common()`, `focusFromPress()` and `takeMouse()`.
+  The event types (`MouseEvent`, `MouseHandler`, `MouseSurface`, `MouseOptions`)
+  moved with it and are re-exported from `index.ts` as types. It is called
+  `pointer.ts` and not `mouse-router.ts` because `test/input/mouse-router.test.ts`
+  is the existing suite for the router's mouse and a second file of that name would
+  say the move had replaced it. Its context is five things, which is the whole of
+  what the closure read:
+
+  - `mouse`, the options the router was built with, **or `undefined`**: a pointer
+    is built for every router, as the closure always carried the guards, and
+    without options it claims a report and routes nothing;
+  - `root`, the tree a report is hit-tested against;
+  - `stopped()`, asked before a probe is sent;
+  - `cursor()`, which asks the terminal where the cursor is and is
+    `queryCursor(router)` in the router -- the canvas learns where it sits by
+    asking through the router, which owns stdin;
+  - `focus(element)`, because a press that nothing stopped focuses the nearest
+    focusable element under it, which is the one write the mouse makes outside
+    its own state.
+
+  What the router asks of it is `take()`, which `routeKey()` tries after the
+  reply decoder and before the dispatch, `onMouse()` for `InputRouter.onMouse`,
+  `hovered` for `InputRouter.hovered`, `locate()` for the one probe a router sends
+  as it starts, and `forget()`, which is the three lines `stop()` wrote over
+  `hovering` and `pressed` and hands back who was hovered so that `stop()` still
+  clears each `:hover` under its own `attempt()`. The tracking mode itself
+  (`enableMouse()`, `disableMouse()` and `hadMouse`) stays in the router: it is a
+  terminal write with a restore order, and the pointer writes nothing.
+  `test/input/pointer.test.ts` builds a pointer over an element tree and a canvas
+  that is a plain object; none of `mouse-router.test.ts` was edited.
+
+  One mutant the unit does not kill and that is equivalent: `setHover(inside ?
+  ancestry(under) : [], ...)` -- `under` is already `undefined` off the canvas, so
+  the `inside` conjunct is the same answer said twice, which the click's own
+  comment records for its own guard.
+
 ### Key sequences
 
 A binding was one key, so `g g`, `Ctrl-X Ctrl-S` and a leader key were all
