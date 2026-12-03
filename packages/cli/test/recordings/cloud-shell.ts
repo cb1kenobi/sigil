@@ -39,6 +39,7 @@ export const cloudShell: Script = {
     await rec.press(KEYS.enter);
     // a command that changes something takes a moment, and the line is held until it is done
     await rec.hold(1500);
+    rec.poster();
     rec.expect('web-3');
     await rec.type('compute instances list');
     await rec.press(KEYS.enter);

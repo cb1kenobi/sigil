@@ -15,19 +15,27 @@ export interface Recording {
   readonly columns: number;
   /** How long it plays, in seconds. */
   readonly duration: number;
+  /**
+   * The second whose screen the player shows until it is played: where the script
+   * called `rec.poster()`, which is a `poster` marker in the file (SIG-846).
+   */
+  readonly poster: number;
   /** The terminal's height, in rows. */
   readonly rows: number;
 }
+
+/** The label of the marker that names a recording's poster, which is `POSTER` in the recorder's `cast.ts`. */
+export const POSTER_LABEL = 'poster';
 
 /** Where the committed recordings are. The website's working directory is `website/`. */
 export const RECORDINGS_PATH = join(process.cwd(), 'public', RECORDINGS_DIR);
 
 /**
- * Reads a recording's header and its length.
+ * Reads a recording's header, its length and where its poster is.
  *
  * @param text - The `.cast` file's text.
  * @returns What it says of itself.
- * @throws When it is not asciicast v2.
+ * @throws When it is not asciicast v2, or its script marked no poster.
  */
 export function readRecording(text: string): Recording {
   const lines = text.split('\n').filter((line) => line !== '');
@@ -44,8 +52,22 @@ export function readRecording(text: string): Recording {
     throw new Error('Not an asciicast v2 recording');
   }
   const last = JSON.parse(lines.at(-1) ?? '[]') as unknown[];
+  // the marker the script's `rec.poster()` wrote, so the frame is the one the script marked
+  // and not a second somebody wrote down beside it
+  const poster = lines
+    .slice(1)
+    .map((line) => JSON.parse(line) as unknown[])
+    .find((event) => event[1] === 'm' && event[2] === POSTER_LABEL);
+  if (poster === undefined || typeof poster[0] !== 'number') {
+    throw new Error('The recording has no poster marker: call rec.poster() in its script');
+  }
 
-  return { columns: header.width, duration: Number(last[0]) || 0, rows: header.height };
+  return {
+    columns: header.width,
+    duration: Number(last[0]) || 0,
+    poster: poster[0],
+    rows: header.height,
+  };
 }
 
 /**

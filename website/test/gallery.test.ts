@@ -1,4 +1,9 @@
-import { readRecording, RECORDINGS_PATH, recordings } from '../src/lib/gallery-data.ts';
+import {
+  POSTER_LABEL,
+  readRecording,
+  RECORDINGS_PATH,
+  recordings,
+} from '../src/lib/gallery-data.ts';
 import {
   exampleRepoPath,
   GALLERY,
@@ -91,11 +96,14 @@ describe('each recording', () => {
 
       assert.ok(recording && recording.duration >= 3, `${entry.slug} is short`);
       assert.ok(recording.duration <= 60, `${entry.slug} is a short session`);
-      assert.ok(entry.poster > 0 && entry.poster < recording.duration, `${entry.slug} poster`);
+      assert.ok(
+        recording.poster > 0 && recording.poster <= recording.duration,
+        `${entry.slug} poster`
+      );
     }
   });
 
-  it('should be made of output events in time order, each a string', () => {
+  it('should be made of output events and markers in time order, each with a string', () => {
     for (const entry of GALLERY) {
       const lines = readFileSync(join(RECORDINGS_PATH, `${entry.slug}.cast`), 'utf-8')
         .split('\n')
@@ -107,7 +115,7 @@ describe('each recording', () => {
       for (const line of lines) {
         const [at, kind, text] = JSON.parse(line) as [number, string, string];
 
-        assert.equal(kind, 'o', entry.slug);
+        assert.ok(kind === 'o' || kind === 'm', `${entry.slug} has an event of kind ${kind}`);
         assert.equal(typeof text, 'string', entry.slug);
         assert.ok(at >= last, `${entry.slug} goes back in time at ${at}`);
         last = at;
@@ -121,8 +129,41 @@ describe('each recording', () => {
   });
 
   it('should read its length off the last event', () => {
-    const text = '{"version":2,"width":80,"height":24}\n[0.5,"o","a"]\n[2.25,"o",""]\n';
+    const text =
+      '{"version":2,"width":80,"height":24}\n[0.5,"o","a"]\n[1,"m","poster"]\n[2.25,"o",""]\n';
 
-    assert.deepEqual(readRecording(text), { columns: 80, duration: 2.25, rows: 24 });
+    assert.deepEqual(readRecording(text), { columns: 80, duration: 2.25, poster: 1, rows: 24 });
+  });
+
+  it('should have its poster where its script marked it, and no second of its own', () => {
+    for (const entry of GALLERY) {
+      const markers = readFileSync(join(RECORDINGS_PATH, `${entry.slug}.cast`), 'utf-8')
+        .split('\n')
+        .filter((line) => line !== '')
+        .slice(1)
+        .map((line) => JSON.parse(line) as [number, string, string])
+        .filter(([, kind]) => kind === 'm');
+
+      assert.deepEqual(
+        markers.map(([, , label]) => label),
+        [POSTER_LABEL],
+        entry.slug
+      );
+      assert.equal(all.get(entry.slug)?.poster, markers[0]?.[0], entry.slug);
+    }
+  });
+
+  it('should be refused when its script marked no poster', () => {
+    assert.throws(
+      () => readRecording('{"version":2,"width":80,"height":24}\n[0.5,"o","a"]\n'),
+      /no poster marker/u
+    );
+    assert.throws(
+      () =>
+        readRecording(
+          '{"version":2,"width":80,"height":24}\n[0.5,"m","chapter one"]\n[1,"o","a"]\n'
+        ),
+      /no poster marker/u
+    );
   });
 });

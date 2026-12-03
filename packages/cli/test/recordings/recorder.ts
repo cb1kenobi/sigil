@@ -1,4 +1,4 @@
-import { type CastEvent, writeCast } from './cast.ts';
+import { type CastEvent, POSTER, writeCast } from './cast.ts';
 import { type App, type AppOptions, runApp } from '@ttylabs/sigil/app';
 import type { Element } from '@ttylabs/sigil/element';
 import { createTestTerminal, KEYS, tick, type TestTerminal } from '@ttylabs/sigil/testing';
@@ -226,6 +226,22 @@ export class Recorder {
     }
   }
 
+  /**
+   * Marks the screen as it is now as the recording's poster: the frame the
+   * website shows before it plays, which is the one the script says is worth
+   * stopping on. Written into the recording as a marker, so a script that is
+   * re-recorded with different timing moves it along with the screen it marks
+   * and not to whatever second happened to be written down.
+   */
+  poster(): void {
+    if (this.#events.some((event) => event.kind === 'm')) {
+      throw new Error(`${this.title}: poster() was called twice`);
+    }
+    // the output up to now is an event already, so the marker follows the screen it marks
+    this.#flush();
+    this.#events.push({ at: this.#at, kind: 'm', text: POSTER });
+  }
+
   /** Lets the screen sit, which is what a reader needs to read it. */
   hold(ms: number): Promise<void> {
     return this.advance(ms);
@@ -315,8 +331,9 @@ export class Recorder {
   stop(): void {
     this.#flush();
     // a recording ends at its last event, so the time the screen was left up for
-    // is an event that writes nothing, or the player would cut it off
-    if ((this.#events.at(-1)?.at ?? 0) < this.#at) {
+    // is an event that writes nothing, or the player would cut it off -- and a
+    // marker is not one, since it says nothing of what the screen holds
+    if ((this.#events.findLast((event) => event.kind !== 'm')?.at ?? 0) < this.#at) {
       this.#events.push({ at: this.#at, text: '' });
     }
     this.#stopped = true;
