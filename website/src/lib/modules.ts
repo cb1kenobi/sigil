@@ -244,6 +244,15 @@ export const MODULES: readonly ModuleEntry[] = [
     readme: ['`sigil/input`'],
   },
   {
+    slug: 'form',
+    name: 'form',
+    group: 'running-an-app',
+    subpaths: ['form'],
+    description:
+      "A form's state with no elements in it: the values being edited, what was saved, each field's error, and whether it has been shown.",
+    readme: ['`sigil/form`'],
+  },
+  {
     slug: 'vt',
     name: 'vt',
     group: 'running-an-app',

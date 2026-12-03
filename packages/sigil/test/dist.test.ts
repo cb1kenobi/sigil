@@ -1279,6 +1279,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'internal/routes': [32, 16_234],
   'jsx-dev-runtime': [358, 183_070],
   'jsx-runtime': [358, 182_836],
+  // SIG-338: the signal graph and the owner tree, which is what `touchOnLeave()`'s effect
+  // is made of, and no element, component or terminal -- `Element` is a type-only import
+  form: [26, 12_984],
   layout: [28, 14_064],
   // SIG-538, SIG-542: `node:fs` and nothing else, which is what keeps `main()` able
   // to import it without the terminal or the parser coming with it

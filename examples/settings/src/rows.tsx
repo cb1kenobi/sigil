@@ -7,8 +7,8 @@
  * row's): a form lines its labels up in a column whose width only it knows.
  */
 
-import type { Field } from './form.ts';
 import type { Element } from '@ttylabs/sigil/element';
+import type { Field } from '@ttylabs/sigil/form';
 
 /**
  * A setting: its label in the form's label column, and its control beside it.

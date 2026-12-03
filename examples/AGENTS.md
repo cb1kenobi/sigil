@@ -460,7 +460,7 @@ was tested, and the sabotage pass, are in
   bakes into the bin.
 
 - **The ticket's open question: a field's error line is the form's, and the form
-  is `src/form.ts`.** SIG-215 settled that a field does not own validation, and
+  is `@ttylabs/sigil/form`.** SIG-215 settled that a field does not own validation, and
   this is where it went. `createForm(initial, checks)` holds a `State` per field,
   which the control is handed and writes, and a `Computed` error per field from a
   check that is handed _every_ value -- so a check can be about two fields: the
@@ -487,14 +487,14 @@ was tested, and the sabotage pass, are in
   than the field's own `onFocusChange`, because `TextField` owns that hook and
   refuses it in `props` (SIG-305's table).
 
-- **Not extracted, and SIG-338 is the extraction.** The settings screen and the
+- **Extracted, as `@ttylabs/sigil/form` (SIG-338).** The settings screen and the
   login dialog use different halves of `createForm()` -- one saves and reverts,
-  the other only checks and submits -- which is evidence it is one shape. It is
-  not evidence of the published API: where it lives (it has no elements, so not
-  under `components/`), whether `touchOnLeave()` and its router come with it, and
-  whether the error row is published as an element are questions a second app
-  answers better than a guess. The root file's one-definition rule is not
-  strained, since nothing else defines it.
+  the other only checks and submits -- which is evidence it is one shape, and the
+  example imports it from the package now rather than from a `src/form.ts` of its
+  own. It was not extracted at first because that is not evidence of the
+  published API; what was settled, and why `Problem` and the dialog's Enter
+  handling stayed here, is in `packages/sigil/src/form/AGENTS.md`. The
+  `createForm` tests moved with it.
 
 - **The sections are built once and hidden with `display: none`.** `Tabs`' rule
   for its panels: a hidden section is out of the focus ring, and keeps a field's
