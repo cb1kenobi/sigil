@@ -265,7 +265,8 @@ export function createModel(): Model {
         // error changed by `Object.is`, so a second failure with the very same
         // reason would be heard by nobody
         throw new Error(
-          `Could not scan ${disk.root}: ${err instanceof Error ? err.message : String(err)}`
+          `Could not scan ${disk.root}: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err }
         );
       } finally {
         clearInterval(timer);
@@ -293,6 +294,9 @@ export function createModel(): Model {
     untrack(() => {
       const { again, found, seconds } = landed;
       scan.set(found);
+      // a scan that landed did not fail, whatever an earlier failure's effect wrote
+      // after `ask()` had cleared it
+      failed.set('');
       status.set(
         `${again ? 'Rescanned' : 'Scanned'} ${formatCount(found.root.files)} files in ${seconds} s` +
           (found.errors > 0 ? `, ${formatCount(found.errors)} unreadable` : '')
@@ -337,7 +341,8 @@ export function createModel(): Model {
     }
   });
 
-  // the first scan is asked for here, and is the resource's first key
+  // the resource's first load has started by now, under `createEffect()`; this
+  // zeroes its counts and says so
   ask(false);
 
   // -- what the screen says ---------------------------------------------------
