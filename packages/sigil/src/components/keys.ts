@@ -141,6 +141,119 @@ function key(partial: Partial<Key> & { name: string; sequence: string }): Key {
 }
 
 /**
+ * The keys a key code names, which are the five the legacy encoding has a byte for.
+ *
+ * Kitty's keyboard protocol and xterm's `modifyOtherKeys` both say which key it
+ * was as a Unicode code point, and these are the ones that are a name here rather
+ * than the character. Backspace is 127 in both and 8 in xterm's older spelling.
+ */
+const CODED_NAMES: Record<number, string> = {
+  8: 'backspace',
+  9: 'tab',
+  13: 'enter',
+  27: 'escape',
+  32: 'space',
+  127: 'backspace',
+};
+
+/**
+ * Super, Hyper and Meta in the modifier bitmask, which are not Alt (bit 2).
+ *
+ * Alt is the only one of the four a `Key` can say, and the ones that are left
+ * are not Alt: a Cmd-A that decoded as Alt-A would fire an `alt+a` binding on a
+ * key the user did not press. They make a key `unknown` instead, which is what
+ * every other sequence this has no key for is.
+ */
+const UNSPELLED_MODIFIERS = 8 | 16 | 32;
+
+/**
+ * Reads a key out of the two spellings of "this code point, with these modifiers".
+ *
+ * `CSI code ; modifiers u` is the Kitty keyboard protocol and is also what xterm
+ * writes with `formatOtherKeys` at 1, and `CSI 27 ; modifiers ; code ~` is
+ * `modifyOtherKeys` as xterm has always written it. They are one question about
+ * one bitmask, so one function -- two readers of it is how a terminal that speaks
+ * one would come to disagree about Ctrl-C with a terminal that speaks the other,
+ * and **Ctrl-C is the one that has to agree**: once either is on, a modified key
+ * is no longer a control byte, and `CSI 99 ; 5 u` has to be what `0x03` was.
+ *
+ * Sub-parameters are read and then set aside. The key code may carry alternate
+ * keys (`97:65`) and the modifiers an event type (`2:3`, a release), and neither is
+ * asked for: this never requests the flags that send them, so one that arrives is
+ * another program's leftover state and a release is `unknown` rather than a second
+ * press of the same key.
+ *
+ * Normalized to the names the legacy encoding already produced, so that the one
+ * binding works on every terminal that can send the key at all: a letter held with
+ * Ctrl is named in lower case, a letter held with Shift and Alt is the upper-case
+ * letter with no shift flag -- which is what `ESC A` has always decoded to and what
+ * `parseKeys()` tells a caller to write -- and **only** Shift with a key that is
+ * not a character, such as Enter, is `shift`. What it does not normalize is a
+ * character with no case, where `alt+shift+1` arrives as `1` and the shift flag
+ * stays, so it fires neither `alt+1` nor `alt+!`.
+ *
+ * @param params - Everything between the introducer and the final.
+ * @param final - The final byte.
+ * @param sequence - The whole sequence, for the key to carry.
+ * @returns The key, or `undefined` where this is neither spelling.
+ */
+function readCoded(params: string, final: string, sequence: string): Key | undefined {
+  const fields = params.split(';');
+  let code: string | undefined;
+  let modifiers: string | undefined;
+  if (final === 'u') {
+    code = fields[0];
+    modifiers = fields[1];
+  } else if (final === '~' && fields.length === 3 && fields[0] === '27') {
+    code = fields[2];
+    modifiers = fields[1];
+  }
+  // a digit first, which is what leaves `CSI ? 1 u` -- the Kitty query's own reply
+  // -- to the reply table, and a bare `CSI u` to being unknown
+  if (code === undefined || !/^\d/.test(code)) {
+    return undefined;
+  }
+
+  const point = Number.parseInt(code, 10);
+  const [mask, event] = (modifiers ?? '').split(':');
+  const modifier = Number.parseInt(mask ?? '', 10);
+  const bits = Number.isNaN(modifier) ? 0 : modifier - 1;
+
+  let name = CODED_NAMES[point];
+  const named = name !== undefined;
+  if (
+    !named &&
+    (point < 0x20 ||
+      (point >= 0x7f && point < 0xa0) ||
+      (point >= 0xd800 && point < 0xe000) ||
+      // the private-use block, where the protocol keeps the keys that are not
+      // characters: the keypad, the media keys, and the modifiers themselves
+      (point >= 0xe000 && point < 0xf900) ||
+      point > 0x10ffff)
+  ) {
+    return key({ name: 'unknown', sequence });
+  }
+
+  if ((bits & UNSPELLED_MODIFIERS) !== 0 || event === '3') {
+    return key({ name: 'unknown', sequence });
+  }
+
+  name ??= String.fromCodePoint(point);
+  const ctrl = (bits & 4) !== 0;
+  let shift = (bits & 1) !== 0;
+  if (!named && ctrl) {
+    // Ctrl-X and Ctrl-Shift-X are one name with and without the flag, as they are
+    // in the legacy encoding, which cannot tell them apart
+    name = name.toLowerCase();
+  } else if (!named && shift && name.toUpperCase() !== name.toLowerCase()) {
+    name = name.toUpperCase();
+    shift = false;
+  }
+
+  return key({ ctrl, meta: (bits & 2) !== 0, name, sequence, shift });
+}
+
+/**
  * A byte that carries on a CSI rather than ending one.
  *
  * ECMA-48 puts the parameter bytes in 0x30-0x3f -- the digits and the
@@ -459,6 +572,14 @@ function readEscapeAt(input: string, start: number, opts: DecodeOptions): Read {
 
     const params = input.slice(start + 2, i);
     const sequence = input.slice(start, i + 1);
+
+    // the Kitty keyboard protocol and `modifyOtherKeys`: a code point and its
+    // modifiers, for the keys the sequences below cannot name
+    const coded = readCoded(params, final, sequence);
+    if (coded) {
+      return { key: coded, length: sequence.length, pending: false };
+    }
+
     // the first parameter names the key and the second carries its modifiers, so
     // Shift-F10 is `ESC [ 21 ; 2 ~` and is looked up as `21~` -- read whole, it
     // was an unknown sequence, and so was every modified key of the `~` family

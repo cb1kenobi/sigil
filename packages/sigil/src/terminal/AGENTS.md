@@ -511,3 +511,16 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   itself is unchanged by default: it gained the `streamFirst` option and nothing
   else. Covered by `size` in
   `test/terminal/terminal.test.ts`, which pins both streams.
+- **The keyboard mode is on the restore list, popped on the screen it was pushed on
+  (SIG-854).** `enableKeyboardProtocol()` writes `CSI > 1 u` and is the loudest entry
+  after the mouse: a shell left with it pushed is sent Ctrl-C as `CSI 99 ; 5 u`, which
+  the line discipline never turns into SIGINT. It is called only after the terminal
+  has answered `CSI ? u` (`queryKeyboard()`, driven by `InputOptions.keyboard`), never
+  speculatively. The terminal keeps a stack of modes **per screen**, so a pop written
+  on the other one takes an entry somebody else pushed and leaves ours: a push on the
+  alternate screen is popped before `leaveAltScreen()` writes its sequence, a push on
+  the main screen after, and a pop requested while the other screen is up is **owed**
+  rather than written, to be paid by `restore()`. A `runApp()` app enters the
+  alternate screen before the terminal's answer arrives, so its push is an alternate
+  one and `app.exit()` pops it before the screen goes back. Covered by `the keyboard
+  protocol (SIG-854)` in `test/terminal/terminal.test.ts`.

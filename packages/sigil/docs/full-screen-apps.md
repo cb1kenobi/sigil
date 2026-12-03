@@ -224,6 +224,15 @@ process's stderr are not the console and still write straight to the screen.
 up and writes each line above it, so a `console.log()` of what the REPL drew feeds
 back into the REPL. Write that with `process.stdout.write()`, as the README shows.
 
+Shift-Enter is Enter to most terminals, because the legacy encoding sends the same
+byte for both. Pass `keyboard: true` and `runApp()` asks the terminal whether it
+speaks the Kitty keyboard protocol -- kitty, Ghostty, WezTerm, foot, iTerm2 and
+Alacritty do -- and turns it on only if it answers, then takes it back when the
+app ends, however it ends. `app.input?.bind('shift+enter', ...)` then fires there,
+and Enter is Enter everywhere else, so an app that binds it should keep Enter's
+other meaning too. The same flag tells Ctrl-I from Tab. A terminal that sends
+`CSI 13 ; 2 u` or xterm's `CSI 27 ; 2 ; 13 ~` is read either way, asked or not.
+
 With `"bin": { "hello": "./dist/hello.mjs" }` in `package.json`, `sigil build`
 type-checks the app, compiles the JSX, and writes the bundle:
 
