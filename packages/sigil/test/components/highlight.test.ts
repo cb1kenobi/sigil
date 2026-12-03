@@ -731,7 +731,7 @@ describe('the four seams, each handed highlightCode as it is', () => {
 
 describe('highlightCode.lines', () => {
   const { lines } = highlightCode;
-  const READ = ['diff', 'js', 'json', 'ts', 'yaml'];
+  const READ = ['diff', 'js', 'json', 'sh', 'ts', 'yaml'];
 
   /** What a text area does with the lexer for a whole value: a line at a time, state carried. */
   function folded(code: string, lang: string): HighlightSpan[] {
@@ -751,11 +751,21 @@ describe('highlightCode.lines', () => {
   }
 
   it('should read the languages it can a line at a time, and say so for no others', () => {
-    for (const lang of [...READ, 'tsx', 'jsx', 'yml', 'patch', 'TypeScript', 'jsonc']) {
+    for (const lang of [
+      ...READ,
+      'tsx',
+      'jsx',
+      'yml',
+      'patch',
+      'TypeScript',
+      'jsonc',
+      'bash',
+      'zsh',
+    ]) {
       expect(lines.start(lang), lang).not.toBeUndefined();
     }
-    // the shell and Markdown keep more across a line than a few flags -- see AGENTS.md
-    for (const lang of ['sh', 'bash', 'markdown', 'md', 'python', '', undefined]) {
+    // Markdown embeds the others in a fence and reads across lines -- see AGENTS.md
+    for (const lang of ['markdown', 'md', 'python', '', undefined]) {
       expect(lines.start(lang), String(lang)).toBeUndefined();
     }
   });
