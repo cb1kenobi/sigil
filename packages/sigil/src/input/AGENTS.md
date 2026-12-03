@@ -795,6 +795,58 @@ the entry it belongs to.
   files pin the units' own contracts. `render()` in the renderer has the same
   shape and is not touched.
 
+- **The chunk reader and bracketed paste are one module, `chunk-reader.ts`**
+  (SIG-786), and the two came out together because they cannot be separated: the
+  start marker flushes the key held in front of it and the end marker hands
+  control to handlers before the bytes after it are read, and `closeOut()` is
+  what keeps either from reading past the other. **`createChunkReader()`** owns
+  the held tail and its edge, whether the tail is a control string, the reply
+  wait's start, the paste being held with its tail, length and idle timer, and
+  the escape timer; its functions are `consume()`, `keys()`, `armExpiry()`,
+  `expiryFor()`, `expire()`, `releasePaste()`, `endPaste()`, `closeOut()` and
+  `flushPaste()`, moved without a line of them changing but the name by which
+  each reaches the router. Its context is seven things, which is the whole of
+  what the closure read:
+
+  - `stopped()`, asked between keys and between chunks;
+  - `bracketed()`, which is `terminal.bracketedPaste` and is asked of the
+    terminal on every chunk and not of the router, for the reason the line in
+    `consume()` gives;
+  - `timed`, the wrapper a timer's callback goes through, and `failed`, where a
+    throw from a paste's delivery goes;
+  - `route(key)`, which is the router's `route()` and so is where a reply, a
+    mouse report, a binding and the focused element are tried;
+  - `deliverPaste(text)`, which **stays in the router**: it reads the focus,
+    `pasters` and `dispatch()`, and is the half of a paste that is about who
+    receives it. The reader keeps `flushPaste()`, the catch around it, because
+    what a paste's delivery throws goes to `failed()` and not back through a
+    `write()`;
+  - `replies`, the decoder, which the reader asks `decoding()`, `outstanding`
+    and `settleSatisfied()` of. The two are built in the order decoder, then
+    reader, with the decoder's `idle()` reaching the reader lazily, because each
+    needs the other and neither is called while the router is being built.
+
+  What the router asks of the reader is `consume()` for a chunk and for `feed()`,
+  `holding` for the held-keys probe, and `discard()` and `endPaste()` for
+  `stop()`, which are the three lines it used to write over `timer`, `held` and
+  `endPaste` directly, in the same order. `idle()` is the one call back from the
+  decoder (SIG-398's seam) and is the reader's because it is the reader's timer.
+  `ESCAPE_TIMEOUT`, `PASTE_TIMEOUT`, `PASTE_LIMIT` and `HELD_LIMIT` moved with
+  the code that waits on them and are re-exported from `index.ts`, where they
+  are still named, the way `SEQUENCE_TIMEOUT` is. `test/input/chunk-reader.test.ts`
+  builds a reader over a function that records its keys and a fake clock, and
+  none of `input.test.ts`, `held-limit.test.ts`, `capabilities.test.ts` or the
+  rest was edited, which is the proof the move changed nothing.
+
+  Two things the sabotage pass showed and the unit does not pin, both
+  equivalent rather than missed. The `if (stopped)` at the top of `consume()` is
+  covered by the loop condition and the check after it, so removing it changes
+  nothing; it is kept because it is the sentence the comment above it says. And
+  reading the keys before a start marker as `final` is redundant with the
+  `closeOut()` after it, which flushes whatever they left held on
+  `ESCAPE_TIMEOUT`'s reading before the paste begins -- what makes the order right
+  is that `closeOut()` and `final` are each enough, and the test that pins the order fails only when both go.
+
 ### Key sequences
 
 A binding was one key, so `g g`, `Ctrl-X Ctrl-S` and a leader key were all
