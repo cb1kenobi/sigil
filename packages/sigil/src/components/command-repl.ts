@@ -240,7 +240,7 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
     throw new TypeError('Expected a schema');
   }
 
-  const [{ openCommandLine, withReplCommands }, { main }] = await Promise.all([
+  const [{ hosted, openCommandLine, withReplCommands }, { main }] = await Promise.all([
     import('../completion/command-line.js'),
     import('../index.js'),
   ]);
@@ -342,7 +342,7 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
           argv: splitWords(line).words.map((word) => word.value),
           importModule,
           locale,
-          schema: withValueCapture(replSchema, ran),
+          schema: hosted(withValueCapture(replSchema, ran)),
           settings,
           stderr: output.stderr,
           stdout: output.stdout,

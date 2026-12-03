@@ -708,6 +708,39 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * The key a schema is marked with when a host runs it a line at a time, shared
+ * through `Symbol.for()` for the reason `run-output.ts` shares its slot: two
+ * copies of the package must agree on it.
+ */
+const HOSTED = Symbol.for('@ttylabs/sigil.hosted');
+
+/**
+ * A copy of the schema marked as run by a host, a line at a time (SIG-784).
+ *
+ * `commandLine().run()` hands `main()` this copy, so that a command which only
+ * makes sense as its own process -- the `completion --live` query, which writes
+ * to the real stdout and ends the process -- can tell it is not in one. The mark
+ * is a symbol-keyed property: nothing that reads a schema by name sees it, and it
+ * is carried across the copies `withReplCommands()` and a hook wrapper make.
+ *
+ * @param schema - The schema a line is run against.
+ * @returns The marked copy.
+ */
+export function hosted(schema: Schema): Schema {
+  return { ...schema, [HOSTED]: true } as Schema;
+}
+
+/**
+ * Whether a host is running this schema a line at a time.
+ *
+ * @param schema - `state.schema`.
+ * @returns `true` for a copy {@link hosted} made.
+ */
+export function isHosted(schema: Schema): boolean {
+  return (schema as unknown as Record<symbol, unknown>)[HOSTED] === true;
+}
+
 /** What the REPL's own commands need of the session they are in. */
 export interface ReplSession {
   /** Ends the session once the command that asked returns. */
