@@ -304,6 +304,7 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
   /** Records whether the view is following the end, and tells the `State` that says. */
   const pin = (on: boolean): void => {
     pinned = on;
+    arriving = false;
     if (tail instanceof State && untrack(() => tail.get()) !== on) {
       tail.set(on);
     }
@@ -330,10 +331,14 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       // a reader who came back to the end of a document that changed while they
       // were away is at it only once it has been drawn, which is after the scroll
       // that brought them: so this is asked after a layout and not only by one
-      if (!arriving || offset() < endOffset() || !viewMeasured()) {
+      if (!arriving || !viewMeasured()) {
         return false;
       }
-      arriving = false;
+      // drawn, and the guess was short: the reader is not at the end
+      if (offset() < endOffset()) {
+        arriving = false;
+        return false;
+      }
       pin(true);
     }
     const to = endOffset();
