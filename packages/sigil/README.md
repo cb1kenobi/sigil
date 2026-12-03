@@ -9330,6 +9330,7 @@ const text = resource(
 text.get(); // undefined, then the file, then the next one when `path` changes
 text.pending(); // true while a read is in flight
 text.error(); // what the last load threw, without the rethrow `get()` does
+text.latest(); // the last value a load produced, even while an error is held
 text.dispose();
 ```
 
@@ -9340,7 +9341,9 @@ no "am I still mounted" check is needed after an `await`. `get()` throws what th
 last load threw, as a `Computed` does, and goes on throwing until a later load
 succeeds and replaces it. `error()` is the way to read a failure without the
 throw; it notifies by `Object.is`, so two failures with one primitive reason do
-not notify twice. Pass `{ initial }` for something other than `undefined` before
+not notify twice. `latest()` is the matching read for the value: it never throws, so a
+view can go on showing the last good answer with the error beside it, and it
+tracks like `get()`. Pass `{ initial }` for something other than `undefined` before
 the first answer. `pending()` turns true when the effect starts the load, which
 under the renderer is the frame after the key changed; an answer for the old key
 that lands before then is dropped all the same.
