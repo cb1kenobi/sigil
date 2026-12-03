@@ -6,7 +6,8 @@
  * long one is a lot of elements, and what they cost is the layout, which a
  * frame runs again over the whole tree whenever any text in it changes. This is
  * the scrolling pane that draws what is on screen: the document is read, taken
- * apart into pieces -- a block, or one item of a list -- and only the pieces in
+ * apart into pieces -- a block, one item of a list, or a run of rows or lines of a long
+ * table or code block -- and only the pieces in
  * view are built.
  *
  * ```js
@@ -22,7 +23,7 @@
 
 import { box, type Element, type ElementPropsWithout } from '../element/index.js';
 import { createEffect } from '../renderer/index.js';
-import { untrack } from '../signals/index.js';
+import { State, untrack } from '../signals/index.js';
 import { type MarkdownBlock, parseMarkdown } from './markdown-parse.js';
 import {
   type Context,
@@ -48,6 +49,20 @@ export interface MarkdownViewerProps extends Omit<MarkdownOptions, 'stream' | 'w
    * for the pieces that did not change are kept.
    */
   source: string | undefined | { get(): string | undefined } | (() => string | undefined);
+  /**
+   * Stay on the end of the document, the way `ScrollBox`'s `tail` does.
+   *
+   * While the reader is at the bottom, a document that grows keeps the bottom in
+   * view: a streamed reply, a log written as Markdown. Scrolling up stops following,
+   * so what is being read stays where it is while text arrives below it, and reaching
+   * the end again resumes. `true` follows from the start. A `State` is whether the
+   * viewer is following now: it is written as the reader scrolls, and writing `true`
+   * goes to the end and follows while `false` stops.
+   *
+   * The end it follows is the document's, and not the end of what has been drawn:
+   * see "Heights are a guess until drawn" in `AGENTS.md`.
+   */
+  tail?: boolean | State<boolean>;
 }
 
 /** A piece of the document as the viewer holds it, with the height it is placed by. */
@@ -127,7 +142,12 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
   if (!('source' in props)) {
     throw new TypeError(`Expected a markdown viewer to have a source`);
   }
-  const { props: hostProps, scrollbar, source, ...options } = props;
+  const { props: hostProps, scrollbar, source, tail, ...options } = props;
+  if (tail !== undefined && typeof tail !== 'boolean' && !(tail instanceof State)) {
+    throw new TypeError('Expected markdown viewer tail to be a boolean or a State');
+  }
+  /** Whether the viewer follows an end at all: a `tail` that is `false` is none. */
+  const follows = tail !== undefined && tail !== false;
   const read = (): string | undefined =>
     typeof source === 'function' ? source() : typeof source === 'object' ? source.get() : source;
 
@@ -144,6 +164,18 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
   /** The units built now: from `shown.first` up to, not including, `shown.end`. */
   const shown = { end: 0, first: 0 };
   let control: ScrollControl | undefined;
+  /**
+   * Whether the view is to be at the end of the document, however the heights move.
+   *
+   * Set by an End key and by following, and cleared by the reader scrolling off the
+   * end. The end is where the heights put it and they change as pieces are drawn, so
+   * it is held as an intent and acted on after every layout, rather than as an offset
+   * written once. Without `tail` it ends when the view is on the last piece and that
+   * piece has been drawn: a jump to the end is made, and then it is over.
+   */
+  let pinned = tail === true || (tail instanceof State && untrack(() => tail.get()) === true);
+  /** Whether the offset is being written by the viewer rather than the reader. */
+  let writing = false;
 
   const above = spacer();
   const below = spacer();
@@ -223,6 +255,71 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
 
   const offset = (): number => Math.max(0, control?.viewport.scroll?.y ?? 0);
 
+  /** The rows the view shows. */
+  const viewHeight = (): number => {
+    const viewport = control?.viewport;
+    return (viewport?.content ?? viewport?.box)?.height ?? 0;
+  };
+
+  /** The offset that shows the end of the document, by the heights it has now. */
+  const endOffset = (): number => Math.max(0, (tops[units.length] ?? 0) - viewHeight());
+
+  /** Whether the last piece has been drawn, so its height is the layout's. */
+  const endMeasured = (): boolean => units.at(-1)?.measured ?? true;
+
+  /** Moves the offset as the viewer's own doing, which is not the reader leaving the end. */
+  const moveTo = (y: number): void => {
+    if (!control) {
+      return;
+    }
+    const was = writing;
+    writing = true;
+    try {
+      control.viewport.scrollTo(control.viewport.scroll?.x ?? 0, y);
+    } finally {
+      writing = was;
+    }
+  };
+
+  /** Records whether the view is following the end, and tells the `State` that says. */
+  const pin = (on: boolean): void => {
+    pinned = on;
+    if (tail instanceof State && untrack(() => tail.get()) !== on) {
+      tail.set(on);
+    }
+  };
+
+  /**
+   * Puts the view on the end of the document where it is pinned and is not there.
+   *
+   * Asked after everything that moves a height or the document, which is where the
+   * end goes. A jump to the end lands by the heights of the pieces it has not drawn,
+   * which are guesses, and draws the last ones; this is what is asked once they are,
+   * and it goes on until the offset is where the end is. Only an intent to be at the
+   * end does this, and never an offset that happens to be at the guessed one: a Page
+   * Down the scroll box clamped there has not asked to be moved past the rows between
+   * it and the end.
+   *
+   * @returns Whether it moved the offset, which asks for another layout.
+   */
+  const settle = (): boolean => {
+    if (!pinned || !control || width <= 0 || viewHeight() <= 0) {
+      return false;
+    }
+    const to = endOffset();
+    if (offset() !== to) {
+      moveTo(to);
+      sync();
+      return true;
+    }
+    // there, and what is there is what the layout gave: a jump is over. Following
+    // is not
+    if (!follows && endMeasured()) {
+      pin(false);
+    }
+    return false;
+  };
+
   /**
    * Brings the built pieces to the ones in view, and the two spacers to what is
    * not built: what `ScrollBox`'s `rows` does for rows of one height, for pieces
@@ -234,8 +331,7 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
     if (width <= 0 || !control) {
       return false;
     }
-    const viewport = control.viewport;
-    const view = (viewport.content ?? viewport.box)?.height ?? 0;
+    const view = viewHeight();
     const count = units.length;
     const y = offset();
     let first = 0;
@@ -341,14 +437,16 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       moved = true;
     }
     if (!moved) {
-      return false;
+      return settle();
     }
     place();
+    // pinned, the end is where the offset goes, and `settle()` says where that is
     const to = Math.max(0, y + shift);
-    if (to !== y) {
-      control.viewport.scrollTo(control.viewport.scroll?.x ?? 0, to);
+    if (to !== y && !pinned) {
+      moveTo(to);
     }
     sync();
+    settle();
     return true;
   };
 
@@ -392,10 +490,11 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
       const rows = units[index]?.rows ?? 1;
       const to = Math.max(0, (tops[index] ?? 0) + Math.min(inner, Math.max(0, rows - 1)));
       if (to !== y) {
-        control.viewport.scrollTo(control.viewport.scroll?.x ?? 0, to);
+        moveTo(to);
       }
     }
     sync();
+    settle();
   };
 
   const host = ScrollBox({
@@ -412,17 +511,67 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
         reflow(false);
         return true;
       }
-      // the same width and a new height is a new window
-      return sync();
+      // the same width and a new height is a new window, and a new end
+      const changed = sync();
+      return settle() || changed;
     },
     onScroll: (given) => {
       control = given;
+      // the reader scrolling off the end stops it, and scrolling onto it -- where
+      // what is there is the last piece as drawn, and not a guess at where it is --
+      // starts it again. The viewer's own moves are neither
+      if (!writing && width > 0 && viewHeight() > 0) {
+        if (pinned) {
+          if (offset() < endOffset()) {
+            pin(false);
+          }
+        } else if (follows && endMeasured() && offset() >= endOffset()) {
+          pin(true);
+        }
+      }
       sync();
     },
     props: hostProps,
     scrollbar,
   });
   control = scrollControl(host);
+
+  // An End key is an intent to be at the end, which the offset it writes is not: it
+  // is the end by the heights there are, and the Page Down that was clamped there
+  // writes the same one. So it is the one key the viewer hears about, which it asks
+  // the scroll box to answer and then holds the view to
+  const scrollKeys = host.onKey;
+  if (scrollKeys) {
+    host.onKey = (event): void => {
+      if (event.key.name !== 'end') {
+        scrollKeys(event);
+        return;
+      }
+      pin(true);
+      const was = writing;
+      writing = true;
+      try {
+        scrollKeys(event);
+      } finally {
+        writing = was;
+      }
+      settle();
+    };
+  }
+
+  if (tail instanceof State) {
+    // an app writing `true` goes to the end, and `false` is the reader's to be
+    // where they are
+    createEffect(() => {
+      const on = tail.get() === true;
+      untrack(() => {
+        if (on !== pinned) {
+          pinned = on;
+          settle();
+        }
+      });
+    });
+  }
 
   createEffect(() => {
     const text = read();

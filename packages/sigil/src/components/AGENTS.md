@@ -13807,14 +13807,38 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   gone is the one box around all the items, so `:first-child` and sibling
   selectors on items do not. The gap between pieces is `padding-bottom` on that
   box, which is what `row-gap` is in the whole.
-- **Not windowed below an item or a block: a table's rows, a code block's lines, a
-  quote's blocks, a nested list.** Each is one piece. An item holding a list of ten
-  thousand items is one piece, and so is a code block of ten thousand lines, and
-  so is a table; each costs what it cost before, and nothing else does. Table rows
-  need the columns measured over every row, which `tableBlock()` already does in
-  one pass, and code lines need the highlighter's spans cut by offset, which
-  `codeBlock()` already does; both can be split when a document turns up that needs
-  it, and neither was needed to bring a decisions file from seven seconds down.
+- **Not windowed below an item or a block: a quote's blocks, a nested list.** Each
+  is one piece. An item holding a list of ten thousand items is one piece, and
+  costs what it cost before. A table's rows and a code block's lines are pieces
+  since SIG-838, below.
+- **A long table is pieces of rows and a long code block is pieces of lines, fifty
+  to a piece (SIG-838).** `PIECE_ROWS` in `markdown.ts`; a block of that many or
+  fewer is one piece, as it always was, so nothing short changed. `markdownParts()`
+  cuts the rest: `tableParts()` and `codeParts()`, each piece built by the function
+  that builds the whole, over its own stretch. Three decisions came with it.
+  **The heading and its rule are the first piece's and are not repeated.** The
+  ticket said "repeating the table header as needed" and the differential test says
+  the viewer draws the rows `markdownView()` does, which a header above every piece
+  would break at the first cut. A sticky header is a different thing -- one drawn
+  over the view and not in the flow -- and is not here. **The columns are measured
+  over every row, once, and shared.** `tableLayout()` is the words of every cell and
+  the widths, memoized by the first piece to be built and read by the rest, so the
+  pieces line up and a table of five thousand rows costs the words of five thousand
+  rows when its first screen is drawn and not their layout. Measuring each piece
+  over its own rows is the obvious wrong answer and is what the differential
+  catches: the columns jump at every cut. `markdownView()` goes through the same
+  `tableLayout()`, so it is one function and the whole table is the case of
+  one piece. **The highlighter is asked once for the whole block, and a piece takes
+  its stretch by offset.** `codeMarks()` is the call, memoized the same way, and a
+  comment that opens in one piece and closes in another is one span drawn in both;
+  whether the block is "marked" at all, which decides the plain role, is the
+  block's and not the piece's. A piece's key holds a fingerprint of the whole block
+  when there is a highlighter, since an edit above can change what a piece is
+  highlighted as, and the viewer reuses a built element by key; a table's always
+  does, for the widths. What a cut costs is `.sigil-table` and
+  `.sigil-markdown-code-block` on each piece's box rather than one box around all
+  of them, so a sibling or `:first-child` selector on a row reaches the first of its
+  piece -- the same price the list items pay.
 - **A piece's height is a guess until it has been drawn, and the layout's after.**
   The choices were three. Fixed-height `rows` is the scroll box's tier and its
   reason for refusing anything else is recorded above: a height that disagrees
@@ -13829,11 +13853,22 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   the real layout gave each built piece and replaces the guess. What a guess costs
   is the scrollbar for the part nobody has scrolled through, which settles as it is
   read. A jump to the end lands by the guess, and the pieces there are drawn at
-  their height and make the document longer than it was thought, so the first
-  `End` can land short and the second is the end. Pinning the offset to the end as
-  the last pieces were measured was written and taken out in review: it cannot tell
-  an `End` from a Page Down the scroll box clamped at the guessed end, and moved
-  that one past rows nobody had been shown. `should know how long the document is once it has been drawn
+  their height and make the document longer than it was thought. That used to mean
+  the first `End` could land short and the second was the end (SIG-841). Pinning
+  the offset to the end as the last pieces were measured was written and taken out
+  in review: it cannot tell an `End` from a Page Down the scroll box clamped at the
+  guessed end, and moved that one past rows nobody had been shown. What tells them
+  apart is the key, so the viewer hears one: it wraps the scroll box's `onKey`, and
+  `End` is an **intent** (`pinned`) to be at the end of the document, held until the
+  view is there and the last piece has been drawn -- `settle()`, asked after every
+  height that moved, a new document and a new height -- and dropped when the reader
+  scrolls off it. A move the viewer makes itself is not the reader leaving
+  (`moveTo()`). Only the key makes the intent: a scrollbar drag or a
+  `scrollTo()` to the guessed end is still the end of what is known, and the second
+  press of whatever it was still reaches the real one. `should land on the end with
+  the first End` and `should not move past rows nobody was shown` are the two
+  halves, the second over every alignment of the last piece against the page, which
+  is what makes a clamp land before the piece was ever in view. `should know how long the document is once it has been drawn
   through` is the claim, and `should keep what is read where it is, scrolling up
   into what was never drawn` is what stops the guess being visible.
 - **A piece that starts above the top of the view moves the offset by what it
@@ -13896,11 +13931,22 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   would mean publishing the first two, which is the document taken apart and is a
   reasonable thing to offer, and is a decision of its own. Its page on the website
   lists no `sigil add` line for the same reason.
-- **At the end, the view does not follow growth.** A piece being typed in at the
-  end of the document moves the end away from the view; the reader at the bottom
-  stays where they are, and a block appended below is not followed. `tail` is the
-  scroll box's way to follow an end and the viewer does not offer it.
-- **Not done:** the pieces under an item or a block, above; an incremental parse;
+- **`tail` follows the end of the document, with its own intent and not the scroll
+  box's (SIG-842).** The scroll box's `tail` reads the end from the last layout and
+  writes the offset to it, and on this body that end is a sum of guesses that
+  moves when a piece is drawn: it would pause when the viewer's own scroll anchoring
+  moved the offset, and resume on a clamped Page Down. So the option has the
+  scroll box's contract -- `true`, or a `State` that is written as the reader
+  scrolls and goes to the end when written `true` -- over the viewer's `pinned`.
+  Following is the same intent as an `End`, held for good: scrolling off the end
+  drops it, and scrolling **onto** it picks it up again only when the last piece
+  has been drawn, so a Page Down that was clamped at a guess does not resume
+  following and is not carried past the rows between it and the end. `End` while
+  following is the same as resuming. The `tail` is the viewer's own and is not
+  passed to the scroll box, which would fight it for the offset. Growth is
+  followed by `reflow()` asking `settle()`, so a piece written a word at a time at
+  the end of the document is followed as it wraps.
+- **Not done:** the pieces under an item or a quote, above; an incremental parse;
   the horizontal axis, which no piece asks for since a document wraps; and
   following a caret, which is the editor's to do through `scrollControl()` if it
   ever wants the preview to track the source.

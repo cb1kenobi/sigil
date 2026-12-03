@@ -5779,8 +5779,9 @@ A Markdown document in a scrolling pane that **builds only the part in view**.
 building but the layout, which a frame runs again over every element whenever any
 text in the tree changes -- 105 ms a key beside a 51 kB file in the editor example.
 `MarkdownViewer` reads the document, takes it apart into pieces -- a block, or one
-**item of a list**, since a long list is one block and most of a long document -- and
-builds the pieces in view and the two spacers that stand in for the rest. A key in
+**item of a list**, since a long list is one block and most of a long document, and a
+**table** or a **code block** of more than fifty rows or lines is cut into pieces of
+fifty -- and builds the pieces in view and the two spacers that stand in for the rest. A key in
 the editor beside that file is 8 ms, and the preview no longer waits for a pause or
 refuses a large file.
 
@@ -5797,7 +5798,13 @@ only thing that knows, so a piece is held to a guess from its text until it is b
 and to the height the layout gave it from then on: the scrollbar's length is a
 guess for the part of a long document nobody has scrolled through, and settles as it
 is read. Scrolling up into a piece that has not been drawn keeps what is being read
-where it is rather than letting the page slide. The body is `.sigil-markdown-viewer`
+where it is rather than letting the page slide. `End` goes to the end of the document
+and not the end of what has been drawn, and `tail` keeps the view there while the
+document grows, the way `ScrollBox`'s does: `tail: true` follows, scrolling up stops
+it and reaching the end again resumes, and a `State` says whether it is following
+and follows when it is written `true`. A table's pieces share the columns of the
+whole table, and only the first has the heading; a code block is highlighted once
+and each piece takes its stretch of it. The body is `.sigil-markdown-viewer`
 and each piece `.sigil-markdown-unit`, which also carries `.sigil-markdown-list` for an
 item of one. `markdownView()` is unchanged and is
 still the whole document at once: it returns a tree for a width, which `markdown()`
