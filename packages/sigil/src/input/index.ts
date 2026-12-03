@@ -47,13 +47,8 @@ import { decodeKeys, type Key } from '../components/keys.js';
 // `element/hit.js` rather than the element barrel, which is the same precision
 // the renderer takes over this module: `Element` is a type and erases, while these
 // two are real code and this is the one file that needs them
-import { moveFocus } from '../element/focus.js';
 import { ancestry, hitTest } from '../element/hit.js';
 import type { Element } from '../element/index.js';
-// `scroll.js` imports nothing but types, for the same reason `hit.js` does: the
-// focus ring needs one function out of the element tree and reaching it through
-// the barrel would put the layout engine and the cascade behind this module
-import { scrollIntoView } from '../element/scroll.js';
 import { handOver } from '../signals/effect.js';
 import { State, untrack } from '../signals/index.js';
 import { raise } from '../signals/raise.js';
@@ -71,6 +66,9 @@ import {
 // the reader is the half of the stream that knows where a read ends, and it is a module of
 // its own so that it can be built without a router (SIG-786)
 import { createChunkReader } from './chunk-reader.js';
+// the focus is the half of the router that moves a signal over the tree, and it is a module of
+// its own so that a ring can be walked without a stream (SIG-787)
+import { createFocusRing, type FocusRing } from './focus-ring.js';
 import {
   type MouseButton,
   type MouseEventKind,
@@ -97,6 +95,7 @@ import {
 // `SEQUENCE_TIMEOUT` is still named where it always was
 export { SEQUENCE_TIMEOUT };
 // and the reader's, for the same reason: defined with the code that waits on them
+export type { FocusRing } from './focus-ring.js';
 export { ESCAPE_TIMEOUT, HELD_LIMIT, PASTE_LIMIT, PASTE_TIMEOUT } from './chunk-reader.js';
 export { isAbort, type Key, KEY_NAMES } from '../components/keys.js';
 export {
@@ -407,25 +406,6 @@ export interface KeyHold {
   describe(keys: string, help: BindingHelp): () => void;
   /** Ends the hold, and the listings with it. Doing it twice does nothing. */
   release(): void;
-}
-
-export interface FocusRing {
-  /**
-   * The focused element, as a signal.
-   *
-   * A signal rather than a getter because this is what everything else reacts
-   * to: an effect repaints, and the `:focus` state it sets is what makes an
-   * input that highlights when focused zero lines of component code.
-   */
-  readonly current: State<Element | undefined>;
-  /** Focuses an element, or nothing. */
-  focus(element: Element | undefined): void;
-  /** Moves to the next focusable element, wrapping. */
-  next(): void;
-  /** Moves to the previous focusable element, wrapping. */
-  previous(): void;
-  /** Every focusable element, in the order Tab visits them. */
-  ring(): readonly Element[];
 }
 
 /**
@@ -816,175 +796,6 @@ export interface InputStream {
 }
 
 /**
- * Every element a Tab would stop on, in the order it visits them.
- *
- * What is drawn is `hidesItself()`'s, which is the repair's rule as well.
- */
-function focusables(
-  root: Element | undefined,
-  hiddenBySheet: ((element: Element) => boolean) | undefined
-): Element[] {
-  if (!root) {
-    return [];
-  }
-
-  const found: Element[] = [];
-  const walk = (element: Element): void => {
-    if (hidesItself(element, hiddenBySheet)) {
-      // a subtree that is not laid out is not one a Tab can reach: there is
-      // nothing on screen to move the focus to
-      return;
-    }
-    // a negative `tabindex` is focusable and not in the ring, which is the web's
-    // rule: a click or an app's `focus()` can land on it and a Tab walks past
-    if (element.focusable && (element.tabIndex === undefined || element.tabIndex >= 0)) {
-      found.push(element);
-    }
-    for (const child of element.children) {
-      walk(child);
-    }
-  };
-  walk(root);
-
-  // document order, and then whatever asked for a place of its own. Sorted
-  // stably so that everything sharing a `tabindex` -- which is everything that
-  // did not name one -- keeps the order it was written in
-  return found.every((element) => element.tabIndex === undefined)
-    ? found
-    : [...found].sort((a, b) => (a.tabIndex ?? 0) - (b.tabIndex ?? 0));
-}
-
-/**
- * Where every element under a root sits in document order.
- *
- * Asked only for an element that is not in the ring, so a keystroke on an ordinary
- * app never builds it.
- */
-function documentOrder(root: Element | undefined): Map<Element, number> {
-  const order = new Map<Element, number>();
-  const walk = (element: Element): void => {
-    order.set(element, order.size);
-    for (const child of element.children) {
-      walk(child);
-    }
-  };
-  if (root) {
-    walk(root);
-  }
-  return order;
-}
-
-/**
- * Where an element sits among the ring: its index if it is in it, else the index of
- * the first ring member after it in the document.
- *
- * What a Tab from an element that is not a Tab stop continues from, and what the
- * focus is repaired to if that element is unmounted: its neighbours, and not the top
- * of the ring.
- */
-function ringPosition(
-  ring: readonly Element[],
-  element: Element,
-  root: Element | undefined
-): number {
-  const at = ring.indexOf(element);
-  if (at !== -1) {
-    return at;
-  }
-  const order = documentOrder(root);
-  const here = order.get(element);
-  if (here === undefined) {
-    return 0;
-  }
-  const next = ring.findIndex((it) => (order.get(it) ?? -1) > here);
-  return next === -1 ? ring.length : next;
-}
-
-/**
- * What an element's own `display` prop says, read as the word it is.
- *
- * `undefined` for no prop, and for a value that says nothing of its own -- `inherit`,
- * or text the style would refuse -- which is the resolved style's to answer. A prop
- * that is cleared is no prop, and so reads the same way: the box it hid stays hidden
- * to the router until a frame, so a handler shows a box by writing `flex`.
- */
-function inlineDisplay(element: Element): 'none' | 'shown' | undefined {
-  const value = element.props.display;
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const word = value.trim().toLowerCase();
-  if (word === 'none') {
-    return 'none';
-  }
-  // `display` does not inherit, so `initial` and `unset` are `flex` as well; `inherit` is the
-  // parent's, which is no answer of this element's own
-  return word === 'flex' || word === 'initial' || word === 'unset' ? 'shown' : undefined;
-}
-
-/**
- * Whether one element is `display: none`, itself and not through an ancestor.
- *
- * Read off the resolved style, the way the ring is, so it is only as current as the
- * last frame -- which is the right age, since a key is dispatched against what the
- * user saw. With one exception, in both directions, which is an inline `display`: a
- * prop is current the moment it is written, so what a component sets on its own box
- * is what the box is, and waiting for the frame that would resolve it only leaves a
- * window. `none` hides at once. Anything that shows -- `flex` -- shows at once: the
- * resolved style still says `none` until a frame restyles it, and a box just shown by
- * a handler that also moved the focus into it would otherwise have the focus taken
- * back by the next key in the same read (SIG-384). Unless an `!important` sheet rule
- * hides it, which outranks every prop. That is asked of the cascade, for the one
- * property, and only where the resolved style says `none` and there is a prop to doubt
- * it: where the style says drawn there is nothing to doubt.
- *
- * The one rule behind both readers of "drawn": the focus ring and the repair of a focus
- * that has gone, which would otherwise disagree for a box just shown -- its field held
- * the focus and was not a stop for a Tab in the same read.
- *
- * @param element - The element.
- * @param hiddenBySheet - Whether an `!important` rule of a sheet hides an element.
- */
-function hidesItself(
-  element: Element,
-  hiddenBySheet: ((element: Element) => boolean) | undefined
-): boolean {
-  const inline = inlineDisplay(element);
-  if (inline === 'none') {
-    return true;
-  }
-  if (element.style.display !== 'none') {
-    return false;
-  }
-  // the style says hidden: it stands unless a prop has shown the element since
-  // and nothing important takes the prop back
-  return inline === undefined || hiddenBySheet?.(element) === true;
-}
-
-/** Whether an element is drawn: neither it nor anything above it is `display: none`. */
-function displayed(
-  element: Element,
-  hiddenBySheet: ((element: Element) => boolean) | undefined
-): boolean {
-  for (let at: Element | undefined = element; at; at = at.parent) {
-    if (hidesItself(at, hiddenBySheet)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Whether an element is still hanging off the root. */
-function attached(element: Element, root: Element | undefined): boolean {
-  for (let at: Element | undefined = element; at; at = at.parent) {
-    if (at === root) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * Whether keys can be read: the terminal and its input both a TTY.
  *
  * The rule a router is built under, and every prompt asks it too before it
@@ -1087,11 +898,6 @@ export function createInput(opts: InputOptions = {}): InputRouter {
   /** The fallbacks, by the canonical spelling of their key: a lookup, like the trie's. */
   const fallbacks = new Map<string, Set<FallbackHandler>>();
   const pasters = new Set<PasteHandler>();
-  const current = new State<Element | undefined>(undefined);
-  // the move `focus()` is writing the states of, until it sets `current`, and a
-  // count that lets a move tell it has been superseded by one started inside it
-  let writingTo: { element: Element | undefined } | undefined;
-  let moves = 0;
 
   /**
    * Hands a throw from a handler to `onError`, or lets it go on as it was.
@@ -1178,9 +984,6 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     });
   }
 
-  /** Where the focused element sat in the ring, for when it is unmounted. */
-  let lastIndex = 0;
-
   // -- key sequences --------------------------------------------------------
 
   // `stopped` is declared with the router below and read only when a key runs
@@ -1192,159 +995,16 @@ export function createInput(opts: InputOptions = {}): InputRouter {
   });
   const { sequence } = matcher;
 
-  const focus: FocusRing = {
-    current,
-
-    focus(element: Element | undefined): void {
-      // the whole move runs untracked: it reads the element losing the focus
-      // before it writes the one gaining it, so one made from an effect would
-      // otherwise be subscribed to `current` and take the focus back whenever
-      // anything else moved it (SIG-306, `src/signals/AGENTS.md`)
-      untrack(() => {
-        // mid-write -- a `focus()` from the tree's mark callback, inside one of this
-        // router's own state writes -- the element losing the focus is the one the
-        // open move is writing towards, since `current` does not name it yet
-        const previous = writingTo ? writingTo.element : current.get();
-        if (previous === element) {
-          return;
-        }
-
-        // and a half-entered sequence does not survive the move: one entered into
-        // a log pane must not complete in the editor beside it, because the
-        // second key was typed at something else. Before the states move rather
-        // than after, so that an effect woken by `:focus` already reads the
-        // pending sequence as gone. A focus change *caused by* a completing
-        // sequence costs nothing here -- `fire()` is handed the keys and the
-        // state is already clear by the time the handler can move anything
-        matcher.clear();
-
-        // the state is what `:focus` matches, so moving focus restyles both ends
-        // of the move and nothing else. Committed whole before any
-        // `onFocusChange` runs: a handler told between these writes saw `current`
-        // still naming the element it had just been told it lost, so a handler
-        // that moved the focus itself finished this move twice and left two
-        // elements focused -- `focus.ts` in `src/element` holds the queue
-        const move = ++moves;
-        writingTo = { element };
-        moveFocus(
-          previous,
-          element,
-          () => {
-            writingTo = undefined;
-            current.set(element);
-            if (element) {
-              lastIndex = ringPosition(focusables(root, opts.hiddenBySheet), element, root);
-              // and it is brought on screen, unconditionally. The ring already
-              // skips a `display: none` subtree because there is nothing on screen
-              // there to move the focus to; a row below the fold is that case with
-              // the opposite answer -- it is on screen, somewhere the user cannot
-              // see -- so the fix is to scroll rather than to skip. Left out, Tab
-              // into a long list moves a highlight nobody can find, which reads as
-              // an app that stopped responding
-              scrollIntoView(element);
-            }
-          },
-          // superseded by a move started inside this one's writes, which finished
-          // the job -- and cleared `writingTo` in its own commit
-          () => moves === move
-        );
-      });
+  // the focus is the tree's half of the router, and a module of its own so that a ring
+  // can be walked without a stream (SIG-787)
+  const { focus, reconcile: reconcileFocus } = createFocusRing({
+    clearSequence: () => matcher.clear(),
+    get hiddenBySheet() {
+      return opts.hiddenBySheet;
     },
-
-    next(): void {
-      step(1);
-    },
-
-    previous(): void {
-      step(-1);
-    },
-
-    ring(): readonly Element[] {
-      return focusables(root, opts.hiddenBySheet);
-    },
-  };
-
-  /**
-   * Moves the focus along the ring, wrapping.
-   *
-   * The ring is rebuilt from the tree each time rather than kept, so it reorders
-   * itself as the tree does and there is nothing to keep in agreement. A couple
-   * of hundred elements walked on a keystroke is not a cost worth a cache that
-   * can be wrong.
-   */
-  function step(by: number): void {
-    // untracked, whole: it reads where the focus is and then moves it, so one
-    // called from an effect would be subscribed to the focus it just moved and
-    // step again on every pass, round the ring until the scheduler gave up
-    untrack(() => {
-      const ring = focusables(root, opts.hiddenBySheet);
-      if (ring.length === 0) {
-        focus.focus(undefined);
-        return;
-      }
-
-      const at = current.get();
-      const from = at ? ring.indexOf(at) : -1;
-      if (at && from === -1) {
-        // a focused element that is not a Tab stop -- a pane's edge, which a click
-        // focused -- carries on from where it sits, which is the web's rule: Tab goes to
-        // the next stop after it and Shift-Tab to the one before, and neither starts the
-        // ring over. One that is no longer in the tree has no place, and does start it
-        const place = ringPosition(ring, at, root);
-        if (attached(at, root)) {
-          focus.focus(ring[by > 0 ? place % ring.length : (place - 1 + ring.length) % ring.length]);
-          return;
-        }
-      }
-      const index =
-        from === -1 ? (by > 0 ? 0 : ring.length - 1) : (from + by + ring.length) % ring.length;
-      focus.focus(ring[index]);
-    });
-  }
-
-  /**
-   * Hands focus somewhere sensible when the element holding it is unmounted, or is
-   * no longer drawn.
-   *
-   * Dropping it into nothing is the alternative, and it reads as an app that
-   * stopped responding: every key then goes to the bindings and the fallbacks
-   * and nowhere else.
-   * The position in the ring is what is kept rather than the element, because
-   * the element is exactly what has gone.
-   *
-   * An element under a `display: none` is gone in the way that matters -- the ring
-   * already walks past it, and a key delivered to it would act on a tree nobody can
-   * see -- so it is repaired the same way, which is a browser's rule too. Asked of
-   * the element and every ancestor, and nothing to do with whether it is in the
-   * ring: an element with a negative `tabindex` that is drawn keeps the focus.
-   *
-   * Asked at three times. A frame asks it once the tree has its style (`reconcile()`,
-   * which `runApp()` calls from its host's `onLayout`), which is what makes the
-   * repair happen before anything reads the focus. A key and a paste ask it too, as
-   * the backstop for the window before a frame: an element hidden by an inline
-   * `display` is hidden at once, and one hidden by a sheet is hidden when the frame
-   * has run.
-   *
-   * @returns Whether it moved the focus.
-   */
-  function reconcileFocus(): boolean {
-    const at = current.get();
-    // nothing focused is a legitimate state and not one to fix: an app that has
-    // not put the focus anywhere yet should have its first Tab land on the
-    // first element rather than on the second, which is what grabbing it here
-    // quietly did
-    if (!at || (attached(at, root) && displayed(at, opts.hiddenBySheet))) {
-      return false;
-    }
-
-    const ring = focusables(root, opts.hiddenBySheet);
-    if (ring.length === 0) {
-      focus.focus(undefined);
-      return true;
-    }
-    focus.focus(ring[Math.min(lastIndex, ring.length - 1)]);
-    return true;
-  }
+    root,
+  });
+  const current = focus.current;
 
   /**
    * Runs the fallbacks on a key.

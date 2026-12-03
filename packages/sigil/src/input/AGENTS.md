@@ -847,6 +847,38 @@ the entry it belongs to.
   `ESCAPE_TIMEOUT`'s reading before the paste begins -- what makes the order right
   is that `closeOut()` and `final` are each enough, and the test that pins the order fails only when both go.
 
+- **Focus is `focus-ring.ts`, and it takes the tree and one thing to tell**
+  (SIG-787). **`createFocusRing()`** owns the `current` signal, the move
+  (`writingTo`, `moves` and the `moveFocus()` call with its three steps), the ring
+  and `step()`, `lastIndex`, and the repair `reconcileFocus()` -- and, with them,
+  the module-level helpers that say what is drawn and what a Tab stops on
+  (`focusables()`, `ringPosition()`, `hidesItself()`, `displayed()`, `attached()`),
+  which nothing else in `index.ts` read. `FocusRing` moved with it and is
+  re-exported from `index.ts` as a type, so that the module does not import the
+  one that imports it. Its context is three things, and they are the whole of what
+  the closure read:
+
+  - `root`, the tree the ring is walked over;
+  - `hiddenBySheet`, read off the context **at each use** and not once at build,
+    because the router's own `opts.hiddenBySheet` was read at each use; the router
+    hands it over as a getter on `opts`;
+  - `clearSequence()`, which is the matcher's `clear()`: a half-entered sequence
+    does not survive a move of the focus, and the matcher is the other module.
+
+  What the router asks of it is `focus`, which is the router's public `focus`,
+  and `reconcile()`, which a key, a paste and `router.reconcile()` ask. `current`
+  is `focus.current`. `test/input/focus-ring.test.ts` builds a ring over an
+  element tree and a counter standing in for the matcher; none of `input.test.ts`
+  was edited. Compared by identity there, through `same()`: `toEqual()` on an
+  element does not see its private fields, so `toEqual([early, last])` passed with
+  the order reversed, which the sabotage pass showed.
+
+  One mutant the unit does not kill, and that is equivalent rather than missed:
+  `attached(at, root)` in `step()` only separates an unmounted element from one
+  that hangs off the root and is not a Tab stop, and for the unmounted one
+  `ringPosition()` answers `0` because it is not in the document order -- which is
+  exactly where the start-over branch lands.
+
 ### Key sequences
 
 A binding was one key, so `g g`, `Ctrl-X Ctrl-S` and a leader key were all
