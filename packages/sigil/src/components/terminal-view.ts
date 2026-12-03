@@ -90,10 +90,15 @@ const WHEEL_ROWS = 3;
  * What the cursor does to the attributes of the cell it is on, by shape.
  *
  * Inverse is flipped and not set, so the cursor stands out of a cell that is already
- * inverted -- every cell, under reverse video -- instead of vanishing into it.
+ * inverted -- every cell, under reverse video -- instead of vanishing into it. An
+ * underline is the same on a cell that is already underlined, a link or underlined
+ * text: setting a bit that is set changes nothing and the cursor would vanish into
+ * the cell, so that cell is inverted like a block's, which is a change a cell can show.
  */
 function cursorAttrs(shape: 'bar' | 'block' | 'underline', attrs: number): number {
-  return shape === 'underline' ? attrs | ATTR.underline : attrs ^ ATTR.inverse;
+  return shape === 'underline' && (attrs & ATTR.underline) === 0
+    ? attrs | ATTR.underline
+    : attrs ^ ATTR.inverse;
 }
 
 /**

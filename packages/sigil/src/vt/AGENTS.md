@@ -162,7 +162,11 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   `self.states` in the paint -- the first version -- drew nothing when the focus moved
   until something else repainted. A hidden cursor is not drawn, and the shape is an
   underline for an underline and an inverted cell for a block or a bar, since a cell
-  cannot draw half of itself. It is not the hardware cursor, which the renderer owns
+  cannot draw half of itself. An underline on a cell that is **already underlined** --
+  a link, or underlined text -- is an inverted cell as well (SIG-834): setting a bit
+  that is set draws nothing, and the cursor was gone. The inversion is flipped and
+  never set, so a bar or a block on an inverted cell is that cell drawn plainly, which
+  is what the same function already did and is pinned by a test of its own. It is not the hardware cursor, which the renderer owns
   for the whole app. A child that asked to hear about the focus (`1004`) is sent
   `ESC [ I` and `ESC [ O`.
 
@@ -227,10 +231,46 @@ interface rather than inventing one. They are written for the surface
   gives up it unrefs the pipes, so a host process is not kept alive for a descendant's
   sake; what the descendant writes after that still reaches the screen while the app
   runs. `kill()` signals the
-  child and not its descendants: closing a pty ends the session and closing a pipe
-  does not, which is a limit of pipes and one the pty fixes. A pty on Windows reports
+  child's **process group** on POSIX (SIG-830), so a runner a script launched is hung up
+  with it, as closing a pty ends the session; see the entry below for what that costs.
+  A pty on Windows reports
   its exit about a second late, because it waits for ConPTY's output to drain;
   `exited` has the same meaning there and the same promise, just later.
+- **The child leads a group of its own, so `kill()` reaches what it started -- and the
+  host takes the group down when it ends, because nothing else will** (SIG-830).
+  Closing a pty ends the session and closing a pipe does not, so a runner an
+  `npm test` left behind outlived `kill()`. `spawnInEmulator()` now spawns with
+  `detached: true` on POSIX, which is `setsid()`: the child is the leader of a new
+  session and group, and `kill()` is `process.kill(-pid, 'SIGHUP')`. A group has
+  no member to ask about, so the pid is held until the `close` event -- every pipe
+  the child held is shut, which a grandchild keeping one open delays, and is the
+  case this exists for -- and `kill()` after that is the child alone. A group with
+  nobody left in it, or one that is not ours to signal, raises and falls back to
+  signalling the child. What `detached`
+  costs is the other half of the decision: the child is out of the host's terminal's
+  session and foreground group, so a Ctrl-C, a closed window or a `kill` that
+  reaches the host no longer reaches it, where it used to be sent the same signal by
+  the kernel, and it has no controlling terminal, so a program that opens
+  `/dev/tty` (a password prompt) fails -- which is also so over pipes that it cannot
+  draw. The first is answered by one set of hooks on the process, module-wide and
+  held only while some group is: `exit`, and `SIGINT`, `SIGTERM` and `SIGHUP`, which
+  end a host that has no listener without raising `exit`. The signal hooks stand
+  down the way `createTerminal()`'s do, and for the same reason: a listener replaces
+  the default action, so after the groups are hung up the hook is removed and the
+  signal raised again if nothing else listens, and a host that handles the signal
+  itself handles it as before -- except that its children have been hung up first,
+  which is what the signal asked of a child over a terminal anyway. What is **not**
+  covered is `SIGKILL` of the host, or one that crashes outright: the group is left
+  running with nobody to end it. `resize()` still signals the child alone, which is
+  all `SIGWINCH` was ever for here.
+  **Windows has no group to signal, and `kill()` ends the child alone there.**
+  `taskkill /T` is the equivalent and was not taken, because nothing here can measure
+  Windows and what it kills (and whether `shell: true`'s `cmd.exe` takes the real
+  program with it) is a thing to measure rather than assume; `detached` is not set
+  there either, since on Windows it opens a console of its own. A follow-up, with
+  SIG-833, which measures the pipes a grandchild holds on that platform. The tests
+  that need a host to end run it as a process over the built `dist/vt.mjs`, because
+  what happens to a child when its host is gone cannot be asked of the suite's own.
 - **The element owns the resize, and the app delivers it.** `TerminalView` is the only
   thing that knows the box, so it resizes the emulator and calls `onResize({ cols,
   rows })` -- the first time it knows its box and whenever it changes -- and holds no
