@@ -100,6 +100,10 @@ describe('a character under a modifier', () => {
     expect(one(`${CSI}97;3u`)).toMatchObject({ meta: true, name: 'a', shift: false });
   });
 
+  it('should keep a letter whose capital is two characters as it is, with the shift', () => {
+    expect(one(`${CSI}223;4u`)).toMatchObject({ meta: true, name: 'ß', shift: true });
+  });
+
   it('should read a character with no case as itself, and keep the shift it carries', () => {
     // `alt+shift+1` is not `alt+1` and is not `alt+!` -- a Kitty terminal says only
     // the unshifted code unless it was asked for the alternate keys

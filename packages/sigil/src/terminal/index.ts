@@ -247,10 +247,11 @@ export interface Terminal {
    * The terminal keeps a stack of keyboard modes **per screen**, so what is asked
    * for is kept for the alternate screen as it comes and goes: the mode is pushed on
    * the screen that is showing, popped from the alternate one before it is left, and
-   * pushed again when it is entered -- a prompt that evicts a full-screen app's canvas
-   * leaves and re-enters it, and a mode that stayed behind on the screen it left
-   * would silently turn Shift-Enter back into Enter. A pop is always written on the
-   * screen its push was.
+   * pushed again when it is entered, so a mode never stays behind on the screen that
+   * was left. (A `runApp()` canvas that a prompt evicts does not come back -- an
+   * evicted backend does not take the screen again -- so this is for a caller that
+   * leaves and enters the screen itself.) A pop is always written on the screen its
+   * push was.
    *
    * @returns Whether this call is what turned it on, mirroring `hideCursor()`.
    */

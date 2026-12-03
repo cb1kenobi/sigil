@@ -520,10 +520,12 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   for is a flag and what is written is per screen: `syncKeyboard()` makes the screen
   that is showing agree with the flag, and nothing ever writes to the other one, because
   a pop there takes an entry somebody else pushed and leaves ours. The alternate screen
-  is popped before it is left and pushed on each entry, since a prompt that evicts a
-  full-screen app's canvas leaves it and the canvas re-enters on its next frame -- a mode
-  left behind on the screen that was left was Shift-Enter quietly turning back into
-  Enter, found by review. The main screen is **not** pushed when the alternate one goes:
+  is popped before it is left and pushed on each entry, so a mode is never left behind
+  on a screen that was left and a new one never starts without it. A `runApp()` canvas
+  that a prompt evicts does **not** come back (`begin()` refuses for good once evicted),
+  so for an app the sequence is one push and one pop on the alternate screen and the
+  re-entry is for a caller that leaves and enters it itself -- found by a probe in
+  review, which is also why there is no `runApp()` test of it. The main screen is **not** pushed when the alternate one goes:
   an app that is ending would write a push and a pop for nothing, and what shows there is
   a prompt, which reads either encoding. A pop the other screen was owed -- asked for on
   main, taken back while the alternate screen was up -- is paid by `leaveAltScreen()`,

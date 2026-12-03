@@ -263,7 +263,13 @@ function readCoded(params: string, final: string, sequence: string): Key | undef
     // Ctrl-X and Ctrl-Shift-X are one name with and without the flag, as they are
     // in the legacy encoding, which cannot tell them apart
     name = name.toLowerCase();
-  } else if (!named && shift && name.toUpperCase() !== name.toLowerCase()) {
+  } else if (
+    !named &&
+    shift &&
+    name.toUpperCase() !== name.toLowerCase() &&
+    // one code point, since `ß` is `SS` and a name of two characters is no key
+    [...name.toUpperCase()].length === 1
+  ) {
     name = name.toUpperCase();
     shift = false;
   }

@@ -773,9 +773,9 @@ describe('createTerminal()', () => {
       );
     });
 
-    // a prompt that evicts a full-screen app's canvas leaves the alternate screen and
-    // the app re-enters it: without this the mode stayed behind on the screen that was
-    // left and Shift-Enter was quietly Enter from then on
+    // a caller that leaves the alternate screen and enters it again -- a `runApp()`
+    // canvas does not, an evicted one stays on the main screen -- would otherwise find
+    // the new screen's stack empty and Shift-Enter quietly Enter from then on
     it('should push again on an alternate screen that is entered again', () => {
       const { stdout, term } = setup();
 
