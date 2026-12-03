@@ -195,9 +195,12 @@ const KEYED: Record<string, { keys: string[]; shows: string } | undefined> = {
  * which is the contract's other half. Ctrl-C needs no entry here, since it is the
  * runner's in every example. Ctrl-D is the shell's own end of input, and not here
  * because it is not the contract: `runApp()`'s default `quit` leaves it to the editor
- * (SIG-749), and `cloud-shell`'s own tests run it.
+ * (SIG-749), and `cloud-shell`'s own tests run it. The chat's line is the same editor
+ * and its `/exit` is a command of its own, which starts with the slash that opens its
+ * popup, so `/exit` and Enter is a way out that goes through a completion popup.
  */
 const QUIT: Record<string, string[] | undefined> = {
+  chat: [...'/exit', KEYS.enter],
   'cloud-shell': [...'exit', KEYS.enter],
 };
 

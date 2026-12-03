@@ -2214,6 +2214,160 @@ live region, and what a line prints goes into the scrollback above them.
   `.save`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
   flag for anything.
 
+### A chat interface, with message bubbles over a Repl prompt (SIG-715)
+
+`examples/chat`. A conversation of bubbles, yours on the right and the assistant's on
+the left, over a prompt with history, a multiline line and slash commands that
+complete from a popup. The assistant is simulated: canned Markdown streamed a few
+characters at a time, so a bubble grows while it is on screen. What it exercises that no
+other example does is **a scroll box that follows content that grows**, bubbles whose
+width follows their text and are laid out again on a resize, a reply drawn as Markdown
+every time a piece lands, and a completion provider that only engages on a leading `/`.
+The editing, the history, the popup and the footer are `Repl`'s and none of them is the
+example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
+
+- **Written twice, like `hello`.** The markup is small -- a header, a scroll box of
+  messages, the prompt -- and a reply's body is `src/body.ts`, a component both roots
+  name, for the reason the editor's preview is one. `src/chat.ts` holds everything the
+  twins share but the markup, `useChat()` as `useShell()` is the cloud shell's, and
+  `src/assistant.ts` is the model, which has no screen.
+- **The prompt is `createRepl()` and not `Repl()`, and it is the same component.** `Repl()`
+  is `createRepl(props).element` and hands back the element alone; the one thing this
+  needs that the element cannot give is the controller, for the new line below. A
+  root places `chat.repl.element`, so the twins no longer carry `Repl`'s props in their
+  markup, which `cloud-shell` does. Not a change to `Repl`: `createRepl` is exported
+  from the same subpath, and `packages/sigil/src/components/repl*.ts` is untouched.
+- **Alt-Enter is the new line, and Shift-Enter is not, because nothing can hear it.**
+  The ticket's premise was that `src/input/capabilities.ts` knows which terminals
+  report Shift-Enter. It does not: no module under `src/input/` reads the Kitty
+  keyboard protocol or `modifyOtherKeys`, which "Input and focus" records as out of
+  scope. Measured with a REPL focused under `runApp()`: Shift-Enter in the legacy
+  encoding is the byte Enter is; `CSI 13;2u` and `CSI 27;2;13~`, which a terminal that
+  has the protocol sends, are read as nothing at all; a bare line feed is Enter, so
+  there is no Ctrl-J either; and `ESC CR`, which is Alt-Enter, arrives as `alt+enter`
+  at an app's fallback because the line takes no key with that name. So Alt-Enter is the
+  one that works in every terminal, and the README says a terminal that can map a key
+  to bytes can map Shift-Enter to those two. If the decoder ever reads Shift-Enter
+  it is one more `input.fallback()` beside this one.
+- **A new line is an Enter that is told it is not the last.** `Repl`'s multiline is a
+  callback asked on Enter (`isContinued()`), and nothing lets an app put a line break
+  in the line, since a write to the line's `State` has its control characters dropped.
+  So the fallback sets a flag, hands the controller an Enter with `typeAhead()`, and
+  `isContinued()` answers once with the flag and clears it: the line holds what was
+  typed above the next row and the whole text is one history entry and one send. Not
+  on a command, which is one line -- the line is checked before the key is handed
+  over, since an Enter that is told "continue" on `/hel` would hold it and make `p` and
+  Enter a different message. The first row's check is the line's current row, and a
+  `/` on a later row is prose, which is right; a held row above a `/` row is the one
+  case it cannot see. A **pasted** line break is `Repl`'s own and never reaches this: it
+  is a space. A follow-up would be a `newline` key on `ReplProps`, which would make the
+  flag, the controller and the key hand-off a one-line option; it is not made here
+  because `repl*.ts` is another ticket's (SIG-716's) while this one is open.
+- **`onSubmit` returns nothing, and that is why the line stays live while a reply
+  arrives.** Returning the promise holds the line: `Repl` queues every key it would
+  take while a submit is pending and **Escape is one of them** -- measured, with a
+  pending submit Escape never reaches the app's fallback and PageUp does -- so a stop
+  key could not stop anything. With nothing returned the line keeps typing, Up recalls
+  and the popup opens, and a send while a reply is arriving goes in a queue
+  (`queue` in `useChat()`): the bubble is in the transcript at once, under the reply that
+  is still arriving, and `answer()` is the one loop, answering one message at a time. The
+  footer says `Replying.` while it runs. Escape stops the reply that is arriving, marks
+  it `(stopped)` and goes on to the next; `/clear` empties the queue too, since a
+  conversation that is gone has nothing left to answer.
+- **A bubble is a side and a border, with nothing behind the words.** A cell grid has
+  no rounded corner with a tail, so who spoke is said by the **side**, which survives
+  colour level 0, a monochrome theme and a screen reader reading rows, and by the
+  **border**, cyan for you and magenta for the assistant. The label above each bubble
+  (`you`, the model's name) is the third, for a reader who cannot tell sides apart, and
+  each is in its border's colour, which Chris asked for: it ties the name to the bubble.
+  The assistant's was grey at first, and Chris asked for magenta so that the screen has
+  some colour in it. The first version also tinted your bubble, grey in a dark terminal
+  and white in a light one, and Chris asked for it to go: a slab of colour under the
+  words read as a selection rather than as a bubble. `should draw each name and its
+  border in its colour, with nothing behind the words` asserts SGR 36 on your name and
+  35 on the model's, each still in force at the border under it, and no background SGR
+  at all, in either scheme.
+- **Nothing moves sideways while a reply arrives, and two things had to hold for it.**
+  Chris saw his own bubble slide to the right while a reply streamed in. The scroll
+  box's content is a **row**, so `.messages`, a column inside it, was as wide as its
+  widest child rather than as wide as the transcript, and `align-items: flex-end` put
+  your bubble at the right edge of that column -- which every word on the reply's first
+  line pushed further right, until the line wrapped. It never showed at 80 columns,
+  where the opening note is wider than any bubble; at 160 your bubble moved 35
+  columns. `.messages { flex-grow: 1 }` is the first half. The second is the reply's own
+  bubble, which grew wider with each word for the same reason and is now given its
+  final width, `bubbleRoom()`, as the body's `width` from the first piece, so a reply
+  grows down. `should hold your bubble against the right edge while a reply streams, on
+  a screen wider than the reply` records every position either bubble takes at 160
+  columns and expects one each; removing either half fails it.
+- **A reply is built for a width and built again when the width changes.**
+  `markdownView()` folds a code block and narrows a table when it is built, and has no
+  view of the layout that learns its width, so `AssistantBody` rebuilds in an effect on
+  the text, the status and `columns`, and `columns` is the transcript's content width
+  learned from the scroll box's `onResize` -- the editor's preview and the file manager's
+  pane, again. The body is given that width as well, so a paragraph wraps where the
+  Markdown was built for, and the sheet has to agree: `max-width: 80%` in the sheet and `BUBBLE_SHARE` in
+  `src/body.ts` are one fraction written twice, and `bubbleRoom()` takes one more
+  column off for the layout's rounding, which is what keeps a code row from being cut at
+  the bubble's edge. Rebuilding is the whole message on every piece: a reply here is a
+  thousand characters, and what it costs on a long one is SIG-468's (a windowed Markdown
+  view), which this does not wait for and does not solve.
+- **A word longer than the screen made every right-aligned bubble disappear, and
+  `.messages { min-width: 0 }` is what stops it.** Found by `/save` into a directory
+  that does not exist: the error message held the whole path, a text's minimum width is
+  its longest word, and a column is as wide as that unless it says it may be narrower,
+  so the transcript was wider than the viewport and every bubble on the right edge --
+  yours -- was laid out past it. A pasted URL does the same thing. `should keep a word
+  longer than the screen inside its bubble, and every bubble on screen` is the
+  regression, and the note is kept short as well (`/save` says the code, `ENOENT`, and
+  not the message).
+- **The transcript follows its end with `tail` as a `State`, and sending is a reason
+  to follow.** `ScrollBox`'s own: scrolling up stops it, reaching the bottom resumes,
+  and the `State` it is written to is what the header's `scrolled up` is read from, so
+  the app has no range arithmetic. PageUp and PageDown are fallbacks, as the cloud
+  shell's are, because the line has the focus. A submit -- a message or a
+  command -- writes `true` to it: you sent it to see what comes back, and a reply that
+  arrived under a transcript still scrolled to last week would be one nobody saw. A
+  reply that **starts** later does not: it is added to a transcript the reader may have
+  scrolled away from while an earlier reply was arriving, and following then took them back
+  to the end (found by review round 1, with a second message queued behind the first).
+- **The commands complete on a leading `/` and nowhere else.** `completeCommand()` is
+  a provider that answers `undefined` for a line that does not start with a slash, so a
+  message of prose never opens a popup under the word being typed, and it answers
+  the first word, or the word after `/model`. A command that takes something is
+  inserted with the space after it (an item whose value ends in one, `Repl`'s rule), so
+  `/mo` and Tab is `/model ` with the models offered. The footer is the usage of the
+  command the line names, or the commands it could still be, or the keys. A message
+  that has to begin with a slash starts with a space: the leading character is what is
+  asked, before anything is trimmed, and there is no escape syntax to remember. A message
+  is then trimmed at both ends, so the space is not sent. It used to be trimmed at the
+  end only, and Chris saw what that meant: a bubble drew leading spaces and dropped
+  trailing ones, so the same message looked different depending on which end the
+  spaces were at. The indentation of a later line is kept, since a message of several
+  lines may be code.
+- **History is `Repl`'s and is what was typed.** `createHistory({ file })` over
+  `replHistoryFile('chat')`, so Up recalls your last message and the assistant's replies
+  are not in it, and a command is, as in any shell. A multiline message is one entry and
+  comes back as its rows. `examples.test.ts` points the state directory at a
+  directory that is removed, and the unit tests keep the history in memory but for the
+  one that reads a file back.
+- **`q` is a letter and leaving is `/exit` or Ctrl-D.** `appOptions` is `quitKey: false`,
+  as the cloud shell's is, and `examples.test.ts` has a `QUIT` row for the contract's `q`:
+  `/exit` and Enter, which goes through the completion popup that the slash opens.
+  `test/entry.test.ts` spawns both entries and ends them on Ctrl-D and on Ctrl-C while a
+  reply is arriving, and checks `/save` against the working directory.
+- **Simulated only, with the stream behind one function.** `streamReply()` in
+  `src/assistant.ts`: the conversation in, pieces out, a stop on its `signal`. There is
+  no `--provider` seam and no second file: a real model is a different example, with a
+  key to keep and a network to fail, and the way to see what it would take is that the
+  function is the whole of it. The pieces are cut by code point, in sizes that vary, at a
+  pace the environment sets (`REAL.pace`, 25 ms; the tests' is 0 or a few). The models
+  differ in pace and in whether they say the first paragraph or all of it, which is what
+  `/model` changes.
+- **Not done:** the mouse (and so the wheel; the keys scroll); a windowed Markdown view,
+  which is SIG-468's; a reply that is rendered as it is cut rather than rebuilt; and a
+  `newline` key on `Repl`.
+
 ### Recordings of the examples, for the website gallery (SIG-298)
 
 Every example is interactive, so a page cannot run one, and what a page can do is
@@ -2284,7 +2438,7 @@ with no VHS; the rest is recorded here.
 - **Three comparisons are not made on Windows.** The file manager, the visualizer and the editor
   print a path or a relative name that the example joins with the platform's separator, so the same
   session is a different file there. They are `skipIf`'d on `win32`, where the example's own suite
-  is what runs. The other eight are compared everywhere.
+  is what runs. The other nine are compared everywhere.
 
 - **The REPL is recorded inline, and offers only what follows a dot.** `ts-repl` is not
   full-screen, so it has no `runApp()` for `start()` to call: `startInline()` hands the
@@ -2298,6 +2452,15 @@ with no VHS; the rest is recorded here.
   ran 26. The script passes `banner: false` and a completer over the same session that
   answers only after a `.`, where what is offered is the program's own: a property of
   `p` and of `Math`. Checked by recording on Node 24 and comparing on 22 and 26.
+
+- **The chat asks for one long reply, because every piece of one is a frame.** A reply
+  is drawn again each time a few characters land, so what it costs the file is its
+  length: the first script asked three questions at 100 by 30 and came to 129 kB, over
+  the 100 kB the size test allows. The recording is one long reply (the code, which is
+  the one that shows highlighting), a `/model` switch through the popup, and a greeting
+  from `sigil-mini`, which answers with its first paragraph: 57 kB at 90 by 26. The
+  simulated assistant waits on `setTimeout`, so the virtual clock paces it and the real
+  `pace` of 25 ms is kept. Checked on Node 22, 24 and 26.
 
 - **What a script cannot be asked, it is given real time for.** `cloud-shell` loads its command tree
   with a dynamic `import()` whose answer lands in real time, and a recording only has one first

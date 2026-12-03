@@ -33,7 +33,7 @@ export interface RecordingPlayerProps {
  * A recording of a terminal session, played in the page.
  *
  * `asciinema-player` is loaded when the player is about to be seen and not
- * before: the gallery holds eleven of them, the library is the largest thing on the
+ * before: the gallery holds twelve of them, the library is the largest thing on the
  * page, and a reader who never scrolls to the ninth should not fetch its
  * recording. The import is dynamic, which is also what keeps the player out of
  * every other page's bundle.

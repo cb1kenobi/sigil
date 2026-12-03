@@ -127,6 +127,14 @@ export const GALLERY: readonly GalleryEntry[] = [
     syntax: 'TypeScript, over the Repl component',
     poster: 8,
   },
+  {
+    slug: 'chat',
+    title: 'chat',
+    blurb:
+      'A chat in the shape of ChatGPT and Claude: message bubbles that grow as a simulated reply streams in, Markdown with highlighted code, and slash commands that complete from a popup.',
+    syntax: 'JSX and the ui tag',
+    poster: 7,
+  },
 ];
 
 /** Where a recording is, as the page asks for it. */

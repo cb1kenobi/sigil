@@ -1,0 +1,26 @@
+{
+  "name": "@ttylabs/example-chat",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A chat interface, written twice: in JSX, built, and in the ui tag, run as it is",
+  "bin": {
+    "chat": "./dist/chat.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "sigil build",
+    "start": "node dist/chat.mjs",
+    "start:ui": "node src/ui.ts",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ttylabs/sigil": "workspace:*"
+  },
+  "devDependencies": {
+    "@ttylabs/cli": "workspace:*",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

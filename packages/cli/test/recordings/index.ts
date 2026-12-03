@@ -1,3 +1,4 @@
+import { chat } from './chat.ts';
 import { cloudShell } from './cloud-shell.ts';
 import { dashboard } from './dashboard.ts';
 import { diskUsage } from './disk-usage.ts';
@@ -24,4 +25,5 @@ export const SCRIPTS: readonly Script[] = [
   diskUsage,
   cloudShell,
   tsRepl,
+  chat,
 ];

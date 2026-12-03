@@ -491,6 +491,7 @@ and what it shows. Read the one closest to what you are building:
 | A form or a settings screen              | [settings](../../../examples/settings)             | Text fields, a radio set, a slider, a switch and checkboxes; a dialog whose button waits for valid input                 |
 | A front end for another tool, like `git` | [git-client](../../../examples/git-client)         | Panes of lists beside a `DiffView`, staging single hunks, a text area in a dialog, confirms and toasts                   |
 | A shell, or a REPL in a layout           | [cloud-shell](../../../examples/cloud-shell)       | A `Repl()` under a scroll box, a menu above the line, and a help pane that follows it                                    |
+| A chat, or output that streams in        | [chat](../../../examples/chat)                     | Bubbles of Markdown that grow as a reply arrives, a transcript that follows its end, and a prompt with slash commands    |
 | A viewer for live data or logs           | [log-browser](../../../examples/log-browser)       | Tables of pods and deployments that update every second, a `:` command bar, and a log that follows, filters and searches |
 | A file browser                           | [file-manager](../../../examples/file-manager)     | Miller columns of lists, previews of text, Markdown and PNG pictures, file operations, the trash                         |
 | A dashboard                              | [dashboard](../../../examples/dashboard)           | A collapsible sidebar, cards, a chart, a table that sorts and pages, a row menu, light and dark themes                   |
@@ -498,7 +499,7 @@ and what it shows. Read the one closest to what you are building:
 | A picture of sizes                       | [disk-usage](../../../examples/disk-usage)         | A tree beside a `Treemap` with one selection between them, a scan that runs as you watch, the trash                      |
 | A monitor that refreshes on a clock      | [system-monitor](../../../examples/system-monitor) | Sparklines and charts, a process table that refreshes every second, a filter, themes                                     |
 
-The git client, the log browser, the file manager and the cloud shell are written
+The git client, the log browser, the file manager, the cloud shell and the chat are written
 twice, like `hello`: once in JSX and once in the `ui` tag. The system monitor is written in
 the `ui` tag, and the others in JSX.
 
