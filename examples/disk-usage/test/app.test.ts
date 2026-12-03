@@ -451,6 +451,60 @@ describe('the disk usage visualizer', () => {
   );
 
   it(
+    'should drop the answer of a scan that was overtaken, though it lands after the one that replaced it',
+    async () => {
+      // the first scan lists the root and is then held, with a listing from before
+      // a file was added; `r` starts a second, which lands and shows six files.
+      // The first is let go afterwards, ignoring everything but its own walk, and
+      // answers with five: it is the resource that says that answer is for a scan
+      // nobody wants, and the screen must go on saying what the second found
+      const work = workspace();
+      let first = true;
+      let listed!: () => void;
+      const reached = new Promise<void>((resolve) => {
+        listed = resolve;
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const m = await mount(work, {
+        settled: false,
+        wrap: (disk): Disk => ({
+          ...disk,
+          list: async (dir) => {
+            const entries = await disk.list(dir);
+            if (first && dir === work) {
+              first = false;
+              listed();
+              await gate;
+            }
+            return entries;
+          },
+        }),
+      });
+      await reached;
+      write(work, { 'added.txt': 'x'.repeat(10) });
+      await m.term.press('r');
+      const deadline = Date.now() + 20_000;
+      while (!/Rescanned 6 files/.test(m.screen())) {
+        expect(Date.now(), m.screen()).toBeLessThan(deadline);
+        await frame(m.app);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      release();
+      // long enough for the walk that was let go to finish, and a frame after
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await frame(m.app);
+      expect(m.screen()).toMatch(/Rescanned 6 files/);
+      expect(m.screen()).toMatch(/in 6 files/);
+      expect(m.screen()).not.toMatch(/\bScanned 5 files/);
+      m.app.exit(0);
+    },
+    LONG
+  );
+
+  it(
     'should stop showing a scan it threw away, though that scan is still waiting on the disk',
     async () => {
       // the first scan is held in its very first read for good, so its walk
