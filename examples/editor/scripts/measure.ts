@@ -29,6 +29,9 @@ interface Answer {
 }
 
 const runs = Number(process.argv[2] ?? 5);
+if (!Number.isInteger(runs) || runs < 1) {
+  throw new Error(`Expected a number of runs of 1 or more, got ${process.argv[2]}`);
+}
 const dir = mkdtempSync(join(tmpdir(), 'sigil-editor-measure-'));
 const out = join(dir, 'answers.jsonl');
 const cwd = join(import.meta.dirname, '..');

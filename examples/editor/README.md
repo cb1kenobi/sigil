@@ -82,8 +82,8 @@ Typing, measured as of SIG-843: a key into the text area and the frame that draw
 it, the median of forty, at 160 by 45 -- a key is fed in and a frame forced, so the
 time around it is the whole cost. Opening is Enter on the file in the tree until
 its tab is drawn: reading the file and its first frame. The Markdown rows have the
-preview showing. `scripts/measure.ts` prints this table, and the paragraph after it
-says what it was made of.
+preview showing. `scripts/measure.ts` prints these figures for one pass, and the paragraph after
+the table says what it was made of and how the three passes became one.
 
 | File                                      | Open   | A key  |
 | ----------------------------------------- | ------ | ------ |
@@ -108,9 +108,9 @@ widest), and opening moved by up to 4 ms. Take them as good to about 10%, and re
 a smaller difference than that as noise.
 
 The files are this repository's own, so that nothing is committed to measure: the
-TypeScript is `packages/sigil/src` end to end, cut at 100, 5,000 and 50,000 lines
-(its lines are shorter than a hand-written file's, which is why 50,000 of them are
-1.9 MB), and the Markdown is the repository's decision files and the runtime's
+TypeScript is `packages/sigil/src` end to end, without declaration files and without
+any line over 200 characters, cut at 100, 5,000 and 50,000 lines (its lines are
+shorter than a hand-written file's, which is why 50,000 of them are 1.9 MB), and the Markdown is the repository's decision files and the runtime's
 README, cut at a block near each size. Earlier versions of this table were measured
 over other files, so the 50,000-line row is not comparable with the 3.3 MB one it
 replaces, and a Markdown row differs from the SIG-468 figure for the file it
