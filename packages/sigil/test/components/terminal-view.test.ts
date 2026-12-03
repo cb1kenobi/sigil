@@ -315,6 +315,69 @@ describe('TerminalView', () => {
     expect(m.sent).toEqual([]);
   });
 
+  describe('synchronized output', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should hold the repaint while a program is in the middle of a frame, and draw it whole', async () => {
+      const m = await mount();
+      await m.write('one');
+      expect(m.term.viewport[0]).toBe('one');
+
+      await m.write('\x1b[?2026h\x1b[H\x1b[2Jtw');
+      expect(m.term.viewport[0]).toBe('one');
+      await m.write('o');
+      expect(m.term.viewport[0]).toBe('one');
+      await m.write('\x1b[?2026l');
+      expect(m.term.viewport[0]).toBe('two');
+    });
+
+    it('should draw a frame that was begun and ended in one write', async () => {
+      const m = await mount();
+      await m.write('\x1b[?2026h\x1b[2Jframe\x1b[?2026l');
+
+      expect(m.term.viewport[0]).toBe('frame');
+    });
+
+    it('should draw the frame as it stands after a second, so a program that never ends it cannot freeze the view', async () => {
+      const m = await mount();
+      await m.write('one');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await m.write('\x1b[?2026h\x1b[H\x1b[2Jtwo');
+      vi.advanceTimersByTime(999);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('one');
+
+      vi.advanceTimersByTime(1);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('two');
+
+      // the mode is still set, and the rest of that frame is not held again
+      await m.write('three');
+      expect(m.term.viewport[0]).toBe('twothree');
+
+      // a program that ends the frame and begins another is held again
+      await m.write('\x1b[?2026l');
+      await m.write('\x1b[?2026h\x1b[H\x1b[2Jfour');
+      expect(m.term.viewport[0]).toBe('twothree');
+    });
+
+    it('should not let a timer outlive the view', () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const vt = createEmulator();
+
+      createRoot((dispose) => {
+        TerminalView({ emulator: vt });
+        vt.write('\x1b[?2026hx');
+        expect(vi.getTimerCount()).toBe(1);
+        dispose();
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
   it('should refuse a hook of its own in the props, which it would replace', () => {
     const vt = createEmulator();
 

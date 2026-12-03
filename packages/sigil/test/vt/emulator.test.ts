@@ -593,6 +593,100 @@ describe('hyperlinks and titles', () => {
     expect(look(vt, 3, 0).link).toBe('');
   });
 
+  describe('the link table', () => {
+    /** The most links one emulator names, which is what a cell's index can hold. */
+    const MAX = 0xffff;
+    /** A row's worth of text linked to a target, and the link closed. */
+    const link = (url: string, text: string): string => `\x1b]8;;${url}\x1b\\${text}\x1b]8;;\x1b\\`;
+    /** Opens `count` distinct links, one per cell, overwriting the first cell of the current row. */
+    const churn = (vt: Emulator, count: number, tag = 'churn'): void => {
+      for (let i = 0; i < count; i += 500) {
+        let chunk = '';
+        for (let j = i; j < Math.min(count, i + 500); j++) {
+          chunk += '\r' + link(`https://example.com/${tag}/${j}`, 'x');
+        }
+        vt.write(chunk);
+      }
+    };
+
+    it('should keep taking new links past what one table holds, when the old ones are gone', () => {
+      const vt = make(10, 2, 0);
+      churn(vt, MAX * 3);
+      vt.write('\r' + link('https://example.com/last', 'z'));
+
+      expect(look(vt, 0, 0).link).toBe('https://example.com/last');
+    });
+
+    it('should never hand a held index to another link', () => {
+      const vt = make(10, 3, 0);
+      vt.write(link('https://example.com/held', 'h') + '\r\n');
+      churn(vt, MAX * 2);
+
+      expect(look(vt, 0, 0).link).toBe('https://example.com/held');
+      expect(look(vt, 0, 1).link).toBe('https://example.com/churn/' + (MAX * 2 - 1));
+    });
+
+    it('should keep the links of cells that have scrolled into the history', () => {
+      const vt = make(10, 2, 10);
+      vt.write(link('https://example.com/old', 'o') + '\r\n\r\n');
+      expect(vt.scrollbackLength).toBe(1);
+      churn(vt, MAX * 2);
+
+      expect(vt.line(-1)?.link[0]).not.toBe(0);
+      expect(vt.link(vt.line(-1)?.link[0] ?? 0)).toBe('https://example.com/old');
+    });
+
+    it('should keep the links of the main screen while the alternate one is up', () => {
+      const vt = make(10, 2, 0);
+      vt.write(link('https://example.com/main', 'm') + '\x1b[?1049h');
+      churn(vt, MAX * 2);
+      vt.write('\x1b[?1049l');
+
+      expect(look(vt, 0, 0).link).toBe('https://example.com/main');
+    });
+
+    it('should keep the link of a pen that was saved while it was open', () => {
+      const vt = make(10, 2, 0);
+      vt.write('\x1b]8;;https://example.com/saved\x1b\\\x1b7\x1b]8;;\x1b\\');
+      churn(vt, MAX * 2);
+      vt.write('\x1b8s');
+
+      expect(look(vt, 0, 0).link).toBe('https://example.com/saved');
+    });
+
+    it('should stop dropping links once a sweep has freed room, however long it ran before', () => {
+      const vt = make(10, 2, 0);
+      churn(vt, MAX + 100);
+      // the screen holds one link now: everything else was free to go
+      vt.write('\r\n' + link('https://example.com/after', 'a'));
+
+      expect(look(vt, 0, 1).link).toBe('https://example.com/after');
+    });
+
+    it('should not sweep once per link when every slot is held by a cell', () => {
+      // 70 columns by 1000 rows of history is more cells than there are indices
+      const vt = make(70, 20, 1000);
+      for (let y = 0; y < 1000; y++) {
+        let row = '';
+        for (let x = 0; x < 70; x++) {
+          row += link(`https://example.com/${y}/${x}`, 'x');
+        }
+        vt.write(row + '\r\n');
+      }
+      const first = vt.line(-vt.scrollbackLength)!;
+      const held = (x: number): string => vt.link(first.link[x]);
+      const started = performance.now();
+      vt.write(link('https://example.com/new', 'n'));
+      churn(vt, 100_000, 'more');
+      const took = performance.now() - started;
+
+      // the table is full of live links, so what was open at the start is intact
+      expect(held(0)).toMatch(/^https:\/\/example.com\/\d+\/0$/);
+      // and a full table does not sweep once per link: 100,000 of them take a moment
+      expect(took).toBeLessThan(2500);
+    });
+  });
+
   it('should refuse a link target with a control character in it', () => {
     const vt = make();
     vt.write('\x1b]8;;http://x/\x7fy\x07z');
@@ -705,6 +799,25 @@ describe('modes', () => {
     });
   });
 
+  it('should record synchronized output, and clear it on a soft reset', () => {
+    const vt = make();
+    expect(vt.modes.syncOutput).toBe(false);
+    vt.write('\x1b[?2026h');
+    expect(vt.modes.syncOutput).toBe(true);
+    vt.write('\x1b[?2026l');
+    expect(vt.modes.syncOutput).toBe(false);
+
+    vt.write('\x1b[?2026h\x1b[!p');
+    expect(vt.modes.syncOutput).toBe(false);
+  });
+
+  it('should go on applying output while a frame is held, since only the view waits', () => {
+    const vt = make();
+    vt.write('\x1b[?2026hhello');
+
+    expect(rows(vt)[0]).toBe('hello');
+  });
+
   it('should record which mouse events were asked for, and how they are written', () => {
     const vt = make();
     vt.write('\x1b[?1000h');
@@ -769,6 +882,32 @@ describe('what the terminal says back', () => {
     vt.on('reply', (data) => out.push(data));
     return out;
   }
+
+  it('should answer a mode query, so a program can find out that synchronized output is here', () => {
+    const vt = make();
+    const out = replies(vt);
+    vt.write('\x1b[?2026$p\x1b[?2026h\x1b[?2026$p\x1b[?2026l\x1b[?2026$p');
+
+    expect(out).toEqual(['\x1b[?2026;2$y', '\x1b[?2026;1$y', '\x1b[?2026;2$y']);
+  });
+
+  it('should answer a mode query with what is true of the modes it implements and 0 for the rest', () => {
+    const vt = make();
+    const out = replies(vt);
+    vt.write('\x1b[?2004h\x1b[?2004$p\x1b[?1049h\x1b[?1049$p\x1b[?25$p\x1b[?7$p\x1b[?9999$p');
+    vt.write('\x1b[4$p\x1b[4h\x1b[4$p\x1b[?$p');
+
+    expect(out).toEqual([
+      '\x1b[?2004;1$y',
+      '\x1b[?1049;1$y',
+      '\x1b[?25;1$y',
+      '\x1b[?7;1$y',
+      '\x1b[?9999;0$y',
+      '\x1b[4;2$y',
+      '\x1b[4;1$y',
+      '\x1b[?-1;0$y',
+    ]);
+  });
 
   it('should answer a cursor position report with one-based coordinates', () => {
     const vt = make();
@@ -864,6 +1003,39 @@ describe('resizing', () => {
 
     expect(rows(vt)[0]).toBe('main');
     expect(rows(vt)).toHaveLength(5);
+  });
+
+  it('should keep the rows around the saved cursor when the alternate screen shrinks', () => {
+    const vt = make(5, 4);
+    vt.write('1\r\n2\r\n3\r\n$ ');
+    vt.write('\x1b[?1049halt');
+    vt.resize(5, 2);
+    vt.write('\x1b[?1049l');
+
+    expect(rows(vt)).toEqual(['3', '$']);
+    expect(vt.cursor).toMatchObject({ x: 2, y: 1 });
+    expect(vt.scrollbackLength).toBe(2);
+  });
+
+  it('should take rows back for the saved cursor when the alternate screen grows', () => {
+    const vt = make(5, 2);
+    vt.write('1\r\n2\r\n3\r\n$ ');
+    vt.write('\x1b[?1049halt');
+    vt.resize(5, 4);
+    vt.write('\x1b[?1049l');
+
+    expect(rows(vt)).toEqual(['1', '2', '3', '$']);
+    expect(vt.cursor).toMatchObject({ x: 2, y: 3 });
+    expect(vt.scrollbackLength).toBe(0);
+  });
+
+  it('should cut the main screen at the bottom when no cursor was saved for it', () => {
+    const vt = make(5, 4);
+    vt.write('1\r\n2\r\n3\r\n4\x1b[?47h');
+    vt.resize(5, 2);
+    vt.write('\x1b[?47l');
+
+    expect(rows(vt)).toEqual(['1', '2']);
   });
 
   it('should refuse a size that is not a whole number of at least one, or is absurd', () => {
