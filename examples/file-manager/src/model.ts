@@ -31,6 +31,7 @@ import {
   TextField,
 } from '@ttylabs/sigil/components';
 import { type Element, printable } from '@ttylabs/sigil/element';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {
   createEffect,
@@ -555,7 +556,7 @@ export function createModel(): Model {
           // its `cause`, which is what fits beside the name
           const where = await files.trash(entry.path).catch((err: Error) => {
             const why = err.cause instanceof Error ? err.cause.message : err.message;
-            throw new Error(`Could not move ${entry.name} to the trash: ${why}`);
+            throw new CLIError(`Could not move ${entry.name} to the trash: ${why}`);
           });
           // Windows can recycle an item without saying where it went, and an item
           // with no path in the trash is not one `u` can name
@@ -605,7 +606,7 @@ export function createModel(): Model {
           const cause = err.cause as NodeJS.ErrnoException | undefined;
           const why = cause instanceof Error ? cause.message : err.message;
           const message = `Could not take ${last.name} back from the trash: ${why}`;
-          throw cause?.code === 'EEXIST' ? new Refused(message) : new Error(message);
+          throw cause?.code === 'EEXIST' ? new Refused(message) : new CLIError(message);
         });
         back = last;
         trashed.set(undefined);

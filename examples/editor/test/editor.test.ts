@@ -4,6 +4,7 @@ import { App, stylesheet } from '../src/root.tsx';
 import { createWorkspace, type Workspace, WorkspaceContext } from '../src/workspace.ts';
 import { type App as RunningApp, runApp } from '@ttylabs/sigil/app';
 import type { Element } from '@ttylabs/sigil/element';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { provideContext } from '@ttylabs/sigil/renderer';
 import {
   createTestTerminal,
@@ -645,6 +646,8 @@ describe('the editor', () => {
     expect(it.writes).toStrictEqual([]);
     expect(readFileSync(join(dir, 'latin1.txt'))).toEqual(Buffer.from(latin1));
     expect(() => createWorkspace(dir).read(join(dir, 'latin1.txt'))).toThrow(/is not UTF-8$/);
+    // a message for the person at the keys, which a built app prints as it is
+    expect(() => createWorkspace(dir).read(join(dir, 'latin1.txt'))).toThrow(CLIError);
   });
 
   it('should write a byte order mark back with the file it was read with', async () => {

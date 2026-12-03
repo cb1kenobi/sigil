@@ -1,4 +1,5 @@
 import { type Screen, runOnTerminal } from '@ttylabs/sigil/testing';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -112,6 +113,27 @@ describe('the entry', () => {
       // a `[file]` that did not reach `environment()` leaves the pods, none of
       // which has this line
       await started(file, [log], { shows: /a line only the file holds/ });
+    }, 45_000);
+  }
+});
+
+describe('a file that cannot be read', () => {
+  for (const { file, label } of entries) {
+    // `environment()` runs before `runApp()`, so the refusal reaches the error
+    // handler: a plain `Error` there is a crash, and built it is the one generic
+    // line with the message left out -- which is what the person who mistyped a
+    // file name needs most to read (SIG-820)
+    it.concurrent(`should name the file, as a message and not as a crash: ${label}`, () => {
+      expect(existsSync(file), `${file} is missing: run \`pnpm build\``).toBe(true);
+      const missing = join(cwd, 'no-such.log');
+      const ran = spawnSync(process.execPath, [file, missing], { cwd, encoding: 'utf8' });
+      expect(ran.status, 'a failure the app reported').toBe(1);
+      expect(ran.stdout).toBe('');
+      expect(ran.stderr).toContain(`Cannot read ${missing}: ENOENT`);
+      expect(ran.stderr, 'not the generic line a built crash prints').not.toMatch(
+        /Something went wrong/
+      );
+      expect(ran.stderr, 'no stack from source').not.toMatch(/\n\s+at /);
     }, 45_000);
   }
 });

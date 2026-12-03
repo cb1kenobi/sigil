@@ -29,6 +29,7 @@ import {
   rankBy,
 } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {
   type Context,
@@ -93,7 +94,7 @@ export function environment(file: string | undefined): Environment {
   try {
     accessSync(path, constants.R_OK);
   } catch (error) {
-    throw new Error(
+    throw new CLIError(
       `Cannot read ${file}: ${(error as NodeJS.ErrnoException).code ?? String(error)}`
     );
   }
