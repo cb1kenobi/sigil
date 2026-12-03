@@ -115,9 +115,12 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   shown, `#saved.y` for the main one behind it. A shrink then drops rows from the top
   into the history while that saved cursor is below the new bottom, a grow takes rows
   back, and the saved row moves with them, so quitting `vim` in a pane that was shrunk
-  returns to the prompt rather than to the rows above it. With no saved cursor -- 47
-  and 1047 save nothing, and the cursor is shared -- there is nothing to keep in view
-  and the main screen is cut and padded at the bottom, as it was.
+  returns to the prompt rather than to the rows above it. Entered by 47 or
+  1047, which save nothing and share the cursor, there is nothing to keep in view and
+  the main screen is cut and padded at the bottom, as it was -- even when an earlier
+  DECSC or 1049 left something in `#saved`, which is why the emulator remembers that
+  it was 1049 that took the alternate screen rather than asking whether a cursor is
+  there.
 - **The terminal answers what a program asks, and nothing it was not asked.** A cursor
   position report (counted from the region in origin mode), the status report, the
   primary and secondary device attributes and the text-area size come back through the
@@ -194,10 +197,10 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   100,000 new links over a 70-column, 1,000-row history took about 155 ms, parsing
   included. A table that is nearly all live -- more links held by the history than
   there are indices -- would sweep to no purpose on every new link, which took about
-  6 s for the same 100,000, so a sweep that frees fewer than 256 slots has the next 4,096 new links
+  6 s for the same 100,000, so a sweep that leaves fewer than 256 slots of room under the limit has the next 4,096 new links
   taken without one; the link that finds no room is still drawn unlinked, as before.
   What a sweep does not do is run before the table is big: entries are held until the
-  first 4,096 are used, which is the memory cost and is a few hundred kilobytes.
+  first 4,096 are used, which is the memory cost: a few hundred kilobytes for ordinary targets, and at worst 4,096 of the 8 KiB an OSC may be.
 - **Synchronized output is the emulator's flag and the view's wait** (SIG-827).
   `modes.syncOutput` is DECSET 2026 and the emulator does nothing else with it: output
   is applied as it arrives, `text()` and `line()` read the frame as it stands, and a
@@ -205,9 +208,14 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   flag is set a `change` still moves the scrolled-back offset along but does not
   repaint, and the repaint comes when the flag clears. A timer of one second, the time
   kitty, WezTerm and foot give a frame, ends the hold for a program that never resets
-  it; the rest of that frame is then not held again, and the next one is held once the
-  program has reset the mode and set it again **in a later write**, since the view
-  only sees the flag as each write left it. The timer is `unref()`'d and cleared with
+  it; the rest of that frame is then not held again. A frame is told from the one
+  before it by `emulator.syncFrames`, which counts the times the mode was set while it
+  was not, because the view only sees the flag as each write left it: a write that ends
+  one frame and begins the next leaves it set, and the count is what gives that next
+  frame its own second and ends a hold that had timed out for the one before. The
+  frame that ended inside such a write is never painted, only the one that follows --
+  the screen it was drawn over has been overwritten by then, and a frame skipped is
+  what a terminal that paints at a rate does too. The timer is `unref()`'d and cleared with
   the view. What it does not hold is a repaint the view is asked for for another reason
   -- the focus moving, a scroll -- which reads the emulator as it stands, and a half
   drawn frame can show then. That is rare and one frame long, and a snapshot of the
@@ -216,7 +224,7 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   asks about 2026 to learn whether it may use it, and a terminal that stays silent is
   one a program waits a timeout on. The reply is `CSI ? Ps ; Pm $ y` with `1` set and
   `2` reset for the private modes this implements, and `0` -- not recognized -- for
-  every other number, **including a mode that is accepted and ignored**, since a
+  every other number, an omitted one included (it reads as `0`), **including a mode that is accepted and ignored**, since a
   program that sees `2` there would assume what it set took effect. The two ANSI modes
   it implements, 4 and 20, answer the same way.
 

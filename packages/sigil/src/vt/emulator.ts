@@ -115,7 +115,7 @@ const MIN_SWEEP = 4096;
 /** How many new links to take without a sweep after one that freed almost nothing. */
 const SWEEP_HOLD_OFF = 4096;
 
-/** A sweep that frees fewer slots than this was not worth its scan, and the next one waits. */
+/** A sweep that leaves less room than this under the limit was not worth its scan, and the next one waits. */
 const SWEEP_WORTH = 256;
 
 /**
@@ -228,6 +228,8 @@ export class Emulator {
   readonly #freeLinks: number[] = [];
   readonly #scrollbackLimit: number;
   #alt = false;
+  /** Whether the alternate screen was entered by 1049, which is what saved the main screen's cursor. */
+  #altSavedCursor = false;
   #altLines: Line[] = [];
   #blink = true;
   #charsets: string[] = ['B', 'B', 'B', 'B'];
@@ -248,6 +250,7 @@ export class Emulator {
   #savedAlt: Saved | undefined;
   #scrollback: Line[] = [];
   #scrolled = 0;
+  #syncFrames = 0;
   #scrollBottom = 0;
   #scrollTop = 0;
   #shape: CursorShape = 'block';
@@ -340,6 +343,17 @@ export class Emulator {
     return this.#scrolled;
   }
 
+  /**
+   * How many times synchronized output has been begun: set while it was not.
+   *
+   * A view that only sees the emulator between writes cannot tell a frame that
+   * went on from one that ended and another that began inside the same write, and
+   * this is what says so.
+   */
+  get syncFrames(): number {
+    return this.#syncFrames;
+  }
+
   /** How many rows of history there are above the screen. */
   get scrollbackLength(): number {
     return this.#scrollback.length;
@@ -412,6 +426,7 @@ export class Emulator {
     this.#parser.reset();
     this.#decoder = undefined;
     this.#alt = false;
+    this.#altSavedCursor = false;
     this.#lines = this.#mainLines;
     this.#softReset();
     this.#pen = { attrs: 0, bg: DEFAULT_COLOR, fg: DEFAULT_COLOR, link: 0 };
@@ -455,10 +470,10 @@ export class Emulator {
     this.#cols = cols;
     if (this.#alt) {
       // the main screen is behind the alternate one, and the cursor that says
-      // which of its rows matter is the one 1049 saved: with none saved (47 and
-      // 1047 save nothing) there is no cursor to keep in view, and it is cut at the
-      // bottom
-      const saved = this.#saved;
+      // which of its rows matter is the one 1049 saved: entered by 47 or 1047, which
+      // save nothing and share the cursor, there is none to keep in view, and it is
+      // cut at the bottom -- whatever an earlier DECSC left in `#saved`
+      const saved = this.#altSavedCursor ? this.#saved : undefined;
       const shift = this.#resizeRows(this.#mainLines, rows, saved?.y, true);
       if (saved !== undefined) {
         saved.y += shift;
@@ -1124,7 +1139,7 @@ export class Emulator {
         }
       } else if (intermediates === '$' && final === 'p') {
         // DECRQM: is this mode set? A program asks for 2026 to learn whether it may use it
-        const mode = sequence.params[0]?.[0] ?? -1;
+        const mode = Math.max(0, sequence.params[0]?.[0] ?? 0);
         this.#reply(`\x1b[?${mode};${this.#privateModeState(mode)}$y`);
       }
       return;
@@ -1156,7 +1171,7 @@ export class Emulator {
     }
     if (intermediates === '$') {
       if (final === 'p') {
-        const mode = sequence.params[0]?.[0] ?? -1;
+        const mode = Math.max(0, sequence.params[0]?.[0] ?? 0);
         const state =
           mode === 4
             ? this.#insert
@@ -1515,6 +1530,7 @@ export class Emulator {
         if (on) {
           this.#saveCursor();
           this.#useAlt(true);
+          this.#altSavedCursor = true;
         } else {
           this.#useAlt(false);
           this.#restoreCursor();
@@ -1550,6 +1566,9 @@ export class Emulator {
         break;
       }
       case 2026: {
+        if (on && !this.modes.syncOutput) {
+          this.#syncFrames++;
+        }
         this.modes.syncOutput = on;
         break;
       }
@@ -1649,6 +1668,7 @@ export class Emulator {
       return;
     }
     this.#alt = on;
+    this.#altSavedCursor = false;
     this.#wrapPending = false;
     if (on) {
       this.#altLines = blankLines(this.#rows, this.#cols);

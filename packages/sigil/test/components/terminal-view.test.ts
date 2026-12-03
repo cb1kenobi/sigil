@@ -363,6 +363,36 @@ describe('TerminalView', () => {
       expect(m.term.viewport[0]).toBe('twothree');
     });
 
+    it('should give a frame begun in the same write as the end of the last one its own second', async () => {
+      const m = await mount();
+      await m.write('one');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await m.write('\x1b[?2026h\x1b[H\x1b[2JA');
+      vi.advanceTimersByTime(900);
+      await m.write('\x1b[?2026l\x1b[?2026h\x1b[H\x1b[2JB');
+      expect(m.term.viewport[0]).toBe('one');
+
+      // the first frame's second is up, and the second frame's is not
+      vi.advanceTimersByTime(100);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('one');
+      vi.advanceTimersByTime(900);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('B');
+    });
+
+    it('should hold a frame begun after one that timed out, though no write left the mode reset', async () => {
+      const m = await mount();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await m.write('\x1b[?2026h\x1b[H\x1b[2JA');
+      vi.advanceTimersByTime(1000);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('A');
+
+      await m.write('\x1b[?2026l\x1b[?2026h\x1b[H\x1b[2JB');
+      expect(m.term.viewport[0]).toBe('A');
+    });
+
     it('should not let a timer outlive the view', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const vt = createEmulator();

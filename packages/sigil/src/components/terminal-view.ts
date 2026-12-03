@@ -201,6 +201,8 @@ export function TerminalView(props: TerminalViewProps): Element {
   let syncTimer: ReturnType<typeof setTimeout> | undefined;
   /** Whether the hold timed out, which keeps the rest of that frame from being held again. */
   let syncExpired = false;
+  /** Which frame the hold is for, by the emulator's count of the ones begun. */
+  let syncFrame = emulator.syncFrames;
 
   const stopSync = (): void => {
     if (syncTimer !== undefined) {
@@ -228,7 +230,18 @@ export function TerminalView(props: TerminalViewProps): Element {
       if (!emulator.modes.syncOutput) {
         syncExpired = false;
         stopSync();
-      } else if (!syncExpired) {
+      } else {
+        // a frame begun since the last change is a new one: it gets its own second,
+        // and a hold that timed out for the one before does not carry over to it
+        if (emulator.syncFrames !== syncFrame) {
+          syncFrame = emulator.syncFrames;
+          syncExpired = false;
+          stopSync();
+        }
+        if (syncExpired) {
+          version.set(emulator.version);
+          return;
+        }
         syncTimer ??= setTimeout(() => {
           syncTimer = undefined;
           syncExpired = true;

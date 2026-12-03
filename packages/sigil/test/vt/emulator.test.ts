@@ -636,6 +636,37 @@ describe('hyperlinks and titles', () => {
       expect(vt.link(vt.line(-1)?.link[0] ?? 0)).toBe('https://example.com/old');
     });
 
+    it('should keep the links of the alternate screen while a sweep runs on it', () => {
+      const vt = make(10, 2, 0);
+      vt.write('\x1b[?1049h' + link('https://example.com/alt', 'a') + '\r\n');
+      churn(vt, MAX * 2);
+
+      expect(look(vt, 0, 0).link).toBe('https://example.com/alt');
+    });
+
+    it('should keep the link of a pen saved on the alternate screen', () => {
+      const vt = make(10, 2, 0);
+      vt.write('\x1b[?1049h\x1b]8;;https://example.com/altsaved\x1b\\\x1b7\x1b]8;;\x1b\\');
+      churn(vt, MAX * 2);
+      vt.write('\x1b8s');
+
+      expect(look(vt, 0, 0).link).toBe('https://example.com/altsaved');
+    });
+
+    it('should give a target that was swept away its own index again when it is reopened', () => {
+      const vt = make(10, 2, 0);
+      vt.write(link('https://example.com/early', 'e') + '\r\n');
+      churn(vt, MAX * 2);
+      // the first link's cell is overwritten and swept; a new link takes its slot
+      vt.write('\x1b[1;1H' + link('https://example.com/taken', 't'));
+      vt.write('\x1b[2;1H');
+      churn(vt, 5000, 'again');
+      vt.write('\x1b[1;2H' + link('https://example.com/early', 'e'));
+
+      expect(look(vt, 0, 0).link).toBe('https://example.com/taken');
+      expect(look(vt, 1, 0).link).toBe('https://example.com/early');
+    });
+
     it('should keep the links of the main screen while the alternate one is up', () => {
       const vt = make(10, 2, 0);
       vt.write(link('https://example.com/main', 'm') + '\x1b[?1049h');
@@ -811,6 +842,16 @@ describe('modes', () => {
     expect(vt.modes.syncOutput).toBe(false);
   });
 
+  it('should count the frames begun, so a frame that ended and another that began in one write show', () => {
+    const vt = make();
+    vt.write('\x1b[?2026h\x1b[?2026h');
+    expect(vt.syncFrames).toBe(1);
+    vt.write('\x1b[?2026l\x1b[?2026h');
+
+    expect(vt.syncFrames).toBe(2);
+    expect(vt.modes.syncOutput).toBe(true);
+  });
+
   it('should go on applying output while a frame is held, since only the view waits', () => {
     const vt = make();
     vt.write('\x1b[?2026hhello');
@@ -905,7 +946,7 @@ describe('what the terminal says back', () => {
       '\x1b[?9999;0$y',
       '\x1b[4;2$y',
       '\x1b[4;1$y',
-      '\x1b[?-1;0$y',
+      '\x1b[?0;0$y',
     ]);
   });
 
@@ -1027,6 +1068,16 @@ describe('resizing', () => {
     expect(rows(vt)).toEqual(['1', '2', '3', '$']);
     expect(vt.cursor).toMatchObject({ x: 2, y: 3 });
     expect(vt.scrollbackLength).toBe(0);
+  });
+
+  it('should cut the main screen at the bottom under 47 and 1047, whatever an earlier DECSC left', () => {
+    const vt = make(5, 6);
+    vt.write('a\r\nb\r\nc\r\nd\r\ne\r\nf\x1b7\x1b[2;1H\x1b[?47h');
+    vt.resize(5, 3);
+    vt.write('\x1b[?47l');
+
+    expect(rows(vt)).toEqual(['a', 'b', 'c']);
+    expect(vt.cursor.y).toBe(1);
   });
 
   it('should cut the main screen at the bottom when no cursor was saved for it', () => {
