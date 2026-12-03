@@ -863,6 +863,137 @@ describe('DataTable()', () => {
       flush();
       expect(control(host).selection.current.get()).toBe(7);
     });
+
+    describe('rows replaced in place (SIG-378)', () => {
+      /** The cells on screen, which a reading is meant to rewrite rather than build again. */
+      /** The table drawn at a width where nothing is cut, without its empty rows. */
+      const lines = (host: Element): string[] => picture(host, 60).filter((line) => line !== '');
+      const cellsOf = (host: Element): Element[] =>
+        every(host).filter((e) => e.classes.includes('sigil-table-cell'));
+
+      it('should write a new reading into the cells on screen, with no row built again, when every row is replaced and re-sorted', () => {
+        const rows = new State<readonly Proc[]>(PROCS);
+        let formatted = 0;
+        const columns = COLUMNS.map((column) =>
+          column.key === 'cpu'
+            ? {
+                ...column,
+                format: (cpu: unknown) => {
+                  formatted++;
+                  return (cpu as number).toFixed(1);
+                },
+              }
+            : column
+        );
+        const host = procs({ columns, rows, sort: { column: 'cpu', descending: true } });
+        expect(lines(host).slice(1)).toEqual([
+          '❯    42  chris            12.5  node',
+          '      7  _windowserver     3.0  WindowServer',
+          '      1  root              0.1  launchd',
+        ]);
+        const before = cellsOf(host);
+        const rowsBefore = every(host).filter((e) => e.classes.includes('sigil-list-row'));
+        formatted = 0;
+
+        rows.set(PROCS.map((p) => ({ ...p, cpu: p.pid === 1 ? 99 : p.cpu / 2 })));
+        flush();
+
+        // the same elements, in the same places, showing the new order (the cursor keeps its place)
+        expect(cellsOf(host)).toEqual(before);
+        expect(every(host).filter((e) => e.classes.includes('sigil-list-row'))).toEqual(rowsBefore);
+        expect(lines(host).slice(1)).toEqual([
+          '❯     1  root             99.0  launchd',
+          '     42  chris             6.3  node',
+          '      7  _windowserver     1.5  WindowServer',
+        ]);
+        // each row formatted once to be measured, the column having no width of its own,
+        // and once to be written: nothing was built to be formatted a third time
+        expect(formatted).toBe(6);
+      });
+
+      it('should keep the cursor and the ticks on their processes through a re-sort', () => {
+        const rows = new State<readonly Proc[]>(PROCS);
+        const host = procs({ follow: true, multiple: true, rows, sort: { column: 'cpu' } });
+        control(host).selection.current.set(42);
+        control(host).selection.toggle(1);
+        flush();
+        expect(
+          lines(host)
+            .slice(1)
+            .map((line) => line.slice(0, 4))
+        ).toEqual(['  ◉ ', '  ◯ ', '❯ ◯ ']);
+
+        rows.set(PROCS.map((p) => ({ ...p, cpu: 100 - p.cpu })));
+        flush();
+
+        // the order turned over, and the cursor and the tick went with their processes
+        expect(
+          lines(host)
+            .slice(1)
+            .map((line) => line.slice(0, 4))
+        ).toEqual(['❯ ◯ ', '  ◯ ', '  ◉ ']);
+        expect(control(host).selection.current.get()).toBe(42);
+        expect(control(host).rowElement(42)?.classes).toContain('is-current');
+        expect(control(host).rowElement(1)?.classes).toContain('is-selected');
+        expect(control(host).rowElement(7)?.classes).not.toContain('is-selected');
+      });
+
+      it('should build a row again when a cell is a view, which a new reading cannot rewrite', () => {
+        const rows = new State([{ name: 'lint', state: 'PASS' }]);
+        const host = DataTable({
+          ascii: false,
+          columns: [
+            { key: 'name' },
+            {
+              format: (state) => badgeView(state as string, { colorLevel: 0 }),
+              key: 'state',
+              width: 6,
+            },
+          ],
+          head: false,
+          key: (r) => r.name,
+          props: { height: 2 },
+          rows,
+          scrollbar: false,
+        });
+        const before = control<string>(host).rowElement('lint');
+        expect(lines(host)).toEqual(['❯ lint  [PASS]']);
+
+        rows.set([{ name: 'lint', state: 'FAIL' }]);
+        flush();
+
+        expect(lines(host)).toEqual(['❯ lint  [FAIL]']);
+        expect(control<string>(host).rowElement('lint')).not.toBe(before);
+      });
+
+      it('should draw a column that grew for a new reading, from the rows built again at its width', () => {
+        const rows = new State<readonly Proc[]>(PROCS);
+        const host = procs({ rows });
+        picture(host);
+
+        rows.set([...PROCS.slice(0, 2), { cpu: 3, name: 'a-much-longer-name', pid: 7, user: 'x' }]);
+        flush();
+
+        expect(lines(host).at(-1)).toMatch(/a-much-longer-name$/);
+      });
+
+      it('should ask for the class of a row again when its process is replaced, without building it again', () => {
+        const rows = new State<readonly Proc[]>(PROCS);
+        const host = procs({ rowClass: (p) => (p.cpu > 10 ? 'sigil-error' : undefined), rows });
+        picture(host);
+        const row = control(host).rowElement(1) as Element;
+        expect(row.classes).not.toContain('sigil-error');
+
+        rows.set(PROCS.map((p) => (p.pid === 1 ? { ...p, cpu: 50 } : p)));
+        flush();
+        expect(control(host).rowElement(1)).toBe(row);
+        expect(row.classes).toContain('sigil-error');
+
+        rows.set(PROCS);
+        flush();
+        expect(row.classes).not.toContain('sigil-error');
+      });
+    });
   });
 
   describe('pages (SIG-458)', () => {

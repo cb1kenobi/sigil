@@ -138,7 +138,7 @@ const ASCII_BOXES = { off: '[ ]', on: '[x]' };
 const STRIKE_MARKER = '~~';
 
 /** What the walk carries down: the room left, and what was settled at the top. */
-interface Context {
+export interface Context {
   readonly baseUrl: string | undefined;
   readonly depth: number;
   readonly env: Record<string, string | undefined> | undefined;
@@ -207,10 +207,34 @@ function buildView(
   }
 
   const document = typeof source === 'string' ? parseMarkdown(source) : source;
-  const asked = opts.width === undefined ? NaN : Math.floor(opts.width);
+  const ctx = markdownContext(opts, opts.width === undefined ? NaN : opts.width, live);
+
+  return {
+    element: column(document, ctx, true, 'sigil-markdown'),
+    width: ctx.room,
+  };
+}
+
+/**
+ * What a walk of a document carries, settled once at the top.
+ *
+ * Shared by `markdownView()`, which draws a whole document at one width, and the
+ * viewer, which draws the pieces in sight and has to draw each exactly as the
+ * whole would have: two readers of one set of options is how they come to
+ * disagree about whether a link holds both forms.
+ *
+ * @param opts - The options a view was given.
+ * @param asked - The width asked for, or anything that is not a positive number
+ *   for the terminal's.
+ * @param live - Whether a link outside a table holds both forms for the sheet to
+ *   choose between: false for the string facade, which has nothing to follow.
+ * @returns The context, whose `room` is the width the document is drawn at.
+ */
+export function markdownContext(opts: MarkdownOptions, asked: number, live: boolean): Context {
+  const given = Math.floor(asked);
   const width = Math.max(
     MIN_WIDTH,
-    asked > 0 ? asked : terminalWidth({ env: opts.env, stream: opts.stream })
+    given > 0 ? given : terminalWidth({ env: opts.env, stream: opts.stream })
   );
   const level = colorLevelOf(opts);
   const capable =
@@ -220,7 +244,7 @@ function buildView(
       stream: opts.stream ?? process.stdout,
     });
 
-  const ctx: Context = {
+  return {
     baseUrl: opts.baseUrl,
     depth: 0,
     env: opts.env,
@@ -233,11 +257,6 @@ function buildView(
     platform: opts.platform,
     room: width,
     unicode: unicodeSupported(opts.env, opts.platform),
-  };
-
-  return {
-    element: column(document, ctx, true, 'sigil-markdown'),
-    width,
   };
 }
 
@@ -265,6 +284,137 @@ export function markdown(
     colorScheme: opts.colorScheme,
     width,
   });
+}
+
+/**
+ * A piece of a document that can be built without the rest: a block, or one item
+ * of a list.
+ *
+ * What the viewer windows by. A document is a column of blocks, and a block is
+ * the unit a reader scrolls past -- except a list, which is routinely most of a
+ * document and is one block, so a list is taken apart into its items. Each is
+ * built to be what the whole document would have held in that place.
+ */
+export interface MarkdownPart {
+  /** Builds it. Each call is a new tree. */
+  readonly build: () => Element;
+  /**
+   * A guess at how many rows it comes to, from its text and the room alone --
+   * what the viewer holds a piece it has not drawn to, until it has been.
+   */
+  readonly estimate: number;
+  /** The blank rows the document puts between this and the next. */
+  readonly gap: number;
+  /** What it depends on, as a string: two pieces with one key build one tree. */
+  readonly key: string;
+  /** The classes of the list it is an item of, for a piece that is one. */
+  readonly list?: string;
+}
+
+/**
+ * Takes a document apart into pieces that can each be built on its own.
+ *
+ * Nothing is built here: the pieces are described, and one is built when its
+ * `build()` is called. What it does read is every block's text once, for the
+ * estimates and the keys, which costs a few milliseconds a megabyte against the
+ * seconds a layout of the same document does.
+ *
+ * @param document - The blocks `parseMarkdown()` read.
+ * @param ctx - The room and the settings, from `markdownContext()`.
+ * @returns The pieces, in order.
+ */
+export function markdownParts(document: readonly MarkdownBlock[], ctx: Context): MarkdownPart[] {
+  const parts: MarkdownPart[] = [];
+  for (const block of document) {
+    if (block.type !== 'list') {
+      parts.push({
+        build: () => blockView(block, ctx),
+        estimate: estimateRows(block, ctx.room),
+        gap: 1,
+        key: JSON.stringify(block),
+      });
+      continue;
+    }
+    const builder = listBuilder(block, ctx);
+    const last = block.items.length - 1;
+    for (let index = 0; index <= last; index++) {
+      const blocks = block.items[index] as readonly MarkdownBlock[];
+      parts.push({
+        build: () => builder.item(index),
+        estimate: estimateAll(blocks, builder.room, block.tight ? 0 : 1),
+        // the gap after the last item is the document's, between the list and
+        // what follows it, and the others are the list's own
+        gap: index === last ? 1 : builder.gap,
+        key: `${builder.key(index)}|${JSON.stringify(blocks)}`,
+        list: builder.classes,
+      });
+    }
+  }
+  return parts;
+}
+
+/**
+ * A guess at how many rows a block comes to in a room, without building it.
+ *
+ * Words at one column each and nothing else about the layout: a paragraph is its
+ * characters over the room, code is its lines folded at the room, a table is a
+ * row for each of its rows. It is wrong by what wrapping does to a word and by
+ * what a marker takes, and that is the point of it being a guess -- the viewer
+ * replaces it with the height the layout gave, for every piece it has drawn.
+ *
+ * @param block - The block.
+ * @param room - The columns it is drawn in.
+ * @returns A number of rows, at least one.
+ */
+function estimateRows(block: MarkdownBlock, room: number): number {
+  const over = (length: number, columns: number): number =>
+    Math.max(1, Math.ceil(length / Math.max(1, columns)));
+  switch (block.type) {
+    case 'heading':
+    case 'paragraph': {
+      return over(markdownText(block.children).length, room);
+    }
+    case 'code': {
+      let rows = 0;
+      for (const line of block.text.split('\n')) {
+        rows += over(line.length, room - 2);
+      }
+      return rows;
+    }
+    case 'quote': {
+      return estimateAll(block.children, room - 2, 1);
+    }
+    case 'list': {
+      const gap = block.tight ? 0 : 1;
+      let rows = gap * Math.max(0, block.items.length - 1);
+      for (const item of block.items) {
+        rows += estimateAll(item, room - 3, gap);
+      }
+      return Math.max(1, rows);
+    }
+    case 'table': {
+      return block.rows.length + 2;
+    }
+    case 'rule': {
+      return 1;
+    }
+    case 'footnotes': {
+      let rows = 1;
+      for (const note of block.notes) {
+        rows += estimateAll(note.children, room - 4, 1);
+      }
+      return rows;
+    }
+  }
+}
+
+/** The guess for a run of blocks with `gap` blank rows between each two. */
+function estimateAll(blocks: readonly MarkdownBlock[], room: number, gap: number): number {
+  let rows = gap * Math.max(0, blocks.length - 1);
+  for (const block of blocks) {
+    rows += estimateRows(block, room);
+  }
+  return Math.max(1, rows);
 }
 
 /**
@@ -516,6 +666,49 @@ function hung(left: number, down = false): Record<string, number | string> {
  * @returns Its tree.
  */
 function list(block: Extract<MarkdownBlock, { type: 'list' }>, ctx: Context): Element {
+  const builder = listBuilder(block, ctx);
+  const host = box({
+    class: builder.classes,
+    'flex-direction': 'column',
+    'row-gap': builder.gap,
+  });
+  // appended one at a time rather than spread into `box()`: an item for each
+  // entry of the list, however many that is (SIG-417)
+  for (let index = 0; index < block.items.length; index++) {
+    host.append(builder.item(index));
+  }
+  return host;
+}
+
+/** What a list is built from, settled once so that an item can be built on its own. */
+interface ListBuilder {
+  /** What the list's box carries. */
+  readonly classes: string;
+  /** The blank rows between one item and the next. */
+  readonly gap: number;
+  /** Builds the item at an index: its marker, and the blocks beside it. */
+  item(index: number): Element;
+  /** What the item at an index depends on besides its blocks, as a string. */
+  key(index: number): string;
+  /** The room the blocks of an item are drawn in, for a guess at its height. */
+  readonly room: number;
+}
+
+/**
+ * The shared half of a list: the markers, how far they indent, and whether the
+ * room is too narrow to indent at all -- everything an item needs that depends on
+ * the whole list rather than on the item.
+ *
+ * Split from `list()` so that the viewer can build one item at a time. A list is
+ * the one block of a document that is routinely thousands of rows, and an item is
+ * the unit it can be windowed by; `list()` is this and a loop, so the two cannot
+ * draw an item differently.
+ *
+ * @param block - The list.
+ * @param ctx - The room and the depth.
+ * @returns What builds an item.
+ */
+function listBuilder(block: Extract<MarkdownBlock, { type: 'list' }>, ctx: Context): ListBuilder {
   const bullets = ctx.unicode ? BULLETS : ASCII_BULLETS;
   const boxes = ctx.unicode ? BOXES : ASCII_BOXES;
   const task = (index: number): boolean | undefined => block.checked?.[index];
@@ -542,9 +735,8 @@ function list(block: Extract<MarkdownBlock, { type: 'list' }>, ctx: Context): El
   const inner: Context = { ...ctx, depth: ctx.depth + 1, room: flat ? ctx.room : indented };
   const fixed = { 'white-space': 'pre' } as const;
 
-  // appended one at a time rather than spread into `box()`: an item for each
-  // entry of the list, however many that is (SIG-417)
-  const items = block.items.map((item, index) => {
+  const item = (index: number): Element => {
+    const blocks = block.items[index] as readonly MarkdownBlock[];
     const state = task(index);
     const marker =
       state === undefined || block.ordered
@@ -579,7 +771,7 @@ function list(block: Extract<MarkdownBlock, { type: 'list' }>, ctx: Context): El
         'sigil-markdown-item',
         inset,
         head,
-        column(item, inner, !block.tight, 'sigil-markdown-item-body')
+        column(blocks, inner, !block.tight, 'sigil-markdown-item-body')
       );
     }
 
@@ -592,11 +784,11 @@ function list(block: Extract<MarkdownBlock, { type: 'list' }>, ctx: Context): El
     const split =
       indented < ctx.floor / 2
         ? 0
-        : item.findIndex(
+        : blocks.findIndex(
             (it) => it.type === 'list' || it.type === 'quote' || narrowest(it) > indented
           );
-    const beside = split === -1 ? item : item.slice(0, split);
-    const under = split === -1 ? [] : item.slice(split);
+    const beside = split === -1 ? blocks : blocks.slice(0, split);
+    const under = split === -1 ? [] : blocks.slice(split);
     return box(
       {
         class: 'sigil-markdown-item',
@@ -613,16 +805,19 @@ function list(block: Extract<MarkdownBlock, { type: 'list' }>, ctx: Context): El
       ),
       ...(under.length > 0 ? [column(under, inner, !block.tight, 'sigil-markdown-item-body')] : [])
     );
-  });
-  const list = box({
-    class: `sigil-markdown-list ${block.ordered ? 'sigil-markdown-ol' : 'sigil-markdown-ul'}`,
-    'flex-direction': 'column',
-    'row-gap': block.tight ? 0 : 1,
-  });
-  for (const item of items) {
-    list.append(item);
-  }
-  return list;
+  };
+
+  return {
+    classes: `sigil-markdown-list ${block.ordered ? 'sigil-markdown-ol' : 'sigil-markdown-ul'}`,
+    gap: block.tight ? 0 : 1,
+    item,
+    // everything an item reads off the list rather than off its own blocks: the
+    // marker it is given and how wide the column of markers is, which is what two
+    // lists' items drawn from equal blocks can still differ by
+    key: (index) =>
+      `${markers[index]}|${markerWidth}|${boxed}|${flat}|${block.tight}|${task(index) ?? ''}`,
+    room: flat ? ctx.room : indented,
+  };
 }
 
 /**

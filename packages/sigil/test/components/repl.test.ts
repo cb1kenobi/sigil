@@ -8,6 +8,7 @@ import {
   type ReplOptions,
   wordCompleter,
 } from '../../src/components/repl.js';
+import type { HighlightSpan } from '../../src/components/token.js';
 import { box, type Element, renderToLines, renderToString } from '../../src/element/index.js';
 import { createInput } from '../../src/input/index.js';
 import { flush, State } from '../../src/signals/index.js';
@@ -28,6 +29,7 @@ const ESC = String.fromCharCode(0x1b);
 const CTRL_C = ctrl('c');
 const CTRL_D = ctrl('d');
 const CTRL_R = ctrl('r');
+const CTRL_S = ctrl('s');
 
 /** Every session a test started, so one that failed half way cannot hold the console for the next. */
 const open: Array<{ abort(): void; done: Promise<void> }> = [];
@@ -515,6 +517,113 @@ describe('history', () => {
       await term.press(CTRL_R, ...'zzz');
 
       expect(screen(term).at(-1)).toBe('(search: zzz)');
+    });
+  });
+
+  describe('Ctrl-S', () => {
+    /** A session with four lines already run, three of them holding `git`. */
+    async function seeded() {
+      const session = await start();
+      for (const line of ['git status', 'deploy prod', 'git stash', 'git log']) {
+        await session.term.press(...line, KEYS.enter);
+      }
+      return session;
+    }
+
+    it('should search forward from the oldest line when no search is under way', async () => {
+      const { term } = await seeded();
+
+      await term.press(CTRL_S, ...'git');
+
+      expect(screen(term).at(-1)).toBe('(forward search: git) git status');
+    });
+
+    it('should find the next newer match on a second Ctrl-S', async () => {
+      const { term } = await seeded();
+
+      await term.press(CTRL_S, ...'git', CTRL_S);
+      expect(screen(term).at(-1)).toBe('(forward search: git) git stash');
+      await term.press(CTRL_S);
+      expect(screen(term).at(-1)).toBe('(forward search: git) git log');
+    });
+
+    it('should turn a Ctrl-R round: Ctrl-S walks back the way Ctrl-R came', async () => {
+      const { term } = await seeded();
+
+      await term.press(CTRL_R, ...'git', CTRL_R, CTRL_R);
+      expect(screen(term).at(-1)).toBe('(search: git) git status');
+
+      await term.press(CTRL_S);
+      expect(screen(term).at(-1)).toBe('(forward search: git) git stash');
+      // and Ctrl-R turns it round again, from where it is
+      await term.press(CTRL_R);
+      expect(screen(term).at(-1)).toBe('(search: git) git status');
+    });
+
+    it('should say so, and stay put, when there is no newer match', async () => {
+      const { term } = await seeded();
+
+      await term.press(CTRL_S, ...'git', CTRL_S, CTRL_S, CTRL_S);
+
+      expect(screen(term).at(-1)).toBe('(forward search: git)');
+      // a failed search is not walked on, and another character looks again from the oldest
+      await term.press(CTRL_S);
+      expect(screen(term).at(-1)).toBe('(forward search: git)');
+      await term.press(...' s');
+      expect(screen(term).at(-1)).toBe('(forward search: git s) git status');
+    });
+
+    it('should look again from the oldest as the query is rubbed out', async () => {
+      const { term } = await seeded();
+
+      await term.press(CTRL_S, ...'git l');
+      expect(screen(term).at(-1)).toBe('(forward search: git l) git log');
+      await term.press(KEYS.backspace, KEYS.backspace);
+      expect(screen(term).at(-1)).toBe('(forward search: git) git status');
+    });
+
+    it('should put the match in the line on Enter without running it', async () => {
+      const { term, ran } = await seeded();
+
+      await term.press(CTRL_S, ...'deploy', KEYS.enter);
+
+      expect(screen(term).at(-1)).toBe('> deploy prod');
+      expect(ran).toEqual(['git status', 'deploy prod', 'git stash', 'git log']);
+    });
+
+    it('should put back what was being typed on Escape', async () => {
+      const { term } = await seeded();
+      await term.press(...'draft');
+
+      await term.press(CTRL_S, ...'deploy');
+      await pressEscape(term);
+
+      expect(screen(term).at(-1)).toBe('> draft');
+    });
+
+    it('should match case the way Ctrl-R does: a capital in the query is exact', async () => {
+      const { term } = await start();
+      for (const line of ['echo hello', 'echo Hello']) {
+        await term.press(...line, KEYS.enter);
+      }
+
+      await term.press(CTRL_S, ...'hello');
+      expect(screen(term).at(-1)).toBe('(forward search: hello) echo hello');
+      await term.press(
+        KEYS.backspace,
+        KEYS.backspace,
+        KEYS.backspace,
+        KEYS.backspace,
+        KEYS.backspace
+      );
+      await term.press(...'Hello');
+      expect(screen(term).at(-1)).toBe('(forward search: Hello) echo Hello');
+    });
+
+    it('should be listed beside Ctrl-R under help, where there is room for it', async () => {
+      const { term } = await start({ help: true }, createTestTerminal({ columns: 120, rows: 14 }));
+
+      expect(screen(term).join('\n')).toMatch(/ctrl-r search history.*ctrl-s search forward/);
     });
   });
 });
@@ -1641,6 +1750,245 @@ describe('Repl() in a layout', () => {
 
     expect(controller.line.get()).toBe('kept');
     expect(controller.element.focusable).toBe(false);
+  });
+
+  describe('highlight', () => {
+    // `let` and `const` are drawn as strings, which is a colour the prompt is not, and a block comment is a comment, as a lexer would say
+    const lexer = (text: string): HighlightSpan[] => [
+      ...[...text.matchAll(/\b(?:let|const)\b/gu)].map((m) => ({
+        end: (m.index ?? 0) + m[0].length,
+        start: m.index ?? 0,
+        token: 'string',
+      })),
+      ...[...text.matchAll(/\/\*[^]*?(?:\*\/|$)/gu)].map((m) => ({
+        end: (m.index ?? 0) + m[0].length,
+        start: m.index ?? 0,
+        token: 'comment',
+      })),
+    ];
+
+    const paint = (root: Element): string =>
+      renderToString(root, { cascade: themedCascade(), colorLevel: 1, width: 40 });
+
+    it('should draw the line as code while it is typed', async () => {
+      const { element, input, term } = layout({ highlight: lexer });
+      const root = element.parent as Element;
+
+      await term.press(...'let x');
+      await settle();
+
+      // a string is green, which is the role the token has; the rest of the line is not
+      expect(paint(root)).toMatch(new RegExp(`${ESC}\\[32mlet ?${ESC}\\[39m ?x`));
+      input.stop();
+    });
+
+    it('should colour what is after the caret as well as what is before it', async () => {
+      const { element, input, term } = layout({ highlight: lexer });
+      const root = element.parent as Element;
+
+      await term.press(...'a let', KEYS.home);
+      await settle();
+
+      expect(paint(root)).toMatch(new RegExp(`${ESC}\\[32mlet`));
+      input.stop();
+    });
+
+    it('should be asked about the whole text, so a comment carries over a held row', async () => {
+      const asked: string[] = [];
+      const { element, input, term } = layout({
+        highlight: (text) => {
+          asked.push(text);
+          return lexer(text);
+        },
+        isContinued: (text) => text.includes('/*') && !text.includes('*/'),
+      });
+      const root = element.parent as Element;
+
+      await term.press(...'/* one', KEYS.enter);
+      await settle();
+      await settle();
+      await term.press(...'let x');
+      await settle();
+
+      expect(asked.at(-1)).toBe('/* one\nlet x');
+      // `let` on the second row is inside the comment, so it is the comment's colour
+      // and not a string's: the comment is dim and the string is green
+      const drawn = paint(root);
+      expect(drawn).not.toContain(`${ESC}[32mlet`);
+      expect(drawn).toContain(`${ESC}[2m/* one`);
+      input.stop();
+    });
+
+    it('should hand the language on', async () => {
+      const langs: (string | undefined)[] = [];
+      const { input, term } = layout({
+        highlight: (_text, lang) => {
+          langs.push(lang);
+          return [];
+        },
+        lang: 'ts',
+      });
+
+      await term.press('a');
+      await settle();
+
+      expect(langs.at(-1)).toBe('ts');
+      input.stop();
+    });
+
+    it('should not ask again for a caret that only moved', async () => {
+      const asked: string[] = [];
+      const { input, term } = layout({
+        highlight: (text) => {
+          asked.push(text);
+          return [];
+        },
+      });
+
+      await term.press(...'let');
+      await settle();
+      const before = asked.length;
+      await term.press(KEYS.left, KEYS.home, KEYS.end);
+      await settle();
+
+      expect(asked.length).toBe(before);
+      input.stop();
+    });
+
+    it('should leave the submitted line coloured in the scrollback', async () => {
+      const controller = createRepl({ highlight: lexer, onSubmit: () => undefined });
+      const root = box({ 'flex-direction': 'column', width: 40 }, controller.element);
+      controller.line.set('let x');
+      await settle();
+
+      controller.settle();
+      await settle();
+
+      expect(paint(root)).toMatch(new RegExp(`${ESC}\\[32mlet ?${ESC}\\[39m ?x`));
+    });
+
+    it('should draw the dim suggestion as a suggestion, not as code', async () => {
+      const everything = (text: string): HighlightSpan[] => [
+        { end: text.length, start: 0, token: 'string' },
+      ];
+      const { element, input, term } = layout({
+        completer: wordCompleter(['status']),
+        highlight: everything,
+      });
+      const root = element.parent as Element;
+
+      await term.press('s', 't', 'a');
+      await settle();
+
+      // the typed `sta` is a string, and the rest of the word is dim and not green
+      const drawn = paint(root);
+      expect(drawn).toMatch(new RegExp(`${ESC}\\[32msta`));
+      expect(drawn).toContain(`${ESC}[2;7;39mt${ESC}[27mus`);
+      expect(drawn).not.toMatch(new RegExp(`${ESC}\\[32m[^${ESC}]*us`));
+      input.stop();
+    });
+
+    it('should colour a history entry found by Ctrl-R as code', async () => {
+      const { element, input, term } = layout({ highlight: lexer });
+      const root = element.parent as Element;
+      await term.press(...'let found', KEYS.enter);
+      await settle();
+
+      await term.press(CTRL_R, ...'found');
+      await settle();
+
+      expect(paint(root)).toMatch(new RegExp(`${ESC}\\[32mlet`));
+      input.stop();
+    });
+
+    it('should report a highlighter that throws once, and draw the line plain from then on', async () => {
+      const errors: unknown[] = [];
+      const { element, input, picture, submitted, term } = layout({
+        highlight: () => {
+          throw new Error('lexer fell over');
+        },
+        onError: (error) => void errors.push(error),
+      });
+      const root = element.parent as Element;
+
+      await term.press(...'let x');
+      await settle();
+      await term.press('y');
+      await settle();
+
+      expect(errors).toHaveLength(1);
+      expect((errors[0] as Error).message).toBe('lexer fell over');
+      expect(picture().filter(Boolean)).toEqual(['> let xy']);
+      expect(paint(root)).not.toContain(`${ESC}[32m`);
+      await term.press(KEYS.enter);
+      expect(submitted).toEqual(['let xy']);
+      input.stop();
+    });
+
+    it('should refuse a token no class can carry the way a text area does, as a report', async () => {
+      const errors: unknown[] = [];
+      const { input, picture, term } = layout({
+        highlight: () => [{ end: 1, start: 0, token: 'a b' }],
+        onError: (error) => void errors.push(error),
+      });
+
+      await term.press('x');
+      await settle();
+
+      expect(errors).toHaveLength(1);
+      expect(picture().filter(Boolean)).toEqual(['> x']);
+      input.stop();
+    });
+
+    it('should refuse a highlight that is not a function', () => {
+      expect(() => Repl({ highlight: 'ts' as never, onSubmit: () => undefined })).toThrow(
+        /highlight to be a function/
+      );
+    });
+
+    it('should draw a grapheme cluster whole where a token boundary falls inside it', async () => {
+      // a highlighter that changes token on every code unit, which a lexer never does and a
+      // hook may: the halves of a cluster are one cell run and not two
+      const everyUnit = (text: string): HighlightSpan[] =>
+        [...text].map((_, at) => ({
+          end: at + 1,
+          start: at,
+          token: at % 2 === 0 ? 'string' : 'number',
+        }));
+      const line = 'e\u0301 a\u{1F468}\u200D\u{1F469}\u200D\u{1F467} z';
+      const plain = layout({});
+      const split = layout({ highlight: everyUnit });
+      for (const side of [plain, split]) {
+        await side.term.press(...line);
+        await settle();
+      }
+
+      expect(split.picture()).toEqual(plain.picture());
+      plain.input.stop();
+      split.input.stop();
+    });
+
+    it('should draw the same text as it does with no highlighter', async () => {
+      const plain = layout({
+        completer: wordCompleter(WORDS),
+        isContinued: (t) => t.endsWith('\\'),
+      });
+      const coloured = layout({
+        completer: wordCompleter(WORDS),
+        highlight: lexer,
+        isContinued: (t) => t.endsWith('\\'),
+      });
+      for (const side of [plain, coloured]) {
+        await side.term.press(...'let a \\', KEYS.enter);
+        await settle();
+        await side.term.press(...'de');
+        await settle();
+      }
+
+      expect(coloured.picture()).toEqual(plain.picture());
+      plain.input.stop();
+      coloured.input.stop();
+    });
   });
 });
 

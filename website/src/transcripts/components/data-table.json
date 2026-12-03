@@ -9,7 +9,7 @@
         "type": "DataTableColumns<T>"
       },
       {
-        "description": "The rows. An array is fixed; a `State` or a `Computed` is followed, keeping the cursor and the selection on their keys and rebuilding the rows on screen whose row is a different object than before. Replace the array to change it, and replace a row to change that row.",
+        "description": "The rows. An array is fixed; a `State` or a `Computed` is followed, keeping the cursor and the selection on their keys and writing a replaced row's text into the cells on screen (a row with a `TableCellView` is built again). Replace the array to change it, and replace a row to change that row.",
         "name": "rows",
         "optional": false,
         "type": "readonly T[] | ListItems<T>"
@@ -92,7 +92,7 @@
         "type": "ElementPropsWithout<\"onKey\" | \"onResize\">"
       },
       {
-        "description": "Classes for a row's box, beside `is-current` and `is-selected`: `ListView`'s `rowClass`. A role class colours the row across every column -- k9s's red for a crashing pod is `(pod) => pod.status === 'CrashLoopBackOff' ? 'sigil-error' : undefined` -- and an app's own class is reached as `.sigil-list-row.crashing`. Read when the row is built: again when its row object is replaced, which is how a live table changes a row, and not when a signal it read changes.",
+        "description": "Classes for a row's box, beside `is-current` and `is-selected`: `ListView`'s `rowClass`. A role class colours the row across every column -- k9s's red for a crashing pod is `(pod) => pod.status === 'CrashLoopBackOff' ? 'sigil-error' : undefined` -- and an app's own class is reached as `.sigil-list-row.crashing`. Read when the row is built or updated: again when its row object is replaced, which is how a live table changes a row, and not when a signal it read changes.",
         "name": "rowClass",
         "optional": true,
         "type": "(row: T) => string | readonly string[] | undefined"

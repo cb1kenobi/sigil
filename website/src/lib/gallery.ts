@@ -2,7 +2,7 @@
  * The examples gallery: which example has a recording, and what the page says
  * of each (SIG-298).
  *
- * Every full-screen example in `examples/` is interactive, and an interactive
+ * Every example in `examples/` is interactive, and an interactive
  * program cannot run on a web page -- so the gallery plays a recording of one.
  * A recording is a scripted session on the testing terminal, committed as
  * asciicast v2 under `public/recordings/`; `packages/cli/test/recordings.test.ts`
@@ -119,6 +119,14 @@ export const GALLERY: readonly GalleryEntry[] = [
     syntax: 'JSX and the ui tag',
     poster: 12,
   },
+  {
+    slug: 'ts-repl',
+    title: 'ts-repl',
+    blurb:
+      'The Node REPL, but TypeScript, and inline rather than full-screen: the line highlighted as it is typed, a popup of what follows a dot, and a footer that says what the name under the caret is.',
+    syntax: 'TypeScript, over the Repl component',
+    poster: 8,
+  },
 ];
 
 /** Where a recording is, as the page asks for it. */
@@ -138,4 +146,4 @@ export function startCommand(slug: string): string {
 
 /** What the gallery's page says it is, for a search result and a card. */
 export const GALLERY_LEDE =
-  'Recordings of the full-screen examples: complete apps built with sigil, played back from the sessions that smoke-test them.';
+  'Recordings of the examples: complete apps built with sigil, played back from the sessions that smoke-test them.';

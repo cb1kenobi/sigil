@@ -1,0 +1,44 @@
+{
+  "api": {
+    "interface": "TerminalViewProps",
+    "options": [
+      {
+        "description": "The emulator this draws and sizes. The app writes the child's output to it: the view follows what the emulator says changed.",
+        "name": "emulator",
+        "optional": false,
+        "type": "Emulator"
+      },
+      {
+        "description": "What the person's keys, pastes and mouse turned into, as bytes for the child.",
+        "name": "onInput",
+        "optional": true,
+        "type": "(data: string) => void"
+      },
+      {
+        "description": "Called when the child should be told its screen changed size: the first time the view knows its box, and after that whenever the box changes.",
+        "name": "onResize",
+        "optional": true,
+        "type": "(size: TerminalSize) => void"
+      },
+      {
+        "description": "Style props, plus `class`, `id` and `key`.",
+        "name": "props",
+        "optional": true,
+        "type": "ElementPropsWithout<\"onFocusChange\" | \"onKey\" | \"onMouse\" | \"onPaste\" | \"onResize\">"
+      }
+    ],
+    "shared": [],
+    "signature": "function TerminalView(props: TerminalViewProps): Element"
+  },
+  "source": "packages/sigil/src/components/terminal-view.ts",
+  "views": {
+    "narrow": {
+      "columns": 40,
+      "output": "\u001b[1;36mbuild\u001b[0m  compiling 3 packages\n\u001b[32m ok \u001b[0m @acme/core\n\u001b[32m ok \u001b[0m @acme/cli\n\u001b[33m .. \u001b[0m @acme/web  [########..] 80%\n> ls\u001b[7m \u001b[0m"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "\u001b[1;36mbuild\u001b[0m  compiling 3 packages\n\u001b[32m ok \u001b[0m @acme/core\n\u001b[32m ok \u001b[0m @acme/cli\n\u001b[33m .. \u001b[0m @acme/web  [########..] 80%\n> ls\u001b[7m \u001b[0m"
+    }
+  }
+}

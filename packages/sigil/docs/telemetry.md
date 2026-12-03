@@ -132,7 +132,8 @@ record none of them:
   typed, and `--ghp_Abc123=1` is a name.
 - **Not an error's message.** Messages repeat what was typed:
   `Invalid value "hunter2" for option --password`. A `UsageError` has a `code`
-  for exactly this, and any other error has a class name.
+  for exactly this, and any other `CLIError` has an optional one of its own; a
+  crash has a class name.
 - **Not paths, the working directory, the hostname, or the username.** Add the
   app's version or the platform if you need them, but every field you add makes
   one event easier to trace back to one person.
@@ -141,14 +142,14 @@ So an event is a handful of names and numbers:
 
 ```ts
 // src/telemetry/event.ts
-import { UsageError } from '@ttylabs/sigil';
+import { CLIError } from '@ttylabs/sigil';
 
 /** One run, as telemetry records it. Nothing in it came from argv. */
 export interface TelemetryEvent {
   /** The command, as the app declares it: `my-cli db migrate`. */
   command: string;
   ok: boolean;
-  /** A `UsageError` code or an error's class name, where `ok` is false. */
+  /** A `CLIError` code or an error's class name, where `ok` is false. */
   error?: string;
   /** How long `run()` took, in whole milliseconds, where a command ran. */
   ms?: number;
@@ -164,7 +165,7 @@ export function commandOf(state: { contexts: { name: string }[] } | undefined): 
 
 /** What went wrong, by name: never the message, which can repeat what was typed. */
 export function errorOf(err: unknown): string {
-  if (err instanceof UsageError) {
+  if (err instanceof CLIError && err.code !== undefined) {
     return err.code;
   }
   return err instanceof Error ? err.name : typeof err;

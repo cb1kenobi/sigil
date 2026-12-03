@@ -9,6 +9,7 @@ import { logBrowser } from './log-browser.ts';
 import { type Script } from './recorder.ts';
 import { settings } from './settings.ts';
 import { systemMonitor } from './system-monitor.ts';
+import { tsRepl } from './ts-repl.ts';
 
 /** Every recording, in the order the website lists them. */
 export const SCRIPTS: readonly Script[] = [
@@ -22,4 +23,5 @@ export const SCRIPTS: readonly Script[] = [
   editor,
   diskUsage,
   cloudShell,
+  tsRepl,
 ];

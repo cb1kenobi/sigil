@@ -663,6 +663,16 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     related: ['diff', 'scroll-box'],
   },
   {
+    slug: 'markdown-viewer',
+    name: 'MarkdownViewer',
+    family: 'fullscreen',
+    description:
+      'A Markdown document in a scrolling pane that builds only the part in view, so a long one costs a screenful.',
+    exports: ['MarkdownViewer'],
+    example: { steps: ['tab', 'pageDown'] },
+    related: ['markdown', 'scroll-box', 'diff-view'],
+  },
+  {
     slug: 'code-view',
     name: 'codeView()',
     family: 'fullscreen',
@@ -681,6 +691,17 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     registry: 'treemap',
     example: { steps: ['tab', 'right'] },
     related: ['image', 'bar-chart', 'tree-list-view'],
+  },
+  {
+    slug: 'terminal-view',
+    name: 'TerminalView',
+    family: 'fullscreen',
+    exports: ['TerminalView'],
+    description: "Another program's screen in a box: what a terminal would draw of its output.",
+    lede: 'It draws an emulator from `@ttylabs/sigil/vt`, sizes it to the box, and sends the keys, pastes and mouse the person gives it back to the program as a terminal would.',
+    // the keys are the program's once it has the focus, so there is none to list
+    example: { steps: ['tab', { text: 'ls' }], probe: false },
+    related: ['tasks', 'scroll-box', 'pager'],
   },
   {
     slug: 'data-table',

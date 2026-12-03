@@ -20,7 +20,7 @@ export const metadata = pageMetadata({
 });
 
 /**
- * `/examples`: a recording of every full-screen example (SIG-298).
+ * `/examples`: a recording of every example (SIG-298).
  *
  * An example is interactive, so it cannot run on a page, and what a page can do
  * is play what it did: each section is one scripted session, recorded on the

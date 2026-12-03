@@ -1,0 +1,98 @@
+{
+  "api": {
+    "interface": "MarkdownViewerProps",
+    "options": [
+      {
+        "description": "The Markdown to draw, or `undefined` for nothing.",
+        "name": "source",
+        "optional": false,
+        "type": "string | undefined | { get(): string | undefined; } | (() => string | undefined)"
+      },
+      {
+        "description": "What a relative link is resolved against, such as the repository a README came from. Without one a relative link is not a hyperlink -- a terminal has nothing to resolve it against -- and its path is shown beside its words.",
+        "name": "baseUrl",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "description": "The environment to read the terminal from. Defaults to `process.env`.",
+        "default": "`process.env`",
+        "name": "env",
+        "optional": true,
+        "type": "Record<string, string | undefined>"
+      },
+      {
+        "description": "Says which stretches of a code block are which tokens, for syntax highlighting -- the hook `diff()`, `multiline()` and `TextArea()` take, with the block's language beside the code. `highlightCode()` from `@ttylabs/sigil/components/highlight` is one, for the languages it names.",
+        "name": "highlight",
+        "optional": true,
+        "type": "Highlighter"
+      },
+      {
+        "description": "Whether a link is an OSC 8 hyperlink, with its URL out of sight, or its words with the URL after them. Defaults to `supportsHyperlinks()` for `stream`, and is always the second at colour level 0, which writes no escape sequence.",
+        "default": "`supportsHyperlinks()` for `stream`",
+        "name": "hyperlinks",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The platform to detect for. Defaults to `process.platform`.",
+        "default": "`process.platform`",
+        "name": "platform",
+        "optional": true,
+        "type": "string"
+      },
+      {
+        "description": "The host box's own props: the height it is given, a border, a class.",
+        "name": "props",
+        "optional": true,
+        "type": "ElementPropsWithout<\"onKey\" | \"onMouse\">"
+      },
+      {
+        "description": "Whether to draw a scrollbar. Defaults to `true`.",
+        "default": "`true`",
+        "name": "scrollbar",
+        "optional": true,
+        "type": "boolean"
+      }
+    ],
+    "shared": [
+      "ansi",
+      "colorLevel",
+      "colorScheme",
+      "reducedMotion",
+      "sheets",
+      "theme"
+    ],
+    "signature": "function MarkdownViewer(props: MarkdownViewerProps): Element"
+  },
+  "keys": [
+    {
+      "effect": "change",
+      "keys": [
+        "up",
+        "down",
+        "home",
+        "end",
+        "pageUp",
+        "pageDown"
+      ]
+    },
+    {
+      "effect": "answer",
+      "keys": [
+        "ctrlC"
+      ]
+    }
+  ],
+  "source": "packages/sigil/src/components/markdown-viewer.ts",
+  "views": {
+    "narrow": {
+      "columns": 40,
+      "output": "  option in v1.297.0                   \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m Wrapped help at the width of the     \u001b[36m█\u001b[0m\n  terminal, and not at eighty columns  \u001b[90m│\u001b[0m\n                                       \u001b[90m│\u001b[0m\n\u001b[1mv1.296.0\u001b[0m                               \u001b[90m│\u001b[0m\n                                       \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mFixed\u001b[0m a \u001b[36m--port\u001b[0m flag that read its    \u001b[90m│\u001b[0m\n  value as a flag                      \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mAdded\u001b[0m the \u001b[36mbuild\u001b[0m command's \u001b[36m--watch\u001b[0m    \u001b[90m│\u001b[0m\n  option in v1.296.0                   \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m Wrapped help at the width of the     \u001b[90m│\u001b[0m\n  terminal, and not at eighty columns  \u001b[90m│\u001b[0m\n                                       \u001b[90m│\u001b[0m\n\u001b[1mv1.295.0\u001b[0m                               \u001b[90m│\u001b[0m\n                                       \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mFixed\u001b[0m a \u001b[36m--port\u001b[0m flag that read its    \u001b[90m│\u001b[0m\n  value as a flag                      \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mAdded\u001b[0m the \u001b[36mbuild\u001b[0m command's \u001b[36m--watch\u001b[0m    \u001b[90m│\u001b[0m\n  option in v1.295.0                   \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m Wrapped help at the width of the     \u001b[90m│\u001b[0m\n  terminal, and not at eighty columns  \u001b[90m│\u001b[0m\n                                       \u001b[90m│\u001b[0m\n\u001b[1mv1.294.0\u001b[0m                               \u001b[90m│\u001b[0m\n                                       \u001b[90m│\u001b[0m"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "                                                                               \u001b[90m│\u001b[0m\n\u001b[1mv1.295.0\u001b[0m                                                                       \u001b[36m█\u001b[0m\n                                                                               \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mFixed\u001b[0m a \u001b[36m--port\u001b[0m flag that read its value as a flag                            \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mAdded\u001b[0m the \u001b[36mbuild\u001b[0m command's \u001b[36m--watch\u001b[0m option in v1.295.0                         \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m Wrapped help at the width of the terminal, and not at eighty columns         \u001b[90m│\u001b[0m\n                                                                               \u001b[90m│\u001b[0m\n\u001b[1mv1.294.0\u001b[0m                                                                       \u001b[90m│\u001b[0m\n                                                                               \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mFixed\u001b[0m a \u001b[36m--port\u001b[0m flag that read its value as a flag                            \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mAdded\u001b[0m the \u001b[36mbuild\u001b[0m command's \u001b[36m--watch\u001b[0m option in v1.294.0                         \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m Wrapped help at the width of the terminal, and not at eighty columns         \u001b[90m│\u001b[0m\n                                                                               \u001b[90m│\u001b[0m\n\u001b[1mv1.293.0\u001b[0m                                                                       \u001b[90m│\u001b[0m\n                                                                               \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mFixed\u001b[0m a \u001b[36m--port\u001b[0m flag that read its value as a flag                            \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mAdded\u001b[0m the \u001b[36mbuild\u001b[0m command's \u001b[36m--watch\u001b[0m option in v1.293.0                         \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m Wrapped help at the width of the terminal, and not at eighty columns         \u001b[90m│\u001b[0m\n                                                                               \u001b[90m│\u001b[0m\n\u001b[1mv1.292.0\u001b[0m                                                                       \u001b[90m│\u001b[0m\n                                                                               \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mFixed\u001b[0m a \u001b[36m--port\u001b[0m flag that read its value as a flag                            \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m \u001b[1mAdded\u001b[0m the \u001b[36mbuild\u001b[0m command's \u001b[36m--watch\u001b[0m option in v1.292.0                         \u001b[90m│\u001b[0m\n\u001b[2m•\u001b[0m Wrapped help at the width of the terminal, and not at eighty columns         \u001b[90m│\u001b[0m"
+    }
+  }
+}

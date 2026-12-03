@@ -5319,7 +5319,7 @@ people's software and will move.
   this package imports it rather than keeping a copy. What follows is true of it
   wherever it lives. It is that second call: stdout a regular file, write with
   `fs.writeSync()` in a loop on the returned count, and a short write becomes
-  `The output was cut off: N of M bytes were written (EFBIG).`, a plain `Error`
+  `The output was cut off: N of M bytes were written (EFBIG).`, a `CLIError`
   that `main()` renders with exit 1. A write that returns zero is refused rather
   than looped on. `sigil reference app > docs/cli.md` is the case it exists for.
   Every stdout write in `src/commands/` and `src/report.ts` goes through it --

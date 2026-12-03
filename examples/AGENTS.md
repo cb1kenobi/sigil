@@ -460,7 +460,7 @@ was tested, and the sabotage pass, are in
   bakes into the bin.
 
 - **The ticket's open question: a field's error line is the form's, and the form
-  is `src/form.ts`.** SIG-215 settled that a field does not own validation, and
+  is `@ttylabs/sigil/form`.** SIG-215 settled that a field does not own validation, and
   this is where it went. `createForm(initial, checks)` holds a `State` per field,
   which the control is handed and writes, and a `Computed` error per field from a
   check that is handed _every_ value -- so a check can be about two fields: the
@@ -487,14 +487,14 @@ was tested, and the sabotage pass, are in
   than the field's own `onFocusChange`, because `TextField` owns that hook and
   refuses it in `props` (SIG-305's table).
 
-- **Not extracted, and SIG-338 is the extraction.** The settings screen and the
+- **Extracted, as `@ttylabs/sigil/form` (SIG-338).** The settings screen and the
   login dialog use different halves of `createForm()` -- one saves and reverts,
-  the other only checks and submits -- which is evidence it is one shape. It is
-  not evidence of the published API: where it lives (it has no elements, so not
-  under `components/`), whether `touchOnLeave()` and its router come with it, and
-  whether the error row is published as an element are questions a second app
-  answers better than a guess. The root file's one-definition rule is not
-  strained, since nothing else defines it.
+  the other only checks and submits -- which is evidence it is one shape, and the
+  example imports it from the package now rather than from a `src/form.ts` of its
+  own. It was not extracted at first because that is not evidence of the
+  published API; what was settled, and why `Problem` and the dialog's Enter
+  handling stayed here, is in `packages/sigil/src/form/AGENTS.md`. The
+  `createForm` tests moved with it.
 
 - **The sections are built once and hidden with `display: none`.** `Tabs`' rule
   for its panels: a hidden section is out of the focus ring, and keeps a field's
@@ -878,39 +878,45 @@ screen of code.
   `input.describe()`, so the footer lists what applies to the view that is up.
   The one app-wide key, `:`, is a fallback.
 
-- **The log is a `ListView`, not the pager.** The ticket pointed at the pager
-  for `/`. The pager reads its document once, has no filter, and strips colour,
-  all recorded under its "Not done" and filed as SIG-387. So the log is a list
-  of lines, keyed by an id that rises. The describe view does use the pager,
-  because a describe is a document read once. One pager is built per describe,
-  under a branch of the app's owner, and disposed when the view goes. A query
-  is read in both by `searchPattern()`, which SIG-295 exported from the pager
-  rather than copying its literal and smart-case rule. The pager's
-  `searchLines()` is not used for the filter, because it stops at
-  `MAX_MATCHES`, and a filter that stops part way drops lines without saying
-  so.
-
-- **Following is the list's `tail` (SIG-385).** The log holds `following` as
-  a `State` for the panel's `following` / `paused` label and for `F`, which
-  writes its opposite, and hands it to `ListView` as `tail`. The list moves the
-  cursor to the newest line as lines arrive, stops on a move off it or a wheel
-  that takes it out of view, and starts again on End. That was about forty lines
-  here: an effect deciding following from the cursor, a write of the new tail's
-  key in the same step as the rows, which relied on the list's items effect
-  running before its cursor effect, a check of the viewport at each append for a
-  wheel the app could not hear, and `F` writing the key itself. The decisions
-  are under "A list view that follows its tail" in
-  `packages/sigil/src/components/AGENTS.md`; the follow tests here are the ones
-  that were written against the app's version, and pass unchanged.
-
-- **The rows of the log are not reactive; a new search refreshes them.** A
-  function child is text, not elements, so a row cannot redraw its match runs
-  from a signal without `For`. The row reads the query when it is built, and an
-  effect calls `listControl(log).refresh()` when the query changes. That
-  rebuilds the rows on screen and nothing else. `should draw a line in its
-  level's role` searches for a line already on screen, because a search that
-  scrolls builds its rows fresh and would pass without the refresh. Measured:
-  with the refresh removed, it fails and nothing else does.
+- **The log is a pager (SIG-387).** It was a `ListView` of lines for as long as the
+  pager read its document once, had no filter and stripped colour, which is why
+  SIG-295 filed SIG-387. The pager has `append()`, `tail`, `&`, `lineClass` and
+  `maxLines` now (the decisions are under "A pager over a document that grows" in
+  `packages/sigil/src/components/AGENTS.md`), and the log view is one, so the app's
+  log code shrank by about 270 lines in `src/`, 320 with the tests: no `LogRow`, no
+  `matchRuns()`, no `nextMatch()`, no `filterLines()`, no `appendLines()`, no
+  `seek()`, no `following` bookkeeping beyond the one `State` it hands over. The
+  describe view is a pager too, built per resource under a branch of the app's
+  owner and disposed when the view goes. `useBrowser()` builds the log's pager and
+  hands the roots its `element`, because what it is configured with -- `lineClass`,
+  `accept`, `maxLines`, `tail` -- is behaviour both twins share, and a root only
+  places it.
+- **What the port gave up, stated so nobody finds it later.** A `ListView` has a
+  cursor and a pager does not. `n` and `N` used to move a selected line and say
+  `line 40 of 500, 12 lines match`; they move the window and say `match 3 of 12`.
+  Nothing in the log can be selected now, so a line cannot be picked to act on --
+  the browser never acted on one, which is why this is a trade and not a loss, and
+  an app that does wants a list. The title no longer says `N of M lines` for a
+  narrowed view, since the pager's own counts are not signals and `&` is typed inside
+  it: `L` and `l` narrow through `accept()`, and the status line under the log says
+  `showing N of M` for `&`. The footer names the level only. Also gone: the
+  `following` / `paused` label in the panel's annotation, which the pager's status
+  line says itself.
+- **A line's pod is read back out of its text.** The pager holds strings, so
+  `accept()` is handed text, and the pod a simulated line names is the word after its
+  level (`sourceOf()` in `src/logs.ts`). The pattern is **the cluster's exact format**,
+  clock and padded level included: a file's `2026-11-10T09:00:00Z INFO starting` also
+  has a word after its level, and it is not a pod, so a file line has no source and
+  `l` over a file shows nothing, as it did. `LogLine.source` and `id` are still what a
+  feed makes and a test reads; nothing reads them in the view. Changing the feeds to
+  return strings was refused as churn in `cluster.ts` for no reader.
+- **Following is the pager's `tail`, on one `State`.** The log holds `following` as a
+  `State` and hands it over as `tail`. The pager writes it as the reader scrolls and
+  hears it when the app writes `true`; `F` is the pager's. That was a `ListView` `tail`
+  (SIG-385), which was the cursor on the last row with its own pause on the cursor
+  leaving it, and is the scroll box's offset-at-the-end now. The follow tests were
+  rewritten for the window and not the cursor and still say the same three things: it
+  follows, it pauses on a move up and on a wheel, it resumes on End.
 
 - **A view or the prompt line is shown with an inline `display`, and nothing
   forces a frame.** The router hides an element the moment an inline `display:
@@ -967,6 +973,14 @@ screen of code.
   JSX root fails the follow and the wheel tests for that root, and `F` that only
   stops fails the follow test.
 
+- **Sabotage, SIG-387: six, none survived.** `lineClass` dropped from the pager fails the
+  level-role test; `tail` dropped fails the follow, the filtered-follow and the wheel
+  tests; `maxLines` dropped fails the three cap tests; the effect that calls
+  `accept()` dropped fails the level and the pod tests; the title's line count not
+  written after an append fails the cap and the file tests; and `append()` dropped
+  fails the follow, the filter and the cap tests. The old pass above is the
+  `ListView`'s and its entries that name a list are history.
+
 - **A pod in trouble is coloured across its whole row, by the table's
   `rowClass` (SIG-388).** `resourceClass()` in `src/browser.ts` gives a
   `CrashLoopBackOff` pod `sigil-error` and a `Pending` or `ContainerCreating` one
@@ -996,7 +1010,7 @@ screen of code.
   CPU, ticks until the pod has moved, and asserts the cursor is still on it.
   Dropping `follow` from either twin fails it for that twin.
 
-- **Not done:** a real cluster; and the log as a pager (SIG-387).
+- **Not done:** a real cluster; a cursor in the log, which a pager does not have.
 
 ### A file manager in Miller columns, with a preview (SIG-294)
 
@@ -1476,18 +1490,59 @@ below with the measurements.
   run inside, Close and Quit -- which ask with dialogs of their own, and so refuse
   while one is open -- did nothing from the palette (review round 1).
 
-- **A preview costs its element count on every key, so it is drawn live only
-  while it is small.** Measured as of this change, on arm64 macOS: a key beside
-  a 2 kB README is 6.4 ms; beside this file at 51 kB, about 9,000 elements, 145
-  ms drawn live and 44.5 ms with the rebuild waiting for a pause -- because a
-  frame lays the whole tree out again once any text in it changes, and the area
-  changing is a text changing, so the preview is laid out on every key whether
-  or not it was rebuilt. So `LIVE_LIMIT` is 16 kB, past it the rebuild waits for
-  200 ms without a change, and past 256 kB the preview says it is too long: the
-  components' 919 kB decisions file took seven seconds to build and a second a
-  key with it showing. Windowing the preview by block was measured and refused:
-  most of a decisions file is one list, which is one block. The README has the
-  full table.
+- **A preview costs what is in view, and no longer what is in the document
+  (SIG-468).** It was `markdownView()`, which builds the whole document, and a
+  frame lays the whole tree out again once any text in it changes -- which a key
+  in the area beside it always does -- so a preview cost its element count on
+  every key whether or not it was rebuilt. SIG-296 measured 145 ms a key beside
+  this file at 51 kB, 9,000 elements, and answered with three limits: drawn live to
+  16 kB (`LIVE_LIMIT`), after 200 ms without a key to 256 kB (`PAUSE`), and "Too
+  long to preview" past that (`MAX_PREVIEW`). Windowing by block was measured and
+  refused there, because most of a decisions file is one list and a list is one
+  block; `MarkdownViewer` windows by block **and by list item**, builds the pieces
+  in view, and holds the rest as spacers ("A Markdown viewer" in
+  `packages/sigil/src/components`). `LIVE_LIMIT` and `PAUSE` are gone, and
+  `MAX_PREVIEW` is 2 MB.
+
+  Measured on arm64 macOS on a quiet machine, a key into the text area with the
+  preview showing, the median of forty, four runs each in a process of its own at
+  160 by 45 (the `key` figure of the editor's `README.md`):
+
+  | File   | Before, drawn live | Before, after a pause      | After           |
+  | ------ | ------------------ | -------------------------- | --------------- |
+  | 2 kB   | --                 | 5.5 to 5.6 ms              | 5.2 to 5.5 ms   |
+  | 51 kB  | 104.6 to 108.2 ms  | 17.6 to 18.0 ms            | 8.2 to 8.6 ms   |
+  | 136 kB | 301 to 307 ms      | 87 to 90 ms, or 295 to 299 | 10.7 to 11.5 ms |
+  | 255 kB | --                 | 579 to 588 ms              | 14.3 to 14.9 ms |
+  | 919 kB | --                 | too long, 9.1 to 9.3 ms    | 38.3 to 39.3 ms |
+  | 1.3 MB | --                 | too long                   | 50.3 to 51.7 ms |
+
+  "Before, after a pause" at 136 kB is two answers because it is two regimes: a
+  key took 90 ms and the 200 ms timer never fired between keys, or something
+  stalled once, the timer fired, the rebuild took 215 ms, and the next key found
+  the timer due again -- so half the runs sat in each, and the median of forty
+  is whichever the run fell into. Opening the 51 kB file went from 161 to 169 ms
+  to 33 to 34, and the 255 kB file from 646 to 661 to 42 to 43. The 3.9 MB file
+  (the decisions file three times over) was 197 to 293 ms a key on a loaded
+  machine, and is what 2 MB is extrapolated from: a key is about 100 ms there.
+  What is left per key is `parseMarkdown()` over the whole source, linear and
+  20 to 38 ms a megabyte, which is why there is still a limit and why it is a
+  megabyte count and not an element count.
+
+- **The preview scrolls to the top for a new document and keeps its place for the
+  same one.** The viewer anchors on the piece at the top across a change of
+  source, so typing above the view does not move what is being read; switching
+  tabs is the preview's own `scrollTo(0, 0)`, written by an effect over the
+  subject. A preview put away -- `source` is `undefined` -- has drawn nothing, so
+  the same document shown again starts from the top, as a document opened does.
+  `should draw a key in a long document at once, with only what is in view built`
+  is the regression: a 20,000-item list, one block and over 256 kB, whose
+  heading is edited and shows in the preview in the frame the key was typed in,
+  with a count of the viewer's pieces on screen under the height of the screen.
+  The test it replaced waited for a pause under fake timers, and the pause is gone
+  with it. Of SIG-296's sabotages below, "the preview always and never waiting" was
+  about `LIVE_LIMIT` and `PAUSE` and has nothing left to be about; "no preview
+  limit" is `MAX_PREVIEW`'s and its test is unchanged.
 
 - **A highlighted 50,000-line file is 29.5 ms a key, and the same file as text is
   2.3.** The difference is `highlightCode()` over the whole value on every key,
@@ -1520,7 +1575,9 @@ below with the measurements.
   the conditional was deleted, above.
 
 - **The editor's timing is the test's, because a timer the app arms is a timer a
-  loaded machine fires late (SIG-690).** `should wait for a pause before drawing
+  loaded machine fires late (SIG-690).** The pause this is about, and the test,
+  went with SIG-468; what is recorded is why the next timer an example arms is
+  held by its test rather than raced. `should wait for a pause before drawing
   the preview of a long document again` failed in three builders' full runs on
   2026-11-24 and 25, while other worktrees ran their suites, and passed alone. It
   asserted that the preview was **not** redrawn after a key and then waited for it
@@ -1987,6 +2044,176 @@ layout places as well -- and it held without a change to `Repl`.
 - **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
   output formats are `--json` alone, since `yaml` and `csv` are the app's to register.
 
+### A TypeScript REPL, inline in a gallery of full-screen apps (SIG-716)
+
+`examples/ts-repl`. The Node REPL with TypeScript: the line highlighted as it is typed,
+`.` completing the properties of what is before it, the footer saying what the name under
+the caret is, a line held while a bracket or a template literal is open, history, and
+Ctrl-C, Ctrl-D, Ctrl-R and Ctrl-S. Like `cloud-shell` the example is glue -- the editing
+is `repl()`'s and what a line means is `src/session.ts` -- and unlike it, and unlike every
+other entry in this file, **it draws inline**: the prompt, popup and footer are the only
+live region, and what a line prints goes into the scrollback above them.
+
+- **It is the gallery's first inline example, and not a demo.** The ticket's choice was
+  here or `demos/`. A demo is one idea in one file with nothing to test, and this is
+  eight modules and eighty tests whose point is that `repl()` carries a whole program
+  -- which is the claim the gallery exists to make. What it costs is the contract: every
+  rule above is about an app that takes the screen, and the example has no root
+  component, no alternate screen and nothing to refuse piped (piped it **reads lines**,
+  which is `repl()`'s, and is the feature). So `examples.test.ts` has an `INLINE` list,
+  explicit like its `QUIT` table, and an example on it is held to a smaller contract
+  instead of being skipped: the manifest, no `build` and no `bin` (it is run as it is, by
+  `node src/index.ts`), no root module, and an `entry.test.ts` that spawns the entry and
+  asserts nothing reached stderr. Its entry is `src/index.ts` and not `src/ui.ts`,
+  because there is no `ui`-tag twin for that name to be the other half of. It has no
+  `turbo.json`: with no build there is no type check to hash.
+
+- **Completion and the footer run nothing of the program's, and that is a rule about what
+  is reachable rather than a check on what ran.** `node`'s REPL gets it from an inspector
+  session evaluating with `throwOnSideEffect`; this takes the other option the ticket
+  allowed, and walks a **chain of names** -- `a.b.c` -- and stops at anything it would
+  have to run. A name is read off a property descriptor and only a data property is
+  followed, so a getter is listed with the hint `getter` and the footer says `getter, not
+  read`; a proxy is never asked anything, since `getPrototypeOf` and `ownKeys` are traps;
+  and the first name is read off the context's global by its descriptor too, with a
+  lexical binding (`const`, `let`) evaluated by name, which reads a variable and throws
+  in its temporal dead zone -- that is "not found". **The first name is walked down the
+  global's own prototype chain by descriptor too**, with a proxy ending it, and evaluated by
+  name only when nothing on the chain has it, because a name that is not an own property still
+  resolves through its prototypes and a getter or a proxy there would run (found by review
+  round 1, with `Object.prototype` and `Object.setPrototypeOf(globalThis, proxy)`). The
+  global is captured once when the context is made, since `globalThis` is a name a program
+  can rebind; a lazy host global is read only while its descriptor's getter is still the
+  function the REPL installed, which the program may have replaced; and a constructor's name
+  is read through its descriptor, since a class can declare `static get name()`. The sandbox
+  has **no prototype**, since the name lookup that reads a lexical binding resolves through
+  the sandbox's own chain and that was the host's `Object.prototype`, which any value that came
+  from the host (`console`, `process`, a required module) reaches. **A `const`, `let` or `class`
+  is read by name before the descriptor walk**, because it shadows a global property of the same
+  name (`const crypto = ...`) and reading it runs nothing; only names from a line that ran are
+  kept, so one that failed halfway is not taken for a binding. `debugger` is not evaluated.
+  What is out of scope: a program that reaches the _host_ global (`process.exit.constructor(
+  'return globalThis')()`) and redefines `process` or `navigator` there, which is host
+  tampering and not a thing a completion should be written against. A call, an index or a literal before
+  the dot (`foo().`, `a[0].`, `'abc'.`) is not a chain of names and completes to nothing.
+  The inspector route was not taken because it runs code under a flag the engine owns,
+  needs the context's id out of a debugger protocol, and answers the question for
+  expressions this is not trying to answer: `foo().` completing from what `foo` returns
+  is a type checker's job, and the ticket says this is not one. **A function's `toString`
+  is not asked either**: a class is told by `Function.prototype.toString.call()`, the
+  built-in, since the program may have written its own. Pinned by
+  `test/session.test.ts`, each with a counter the program bumps from the thing that must
+  not run.
+
+- **The footer is runtime facts, and says what they are.** `describe()` in
+  `src/runtime.ts`: a function is `function max, 2 parameters` (its declared
+  `length`, which is the arity a type would give for a plain signature and is not one), a
+  class is `class Foo`, an object is the class that made it or `object, 2 keys`, a
+  `Map` and a `Set` carry their size, an array its length, a string its length, and a
+  number is `number` whatever it was annotated as. Nothing in it is a type: no generics,
+  no unions, no optional parameters, and a `const p: Point = ...` is `object, 2 keys`.
+  That is the claim the ticket asked for -- "this is not a type checker, and the footer
+  says so by what it shows" -- and the README says it again. With nothing under the caret
+  the footer is a line of what to press and not nothing, because an inline region that
+  grows and shrinks a row as the caret crosses a name is a prompt that jumps.
+
+- **Types are stripped by `stripTypeScriptTypes()` and it warns, once, and the warning
+  reaches the screen.** Checked: it is `ExperimentalWarning: stripTypeScriptTypes is an
+  experimental feature` on stderr on first use, on Node 24 and in every version this
+  repository supports, and in a terminal that is a line written between two prompts. The
+  dynamic `import()` a script is given (`vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER`,
+  needed so that `await import('node:os')` works in a context) warns the same way on its
+  first use. `src/quiet.ts` wraps `process.emitWarning` once and drops **exactly those two
+  messages**; anything else it is handed goes where it was going. The warning is for
+  whoever builds on the feature, which the person at this prompt did not, and the README
+  and the banner say the features are experimental and that types are stripped, not
+  checked. `test/entry.test.ts` runs a session that uses both over a terminal and asserts
+  stderr is empty, which fails with the wrapper removed. What the stripper erases is
+  replaced with spaces, so a column is where it was.
+
+- **An `enum`, a namespace with a body and a parameter property are said, not thrown.**
+  Node cannot erase them -- see "A command module may be TypeScript, and nothing compiles
+  it" in the root file -- and its message is `TypeScript enum is not supported in
+  strip-only mode`, a sentence about a mode this REPL never named. `strip()` turns
+  `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` into a `TypeScriptError` that says types are
+  stripped and nothing is compiled, lists the three, and says a const object does for an
+  enum; it is printed as it is, and any other error is `Uncaught <name>: <message>`.
+  A line that is not TypeScript at all stays the `SyntaxError` the parser gave it.
+
+- **Top-level `await` is a rewrite of the declarations above it, and has limits that are
+  written down rather than guessed at.** A script cannot `await` and an async function
+  keeps its declarations, so a line that does not compile as a script is tried as
+  `(async () => (<line>))()` -- an expression, whose value is the line's -- and then as
+  `(async () => { <line, lifted> })()`. The declarators are written from the code and not
+  from the lexer's blanked copy, which erased every string, template and regular expression
+  in them (round 2). `lift()` writes the `const`, `let`, `var`,
+  `function` and `class` at the **top level** (found with the lexer's own bracket depth,
+  `src/scan.ts`) as assignments, and an assignment to an undeclared name in sloppy mode
+  makes a global, which is what `node`'s REPL does with a parser. So such a binding is a
+  global and not a `const`: it can be assigned to and declared again, where a plain
+  `const` declared twice is `Identifier has already been declared`, as in `node`. A
+  declaration with no initializer is `undefined`, a line made of declarations prints
+  `undefined` where `node` prints its last expression, and a pattern that **nests**
+  (`{ a: { b } }`) above an `await` is refused with a message, not rewritten wrongly. The
+  alternative was a parser, which is a dependency, and `@ttylabs/sigil` carries none.
+  **A line with `await (` or `await [` is tried as async first**, because those compile as a
+  script -- a call of a function called `await` -- and fail at run time, unless it declares a
+  function or a class, which as an expression would declare nothing (`async function f() {
+  await (x) }` goes to the script, where `await` inside it is the function's); every other
+  line is a script first and async only when it does not compile. The cost: a `const h =
+  async () => { await (x) }` on a line of its own is lifted and so is a global and not a
+  `const`. A declarator
+  with nothing to assign is `undefined` one at a time (`let a, b = await p`). Not lifted: a
+  `var` below the top level (`if (x) { var y = await z }`), and a function declared after the
+  `await` that calls it, whose hoisting the assignment gives up. **A line's value is boxed**:
+  `run()` resolves with `{ value }`, because a promise returned from an async function is
+  adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
+  process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
+  `node` prints `Promise { 3 }`. Only an `await` in the line waits, and one that never settles
+  still ends the process the same way, since nothing is left to keep it alive while a line runs
+  (the terminal is given back and stdin is not being read).
+
+- **A line is held on brackets, a template literal and a block comment, and nothing else.**
+  `isContinued()` is `scan()`'s `open > 0` or `unfinished`: the lexer that colours the line
+  blanks every string, comment and regular expression, so a bracket inside one is not a
+  bracket, a template's `${` and the `}` that closes it are the brackets they are, and a
+  template or comment that runs to the end is open. It does not parse. `x +` at the end of a
+  line is submitted and is a syntax error, where `node` holds it, and that is the line
+  `repl()`'s own multiline rule draws ("there is no bracket or quote matching, because what
+  a finished line is belongs to the language") -- stopping at the cases that cannot be a
+  complete statement is what a callback this size can say without a grammar.
+  **For an open bracket the engine has the last word**: a lexer cannot tell a division from a
+  regular expression after a `)`, so `if (ok) /\(/.test(s)` counts a bracket open that is in
+  a regex, and a line that stripped and compiled is finished whatever was counted, which is
+  `isContinued()`'s second look. Without it that line could not be submitted at all. A line
+  that does not compile is held, which is every real open bracket.
+
+- **The REPL's own commands are `.help`, `.clear` and `.exit`, and a dot followed by a
+  digit is a number.** `node` has eight; the rest (`.load`, `.save`, `.editor`, `.break`)
+  need a file system dialogue or a second editing mode this does not have. `.5 + 1` is an
+  expression, as it is in `node`, so only `.` and a letter is a command and an unknown one
+  is `Invalid REPL keyword`. Ctrl-C and Ctrl-D are `repl()`'s, which are `node`'s.
+
+- **Results go to stdout and errors to stderr, and `node` puts both on its output
+  stream.** A pipe wants them apart (`echo ... | ts-repl > out`), and in a terminal both
+  are the same screen. `console.log` and `console.error` are the real ones while a line
+  runs, because `repl()` gives the region up and puts the console back before
+  `onSubmit` -- so `console.log("hi")` in a line prints above the next prompt.
+
+- **What `Repl` gained for this, and what it did not (SIG-743).** `highlight` and `lang`,
+  because the ticket asks for the line highlighted as typed and no `Repl` could be; and
+  Ctrl-S, the partner of the Ctrl-R a history of this size is searched with. Both are under
+  "A REPL" in `packages/sigil/src/components/AGENTS.md`. **Not needed, and left on the
+  ticket:** editing inside held rows (`node` cannot either, and a recalled entry comes
+  back as rows, which is what a function body is), a `disabled` condition (the line holds
+  its keys while a command runs), and catching a bare `process.stdout.write()` (a line that
+  writes one does it with the console already given back, so it lands where it should). The
+  popup above the line was done by SIG-746 and is not wanted here: the footer is one row.
+
+- **Not done:** type checking of any kind, so no error until the line runs; `.load` and
+  `.save`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
+  flag for anything.
+
 ### Recordings of the examples, for the website gallery (SIG-298)
 
 Every example is interactive, so a page cannot run one, and what a page can do is
@@ -2057,7 +2284,20 @@ with no VHS; the rest is recorded here.
 - **Three comparisons are not made on Windows.** The file manager, the visualizer and the editor
   print a path or a relative name that the example joins with the platform's separator, so the same
   session is a different file there. They are `skipIf`'d on `win32`, where the example's own suite
-  is what runs. The other seven are compared everywhere.
+  is what runs. The other eight are compared everywhere.
+
+- **The REPL is recorded inline, and offers only what follows a dot.** `ts-repl` is not
+  full-screen, so it has no `runApp()` for `start()` to call: `startInline()` hands the
+  script the terminal, the script starts `startRepl()` on it with its output written to
+  that terminal, and `end()` aborts it once the recording has stopped. It is the one
+  recording that does not end on the alternate screen, which its script says with
+  `inline`. Two things the real entry does are left out because they are the machine's:
+  the banner names the Node version, and a bare name completes from the context's
+  globals, which differ between runtimes -- Node 26 offers `QuotaExceededError` after a
+  `q` where 24 offers nothing, so the same keys were a different file on the CI job that
+  ran 26. The script passes `banner: false` and a completer over the same session that
+  answers only after a `.`, where what is offered is the program's own: a property of
+  `p` and of `Math`. Checked by recording on Node 24 and comparing on 22 and 26.
 
 - **What a script cannot be asked, it is given real time for.** `cloud-shell` loads its command tree
   with a dynamic `import()` whose answer lands in real time, and a recording only has one first

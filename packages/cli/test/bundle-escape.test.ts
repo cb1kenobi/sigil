@@ -5,7 +5,7 @@ import { linkedFixture } from './copy-fixture.ts';
 import { run, STACK } from './spawned.ts';
 import { tempDir } from './temp.ts';
 import { ESC } from '@ttylabs/sigil/ansi';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   chmodSync,
   existsSync,
@@ -705,7 +705,10 @@ describe('what escaped() does to a message', () => {
 
     const out = escaped(error) as Error & { code?: string };
 
-    expect(out).toBe(error);
+    // reported rather than crashed on: the build failing is the answer, and the
+    // original is the cause (SIG-602)
+    expect(out).toBeInstanceOf(CLIError);
+    expect(out.cause).toBe(error);
     expect(out.message).toBe("ENOTDIR: not a directory, mkdir '/a\\x0Aforged.ts:1:1: error: x/b'");
     expect(out.code).toBe('ENOTDIR');
   });

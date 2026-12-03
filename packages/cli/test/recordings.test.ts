@@ -107,7 +107,7 @@ describe('the recordings of the examples', () => {
           last = at;
           screen.write(text);
         }
-        expect(screen.alternate).toBe(true);
+        expect(screen.alternate).toBe(!script.inline);
         expect(screen.viewport.filter((row) => row !== '').length).toBeGreaterThan(5);
       });
     });

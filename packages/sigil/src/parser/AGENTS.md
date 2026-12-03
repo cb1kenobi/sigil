@@ -1456,25 +1456,156 @@ stays 1.
   two documentation examples that `guides.test.ts` runs. A script that tests for
   non-zero is unaffected.
 
-**What is not done, and why it is a ticket of its own.** The same comment asks
-that a crash print differently by how the app runs: from source, the real error with
-its name and a styled stack; built, a generic message with no stack; and an optional
-`sigil.json` key to override it for built apps. It was written -- a
-`Settings.crashes` of `'stack' | 'message'`, a styler over `err.stack` that dims the
-frames in `node:` and `node_modules`, a `crashes` key in `sigil.json`, and the
-generated entry baking `'message'` into `settings` beneath the schema's own -- and
-then **not landed**, because the default it needs is the part that does not fit in
-this change. Printing a stack for any non-`UsageError` from source made 111 tests
-fail, and not only ones asserting `Error: build failed\n`: the framework's own
-deliberate refusals are plain `Error`s too -- `runApp()` without a terminal ("one
-line and 1"), every message the toolchain prints when a build or a `sigil.json` is
-refused -- and from source each of them gets a stack. They are not crashes and are
-not usage errors either, which is the finding: **"usage or crash" is two cases and
-the code has three**, the third being a failure the program reports on purpose.
-Settling it means deciding what that third kind is called (a `UsageError` with
-`exitCode: 1`, or a sibling class) before a default can be chosen, and that is a
-decision about every error the framework throws rather than a rendering detail.
-The prototype is kept off-tree; the class and the exit code do not need it.
+**What was not done there is SIG-602's, and is the next section.** The same
+comment asked that a crash print differently by how the app runs, and that was
+written and not landed, because printing a stack for every non-`UsageError` made
+111 tests fail -- the framework's own deliberate refusals were plain `Error`s too.
+The finding was that "usage or crash" is two cases and the code has three.
+
+### Three kinds of failure: a `CLIError`, a `UsageError`, and a crash (SIG-602)
+
+`CLIError` in `src/util/cli-error.ts`, exported beside `UsageError` from
+`@ttylabs/sigil` and `@ttylabs/sigil/error-handler`. Chris settled the naming:
+a base class every deliberate report extends, `UsageError` a subclass of it that
+keeps its closed `code` union and exit `2`, a plain `CLIError` exiting `1`, and
+**one question in the handler: is it a `CLIError`?** Yes, the message alone. No,
+it is a crash.
+
+- **The check is a brand, and `instanceof` is still how an app's own `catch`
+  asks.** Two copies of `@ttylabs/sigil` in one app (the app's and a plugin's, a
+  bundle and the package beside it) have two `CLIError` classes, and an error
+  from one is not an `instanceof` the other -- so a message somebody wrote for the
+  user would print as a crash, and as the generic line once built, for nothing
+  but where it was installed. `isCLIError()` reads a `Symbol.for()` key off the
+  prototype, which every copy agrees on, in a `try` because a hostile getter is
+  possible on the error path. It is **not** exported: Chris refused an
+  `isUsageError()` helper in SIG-397 for `instanceof`, and the helper would be
+  the second spelling of one question. `exitCode` was already read by duck typing
+  (`errorExitCode()`), so two copies agreed about exit codes before this.
+  Pinned by loading `cli-error.js` twice under `vi.resetModules()` in
+  `test/error-handler.test.ts`, so the error is from one class and the handler
+  asks about another.
+- **`CLIError` carries an open-ended optional `code`, and `UsageError` narrows it.**
+  `code: string | undefined` on the base, set from `{ code }`, and
+  `declare readonly code: UsageErrorCode` on the subclass, which always sets it. A
+  subclass of an app's own wants a stable untranslated name for the same reason
+  `UsageError` has one -- a script reading `--json` output keys on it where the
+  message is in another language -- and the payload reads `code` off any
+  `CLIError`. `exitCode` is `1` unless given and is an ordinary property, as it
+  always was on `UsageError`. The framework's own refusals set neither: a `code`
+  is something a script can depend on, and none of these has been asked for.
+- **Where the line is drawn, and what was converted.** The test is whether the
+  message is **addressed to the person running the program** -- their input,
+  their files, their environment, the program declining to proceed -- as against
+  a library function answering its **caller**, or the program being wrong.
+  A `CLIError` now: `runApp()` without a terminal; `assertCwd`'s refusal; the
+  output being cut off (`writeFully()`); `PromptError`, which is now a subclass
+  (Ctrl-C, no terminal, input ended); the config **read** side -- JSONC syntax,
+  a file that cannot be read or is not UTF-8, a document that is not an object, a
+  value its setting rejects, an unsafe key -- in `@ttylabs/sigil/config`,
+  `@ttylabs/config-xml` and `@ttylabs/config-yaml`; the completion installer's
+  `Failed to read`; and every refusal in `@ttylabs/cli`: `config.ts`, `new`, `add`,
+  `build`, `package`, `reference`, the registry, discovery, the route tree, the
+  runtime downloads and compile steps, the type check, the shake, the baked
+  `This app's entry exports no schema`, and `DiagnosticError` and
+  `TemplateCompileError`. A plain `Error` still, on purpose: every invalid
+  declaration (`Expected option format to be a non-empty string`, two siblings both
+  `default`, a command module that will not load, `TypeError`s for a bad
+  `settings`) -- a mistake in the program found when the schema is built, and the
+  thing a stack is for; a `default` outside its `choices`; the config **write**
+  side (`Cannot write ... in ...`, `Refusing to write ...: would be lost`), which
+  is the app's call misused; `transformValue()`, which the parser wraps
+  into a `UsageError` where the value came from argv; the PNG codec, the trash,
+  the update check, every component's argument validation, `useApp()` outside an
+  app and the other `runApp()` option errors -- library functions answering their
+  caller, who decides what to say; `PromptError` for **misuse** (`has no choices
+  to offer`) is the compromise, since it is one class: it prints as a message from
+  source where a plain error would have printed a stack, which is a loss of the
+  developer's stack and not of anything a user needs. And the toolchain's own
+  internals (the template emitter, the utility generator, the scaffold's
+  invariants, the sourcemap reader), which are bugs when they fire.
+- **A crash is a `Settings.crashes`: `'stack'` or `'message'`.** From source, the
+  real name, message and stack, styled the way Next.js styles one: the error's own
+  text in bold red, the frames inside `node:` and `node_modules` dimmed so the app's
+  own stand out, and a `cause` beneath `Caused by:` -- bounded at five and
+  cycle-safe, because a cause can point back. Built, one generic line with no name,
+  message or stack, and it says how to get the rest: `Error: Something went wrong.
+  Run it again with DEBUG=sigil:error set to see what happened.` -- the route that
+  already existed, since the handler logs the whole error before rendering it. The
+  exit code is the error's own either way. A thrown string or object has no stack
+  and is the plain line from source. Colour is `supportsColor({ stream })` on the
+  stream the error goes to, with the three SGR pairs written out rather than the
+  styler built (it, and the strip table behind it, were 6.5 KB on every app's
+  entry), so `NO_COLOR` and a pipe are honored and a captured stream gets no
+  escape sequence; every line of the stack **but the error's own
+  message** is escaped (`escapeControls()`) -- the frames, and the path a CommonJS
+  `SyntaxError` opens with -- since a path is the file system's and a directory
+  named with a retitle sequence must not reach the terminal, while the message
+  keeps its styling, which is the rule an app's own message already had. A `stack`
+  or `cause` getter that throws falls back to the one line, so `renderError()`
+  cannot throw.
+- **How "from source" and "built" are told apart: the build says so.** Nothing at
+  run time can tell a bundle from the source it came from, and guessing (a
+  `NODE_ENV`, `import.meta.url` inside `node_modules`) is wrong for half of the
+  places an app runs from. So the default is `'stack'` -- what an unbuilt program
+  is owed -- and `sigil build` bakes `'message'` into the entry it generates. It is
+  baked into **`schema.settings`** by a `bake()` function in the generated entry,
+  not into the call to `main()`, so that a command composing another app with
+  `schema: state.schema` runs it under the same answer; it keeps the settings
+  object's prototype (`Object.create()`, not a spread), because a settings object
+  whose values are on one is read the same from both; and the schema's own
+  `settings.crashes` wins over it, as a stated version string does. A `settings`
+  that is not an object is handed on untouched, so `main()` refuses it exactly as
+  it does from source. The entry's own pre-`main()` `errorHandler()` call is told
+  the same answer. An app that bundles an entry of its own is not generated for
+  and says it in its schema. This is also how `sigil package` binaries get it,
+  since they bundle the same entry.
+- **`crashes` in `sigil.json`, top level, and why.** The ticket asked for a
+  setting that overrides the choice; the file is where `locale` already lives,
+  for the same reason (a fact about how the app behaves rather than a bundler
+  knob), and it is baked rather than read, since the runtime cannot read the file.
+  `{ "crashes": "stack" }` is for a tool whose users are developers.
+  Precedence is **schema, then `sigil.json`, then the built default**, which is
+  the version and locale precedent. A typo is refused: `choices` in the config
+  schema, and `resolveSettings()` throws `Expected settings.crashes to be
+  "message" or "stack"` for the runtime's copy, because a typo there would print
+  stacks to people running a built app.
+- **Who reads it.** `main()` resolves it with the other settings and puts it in the
+  per-call slot (`run-output.ts`, read by `runCrashes()` in `output.ts`), so a
+  renderer handed no settings -- `runApp()` reporting a frame that threw,
+  `renderError()` from a REPL -- prints a crash the way `main()` would; and it
+  hands it to `errorHandler()` on `ErrorContext.crashes`, so a custom handler or
+  renderer sees the answer. The order is the context, then `state.settings`, then
+  the run's slot, then `'stack'`. `errorHandlerSetting()`'s salvage got a twin,
+  `salvagedSetting()`, because a `settings` getter that throws must not cost the
+  error being reported (found by an existing test, `should still render when
+  reading the settings is what threw`).
+- **A serialized crash is built the same way.** `--format json` of a built crash is
+  `{ "error": { "message": "<the generic sentence>" } }` with no `name`; from
+  source it is the real message and name and never the stack. `code` is there for
+  any `CLIError` that has one.
+- **The toolchain reports what the file system refused.** A plain `EACCES` out of
+  a command was message-only before and would be a crash now, which a built
+  `sigil` prints as one generic line over a failed `mkdir`. The schema carries a
+  `beforeError` hook (`reportSystemError()` in `packages/cli/src/index.ts`) that
+  replaces an error with both a string `code` and a string `syscall` -- Node's
+  system errors, and nothing else sets both -- with a `CLIError` that keeps it as
+  its `cause`, for every command at once. `escaped()` does the same for what a
+  bundle failed with, rolldown's own report included, since the build failing is the
+  command's answer. And `sigil reference` wraps what loading the app threw, because
+  the app's own invalid declaration is what the person ran it to find out.
+- **What this changes for every app, deliberately.** A plain `throw new Error()`
+  from a `run()` that used to print `Error: message` prints a stack from source and
+  one generic line built. That is the point of the ticket and the one change an
+  upgrader must make: throw a `CLIError` for what a user should read. About a
+  hundred tests asserted `Error: boom\n` for a thrown plain `Error` and were changed
+  to throw a `CLIError`, which is what they meant -- the exceptions are listed in
+  the PR, and the `after-run`, `sigil` and `error-handler` suites are most of them.
+  The two documentation examples `guides.test.ts` runs were the same change.
+- **What is not done.** A custom `Settings.errorHandler` gets the answer on its
+  context and decides for itself, as it always decided everything. `Settings.crashes`
+  is not a `sigil new` question: the default is the answer. A `PromptError` for
+  misuse is the compromise above, which a second class would undo.
 
 ### `:` as a topic separator, a tokenizer alias and nothing more
 

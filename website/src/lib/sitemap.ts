@@ -2,6 +2,7 @@ import { COMPONENTS, COMPONENTS_HREF, componentHref } from './components.ts';
 import { GALLERY_HREF } from './gallery.ts';
 import { markdownPages } from './guides.ts';
 import { lastModified } from './last-modified.ts';
+import { MODULES, MODULES_HREF, moduleHref } from './modules.ts';
 import { guideHref } from './nav.ts';
 import { referenceDocs, referenceFile, referenceHref } from './reference.ts';
 import { absoluteUrl } from './site.ts';
@@ -98,6 +99,27 @@ function components(): Entry[] {
 }
 
 /**
+ * The modules' index and one page per module (SIG-494).
+ *
+ * A module's page is made of the package's README and its built declarations, so
+ * the README's commit date is the one it can honestly claim: it moves when any
+ * module's prose does, which is a date too recent for some pages and never too
+ * old for any. The index is dated by the list that decides what it holds.
+ * `MODULES` is the list the route's `generateStaticParams` reads.
+ */
+function modules(): Entry[] {
+  const dated = (url: string, file: string): Entry => {
+    const modified = lastModified(file);
+    return { url: absoluteUrl(url), ...(modified ? { lastModified: modified } : {}) };
+  };
+
+  return [
+    dated(MODULES_HREF, 'src/lib/modules.ts'),
+    ...MODULES.map((entry) => dated(moduleHref(entry.slug), '../packages/sigil/README.md')),
+  ];
+}
+
+/**
  * The examples gallery: one page, dated by the list that decides what it shows.
  *
  * A recording is a file of its own and changes without the page's source doing
@@ -111,7 +133,7 @@ function gallery(): Entry[] {
 }
 
 /** Every section, in the order its entries are listed. */
-const SECTIONS: readonly (() => Entry[])[] = [home, docs, components, gallery, reference];
+const SECTIONS: readonly (() => Entry[])[] = [home, docs, components, modules, gallery, reference];
 
 /** @returns The entries, absolute and without duplicates. */
 export function sitemapEntries(): Entry[] {

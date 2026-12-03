@@ -50,6 +50,7 @@ import { confirm, PromptError, select } from '../components/prompt.js';
 import { __ } from '../i18n/index.js';
 import { createTerminal, type Terminal } from '../terminal/index.js';
 import type { ParseState } from '../types.js';
+import { CLIError } from '../util/cli-error.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { completionScript, programOf } from './index.js';
 import { detectShell, instructions, shQuote } from './install.js';
@@ -378,7 +379,15 @@ export async function runInstaller(state: ParseState, request: InstallRequest): 
     return 0;
   } catch (e: unknown) {
     if (!(e instanceof PromptError)) {
-      throw e;
+      // what the file system refused while the script was written -- `EACCES` on
+      // the person's own completion directory, `ENOSPC` -- is an answer to what they
+      // asked for, and is told as one rather than crashed on: a built app would
+      // otherwise print the generic line over it (SIG-602). Node's system errors
+      // are the ones with both a string `code` and a string `syscall`
+      const { code, syscall } = (e ?? {}) as { code?: unknown; syscall?: unknown };
+      throw e instanceof Error && typeof code === 'string' && typeof syscall === 'string'
+        ? new CLIError(escapeControls(e.message), { cause: e, code })
+        : e;
     }
 
     // Ctrl-C is not "nobody to ask", and `PromptError` carries `aborted`

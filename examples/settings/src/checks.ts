@@ -7,7 +7,7 @@
  */
 
 import type { Settings } from './account.ts';
-import type { Check } from './form.ts';
+import type { Check } from '@ttylabs/sigil/form';
 
 /** What the login form edits. */
 export interface Login {

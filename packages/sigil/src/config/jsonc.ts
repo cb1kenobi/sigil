@@ -1,4 +1,5 @@
 import { __ } from '../i18n/index.js';
+import { CLIError } from '../util/cli-error.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { LINE_END, lineCounter } from './spans.js';
 
@@ -136,7 +137,7 @@ export function scanJsonc(text: string, what: string): JsoncScan {
         i++;
       }
       if (!closed) {
-        throw new Error(
+        throw new CLIError(
           __`Unterminated string in ${escapeControls(what)} on line ${lineOf(start)}`
         );
       }
@@ -159,7 +160,7 @@ export function scanJsonc(text: string, what: string): JsoncScan {
       if (block) {
         const close = source.indexOf('*/', i + 2);
         if (close === -1) {
-          throw new Error(
+          throw new CLIError(
             __`Unterminated comment in ${escapeControls(what)} on line ${lineOf(start)}`
           );
         }
@@ -199,7 +200,7 @@ export function scanJsonc(text: string, what: string): JsoncScan {
     // would then read as data what this read as a comment, with neither saying so
     if (c === '\u2028' || c === '\u2029') {
       const code = c === '\u2028' ? 'U+2028' : 'U+2029';
-      throw new Error(
+      throw new CLIError(
         __`Unexpected ${code} in ${escapeControls(what)} on line ${lineOf(i)}: JSON allows it only inside a string`
       );
     }
@@ -264,7 +265,7 @@ export function parseJsonc(
     // the split `Invalid JSON: {0}` already takes: a translator gets the
     // sentence and the engine's message arrives as data. Escaped, because that
     // message quotes the text it failed on, which is the file's rather than ours
-    throw new Error(
+    throw new CLIError(
       __`Failed to parse ${escapeControls(what)}: ${escapeControls((e as Error).message)}`
     );
   }

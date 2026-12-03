@@ -41,8 +41,11 @@ export const stylesheet = `
 /**
  * The workload, and the one way to move it.
  *
- * @param {{ processes?: number, cores?: number, churn?: number, seed?: number }} [opts] -
- *   The machine's, which `machine.js` documents.
+ * @param {{ processes?: number, cores?: number, churn?: number, seed?: number, charts?: boolean, table?: boolean }} [opts] -
+ *   The machine's, which `machine.js` documents; `charts`: `false` leaves the
+ *   four charts off the screen, so what is measured is the table alone (SIG-378),
+ *   and `table`: `false` leaves the process table off, so what is measured is the
+ *   charts alone (SIG-379).
  * @returns {import('./measure.js').Workload & { readonly formatted: number }} `App`
  *   is the screen, which takes no props, as a root does, and `sheets` its
  *   stylesheet; `step()` takes the next reading and writes it to everything on
@@ -50,7 +53,7 @@ export const stylesheet = `
  *   change however many signals it writes. `formatted` counts the table's
  *   `format` calls so far.
  */
-export function createStress(opts = {}) {
+export function createStress({ charts: withCharts = true, table: withTable = true, ...opts } = {}) {
   const machine = createMachine(opts);
   const first = machine.step();
 
@@ -80,7 +83,8 @@ export function createStress(opts = {}) {
     return fn(/** @type {number} */ (value));
   };
 
-  const App = () => {
+  /** The four charts' panels, built when the screen has them. */
+  const buildCharts = () => {
     const sparkline = Sparkline({
       ascii: false,
       data: cpu,
@@ -117,6 +121,16 @@ export function createStress(opts = {}) {
       value: () => memory.get().used / memory.get().total,
     });
 
+    return ui`<box class="charts">
+      ${Panel({ ascii: false, class: 'chart-panel', title: () => `cpu · ${cpu.get().at(-1)?.toFixed(0) ?? 0}%` }, sparkline)}
+      ${Panel({ ascii: false, class: 'chart-panel', title: 'network' }, line)}
+      ${Panel({ ascii: false, class: 'chart-panel', title: () => `cores · ${cores.get().length}` }, bars)}
+      ${Panel({ ascii: false, class: 'chart-panel', title: 'memory' }, gauge)}
+    </box>`;
+  };
+
+  /** The process table's panel, built when the screen has it. */
+  const buildTable = () => {
     const table = DataTable({
       ascii: false,
       columns: [
@@ -153,16 +167,14 @@ export function createStress(opts = {}) {
       sort: { column: 'cpu', descending: true },
     });
 
-    return ui`<box class="stress">
-      <box class="charts">
-        ${Panel({ ascii: false, class: 'chart-panel', title: () => `cpu · ${cpu.get().at(-1)?.toFixed(0) ?? 0}%` }, sparkline)}
-        ${Panel({ ascii: false, class: 'chart-panel', title: 'network' }, line)}
-        ${Panel({ ascii: false, class: 'chart-panel', title: () => `cores · ${cores.get().length}` }, bars)}
-        ${Panel({ ascii: false, class: 'chart-panel', title: 'memory' }, gauge)}
-      </box>
-      ${Panel({ ascii: false, class: 'procs', title: () => `processes · ${rows.get().length}` }, table)}
-    </box>`;
+    return Panel(
+      { ascii: false, class: 'procs', title: () => `processes · ${rows.get().length}` },
+      table
+    );
   };
+
+  const App = () =>
+    ui`<box class="stress">${withCharts ? buildCharts() : undefined}${withTable ? buildTable() : undefined}</box>`;
 
   return {
     App,

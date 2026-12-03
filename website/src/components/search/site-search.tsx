@@ -54,9 +54,11 @@ const GROUPS: { kind: Kind; label: string }[] = [
   { kind: 'symbol', label: 'Top Matches' },
   { kind: 'command', label: 'Commands' },
   { kind: 'option', label: 'Options' },
-  // Last: a name's record is a better answer than prose that mentions it, and
-  // a phrase only the guides hold has nothing above it to wait behind.
+  // After the names: a name's record is a better answer than prose that
+  // mentions it, and a phrase only the guides hold has nothing above it to wait
+  // behind. The modules' prose is the same kind of result.
   { kind: 'guide', label: 'Guides' },
+  { kind: 'module', label: 'Modules' },
 ];
 
 /** Mono for what is typed at a prompt, the body face for prose. */

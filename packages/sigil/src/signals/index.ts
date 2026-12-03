@@ -61,6 +61,8 @@ export {
   unowned,
 } from './effect.js';
 
+export { type MakeEffect, resource, type Resource, type ResourceOptions } from './resource.js';
+
 /**
  * The parts of the API the proposal marks as sharp: introspection, the manual
  * watcher, and the escape hatch out of tracking. Reaching for one is a signal

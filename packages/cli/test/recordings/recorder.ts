@@ -114,6 +114,8 @@ export class Recorder {
   /** Virtual milliseconds since the start. */
   #at = 0;
   #app: App | undefined;
+  /** Puts away what the script started: the app, or an inline session. */
+  #end: (() => Promise<void>) | undefined;
   #stopped = false;
   /**
    * Waits, in real time and with the virtual clock held, until what the app asked
@@ -168,14 +170,46 @@ export class Recorder {
     root: () => Element,
     opts: Omit<AppOptions, 'detect' | 'terminal'> = {}
   ): Promise<App> {
-    this.#app = runApp(root, { ...opts, detect: false, terminal: this.term.terminal });
+    const app = runApp(root, { ...opts, detect: false, terminal: this.term.terminal });
+    this.#app = app;
+    this.#end = async () => {
+      app.exit(0);
+      await app.exited;
+    };
+    await this.#boot();
+    return app;
+  }
+
+  /**
+   * Starts something that draws inline rather than taking the screen -- a REPL --
+   * on this terminal.
+   *
+   * @param begin - Starts it on the terminal it is handed, and returns a function
+   * that puts it away, which is called after the recording has stopped.
+   */
+  async startInline(
+    begin: (terminal: TestTerminal['terminal']) => () => Promise<void>
+  ): Promise<void> {
+    this.#end = begin(this.term.terminal);
+    await this.#boot();
+  }
+
+  /** Puts away what the script started. Not recorded: call it after `stop()`. */
+  async end(): Promise<void> {
+    if (this.#end === undefined) {
+      throw new Error('start() the app before using it');
+    }
+    await this.#end();
+  }
+
+  /** What `bootMs` asks for, then the first slice of time. */
+  async #boot(): Promise<void> {
     if (this.bootMs > 0) {
       await new Promise((resolve) => {
         realSetTimeout(resolve, this.bootMs);
       });
     }
     await this.advance(100);
-    return this.#app;
   }
 
   /** Moves the virtual clock on by `ms`, writing an event for each slice that drew something. */
@@ -334,6 +368,8 @@ export interface Script {
   readonly bootMs?: number;
   /** How many colours the terminal has: 1 is sixteen, 2 is 256 and 3 is truecolor. Truecolor unless said. */
   readonly colorLevel?: 1 | 2 | 3;
+  /** Whether it draws inline, in the scrollback, rather than on the alternate screen: the REPL. */
+  readonly inline?: boolean;
   /** Variables the app reads, in place of the process's. */
   readonly env?: Record<string, string | undefined>;
 }
@@ -354,8 +390,7 @@ async function once(script: Script): Promise<string> {
     await script.run(rec);
     rec.stop();
     // not recorded: the app is put away so that nothing it started outlives the recording
-    rec.app.exit(0);
-    await rec.app.exited;
+    await rec.end();
     return rec.cast();
   } finally {
     vi.useRealTimers();
