@@ -30,7 +30,7 @@ describe('Ctrl-C on a real terminal', () => {
     () => {
       const ran = spawnSync(
         bun as string,
-        [join(dir, 'test', 'pty.mjs'), join(dir, 'src', 'index.ts'), state],
+        [join(dir, 'test', 'pty.mjs'), join(dir, 'src', 'index.ts'), state, process.execPath],
         { encoding: 'utf-8', timeout: 60_000 }
       );
 

@@ -53,7 +53,8 @@ greet('node')
 - **A promise a line evaluates to is printed, not waited for**, as in `node`: `Promise.resolve(3)`
   is `Promise { 3 }`. Only an `await` in the line waits, and Ctrl-C ends the wait: the line is abandoned and
   the prompt is back. What it was waiting on is not stopped -- a promise cannot be -- and
-  what it settles with afterwards is not shown.
+  what it settles with afterwards is not shown. (A synchronous loop that follows an `await` in the same line blocks the event loop the
+  key would be heard on, and is ended with Ctrl-\ or `kill`.)
 - **Completion** is the properties of what is before a `.`, own first and then each
   prototype's, with what each holds beside it; a bare name completes from the context's
   globals, earlier declarations and the keywords; `.` at the start of a line completes the
@@ -86,7 +87,7 @@ greet('node')
 | `.exit`  | Leaves                                 |
 
 `.save session.ts` writes every line this session was given, as it was typed, types and all,
-failed ones included, one after another; `.clear` forgets them with the bindings, so the file
+failed ones included and an abandoned one not, one after another; `.clear` forgets them with the bindings, so the file
 is what it takes to get back to where you are. `.load session.ts` runs a file through the
 path typed input takes -- a line that leaves a bracket open is held until it closes -- and
 prints what each line came to, so a file `.save` wrote loads as it was entered. A file is

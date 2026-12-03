@@ -1,7 +1,7 @@
 /**
  * Drives the entry over a real pty, which only Bun can give a child, and prints what it saw.
  *
- *   bun test/pty.mjs ENTRY STATE_DIR
+ *   bun test/pty.mjs ENTRY STATE_DIR NODE
  *
  * It is run by `interrupt.test.ts` and by nothing else. The entry's streams are a real
  * terminal's, so Ctrl-C is the byte the line discipline turns into `SIGINT` and not a
@@ -15,9 +15,9 @@ if (typeof Bun === 'undefined') {
   process.exit(1);
 }
 
-const [entry, state] = process.argv.slice(2);
+const [entry, state, node] = process.argv.slice(2);
 let screen = '';
-const child = Bun.spawn(['node', entry], {
+const child = Bun.spawn([node, entry], {
   cwd: state,
   env: { ...process.env, TERM: 'xterm-256color', XDG_STATE_HOME: state },
   terminal: {

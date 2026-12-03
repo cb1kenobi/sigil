@@ -308,6 +308,24 @@ describe('a line that is waiting', () => {
     }
   });
 
+  it('should not save a line that was abandoned, which a replay would wait on for ever', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'sigil-ts-repl-abandon-'));
+    try {
+      const keys = keyboard();
+      const run = await start({ banner: false, cwd, interrupts: keys.interrupts });
+      await line(run, 'const a = 1');
+      await run.term.press(...'await new Promise(() => {})', KEYS.enter);
+      await vi.waitFor(() => expect(keys.listening).toBe(1));
+      keys.press();
+      await vi.waitFor(() => expect(run.errors).toHaveLength(1));
+      await line(run, '.save s.ts');
+
+      expect(readFileSync(join(cwd, 's.ts'), 'utf-8')).toBe('const a = 1\n');
+    } finally {
+      rmSync(cwd, { force: true, maxRetries: 5, recursive: true });
+    }
+  });
+
   it('should still print what an await came to, and listen for nothing once it has', async () => {
     const keys = keyboard();
     const run = await start({ banner: false, interrupts: keys.interrupts });

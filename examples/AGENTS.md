@@ -2222,9 +2222,17 @@ live region, and what a line prints goes into the scrollback above them.
   stopped** -- a promise cannot be -- so it is handled where it was dropped: what it rejects
   with later is nobody's, and an unhandled rejection from it would end the process. The line
   says `Interrupted: the line is abandoned...` on stderr, which is the second sentence's
-  honesty about the first. A synchronous loop is not this path: `breakOnSigint` in
-  `session.run()` already stops one, and a listener that is installed after the script's
-  synchronous part has run never sees that signal. The source of the signal is a seam
+  honesty about the first. **The listener is installed only where somebody is typing**: over a pipe the default
+  `SIGINT` ends the process, as it did, and not one line of a script. A synchronous loop
+  is not this path: `breakOnSigint` in `session.run()` stops one, and what it throws is an
+  error like any other, except that a `.load` stops at it (`ERR_SCRIPT_EXECUTION_INTERRUPTED`).
+  **Its limit is a known regression and is left**: `breakOnSigint` covers only a script's
+  first synchronous part, so `await 1; for (;;) {}` is a loop after the first `await`, which
+  runs on the event loop it blocks -- a listener there never runs, and it has replaced the
+  default that used to end the process, so Ctrl-C does nothing (Ctrl-\, `SIGQUIT`, or
+  `kill` ends it). Taking the listener away would give back a process that dies on a line
+  that is merely waiting, which is the bug; a watchdog thread to tell the two apart is more
+  machinery than an example is worth. Found by review round 1. The source of the signal is a seam
   (`interrupts`, defaulting to `SIGINT`) because a unit test has no kernel to send one;
   `test/entry.test.ts` sends a real one to a spawned entry, and `test/interrupt.test.ts`
   presses Ctrl-C on a **real pty** through `test/pty.mjs`, run under Bun, which is the only
@@ -2234,7 +2242,7 @@ live region, and what a line prints goes into the scrollback above them.
 
 - **`.save` writes what the session was given and `.load` runs it through the same path
   (SIG-812).** `.save <file>` writes every line run in this session -- as typed, types and
-  all, a held line as the several rows it was, failed lines too, and no dot command -- each
+  all, a held line as the several rows it was, failed lines too, none that was abandoned, and no dot command -- each
   followed by a line break, and replaces the file. That is `node`'s, except that **`.clear`
   forgets the lines with the bindings**: `node` keeps them, and a file that replays lines from
   before a reset reproduces a state nobody is in. The history file is not it: that is every
@@ -2242,8 +2250,8 @@ live region, and what a line prints goes into the scrollback above them.
   joins them with `isContinued()` as Enter would, so a function body over several rows is one
   entry, and runs each through `run()`, the function typed input goes through -- so
   top-level `await` and stripping and the printing are the same, an entry is recorded for
-  `.save`, and Ctrl-C abandons the load at the line it was waiting on and runs none of the
-  rest. A line that throws is printed and the load goes on, which is `node`'s, though a script
+  `.save`, and Ctrl-C abandons the load at the line it was waiting on -- or running, when it is
+  a synchronous loop -- and runs none of the rest. A line that throws is printed and the load goes on, which is `node`'s, though a script
   whose later lines depend on an earlier failure will print more errors. A name is resolved
   from the working directory, a directory or a missing file is said rather than thrown, and
   there is no file name completion. A `.` line in a loaded file is TypeScript like any other

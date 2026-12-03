@@ -166,14 +166,24 @@ export async function startRepl(options: TsReplOptions = {}): Promise<void> {
   async function run(line: string): Promise<boolean> {
     entered.push(line);
     try {
-      const { value } = await interruptible(session.run(line), interrupts, typing);
+      // nobody typing means a pipe, where Ctrl-C is not the REPL's to hear: the default
+      // `SIGINT` ends the process, and a listener would turn that into one abandoned line
+      const { value } = await interruptible(
+        session.run(line),
+        typing ? interrupts : () => () => {},
+        typing
+      );
       writeOut(format(value, level, width));
     } catch (error) {
       if (error instanceof Interrupted) {
+        // a line that was given up is not one to replay
+        entered.pop();
         writeErr('Interrupted: the line is abandoned, and what it was waiting on is not stopped.');
         return true;
       }
       writeErr(error instanceof TypeScriptError ? error.message : formatError(error, level));
+      // `breakOnSigint` stopped a synchronous script: Ctrl-C, which a load does not go on past
+      return (error as { code?: unknown } | null)?.code === 'ERR_SCRIPT_EXECUTION_INTERRUPTED';
     }
     return false;
   }
