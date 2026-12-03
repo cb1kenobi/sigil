@@ -4235,7 +4235,8 @@ the word, and the arrows mirror, so Up goes into the popup and Down comes back o
 | Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise                      |
 
 Ctrl-S is the line's, like Ctrl-R: an app that binds it elsewhere (a save) loses it while an
-embedded `Repl()` has the focus. The rest are the text field's keys. `help: true` lists them under the line, from the
+embedded `Repl()` has the focus, unless it passes `historySearch: false`, which turns both keys
+off together and leaves them to whatever is around the line. The rest are the text field's keys. `help: true` lists them under the line, from the
 same table that dispatches them.
 
 **`highlight`** draws the line as code while it is typed: it takes `TextArea()`'s
@@ -4281,6 +4282,16 @@ completer: async (line, cursor, signal) => {
 far joined by `\n`; `true` opens another line under a `... ` prompt, and the whole is
 one `onSubmit` and one history entry. There is no bracket or quote matching: what a
 finished line is belongs to the language.
+
+**`newline`** names a key that puts a line break in the line where Enter would run it:
+`newline: 'alt+enter'`. The line is cut at the caret and what was before it is held above,
+as `isContinued` holds a row; the whole is still one `onSubmit` and one history entry.
+There is no default, because Shift-Enter is the same byte as Enter in a terminal without the
+Kitty keyboard protocol, and Alt-Enter is an escape and a return, which a terminal can send
+(Terminal.app and iTerm2 only with Option set to act as Meta or Esc+). The key must be one the
+line does not already answer: the first binding wins, so `'enter'` or `'up'` here is never reached.
+Once a line is broken, the rows above are not editable: Up, Down and Backspace do not go back
+into them, and Ctrl-C clears the whole.
 
 **History** is in memory, and `historyFile` keeps it in a file -- `replHistoryFile(name)`
 is where an app's belongs, under the XDG state directory. The file is append-only, one
