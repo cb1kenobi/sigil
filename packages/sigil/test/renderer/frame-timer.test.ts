@@ -105,12 +105,15 @@ describe('asking for a frame', () => {
     expect(b.ran, 'a later request set a second timer').toHaveLength(1);
   });
 
-  it('should be askable again once the timer has run', () => {
+  it('should be askable again once the timer has run, with no begin() in between', () => {
+    // the timer's own callback resets the state, because a frame that returned
+    // early (re-entered while settling) never calls begin()
     const b = build(30);
     b.timer.request();
     vi.advanceTimersByTime(0);
-    b.timer.begin();
+    expect(b.ran).toHaveLength(1);
     b.timer.request();
+    expect(vi.getTimerCount(), 'a fired timer was still counted as pending').toBe(1);
     vi.advanceTimersByTime(30);
     expect(b.ran).toHaveLength(2);
   });

@@ -129,6 +129,22 @@ describe('what a layout leaves behind', () => {
     expect(pass.resized.has(stale), 'a stale entry survived the next layout').toBe(false);
   });
 
+  it('should collect an element whose size nothing has been told about', () => {
+    const root = box({}, text('hello'));
+    root.onLayout = () => false;
+    const backend = canvas(20, 5);
+    const pass = build({}, backend, () => root);
+    pass.layoutInto();
+    expect(pass.resized.has(root), 'the arrange was not handed the set').toBe(true);
+
+    // and through the content-following path, which arranges on its own
+    const following = box({}, text('hello'));
+    following.onLayout = () => false;
+    const auto = build({ autoHeight: true }, canvas(20, 1), () => following);
+    auto.layoutInto();
+    expect(auto.resized.has(following), 'the auto path was not handed the set').toBe(true);
+  });
+
   it('should hand back the one set across calls, which is what the frame reads after', () => {
     const root = text('hello');
     const pass = build({}, canvas(20, 5), () => root);

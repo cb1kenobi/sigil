@@ -1221,12 +1221,14 @@ the entry it belongs to.
     exported, and this imports it as a type, which is the cycle `selection.ts`
     already has.
 
-  **The names survive in `render()`** as aliases of what came out --
-  `requestFrame`, `publishMedia`, `readMedia`, `layoutInto`, `tell`, `report` and
-  the rest -- so every entry in this tree and the others that says "`publishMedia()`
-  does ..." is still a name that can be found in the function it describes, and a
-  reader is sent to the module by the alias's definition. Prose that names where
-  one is written is the thing to update if it moves again.
+  **The names a caller of them uses survive in `render()`** as aliases of what came
+  out -- `requestFrame`, `publishMedia`, `readMedia`, `layoutInto`, `tell`, `report`
+  and the rest of the reporter -- so an entry that says "`publishMedia()` does ..."
+  still names something in the function it describes. What does not survive is
+  what only the module used: `countTree()`, `scheme()`, `motion()`, `refined`,
+  `chosen`, `dueAt` and `scheduled` are written in `frame-stats.ts`, `media.ts` and
+  `frame-timer.ts` now, and prose that names one (this file and `src/components`
+  still say `countTree()`) means that one. It is still correct about what they do.
 
   What stays is deliberate and is the follow-up list rather than an oversight.
   **The failure path** (`fail()`, `release()`, `teardown()`, `unmount()`) touches
@@ -1260,15 +1262,24 @@ the entry it belongs to.
   `clearTimeout` of the replaced timer, `cancel()` leaving `scheduled` set, and
   `begin()` not noting `last` each fail one. In `reporter.ts`: `failTold()` taking
   the last throw instead of the first, `tell()` rethrowing, and `report()` ending its
-  loop at the first throw each fail. **Two survive and are recorded rather than
-  hidden.** `Math.min(offered, ...)` on an auto width is not reached by any
-  input found: the measure is offered `offered` and no fixture came back wider, so
-  the clamp is defence and the test for the screen's height is the one that pins
-  its neighbour. And
-  `reporter.clear()` at the end of `runFrame()` is unobservable from a renderer, as
-  it was before the move: a non-empty `told` means the frame is about to fail, and a
-  renderer that has failed runs no further frame -- so it is declared, the way
-  `frameStats.clear()` is, and pinned on the unit only.
+  loop at the first throw each fail. In `layout-pass.ts`, not handing `arrange()`
+  the `resized` set on either path, and not clearing it, each fail one.
+
+  **What survives is recorded rather than hidden**, because "each sabotaged" would
+  say more than was found. Equivalent or unreachable: `Math.min(offered, ...)` on an
+  auto width, which no input found reaches since the measure is offered `offered`,
+  and `reporter.clear()` at the end of `runFrame()`, which fails the unit test but
+  no renderer one -- as `told = []` was before the move, a non-empty `told` means
+  the frame is about to fail and a failed renderer runs no further frame, so it is
+  declared and pinned on the unit only. **Not pinned by the units, and not pinned
+  before the move either**: in `layout-pass.ts` the second `arrange()` where the
+  arrange reached further than the measure (pinned only by `renderer.test.ts >
+  should still reserve rows for overflow nothing clips`), the re-measure at the
+  settled width, and `offered` ignoring `autoWidth`; in `frame-timer.ts` the
+  `timer.unref()` (pinned by `animation.test.ts`) and the `Math.max(0, ...)` on the
+  delay. A unit that reproduced the first two needs a layout where a row's flexing
+  children wrap differently in their share than in the room they were offered,
+  which is the renderer's fixture and not a thing to rebuild here.
 
 #### Whether the explicit control flow is tolerable, and what the answer is worth
 

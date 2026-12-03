@@ -155,6 +155,15 @@ describe('the scheme chain', () => {
     expect(unnamed.cascade.media.colorScheme).toBe('light');
   });
 
+  it('should put what the user forced above what the terminal said', async () => {
+    vi.stubEnv('SIGIL_COLOR_SCHEME', 'dark');
+    const b = build();
+    b.media.read();
+    await b.media.detect(answering([LIGHT, DA1_REPLY]).router, { background: true });
+    expect(b.cascade.media.colorScheme, 'a reply beat the user').toBe('dark');
+    expect(b.changed).toBe(0);
+  });
+
   it('should let a choice beat the app, and clearing it go back to the app', () => {
     const b = build({ colorScheme: 'dark' });
     b.media.read();
@@ -270,6 +279,17 @@ describe('what a reply may do', () => {
     expect(caps.colorLevel, 'the fixture should have found a raise').toBe(3);
     expect(b.cascade.media.colorLevel).toBe(3);
     expect(b.changed).toBe(0);
+  });
+
+  it('should hold the level the environment named as the floor a reply may not lower', async () => {
+    const b = build({}, { colorLevel: 3 });
+    b.media.read();
+    const caps = await b.media.detect(answering([KITTY, DA1_REPLY]).router);
+    expect(caps.colorLevel, 'a level of three was offered as a raise').toBeUndefined();
+    const named = build({}, { colorLevel: 1 });
+    named.media.read();
+    const asked = await named.media.detect(answering([KITTY, DA1_REPLY]).router, { colorLevel: 3 });
+    expect(asked.colorLevel, "the caller's floor was ignored").toBeUndefined();
   });
 
   it('should publish a scheme that differs, and record one that agrees without a frame', async () => {

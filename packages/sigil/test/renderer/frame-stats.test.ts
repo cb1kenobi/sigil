@@ -105,6 +105,19 @@ describe('recording', () => {
     expect(b.recorder.current?.frame).toBe(3);
   });
 
+  it('should count an element that only the layout moved', () => {
+    const t = tree();
+    const b = build(t.root);
+    b.recorder.record(
+      frame({ update: { layout: new Set([t.first]), paint: new Set([t.row]), restyled: 0 } })
+    );
+    expect(b.recorder.current?.changed).toBe(2);
+    b.recorder.record(
+      frame({ update: { layout: new Set([t.second]), paint: new Set(), restyled: 0 } })
+    );
+    expect(b.recorder.current?.changed, 'a layout-only move was not counted').toBe(1);
+  });
+
   it('should report zero bytes and cells for a frame that painted nothing', () => {
     // the canvas's numbers describe its last present(), which for a quiet frame is
     // some earlier frame's -- so reading them through would call every quiet frame

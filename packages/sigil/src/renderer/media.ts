@@ -209,11 +209,12 @@ export function createMedia(context: MediaContext): Media {
   };
 
   /**
-   * Publishes a media-context change: a full re-match, a layout, a repaint.
+   * Publishes a media-context change: reads it again, then `changed()`.
    *
-   * The same three things a resize does, through the same three calls, because a
-   * capability reply and a resize are the same kind of event -- the answer to a
-   * media query moved. Written once rather than twice for the reason this file
+   * What a change implies -- a full re-match, the animator, a layout, a repaint --
+   * is the renderer's, in the `changed()` it lent, and it is the same for a resize
+   * and for a capability reply because both come through here: the answer to a
+   * media query moved. Written once rather than twice for the reason `render()`
    * already gives about two implementations of one thing: the day they part is
    * the day a late reply restyles and a resize does not, or the other way round.
    */
