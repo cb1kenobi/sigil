@@ -57,7 +57,7 @@ describe('the entry', () => {
         await running.waitFor(/Now talking to sigil-mini/, { timeout: 20_000 });
         await running.press(...'hello', '\r');
         // the reply, streamed over the real clock and drawn as it arrives
-        await running.waitFor(/need no network/, { timeout: 20_000 });
+        await running.waitFor(/network\./, { timeout: 20_000 });
         await running.waitFor(/Enter send/, { timeout: 20_000 });
         await running.press(ctrl('d'));
         const ran = await running;
@@ -121,7 +121,7 @@ describe('the entry', () => {
         await running.press(...'/model sigil-mini', '\r');
         await running.waitFor(/Now talking to sigil-mini/, { timeout: 20_000 });
         await running.press(...'hello', '\r');
-        await running.waitFor(/need no network/, { timeout: 20_000 });
+        await running.waitFor(/network\./, { timeout: 20_000 });
         await running.waitFor(/Enter send/, { timeout: 20_000 });
         await running.press(...'/save', '\r');
         await running.waitFor(/Saved 2 messages to chat\.md/, { timeout: 20_000 });

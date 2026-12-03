@@ -33,13 +33,12 @@ words in your message and nothing else.
 
 ## What the screen shows
 
-- **Bubbles** are as wide as their words, up to four fifths of the window, and are laid
-  out again when it is resized: a code block is folded to the new width and a
-  paragraph wraps to it. Who spoke is said three ways at once, because a cell grid
-  cannot draw a bubble's tail and each one survives where another does not: the **side**
-  it is on, the **border** (cyan for you, grey for the assistant), and a **tint**
-  behind your words, grey in a dark terminal and white in a light one. At colour level 0
-  the tint is gone and the side and the labels are what is left.
+- **Bubbles**: yours is as wide as your words, and the assistant's is four fifths of the
+  window from the first word of a reply, so a reply grows down and nothing beside it
+  moves. Both are laid out again when the window is resized: a code block is folded to
+  the new width and a paragraph wraps to it. Who spoke is said by the **side** a bubble
+  is on and by its **border**, cyan for you and grey for the assistant, with nothing
+  behind the words. At colour level 0 the side and the labels are what is left.
 - **A reply is Markdown**: headings, lists, tables and quotes, and a fenced code
   block highlighted by the language its fence names. It is drawn again every time a
   piece arrives, so a `**` that has not closed yet is two asterisks until it does.

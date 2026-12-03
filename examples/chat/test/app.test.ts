@@ -225,7 +225,7 @@ for (const [syntax, root] of [
     });
 
     describe('a conversation', () => {
-      it('should put your message on the right and the reply on the left, each as wide as its words', async () => {
+      it('should put your message on the right, as wide as its words, and the reply on the left', async () => {
         const chat = await mount(root, { columns: 80 });
         await chat.say('hi there');
 
@@ -233,8 +233,8 @@ for (const [syntax, root] of [
         expect(yours?.lines).toEqual(['hi there']);
         // as wide as the words and the room round them: two for the border, two for the padding
         expect((yours?.right as number) - (yours?.left as number) + 1).toBe('hi there'.length + 4);
-        // against the right edge, with the scrollbar's column and the margin beyond it
-        expect(yours?.right).toBeGreaterThan(70);
+        // against the right edge: the margin, then the scrollbar's column
+        expect(yours?.right).toBe(77);
         // and the reply against the left, one in for the margin
         expect(theirs?.left).toBe(1);
         expect(theirs?.lines.join(' ')).toContain('simulated assistant');
@@ -413,6 +413,35 @@ for (const [syntax, root] of [
         expect(newest(chat.rows())).toContain('message to me');
       });
 
+      it('should hold your bubble against the right edge while a reply streams, on a screen wider than the reply', async () => {
+        // wider than any line of the note or the reply, which is the case where the
+        // transcript's column used to be as wide as its widest bubble: your bubble sat at
+        // that column's edge and slid right with every word the reply added
+        const chat = await mount(root, { columns: 160, pace: 5, rows: 40 });
+        await chat.type('hello there');
+        await chat.press(KEYS.enter);
+
+        const seen = new Set<string>();
+        for (let i = 0; i < 300; i++) {
+          await chat.settle();
+          const [yours, theirs] = bubbles(chat.rows());
+          if (yours !== undefined) {
+            seen.add(`you ${yours.left}-${yours.right}`);
+          }
+          if (theirs !== undefined) {
+            seen.add(`reply ${theirs.left}-${theirs.right}`);
+          }
+          if (chat.screen().includes(KEYS_HINT) && newest(chat.rows()).includes('message to me')) {
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        // one place for each from the first frame to the last: the reply grew down, not
+        // sideways, and your bubble never moved
+        expect([...seen].sort()).toEqual(['reply 1-124', 'you 143-157']);
+      });
+
       it('should keep a word longer than the screen inside its bubble, and every bubble on screen', async () => {
         const chat = await mount(root, { columns: 60, rows: 70 });
         const url = `https://example.com/${'a/very/long/path/'.repeat(8)}index.html`;
@@ -454,17 +483,19 @@ for (const [syntax, root] of [
     });
 
     describe('the colour of a bubble', () => {
-      it('should tint your bubble grey in a dark terminal and white in a light one', async () => {
-        const dark = await mount(root, { colorLevel: 3, colorScheme: 'dark' });
-        await dark.say('hi');
-        const light = await mount(root, { colorLevel: 3, colorScheme: 'light' });
-        await light.say('hi');
+      it('should draw your border in cyan, with nothing behind your words', async () => {
+        for (const colorScheme of ['dark', 'light'] as const) {
+          const chat = await mount(root, { colorLevel: 1, colorScheme });
+          await chat.say('hi');
 
-        // bright black, SGR 100, behind the words in the dark half and white, 47, in the light
-        expect(dark.term.output).toMatch(/(?:^|[;[])100m/);
-        expect(dark.term.output).not.toMatch(/(?:^|[;[])47m/);
-        expect(light.term.output).toMatch(/(?:^|[;[])47m/);
-        expect(light.term.output).not.toMatch(/(?:^|[;[])100m/);
+          const output = chat.term.output;
+          // cyan, SGR 36, in front of a top border
+          expect(output, colorScheme).toMatch(new RegExp(`${ESC}\\[(?:[0-9;]*;)?36m╭`));
+          // and no background at all, of either intensity
+          expect(output, colorScheme).not.toMatch(
+            new RegExp(`${ESC}\\[(?:[0-9;]*;)?(?:4[0-7]|10[0-7])m`)
+          );
+        }
       });
 
       it('should draw no colour at level 0, where the side and the border say who spoke', async () => {

@@ -10,10 +10,11 @@
  * `markdownView()` lays a document out for a width it is told: a code block is folded
  * to it and a table narrowed to it when the tree is built, so a bubble that has to
  * reflow when the window changes is one that builds the document again. The width is
- * the bubble's room, worked out from the transcript's by `bubbleRoom()`, and what
- * `markdownView()` does not fold -- a paragraph -- wraps in the layout at whatever
- * width the bubble ends up with. The two have to agree, which is why one function says
- * what the bubble's maximum is and the stylesheet's `max-width` is the same fraction.
+ * the bubble's room, worked out from the transcript's by `bubbleRoom()`, and the body
+ * is given that width as well, from the first piece of a reply to the last. A body as
+ * wide as what had arrived so far was a bubble that widened with every word of its
+ * first line, which is not how a reply should arrive: it grows down. The stylesheet's
+ * `max-width` is the same fraction, which `bubbleRoom()` stays a column inside.
  */
 
 import type { Assistant } from './chat.ts';
@@ -67,6 +68,8 @@ export function AssistantBody(props: AssistantBodyProps): Element {
     const status = message.status.get();
     const width = bubbleRoom(columns.get());
     untrack(() => {
+      // as wide as the reply will be, so that the bubble grows down and never sideways
+      body.setProp('width', width);
       for (const child of body.children.slice()) {
         child.remove();
       }

@@ -9,15 +9,21 @@
 /**
  * The layout, and the colour of a bubble.
  *
- * A cell grid has no rounded corner with a tail, so a bubble says who spoke three
- * ways at once, and each survives where another does not: **the side** it sits on,
- * which no theme and no colour level can take away; **the border**, in the accent for
- * you and in grey for the assistant; and **a tint** behind your words, which is the one
- * a terminal at colour level 0 drops. The tint is a background, which no role is, so it
- * is declared here the way the framework's own text field declares its: grey in a dark
- * terminal and white in a light one, since index 8 is a slab of dark under dark text on
- * a light background. The bubble's `max-width` is the same fraction `bubbleRoom()` builds
- * a reply's Markdown for.
+ * A cell grid has no rounded corner with a tail, so a bubble says who spoke two ways
+ * at once: **the side** it sits on, which no theme and no colour level can take away,
+ * and **the border**, cyan for you and grey for the assistant. There is no background:
+ * a tint behind your words was tried, and a slab of grey under the text read as a
+ * highlight rather than as a bubble.
+ *
+ * `.messages` grows to the transcript's width, and that is what keeps your bubble still.
+ * The scroll box's content is a row, so a column inside it is as wide as its widest
+ * child unless it grows: `align-items: flex-end` put your bubble against the right edge
+ * of *that*, and every word a reply added to its first line pushed the column, and your
+ * bubble with it, further right until the reply wrapped. An assistant's bubble is as
+ * wide from its first piece as its reply will be wide, for the same reason -- a reply
+ * grows down and never sideways -- and that width is `AssistantBody`'s, which sets it on
+ * the body to what `bubbleRoom()` builds the Markdown for. The `max-width` here is the
+ * same fraction, and holds your bubble to it.
  *
  * `.messages` has a `min-width` of 0, and that is not tidiness. A column is as wide as its
  * widest child's longest word unless it is told it may be narrower, so a URL pasted into a
@@ -31,17 +37,14 @@ export const stylesheet = `
   .header text { white-space: nowrap; flex-shrink: 0 }
   .brand { font-weight: bold }
   .transcript { flex-grow: 1; min-height: 0 }
-  .messages { flex-direction: column; padding: 1 1 0 1; min-width: 0 }
+  .messages { flex-direction: column; flex-grow: 1; padding: 1 1 0 1; min-width: 0 }
   .message { flex-direction: column; margin-bottom: 1 }
   .message-user { align-items: flex-end }
   .message-assistant { align-items: flex-start }
   .note { flex-direction: column; margin-bottom: 1 }
   .bubble { flex-direction: column; max-width: 80%; border: round; padding: 0 1 }
-  .bubble-user { border-color: cyan; background-color: gray }
+  .bubble-user { border-color: cyan }
   .bubble-assistant { border-color: gray }
   .body { flex-direction: column }
   .prompt { flex-direction: column; padding: 0 1 }
-  @media (prefers-color-scheme: light) {
-    .bubble-user { background-color: white }
-  }
 `;

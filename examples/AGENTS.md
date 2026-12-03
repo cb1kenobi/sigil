@@ -2274,27 +2274,36 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   footer says `Replying.` while it runs. Escape stops the reply that is arriving, marks
   it `(stopped)` and goes on to the next; `/clear` empties the queue too, since a
   conversation that is gone has nothing left to answer.
-- **A bubble is a side, a border and a tint, and each is there for the case the others
-  fail in.** A cell grid has no rounded corner with a tail, so the choice was between
-  bordered panels, alignment with a tint, or both by theme, and it is all three at once
-  rather than one picked per theme: the **side** survives colour level 0, a monochrome
-  theme and a screen reader reading rows; the **border** (cyan for you, grey for the
-  assistant) survives a terminal whose theme makes the tint invisible; and the **tint**
-  is the one that is gone at level 0 and reads best where it is. The label above each
-  bubble (`you`, the model's name) is the fourth, for a reader who cannot tell sides
-  apart. The tint is a background and no role is one, so it is the app's own
-  declaration beside the text field's and for its reason (`src/theme`, "a text field"):
-  index 8 in a dark terminal, and white in the light half behind
-  `@media (prefers-color-scheme: light)`, because index 8 is a slab of dark under
-  dark text on a light page. Asserted with SGR 100 and 47 in the bytes for each
-  scheme, and no SGR at all at level 0.
+- **A bubble is a side and a border, with nothing behind the words.** A cell grid has
+  no rounded corner with a tail, so who spoke is said by the **side**, which survives
+  colour level 0, a monochrome theme and a screen reader reading rows, and by the
+  **border**, cyan for you and grey for the assistant. The label above each bubble
+  (`you`, the model's name) is the third, for a reader who cannot tell sides apart. The
+  first version also tinted your bubble, grey in a dark terminal and white in a light
+  one, and Chris asked for it to go: a slab of colour under the words read as a
+  selection rather than as a bubble. `should draw your border in cyan, with nothing
+  behind your words` asserts SGR 36 on your top border and no background SGR at all, in
+  either scheme.
+- **Nothing moves sideways while a reply arrives, and two things had to hold for it.**
+  Chris saw his own bubble slide to the right while a reply streamed in. The scroll
+  box's content is a **row**, so `.messages`, a column inside it, was as wide as its
+  widest child rather than as wide as the transcript, and `align-items: flex-end` put
+  your bubble at the right edge of that column -- which every word on the reply's first
+  line pushed further right, until the line wrapped. It never showed at 80 columns,
+  where the opening note is wider than any bubble; at 160 your bubble moved 35
+  columns. `.messages { flex-grow: 1 }` is the first half. The second is the reply's own
+  bubble, which grew wider with each word for the same reason and is now given its
+  final width, `bubbleRoom()`, as the body's `width` from the first piece, so a reply
+  grows down. `should hold your bubble against the right edge while a reply streams, on
+  a screen wider than the reply` records every position either bubble takes at 160
+  columns and expects one each; removing either half fails it.
 - **A reply is built for a width and built again when the width changes.**
   `markdownView()` folds a code block and narrows a table when it is built, and has no
   view of the layout that learns its width, so `AssistantBody` rebuilds in an effect on
   the text, the status and `columns`, and `columns` is the transcript's content width
   learned from the scroll box's `onResize` -- the editor's preview and the file manager's
-  pane, again. A paragraph wraps in the layout at whatever the bubble ends up with, and
-  the two have to agree: `max-width: 80%` in the sheet and `BUBBLE_SHARE` in
+  pane, again. The body is given that width as well, so a paragraph wraps where the
+  Markdown was built for, and the sheet has to agree: `max-width: 80%` in the sheet and `BUBBLE_SHARE` in
   `src/body.ts` are one fraction written twice, and `bubbleRoom()` takes one more
   column off for the layout's rounding, which is what keeps a code row from being cut at
   the bubble's edge. Rebuilding is the whole message on every piece: a reply here is a
@@ -2441,7 +2450,7 @@ with no VHS; the rest is recorded here.
   length: the first script asked three questions at 100 by 30 and came to 129 kB, over
   the 100 kB the size test allows. The recording is one long reply (the code, which is
   the one that shows highlighting), a `/model` switch through the popup, and a greeting
-  from `sigil-mini`, which answers with its first paragraph: 61 kB at 90 by 26. The
+  from `sigil-mini`, which answers with its first paragraph: 57 kB at 90 by 26. The
   simulated assistant waits on `setTimeout`, so the virtual clock paces it and the real
   `pace` of 25 ms is kept. Checked on Node 22, 24 and 26.
 
