@@ -37,8 +37,8 @@ words in your message and nothing else.
   window from the first word of a reply, so a reply grows down and nothing beside it
   moves. Both are laid out again when the window is resized: a code block is folded to
   the new width and a paragraph wraps to it. Who spoke is said by the **side** a bubble
-  is on and by its **border**, cyan for you and grey for the assistant, with nothing
-  behind the words. At colour level 0 the side and the labels are what is left.
+  is on and by its **border**, cyan for you and grey for the assistant, with your name
+  in cyan above yours and nothing behind the words. At colour level 0 the side and the labels are what is left.
 - **A reply is Markdown**: headings, lists, tables and quotes, and a fenced code
   block highlighted by the language its fence names. It is drawn again every time a
   piece arrives, so a `**` that has not closed yet is two asterisks until it does.

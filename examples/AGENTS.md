@@ -2278,12 +2278,13 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   no rounded corner with a tail, so who spoke is said by the **side**, which survives
   colour level 0, a monochrome theme and a screen reader reading rows, and by the
   **border**, cyan for you and grey for the assistant. The label above each bubble
-  (`you`, the model's name) is the third, for a reader who cannot tell sides apart. The
-  first version also tinted your bubble, grey in a dark terminal and white in a light
-  one, and Chris asked for it to go: a slab of colour under the words read as a
-  selection rather than as a bubble. `should draw your border in cyan, with nothing
-  behind your words` asserts SGR 36 on your top border and no background SGR at all, in
-  either scheme.
+  (`you`, the model's name) is the third, for a reader who cannot tell sides apart, and
+  `you` is in your border's cyan, which Chris asked for: it ties the name to the bubble.
+  The first version also tinted your bubble, grey in a dark terminal and white in a
+  light one, and Chris asked for it to go: a slab of colour under the words read as a
+  selection rather than as a bubble. `should draw your name and your border in cyan,
+  with nothing behind your words` asserts SGR 36 on your name, still in force at the
+  border under it, and no background SGR at all, in either scheme.
 - **Nothing moves sideways while a reply arrives, and two things had to hold for it.**
   Chris saw his own bubble slide to the right while a reply streamed in. The scroll
   box's content is a **row**, so `.messages`, a column inside it, was as wide as its

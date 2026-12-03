@@ -483,14 +483,18 @@ for (const [syntax, root] of [
     });
 
     describe('the colour of a bubble', () => {
-      it('should draw your border in cyan, with nothing behind your words', async () => {
+      it('should draw your name and your border in cyan, with nothing behind your words', async () => {
         for (const colorScheme of ['dark', 'light'] as const) {
           const chat = await mount(root, { colorLevel: 1, colorScheme });
           await chat.say('hi');
 
           const output = chat.term.output;
-          // cyan, SGR 36, in front of a top border
-          expect(output, colorScheme).toMatch(new RegExp(`${ESC}\\[(?:[0-9;]*;)?36m╭`));
+          // cyan, SGR 36, in front of your name, and still in force at the top border
+          // under it: only cursor moves come between the two, since the frame does not
+          // say a colour twice
+          expect(output, colorScheme).toMatch(
+            new RegExp(`${ESC}\\[(?:[0-9;]*;)?36myou(?:[^${ESC}]|${ESC}\\[[0-9]*[A-H])*╭`)
+          );
           // and no background at all, of either intensity
           expect(output, colorScheme).not.toMatch(
             new RegExp(`${ESC}\\[(?:[0-9;]*;)?(?:4[0-7]|10[0-7])m`)

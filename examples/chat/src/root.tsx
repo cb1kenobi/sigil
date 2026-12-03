@@ -36,7 +36,7 @@ function MessageView(props: { chat: Chat; message: Message }): Element {
   if (message.kind === 'user') {
     return (
       <box class="message message-user">
-        <text class="sigil-muted">{whoLabel(message)}</text>
+        <text class="who-user">{whoLabel(message)}</text>
         <box class="bubble bubble-user">
           {linesOf(message.text).map((line) => (
             <text>{line}</text>

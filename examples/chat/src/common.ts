@@ -11,7 +11,8 @@
  *
  * A cell grid has no rounded corner with a tail, so a bubble says who spoke two ways
  * at once: **the side** it sits on, which no theme and no colour level can take away,
- * and **the border**, cyan for you and grey for the assistant. There is no background:
+ * and **the border**, cyan for you and grey for the assistant, with your name above it
+ * in the same cyan. There is no background:
  * a tint behind your words was tried, and a slab of grey under the text read as a
  * highlight rather than as a bubble.
  *
@@ -43,6 +44,7 @@ export const stylesheet = `
   .message-assistant { align-items: flex-start }
   .note { flex-direction: column; margin-bottom: 1 }
   .bubble { flex-direction: column; max-width: 80%; border: round; padding: 0 1 }
+  .who-user { color: cyan }
   .bubble-user { border-color: cyan }
   .bubble-assistant { border-color: gray }
   .body { flex-direction: column }
