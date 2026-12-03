@@ -8,8 +8,7 @@
  * is an app and an owner.
  *
  * What is **not** here is a line editor, a way to draw Markdown or a way to scroll:
- * `createRepl()` is the prompt -- the same editor `Repl()` places, which is what a
- * root holding the controller needs and an element alone cannot give it -- `markdownView()`
+ * `createRepl()` is the prompt -- the same editor `Repl()` places -- `markdownView()`
  * draws a reply, and `ScrollBox` follows the end. This module is the glue between
  * them and a conversation, and the assistant is `assistant.ts`'s.
  */
@@ -112,7 +111,7 @@ export interface Chat {
   readonly model: State<string>;
   /** The scroll box's own `onResize`, which is how the width is learned. */
   onResize(control: ScrollControl): boolean;
-  /** What `createRepl()` returned: the line, whose `element` takes the focus. */
+  /** What `createRepl()` returned: its `element` is the prompt a root places. */
   readonly repl: ReplController;
 }
 

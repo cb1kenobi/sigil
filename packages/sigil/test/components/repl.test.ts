@@ -1831,6 +1831,43 @@ describe('Repl() in a layout', () => {
       input.stop();
     });
 
+    it('should start the rest of the line at the caret, and ask the completer about the whole', async () => {
+      const asked: [string, number][] = [];
+      const { input, picture, term } = layout({
+        completer: (line, cursor) => {
+          asked.push([line, cursor]);
+          return undefined;
+        },
+        newline: 'alt+enter',
+      });
+
+      await term.press(...'abcd', KEYS.left, KEYS.left, KEYS.escape + KEYS.enter);
+      await settle();
+      asked.length = 0;
+      await term.press('X');
+      await settle();
+
+      // the caret is at the start of the new row, so the character lands before the tail
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab', '... Xcd']);
+      expect(asked.at(-1)).toEqual(['ab\nXcd', 4]);
+      input.stop();
+    });
+
+    it('should make a recalled entry an edit, which Up does not throw away', async () => {
+      const history = createHistory();
+      history.add('older');
+      history.add('old');
+      const { input, picture, term } = layout({ history, newline: 'alt+enter' });
+
+      await term.press(KEYS.up, KEYS.left, KEYS.escape + KEYS.enter);
+      await settle();
+      await term.press(KEYS.up);
+      await settle();
+
+      expect(picture().filter((row) => row !== '')).toEqual(['> ol', '... d']);
+      input.stop();
+    });
+
     it('should be the line the history keeps, whole', async () => {
       const history = createHistory();
       const { input, picture, term } = layout({ history, newline: 'alt+enter' });
@@ -1986,6 +2023,41 @@ describe('Repl() in a layout', () => {
 
       expect(asked.length).toBeGreaterThan(0);
       expect(asked.length).toBe(new Set(asked).size);
+      input.stop();
+    });
+
+    it('should ask once per text as a search steps through several matches', async () => {
+      const asked: string[] = [];
+      const history = createHistory();
+      for (const entry of ['fa one', 'fab two', 'fabc three']) {
+        history.add(entry);
+      }
+      const { input, term } = layout({
+        highlight: (text) => {
+          asked.push(text);
+          return lexer(text);
+        },
+        history,
+        isContinued: (text) => text.includes('(') && !text.includes(')'),
+      });
+
+      await term.press(...'f(', KEYS.enter);
+      await settle();
+      await settle();
+      asked.length = 0;
+      // the match changes on every step, and the held rows' text is asked about again
+      // between each: it has to survive them
+      await term.press(CTRL_R, ...'fa');
+      await settle();
+      await term.press(CTRL_R);
+      await settle();
+      await term.press(CTRL_R);
+      await settle();
+      await term.press(CTRL_S);
+      await settle();
+
+      expect(asked).toContain('fabc three');
+      expect(asked.filter((text) => text.startsWith('f(')).length).toBeLessThanOrEqual(1);
       input.stop();
     });
 

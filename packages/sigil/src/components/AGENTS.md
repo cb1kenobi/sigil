@@ -18041,7 +18041,8 @@ is where a schema meets it.
   as two fixed-width texts and lose the accent, or split a joined emoji; found by review round 1
   of SIG-716), which `boundary()` settles for text that is not ASCII. **The dim suggestion is not highlighted**, since it is not what was
   typed and a keyword-coloured ghost reads as a promise. The last **two** texts and their
-  tokens are kept, so a draw that only moved the caret does not ask again (asserted by
+  tokens are kept, least recently **used** first out -- a hit moves to the front, or a search
+  stepping through matches would evict the whole text that never changed -- so a draw that only moved the caret does not ask again (asserted by
   counting), and neither does a history search drawn over held rows (SIG-809): a draw asks
   about the whole text for the rows above the line and, while a search is under way, about the
   entry shown in place of the line, so with one entry each question evicted the other and every
@@ -18066,12 +18067,17 @@ is where a schema meets it.
   and the highlighter see the joined text, as they do for a held row. **There is no default
   key**, because the one that is natural, Shift-Enter, arrives as Enter in a terminal
   without the Kitty protocol and sigil does not read that protocol yet (SIG-854); Alt-Enter,
-  an escape and a return, reaches the line in every terminal. **There is no predicate**: the
+  an escape and a return, is what a terminal can send for it (Terminal.app and iTerm2 only
+  with Option as Meta). **There is no predicate**: the
   chat example used to refuse the key on a command, since a command is one line, and gave
   that up with the workaround -- a command written over several rows is read as words, which
   is what `line.split(/\s+/)` does with a line break, and an app that wants otherwise judges
   the line in `onSubmit()`. `repl()` and `commandRepl()` take it too, since both spread their options into
-  `createRepl()`.
+  `createRepl()`. **A key the line already answers is never reached**, since the first
+  registration wins: `'enter'`, `'tab'`, `'up'` and Ctrl-R are accepted and do nothing.
+  Documented and not refused, the way `promptKeys()` is for every prompt. **Rows above the
+  line are not editable once broken**, as with `isContinued()`: Up, Down and Backspace do not
+  go back into them, and Ctrl-C clears all. Joining rows at Backspace is a follow-up.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw

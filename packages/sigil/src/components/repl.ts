@@ -578,6 +578,9 @@ export function createRepl(props: ReplProps): ReplController {
     }
     const known = highlighted.find((entry) => entry.text === text);
     if (known !== undefined) {
+      // used, so it is the last to go: a search stepping through matches asks about the
+      // whole text again between each, and a first-in-first-out cache would have dropped it
+      highlighted = [known, ...highlighted.filter((entry) => entry !== known)];
       return known.tokens;
     }
     let tokens: (string | undefined)[] | undefined;
