@@ -226,10 +226,21 @@ export function createModel(): Model {
 
   // -- scanning -----------------------------------------------------------------
   /**
+   * What a scan asked for is, from that moment: running, and not failed. The
+   * resource starts its load a frame after the key changed, and `d` and `t` ask
+   * whether a scan is running -- so this is written here, synchronously, and not
+   * by the load, or a delete could be confirmed in the frame between.
+   */
+  const ask = (again: boolean): void => {
+    progress.set(startProgress());
+    failed.set('');
+    status.set(again ? 'Rescanning...' : 'Scanning...');
+  };
+
+  /**
    * The scan, as a resource: a newer request aborts the walk of the one it
-   * replaces, and what an overtaken walk answers is dropped, even from a walk that
-   * never looked at its signal. The held value is the last tree that landed, and
-   * it stays through a scan that fails.
+   * replaces, and what an overtaken walk ends with is dropped. The held value is
+   * the last tree that landed, and it stays through a scan that fails.
    */
   const scanning = createResource(
     () => request.get(),
@@ -237,8 +248,6 @@ export function createModel(): Model {
       const counts = startProgress();
       const started = performance.now();
       progress.set({ ...counts });
-      failed.set('');
-      status.set(again ? 'Rescanning...' : 'Scanning...');
       // the scan writes its counts into one object as it goes, and the screen is
       // told about them a few times a second rather than once per file
       const timer = setInterval(() => {
@@ -251,6 +260,13 @@ export function createModel(): Model {
       try {
         const found = await scanDisk(disk, { progress: counts, signal });
         return { again, found, seconds: ((performance.now() - started) / 1000).toFixed(1) };
+      } catch (err) {
+        // a new error for every scan that fails: the resource tells a reader the
+        // error changed by `Object.is`, so a second failure with the very same
+        // reason would be heard by nobody
+        throw new Error(
+          `Could not scan ${disk.root}: ${err instanceof Error ? err.message : String(err)}`
+        );
       } finally {
         clearInterval(timer);
       }
@@ -264,6 +280,7 @@ export function createModel(): Model {
    * that was pressed.
    */
   const rescan = (again: boolean): void => {
+    ask(again);
     request.set({ again });
   };
 
@@ -302,7 +319,7 @@ export function createModel(): Model {
       return;
     }
     untrack(() => {
-      const message = `Could not scan ${disk.root}: ${err instanceof Error ? err.message : String(err)}`;
+      const message = err instanceof Error ? err.message : String(err);
       failed.set(message);
       status.set('Scan failed');
       // the map says why only where there is no tree to draw; over the last
@@ -319,6 +336,9 @@ export function createModel(): Model {
       untrack(() => progress.set(undefined));
     }
   });
+
+  // the first scan is asked for here, and is the resource's first key
+  ask(false);
 
   // -- what the screen says ---------------------------------------------------
   const totals = (): string => {

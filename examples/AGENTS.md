@@ -1919,12 +1919,21 @@ about where the space went.
   scan stays a `State` and is not the resource's own value, because a delete
   writes it too. Progress is cleared by an effect on `pending()` rather than
   by the load, so a load that was overtaken cannot clear the counts of the one that
-  replaced it. One difference worth knowing: `Scanning...` and the first counts
-  are written when the load starts, which under the renderer is the frame after
-  `rescan()` -- not synchronously. A test that asks for the answer of an
-  overtaken scan to be dropped holds the first scan after its listing, adds a
-  file, replaces it and lets the first go, and fails if the resource's own
-  `aborted` check is removed.
+  replaced it.
+
+  Two things the review of the port found, both pinned. The resource starts its
+  load a frame after the key changes, so what a scan asked for is written by
+  `rescan()` itself (`ask()`: counts, no failure, `Rescanning...`) -- `d` and
+  `t` ask whether a scan is running by `progress`, and with it written by the load
+  a delete could be confirmed, and run, under a scan that had been asked for and
+  not yet begun. And `error()` notifies by `Object.is`, so a disk that fails twice
+  with one error object would be heard once: the load throws a new `Error` of its
+  own each time. A test that an overtaken scan is dropped holds the first scan
+  after its listing, adds a file, replaces it and lets the first go; that scan then
+  ends by finding its signal fired, which is an error, so what the test pins is that
+  the screen says nothing of it -- the walk always looks at the signal, so a scan
+  that answers after being overtaken cannot be made from outside, and the
+  resource's own tests are where that case is.
 
 - **Not done:** renaming and opening files, which the ticket put out of scope; a
   filter by name or kind; the blocks a file holds, as against its length;

@@ -451,13 +451,64 @@ describe('the disk usage visualizer', () => {
   );
 
   it(
-    'should drop the answer of a scan that was overtaken, though it lands after the one that replaced it',
+    'should refuse to delete in the frame after a scan was asked for, before it has started',
+    async () => {
+      // `r` only changes the resource's key; its load starts a frame later. `d`
+      // in that frame must still find a scan running, or a delete runs under it
+      const work = workspace();
+      const m = await mount(work);
+      await m.press(KEYS.down);
+      await m.term.press('r', 'd');
+      await m.settle();
+      expect(m.screen()).not.toMatch(/Delete the directory/);
+      expect(existsSync(join(work, 'media'))).toBe(true);
+      expect(m.calls).toStrictEqual([]);
+      m.app.exit(0);
+    },
+    LONG
+  );
+
+  it(
+    'should say a scan failed each time it does, even for one reason twice',
+    async () => {
+      // a disk that hands back the very same error object: the resource tells a
+      // reader the error changed by `Object.is`, so the model makes its own
+      const work = workspace();
+      let broken = false;
+      const boom = Object.assign(new Error('no such file or directory'), { code: 'ENOENT' });
+      const m = await mount(work, {
+        wrap: (disk): Disk => ({
+          ...disk,
+          stat: async (path) => {
+            if (broken && path === work) {
+              throw boom;
+            }
+            return disk.stat(path);
+          },
+        }),
+      });
+      broken = true;
+      await m.press('r');
+      expect(m.screen()).toMatch(/Scan failed/);
+      await m.press('r');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await frame(m.app);
+      expect(m.screen()).toMatch(/Scan failed/);
+      expect(m.screen()).not.toMatch(/Rescanning/);
+      m.app.exit(0);
+    },
+    LONG
+  );
+
+  it(
+    'should drop what a scan that was overtaken ends with, though it ends after the one that replaced it',
     async () => {
       // the first scan lists the root and is then held, with a listing from before
       // a file was added; `r` starts a second, which lands and shows six files.
-      // The first is let go afterwards, ignoring everything but its own walk, and
-      // answers with five: it is the resource that says that answer is for a scan
-      // nobody wants, and the screen must go on saying what the second found
+      // The first is let go afterwards and ends -- by the walk finding its signal
+      // fired, which is an error -- and it is the resource that says that ending
+      // is for a scan nobody wants: the screen must go on saying what the second
+      // found, and say nothing of a failure
       const work = workspace();
       let first = true;
       let listed!: () => void;
@@ -499,6 +550,7 @@ describe('the disk usage visualizer', () => {
       expect(m.screen()).toMatch(/Rescanned 6 files/);
       expect(m.screen()).toMatch(/in 6 files/);
       expect(m.screen()).not.toMatch(/\bScanned 5 files/);
+      expect(m.screen()).not.toMatch(/Scan failed|Could not scan/);
       m.app.exit(0);
     },
     LONG
