@@ -48,8 +48,9 @@ greet('node')
   global and not a `const`, so it can be assigned to and declared again. A `function` is
   hoisted, a `var` in a block or a loop is kept, a pattern may nest (`{ a: { b } }`), and
   the line's value is its last expression, as it is in `node` -- `const x = await p; x + 1`
-  prints the sum, and `const x = await p` prints `undefined`. One difference is left: a
-  `var` that is never reached is not declared, where `node` declares it `undefined`.
+  prints the sum, and `const x = await p` prints `undefined`. What is left is
+  different from `node`: a `var` that is never reached is not declared, a function declared
+  in a block is not a global, and a last expression that follows a block's `}` has no value.
 - **A promise a line evaluates to is printed, not waited for**, as in `node`: `Promise.resolve(3)`
   is `Promise { 3 }`. Only an `await` in the line waits, and an `await` on a promise that never
   settles ends the process with the warning Node gives for one, since nothing is left to keep it

@@ -2056,7 +2056,7 @@ live region, and what a line prints goes into the scrollback above them.
 
 - **It is the gallery's first inline example, and not a demo.** The ticket's choice was
   here or `demos/`. A demo is one idea in one file with nothing to test, and this is
-  eight modules and eighty tests whose point is that `repl()` carries a whole program
+  eight modules and a suite whose point is that `repl()` carries a whole program
   -- which is the claim the gallery exists to make. What it costs is the contract: every
   rule above is about an app that takes the screen, and the example has no root
   component, no alternate screen and nothing to refuse piped (piped it **reads lines**,
@@ -2186,7 +2186,25 @@ live region, and what a line prints goes into the scrollback above them.
     is `undefined`), and so does one that ends in a statement that is not an expression
     (`if`, `for`). Not every ambiguity is the engine's to settle: `x\n(y)` and `x\n-1` are
     one statement to a parser and two to a start list, and the start list refuses a next line
-    that begins with a character that continues one (`CONTINUES`) rather than asking.
+    that begins with a character that continues one (`CONTINUES`) rather than asking. It also
+    refuses a start straight after a head that has no body yet (`takesStatement()`: `if (x)`,
+    `for (...)`, `while (x)`, `else`, `do`), which the engine would accept -- `for (u of us)\nreturn
+    (hits.push(u))` compiles, and runs the loop once (found by review round 1) -- so it is the
+    one place a compile does not say whether a start is real. The start is read off the code
+    and not the skeleton, which has blanked a string, a template and a regular expression the
+    last statement may begin with, and a comment after the last `;` is not part of it
+    (`Scan.comments`). **The value is boxed**, `{ value: expr }`, as `run()` boxes
+    everything: a promise that is the last expression is a value to print, as in `node`, and
+    not something to wait for. **A rewritten pattern starts with a `;`**, because it begins
+    with a bracket and the line above, with no `;` of its own, would take it for a call or an
+    index (`pp = await p\n[a, b] = pp`); not after a head that wants a body, where it would
+    be the body.
+  - **What is left, and is different from `node`:** a last statement that follows a block's
+    `}` on the same or the next line (`for (...) {} x`) has no value, since a block's end is
+    not a start; a trailing `{ x }` is an object and not a block; a function declared in a
+    block is not a global; and a `var` in a block that is a `case` clause's own (`case 1: {
+    var x }`) is left to the wrapper, the brace after a `:` being read as not-a-block. Each is
+    the safe direction to be wrong in. A `var` that is never reached is not declared.
   - **A `function` at the top level is hoisted.** Its assignment goes to the front of the
     body, since a declaration is there before the line runs: `r = await f(); function f() {}`
     printed a `TypeError`. A class is not moved, because it is not there before the line
@@ -2246,7 +2264,12 @@ live region, and what a line prints goes into the scrollback above them.
   `foo(,)`), so what is read is **its position**: the error's stack is the line it is on and,
   under it, a row of `^` at the character it did not accept -- and **no such row where the
   text ran out**, since there is no character to point at. `strip()` keeps that error as the
-  `cause` of the `SyntaxError` it throws, and `ranOut()` reads it. It is the format of an
+  `cause` of the `SyntaxError` it throws, and `ranOut()` reads it -- the caret row is looked for
+  in every row before the error's own header, since an error after the first row is printed
+  with the row above it first. A text that starts with a `{` is read both ways, as a block and
+  as an object (`(` and the text), and is held if it ran out as either: the stripper reads
+  `{ a: 1, b: {` as a block and reports its error at a character, and `compile()` reads it as
+  the object it is. It is the format of an
   experimental feature, and a Node that prints it differently reads as "ran out", which is
   the old behavior: the line is held. Pinned by the cases above in `test/session.test.ts`,
   with `foo(1` and `foo(await x,` among those that must still hold.

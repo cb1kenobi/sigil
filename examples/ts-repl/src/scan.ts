@@ -26,6 +26,8 @@ export interface Scan {
   readonly depth: readonly number[];
   /** Whether the code ends inside a template literal or a block comment. */
   readonly unfinished: boolean;
+  /** Where each comment is, which the skeleton cannot tell from a string. */
+  readonly comments: readonly { readonly start: number; readonly end: number }[];
 }
 
 /** Tokens whose characters are not code. */
@@ -52,12 +54,16 @@ function closes(text: string, quote = '`'): boolean {
  */
 export function scan(code: string, lang = 'ts'): Scan {
   const chars = code.split('');
+  const comments: { start: number; end: number }[] = [];
   let unfinished = false;
   for (const span of highlightCode(code, lang)) {
     if (!BLANK.has(span.token)) {
       continue;
     }
     const text = code.slice(span.start, span.end);
+    if (span.token === 'comment') {
+      comments.push({ end: span.end, start: span.start });
+    }
     for (let i = span.start; i < span.end; i++) {
       if (chars[i] !== '\n') {
         chars[i] = ' ';
@@ -99,7 +105,7 @@ export function scan(code: string, lang = 'ts'): Scan {
       depth.push(open);
     }
   }
-  return { depth, open, skeleton, unfinished };
+  return { comments, depth, open, skeleton, unfinished };
 }
 
 /**
@@ -135,13 +141,14 @@ export function literalEndingAt(
       while (open > 0 && /\s/.test(code.charAt(open - 1))) {
         open--;
       }
-      // `f(42)` and `a[0](42)` are calls, and what is in the parentheses is an argument
+      // `f(42)`, `a[0](42)`, `f?.(42)`, `f<T>(42)`, `f!(42)` and `function () {}(42)` are calls, and
+      // what is in the parentheses is an argument
       let before = open - 1;
       while (before > 0 && /\s/.test(code.charAt(before - 1))) {
         before--;
       }
       const prior = code.charAt(before - 1);
-      return code.charAt(open - 1) === '(' && !/[\p{ID_Continue}$)\]]/u.test(prior)
+      return code.charAt(open - 1) === '(' && !/[\p{ID_Continue}$)\].>!}]/u.test(prior)
         ? { start: open - 1, value: found.value }
         : undefined;
     }
@@ -201,8 +208,14 @@ function ranOut(error: unknown): boolean {
     return !(error instanceof TypeScriptError);
   }
   const cause = error.cause as { stack?: string } | undefined;
-  const rows = (cause?.stack ?? '').split('\n');
-  return !(/^:\d+$/.test(rows[0] ?? '') && /^\s*\^+\s*$/.test(rows[2] ?? ''));
+  // what is printed before the error's own line: `:2`, the line before the one it is on where
+  // there is one, that line, and under it the carets. A line of nothing but `^` in the code
+  // would read as one; it is not worth a second reading of the text to tell
+  const stack = cause?.stack ?? '';
+  const end = stack.indexOf('\n\nSyntaxError');
+  const shown = end < 0 ? stack : stack.slice(0, end);
+  const rows = shown.split('\n');
+  return !(/^:\d+$/.test(rows[0] ?? '') && rows.slice(1).some((row) => /^\s*\^+\s*$/.test(row)));
 }
 
 /**
@@ -229,12 +242,19 @@ export function isContinued(text: string): boolean {
   if (found.open <= 0) {
     return false;
   }
-  try {
-    strip(text);
-    return false;
-  } catch (error) {
-    return ranOut(error);
+  // `{ a: 1, b: {` is an object to the evaluator and a block to the stripper, which reads
+  // the error in it at a character; it is held if it is unfinished as either
+  const readings = text.trimStart().startsWith('{') ? [text, `(${text}`] : [text];
+  let held = false;
+  for (const reading of readings) {
+    try {
+      strip(reading);
+      return false;
+    } catch (error) {
+      held ||= ranOut(error);
+    }
   }
+  return held;
 }
 
 /** A declaration at the start of a statement at the top level. */
@@ -313,7 +333,7 @@ const BLOCK_HEAD = /(?:^|[^\p{ID_Continue}$.])(?:if|for|while|switch|catch|with)
 
 /** Whether the brace at an index opens a block, as opposed to a function, a class or an object. */
 function opensBlock(found: Scan, at: number): boolean {
-  const { depth, skeleton } = found;
+  const { skeleton } = found;
   const before = skeleton.slice(0, at).trimEnd();
   if (before === '' || /[;{}]$/.test(before) || BLOCK_WORD.test(before)) {
     return true;
@@ -322,16 +342,45 @@ function opensBlock(found: Scan, at: number): boolean {
     // `=>` is a function, and `=`, `(`, `,`, `:` and a name are an object, a class or a function
     return false;
   }
-  // the `(` this `)` closes is the nearest one before it at its own depth
-  let open = before.length - 1;
+  const head = skeleton.slice(0, openOf(found, before.length - 1)).trimEnd();
+  return BLOCK_HEAD.test(head) || FOR_AWAIT.test(head);
+}
+
+/** The `(` a `)` closes: the nearest one before it at its own depth. */
+function openOf(found: Scan, close: number): number {
+  let open = close;
   while (
     open >= 0 &&
-    !(skeleton.charAt(open) === '(' && depth[open] === depth[before.length - 1])
+    !(found.skeleton.charAt(open) === '(' && found.depth[open] === found.depth[close])
   ) {
     open--;
   }
-  const head = skeleton.slice(0, open).trimEnd();
-  return BLOCK_HEAD.test(head) || /(?:^|[^\p{ID_Continue}$.])for\s+await$/u.test(head);
+  return open;
+}
+
+const FOR_AWAIT = /(?:^|[^\p{ID_Continue}$.])for\s+await$/u;
+
+/** The keywords whose head, or word, is followed by a statement and not a block. */
+const STATEMENT_HEAD = /(?:^|[^\p{ID_Continue}$.])(?:if|for|while|with)$/u;
+
+/**
+ * Whether what is before a place is the head of a statement that has not got its body yet:
+ * `if (x)`, `for (...)`, `while (x)`, `else` and `do`. A statement that starts there is that
+ * body, which a line break after the head does not end.
+ *
+ * @param found - The scan of the code.
+ * @param at - A place in it.
+ */
+export function takesStatement(found: Scan, at: number): boolean {
+  const before = found.skeleton.slice(0, at).trimEnd();
+  if (/(?:^|[^\p{ID_Continue}$.])(?:else|do)$/u.test(before)) {
+    return true;
+  }
+  if (!before.endsWith(')')) {
+    return false;
+  }
+  const head = found.skeleton.slice(0, openOf(found, before.length - 1)).trimEnd();
+  return STATEMENT_HEAD.test(head) || FOR_AWAIT.test(head);
 }
 
 /** Where a `var` is, and not the `var` of a property called that, nor a longer name. */

@@ -22,7 +22,15 @@
  * where `node` declares it `undefined`.
  */
 
-import { bodyOf, declarations, indexOfTop, nestedVars, patternNames, scan } from './scan.ts';
+import {
+  bodyOf,
+  declarations,
+  indexOfTop,
+  nestedVars,
+  patternNames,
+  scan,
+  takesStatement,
+} from './scan.ts';
 import type { Declaration, Scan } from './scan.ts';
 import vm from 'node:vm';
 
@@ -122,16 +130,23 @@ export function lift(js: string): string {
           : `${text} = undefined`;
       })
       .join(', ');
+    // a pattern starts with a bracket, which the line above would take as a call or an index
+    // were it not ended: a `;` first, unless what is before is a head that wants its body
+    const pattern = wrapped || rest.trimStart().startsWith('[');
+    const wantsBody =
+      declaration.nested === true &&
+      (takesStatement(found, declaration.start) ||
+        found.skeleton.slice(0, declaration.start).trimEnd().endsWith('('));
     edits.push({
       at: declaration.start,
       remove: declaration.end - declaration.start,
-      text: wrapped ? `(${body})` : body,
+      text: `${pattern && !wantsBody ? ';' : ''}${wrapped ? `(${body})` : body}`,
     });
   }
   // the value is the last statement, if that is an expression: tried from the latest start
   // back, since a statement can run over lines and the engine says which start is a real one
-  for (const start of statementStarts(found, tops)) {
-    const expression = js.slice(start).replace(/[\s;]+$/, '');
+  for (const start of statementStarts(js, found, tops)) {
+    const expression = js.slice(start, codeEnd(js, found)).replace(/[\s;]+$/, '');
     if (expression === '') {
       continue;
     }
@@ -139,12 +154,28 @@ export function lift(js: string): string {
       // the last statement is a declaration, and that has no value
       break;
     }
-    const source = compose(js, edits, hoisted, start, `\nreturn (\n${expression}\n)`);
+    // boxed, as `run()` boxes every value: a promise that is the value is not to be waited for
+    const source = compose(js, edits, hoisted, start, `\nreturn { value: (\n${expression}\n) }`);
     if (source !== undefined && compiles(source)) {
       return source;
     }
   }
   return compose(js, edits, hoisted, js.length, '') ?? js;
+}
+
+/** Where the code ends, not counting the comments, white space and `;` that trail it. */
+function codeEnd(js: string, found: Scan): number {
+  let end = js.length;
+  for (;;) {
+    while (end > 0 && /[\s;]/.test(js.charAt(end - 1))) {
+      end--;
+    }
+    const comment = found.comments.find((one) => one.end === end);
+    if (comment === undefined) {
+      return end;
+    }
+    end = comment.start;
+  }
 }
 
 /** Whether some code is a function's body, which is all that is asked of it here. */
@@ -195,15 +226,23 @@ function compose(
  * @param found - The scan of the code.
  * @param tops - The declarations at the top level.
  */
-function statementStarts(found: Scan, tops: readonly Declaration[]): number[] {
+function statementStarts(js: string, found: Scan, tops: readonly Declaration[]): number[] {
   const { depth, skeleton } = found;
   const starts = new Set<number>([0]);
+  // read off the code and not the skeleton, which has blanked a string, a template and a
+  // regular expression a statement may begin with
   const after = (index: number): number => {
     let at = index;
-    while (at < skeleton.length && /\s/.test(skeleton.charAt(at))) {
-      at++;
+    for (;;) {
+      while (at < js.length && /\s/.test(js.charAt(at))) {
+        at++;
+      }
+      const comment = found.comments.find((one) => one.start === at);
+      if (comment === undefined) {
+        return at;
+      }
+      at = comment.end;
     }
-    return at;
   };
   for (let i = 0; i < skeleton.length; i++) {
     const char = skeleton.charAt(i);
@@ -212,7 +251,12 @@ function statementStarts(found: Scan, tops: readonly Declaration[]): number[] {
     }
     const at = after(i + 1);
     // `x\n.y()` and `a +\nb` are one statement over two lines
-    if (at < skeleton.length && (char === ';' || !CONTINUES.test(skeleton.slice(at)))) {
+    // `for (x)\nbody` and `else\nbody` are one statement over two
+    if (
+      at < js.length &&
+      !takesStatement(found, at) &&
+      (char === ';' || !CONTINUES.test(js.slice(at)))
+    ) {
       starts.add(at);
     }
   }
@@ -223,7 +267,7 @@ function statementStarts(found: Scan, tops: readonly Declaration[]): number[] {
   }
   // a long line is not searched all the way back: it is the end of it that is the value
   return [...starts]
-    .filter((at) => at < skeleton.length)
+    .filter((at) => at < js.length)
     .sort((a, b) => b - a)
     .slice(0, 40);
 }

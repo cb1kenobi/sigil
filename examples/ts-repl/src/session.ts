@@ -325,7 +325,7 @@ export function createSession(options: SessionOptions = {}): Session {
     const body = js.replace(/[\s;]+$/, '');
     const asynchronous = (): { async: vm.Script } | undefined => {
       for (const make of [
-        ...(declaresFunction ? [] : [() => `(async () => (\n${body}\n))()`]),
+        ...(declaresFunction ? [] : [() => `(async () => ({ value: (\n${body}\n) }))()`]),
         () => `(async () => {\n${lift(js)}\n})()`,
       ]) {
         const source = make();
@@ -442,7 +442,10 @@ export function createSession(options: SessionOptions = {}): Session {
       // to wait for: returned from an async function it would be adopted, and one that never
       // settles would end the process
       if ('async' in script) {
-        return { value: await run(script.async) };
+        // a line with no value to return comes back with none
+        return (
+          ((await run(script.async)) as { value: unknown } | undefined) ?? { value: undefined }
+        );
       }
       const value = run(script);
       // only a line that ran: one that failed may not have declared what it names

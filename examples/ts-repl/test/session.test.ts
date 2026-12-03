@@ -85,6 +85,16 @@ describe('running a line', () => {
     });
   });
 
+  describe('a declaration of a pattern after a line that has no semicolon', () => {
+    it('should not be taken for a call or an index of the line above', async () => {
+      await evaluate('const pp = await Promise.resolve([1, 2])\nconst [a1, b1] = pp');
+      await evaluate('const oo = await Promise.resolve({ k: 1 })\nconst { k } = oo');
+      await evaluate('if (await Promise.resolve(true)) var [c1] = [9]\nelse var [c2] = [0]');
+
+      expect(await evaluate('[a1, b1, k, c1]')).toEqual([1, 2, 1, 9]);
+    });
+  });
+
   describe('the value of a line that has an await', () => {
     it('should print the last expression after a declaration, as node does', async () => {
       expect(await evaluate('const one = await Promise.resolve(1); one + 1')).toBe(2);
@@ -122,6 +132,41 @@ describe('running a line', () => {
       expect(
         await evaluate('const items = await Promise.resolve([1]); for (const n of items) n')
       ).toBeUndefined();
+    });
+
+    it.each([
+      ['a string', 'const s1 = await Promise.resolve("ab"); "x" + s1', 'xab'],
+      ['a regular expression', 'const s2 = await Promise.resolve("ab"); /a/.test(s2)', true],
+      ['a template', 'const n3 = await Promise.resolve(3); `total: ${n3}`', 'total: 3'],
+      ['a string alone', 'const q4 = await Promise.resolve(3); "done"', 'done'],
+      ['a comment after the `;`', 'const c5 = await Promise.resolve(5); c5; // done', 5],
+      ['a comment on its own line', 'const c6 = await Promise.resolve(6)\n// next\nc6 * 2', 12],
+    ])(
+      'should print the value of a last statement that begins with %s',
+      async (_, line, expected) => {
+        expect(await evaluate(line)).toBe(expected);
+      }
+    );
+
+    it('should keep the body of a loop or a branch with no braces, which a line break does not end', async () => {
+      await evaluate(
+        'var hits = []; const us = await Promise.resolve([1, 2, 3])\nfor (const u of us)\n  hits.push(u)'
+      );
+      await evaluate('var n2 = 0; const lim = await Promise.resolve(3)\nwhile (n2 < lim)\n  n2++');
+
+      expect(await evaluate('hits')).toEqual([1, 2, 3]);
+      expect(await evaluate('n2')).toBe(3);
+      expect(
+        await evaluate('const w = await Promise.resolve(0)\nif (w)\n  1\nelse\n  2')
+      ).toBeUndefined();
+    });
+
+    it('should print a promise that is the value, and not wait for it', async () => {
+      const promise = (await session.run('const aa = await 1; Promise.resolve(3)')).value;
+      const never = (await session.run('const bb = await 1; new Promise(() => {})')).value;
+
+      expect(types.isPromise(promise)).toBe(true);
+      expect(types.isPromise(never)).toBe(true);
     });
 
     it('should return the value of a function called after it is declared', async () => {
@@ -450,8 +495,22 @@ describe('where a line is not finished', () => {
     ['a regular expression after a paren and a stray word', 'if (ok) /\\(/.test(s) foo bar'],
     ['a regular expression after a paren and a stray number', 'while (i--) /[(]/.exec(s) 1 2'],
     ['a bracket that is closed and one that is not mended by a row', 'foo(1 2'],
+    ['an error on the second row', 'const a = 1\nif (ok) /\\(/.test(s) foo bar'],
+    ['an error inside a body', 'function f() {\n  if (ok) /\\(/.test(s) foo bar\n}'],
+    ['an error after an open bracket', 'foo(\n  1 2'],
   ])('should run %s, so the error is shown rather than the prompt held', (_, text) => {
     expect(isContinued(text)).toBe(false);
+  });
+
+  // the stripper reads a brace as a block, and its error in an object is at a character
+  it.each([
+    ['an object on a line', '{ a: 1, b: {'],
+    ['an object over rows', '{\n  a: 1,\n  b: {'],
+    ['a json paste', '{ "name": "x", "deps": {'],
+    ['an object with an array', '{ a: 1, b: ['],
+    ['a block', '{ let a = 1;\n  foo('],
+  ])('should continue on %s that starts with a brace', (_, text) => {
+    expect(isContinued(text)).toBe(true);
   });
 });
 
@@ -781,6 +840,10 @@ describe('a primitive literal before the dot', () => {
     ['a number and its decimal point', '42.'],
     ['a call with a number for an argument', 'f(42).'],
     ['a call of what a call returned', 'f()(42).'],
+    ['an optional call', 'f?.(42).'],
+    ['a call with a type argument', "f<string>('abc')."],
+    ['a call of a non-null name', "f!('abc')."],
+    ['a call of a function expression', "x = function () {}('abc')."],
     ['an index', 'a[0].'],
     ['a tagged template, which is a call', 'tag`abc`.'],
     ['a template with a substitution, which is not read', '`a${1}`.'],
