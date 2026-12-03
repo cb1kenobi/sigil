@@ -61,6 +61,7 @@ import {
   installComment,
   shQuote,
 } from './install.js';
+import { liveQuery } from './query.js';
 import { asksApp, type CompletionCommand, type CompletionSpec } from './spec.js';
 import { LIVE_MARKER } from './typed.js';
 
@@ -205,6 +206,25 @@ function valueArms(spec: CompletionSpec, takes: string, cands: string, live: str
   return spec.commands.map((cmd) => valueArm(cmd, takes, cands, live)).join('');
 }
 
+/**
+ * What a script does after asking the app for an option's value.
+ *
+ * `0` is values offered and the answer is done. `2` is an answer with nothing to
+ * offer, and goes to files at once rather than to the baked-in list, which the
+ * app's answer replaces. Anything else is no answer, and falls through to the
+ * baked-in list.
+ */
+function askArm(live: string, pre: string): string {
+  return `      if (( ${live} )); then
+        ${pre}_ask "$cur"
+        case $? in
+          (0) return 0 ;;
+          (2) _files && return 0; return 1 ;;
+        esac
+      fi
+`;
+}
+
 /** The paths where a positional argument has a `complete` source. */
 function liveArgPatterns(spec: CompletionSpec): string {
   return spec.commands
@@ -240,20 +260,22 @@ ${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  e
   return 1
 }
 
-# asks the app what the word under the cursor takes, for a slot whose values come
+${liveQuery(pre, q)}# asks the app what the word under the cursor takes, for a slot whose values come
 # from its own data (a \`complete\` source), and adds what it says. $1 is the word
 # as typed. The words go as typed and as one line, so the app reads it the way it
-# reads a REPL's. Anything but a clean answer -- the program not found, a
-# source that threw or was slow, a slot with no source at the cursor -- is a
-# non-zero status, and the caller offers what was baked in instead. Nothing the
-# app writes to stderr reaches the prompt
+# reads a REPL's. The status says what the caller does next: 0 is values offered,
+# 1 is no answer -- the program not found, a source that threw or was slow, a
+# slot with no source at the cursor -- and the caller offers what was baked in
+# instead, and 2 is an answer that left nothing to offer, empty or matching nothing
+# typed, which is files, as it is for a baked-in list that matches nothing. Nothing
+# the app writes to stderr reaches the prompt
 ${pre}_ask() {
-  local out
-  local -a vals typed
+  local out line val
+  local -a vals pairs typed
   # one argument, joined by a space, and attached: a word of it that looks like
   # an option is then the app's to read as part of a line and not \`completion\`'s
   typed=("\${(@)words[2,CURRENT-1]}" "$1")
-  out=$(${q} completion "--live=\${(j: :)typed}" 2>/dev/null </dev/null) || return 1
+  out=$(${pre}_query "\${(j: :)typed}") || return 1
   vals=("\${(@f)out}")
   # only what follows the marker is the answer: a stdout without it is not one, and
   # what a source or a hook printed before it is not part of it. stdin is /dev/null, so a
@@ -262,8 +284,23 @@ ${pre}_ask() {
   (( mark )) || return 1
   vals=("\${(@)vals[mark+1,-1]}")
   vals=("\${(@)vals:#}")
-  if (( \${#vals} )); then compadd -- "\${(@)vals}"; fi
-  return 0
+  # \`_describe\` and not \`compadd\`, so a value is a candidate of the \`values\` tag like
+  # a baked-in one and follows the user's group and tag styles. A line is the value,
+  # then a tab and its description if it has one. The value is escaped the way
+  # \`_describe\` reads a name, because a bare \`:\` would end it there
+  pairs=()
+  for line in "\${(@)vals}"; do
+    val=\${line%%$'\\t'*}
+    val=\${val//\\\\/\\\\\\\\}
+    val=\${val//:/\\\\:}
+    if [[ $line == *$'\\t'* ]]; then
+      pairs+=("$val:\${line#*$'\\t'}")
+    else
+      pairs+=("$val")
+    fi
+  done
+  if (( \${#pairs} )) && _describe -t values value pairs; then return 0; fi
+  return 2
 }
 
 `
@@ -388,7 +425,7 @@ ${asks ? `  local ${live}=0\n` : ''}  local ${next}=''
       # *last* one, so the matcher saw \`b\` where bash's \`\${cur#*=}\` sees
       # \`a=b\`. The option's own length is exact and needs no pattern quoting
       compset -p $(( \${#opt} + 1 ))
-${asks ? `      # after the prefix is off, so what the app says is matched against the value\n      if (( ${live} )) && ${pre}_ask "$cur"; then\n        return 0\n      fi\n` : ''}      if (( \${#${cands}} )); then
+${asks ? `      # after the prefix is off, so what the app says is matched against the value\n${askArm(live, pre)}` : ''}      if (( \${#${cands}} )); then
         _describe -t values value ${cands} && return 0
       fi
       _files && return 0
@@ -407,7 +444,7 @@ ${asks ? `      # after the prefix is off, so what the app says is matched again
   if [[ $prev == -* ]]; then
     ${pre}_optval "$${path}" "$prev"
     if (( ${takes} )); then
-${asks ? `      if (( ${live} )) && ${pre}_ask "$cur"; then\n        return 0\n      fi\n` : ''}      if (( \${#${cands}} )); then
+${asks ? askArm(live, pre) : ''}      if (( \${#${cands}} )); then
         _describe -t values value ${cands} && return 0
       fi
       _files && return 0
@@ -430,10 +467,16 @@ ${
   asks
     ? `  # the app's answer replaces the baked-in values where it gives one, because it
   # knows which positional the cursor is at and the baked-in list is every
-  # argument's together
-  if ${pre}_arglive "$${path}" && ${pre}_ask "$cur"; then
+  # argument's together. An answer with nothing to offer is neither added nor
+  # replaced by the baked-in list, and falls to files below
+  local -i ${pre}_rc=1
+  if ${pre}_arglive "$${path}"; then
+    ${pre}_ask "$cur"
+    ${pre}_rc=$?
+  fi
+  if (( ${pre}_rc == 0 )); then
     ${pre}_added=1
-  else
+  elif (( ${pre}_rc != 2 )); then
     ${pre}_args "$${path}"
     if (( \${#${cands}} )); then
       _describe -t values value ${cands} && ${pre}_added=1

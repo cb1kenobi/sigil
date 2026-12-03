@@ -18,6 +18,7 @@
 import debug from '../debug/index.js';
 import { labelNames } from '../parser/command/label.js';
 import {
+  type CompleteEntry,
   type CompleteSource,
   Internal,
   type InternalArgument,
@@ -153,14 +154,35 @@ export const LIVE_MARKER = 'sigil-live-answer';
  * marker itself included -- is never part of it, and a value that is the marker is
  * left out because it would be read as one.
  *
- * @param values - What the slot takes.
+ * A value with a description is `value<TAB>description` on its line (SIG-782). A tab
+ * is the separator because a value can never hold one -- `typeable()` refuses every
+ * control character, which is what keeps the value as it is inserted -- and a
+ * description is one line already, so the first tab on a line is the only one that
+ * means anything and no escaping is needed on either side. A line with no tab is a
+ * value alone, which is every line a script written before descriptions reads.
+ *
+ * @param entries - What the slot takes.
  * @returns The text.
  */
-export function liveText(values: readonly string[]): string {
+export function liveText(entries: readonly Suggestion[]): string {
   // a value equal to the marker is not written: the script takes the last marker
   // line as the start of the answer, and one in the answer would end it early
-  const answer = values.filter((value) => value !== LIVE_MARKER);
-  return `\n${LIVE_MARKER}\n${answer.map((value) => `${value}\n`).join('')}`;
+  return `\n${LIVE_MARKER}\n${entries
+    .filter((entry) => entry.value !== LIVE_MARKER)
+    .map((entry) =>
+      entry.description === undefined
+        ? `${entry.value}\n`
+        : `${entry.value}\t${entry.description}\n`
+    )
+    .join('')}`;
+}
+
+/** One value a source suggested, and the line about it if it gave one. */
+export interface Suggestion {
+  /** One line, with nothing a terminal would act on in it. */
+  readonly description?: string;
+  /** What is inserted: typeable, and not empty. */
+  readonly value: string;
 }
 
 /**
@@ -221,7 +243,7 @@ export interface LiveAsk {
 export async function callSource(
   source: CompleteSource,
   ask: LiveAsk
-): Promise<string[] | undefined> {
+): Promise<Suggestion[] | undefined> {
   if (ask.signal.aborted) {
     return undefined;
   }
@@ -257,9 +279,7 @@ export async function callSource(
       return undefined;
     }
 
-    return dedupe(
-      answer.filter((value): value is string => typeof value === 'string').filter(typeable)
-    );
+    return suggestions(answer);
   } catch (error) {
     log(`A completion source offered nothing: ${errorMessage(error)}`);
     return undefined;
@@ -269,6 +289,47 @@ export async function callSource(
     // whoever is still holding something for it is told it is not wanted
     control.abort();
   }
+}
+
+/**
+ * What a source's list comes to: the entries a shell can offer, once each, with the
+ * line about each one cleaned (SIG-782).
+ *
+ * An entry is a string or an object whose `value` is a string, and anything else is
+ * dropped, as is a value `typeable()` refuses. A description goes through
+ * `oneLine()` like every other one -- whitespace collapsed, nothing a terminal would
+ * act on left in it -- which is also what makes it safe on a protocol line. A repeat
+ * keeps the first position, and a later entry only fills a description the first one
+ * lacked, so listing a value twice does not lose what was said about it.
+ *
+ * @param list - What the source returned.
+ * @returns The suggestions.
+ */
+function suggestions(list: readonly (CompleteEntry | unknown)[]): Suggestion[] {
+  const byValue = new Map<string, Suggestion>();
+  for (const entry of list) {
+    const value =
+      typeof entry === 'string'
+        ? entry
+        : typeof entry === 'object' && entry !== null && 'value' in entry
+          ? entry.value
+          : undefined;
+    if (typeof value !== 'string' || !typeable(value)) {
+      continue;
+    }
+    const description = oneLine(
+      typeof entry === 'object' && entry !== null && 'description' in entry
+        ? entry.description
+        : undefined
+    );
+    const seen = byValue.get(value);
+    if (seen === undefined) {
+      byValue.set(value, description === undefined ? { value } : { description, value });
+    } else if (seen.description === undefined && description !== undefined) {
+      byValue.set(value, { description, value });
+    }
+  }
+  return [...byValue.values()];
 }
 
 /**
@@ -292,8 +353,8 @@ export async function callSource(
 export async function valuesAt(
   decl: Sourced,
   ask: LiveAsk
-): Promise<readonly string[] | undefined> {
-  const fixed = valuesFor(decl.type, decl.choices);
+): Promise<readonly Suggestion[] | undefined> {
+  const fixed = valuesFor(decl.type, decl.choices)?.map((value): Suggestion => ({ value }));
   const live = hasSource(decl) ? await callSource(decl.complete!, ask) : undefined;
 
   if (live === undefined) {
@@ -301,9 +362,9 @@ export async function valuesAt(
   }
   if (Array.isArray(decl.choices)) {
     const allowed = new Set(declaredValues(decl.type, decl.choices));
-    return live.filter((value) => allowed.has(value));
+    return live.filter((entry) => allowed.has(entry.value));
   }
-  return dedupe([...(fixed ?? []), ...live]);
+  return suggestions([...(fixed ?? []), ...live]);
 }
 
 /**

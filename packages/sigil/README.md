@@ -1654,8 +1654,20 @@ It is handed `typed`, the value so far with its quoting taken off; `words`, the
 words before it with the program's name left out, so a source can read an option
 already typed; and a `signal` that aborts when the answer is no longer wanted.
 There is no `argv`, because a line being typed has no parse. It returns an array:
-what is not a string is dropped, and so is a value no shell could insert. It need
-not filter by `typed`, since the menu does.
+what is neither a string nor `{ value, description }` is dropped, and so is a value
+no shell could insert. It need not filter by `typed`, since the menu does.
+
+A `description` is shown beside its value, in `commandRepl()`'s popup and in zsh's
+menu, and left off in bash, which has nowhere to show one. It is never inserted.
+A plain string is a value with nothing to say, so a source that returns strings is
+unchanged:
+
+```js
+complete: async () => [
+  'web-1',
+  { value: 'db-1', description: 'us-east1-b  RUNNING' },
+],
+```
 
 It **suggests and never validates**. A value it did not suggest is accepted as
 usual, and a value outside `choices` is refused whatever it said. With both, what
@@ -1665,15 +1677,20 @@ offered as they were before. Like `choices`, it makes an option take a value.
 A source that throws, rejects, returns something that is not an array or takes
 longer than a second offers nothing, and the prompt carries on: the cause is
 logged under `DEBUG=sigil:completion`. The second is for an async source -- one that
-blocks the thread cannot be interrupted, so make it async and let go on `signal`. Both `commandRepl()`'s completer and a
-generated script ask it.
+blocks the thread cannot be interrupted in the REPL, so make it async and let go
+on `signal`. Both `commandRepl()`'s completer and a generated script ask it.
 
 A script is static, so for a slot with a source it runs
 `mycli completion --live=<the line typed so far>`, a hidden query that answers one
 value per line. That is the one place a tab costs a process, and only at a command where a
 positional or an option has a source; every other slot is the baked-in script it was.
 What the app prints before its answer is ignored. If the app cannot
-be run or has nothing to say, the script offers what it carries. A script for an
+be run, or has not answered in three seconds -- its startup is slow, or a source
+blocks the thread -- the script ends it and offers what it carries. An answer with
+nothing in it, or nothing that matches what was typed, is files, as it is for a
+list of `choices` that matches nothing. A source that returns a very large list
+should narrow it by `typed`: bash 3.2 takes about four seconds to filter 200,000
+values. A script for an
 app with no source never runs the app and is unchanged. An app with its own
 `completion` command, or `completion: false`, gives no answer the script can read,
 so its scripts fall back every time.

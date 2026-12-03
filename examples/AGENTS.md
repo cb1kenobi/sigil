@@ -2038,7 +2038,10 @@ layout places as well -- and it held without a change to `Repl`.
   does not require: `describe nope` is still the command's own "was not found", since
   an instance is looked up when the command runs. `create` takes a name that does
   not exist yet and has none. The source is one function in `cloudSchema()` closed
-  over the world, and neither root nor `shell.ts` knows about it. The decisions are
+  over the world, and neither root nor `shell.ts` knows about it. It returns
+  `{ value, description }` with the zone and the status as the description (SIG-782), so
+  the popup shows `us-east1-b RUNNING` beside `web-1` and zsh's menu does the same; bash
+  has nowhere to show one. The decisions are
   under "A completion source" in `packages/sigil/src/completion/AGENTS.md`.
 
 - **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
