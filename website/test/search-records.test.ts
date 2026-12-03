@@ -85,6 +85,37 @@ describe('search records', () => {
     }
   });
 
+  it('should index every h2 and h3 section of a module page at its own anchor (SIG-800)', () => {
+    for (const page of modulePages()) {
+      const href = moduleHref(page.entry.slug);
+      for (const heading of headingsOf(parseMarkdown(page.source))) {
+        if (heading.depth !== 2 && heading.depth !== 3) {
+          continue;
+        }
+        const record = records.find((r) => r.url === `${href}#${heading.id}`);
+        assert.equal(record?.kind, 'module', `${href}#${heading.id}`);
+        assert.equal(record?.title, heading.text);
+      }
+    }
+  });
+
+  it('should split the config module page, which was one 25 KB record (SIG-800)', () => {
+    const config = records.filter((r) => r.url.startsWith('/docs/modules/config'));
+    assert.ok(config.length >= 10, `${config.length} records`);
+    assert.ok(
+      config.some((r) => r.url === '/docs/modules/config#watching-a-config-file'),
+      'an h3 section'
+    );
+  });
+
+  it('should keep every module record under a size a hit can land on (SIG-800)', () => {
+    // the largest is an h2 with no h3 in it, at about 9 KB when this was written;
+    // the config page's `config-files` section was 25.6 KB before it was split
+    for (const record of records.filter((r) => r.kind === 'module')) {
+      assert.ok(record.body.length <= 10_000, `${record.url}: ${record.body.length} characters`);
+    }
+  });
+
   it('should lead every body with the title, which is what makes a name match outrank prose', () => {
     for (const record of records) {
       assert.ok(record.body.startsWith(record.title), record.url);

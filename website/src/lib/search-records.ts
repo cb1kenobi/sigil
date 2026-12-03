@@ -97,13 +97,21 @@ function headingCount(node: Root | RootContent): number {
 
 /**
  * One guide: the page itself for what comes before its first section, and one
- * record per `h2`, linked by the anchor the page renders it with.
+ * record per `h2`, linked by the anchor the page renders it with. `depth` 3
+ * also starts a record at each `h3`, which is what a module page asks for
+ * (SIG-800): the config page's `h2` is 25 KB with a dozen `h3`s in it, and a
+ * hit there landed on the top of that section rather than on the one that
+ * matched. The `h2`'s own record is then what comes before its first `h3`.
  *
  * The anchors are `headingsOf()`'s, over the same parse the page is drawn from,
  * so a repeated heading gets the `-1` the page gives it rather than a second
  * record at the first one's address.
  */
-function guideRecords(guide: DocsPage, kind: SearchKind = 'guide'): SearchRecord[] {
+function guideRecords(
+  guide: DocsPage,
+  kind: SearchKind = 'guide',
+  depth: 2 | 3 = 2
+): SearchRecord[] {
   const tree = parseMarkdown(guide.markdown);
   const ids = headingsOf(tree);
   const { href } = guide;
@@ -128,7 +136,11 @@ function guideRecords(guide: DocsPage, kind: SearchKind = 'guide'): SearchRecord
   for (const node of tree.children) {
     if (node.type === 'heading' && node.depth === 1) {
       // the title, which the page record already carries
-    } else if (node.type === 'heading' && node.depth === 2 && ids[at]?.id) {
+    } else if (
+      node.type === 'heading' &&
+      (node.depth === 2 || node.depth === depth) &&
+      ids[at]?.id
+    ) {
       flush();
       section = { url: `${href}#${ids[at]!.id}`, title: ids[at]!.text, text: [] };
     } else {
@@ -148,11 +160,11 @@ function guideSource(): SearchRecord[] {
     .flatMap((page) => guideRecords(page));
 }
 
-/** The modules, one record per section, as the guides are. */
+/** The modules, one record per `h2` or `h3` section: their pages are the long ones. */
 function moduleSource(): SearchRecord[] {
   return docsPages()
     .filter((page) => page.kind === 'module')
-    .flatMap((page) => guideRecords(page, 'module'));
+    .flatMap((page) => guideRecords(page, 'module', 3));
 }
 
 /**
