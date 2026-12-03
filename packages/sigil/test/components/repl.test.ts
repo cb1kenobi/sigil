@@ -1752,6 +1752,113 @@ describe('Repl() in a layout', () => {
     expect(controller.element.focusable).toBe(false);
   });
 
+  /** What the footer lists, in a row wide enough to list everything. */
+  function keysListed(props: Partial<Parameters<typeof Repl>[0]>): string {
+    const element = Repl({ onSubmit: () => undefined, ...props });
+    const root = box({ 'flex-direction': 'column', width: 200 }, element);
+    return renderToLines(root, { cascade: themedCascade(), colorLevel: 0, width: 200 }).join('\n');
+  }
+
+  describe('historySearch', () => {
+    it('should leave Ctrl-S and Ctrl-R to whatever is around the line when it is off', async () => {
+      const { element, input, picture, term } = layout({ historySearch: false });
+      const taken: string[] = [];
+      const offs = [
+        input.fallback('ctrl+s', () => void taken.push('ctrl+s')),
+        input.fallback('ctrl+r', () => void taken.push('ctrl+r')),
+      ];
+      input.focus.focus(element);
+
+      await term.press(...'ab', CTRL_S, CTRL_R);
+      await settle();
+
+      expect(taken).toEqual(['ctrl+s', 'ctrl+r']);
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab']);
+      for (const off of offs) {
+        off();
+      }
+      input.stop();
+    });
+
+    it('should not list the search keys in the footer when it is off', () => {
+      expect(keysListed({ help: true })).toContain('search history');
+      expect(keysListed({ help: true, historySearch: false })).not.toMatch(/search/u);
+    });
+
+    it('should refuse a historySearch that is not a boolean', () => {
+      expect(() => Repl({ historySearch: 'no' as never, onSubmit: () => undefined })).toThrow(
+        /historySearch to be a boolean/
+      );
+    });
+  });
+
+  describe('newline', () => {
+    it('should cut the line at the caret and submit the rows as one line', async () => {
+      const { input, picture, submitted, term } = layout({ newline: 'alt+enter' });
+
+      await term.press(...'abcd', KEYS.left, KEYS.left, KEYS.escape + KEYS.enter);
+      await settle();
+
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab', '... cd']);
+      await term.press(KEYS.enter);
+      await settle();
+      expect(submitted).toEqual(['ab\ncd']);
+      input.stop();
+    });
+
+    it('should hold the whole line when the caret is at the end', async () => {
+      const { input, picture, term } = layout({ newline: 'alt+enter' });
+
+      await term.press(...'one', KEYS.escape + KEYS.enter, ...'two');
+      await settle();
+
+      expect(picture().filter((row) => row !== '')).toEqual(['> one', '... two']);
+      input.stop();
+    });
+
+    it('should leave the key to whatever is around the line when none is given', async () => {
+      const { element, input, picture, term } = layout();
+      const taken: string[] = [];
+      const off = input.fallback('alt+enter', () => void taken.push('alt+enter'));
+      input.focus.focus(element);
+
+      await term.press(...'ab', KEYS.escape + KEYS.enter);
+      await settle();
+
+      expect(taken).toEqual(['alt+enter']);
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab']);
+      off();
+      input.stop();
+    });
+
+    it('should be the line the history keeps, whole', async () => {
+      const history = createHistory();
+      const { input, picture, term } = layout({ history, newline: 'alt+enter' });
+
+      await term.press(...'a', KEYS.escape + KEYS.enter, ...'b', KEYS.enter);
+      await settle();
+      expect(history.entries).toEqual(['a\nb']);
+      await term.press(KEYS.up);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> a', '... b']);
+      input.stop();
+    });
+
+    it('should list the key in the footer', () => {
+      expect(keysListed({ help: true, newline: 'alt+enter' })).toContain('new line');
+      expect(keysListed({ help: true })).not.toContain('new line');
+    });
+
+    it('should refuse a newline that is not one key', () => {
+      expect(() => Repl({ newline: 7 as never, onSubmit: () => undefined })).toThrow(
+        /newline to be a key name/
+      );
+      expect(() => Repl({ newline: 'ctrl+x ctrl+y', onSubmit: () => undefined })).toThrow(
+        /one key/
+      );
+    });
+  });
+
   describe('highlight', () => {
     // `let` and `const` are drawn as strings, which is a colour the prompt is not, and a block comment is a comment, as a lexer would say
     const lexer = (text: string): HighlightSpan[] => [
@@ -1852,6 +1959,33 @@ describe('Repl() in a layout', () => {
       await settle();
 
       expect(asked.length).toBe(before);
+      input.stop();
+    });
+
+    it('should ask once per text while a history search is drawn over held rows', async () => {
+      const asked: string[] = [];
+      const history = createHistory();
+      history.add('let found = 1');
+      const { input, term } = layout({
+        highlight: (text) => {
+          asked.push(text);
+          return lexer(text);
+        },
+        history,
+        isContinued: (text) => text.includes('(') && !text.includes(')'),
+      });
+
+      // a held row makes a draw ask about the whole text for the rows above the line,
+      // and a search makes it ask about the entry shown: two texts in one draw
+      await term.press(...'f(', KEYS.enter);
+      await settle();
+      await settle();
+      asked.length = 0;
+      await term.press(CTRL_R, ...'found');
+      await settle();
+
+      expect(asked.length).toBeGreaterThan(0);
+      expect(asked.length).toBe(new Set(asked).size);
       input.stop();
     });
 

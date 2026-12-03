@@ -159,6 +159,15 @@ export interface ReplProps {
    */
   history?: History;
   /**
+   * Whether Ctrl-R and Ctrl-S search the history. Defaults to `true`.
+   *
+   * Both go together, since Ctrl-S is the partner of Ctrl-R and one without the other is
+   * a search that can only go one way. With `false` neither is the line's: both keys go
+   * on to whatever is around it, which is how an app that places a REPL in a bigger
+   * screen keeps Ctrl-S for its own save (SIG-808). Up and Down still walk the history.
+   */
+  historySearch?: boolean;
+  /**
    * Whether a line is not finished, so Enter starts another instead of submitting.
    *
    * Given the whole text so far, with the lines joined by `\n`. There is no bracket
@@ -170,6 +179,19 @@ export interface ReplProps {
   lang?: string;
   /** How many completions the popup lists at once. Defaults to 8. */
   maxItems?: number;
+  /**
+   * A key that puts a line break in the line, where Enter would submit it: `'alt+enter'`,
+   * spelled as `input.bind()` spells a key, and one key rather than a sequence.
+   * Without it the line has no key for one, and a line is several rows only by way of
+   * `isContinued()` (SIG-855).
+   *
+   * The line is cut at the caret, and what was before it is held above as a row of its
+   * own, which is what `isContinued()` does at the end of one: the whole text is still
+   * one history entry and one `onSubmit()`. Alt-Enter is the one that works in every
+   * terminal; a plain Shift-Enter arrives as Enter in most, and is not offered by default
+   * for that reason. A paste never takes this route -- its line breaks are spaces.
+   */
+  newline?: string;
   /**
    * Where the popup opens: `'below'` the line, the default, or `'above'` it (SIG-746).
    *
@@ -352,6 +374,12 @@ export function createRepl(props: ReplProps): ReplController {
   if (props.highlight !== undefined && typeof props.highlight !== 'function') {
     throw new TypeError('Expected a REPL highlight to be a function');
   }
+  if (props.newline !== undefined && typeof props.newline !== 'string') {
+    throw new TypeError('Expected a REPL newline to be a key name');
+  }
+  if (props.historySearch !== undefined && typeof props.historySearch !== 'boolean') {
+    throw new TypeError('Expected a REPL historySearch to be a boolean');
+  }
   /** Whether the popup opens over the line rather than under it (SIG-746). */
   const above = props.popup === 'above';
 
@@ -402,8 +430,13 @@ export function createRepl(props: ReplProps): ReplController {
   let drawn = '';
   /** What the popup's rows say, so they are rebuilt only when that changes. */
   let popupRows = '';
-  /** What the highlighter said about the last text it was asked about. */
-  let highlighted: { text: string; tokens: (string | undefined)[] | undefined } | undefined;
+  /**
+   * What the highlighter said about the last two texts it was asked about, newest first.
+   * Two, because a draw over held rows asks about the whole text for them and about the
+   * line for the one being edited -- while a history search shows an entry in place of
+   * that line -- so one entry would be evicted by the other on every draw (SIG-809).
+   */
+  let highlighted: { text: string; tokens: (string | undefined)[] | undefined }[] = [];
   /** Whether the highlighter has already failed, which is reported once. */
   let highlightFailed = false;
   /** What each container's runs were built from, so they are rebuilt only when that changes. */
@@ -455,8 +488,13 @@ export function createRepl(props: ReplProps): ReplController {
   }
   keys.on('up', () => up(), { description: __`history`, priority: 2 });
   keys.on('down', () => down(), { description: __`history`, priority: 2 });
-  keys.on('ctrl+r', () => reverse(), { description: __`search history`, priority: 1 });
-  keys.on('ctrl+s', () => forward(), { description: __`search forward`, priority: 1 });
+  if (props.historySearch !== false) {
+    keys.on('ctrl+r', () => reverse(), { description: __`search history`, priority: 1 });
+    keys.on('ctrl+s', () => forward(), { description: __`search forward`, priority: 1 });
+  }
+  if (props.newline !== undefined) {
+    keys.on(props.newline, () => breakLine(), { description: __`new line`, priority: 2 });
+  }
   keys.on(
     'right',
     () => acceptGhost(),
@@ -538,8 +576,9 @@ export function createRepl(props: ReplProps): ReplController {
     if (highlight === undefined || highlightFailed) {
       return undefined;
     }
-    if (highlighted?.text === text) {
-      return highlighted.tokens;
+    const known = highlighted.find((entry) => entry.text === text);
+    if (known !== undefined) {
+      return known.tokens;
     }
     let tokens: (string | undefined)[] | undefined;
     try {
@@ -550,7 +589,7 @@ export function createRepl(props: ReplProps): ReplController {
       highlightFailed = true;
       queueMicrotask(() => fail(error));
     }
-    highlighted = { text, tokens };
+    highlighted = [{ text, tokens }, highlighted[0]].filter((entry) => entry !== undefined);
     return tokens;
   }
 
@@ -1149,6 +1188,16 @@ export function createRepl(props: ReplProps): ReplController {
       }
     };
     void finish();
+    return true;
+  }
+
+  /** The `newline` key: cuts the line at the caret and holds what was before it as a row. */
+  function breakLine(): boolean {
+    const line = value.get();
+    held = [...held, line.slice(0, cursor)];
+    heldSignal.set(held);
+    put({ cursor: 0, value: line.slice(cursor) });
+    edited();
     return true;
   }
 

@@ -18011,10 +18011,16 @@ is where a schema meets it.
   terminal Ctrl-S is the flow-control key `XOFF`, which raw mode turns off (`libuv` clears
   `IXON`), so it reaches the REPL; a terminal in cooked mode never does, and the line mode
   has no keys at all. Priority 1 in the key help beside Ctrl-R, so it is the first thing a
-  narrow terminal drops. **An embedded `Repl()` takes Ctrl-S**: like Ctrl-R it is the line's
+  narrow terminal drops. **An embedded `Repl()` takes Ctrl-S by default**: like Ctrl-R it is the line's
   and is not passed on, so a full-screen app that binds Ctrl-S to save loses it while the line
-  has the focus. No example does, and there is no opt-out; the app that wants the key puts its
-  binding on something that has the focus when the line does not. Pinned by the `Ctrl-S` block in `repl.test.ts`: first and second
+  has the focus -- unless it passes `historySearch: false` (SIG-808), which is the opt-out
+  and is one switch for **both** keys. Not Ctrl-S alone, and not a rebind: Ctrl-S is the
+  partner of Ctrl-R, a search that can only go towards the oldest is half a feature, and an
+  app that wants the key for itself has no use for the other half either. A rebind would
+  want a second key spelling for a pair that has one meaning, and an app that wants other keys
+  turns the pair off and binds its own. With it `false` neither
+  key is in the table, so neither is listed in the footer and both go on to whatever is
+  around the line, as an unbound key does; Up and Down still walk the history. Pinned by the `Ctrl-S` block in `repl.test.ts`: first and second
   press, turning a Ctrl-R round, no newer match, backspace looking again from the oldest,
   Enter not running the match, Escape, and case. `examples/ts-repl` is the caller that asked
   for it.
@@ -18034,8 +18040,13 @@ is where a schema meets it.
   cluster (a hook that changes token per code unit would otherwise draw an accent and its letter
   as two fixed-width texts and lose the accent, or split a joined emoji; found by review round 1
   of SIG-716), which `boundary()` settles for text that is not ASCII. **The dim suggestion is not highlighted**, since it is not what was
-  typed and a keyword-coloured ghost reads as a promise. The last text and its tokens are kept,
-  so a draw that only moved the caret does not ask again (asserted by counting). The submitted
+  typed and a keyword-coloured ghost reads as a promise. The last **two** texts and their
+  tokens are kept, so a draw that only moved the caret does not ask again (asserted by
+  counting), and neither does a history search drawn over held rows (SIG-809): a draw asks
+  about the whole text for the rows above the line and, while a search is under way, about the
+  entry shown in place of the line, so with one entry each question evicted the other and every
+  draw ran the highlighter twice. Two is the number of texts one draw asks about; a third entry
+  would only keep what no draw asks again. The submitted
   line is drawn in the same colours when the region is given up, which is what the scrollback
   keeps. **A highlighter that throws, or names a token no class can carry, is reported once to
   `onError`, after the frame, and the line is plain from then on**: it is called on every
@@ -18045,6 +18056,22 @@ is where a schema meets it.
   app is editing and a REPL is the thing a person is typing a command into. Highlighting
   changes nothing about what is drawn in columns, which `should draw the same text as it does
   with no highlighter` asserts over a held row and a popup.
+- **A `newline` key cuts the line at the caret, and a paste still never does (SIG-855).**
+  `newline: 'alt+enter'` is one key, spelled as `input.bind()` spells it, in the line's own
+  key table, so it is listed in the footer beside the rest (`new line`, priority 2) and a
+  sequence is refused where it is written, as every prompt key table refuses one. It does
+  what `isContinued()` does at the end of a row without asking the app: what is before the
+  caret is held above as a row, and the line goes on with what was after it, the caret at the
+  start. The whole text is still one history entry and one `onSubmit()`, and the completer
+  and the highlighter see the joined text, as they do for a held row. **There is no default
+  key**, because the one that is natural, Shift-Enter, arrives as Enter in a terminal
+  without the Kitty protocol and sigil does not read that protocol yet (SIG-854); Alt-Enter,
+  an escape and a return, reaches the line in every terminal. **There is no predicate**: the
+  chat example used to refuse the key on a command, since a command is one line, and gave
+  that up with the workaround -- a command written over several rows is read as words, which
+  is what `line.split(/\s+/)` does with a line break, and an app that wants otherwise judges
+  the line in `onSubmit()`. `repl()` and `commandRepl()` take it too, since both spread their options into
+  `createRepl()`.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw

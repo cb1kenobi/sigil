@@ -240,15 +240,6 @@ function known(name: string): boolean {
   return MODELS.some((model) => model.name === name);
 }
 
-/** The Enter a line is handed to carry on with a line of its own. */
-const ENTER = Object.freeze({
-  ctrl: false,
-  meta: false,
-  name: 'enter',
-  sequence: '\r',
-  shift: false,
-});
-
 /**
  * Builds the chat's state for a root component, and wires its keys.
  *
@@ -431,13 +422,6 @@ export function useChat(): Chat {
 
   // --- the line ---
 
-  /**
-   * Whether the Enter that is being read is a new line and not a send. Set by Alt-Enter,
-   * which has no meaning to the line and so reaches the app, and read by `isContinued()`
-   * on the very next Enter.
-   */
-  let newline = false;
-
   const repl = createRepl({
     completer: completeCommand,
     footer: (line) => {
@@ -447,11 +431,7 @@ export function useChat(): Chat {
       return replying.get() ? REPLYING_HINT : KEYS_HINT;
     },
     history,
-    isContinued: () => {
-      const held = newline;
-      newline = false;
-      return held;
-    },
+    newline: 'alt+enter',
     onExit: () => app.exit(0),
     onSubmit: (line) => {
       // what you send, and what a command answers, is what you came to see. A reply that
@@ -476,20 +456,6 @@ export function useChat(): Chat {
 
   // --- the keys ---
 
-  /**
-   * Alt-Enter. The line's own multiline is a callback asked on Enter, so a new line is an
-   * Enter that is told it is not the last: the app sets what `isContinued()` answers and
-   * hands the line the key. Not on a command, which is one line, and not in a search or
-   * a popup the line is in the middle of.
-   */
-  const newLine = (): void => {
-    if (repl.line.get().startsWith('/')) {
-      return;
-    }
-    newline = true;
-    repl.typeAhead([{ key: ENTER, pasted: false }]);
-  };
-
   const scroll = (pages: number): void => {
     const viewport = transcript === undefined ? undefined : scrollControl(transcript)?.viewport;
     if (viewport !== undefined) {
@@ -501,7 +467,6 @@ export function useChat(): Chat {
   };
 
   const off = [
-    input.fallback('alt+enter', newLine, { description: 'new line', priority: 5 }),
     input.fallback('escape', stop, { description: 'stop the reply', priority: 4 }),
     input.fallback('pageup', () => scroll(-1), { description: 'scroll up', priority: 2 }),
     input.fallback('pagedown', () => scroll(1), { description: 'scroll down', priority: 2 }),
