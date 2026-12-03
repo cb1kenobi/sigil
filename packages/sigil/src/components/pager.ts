@@ -261,7 +261,11 @@ export interface Pager {
    * reported in {@link Pager.filterError} and leaves the filter that was in force
    * where it was.
    *
-   * @param query - What a line must contain. An empty one clears the filter.
+   * A leading `!` hides the lines that match instead, which is `&!pattern` in `less`;
+   * a pattern that begins with one is written `\!`. A `!` alone clears the filter.
+   *
+   * @param query - What a line must contain, or must not with a leading `!`. An empty
+   *   one clears the filter.
    * @returns How many lines are shown.
    */
   filter(query: string): number;
@@ -318,6 +322,20 @@ export interface Pager {
  * count is a floor.
  */
 export const MAX_MATCHES = 100_000;
+
+/** The indexes from `start` to the end of a list of them, without copying the list. */
+function* listFrom(list: readonly number[], start: number): Generator<number> {
+  for (let i = start; i < list.length; i++) {
+    yield list[i] as number;
+  }
+}
+
+/** The numbers from `start` up to, not including, `end`. */
+function* upFrom(start: number, end: number): Generator<number> {
+  for (let i = start; i < end; i++) {
+    yield i;
+  }
+}
 
 /** A tab stop, which is what a terminal draws a tab to. */
 const TAB = 8;
@@ -516,18 +534,26 @@ export function searchLines(
  * @param lines - The document.
  * @param which - The indexes to look at, in order.
  * @param matches - Where they are added. Its length counts against `MAX_MATCHES`.
+ * @param after - The last match already collected, where this continues a search that
+ *   stopped at `MAX_MATCHES`: what is on its line at or before it is read and not added
+ *   again, so a line the cap fell in the middle of is neither lost from nor doubled in
+ *   the count.
  * @returns Whether it stopped at `MAX_MATCHES` rather than at the end.
  */
 function scanLines(
   pattern: RegExp,
   lines: readonly string[],
   which: Iterable<number>,
-  matches: PagerMatch[]
+  matches: PagerMatch[],
+  after?: PagerMatch
 ): boolean {
   for (const line of which) {
     if (matches.length >= MAX_MATCHES) {
       return true;
     }
+    // what was collected of this line on the pass before, which is nothing for every
+    // line but the one the last pass stopped on
+    const floor = after?.line === line ? after.start : -1;
     let empty: number | undefined;
     let found = false;
     for (const match of (lines[line] ?? '').matchAll(pattern)) {
@@ -538,12 +564,15 @@ function scanLines(
         continue;
       }
       found = true;
+      if (start <= floor) {
+        continue;
+      }
       matches.push({ end, line, start });
       if (matches.length >= MAX_MATCHES) {
         return true;
       }
     }
-    if (!found && empty !== undefined) {
+    if (!found && empty !== undefined && empty > floor) {
       matches.push({ end: empty, line, start: empty });
       if (matches.length >= MAX_MATCHES) {
         return true;
@@ -725,6 +754,8 @@ export function createPager(opts: PagerOptions): Pager {
   let accepts = opts.accept;
   let filterQuery: string | undefined;
   let filterPattern: RegExp | undefined;
+  /** Whether `filterQuery` began with a `!`, which hides the lines that match. */
+  let filterHides = false;
   let filterFailure: { error: string; query: string } | undefined;
   /**
    * The lines shown, as indexes, or `undefined` where nothing is hidden -- which is
@@ -733,9 +764,13 @@ export function createPager(opts: PagerOptions): Pager {
    */
   let visible: number[] | undefined;
 
+  /** What `&` says of a line: it matches, and `&!` wants it not to. */
+  const filterAllows = (line: string, pattern: RegExp): boolean =>
+    line.search(pattern) >= 0 !== filterHides;
+
   const passes = (i: number): boolean =>
     (accepts === undefined || accepts(lines[i] as string, dropped + i)) &&
-    (filterPattern === undefined || (lines[i] as string).search(filterPattern) >= 0);
+    (filterPattern === undefined || filterAllows(lines[i] as string, filterPattern));
 
   const rebuildVisible = (): void => {
     if (accepts === undefined && filterPattern === undefined) {
@@ -808,6 +843,18 @@ export function createPager(opts: PagerOptions): Pager {
   let current: number | undefined;
   /** Set while a query is being typed. */
   let typing: Typing | undefined;
+  /** Set between `m` or `'` and the letter that names the mark. */
+  let marking: 'jump' | 'set' | undefined;
+  /** What the status line says in place of its usual message, until the next key. */
+  let notice: string | undefined;
+  /**
+   * The marks, by letter: a place in the document and not on the screen. `line` counts
+   * from the first line ever added, as `lineClass` and the gutter do, so an append, a
+   * filter, a refold and a trim that leaves the line all leave the mark where it was;
+   * `start` is the offset into the line, so a folded line is returned to at the row
+   * the reader was on.
+   */
+  const marks = new Map<string, { line: number; start: number }>();
 
   const indexMatches = (from = 0): void => {
     if (from === 0) {
@@ -868,6 +915,42 @@ export function createPager(opts: PagerOptions): Pager {
         ? -1
         : found.matches.findIndex((m) => m.line === was.line && m.start === was.start);
     current = again === -1 ? undefined : again;
+  };
+
+  /**
+   * Carries a search that stopped at `MAX_MATCHES` on from where it stopped.
+   *
+   * What a trim does when it has taken matches out from under a count that was a
+   * floor: the lines after the last match held were never read, so they are read
+   * now, up to the cap again or the end -- and the count is the true one in the
+   * second case and a floor in the first, as it was. Not `recollect()`, which reads
+   * every line held again: a log that stays over the cap would pay for that on every
+   * append, and this pays for the lines that were not reached. Where the trim took
+   * every match there is no place to go on from, and every line is read.
+   */
+  const resume = (): void => {
+    if (queryPattern === undefined) {
+      return;
+    }
+    const last = found.matches.at(-1);
+    const before = found.matches.length;
+    const from = last?.line ?? 0;
+    const which = visible
+      ? listFrom(
+          visible,
+          lowerBound(visible, from, (v) => v)
+        )
+      : upFrom(from, lines.length);
+    try {
+      const truncated = scanLines(queryPattern, lines, which, found.matches as PagerMatch[], last);
+      found = { ...found, truncated };
+      indexMatches(before);
+    } catch (error) {
+      queryPattern = undefined;
+      found = { error: (error as Error).message, matches: [], truncated: false };
+      current = undefined;
+      indexMatches();
+    }
   };
 
   /**
@@ -1100,12 +1183,20 @@ export function createPager(opts: PagerOptions): Pager {
     if (typing) {
       say(`${typing.kind === 'filter' ? '&' : '/'}${typing.draft}`, 'sigil-pager-query');
       say(' ', 'sigil-caret');
+    } else if (marking) {
+      say(marking === 'set' ? __`mark:` : __`go to mark:`, 'sigil-pager-query');
+      say(' ', 'sigil-caret');
+    } else if (notice !== undefined) {
+      say(notice, 'sigil-pager-error sigil-error');
     } else {
       let gap = '';
       if (filterQuery !== undefined) {
         say(`&${filterQuery}  `, 'sigil-pager-query sigil-muted');
         if (shown() === 0) {
-          say(__`No matches for ${filterQuery}`, 'sigil-pager-error sigil-error');
+          say(
+            filterHides ? __`Nothing left after ${filterQuery}` : __`No matches for ${filterQuery}`,
+            'sigil-pager-error sigil-error'
+          );
         } else {
           say(__`showing ${shown()} of ${lines.length}`, 'sigil-pager-count');
         }
@@ -1338,11 +1429,10 @@ export function createPager(opts: PagerOptions): Pager {
    *
    * The rows, the first-row table, the shown list and the matches are each shifted
    * rather than rebuilt, so what a full log pays per append is passes over
-   * numbers -- not folding every line again, and not searching them again, except
-   * a search that had stopped at `MAX_MATCHES` and is under it now, which is run
-   * over what is held: a log that stays over the cap pays for it on every append,
-   * about 2.7 times what an append costs without (6 ms against 2 ms at 50,000
-   * lines). A reader who is not following is moved up by the rows that went, so the text
+   * numbers -- not folding every line again, and not searching them again. A search
+   * that had stopped at `MAX_MATCHES` and is under it now is carried on from the
+   * match it stopped at, so what it reads is the lines it had not reached and not
+   * every one held. A reader who is not following is moved up by the rows that went, so the text
    * they were on stays where it is; a reader who is following is carried to the
    * end by the box, as for any append.
    */
@@ -1374,10 +1464,10 @@ export function createPager(opts: PagerOptions): Pager {
       current = current === undefined || current < kept ? undefined : current - kept;
       indexMatches();
     }
-    if (found.truncated && found.matches.length < MAX_MATCHES && queryPattern !== undefined) {
-      // the cap was reached, and what is held now may be under it again: a search
-      // that says it stopped must have, so it is run over what is left
-      recollect();
+    if (found.truncated && found.matches.length < MAX_MATCHES) {
+      // the cap was reached, and what is held now is under it again: a search that
+      // says it stopped must have, so it goes on from where it did
+      resume();
     }
     if (!following() && cut > 0) {
       // below the old range by construction, so the box can never hear it as the end
@@ -1448,12 +1538,20 @@ export function createPager(opts: PagerOptions): Pager {
   };
 
   const setFilter = (value: string): number => {
-    if (value === '') {
+    // a leading `!` hides the lines that match, as in `less`, and `\!` is how a
+    // pattern that really begins with one is written. A `!` and nothing after it
+    // has no pattern to hide, so it clears like an empty one rather than hiding
+    // every line, which is what an empty pattern would match
+    const hides = value.startsWith('!');
+    const text = hides ? value.slice(1) : value.startsWith('\\!') ? value.slice(1) : value;
+    if (text === '') {
       filterQuery = undefined;
       filterPattern = undefined;
+      filterHides = false;
     } else {
+      let pattern: RegExp;
       try {
-        filterPattern = searchPattern(value, mode);
+        pattern = searchPattern(text, mode);
       } catch (error) {
         // the filter that was in force stays in force: a half-typed pattern is not
         // a reason to show nothing
@@ -1461,6 +1559,8 @@ export function createPager(opts: PagerOptions): Pager {
         drawStatus();
         return shown();
       }
+      filterPattern = pattern;
+      filterHides = hides;
       filterQuery = value;
     }
     filterFailure = undefined;
@@ -1475,6 +1575,46 @@ export function createPager(opts: PagerOptions): Pager {
     accepts = test;
     refilter();
     return shown();
+  };
+
+  /** `m` and a letter: saves the place the window starts on. */
+  const setMark = (letter: string): void => {
+    const at = place();
+    if (at === undefined) {
+      drawStatus();
+      return;
+    }
+    marks.set(letter, { line: dropped + at.line, start: at.start });
+    drawStatus();
+  };
+
+  /**
+   * `'` and a letter: puts the window back on a saved place.
+   *
+   * A mark that names a line `maxLines` has dropped, one no key set, and one a
+   * filter is hiding are each said on the status line and leave the view alone: a
+   * jump to somewhere else would be a lie about where the mark was.
+   */
+  const jumpToMark = (letter: string): void => {
+    const mark = marks.get(letter);
+    if (mark === undefined) {
+      notice = __`Mark ${letter} is not set`;
+    } else if (mark.line < dropped) {
+      notice = __`Mark ${letter} is gone: its line was dropped`;
+    } else if ((firstRow[mark.line - dropped] ?? -1) < 0) {
+      notice = __`Mark ${letter} is on a line the filter hides`;
+    } else {
+      const to = rowAt(mark.line - dropped, mark.start);
+      // the same rule `reveal()` follows: a reader who is following is being taken
+      // from the end on purpose, which is a pause the box must hear, and one who is
+      // paused stays paused through a place the old range calls the end
+      if (following()) {
+        goTo(to);
+      } else {
+        reanchor(to);
+      }
+    }
+    drawStatus();
   };
 
   const page = (): number => Math.max(1, view() - 1);
@@ -1514,6 +1654,31 @@ export function createPager(opts: PagerOptions): Pager {
       }
       drawStatus();
       event.stop();
+      return;
+    }
+
+    if (notice !== undefined) {
+      notice = undefined;
+      drawStatus();
+    }
+
+    if (marking) {
+      const kind = marking;
+      marking = undefined;
+      if (plain && /^[a-z]$/iu.test(key.name)) {
+        if (kind === 'set') {
+          setMark(key.name);
+        } else {
+          jumpToMark(key.name);
+        }
+        event.stop();
+        return;
+      }
+      drawStatus();
+      if (plain && key.name === 'escape') {
+        event.stop();
+      }
+      // any other key is not a name for a mark, and is not this prompt's to claim
       return;
     }
 
@@ -1562,6 +1727,9 @@ export function createPager(opts: PagerOptions): Pager {
       case 'G':
       case 'end':
       case '>': {
+        // the end is where following resumes, and a reader already on it moves by
+        // nothing and so writes no offset for the box to hear: say it directly, as `F` does
+        tailState?.set(true);
         by = maxTop() - top();
         break;
       }
@@ -1582,6 +1750,13 @@ export function createPager(opts: PagerOptions): Pager {
       case '/':
       case '&': {
         typing = { draft: '', kind: key.name === '&' ? 'filter' : 'search' };
+        drawStatus();
+        event.stop();
+        return;
+      }
+      case 'm':
+      case "'": {
+        marking = key.name === 'm' ? 'set' : 'jump';
         drawStatus();
         event.stop();
         return;
@@ -1678,6 +1853,8 @@ export function createPager(opts: PagerOptions): Pager {
         ['G', __`bottom`, 0],
         ['/', __`search`, 2],
         ['&', __`filter`, 2],
+        ['m', __`set mark`, 0],
+        ["'", __`go to mark`, 0],
         ['n', __`next match`, 1],
         ['N', __`previous match`, 1],
       ];
