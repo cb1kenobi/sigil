@@ -1,5 +1,5 @@
 import { createDoc, diskText, shownPath, tabLabels } from '../src/documents.ts';
-import { LIVE_LIMIT, MAX_PREVIEW, PAUSE } from '../src/preview.ts';
+import { MAX_PREVIEW } from '../src/preview.ts';
 import { App, stylesheet } from '../src/root.tsx';
 import { createWorkspace, type Workspace, WorkspaceContext } from '../src/workspace.ts';
 import { type App as RunningApp, runApp } from '@ttylabs/sigil/app';
@@ -181,6 +181,21 @@ function sourceText(it: Mounted): string {
  */
 function previewText(it: Mounted): string {
   return it.term.viewport.map((line) => line.split(/││|╮╭|╯╰/u)[2] ?? '').join('\n');
+}
+
+/** How many elements under a root carry a class. */
+function elementsOf(root: Element, name: string): number {
+  let count = 0;
+  const walk = (element: Element): void => {
+    if (element.classes.includes(name)) {
+      count++;
+    }
+    for (const child of element.children) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return count;
 }
 
 beforeEach(() => {
@@ -713,37 +728,25 @@ describe('the editor', () => {
       expect(saved[0]).toBe('export const n0 = 0;');
     });
 
-    it('should wait for a pause before drawing the preview of a long document again', async () => {
-      const sentence = 'A sentence that fills the document. ';
-      const long = `# Long\n\n${sentence.repeat(Math.ceil(LIVE_LIMIT / sentence.length))}\n`;
+    it('should draw a key in a long document at once, with only what is in view built', async () => {
+      // one list, which is one block: the shape a document that is long is
+      // mostly made of, and the one a preview split by block could not window
+      const items = Array.from({ length: 20_000 }, (_, i) => `- Item number ${i}`);
+      const long = `# Long\n\n${items.join('\n')}\n`;
+      expect(long.length).toBeGreaterThan(256 * 1024);
       const it = await mount(workspace({ 'long.md': long }));
       await open(it, 'long.md');
       expect(previewText(it)).toContain('Long');
+      expect(previewText(it)).toContain('Item number 0');
+      // a key is drawn by the frame it is typed in, and not after a pause
+      await it.press(KEYS.right, KEYS.right, KEYS.right, 'X');
+      expect(previewText(it)).toContain('LXong');
+      // and what is built is a screenful, not twenty thousand items
+      const pieces = elementsOf(it.app.view.root, 'sigil-markdown-unit');
+      expect(pieces).toBeGreaterThan(0);
+      expect(pieces).toBeLessThan(ROWS);
 
-      // a key does not draw it again at once, and a pause does. The pause is the
-      // preview's own `setTimeout`, so it is the clock the test holds: on a real
-      // one the 200 ms ran out between the key and the assertion whenever the
-      // machine was busy, and "not yet" read as "already". Only the timer
-      // functions are faked, since a frame is waited for with `setImmediate`
-      vi.useFakeTimers({ toFake: ['clearTimeout', 'setTimeout'] });
-      try {
-        await it.press(KEYS.right, KEYS.right, KEYS.right, 'X');
-        expect(previewText(it)).not.toContain('LXong');
-        await vi.advanceTimersByTimeAsync(PAUSE - 1);
-        await frame(it.app);
-        expect(previewText(it)).not.toContain('LXong');
-        await vi.advanceTimersByTimeAsync(1);
-        // and the renderer's own frame timer, which is a `setTimeout` too, paints
-        // it: drawing the preview has to ask for a frame, and `frame()` would
-        // paint one whether it did or not. A frame is at most a thirtieth of a
-        // second off, so a tenth is a bound and not a wait
-        await vi.advanceTimersByTimeAsync(100);
-        expect(previewText(it)).toContain('LXong');
-      } finally {
-        vi.useRealTimers();
-      }
-
-      // a preview put away and shown again is a new drawing, and does not wait
+      // a preview put away and shown again is a new drawing
       await it.press(ctrl('p'), ...'preview', KEYS.enter);
       expect(it.screen()).not.toContain('─ Preview');
       await it.press(ctrl('p'), ...'preview', KEYS.enter);

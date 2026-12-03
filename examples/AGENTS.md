@@ -1490,18 +1490,59 @@ below with the measurements.
   run inside, Close and Quit -- which ask with dialogs of their own, and so refuse
   while one is open -- did nothing from the palette (review round 1).
 
-- **A preview costs its element count on every key, so it is drawn live only
-  while it is small.** Measured as of this change, on arm64 macOS: a key beside
-  a 2 kB README is 6.4 ms; beside this file at 51 kB, about 9,000 elements, 145
-  ms drawn live and 44.5 ms with the rebuild waiting for a pause -- because a
-  frame lays the whole tree out again once any text in it changes, and the area
-  changing is a text changing, so the preview is laid out on every key whether
-  or not it was rebuilt. So `LIVE_LIMIT` is 16 kB, past it the rebuild waits for
-  200 ms without a change, and past 256 kB the preview says it is too long: the
-  components' 919 kB decisions file took seven seconds to build and a second a
-  key with it showing. Windowing the preview by block was measured and refused:
-  most of a decisions file is one list, which is one block. The README has the
-  full table.
+- **A preview costs what is in view, and no longer what is in the document
+  (SIG-468).** It was `markdownView()`, which builds the whole document, and a
+  frame lays the whole tree out again once any text in it changes -- which a key
+  in the area beside it always does -- so a preview cost its element count on
+  every key whether or not it was rebuilt. SIG-296 measured 145 ms a key beside
+  this file at 51 kB, 9,000 elements, and answered with three limits: drawn live to
+  16 kB (`LIVE_LIMIT`), after 200 ms without a key to 256 kB (`PAUSE`), and "Too
+  long to preview" past that (`MAX_PREVIEW`). Windowing by block was measured and
+  refused there, because most of a decisions file is one list and a list is one
+  block; `MarkdownViewer` windows by block **and by list item**, builds the pieces
+  in view, and holds the rest as spacers ("A Markdown viewer" in
+  `packages/sigil/src/components`). `LIVE_LIMIT` and `PAUSE` are gone, and
+  `MAX_PREVIEW` is 2 MB.
+
+  Measured on arm64 macOS on a quiet machine, a key into the text area with the
+  preview showing, the median of forty, four runs each in a process of its own at
+  160 by 45 (the `key` figure of the editor's `README.md`):
+
+  | File   | Before, drawn live | Before, after a pause      | After           |
+  | ------ | ------------------ | -------------------------- | --------------- |
+  | 2 kB   | --                 | 5.5 to 5.6 ms              | 5.2 to 5.5 ms   |
+  | 51 kB  | 104.6 to 108.2 ms  | 17.6 to 18.0 ms            | 8.2 to 8.6 ms   |
+  | 136 kB | 301 to 307 ms      | 87 to 90 ms, or 295 to 299 | 10.7 to 11.5 ms |
+  | 255 kB | --                 | 579 to 588 ms              | 14.3 to 14.9 ms |
+  | 919 kB | --                 | too long, 9.1 to 9.3 ms    | 38.3 to 39.3 ms |
+  | 1.3 MB | --                 | too long                   | 50.3 to 51.7 ms |
+
+  "Before, after a pause" at 136 kB is two answers because it is two regimes: a
+  key took 90 ms and the 200 ms timer never fired between keys, or something
+  stalled once, the timer fired, the rebuild took 215 ms, and the next key found
+  the timer due again -- so half the runs sat in each, and the median of forty
+  is whichever the run fell into. Opening the 51 kB file went from 161 to 169 ms
+  to 33 to 34, and the 255 kB file from 646 to 661 to 42 to 43. The 3.9 MB file
+  (the decisions file three times over) was 197 to 293 ms a key on a loaded
+  machine, and is what 2 MB is extrapolated from: a key is about 100 ms there.
+  What is left per key is `parseMarkdown()` over the whole source, linear and
+  20 to 38 ms a megabyte, which is why there is still a limit and why it is a
+  megabyte count and not an element count.
+
+- **The preview scrolls to the top for a new document and keeps its place for the
+  same one.** The viewer anchors on the piece at the top across a change of
+  source, so typing above the view does not move what is being read; switching
+  tabs is the preview's own `scrollTo(0, 0)`, written by an effect over the
+  subject. A preview put away -- `source` is `undefined` -- has drawn nothing, so
+  the same document shown again starts from the top, as a document opened does.
+  `should draw a key in a long document at once, with only what is in view built`
+  is the regression: a 20,000-item list, one block and over 256 kB, whose
+  heading is edited and shows in the preview in the frame the key was typed in,
+  with a count of the viewer's pieces on screen under the height of the screen.
+  The test it replaced waited for a pause under fake timers, and the pause is gone
+  with it. Of SIG-296's sabotages below, "the preview always and never waiting" was
+  about `LIVE_LIMIT` and `PAUSE` and has nothing left to be about; "no preview
+  limit" is `MAX_PREVIEW`'s and its test is unchanged.
 
 - **A highlighted 50,000-line file is 29.5 ms a key, and the same file as text is
   2.3.** The difference is `highlightCode()` over the whole value on every key,
@@ -1534,7 +1575,9 @@ below with the measurements.
   the conditional was deleted, above.
 
 - **The editor's timing is the test's, because a timer the app arms is a timer a
-  loaded machine fires late (SIG-690).** `should wait for a pause before drawing
+  loaded machine fires late (SIG-690).** The pause this is about, and the test,
+  went with SIG-468; what is recorded is why the next timer an example arms is
+  held by its test rather than raced. `should wait for a pause before drawing
   the preview of a long document again` failed in three builders' full runs on
   2026-11-24 and 25, while other worktrees ran their suites, and passed alone. It
   asserted that the preview was **not** redrawn after a key and then waited for it

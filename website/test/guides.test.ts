@@ -212,6 +212,7 @@ describe('a link in a guide', () => {
         'diff-view',
         'key-help',
         'list-view',
+        'markdown-viewer',
         'modal',
         'panel',
         'toast',

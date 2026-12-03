@@ -1,0 +1,471 @@
+import { strip } from '../../src/ansi/index.js';
+import { MarkdownViewer, type MarkdownViewerProps } from '../../src/components/markdown-viewer.js';
+import { markdown, type MarkdownOptions } from '../../src/components/markdown.js';
+import { scrollControl } from '../../src/components/scroll-box.js';
+import { box, type Element, renderToLines, scrollRange } from '../../src/element/index.js';
+import { flush, State } from '../../src/signals/index.js';
+import { themedCascade } from '../../src/theme/index.js';
+import { describe, expect, it } from 'vitest';
+
+/**
+ * The Markdown viewer: a document in a scroll box that builds the part in view.
+ *
+ * Drawn with `renderToLines()`, which lays out and dispatches the resize the
+ * viewer learns its width from, and the layout the heights are read off. Every
+ * test that compares against `markdown()` draws both at one width, in an empty
+ * environment, so neither the terminal the suite runs in nor its `TERM` decides a
+ * character -- and without colour, since what is compared is where things are.
+ */
+
+const OPTIONS: MarkdownOptions = { env: {}, hyperlinks: false, platform: 'linux' };
+
+/** What a view is compared against: the whole document, drawn in one go. */
+function whole(source: string, width: number): string[] {
+  return markdown(source, { ...OPTIONS, colorLevel: 0, width })
+    .split('\n')
+    .map((line) => strip(line).trimEnd());
+}
+
+/** A viewer in a box of a fixed height, which is what a pane gives it. */
+function mount(
+  source: MarkdownViewerProps['source'],
+  height: number,
+  opts: Partial<MarkdownViewerProps> = {}
+): { draw: (width: number) => string[]; host: Element; root: Element } {
+  const host = MarkdownViewer({
+    ...OPTIONS,
+    scrollbar: false,
+    source,
+    ...opts,
+    props: { 'flex-grow': 1, 'min-height': 0 },
+  });
+  const root = box({ 'flex-direction': 'column', height }, host);
+  const draw = (width: number): string[] =>
+    renderToLines(root, { cascade: themedCascade(), colorLevel: 0, height, width }).map((line) =>
+      strip(line).trimEnd()
+    );
+  return { draw, host, root };
+}
+
+/** How many elements under a root carry a class. */
+function count(root: Element, name?: string): number {
+  let found = 0;
+  const walk = (element: Element): void => {
+    if (name === undefined || element.classes.includes(name)) {
+      found++;
+    }
+    for (const child of element.children) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+/** The rows `whole` has from `at`, padded with blank rows the way the pane is. */
+function slice(rows: readonly string[], at: number, height: number): string[] {
+  const out = rows.slice(at, at + height);
+  while (out.length < height) {
+    out.push('');
+  }
+  return out;
+}
+
+/**
+ * A document of every kind of block, at lengths that wrap differently, so that a
+ * guess at a height is wrong somewhere.
+ */
+function mixed(times = 1): string {
+  const section = [
+    '# A heading that is long enough to wrap onto a second row at a narrow width',
+    '',
+    'A paragraph with *emphasis*, **strong** words, `code` and a [link](https://example.com/a/long/path).',
+    '',
+    'Short.',
+    '',
+    '- one',
+    '- two has a rather long line that wraps over the room it is given by the list around it',
+    '- three',
+    '  - nested one',
+    '  - nested two',
+    '',
+    '1. first',
+    '2. second',
+    '',
+    '    third has a second paragraph in it',
+    '',
+    '- [ ] open task',
+    '- [x] done task',
+    '',
+    '> a quote that goes on for long enough to take more than a single row of the pane',
+    '',
+    '| a | b |',
+    '| - | - |',
+    '| one | two words here |',
+    '',
+    '```js',
+    'const answer = 42; // a line of code which is long enough to fold onto the row below it',
+    '```',
+    '',
+    '---',
+    '',
+  ].join('\n');
+  return `${section.repeat(times)}Closing words.[^1]\n\n[^1]: A note.\n`;
+}
+
+describe('MarkdownViewer', () => {
+  describe('what it draws', () => {
+    it.each([30, 60, 100])('should draw a document as markdown() does, at %i columns', (width) => {
+      const source = mixed(3);
+      const rows = whole(source, width);
+      const view = mount(source, rows.length + 4);
+      expect(view.draw(width).slice(0, rows.length)).toStrictEqual(rows);
+    });
+
+    it('should draw nothing for no source, and a document for one that arrives', () => {
+      const source = new State<string | undefined>(undefined);
+      const view = mount(source, 6);
+      expect(view.draw(40).join('')).toBe('');
+      source.set('# Hello\n\nWorld');
+      flush();
+      expect(view.draw(40).slice(0, 3)).toStrictEqual(['Hello', '', 'World']);
+    });
+
+    it('should draw the same through a function as through a State', () => {
+      const view = mount(() => '# Hello', 3);
+      expect(view.draw(40)[0]).toBe('Hello');
+    });
+  });
+
+  describe('what it builds', () => {
+    it('should build the items in view of one long list, and not the list', () => {
+      const items = Array.from({ length: 5000 }, (_, i) => `- Item number ${i}`).join('\n');
+      const view = mount(`# Long\n\n${items}\n`, 12);
+      const rows = view.draw(40);
+      expect(rows.slice(0, 3)).toStrictEqual(['Long', '', '• Item number 0']);
+      // a heading and the list's first ten items fill twelve rows, and nothing past that
+      const built = count(view.root, 'sigil-markdown-unit');
+      expect(built).toBeGreaterThan(0);
+      expect(built).toBeLessThanOrEqual(14);
+      // and the whole of it is a few hundred elements, not the tens of thousands
+      expect(count(view.root)).toBeLessThan(400);
+    });
+
+    it('should build more of a long document as a taller pane is given', () => {
+      const items = Array.from({ length: 5000 }, (_, i) => `- Item number ${i}`).join('\n');
+      const short = mount(items, 10);
+      short.draw(40);
+      const tall = mount(items, 40);
+      tall.draw(40);
+      expect(count(tall.root, 'sigil-markdown-unit')).toBeGreaterThan(
+        count(short.root, 'sigil-markdown-unit')
+      );
+    });
+  });
+
+  describe('scrolling', () => {
+    it('should draw each screen as the whole document would, scrolling down through it', () => {
+      const source = mixed(4);
+      const width = 44;
+      const height = 9;
+      const rows = whole(source, width);
+      const view = mount(source, height);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(width);
+      let at = 0;
+      for (let step = 0; step < 100; step++) {
+        viewport.scrollTo(0, at);
+        const shown = view.draw(width);
+        at = viewport.scroll?.y ?? 0;
+        expect(shown, `at row ${at}`).toStrictEqual(slice(rows, at, height));
+        if (at + height >= rows.length) {
+          break;
+        }
+        at += 4;
+      }
+      expect(at + height).toBeGreaterThanOrEqual(rows.length);
+    });
+
+    it('should know how long the document is once it has been drawn through', () => {
+      const source = mixed(4);
+      const width = 44;
+      const height = 9;
+      const rows = whole(source, width);
+      const view = mount(source, height);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(width);
+      for (let at = 0; at < rows.length; at += 5) {
+        viewport.scrollTo(0, at);
+        view.draw(width);
+      }
+      // the last row of the whole is the last row of the range: what was a guess
+      // for each piece is what the layout gave it, and the gap after the last is none
+      viewport.scrollTo(0, 100_000);
+      view.draw(width);
+      view.draw(width);
+      expect((viewport.scroll?.y ?? 0) + height).toBe(rows.length);
+    });
+
+    it('should reach the end with a second jump there, whatever the last pieces were guessed at', () => {
+      // words that cannot share a row, so each paragraph is taller than its guess;
+      // each different, so that the end of the document is a place and not a phase
+      const paragraph = (i: number): string =>
+        Array.from({ length: 10 }, () => String.fromCharCode(97 + (i % 26)).repeat(25)).join(' ');
+      const source = Array.from({ length: 40 }, (_, i) => paragraph(i)).join('\n\n');
+      const width = 44;
+      const height = 20;
+      const rows = whole(source, width);
+      const view = mount(source, height);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(width);
+      // the first lands by the guess, and draws the pieces there at their height;
+      // the second is the end of what is known now, and the length of what was
+      // never drawn is a guess that says nothing about what is on screen
+      for (let jump = 0; jump < 2; jump++) {
+        viewport.scrollTo(0, 1e9);
+        for (let i = 0; i < 4; i++) {
+          view.draw(width);
+        }
+      }
+      expect(view.draw(width)).toStrictEqual(slice(rows, rows.length - height, height));
+    });
+
+    it('should keep what is read where it is, scrolling up into what was never drawn', () => {
+      const source = mixed(5);
+      const width = 44;
+      const height = 9;
+      const rows = whole(source, width);
+      const view = mount(source, height);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(width);
+      // a jump, so that everything above is a guess
+      viewport.scrollTo(0, Math.floor(rows.length * 0.7));
+      let before = view.draw(width);
+      for (let step = 0; step < 60; step++) {
+        viewport.scrollTo(0, (viewport.scroll?.y ?? 0) - 1);
+        const now = view.draw(width);
+        // one row up shows what was on screen a row lower, whatever the guesses were
+        expect(now.slice(1), `step ${step}`).toStrictEqual(before.slice(0, -1));
+        before = now;
+      }
+    });
+  });
+
+  describe('a document that changes', () => {
+    it('should keep the piece at the top where it is when what is above it changes', () => {
+      const source = new State(mixed(4));
+      const width = 44;
+      const height = 9;
+      const view = mount(source, height);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(width);
+      const at = Math.floor(whole(source.get(), width).length / 2);
+      viewport.scrollTo(0, at);
+      view.draw(width);
+      const before = view.draw(width);
+      // a word added to the first paragraph, which is far above the view and a row longer
+      source.set(
+        source
+          .get()
+          .replace(
+            'A paragraph with',
+            'A paragraph, grown by enough words that it wraps one row further than it did, with'
+          )
+      );
+      flush();
+      expect(view.draw(width)).toStrictEqual(before);
+    });
+
+    it('should keep what it measured of a piece an edit changed, until it draws it again', () => {
+      // ten words that cannot share a row at this width, which is more rows than
+      // their characters over the room make: a guess is wrong about this paragraph
+      const word = (letter: string): string => letter.repeat(25);
+      const paragraph = (letter: string): string =>
+        Array.from({ length: 10 }, () => word(letter)).join(' ');
+      const source = new State(`# Title\n\n${paragraph('a')}\n\n${'Tail.\n\n'.repeat(12)}`);
+      const view = mount(source, 5);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(44);
+      // drawn through to the end, so the paragraph is measured and then out of view
+      for (let at = 0; at < 40; at += 3) {
+        viewport.scrollTo(0, at);
+        view.draw(44);
+      }
+      viewport.scrollTo(0, 100_000);
+      view.draw(44);
+      view.draw(44);
+      const range = scrollRange(viewport).y;
+      source.set(source.get().replace(paragraph('a'), paragraph('b')));
+      flush();
+      view.draw(44);
+      expect(scrollRange(viewport).y).toBe(range);
+    });
+
+    it('should stay as far into the piece being edited as it was', () => {
+      // the piece straddling the top of the view is the one typed in, and an
+      // edited piece has a new key, so it is not found by the one it had
+      const lines = Array.from({ length: 80 }, (_, i) => `line ${i}`);
+      const source = new State(`\`\`\`\n${lines.join('\n')}\n\`\`\`\n`);
+      const view = mount(source, 10);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(40);
+      viewport.scrollTo(0, 40);
+      const before = view.draw(40);
+      source.set(`\`\`\`\n${lines.join('\n')}\nline 80\n\`\`\`\n`);
+      flush();
+      expect(view.draw(40)).toStrictEqual(before);
+      expect(viewport.scroll?.y).toBe(40);
+    });
+
+    it('should not take the heights of another document for its own', () => {
+      const long = (letter: string): string =>
+        Array.from({ length: 10 }, () => letter.repeat(25)).join(' ');
+      const many = (text: (i: number) => string): string =>
+        Array.from({ length: 50 }, (_, i) => text(i)).join('\n\n');
+      const first = many((i) => long(String.fromCharCode(97 + (i % 26))));
+      const second = many((i) => `Short ${i}.`);
+      const range = (source: string, through?: string): number => {
+        const view = mount(through ?? source, 5);
+        const { viewport } = scrollControl(view.host) as { viewport: Element };
+        view.draw(44);
+        if (through !== undefined) {
+          for (let at = 0; at < 600; at += 4) {
+            viewport.scrollTo(0, at);
+            view.draw(44);
+          }
+        }
+        return scrollRange(viewport).y;
+      };
+      expect(range(second)).toBe(range(second));
+      // drawn through the first document, and then given the second, it knows
+      // no more about the second than a viewer that was given it
+      const state = new State(first);
+      const view = mount(state, 5);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(44);
+      for (let at = 0; at < 600; at += 4) {
+        viewport.scrollTo(0, at);
+        view.draw(44);
+      }
+      viewport.scrollTo(0, 0);
+      view.draw(44);
+      state.set(second);
+      flush();
+      view.draw(44);
+      expect(scrollRange(viewport).y).toBe(range(second));
+    });
+
+    it('should draw nothing for a document taken away while it is scrolled, and the document when it is back', () => {
+      const source = new State<string | undefined>(mixed(3));
+      const view = mount(source, 8);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(44);
+      viewport.scrollTo(0, 30);
+      view.draw(44);
+      source.set(undefined);
+      flush();
+      expect(view.draw(44).join('')).toBe('');
+      source.set(mixed(3));
+      flush();
+      expect(view.draw(44).join('')).not.toBe('');
+    });
+
+    it('should stay where it is when the piece at the top is typed in, among others', () => {
+      const lines = Array.from({ length: 80 }, (_, i) => `line ${i}`);
+      const text = (extra: string[]): string =>
+        `Before.\n\n\`\`\`\n${[...lines, ...extra].join('\n')}\n\`\`\`\n\nAfter.\n`;
+      const source = new State(text([]));
+      const view = mount(source, 10);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(40);
+      viewport.scrollTo(0, 40);
+      view.draw(40);
+      const before = view.draw(40);
+      const y = viewport.scroll?.y;
+      // a line added below the view, in the piece the view is in: the piece grows
+      // by what is below, and what is read does not move
+      source.set(text(['line 80']));
+      flush();
+      expect(view.draw(40)).toStrictEqual(before);
+      expect(viewport.scroll?.y).toBe(y);
+    });
+
+    it('should stay where it is when the only piece is typed in', () => {
+      const paragraph = (extra: string): string =>
+        Array.from({ length: 60 }, (_, i) => `${String(i).padStart(2, '0')}${'x'.repeat(23)}`).join(
+          ' '
+        ) + extra;
+      const source = new State(paragraph(''));
+      const view = mount(source, 6);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(44);
+      viewport.scrollTo(0, 30);
+      const before = view.draw(44);
+      source.set(paragraph(' y'));
+      flush();
+      expect(view.draw(44)).toStrictEqual(before);
+      expect(viewport.scroll?.y).toBe(30);
+    });
+
+    it('should stay where it is when a piece above is edited among pieces equal to it', () => {
+      const items = (todo: string): string =>
+        Array.from({ length: 100 }, (_, i) => (i === 2 ? todo : '- TODO')).join('\n');
+      const text = (todo: string): string => `${items(todo)}\n\n${'Para.\n\n'.repeat(5)}`;
+      const source = new State(text('- TODO'));
+      const view = mount(source, 6);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(30);
+      viewport.scrollTo(0, 97);
+      view.draw(30);
+      const before = view.draw(30);
+      source.set(text('- TODO!'));
+      flush();
+      expect(view.draw(30)).toStrictEqual(before);
+    });
+
+    it('should draw a new document from the top of what it holds', () => {
+      const source = new State('# One\n\nFirst');
+      const view = mount(source, 4);
+      expect(view.draw(40).slice(0, 3)).toStrictEqual(['One', '', 'First']);
+      source.set('# Two\n\nSecond');
+      flush();
+      expect(view.draw(40).slice(0, 3)).toStrictEqual(['Two', '', 'Second']);
+    });
+  });
+
+  describe('the width', () => {
+    it('should draw again at the width the layout gives it', () => {
+      const source = mixed(2);
+      const view = mount(source, whole(source, 30).length + 4);
+      expect(view.draw(100).slice(0, 3)).toStrictEqual(whole(source, 100).slice(0, 3));
+      const narrow = whole(source, 30);
+      expect(view.draw(30).slice(0, narrow.length)).toStrictEqual(narrow);
+      const wide = whole(source, 100);
+      expect(view.draw(100).slice(0, wide.length)).toStrictEqual(wide);
+    });
+    it('should lay out again for a new width, and not with the heights of the old one', () => {
+      const source = mixed(4);
+      const range = (through: boolean): number => {
+        const view = mount(source, 9);
+        const { viewport } = scrollControl(view.host) as { viewport: Element };
+        if (through) {
+          view.draw(100);
+          for (let at = 0; at < 200; at += 5) {
+            viewport.scrollTo(0, at);
+            view.draw(100);
+          }
+          viewport.scrollTo(0, 0);
+        }
+        view.draw(30);
+        return scrollRange(viewport).y;
+      };
+      expect(range(true)).toBe(range(false));
+    });
+  });
+
+  describe('its arguments', () => {
+    it('should refuse to be built without a source', () => {
+      expect(() => MarkdownViewer({} as MarkdownViewerProps)).toThrow(/source/u);
+    });
+  });
+});

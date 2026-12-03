@@ -13775,6 +13775,136 @@ there is the bars, which are drawn on every line.
   which `MAX_NESTING` bounds at 100. That is the shape of the block algorithm
   rather than the renderer's measure, and it is not this change.
 
+### A Markdown viewer: only the part in view, in pieces of unequal height (SIG-468)
+
+`src/components/markdown-viewer.ts`, `MarkdownViewer`, and `@ttylabs/sigil/components/markdown-viewer`.
+A scrolling pane over a document that builds the pieces in view and two spacers for
+the rest. It came from the editor example (SIG-296), whose preview of a 51 kB file
+cost 145 ms a key there (105 ms when measured again on a quiet machine), because `markdownView()` builds the whole document and a frame
+lays out the whole tree again whenever any text in it changes. Measurements are
+under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
+
+- **A component beside `markdownView()`, and `markdownView()` is unchanged.** The
+  ticket's open question was whether windowing could be the default. It cannot
+  without changing what an existing caller sees: `markdownView()` returns
+  `{ element, width }`, a tree for a width, which `markdown()` renders to a string
+  and the file manager's preview puts in a box of its own. A windowed tree is a
+  scroll box with a height, spacers and a layout hook, and a caller that put the
+  element in a column would get a pane it did not ask for. So the whole document
+  stays what it was, byte for byte -- every test of it passed unedited, and `list()`
+  is now `listBuilder()` and a loop, so the two cannot draw an item differently --
+  and the window is a new name. It is `MarkdownViewer` and not `MarkdownView`
+  because that is already the type `markdownView()` returns.
+- **The pieces are a block, or one item of a list.** The ticket's own finding: a
+  long list is one block and is most of a long document, so windowing by block
+  does nothing for it. `markdownParts()` takes the document apart, and each part
+  says how to build itself, a guess at its height, the gap the whole document puts
+  after it, and a key. A list item is built by the list's own builder -- the
+  markers, their width and whether the room is too narrow to indent are settled
+  once for the list -- so it is the item `list()` would have drawn. Its box carries
+  `.sigil-markdown-unit` and the list's classes, `.sigil-markdown-list` and
+  `-ul` or `-ol`, so a selector through a list still reaches its items; what is
+  gone is the one box around all the items, so `:first-child` and sibling
+  selectors on items do not. The gap between pieces is `padding-bottom` on that
+  box, which is what `row-gap` is in the whole.
+- **Not windowed below an item or a block: a table's rows, a code block's lines, a
+  quote's blocks, a nested list.** Each is one piece. An item holding a list of ten
+  thousand items is one piece, and so is a code block of ten thousand lines, and
+  so is a table; each costs what it cost before, and nothing else does. Table rows
+  need the columns measured over every row, which `tableBlock()` already does in
+  one pass, and code lines need the highlighter's spans cut by offset, which
+  `codeBlock()` already does; both can be split when a document turns up that needs
+  it, and neither was needed to bring a decisions file from seven seconds down.
+- **A piece's height is a guess until it has been drawn, and the layout's after.**
+  The choices were three. Fixed-height `rows` is the scroll box's tier and its
+  reason for refusing anything else is recorded above: a height that disagrees
+  with the layout is a scrollbar that lies, and rows of a document are not one
+  height. Measuring every piece up front, with a layout of its own, costs the
+  layout of the whole document, which is what this removes -- and it would be a
+  layout against `themedCascade()` and not the app's sheets, which is the only
+  cascade a component can reach, so an app that gave `.sigil-markdown-heading` a
+  margin would have every height wrong with nothing to say so. So a piece is held
+  to `estimateRows()` -- its text over the room, and a row for each row of a table
+  -- until it is built, and `onLayout` on the viewer's own body reads the height
+  the real layout gave each built piece and replaces the guess. What a guess costs
+  is the scrollbar for the part nobody has scrolled through, which settles as it is
+  read. A jump to the end lands by the guess, and the pieces there are drawn at
+  their height and make the document longer than it was thought, so the first
+  `End` can land short and the second is the end. Pinning the offset to the end as
+  the last pieces were measured was written and taken out in review: it cannot tell
+  an `End` from a Page Down the scroll box clamped at the guessed end, and moved
+  that one past rows nobody had been shown. `should know how long the document is once it has been drawn
+  through` is the claim, and `should keep what is read where it is, scrolling up
+  into what was never drawn` is what stops the guess being visible.
+- **A piece that starts above the top of the view moves the offset by what it
+  changed.** The browser's scroll anchoring, and for the same reason: scrolling up
+  into a piece that has not been drawn lays it out at its true height, which is not
+  its guess, and without moving the offset everything the reader was looking at
+  slides by the difference. The rule is a piece that is wholly above the view, or
+  reaches into it and has only ever been guessed at: a piece that reaches into the
+  view and has been drawn before, or took the height of one that had -- the piece
+  being typed in -- changes at its far end, which is not the reader's to be moved
+  by. The first version moved the view for any piece starting above it, and
+  typing at the end of a paragraph that straddled the top slid the preview one row
+  for each row the paragraph wrapped to. With the shift taken out, and only that, the test that
+  scrolls up a row at a time through a document jumped into the middle of fails.
+- **The window is `ScrollBox`'s own mechanism with prefix sums.** The scroll box's
+  `rows` cannot hold pieces of unequal height, so the viewer keeps the content
+  box itself: the two spacers from `scroll-box.ts` -- `spacer()` is exported there
+  and is not in the subpath, so the one declaration the feature rests on, `flex-shrink: 0`,
+  is written once -- and the pieces in view between them, found by binary search
+  over where each piece starts. The viewport's `onScroll` and `onResize` are the
+  scroll box's, which is why it needs nothing from the layout engine that `rows`
+  did not. `onLayout` was the one new hook, and it is on an element of the viewer's
+  own rather than on the scroll box, which has none to hand a caller.
+- **The width is the layout's, and a new width is a new document.** A piece is laid
+  out for a width, so `onResize` with a different one drops everything measured and
+  everything built, and the piece that was at the top stays at the top, and how far into it the view
+  was. Where it is now is read off what an edit left of the document -- the pieces
+  the two share at the start and at the end -- and not looked up by key: an edited
+  piece has a new key, and a piece that is repeated has a key its twins share, so
+  an edit to one TODO item among a hundred made the key name the one below it.
+  Inside the run an edit replaced it is the piece at the same position, which is
+  the one typed in, and how far into it the view was is clamped to what it now
+  holds. Hidden, nothing is measured: a layout that gives
+  an element no size does not dispatch `onLayout` to what is inside it, which was
+  found by writing a guard against measuring a box with no width, sabotaging it and
+  seeing every test pass -- so it is not there.
+- **What was measured survives an edit, and what an edit replaced inherits it.**
+  A key is the piece's content as JSON, and for a list item what the list says
+  about it besides -- its marker, the width of the marker column, whether it is
+  flat and tight -- with a count when two pieces are equal, so that four copies of
+  one section are four pieces and not one element placed four times. Heights are
+  kept by key. A run of pieces an edit replaced takes the heights of the run it
+  replaced rather than a guess, where the two are the same length and the edit left
+  something at one end -- with nothing left it is another document that happens to
+  have as many pieces, except when it is one piece long, where the piece is in view
+  and drawn at once: a character typed into a paragraph moves what is below it by
+  nothing, and a guess would move every piece under it by the error.
+  It is the case the editor is in on every key. The gap after a piece is where
+  it is and not what it is, so it is kept out of what is measured; otherwise
+  appending a block to a document would change the last piece's height.
+- **The document is read again whole on every change, and that is what a key costs
+  now.** The parse is linear, 20 to 38 ms a megabyte on a machine with other
+  builders running, and the rest of what a change does -- keys, estimates, the
+  heights -- is about 10 ms a megabyte beside it. An incremental parse is a
+  different ticket and the numbers do not ask for one yet. The editor refuses a
+  document past 2 MB, where a key costs about 100 ms; it was 256 kB.
+- **Not in `sigil add`.** The registry copies a component with its imports
+  rewritten to published subpaths, and this one imports `markdownParts()`,
+  `markdownContext()` and `spacer()`, which are parts and not published. Ejecting it
+  would mean publishing the first two, which is the document taken apart and is a
+  reasonable thing to offer, and is a decision of its own. Its page on the website
+  lists no `sigil add` line for the same reason.
+- **At the end, the view does not follow growth.** A piece being typed in at the
+  end of the document moves the end away from the view; the reader at the bottom
+  stays where they are, and a block appended below is not followed. `tail` is the
+  scroll box's way to follow an end and the viewer does not offer it.
+- **Not done:** the pieces under an item or a block, above; an incremental parse;
+  the horizontal axis, which no piece asks for since a document wraps; and
+  following a caret, which is the editor's to do through `scrollControl()` if it
+  ever wants the preview to track the source.
+
 ### Line forms that list, browse, sort and search (SIG-228)
 
 `selectRow()`, `groupMultiselect()`, `sort()`, `date()`, `pickDate()`,
