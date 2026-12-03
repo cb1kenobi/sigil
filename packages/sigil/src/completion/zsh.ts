@@ -260,7 +260,7 @@ ${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  e
   return 1
 }
 
-${liveQuery(pre, q)}# asks the app what the word under the cursor takes, for a slot whose values come
+${liveQuery(pre, q, '    # zsh runs a background job at a lower priority unless told not to\n    unsetopt bg_nice\n')}# asks the app what the word under the cursor takes, for a slot whose values come
 # from its own data (a \`complete\` source), and adds what it says. $1 is the word
 # as typed. The words go as typed and as one line, so the app reads it the way it
 # reads a REPL's. The status says what the caller does next: 0 is values offered,

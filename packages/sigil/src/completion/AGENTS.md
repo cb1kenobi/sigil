@@ -2286,17 +2286,33 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
     after the app had answered in thirty milliseconds.
   - **The watchdog traps `TERM` and takes its `sleep` with it**, because it is killed
     when the app answers first, and without the trap the `sleep` is left running.
-  - **`pkill -P` before `kill`.** A program that is a shell function or an alias runs in
-    a subshell and the real process is that subshell's child, so killing only the
-    subshell leaves the app running. The test's program is such a function. Where
-    `pkill` is missing only that case is lost, and so is a wrapper script that does not
-    `exec` its child: the script ends the process it started and not what that started.
+  - **`pkill -P` before `kill`, and both `-9`.** A program that is a shell function or an
+    alias runs in a subshell and the real process is that subshell's child, so killing only
+    the subshell leaves the app running. The test's program is such a function. `KILL`
+    because an app that handles `TERM` and then blocks the thread outlived a `TERM`
+    (found by review: a 12 second tab).
+  - **zsh `unsetopt bg_nice`**, in the subshell: zsh runs a background job at nice 5, and
+    the app used to run in the foreground (found by review, measured `5` against `0`).
+
+  **The bound is on the process the script started and its direct children, and no
+  deeper (found by review).** The app's stdout is the pipe `$(...)` waits on, so a
+  descendant that is not a direct child -- a wrapper script that does not `exec` -- keeps
+  the tab until it lets go (measured: a `sh -c 'sleep 20'` child made a 20 second tab in
+  bash and 15 in zsh), and so does any function-shaped program where `pkill` is missing.
+  That is a limit and not an orphan, which is what this entry said first. It is narrowed
+  rather than fixed: the fix is a temporary file for the output, a file per tab to bound a
+  shape that was not found in an app built here.
 
   Checked in an interactive zsh with `compinit` and in an interactive bash 3.2, each
   under a pty: a tab on the blocking source returned in about three seconds, offered
   files, and printed nothing to the prompt. The real-shell tests do the same for a source
-  that blocks the thread and for a program that never answers, and no process is left
-  behind.
+  that blocks the thread and for a program that never answers. No test asserts that no
+  process is left behind; it was observed by `ps` after the runs.
+
+  `CompleteSource`'s return type is `readonly CompleteEntry[]` and was `readonly
+  unknown[]`, so a source typed as returning `unknown[]` or `(string | undefined)[]` no
+  longer compiles. The runtime still drops what is not an entry. Taken because the shape is
+  what the type is for, and a source written for SIG-753's `string[]` still type-checks.
 
 - **`sigil build` needs nothing, and the reason is measured rather than assumed.** A
   built app's options and arguments are in its command modules, which are bundled

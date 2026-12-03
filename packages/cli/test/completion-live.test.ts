@@ -311,7 +311,7 @@ describe.skipIf(!bash)('in bash', () => {
         ['liveapp', 'plain', ''],
       ])
     ).toEqual([[], ['x', 'y']]);
-    // the lower bound is the claim: the source never returns, so only the kill ends it
+    // an upper bound: the source never returns, so only the kill ends it
     expect(performance.now() - started).toBeLessThan(30_000);
   }, 40_000);
 
@@ -320,6 +320,12 @@ describe.skipIf(!bash)('in bash', () => {
     // thing that has to be ended with it
     const started = performance.now();
     expect(tab([['liveapp', 'get', '']], 'liveapp() { sleep 120; }')).toEqual([[]]);
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 40_000);
+
+  it('should end an app that ignores TERM, which is why the kill is not a TERM', () => {
+    const started = performance.now();
+    expect(tab([['liveapp', 'get', '']], "liveapp() { trap '' TERM; sleep 120; }")).toEqual([[]]);
     expect(performance.now() - started).toBeLessThan(30_000);
   }, 40_000);
 
@@ -478,6 +484,14 @@ describe.skipIf(!zsh)('in zsh', () => {
   it('should give up on a source that blocks the thread, which only the script can bound', () => {
     const started = performance.now();
     expect(tab(['liveapp', 'block', ''])).toEqual(['call:files']);
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 40_000);
+
+  it('should end an app that ignores TERM', () => {
+    const started = performance.now();
+    expect(tab(['liveapp', 'get', ''], "liveapp() { trap '' TERM; sleep 120; }")).toEqual([
+      'call:files',
+    ]);
     expect(performance.now() - started).toBeLessThan(30_000);
   }, 40_000);
 
