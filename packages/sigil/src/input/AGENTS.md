@@ -782,8 +782,9 @@ the entry it belongs to.
   and a `schedule` would have been a second way to say `timed`, which already is
   the rule `util/timed.ts` owns. The shape follows what the code read.
 
-  What stays in `createInput()` is deliberate and is the follow-up list rather
-  than an oversight: **the chunk reader** (`consume()`, `keys()`, the held tail and
+  What stayed in `createInput()` was deliberate and was the follow-up list rather
+  than an oversight -- and **SIG-786 and SIG-787 took all of it but the router
+  object that wires them**, in the three entries below: **the chunk reader** (`consume()`, `keys()`, the held tail and
   its escape timer, `expire()`), which is interleaved with the paste markers and
   cannot come out without the paste; **paste**, **the mouse** (hover, capture,
   routing), **focus**, and the router object that wires them. The decoder was not

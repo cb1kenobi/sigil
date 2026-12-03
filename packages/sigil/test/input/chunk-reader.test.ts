@@ -135,6 +135,23 @@ describe('where a read ends', () => {
     expect(built.timed).to.equal(1);
   });
 
+  it('should wrap the paste timers too', () => {
+    const built = build();
+    built.reader.consume(`${START}abc`);
+    built.reader.consume('d');
+
+    expect(built.timed, 'one at the marker, one for each read').to.equal(3);
+  });
+
+  it('should not read a held tail once the router has stopped, when the escape timer fires', () => {
+    const built = build();
+    built.reader.consume(ESC);
+    built.stopped = true;
+    vi.advanceTimersByTime(ESCAPE_TIMEOUT);
+
+    expect(built.routed).to.deep.equal([]);
+  });
+
   it('should restart the wait for a tail a later read added to', () => {
     const { reader, routed } = build();
     reader.consume(ESC);
@@ -182,9 +199,9 @@ describe('where a read ends', () => {
     reader.discard();
 
     expect(reader.holding).to.equal(false);
+    expect(vi.getTimerCount(), 'the timer went with it').to.equal(0);
     vi.advanceTimersByTime(ESCAPE_TIMEOUT * 2);
-    expect(routed, 'the timer went with it').to.deep.equal([]);
-    expect(vi.getTimerCount()).to.equal(0);
+    expect(routed).to.deep.equal([]);
   });
 });
 

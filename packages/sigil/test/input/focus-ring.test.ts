@@ -230,7 +230,10 @@ describe('moving it', () => {
       focus.focus(second);
 
       expect(focus.current.get()).toBe(third);
-      expect([first, second, third].filter((el) => el.states.includes('focus'))).toEqual([third]);
+      same(
+        [first, second, third].filter((el) => el.states.includes('focus')),
+        [third]
+      );
     });
   }
 
@@ -328,5 +331,29 @@ describe('the repair', () => {
 
     expect(reconcile()).toBe(true);
     expect(focus.current.get()).toBeUndefined();
+  });
+});
+
+describe('the cascade question', () => {
+  it('should be asked of the context at each use, so an answer that changes is read', () => {
+    const inner = box({ focusable: true });
+    const section = box({ display: 'none' }, inner);
+    const root = box({}, section);
+    resolveStyles(root);
+    section.setProp('display', 'flex');
+    let important = false;
+    const { focus } = ((): FocusState => {
+      return createFocusRing({
+        clearSequence: () => {},
+        get hiddenBySheet() {
+          return important ? () => true : undefined;
+        },
+        root,
+      });
+    })();
+
+    same(focus.ring(), [inner]);
+    important = true;
+    same(focus.ring(), []);
   });
 });

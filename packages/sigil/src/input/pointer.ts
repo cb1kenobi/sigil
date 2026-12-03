@@ -6,7 +6,7 @@
  * is the half that does: a report in screen coordinates is placed on the canvas,
  * hit-tested, captured by the press that began it, and walked through the tree and
  * then the router's own handlers -- with `:hover` and the enter and leave it implies
- * following the pointer. It was fifteen inner functions and four `let`s of
+ * following the pointer. It was ten inner functions and two `let`s of
  * `createInput()` (SIG-787), reachable only through a router with a stream behind
  * it and a report to write out as bytes.
  *

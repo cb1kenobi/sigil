@@ -6,7 +6,7 @@
  * ancestors, a paste, a click -- reads one signal. This is the half of the router
  * that moves it: the ring Tab walks, the move itself and what it must not be
  * subscribed to, and the repair for a focus whose element was unmounted or is no
- * longer drawn. It was a `let`, a signal and four inner functions of
+ * longer drawn. It was three `let`s, a signal and four inner functions of
  * `createInput()` (SIG-787), which a test could reach only through a router with
  * a stream behind it and a key to press.
  *

@@ -6,7 +6,7 @@
  * over -- half of `ESC [ A`, the first byte of a paste, the middle of a reply.
  * This is the part of the router that decides what to do with that: decode what
  * is certainly whole, hold what might not be, wait `ESCAPE_TIMEOUT` for the rest
- * of it, and between a paste's markers hold everything as content. It was seven
+ * of it, and between a paste's markers hold everything as content. It was nine
  * inner functions and nine `let`s of `createInput()` (SIG-786), and the two halves
  * -- the reader and the paste -- come out as one piece because they cannot be
  * separated: the start marker flushes the key held in front of it, the end
@@ -150,7 +150,7 @@ export interface ChunkReader {
    * @param input - The bytes.
    */
   consume(input: string): void;
-  /** Drops what is held and the timer waiting on it, which is what `stop()` does first. */
+  /** Drops what is held and the timer waiting on it, which is what `stop()` does to it, after the listeners come off. */
   discard(): void;
   /** Ends the paste being held, without a flush: what it held is the caller's. */
   endPaste(): void;

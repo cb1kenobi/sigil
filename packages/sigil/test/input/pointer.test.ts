@@ -138,7 +138,7 @@ describe('routing a report', () => {
     expect(built.seen).toEqual(['left:mousedown', 'outer:mousedown', 'root:mousedown']);
   });
 
-  it('should stop where something stopped it, and still reach the router after the tree', () => {
+  it('should stop where something stopped it, and not reach the router after the tree', () => {
     const { left, outer, root } = tree();
     const built = build(root);
     listen(built, [outer, root]);
@@ -151,6 +151,17 @@ describe('routing a report', () => {
     built.mouse.take(press(1, 1));
 
     expect(built.seen).toEqual(['left']);
+  });
+
+  it('should reach the router handlers after the tree where nothing stopped it', () => {
+    const { left, outer, root } = tree();
+    const built = build(root);
+    listen(built, [left, outer, root]);
+    built.mouse.onMouse(() => void built.seen.push('router'));
+
+    built.mouse.take(press(1, 1));
+
+    expect(built.seen).toEqual(['left:mousedown', 'outer:mousedown', 'root:mousedown', 'router']);
   });
 
   it('should read the canvas origin rather than the screen', () => {

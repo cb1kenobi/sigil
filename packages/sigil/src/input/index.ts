@@ -1289,7 +1289,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
   const hadRaw = terminal.setRawMode(true);
 
   // a test terminal keeps a set of these on its stream, and a router over a real
-  // one finds nothing and does nothing (SIG-695). Asked of `held` and not of the
+  // one finds nothing and does nothing (SIG-695). Asked of what the reader holds and not of the
   // timer, because a held key with a query outstanding waits on no timer at all
   const watchers = (stdin as unknown as Record<symbol, unknown>)[HELD_KEYS];
   const probe: HeldKeysProbe = () => reader.holding;
