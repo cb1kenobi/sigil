@@ -148,7 +148,17 @@ export function literalEndingAt(
         before--;
       }
       const prior = code.charAt(before - 1);
-      return code.charAt(open - 1) === '(' && !/[\p{ID_Continue}$)\].>!}]/u.test(prior)
+      // a `>` or a `!` that touches the paren and a name is a type argument list or an assertion;
+      // one with space round it is a comparison or a negation, and `=>` is an arrow
+      const attached = before === open - 1;
+      const name = /[\p{ID_Continue}$)\]]/u;
+      const call =
+        name.test(prior) ||
+        prior === '}' ||
+        (prior === '.' && code.charAt(before - 2) === '?') ||
+        (attached && prior === '>' && /[\p{ID_Continue}$>)\]]/u.test(code.charAt(before - 2))) ||
+        (attached && prior === '!' && name.test(code.charAt(before - 2)));
+      return code.charAt(open - 1) === '(' && !call
         ? { start: open - 1, value: found.value }
         : undefined;
     }
@@ -244,12 +254,21 @@ export function isContinued(text: string): boolean {
   }
   // `{ a: 1, b: {` is an object to the evaluator and a block to the stripper, which reads
   // the error in it at a character; it is held if it is unfinished as either
-  const readings = text.trimStart().startsWith('{') ? [text, `(${text}`] : [text];
-  let held = false;
-  for (const reading of readings) {
+  const object = text.trimStart().startsWith('{');
+  // a text that is whole as either is finished; one that is not is held if it ran out in
+  // either, and the object reading is left open at its end, which is where it ran out
+  for (const whole of object ? [text, `(${text}\n)`] : [text]) {
     try {
-      strip(reading);
+      strip(whole);
       return false;
+    } catch {
+      // not this one
+    }
+  }
+  let held = false;
+  for (const open of object ? [text, `(${text}`] : [text]) {
+    try {
+      strip(open);
     } catch (error) {
       held ||= ranOut(error);
     }

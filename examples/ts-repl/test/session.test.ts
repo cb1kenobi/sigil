@@ -62,6 +62,22 @@ describe('running a line', () => {
     expect(await evaluate('afterwards()')).toBe('ok');
   });
 
+  describe('a line that starts with a brace', () => {
+    it.each([
+      ['two properties', '{ a: 1, b: 2 }', { a: 1, b: 2 }],
+      ['json', '{ "name": "x", "deps": {} }', { name: 'x', deps: {} }],
+      ['rows', '{\n  a: 1,\n  b: [1, 2]\n}', { a: 1, b: [1, 2] }],
+      ['a method', '{ a: 1, f() { return 1 } }', { a: 1, f: expect.any(Function) }],
+      ['an await', '{ a: await 1, b: 2 }', { a: 1, b: 2 }],
+    ])('should run an object with %s as an object, as node does', async (_, line, expected) => {
+      expect(await evaluate(line)).toEqual(expected);
+    });
+
+    it('should run a block that is not an object', async () => {
+      expect(await evaluate('{ let inner = 1; inner + 1 }')).toBe(2);
+    });
+  });
+
   describe('a pattern nested above an await', () => {
     it('should keep every name of a nested pattern, as node does', async () => {
       await evaluate(
@@ -159,6 +175,18 @@ describe('running a line', () => {
       expect(
         await evaluate('const w = await Promise.resolve(0)\nif (w)\n  1\nelse\n  2')
       ).toBeUndefined();
+    });
+
+    it('should keep a pattern on a line of its own that is the body of a head', async () => {
+      await evaluate(
+        'var hit = "no"; if (await Promise.resolve(false))\n  var [g1] = [(hit = "yes")]'
+      );
+      await evaluate('if (await Promise.resolve(false))\n  var { g2 } = { g2: 1 }');
+      await evaluate(
+        'var k = 0; for (const u of await Promise.resolve([1, 2]))\n  var [f1] = [(k += u)]'
+      );
+
+      expect(await evaluate('[hit, typeof g2, f1, k]')).toEqual(['no', 'undefined', 3, 3]);
     });
 
     it('should print a promise that is the value, and not wait for it', async () => {
@@ -512,6 +540,13 @@ describe('where a line is not finished', () => {
   ])('should continue on %s that starts with a brace', (_, text) => {
     expect(isContinued(text)).toBe(true);
   });
+
+  it.each([
+    ['a method with a regular expression after a paren', '{ a: 1, f() { if (ok) /\\(/.test(s) } }'],
+    ['an arrow with one', '{ a: 1, b: () => { if (ok) /[(]/.test(s) } }'],
+  ])('should not continue on a complete object with %s', (_, text) => {
+    expect(isContinued(text)).toBe(false);
+  });
 });
 
 describe('what can be typed here', () => {
@@ -808,6 +843,10 @@ describe('a primitive literal before the dot', () => {
     ['a string after an operator', "x + 'abc'.", 'endsWith'],
     ['a string in a call', "log('abc'.", 'repeat'],
     ['a string after an optional dot', "'abc'?.", 'at'],
+    ['a number after an arrow', 'x => (42).', 'toFixed'],
+    ['a number after a comparison', 'a > (42).', 'toFixed'],
+    ['a string after a negation', "!('abc').", 'trim'],
+    ['a string after a spread', "[...('abc').", 'trim'],
   ])('should offer the properties of %s', (_, line, expected) => {
     expect(labels(line)).toContain(expected);
   });

@@ -133,9 +133,10 @@ export function lift(js: string): string {
     // a pattern starts with a bracket, which the line above would take as a call or an index
     // were it not ended: a `;` first, unless what is before is a head that wants its body
     const pattern = wrapped || rest.trimStart().startsWith('[');
+    // a `var` on a line of its own is a declaration at the top level and may still be the body
     const wantsBody =
-      declaration.nested === true &&
-      (takesStatement(found, declaration.start) ||
+      takesStatement(found, declaration.start) ||
+      (declaration.nested === true &&
         found.skeleton.slice(0, declaration.start).trimEnd().endsWith('('));
     edits.push({
       at: declaration.start,

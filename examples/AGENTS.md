@@ -2108,7 +2108,7 @@ live region, and what a line prints goes into the scrollback above them.
   own `Object`**, captured when the context is made as the global is: the host's would answer
   for the host's `String.prototype` and miss `String.prototype.shout = ...`, which `node` offers.
   What it does not answer, and is stated rather than found: `42.` (the dot is the number's own),
-  a call with a literal for an argument (`f(42).`) or after a call, a tagged template, a
+  a call with a literal for an argument (`f(42).`, `f?.(42).`, `f<T>(42).`, `f!(42).`) or after a call, a tagged template, a
   template with a substitution (its value is a string, but the line is code and not a literal),
   a regular expression (an object, with `lastIndex` and a flag set that the stand-in cannot
   say), a sum in parentheses, and `null` and `undefined`, which have no properties. The footer
@@ -2203,7 +2203,9 @@ live region, and what a line prints goes into the scrollback above them.
     `}` on the same or the next line (`for (...) {} x`) has no value, since a block's end is
     not a start; a trailing `{ x }` is an object and not a block; a function declared in a
     block is not a global; and a `var` in a block that is a `case` clause's own (`case 1: {
-    var x }`) is left to the wrapper, the brace after a `:` being read as not-a-block. Each is
+    var x }`) is left to the wrapper, the brace after a `:` being read as not-a-block. A `do { } while (x)` with
+    no `;` after it hides the next line's value (`takesStatement()` cannot tell its `while (x)`
+    from a head), and so does a statement after a label that follows a head. Each is
     the safe direction to be wrong in. A `var` that is never reached is not declared.
   - **A `function` at the top level is hoisted.** Its assignment goes to the front of the
     body, since a declaration is there before the line runs: `r = await f(); function f() {}`
@@ -2269,7 +2271,12 @@ live region, and what a line prints goes into the scrollback above them.
   with the row above it first. A text that starts with a `{` is read both ways, as a block and
   as an object (`(` and the text), and is held if it ran out as either: the stripper reads
   `{ a: 1, b: {` as a block and reports its error at a character, and `compile()` reads it as
-  the object it is. It is the format of an
+  the object it is -- `run()` too, through `stripLine()`, which strips a brace-leading line again
+  in parentheses when the stripper will not take it, since an object with two properties is
+  not a block and `{ a: 1, b: 2 }` was a syntax error at the prompt before. It is whole as
+  either reading or not at all, so a complete object with a regular expression after a paren in
+  it is run and not held. A line like `{ a: 1 } (` is held, where it was run: a hopeless line
+  is held until its bracket closes, which Ctrl-C clears. It is the format of an
   experimental feature, and a Node that prints it differently reads as "ran out", which is
   the old behavior: the line is held. Pinned by the cases above in `test/session.test.ts`,
   with `foo(1` and `foo(await x,` among those that must still hold.

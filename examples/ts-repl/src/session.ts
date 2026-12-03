@@ -178,6 +178,31 @@ export function referenceAt(line: string, cursor: number, whole = false): Refere
   return { chain, from, to, word };
 }
 
+/**
+ * The types out of a line, where a line that starts with a brace may be an object.
+ *
+ * The stripper reads a brace as a block, which an object with two properties is not, and
+ * `compile()` reads `{ a: 1, b: 2 }` as the object it is -- once it has got past this. So a
+ * line that does not strip is stripped again in parentheses, which keeps every character
+ * where it was.
+ *
+ * @param code - A line.
+ */
+function stripLine(code: string): string {
+  try {
+    return strip(code);
+  } catch (error) {
+    if (!(error instanceof SyntaxError) || !code.trimStart().startsWith('{')) {
+      throw error;
+    }
+    try {
+      return strip(`(${code}\n)`).slice(1, code.length + 1);
+    } catch {
+      throw error;
+    }
+  }
+}
+
 /** What `createSession()` takes. */
 export interface SessionOptions {
   /** Where `require()` resolves from. Defaults to the working directory. */
@@ -434,7 +459,7 @@ export function createSession(options: SessionOptions = {}): Session {
     reset,
 
     async run(code) {
-      const js = strip(code);
+      const js = stripLine(code);
       const script = compile(js);
       lexical = new Set([...lexical, ...declaredNames(js)]);
       const run = (s: vm.Script): unknown => s.runInContext(context, { breakOnSigint: true });
