@@ -154,6 +154,19 @@ const CODED_NAMES: Record<number, string> = {
   27: 'escape',
   32: 'space',
   127: 'backspace',
+  // the keypad keys that are not text, which is the only ones the protocol reports
+  // as a code while the "disambiguate" flag is all that is on: Enter and the
+  // navigation block, named as the legacy encoding names them
+  57414: 'enter',
+  57417: 'left',
+  57418: 'right',
+  57419: 'up',
+  57420: 'down',
+  57421: 'pageup',
+  57422: 'pagedown',
+  57423: 'home',
+  57424: 'end',
+  57426: 'delete',
 };
 
 /**
@@ -207,6 +220,11 @@ function readCoded(params: string, final: string, sequence: string): Key | undef
   } else if (final === '~' && fields.length === 3 && fields[0] === '27') {
     code = fields[2];
     modifiers = fields[1];
+  }
+  // an intermediate byte makes it a different sequence, as it does everywhere else
+  // a CSI is read, and none of these has one
+  if (/[ -/]/.test(params)) {
+    return undefined;
   }
   // a digit first, which is what leaves `CSI ? 1 u` -- the Kitty query's own reply
   // -- to the reply table, and a bare `CSI u` to being unknown

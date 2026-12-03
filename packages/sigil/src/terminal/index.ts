@@ -244,14 +244,23 @@ export interface Terminal {
    * On the restore list for that reason, with the loudest failure after the
    * mouse's.
    *
-   * The terminal keeps a stack of keyboard modes **per screen**, so the push is
-   * made on whichever screen is up and the pop is written on that same one:
-   * before the alternate screen is left if the push was made on it, after if not.
+   * The terminal keeps a stack of keyboard modes **per screen**, so what is asked
+   * for is kept for the alternate screen as it comes and goes: the mode is pushed on
+   * the screen that is showing, popped from the alternate one before it is left, and
+   * pushed again when it is entered -- a prompt that evicts a full-screen app's canvas
+   * leaves and re-enters it, and a mode that stayed behind on the screen it left
+   * would silently turn Shift-Enter back into Enter. A pop is always written on the
+   * screen its push was.
    *
    * @returns Whether this call is what turned it on, mirroring `hideCursor()`.
    */
   enableKeyboardProtocol(): boolean;
-  /** Whether this terminal has asked for the keyboard protocol and not yet taken it back. */
+  /**
+   * Whether this terminal has asked for the keyboard protocol and not yet taken it
+   * back. What was asked for, which is not the same as what is on the screen that
+   * is showing: the mode follows the screen, and is off for the moment between
+   * leaving one and the push on the next.
+   */
   readonly keyboardProtocol: boolean;
   /** Takes the keyboard request back, if this terminal is what made it. */
   disableKeyboardProtocol(): void;
@@ -334,12 +343,14 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
   let altScreen = false;
   let bracketedPaste = false;
   let cursorHidden = false;
+  /** Whether the keyboard mode was asked for, which is what is kept up on whichever screen shows. */
+  let keyboard = false;
   /**
-   * Whether the keyboard mode is pushed, and which screen's stack it went onto.
-   * The two screens' stacks are independent, so the pop has to be written on the
-   * screen the push was.
+   * Which screens have the mode pushed. The two screens' stacks are independent, so
+   * a push is popped on the screen it was written on and never on the other one:
+   * a pop there takes an entry somebody else pushed and leaves ours.
    */
-  let keyboard: 'alt' | 'main' | undefined;
+  const pushed = { alt: false, main: false };
   let rawMode = false;
   /** Which tracking mode is on, so that the right one is turned back off. */
   let mouse: 'buttons' | 'motion' | undefined;
@@ -494,7 +505,8 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       altScreen ||
       bracketedPaste ||
       cursorHidden ||
-      keyboard ||
+      pushed.alt ||
+      pushed.main ||
       mouse ||
       rawMode ||
       claim?.active
@@ -564,21 +576,24 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
   }
 
   /**
-   * Pops the keyboard mode, from the screen it was pushed on.
+   * Makes the screen that is showing agree with whether the keyboard mode is asked for.
    *
-   * Written only while that screen is the one up. A pop on the other screen would
-   * take a mode somebody else pushed off *its* stack and leave ours, which is the
-   * stuck-keyboard failure with a second victim -- so a mismatch is left owed, and
-   * `restore()` and `leaveAltScreen()` ask again once the screens have moved.
+   * Only ever the screen that is up: the other one's stack cannot be written to, so
+   * a pop owed there waits for the screen to come back -- `leaveAltScreen()` and
+   * `restore()` ask again once the screens have moved.
    *
-   * @returns Whether a pop was written.
+   * @returns Whether anything was written.
    */
-  function stopKeyboard(): boolean {
-    if (!keyboard || (keyboard === 'alt') !== altScreen) {
+  function syncKeyboard(): boolean {
+    const screen = altScreen ? 'alt' : 'main';
+    if (keyboard === pushed[screen]) {
       return false;
     }
-    keyboard = undefined;
-    writeTo(stdout, POP_KEYBOARD_FLAGS);
+    pushed[screen] = keyboard;
+    if (keyboard) {
+      attachRestore();
+    }
+    writeTo(stdout, keyboard ? PUSH_KEYBOARD_FLAGS : POP_KEYBOARD_FLAGS);
     return true;
   }
 
@@ -604,7 +619,8 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
 
     // a mode pushed on the alternate screen is popped before it is left, and one
     // pushed on the main screen after: each screen has a stack of its own
-    stopKeyboard();
+    keyboard = false;
+    syncKeyboard();
 
     // the alternate screen goes back first, so that a cursor hidden while it was
     // up is shown again on the screen that is about to be looked at
@@ -613,7 +629,7 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       writeTo(stdout, LEAVE_ALT_SCREEN);
     }
 
-    stopKeyboard();
+    syncKeyboard();
 
     if (cursorHidden) {
       cursorHidden = false;
@@ -684,7 +700,9 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     },
 
     disableKeyboardProtocol(): void {
-      if (stopKeyboard()) {
+      if (keyboard) {
+        keyboard = false;
+        syncKeyboard();
         syncRestore();
       }
     },
@@ -709,9 +727,8 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       if (keyboard || !isTTY) {
         return false;
       }
-      keyboard = altScreen ? 'alt' : 'main';
-      attachRestore();
-      writeTo(stdout, PUSH_KEYBOARD_FLAGS);
+      keyboard = true;
+      syncKeyboard();
       return true;
     },
 
@@ -735,6 +752,9 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
       altScreen = true;
       attachRestore();
       writeTo(stdout, ENTER_ALT_SCREEN);
+      // a stack that is empty is what the new screen starts with, so what was asked
+      // for is pushed onto it
+      syncKeyboard();
       return true;
     },
 
@@ -755,14 +775,24 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
     isTTY,
 
     get keyboardProtocol() {
-      return keyboard !== undefined;
+      return keyboard;
     },
 
     leaveAltScreen(): void {
       if (altScreen) {
-        stopKeyboard();
+        // popped while its screen is still the one showing. What was asked for is not
+        // pushed onto the screen that comes back -- an app that is ending would write
+        // a push and a pop for nothing, and what shows there is a prompt, which reads
+        // keys either way -- but a pop that screen was owed is paid now
+        const asked = keyboard;
+        keyboard = false;
+        syncKeyboard();
+        keyboard = asked;
         altScreen = false;
         writeTo(stdout, LEAVE_ALT_SCREEN);
+        if (!keyboard) {
+          syncKeyboard();
+        }
         syncRestore();
       }
     },

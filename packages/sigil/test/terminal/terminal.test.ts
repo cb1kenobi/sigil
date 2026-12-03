@@ -746,23 +746,84 @@ describe('createTerminal()', () => {
       term.enterAltScreen();
       term.restore();
 
+      // pushed on the alternate screen as well, which has a stack of its own
       expect(stdout.output).to.equal(
-        PUSH_KEYBOARD_FLAGS + ENTER_ALT_SCREEN + LEAVE_ALT_SCREEN + POP_KEYBOARD_FLAGS
+        PUSH_KEYBOARD_FLAGS +
+          ENTER_ALT_SCREEN +
+          PUSH_KEYBOARD_FLAGS +
+          POP_KEYBOARD_FLAGS +
+          LEAVE_ALT_SCREEN +
+          POP_KEYBOARD_FLAGS
       );
     });
 
-    it('should pop when the alternate screen is left on its own', () => {
+    it('should pop a mode when the alternate screen goes, and write nothing for the main one', () => {
+      // each screen has a stack of its own. What was asked for is still asked for, and
+      // taking it back afterwards has nothing left to pop
       const { stdout, term } = setup();
 
       term.enterAltScreen();
       term.enableKeyboardProtocol();
       term.leaveAltScreen();
-      // nothing is left to pop, and writing one would reach the main screen's stack
+      expect(term.keyboardProtocol).to.equal(true);
       term.disableKeyboardProtocol();
-      term.restore();
 
       expect(stdout.output).to.equal(
         ENTER_ALT_SCREEN + PUSH_KEYBOARD_FLAGS + POP_KEYBOARD_FLAGS + LEAVE_ALT_SCREEN
+      );
+    });
+
+    // a prompt that evicts a full-screen app's canvas leaves the alternate screen and
+    // the app re-enters it: without this the mode stayed behind on the screen that was
+    // left and Shift-Enter was quietly Enter from then on
+    it('should push again on an alternate screen that is entered again', () => {
+      const { stdout, term } = setup();
+
+      term.enterAltScreen();
+      term.enableKeyboardProtocol();
+      term.leaveAltScreen();
+      term.enterAltScreen();
+      term.restore();
+
+      expect(stdout.output).to.equal(
+        ENTER_ALT_SCREEN +
+          PUSH_KEYBOARD_FLAGS +
+          POP_KEYBOARD_FLAGS +
+          LEAVE_ALT_SCREEN +
+          ENTER_ALT_SCREEN +
+          PUSH_KEYBOARD_FLAGS +
+          POP_KEYBOARD_FLAGS +
+          LEAVE_ALT_SCREEN
+      );
+    });
+
+    it('should push onto an alternate screen entered while it is asked for', () => {
+      const { stdout, term } = setup();
+
+      term.enableKeyboardProtocol();
+      term.enterAltScreen();
+
+      expect(stdout.output).to.equal(PUSH_KEYBOARD_FLAGS + ENTER_ALT_SCREEN + PUSH_KEYBOARD_FLAGS);
+    });
+
+    it('should pay a pop it owes the main screen when the alternate one is left', () => {
+      // asked for on the main screen and taken back while the alternate one is up: the
+      // pop cannot be written there, so it waits -- and the leave is where it is paid,
+      // rather than at exit with a child spawned in between
+      const { stdout, term } = setup();
+
+      term.enableKeyboardProtocol();
+      term.enterAltScreen();
+      term.disableKeyboardProtocol();
+      term.leaveAltScreen();
+
+      expect(stdout.output).to.equal(
+        PUSH_KEYBOARD_FLAGS +
+          ENTER_ALT_SCREEN +
+          PUSH_KEYBOARD_FLAGS +
+          POP_KEYBOARD_FLAGS +
+          LEAVE_ALT_SCREEN +
+          POP_KEYBOARD_FLAGS
       );
     });
   });

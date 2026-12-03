@@ -218,6 +218,20 @@ describe('InputOptions.keyboard', () => {
     expect(h.terminal.keyboardProtocol).toBe(false);
   });
 
+  // the case the guard is for: the reply and a key that stops the router arrive in one
+  // read, so the query is answered before `stop()` and the push would come after it.
+  // The test above stops first, which settles the query with nothing and never reaches
+  // the guard
+  it('should not push for a reply that arrived in the read that stopped it', async () => {
+    const h = harness();
+    const router = createInput({ keyboard: true, paste: false, terminal: h.terminal });
+    router.bind('q', () => router.stop());
+    h.feed(`${CSI}?0uq`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(pushes(h), 'pushed a mode after stop(), which nobody pops').to.equal(0);
+    expect(h.terminal.keyboardProtocol).toBe(false);
+  });
+
   it('should pop what a signal or a crash reaches, through the terminal', async () => {
     const h = harness();
     createInput({ keyboard: true, paste: false, terminal: h.terminal });

@@ -1447,6 +1447,12 @@ where the terminal says it can send it. **The key an app binds is `'shift+enter'
 - **Escape is a sequence of its own once the flag is on, and that is the point.**
   `CSI 27 u` decodes to `escape`, and nothing waits `ESCAPE_TIMEOUT` over it. It does not
   make the held-ESC machinery unnecessary: the router cannot know the flag took.
+  What the flag takes away is worth saying too: Ctrl-M, Ctrl-H and Ctrl-[ are `ctrl+m`,
+  `ctrl+h` and `ctrl+[` instead of Enter, Backspace and Escape, and Ctrl-Space is
+  `ctrl+space` rather than the Ctrl-backtick the NUL byte decodes to -- that is the
+  disambiguation working, and a binding written for the legacy name does not fire for
+  an app that opted in. The keypad's Enter and navigation keys are named as the keys
+  they are, because the flag is what makes a terminal send them as codes.
   `src/vt/keys.ts` re-encodes a key from what it _is_ and so hands a child the bytes a
   legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter; the
   child's own Kitty support is the `vt` ticket this one feeds.

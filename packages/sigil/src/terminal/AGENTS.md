@@ -511,16 +511,21 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   itself is unchanged by default: it gained the `streamFirst` option and nothing
   else. Covered by `size` in
   `test/terminal/terminal.test.ts`, which pins both streams.
-- **The keyboard mode is on the restore list, popped on the screen it was pushed on
+- **The keyboard mode is on the restore list, and it follows the alternate screen
   (SIG-854).** `enableKeyboardProtocol()` writes `CSI > 1 u` and is the loudest entry
   after the mouse: a shell left with it pushed is sent Ctrl-C as `CSI 99 ; 5 u`, which
   the line discipline never turns into SIGINT. It is called only after the terminal
   has answered `CSI ? u` (`queryKeyboard()`, driven by `InputOptions.keyboard`), never
-  speculatively. The terminal keeps a stack of modes **per screen**, so a pop written
-  on the other one takes an entry somebody else pushed and leaves ours: a push on the
-  alternate screen is popped before `leaveAltScreen()` writes its sequence, a push on
-  the main screen after, and a pop requested while the other screen is up is **owed**
-  rather than written, to be paid by `restore()`. A `runApp()` app enters the
-  alternate screen before the terminal's answer arrives, so its push is an alternate
-  one and `app.exit()` pops it before the screen goes back. Covered by `the keyboard
-  protocol (SIG-854)` in `test/terminal/terminal.test.ts`.
+  speculatively. The terminal keeps a stack of modes **per screen**, so what was asked
+  for is a flag and what is written is per screen: `syncKeyboard()` makes the screen
+  that is showing agree with the flag, and nothing ever writes to the other one, because
+  a pop there takes an entry somebody else pushed and leaves ours. The alternate screen
+  is popped before it is left and pushed on each entry, since a prompt that evicts a
+  full-screen app's canvas leaves it and the canvas re-enters on its next frame -- a mode
+  left behind on the screen that was left was Shift-Enter quietly turning back into
+  Enter, found by review. The main screen is **not** pushed when the alternate one goes:
+  an app that is ending would write a push and a pop for nothing, and what shows there is
+  a prompt, which reads either encoding. A pop the other screen was owed -- asked for on
+  main, taken back while the alternate screen was up -- is paid by `leaveAltScreen()`,
+  and `restore()` pays whatever is left. Covered by `the keyboard protocol (SIG-854)`
+  in `test/terminal/terminal.test.ts`.

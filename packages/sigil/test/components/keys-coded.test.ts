@@ -136,6 +136,19 @@ describe('what is not a key', () => {
     expect(one(`${CSI}57399;1u`).name).to.equal('unknown');
   });
 
+  // the flag turns the keypad's Enter and arrows into codes, so a decoder that read
+  // them as unknown would make a numpad Enter dead for exactly the apps that opted in
+  it('should name the keypad keys that are not text as the keys they are', () => {
+    expect(one(`${CSI}57414u`)).toMatchObject({ name: 'enter', shift: false });
+    expect(one(`${CSI}57414;2u`)).toMatchObject({ name: 'enter', shift: true });
+    expect(one(`${CSI}57419u`).name).to.equal('up');
+    expect(one(`${CSI}57426u`).name).to.equal('delete');
+  });
+
+  it('should not read a sequence with an intermediate byte as a key', () => {
+    expect(one(`${CSI}13;2 u`).name).to.equal('unknown');
+  });
+
   it('should refuse a modifier a Key has no field for, rather than call it Alt', () => {
     // Super is 8, so the mask is 9: Cmd-A must not fire an `alt+a` binding
     expect(one(`${CSI}97;9u`).name).to.equal('unknown');
