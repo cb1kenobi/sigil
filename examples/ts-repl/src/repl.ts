@@ -14,6 +14,8 @@ import { ansi } from '@ttylabs/sigil/ansi';
 import { highlightCode } from '@ttylabs/sigil/components/highlight';
 import { repl, type ReplOptions } from '@ttylabs/sigil/components/repl';
 import { replHistoryFile } from '@ttylabs/sigil/components/repl-history';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { inspect, types } from 'node:util';
 
 /** What `startRepl()` takes: everything `repl()` does, and where the output goes. */
@@ -26,7 +28,69 @@ export interface TsReplOptions extends Partial<Omit<ReplOptions, 'onSubmit'>> {
   writeOut?: (text: string) => void;
   /** Where an error goes. Defaults to `console.error`. */
   writeErr?: (text: string) => void;
+  /**
+   * Subscribes to the key that abandons a line that is waiting, and returns what undoes it.
+   * Defaults to `SIGINT`, which is what Ctrl-C is once `repl()` has given the terminal back.
+   */
+  interrupts?: (listener: () => void) => () => void;
+  /** Where `.load` and `.save` resolve a relative name from. Defaults to the working directory. */
+  cwd?: string;
 }
+
+/** What a line that was abandoned rejects with. */
+class Interrupted extends Error {}
+
+/** Ctrl-C, as a process hears it while the terminal is not in raw mode. */
+function onSigint(listener: () => void): () => void {
+  process.on('SIGINT', listener);
+  return () => void process.off('SIGINT', listener);
+}
+
+/**
+ * Waits for `work`, or for an interrupt, whichever comes first.
+ *
+ * A line that is waiting on an `await` has the terminal given back to it and nothing is
+ * reading stdin, so the key that ends it is a signal and not a key event. The work is not
+ * stopped -- a promise cannot be -- only no longer waited for, and a rejection it makes
+ * afterwards is handled here so that it is not an unhandled one.
+ *
+ * @param work - What the line came to.
+ * @param interrupts - Where an interrupt is heard.
+ * @param hold - Whether to keep the process alive meanwhile: a signal handler does not, so a
+ *   promise that never settles would otherwise end it, with Node's exit 13.
+ * @returns What `work` resolved with.
+ * @throws `Interrupted`, or what `work` rejected with.
+ */
+function interruptible<T>(
+  work: Promise<T>,
+  interrupts: (listener: () => void) => () => void,
+  hold: boolean
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = hold ? setInterval(() => {}, 2 ** 30) : undefined;
+    const off = interrupts(() => {
+      settle();
+      reject(new Interrupted('interrupted'));
+    });
+    function settle(): void {
+      off();
+      clearInterval(timer);
+    }
+    work.then(
+      (value) => {
+        settle();
+        resolve(value);
+      },
+      (error: unknown) => {
+        settle();
+        reject(error);
+      }
+    );
+  });
+}
+
+/** The REPL's commands that take a file, and the name they were given. */
+const FILE_COMMAND = /^\s*\.(load|save)(?:[ \t]+([^\n]*?))?[ \t]*$/;
 
 /** What `.help` says. */
 const HELP = [
@@ -83,6 +147,8 @@ export async function startRepl(options: TsReplOptions = {}): Promise<void> {
     session = createSession(),
     writeErr = (text) => console.error(text),
     writeOut = (text) => console.log(text),
+    interrupts = onSigint,
+    cwd = process.cwd(),
     ...rest
   } = options;
   const level = rest.colorLevel ?? rest.terminal?.colorLevel ?? ansi.level;
@@ -91,6 +157,84 @@ export async function startRepl(options: TsReplOptions = {}): Promise<void> {
 
   if (banner ?? typing) {
     writeOut(`TypeScript on Node ${process.version}: types are stripped, not checked. Try .help`);
+  }
+
+  /** Every line this session ran, as it was entered and not as it was stripped. */
+  const entered: string[] = [];
+
+  /** Runs one line and prints what it came to; says whether it was abandoned. */
+  async function run(line: string): Promise<boolean> {
+    entered.push(line);
+    try {
+      const { value } = await interruptible(session.run(line), interrupts, typing);
+      writeOut(format(value, level, width));
+    } catch (error) {
+      if (error instanceof Interrupted) {
+        writeErr('Interrupted: the line is abandoned, and what it was waiting on is not stopped.');
+        return true;
+      }
+      writeErr(error instanceof TypeScriptError ? error.message : formatError(error, level));
+    }
+    return false;
+  }
+
+  /** `.save`: writes what this session was given, one entry after another. */
+  function save(name: string): void {
+    if (name === '') {
+      writeErr('.save needs a file name.');
+      return;
+    }
+    const path = resolve(cwd, name);
+    try {
+      writeFileSync(path, entered.map((line) => `${line}\n`).join(''));
+      writeOut(`Session saved on: ${name}`);
+    } catch (error) {
+      writeErr(`Cannot save ${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * `.load`: runs a file a line at a time, through the path typed input takes.
+   *
+   * A line that leaves a bracket or a template open is joined with the ones after it, as
+   * Enter would hold it, so a file written by `.save` loads as it was entered.
+   */
+  async function load(name: string): Promise<void> {
+    if (name === '') {
+      writeErr('.load needs a file name.');
+      return;
+    }
+    let text: string;
+    try {
+      const path = resolve(cwd, name);
+      if (!statSync(path).isFile()) {
+        writeErr(`Cannot load ${name}: not a file.`);
+        return;
+      }
+      text = readFileSync(path, 'utf-8');
+    } catch (error) {
+      writeErr(`Cannot load ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    let held: string[] = [];
+    for (const row of text.replace(/\r\n?/g, '\n').split('\n')) {
+      const line = [...held, row].join('\n');
+      if (line.trim() === '') {
+        held = [];
+        continue;
+      }
+      if (isContinued(line)) {
+        held = [...held, row];
+        continue;
+      }
+      held = [];
+      if (await run(line)) {
+        return;
+      }
+    }
+    if (held.length > 0) {
+      await run(held.join('\n'));
+    }
   }
 
   await repl({
@@ -112,24 +256,28 @@ export async function startRepl(options: TsReplOptions = {}): Promise<void> {
     lang: 'ts',
     ...rest,
     async onSubmit(line, { exit }) {
+      const file = FILE_COMMAND.exec(line);
       const word = /^\s*\.([A-Za-z]+)\s*$/.exec(line)?.[1];
-      if (word !== undefined || /^\s*\.[A-Za-z]/.test(line)) {
+      if (file !== null) {
+        if (file[1] === 'save') {
+          save(file[2] ?? '');
+        } else {
+          await load(file[2] ?? '');
+        }
+      } else if (word !== undefined || /^\s*\.[A-Za-z]/.test(line)) {
         if (word === 'exit') {
           exit();
         } else if (word === 'help') {
           writeOut(HELP);
         } else if (word === 'clear') {
           session.reset();
+          entered.length = 0;
           writeOut('Cleared: every binding is forgotten.');
         } else {
           writeErr(`Invalid REPL keyword: ${line.trim()}. Type .help for the commands.`);
         }
-        return;
-      }
-      try {
-        writeOut(format((await session.run(line)).value, level, width));
-      } catch (error) {
-        writeErr(error instanceof TypeScriptError ? error.message : formatError(error, level));
+      } else {
+        await run(line);
       }
     },
   });

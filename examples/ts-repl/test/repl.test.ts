@@ -1,6 +1,9 @@
 import { startRepl, type TsReplOptions } from '../src/repl.ts';
 import { createSession } from '../src/session.ts';
 import { createTestTerminal, ctrl, KEYS, tick, type TestTerminal } from '@ttylabs/sigil/testing';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const ESC = String.fromCharCode(0x1b);
@@ -241,5 +244,220 @@ describe('the TypeScript REPL', () => {
       await run.term.press(ctrl('s'));
       expect(prompts(run.term).at(-1)).toBe('(forward search: 1 +) 1 + 3');
     });
+  });
+});
+
+describe('a line that is waiting', () => {
+  /** An interrupt source a test fires by hand, and how many listeners it has. */
+  function keyboard() {
+    const listeners = new Set<() => void>();
+    return {
+      interrupts(listener: () => void) {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+      press() {
+        for (const listener of listeners) {
+          listener();
+        }
+      },
+      get listening() {
+        return listeners.size;
+      },
+    };
+  }
+
+  it('should abandon an await that never settles on Ctrl-C and return to the prompt', async () => {
+    const keys = keyboard();
+    const run = await start({ banner: false, interrupts: keys.interrupts });
+
+    await run.term.press(...'await new Promise(() => {})', KEYS.enter);
+    await vi.waitFor(() => expect(keys.listening).toBe(1));
+    keys.press();
+    await vi.waitFor(() => expect(run.errors).toHaveLength(1));
+
+    expect(run.errors[0]).toMatch(/^Interrupted: the line is abandoned/);
+    expect(keys.listening, 'what was subscribed for the line is given back').toBe(0);
+    // the session is still there, and the prompt takes the next line
+    await line(run, '1 + 1');
+    expect(run.out).toEqual(['2']);
+  });
+
+  it('should not report what an abandoned line rejects with afterwards', async () => {
+    const keys = keyboard();
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const run = await start({ banner: false, interrupts: keys.interrupts });
+      await line(run, 'var later: (() => void) | undefined');
+      await run.term.press(
+        ...'await new Promise((_, no) => { later = () => no(new Error("late")) })',
+        KEYS.enter
+      );
+      await vi.waitFor(() => expect(keys.listening).toBe(1));
+      keys.press();
+      await vi.waitFor(() => expect(run.errors).toHaveLength(1));
+
+      await line(run, 'later()');
+      await tick(20);
+
+      expect(run.errors).toHaveLength(1);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('should still print what an await came to, and listen for nothing once it has', async () => {
+    const keys = keyboard();
+    const run = await start({ banner: false, interrupts: keys.interrupts });
+
+    await line(run, 'await Promise.resolve(7)');
+
+    expect(run.out).toEqual(['7']);
+    expect(keys.listening).toBe(0);
+  });
+});
+
+describe('.save and .load', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { force: true, maxRetries: 5, recursive: true });
+    }
+  });
+
+  /** A directory of its own for a test's files. */
+  function folder(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'sigil-ts-repl-files-'));
+    dirs.push(dir);
+    return dir;
+  }
+
+  it('should save what the session was given, as it was entered, and no command', async () => {
+    const cwd = folder();
+    const run = await start({ banner: false, cwd });
+
+    await line(run, 'const n: number = 1');
+    await run.term.press(...'function f(a: number) {', KEYS.enter);
+    await tick();
+    await run.term.press(...'  return a + n', KEYS.enter);
+    await tick();
+    await run.term.press('}', KEYS.enter);
+    await vi.waitFor(() => expect(run.out).toHaveLength(2));
+    await line(run, 'nope');
+    await line(run, '.help');
+    await line(run, '.save session.ts');
+
+    expect(run.out.at(-1)).toBe('Session saved on: session.ts');
+    expect(readFileSync(join(cwd, 'session.ts'), 'utf-8')).toBe(
+      'const n: number = 1\nfunction f(a: number) {\n  return a + n\n}\nnope\n'
+    );
+  });
+
+  it('should load a file into the session, a held line at a time, and print each result', async () => {
+    const cwd = folder();
+    writeFileSync(
+      join(cwd, 'in.ts'),
+      [
+        'const n: number = 41',
+        '',
+        'function f(a: number): number {',
+        '',
+        '  return a + n',
+        '}',
+        'f(1)',
+      ].join('\r\n')
+    );
+    const run = await start({ banner: false, cwd });
+
+    await line(run, '.load in.ts');
+    await vi.waitFor(() => expect(run.out).toHaveLength(3));
+    await line(run, 'n');
+
+    expect(run.out).toEqual(['undefined', 'undefined', '42', '41']);
+    expect(run.errors).toEqual([]);
+  });
+
+  it('should go on past a line that throws, and save what was loaded', async () => {
+    const cwd = folder();
+    writeFileSync(join(cwd, 'in.ts'), 'nope\nconst ok = 1\nok\n');
+    const run = await start({ banner: false, cwd });
+
+    await line(run, '.load in.ts');
+    await vi.waitFor(() => expect(run.out).toHaveLength(2));
+    await line(run, '.save out.ts');
+
+    expect(run.errors).toEqual(['Uncaught ReferenceError: nope is not defined']);
+    expect(readFileSync(join(cwd, 'out.ts'), 'utf-8')).toBe('nope\nconst ok = 1\nok\n');
+  });
+
+  it('should round-trip: what .save wrote, .load restores in a session of its own', async () => {
+    const cwd = folder();
+    const first = await start({ banner: false, cwd });
+    await line(first, 'const kept: string = "yes"');
+    await line(first, 'const both = await Promise.resolve(kept + "!")');
+    await line(first, '.save s.ts');
+
+    const second = await start({ banner: false, cwd, session: createSession() });
+    await line(second, '.load s.ts');
+    await vi.waitFor(() => expect(second.out).toHaveLength(2));
+    await line(second, 'both');
+
+    expect(second.out.at(-1)).toBe("'yes!'");
+  });
+
+  it('should forget what .clear forgot, so the file replays to the state it left', async () => {
+    const cwd = folder();
+    const run = await start({ banner: false, cwd });
+
+    await line(run, 'const gone = 1');
+    await line(run, '.clear');
+    await line(run, 'const stays = 2');
+    await line(run, '.save s.ts');
+
+    expect(readFileSync(join(cwd, 's.ts'), 'utf-8')).toBe('const stays = 2\n');
+  });
+
+  it('should stop a load that is interrupted, and run none of the rest', async () => {
+    const cwd = folder();
+    writeFileSync(join(cwd, 'in.ts'), 'await new Promise(() => {})\nconst after = 1\n');
+    const listeners = new Set<() => void>();
+    const run = await start({
+      banner: false,
+      cwd,
+      interrupts(listener) {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    });
+
+    await run.term.press(...'.load in.ts', KEYS.enter);
+    await vi.waitFor(() => expect(listeners.size).toBe(1));
+    for (const listener of listeners) {
+      listener();
+    }
+    await vi.waitFor(() => expect(run.errors).toHaveLength(1));
+    await line(run, 'typeof after');
+
+    expect(run.out).toEqual(["'undefined'"]);
+  });
+
+  it('should say what is wrong with a name rather than throw', async () => {
+    const cwd = folder();
+    const run = await start({ banner: false, cwd });
+
+    await line(run, '.load');
+    await line(run, '.save');
+    await line(run, '.load missing.ts');
+    await line(run, '.load .');
+    await line(run, '.save no-such-dir/out.ts');
+
+    expect(run.errors).toHaveLength(5);
+    expect(run.errors[0]).toBe('.load needs a file name.');
+    expect(run.errors[1]).toBe('.save needs a file name.');
+    expect(run.errors[2]).toMatch(/^Cannot load missing\.ts: ENOENT/);
+    expect(run.errors[3]).toMatch(/^Cannot load \S+: not a file\.$/);
+    expect(run.errors[4]).toMatch(/^Cannot save no-such-dir[\\/]out\.ts: ENOENT/);
   });
 });

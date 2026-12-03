@@ -2169,9 +2169,8 @@ live region, and what a line prints goes into the scrollback above them.
   `run()` resolves with `{ value }`, because a promise returned from an async function is
   adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
   process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
-  `node` prints `Promise { 3 }`. Only an `await` in the line waits, and one that never settles
-  still ends the process the same way, since nothing is left to keep it alive while a line runs
-  (the terminal is given back and stdin is not being read).
+  `node` prints `Promise { 3 }`. Only an `await` in the line waits, and Ctrl-C ends the wait
+  (SIG-811, below).
 
 - **A line is held on brackets, a template literal and a block comment, and nothing else.**
   `isContinued()` is `scan()`'s `open > 0` or `unfinished`: the lexer that colours the line
@@ -2188,9 +2187,9 @@ live region, and what a line prints goes into the scrollback above them.
   `isContinued()`'s second look. Without it that line could not be submitted at all. A line
   that does not compile is held, which is every real open bracket.
 
-- **The REPL's own commands are `.help`, `.clear` and `.exit`, and a dot followed by a
-  digit is a number.** `node` has eight; the rest (`.load`, `.save`, `.editor`, `.break`)
-  need a file system dialogue or a second editing mode this does not have. `.5 + 1` is an
+- **The REPL's own commands are `.help`, `.clear`, `.load`, `.save` and `.exit`, and a dot
+  followed by a digit is a number.** `node` has eight; the other two (`.editor`, `.break`)
+  need a second editing mode this does not have, and `.break` is Ctrl-C on a held line. `.5 + 1` is an
   expression, as it is in `node`, so only `.` and a letter is a command and an unknown one
   is `Invalid REPL keyword`. Ctrl-C and Ctrl-D are `repl()`'s, which are `node`'s.
 
@@ -2210,8 +2209,48 @@ live region, and what a line prints goes into the scrollback above them.
   writes one does it with the console already given back, so it lands where it should). The
   popup above the line was done by SIG-746 and is not wanted here: the footer is one row.
 
-- **Not done:** type checking of any kind, so no error until the line runs; `.load` and
-  `.save`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
+- **A line that is waiting is abandoned on Ctrl-C, and the key is a signal (SIG-811).**
+  `repl()` gives the terminal back before `onSubmit` runs, and a terminal that is not in raw
+  mode turns Ctrl-C into `SIGINT` itself, with nothing reading stdin: so nothing in `repl()`
+  can hear it and nothing needed to change there. `startRepl()` listens for `SIGINT` for the
+  life of one line (`interruptible()` in `src/repl.ts`) and races it against what the line came
+  to. Measured on a real pty, with Bun, before the change: a promise that never settled ended
+  the process with Node's exit 13 a moment after the line began, because a signal handler is
+  unref'd and nothing else is left. So **the wait holds the process alive with a timer**, only
+  where somebody is typing: a pipe has stdin to keep it alive, and a script piped in whose
+  `await` never settles should end, as it did, and not hang. The work is **abandoned, not
+  stopped** -- a promise cannot be -- so it is handled where it was dropped: what it rejects
+  with later is nobody's, and an unhandled rejection from it would end the process. The line
+  says `Interrupted: the line is abandoned...` on stderr, which is the second sentence's
+  honesty about the first. A synchronous loop is not this path: `breakOnSigint` in
+  `session.run()` already stops one, and a listener that is installed after the script's
+  synchronous part has run never sees that signal. The source of the signal is a seam
+  (`interrupts`, defaulting to `SIGINT`) because a unit test has no kernel to send one;
+  `test/entry.test.ts` sends a real one to a spawned entry, and `test/interrupt.test.ts`
+  presses Ctrl-C on a **real pty** through `test/pty.mjs`, run under Bun, which is the only
+  thing that can open one from a script. It is skipped on Windows, where Bun has
+  no pty and a child signalled with `SIGINT` is ended, and where there is no `bun`; the claim
+  that Ctrl-C is `SIGINT` on a Windows console is Node's and is not checked here.
+
+- **`.save` writes what the session was given and `.load` runs it through the same path
+  (SIG-812).** `.save <file>` writes every line run in this session -- as typed, types and
+  all, a held line as the several rows it was, failed lines too, and no dot command -- each
+  followed by a line break, and replaces the file. That is `node`'s, except that **`.clear`
+  forgets the lines with the bindings**: `node` keeps them, and a file that replays lines from
+  before a reset reproduces a state nobody is in. The history file is not it: that is every
+  session's and every typed line. `.load <file>` reads the file, splits it into lines and
+  joins them with `isContinued()` as Enter would, so a function body over several rows is one
+  entry, and runs each through `run()`, the function typed input goes through -- so
+  top-level `await` and stripping and the printing are the same, an entry is recorded for
+  `.save`, and Ctrl-C abandons the load at the line it was waiting on and runs none of the
+  rest. A line that throws is printed and the load goes on, which is `node`'s, though a script
+  whose later lines depend on an earlier failure will print more errors. A name is resolved
+  from the working directory, a directory or a missing file is said rather than thrown, and
+  there is no file name completion. A `.` line in a loaded file is TypeScript like any other
+  (`.help` is a syntax error) since the file is the program's and not the REPL's.
+
+- **Not done:** type checking of any kind, so no error until the line runs; `.editor` and
+  `.break`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
   flag for anything.
 
 ### A chat interface, with message bubbles over a Repl prompt (SIG-715)
