@@ -9,6 +9,9 @@
 *.php text
 *.css text
 *.js text eol=lf
+# asciicast recordings are compared byte for byte, so a checkout that
+# turned a line ending into another would be a recording that is out of date
+*.cast text eol=lf
 *.json text
 *.htm text
 *.html text

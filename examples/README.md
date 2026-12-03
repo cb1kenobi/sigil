@@ -38,6 +38,15 @@ and exits `1`. `ts-repl` is the one that is not full-screen: it leaves with Ctrl
 | [system-monitor](./system-monitor) | A btop-shaped monitor in the `ui` tag, run by plain `node` (`pnpm start`): per-core sparklines, memory and network charts, and a process table that refreshes every second under a selection that keeps its row, with sort, filter, kill behind a confirm dialog, and theme switching. The charts and table are still stand-ins, until sigil's own are as cheap (SIG-383).                              |
 | [ts-repl](./ts-repl)               | The Node REPL, but TypeScript, and **inline** (`pnpm start`): the prompt, popup and footer are the only live region, and what a line prints goes into the scrollback as it does in `node`. The line is highlighted as it is typed, a `.` completes the properties of what is before it, and the footer says what the name under the caret is from the running program. Types are stripped, not checked. |
 
+## Recordings
+
+Each example has a recording, played on the website's examples page: a scripted
+session on the testing terminal, committed as asciicast v2 under
+`website/public/recordings/`. Running them again with `pnpm record` after a change
+to an example writes the recordings again, and the suite fails on one that is out of
+date. The scripts, and why they look the way they do, are in
+[AGENTS.md](./AGENTS.md).
+
 ## Two syntaxes, one app
 
 The template frontends are equals, and the examples show both:
