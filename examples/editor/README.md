@@ -96,10 +96,12 @@ and were measured again for SIG-468; the rest are SIG-296's.
 | Markdown, 919 kB                          | 100 ms | 38.7 ms |
 | Markdown, 1.3 MB                          | 120 ms | 51 ms   |
 
-The cost that dominates a source file is named rather than worked around. A
-highlighted 50,000-line file spends nearly all of its 29.5 ms highlighting the
-whole value again, which the plain-text line beside it shows; an incremental
-highlighter is SIG-382.
+The cost that dominated a source file is named rather than worked around. A
+highlighted 50,000-line file spent nearly all of its 29.5 ms highlighting the
+whole value again, which the plain-text line beside it shows; that was before
+SIG-382, and the text area now lexes only the lines an edit changed for
+TypeScript, JavaScript, JSON, YAML and a diff -- the table is as it was measured,
+and Markdown and shell files are still read whole.
 
 A preview used to cost what its element count cost, on every key and not only when
 it was rebuilt, because a frame lays the whole tree out again once a text in it

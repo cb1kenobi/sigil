@@ -1,0 +1,419 @@
+import { strip } from '../../src/ansi/index.js';
+import { highlightCode } from '../../src/components/highlight.js';
+import { TextArea, type TextAreaCaret } from '../../src/components/text-area.js';
+import type { Highlighter, HighlightSpan, LineLexer } from '../../src/components/token.js';
+import { box, renderToLines } from '../../src/element/index.js';
+import { createInput } from '../../src/input/index.js';
+import { flush, State } from '../../src/signals/index.js';
+import { createTestTerminal, ctrl, KEYS } from '../../src/testing/index.js';
+import { themedCascade } from '../../src/theme/index.js';
+import { describe, expect, it } from 'vitest';
+
+/**
+ * An edit re-lexes the lines it changed, and as many after them as it takes to reach
+ * a line that ends in the state it ended in before (SIG-382).
+ *
+ * Asked by counting, the way `text-area-window.test.ts` asks about `layoutField()`:
+ * the `lines` of `highlightCode()` is wrapped, every `line()` call is one line lexed,
+ * and a keystroke in a 50,000-line value is held to the lines it has to read. A
+ * timing test would be a test of the machine; the measured figures are in
+ * `AGENTS.md` under "Syntax highlighting".
+ */
+
+const WIDTH = 60;
+/** The rows of an area tall enough to draw every line of a short value. */
+const ROWS = 60;
+
+/** `highlightCode()`, counting the lines its line lexer reads and the values it is handed whole. */
+function counting(): {
+  highlight: Highlighter;
+  lexed: () => number;
+  reset: () => void;
+  whole: () => number;
+} {
+  let lexed = 0;
+  let whole = 0;
+  const lines: LineLexer = {
+    ...highlightCode.lines,
+    line: (text, state, next) => {
+      lexed++;
+      return highlightCode.lines.line(text, state, next);
+    },
+  };
+  const highlight: Highlighter = Object.assign(
+    (code: string, lang?: string): readonly HighlightSpan[] => {
+      whole++;
+      return highlightCode(code, lang);
+    },
+    { lines }
+  );
+  return {
+    highlight,
+    lexed: () => lexed,
+    reset: () => {
+      lexed = 0;
+      whole = 0;
+    },
+    whole: () => whole,
+  };
+}
+
+function mount(props: Parameters<typeof TextArea>[0], height = ROWS, focus = true) {
+  const area = TextArea({ props: { 'flex-grow': 1 }, ...props });
+  const root = box({ 'flex-direction': 'column', height, width: WIDTH }, area);
+  const term = createTestTerminal({ columns: WIDTH, rows: height });
+  const input = createInput({ root, terminal: term.terminal });
+  if (focus) {
+    input.focus.focus(area);
+  }
+  const frame = (colorLevel: 0 | 1 = 1): string[] =>
+    renderToLines(root, { cascade: themedCascade(), colorLevel, height, width: WIDTH });
+  frame();
+  return { area, frame, input, term };
+}
+
+describe('a text area over a long value, highlighted', () => {
+  // a block comment opens and closes a few lines apart, and nothing else carries state
+  const source = Array.from({ length: 50_000 }, (_, i) => `let v${i} = ${i};`);
+  const value = source.join('\n');
+
+  it('should lex the lines an edit changed, and not the value, for every kind of edit', async () => {
+    const counts = counting();
+    const text = new State(value);
+    // in the middle of the value, which is where an edit costs the most to be wrong about
+    const { frame, input, term } = mount({
+      caret: { col: 6, line: 25_000 },
+      highlight: counts.highlight,
+      lang: 'ts',
+      lineNumbers: true,
+      value: text,
+    });
+    // the first lex reads every line once, and asks nothing of the whole-value function
+    expect(counts.lexed()).toBe(50_000);
+    expect(counts.whole()).toBe(0);
+
+    await term.press(KEYS.pageDown);
+    flush();
+    frame();
+
+    // typing, which changes one line and leaves every state as it was
+    counts.reset();
+    await term.press('x');
+    flush();
+    frame();
+    expect(counts.lexed()).toBe(1);
+
+    // Enter, which splits a line in two
+    counts.reset();
+    await term.press(KEYS.enter);
+    flush();
+    frame();
+    expect(counts.lexed()).toBeLessThanOrEqual(2);
+
+    // Backspace over that break, which joins them again
+    counts.reset();
+    await term.press(KEYS.backspace);
+    flush();
+    frame();
+    expect(counts.lexed()).toBeLessThanOrEqual(2);
+
+    // a paste of forty lines, which is forty lines new and none else
+    counts.reset();
+    await term.paste(Array.from({ length: 40 }, (_, i) => `let p${i} = ${i};`).join('\n'));
+    flush();
+    frame();
+    expect(counts.lexed()).toBeLessThanOrEqual(41);
+
+    // and none of it asked for the whole value
+    expect(counts.whole()).toBe(0);
+    expect(text.get().split('\n')).toHaveLength(50_000 + 39);
+    input.stop();
+  });
+
+  it('should read on only as far as a state differs, which is what a block comment costs', async () => {
+    const counts = counting();
+    const lines = [...source];
+    lines[25_010] = '/* closes here */';
+    const { frame, input, term } = mount({
+      caret: { col: 0, line: 25_000 },
+      highlight: counts.highlight,
+      lang: 'ts',
+      value: lines.join('\n'),
+    });
+    frame();
+    // `/` changes nothing a later line starts in
+    const lexedBy = async (key: string): Promise<number> => {
+      counts.reset();
+      await term.press(key);
+      flush();
+      frame();
+      return counts.lexed();
+    };
+    expect(await lexedBy('/')).toBe(1);
+    // `/*` opens a comment, which changes the state of every line to the one that
+    // closes it -- the eleven from the caret's to that one's, and not the 25,000 after
+    expect(await lexedBy('*')).toBe(11);
+    // and taking the `*` out again puts them back as far
+    expect(await lexedBy(KEYS.backspace)).toBe(11);
+    expect(await lexedBy(KEYS.backspace)).toBe(1);
+    input.stop();
+  });
+});
+
+describe('a text area whose highlighter is incremental', () => {
+  /** The picture an area draws, in colour, which is what a token is. */
+  const picture = (frame: () => string[]): string[] => frame();
+
+  /** A small deterministic generator, so a failure is the same failure next time. */
+  function random(seed: number): () => number {
+    let state = seed >>> 0;
+    return () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 2 ** 32;
+    };
+  }
+
+  const EDITS = [KEYS.delete, ctrl('u'), ctrl('k'), ctrl('w')];
+
+  const KEYSTROKES: Record<string, string[]> = {
+    diff: ['-', '+', ' ', '@', '--- a', '+++ b', 'x', KEYS.enter, KEYS.backspace],
+    js: ['/', '*', '`', '${', '}', '{', "'", '"', '\\', 'a', ' ', KEYS.enter, KEYS.backspace, '.'],
+    json: ['/', '*', '"', ':', '{', '}', ',', 'a', KEYS.enter, KEYS.backspace, ' '],
+    ts: ['/', '*', '`', '${', '}', '{', "'", '\\', 'a', ' ', KEYS.enter, KEYS.backspace, 'type'],
+    yaml: ['|', ':', '-', ' ', '  ', '#', 'a', '"', KEYS.enter, KEYS.backspace, '&x '],
+  };
+  const START: Record<string, string> = {
+    diff: '--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y',
+    js: '/* a\n b */\nconst t = `x ${a + `y`} z`;\nfoo(/re/g);',
+    json: '{\n  "a"\n  : 1,\n  /* c\n  */ "b": [true]\n}',
+    ts: 'type A = {\n  b: string;\n};\n/* x */ const c = `a\nb`;',
+    yaml: 'a: |\n  text\n  more\nb: [1, 2]\nc:\n  - d: &x e\n',
+  };
+
+  it.each(Object.keys(START))(
+    'should draw what a fresh area draws after any run of edits (%s)',
+    async (lang) => {
+      const next = random(lang.length * 2654435761);
+      const keys = KEYSTROKES[lang]!;
+      const text = new State(START[lang]!);
+      const caret = new State<TextAreaCaret>({ col: 0, line: 0 });
+      const edited = mount({ caret, highlight: highlightCode, lang, value: text });
+      const history: string[] = [];
+      for (let step = 0; step < 150; step++) {
+        const pick = next();
+        let key: string;
+        if (pick < 0.12) {
+          key = [KEYS.up, KEYS.down, KEYS.left, KEYS.right][Math.floor(next() * 4)]!;
+        } else if (pick < 0.16) {
+          // a paste, which replaces lines and leaves a different count
+          await edited.term.paste(
+            ['/* p', 'q */', 'z'].slice(0, 1 + Math.floor(next() * 3)).join('\n')
+          );
+          flush();
+          continue;
+        } else {
+          key = [...keys, ...EDITS][Math.floor(next() * (keys.length + EDITS.length))]!;
+        }
+        history.push(JSON.stringify(key));
+        await edited.term.press(key);
+        flush();
+        // the picture is read every few steps, so some edits arrive on top of others
+        // the area has not drawn yet
+        if (step % 3 === 0) {
+          picture(edited.frame);
+        }
+        const fresh = mount({ highlight: highlightCode, lang, value: text.get() }, ROWS, false);
+        // drawn unfocused and with the caret past the last character, so the cell it
+        // sits on is not one a token coloured: the caret layer paints over its cell
+        const was = caret.get();
+        const rows = text.get().split('\n');
+        caret.set({ col: rows.at(-1)!.length, line: rows.length - 1 });
+        flush();
+        edited.area.onFocusChange?.(edited.area, false);
+        expect(
+          picture(edited.frame),
+          `step ${step}: ${JSON.stringify(text.get())} after ${history.join(' ')}`
+        ).toEqual(picture(fresh.frame));
+        fresh.input.stop();
+        edited.area.onFocusChange?.(edited.area, true);
+        caret.set(was);
+        flush();
+      }
+      expect(strip(picture(edited.frame).join('\n')).length).toBeGreaterThan(0);
+      edited.input.stop();
+    },
+    60_000
+  );
+});
+
+describe('a text area and a highlighter that cannot read a language a line at a time', () => {
+  it('should ask for the whole value where the lexer has no state for the language', async () => {
+    for (const lang of ['markdown', 'sh', 'python', undefined]) {
+      const counts = counting();
+      const { frame, term } = mount({
+        highlight: counts.highlight,
+        lang,
+        value: '# a\n\n```sh\necho "$x"\n```',
+      });
+      expect(counts.lexed(), String(lang)).toBe(0);
+      expect(counts.whole(), String(lang)).toBe(1);
+      counts.reset();
+      await term.press('x');
+      flush();
+      frame();
+      expect(counts.lexed(), String(lang)).toBe(0);
+      expect(counts.whole(), String(lang)).toBe(1);
+    }
+  });
+
+  it('should still take a plain function, as every seam always has', async () => {
+    const asked: string[] = [];
+    const { frame, term } = mount({
+      highlight: (code) => {
+        asked.push(code);
+        return [];
+      },
+      value: 'a\nb',
+    });
+    await term.press('c');
+    flush();
+    frame();
+    expect(asked).toEqual(['a\nb', 'a\nbc']);
+  });
+
+  it('should refuse lines that are not a line lexer', () => {
+    const wrong = Object.assign(() => [], { lines: {} });
+    expect(() => TextArea({ highlight: wrong as never })).toThrow(/lines to be a line lexer/);
+  });
+});
+
+describe('a line that reads the line after it', () => {
+  it('should draw a --- as a header only while a +++ follows it, whichever line was edited', async () => {
+    const counts = counting();
+    const { frame, term } = mount({
+      highlight: counts.highlight,
+      lang: 'diff',
+      value: '--- a\n+++ b\n-x',
+    });
+    // the header is bold meta and a removed line is the error colour
+    const header = frame()[0];
+    expect(header).toBe(frame()[1]!.replace('+++ b', '--- a'));
+    // delete the `+` at the start of line two: line one is a removed line now
+    await term.press(KEYS.up, KEYS.home, KEYS.delete);
+    flush();
+    const fresh = mount(
+      { highlight: highlightCode, lang: 'diff', value: '--- a\n++ b\n-x' },
+      ROWS,
+      false
+    );
+    expect(frame()[0]).not.toBe(header);
+    expect(frame()[0]).toBe(fresh.frame()[0]);
+    // and typing it back is a header again, which took the line above with it
+    counts.reset();
+    await term.press('+');
+    flush();
+    expect(frame()[0]).toBe(header);
+    expect(counts.lexed()).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('a line lexer an app wrote', () => {
+  /**
+   * The smallest thing with state: a line that is only `<<<` opens a quoted block and
+   * one that is only `>>>` closes it, and everything between is a string. The state is a
+   * boolean, which needs no `equal()`, and nothing in it is `highlightCode()`'s.
+   */
+  const quoted: LineLexer<boolean> = {
+    line: (text, inside) => {
+      if (text === '<<<') {
+        return { spans: [{ end: 3, start: 0, token: 'keyword' }], state: true };
+      }
+      if (text === '>>>') {
+        return { spans: [{ end: 3, start: 0, token: 'keyword' }], state: false };
+      }
+      return {
+        spans: inside && text.length > 0 ? [{ end: text.length, start: 0, token: 'string' }] : [],
+        state: inside,
+      };
+    },
+    start: () => false,
+  };
+  const wholeValue = (code: string): HighlightSpan[] => {
+    const spans: HighlightSpan[] = [];
+    let state = quoted.start() as boolean;
+    let at = 0;
+    for (const text of code.split('\n')) {
+      const done = quoted.line(text, state);
+      for (const span of done.spans) {
+        spans.push({ ...span, end: at + span.end, start: at + span.start });
+      }
+      state = done.state;
+      at += text.length + 1;
+    }
+    return spans;
+  };
+
+  it('should be driven a line at a time, and read the edit through its state', async () => {
+    let lexed = 0;
+    const highlight: Highlighter = Object.assign(wholeValue, {
+      lines: {
+        ...quoted,
+        line: (text: string, state: unknown, next?: string) => {
+          lexed++;
+          return quoted.line(text, state as boolean, next);
+        },
+      },
+    });
+    const { frame, term } = mount({ highlight, value: 'a\nb\nc\n>>>\nd' });
+    const plain = frame();
+    expect(lexed).toBe(5);
+    lexed = 0;
+    // open the block on line one: lines two and three are in it, and the close on
+    // line four leaves it, so line five is as it was and is not read
+    await term.press('\u001b[1;5H', '<<<');
+    flush();
+    lexed = 0;
+    await term.press(KEYS.enter);
+    flush();
+    expect(lexed).toBe(5);
+    expect(frame()).not.toEqual(plain);
+    const fresh = mount({ highlight, value: '<<<\na\nb\nc\n>>>\nd' }, ROWS, false);
+    // every row but the caret's, which the caret layer paints over
+    const without = (rows: string[]): string[] => rows.filter((_, row) => row !== 1);
+    expect(without(frame())).toEqual(without(fresh.frame()));
+    expect(frame()[2]).toContain(`${String.fromCharCode(0x1b)}[32m`);
+  });
+});
+
+describe('a text area whose app handler throws on an edit', () => {
+  it('should draw what a fresh area draws afterwards, for an edit that changed the line count', async () => {
+    let boom = true;
+    let now = '';
+    const caret = new State<TextAreaCaret>({ col: 0, line: 0 });
+    const { area, frame, term } = mount({
+      caret,
+      highlight: highlightCode,
+      lang: 'ts',
+      onChange: (next) => {
+        now = next;
+        if (boom) {
+          boom = false;
+          throw new Error('app bug');
+        }
+      },
+      value: 'a\n/* c\nd */\nconst x = 1;\nlet y = "s";',
+    });
+    // Enter splits a line, the handler throws, and the area is typed into after it
+    await term.press(KEYS.enter).catch(() => undefined);
+    flush();
+    await term.press('z');
+    await term.press(KEYS.down, 'q');
+    flush();
+    const rows = now.split('\n');
+    caret.set({ col: rows.at(-1)!.length, line: rows.length - 1 });
+    flush();
+    area.onFocusChange?.(area, false);
+    const fresh = mount({ highlight: highlightCode, lang: 'ts', value: now }, ROWS, false);
+    expect(frame()).toEqual(fresh.frame());
+  });
+});
