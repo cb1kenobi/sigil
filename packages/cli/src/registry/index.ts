@@ -31,7 +31,7 @@
 
 import { displayPath, isFile, isInside } from '../build/index.ts';
 import { readSigilConfig } from '../config.ts';
-import { errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -132,7 +132,7 @@ export function findAppRoot(cwd: string): string {
     // `dirname('/')` is `'/'`, so a loop that relies on finding something is
     // one that can run off the top of the filesystem
     if (up === dir) {
-      throw new Error(`No package.json at or above ${displayPath(cwd)}`);
+      throw new CLIError(`No package.json at or above ${displayPath(cwd)}`);
     }
     dir = up;
   }
@@ -189,7 +189,7 @@ export function parseSpec(spec: string): { entry: string; pkg: string } {
   const take = spec.startsWith('@') ? 2 : 1;
 
   if (parts.length <= take) {
-    throw new Error(`"${escapeControls(spec)}" names a package but no entry inside it`);
+    throw new CLIError(`"${escapeControls(spec)}" names a package but no entry inside it`);
   }
 
   return { entry: parts.slice(take).join('/'), pkg: parts.slice(0, take).join('/') };
@@ -215,7 +215,7 @@ export function loadRegistry(root: string, pkg: string): Registry {
   try {
     manifestPath = require.resolve(`${pkg}/package.json`);
   } catch {
-    throw new Error(
+    throw new CLIError(
       `${escapeControls(pkg)} is not installed in ${displayPath(root)}. ` +
         `A registry is an ordinary dependency, so install it first.`
     );
@@ -225,7 +225,7 @@ export function loadRegistry(root: string, pkg: string): Registry {
   const path = join(dir, 'registry.json');
 
   if (!isFile(path)) {
-    throw new Error(
+    throw new CLIError(
       `${escapeControls(pkg)} is installed but ships no registry, so it has nothing to add`
     );
   }
@@ -240,7 +240,7 @@ export function loadRegistry(root: string, pkg: string): Registry {
     // V8's message quotes the text it failed on, and a registry is somebody
     // else's package rather than the app's own file, so it is escaped the way
     // every other value `add` echoes from one is
-    throw new Error(
+    throw new CLIError(
       `${escapeControls(pkg)} ships a registry.json that is not valid JSON: ${escapeControls(errorMessage(err))}`,
       { cause: err }
     );
@@ -255,7 +255,7 @@ export function loadRegistry(root: string, pkg: string): Registry {
     !isRecord(manifest.entries) ||
     Object.keys(manifest.entries).length === 0
   ) {
-    throw new Error(`${escapeControls(pkg)} ships a registry with no entries in it`);
+    throw new CLIError(`${escapeControls(pkg)} ships a registry with no entries in it`);
   }
 
   return { dir, manifest, pkg };
@@ -333,7 +333,7 @@ function checkedEntry(registry: Registry, name: string): RegistryEntry | undefin
   }
 
   if (why !== undefined) {
-    throw new Error(
+    throw new CLIError(
       `${escapeControls(registry.pkg)}'s "${escapeControls(name)}" ${why}. ` +
         `That is a bug in the registry, and nothing was written.`
     );
@@ -407,7 +407,7 @@ export function planAdd(
       if (asked) {
         missing.push(name);
       } else {
-        throw new Error(
+        throw new CLIError(
           `${escapeControls(registry.pkg)} says "${escapeControls(name)}" is needed but does not have it, which is a bug in the registry`
         );
       }
@@ -498,7 +498,7 @@ function confine(
 
   const where = field === 'from' ? 'its registry directory' : 'the components directory';
 
-  throw new Error(
+  throw new CLIError(
     `${escapeControls(registry.pkg)}'s "${escapeControls(name)}" has a file whose ${field} is ${escapeControls(JSON.stringify(path))}, which is not a path inside ${where}. ` +
       `That is a bug in the registry, and nothing was written.`
   );

@@ -118,6 +118,12 @@
         "type": "boolean | State<boolean>"
       },
       {
+        "description": "Brings a row that is on screen up to date with the item and key now at its place, **in place**: the new item, its key and the element `row` returned. Returns whether it did. `true` keeps the row's element and its owner and builds nothing; `false` builds that place again, which is what a list with no `updateRow` does for every row whose item was replaced.",
+        "name": "updateRow",
+        "optional": true,
+        "type": "(item: T, key: K, content: Element) => boolean"
+      },
+      {
         "description": "`j` and `k` to move, and `g` and `G` to the ends, which is `less`'s spelling and the pager's. Off by default for the reason `find` is.",
         "name": "vim",
         "optional": true,

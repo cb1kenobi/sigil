@@ -218,6 +218,6 @@ describe('importModule', () => {
     });
 
     expect(ran.code).toBe(1);
-    expect(ran.err).toBe('Error: Expected importModule to be a function\n');
+    expect(ran.err).toMatch(/^TypeError: Expected importModule to be a function\n {4}at /);
   });
 });

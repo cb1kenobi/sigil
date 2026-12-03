@@ -1,5 +1,5 @@
 /**
- * The error a prompt raises, in a module that imports nothing.
+ * The error a prompt raises, in a module that imports only the class it extends.
  *
  * It lived in `prompt.ts` and was reached from there by anything that needed to
  * throw one or ask `instanceof` -- `tokensOf()` among them, so a code view paid
@@ -7,6 +7,8 @@
  * `prompt.ts` re-exports it, so `PromptError` is still the same class from the
  * same published names.
  */
+
+import { CLIError } from '../util/cli-error.js';
 
 /**
  * Thrown when a prompt cannot be answered, rather than returning a value that
@@ -18,7 +20,7 @@
  * second is the one worth failing loudly for: a prompt that waits forever on a
  * stdin that will never produce a keystroke is a hung build with no explanation.
  */
-export class PromptError extends Error {
+export class PromptError extends CLIError {
   /** `true` when the person pressed Ctrl-C or Ctrl-D. */
   aborted: boolean;
 

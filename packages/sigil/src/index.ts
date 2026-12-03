@@ -4,11 +4,11 @@ import { fireBeforeError, stateFromError } from './error-hooks.js';
 import { assertSerialized, formatFor } from './format.js';
 import { loadCatalog } from './i18n/index.js';
 import { inCall } from './nested-call.js';
-import { guardOutput, writeOut } from './output.js';
+import { guardOutput, runCrashes, writeOut } from './output.js';
 import { useModuleImporter, withModuleImports } from './parser/command/import-module.js';
-import { resolveSettings, salvagedErrorHandler } from './parser/settings.js';
+import { resolveSettings, salvagedErrorHandler, salvagedSetting } from './parser/settings.js';
 import { fireAfterRun } from './run-hooks.js';
-import { useOutput, withOutput } from './run-output.js';
+import { useCrashes, useOutput, withOutput } from './run-output.js';
 import {
   type AppOptions,
   type InternalCommand,
@@ -23,6 +23,8 @@ export * from './types.js';
 export { command } from './command.js';
 export { options } from './options.js';
 export { errorExitCode, errorHandler, errorMessage, renderError } from './error-handler.js';
+import { CLIError } from './util/cli-error.js';
+export { CLIError, type CLIErrorOptions } from './util/cli-error.js';
 export { UsageError, type UsageErrorCode } from './util/usage-error.js';
 export { quoteWord, splitWords, wordAt } from './completion/words.js';
 export type { Split, Unfinished, Word, WordAt, WordQuote } from './completion/words.js';
@@ -93,6 +95,9 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
     // some of them. `parse()` merges again, which changes nothing -- laying a
     // result over its own base is the result
     const settings = resolveSettings(opts.schema, opts.settings);
+
+    // what a crash prints, for the renderers that are handed no settings (SIG-602)
+    useCrashes(settings.crashes);
 
     // read here rather than where the slot is opened, so that a value that is
     // not a function is refused through the error path like any other option
@@ -454,12 +459,16 @@ async function handleError(
     throw reported;
   }
 
+  // the call's own, else what the run around it was told: a nested `main()` that names
+  // none inherits, and a custom handler is handed the answer that is in force
+  const crashes = crashesSetting(opts) ?? runCrashes();
+
   if (typeof handler === 'function') {
-    await handler(reported, { state });
+    await handler(reported, { crashes, state });
     return;
   }
 
-  errorHandler(reported, { state });
+  errorHandler(reported, { crashes, state });
 }
 
 /**
@@ -490,6 +499,28 @@ function errorHandlerSetting(opts: AppOptions): Settings['errorHandler'] {
 }
 
 /**
+ * Reads what a crash prints, the way `errorHandlerSetting()` reads the handler:
+ * from the merged settings, and when the merge failed from whichever half still
+ * reads. An unreadable one is `undefined`, which is the default.
+ *
+ * @param opts - The app options.
+ * @returns `'message'`, `'stack'`, or `undefined` for the renderer's default.
+ */
+function crashesSetting(opts: AppOptions): Settings['crashes'] {
+  try {
+    return resolveSettings(opts?.schema, opts?.settings).crashes;
+  } catch {
+    // the options object's own `settings` getter may be what threw, so it is
+    // read inside a `try` of its own as `errorHandlerSetting()` reads it
+    try {
+      return salvagedSetting(appSchema(opts), opts?.settings, 'crashes');
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/**
  * Reads the schema off the app options without letting a throwing getter
  * escape. This runs on the error path, where the only thing worse than a bad
  * schema is a second error hiding the first.
@@ -510,7 +541,7 @@ function assertCwd() {
     process.cwd();
   } catch (err) {
     if (err instanceof Error && err.message.includes('uv_cwd')) {
-      throw new Error('Current working directory does not exist');
+      throw new CLIError('Current working directory does not exist');
     }
   }
 }

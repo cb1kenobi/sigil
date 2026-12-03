@@ -1,13 +1,12 @@
 /**
- * Log lines: what one is, how a level is read off one, which ones a view shows,
- * and where a search lands.
+ * Log lines: what one is, how a level is read off one, which ones a view lets
+ * through, and where a file's lines come from.
  *
- * Pure functions over arrays, so the rules are tested without a screen. A query
- * is read by `searchPattern()` -- the pager's own reading, literal and smart case
- * -- so `/` in the log view and `/` in the describe pager find the same things.
+ * Pure functions, so the rules are tested without a screen. What is done with the
+ * lines is the pager's: it holds them, follows them, searches them with `/` and
+ * filters them with `&`, and draws each in the role `levelOf()` names.
  */
 
-import { searchPattern } from '@ttylabs/sigil/components';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { basename } from 'node:path';
 
@@ -16,25 +15,21 @@ export const LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 
 export type Level = (typeof LEVELS)[number];
 
-/** One line of a log, as the view holds it. */
+/**
+ * One line of a log, as a feed hands it over.
+ *
+ * Only `text` goes on: the pager holds strings, and reads a line's level and pod
+ * back out of them with `levelOf()` and `sourceOf()`. The rest is the feed's own
+ * record of what it made, which a test reads.
+ */
 export interface LogLine {
-  /** Unique and increasing: the list's key, and the order lines arrived in. */
+  /** Unique and increasing: the order lines arrived in. */
   readonly id: number;
   readonly level: Level;
   /** The pod that wrote it, or `''` for a line read from a file. */
   readonly source: string;
   /** The whole line, as it is shown and searched. */
   readonly text: string;
-}
-
-/** What the view shows: a least level, a pod, and a filter query. */
-export interface LogFilter {
-  /** Only lines that match, read as `searchPattern()` reads a query. Empty is every line. */
-  readonly filter: string;
-  /** The least urgent level shown. */
-  readonly level: Level;
-  /** One pod's lines, or every pod's. */
-  readonly source: string | undefined;
 }
 
 /**
@@ -69,124 +64,36 @@ export function levelOf(text: string): Level {
 }
 
 /**
- * The lines with a batch added at the end, and the oldest dropped past `max`.
+ * The pod a simulated line names, or `''` for a line that is not in the cluster's
+ * shape -- which is every line read from a file.
  *
- * A new array, because a `State` hears a new value and not a changed one.
+ * The pager holds text and nothing else, so what the view filters by has to be read
+ * back out of the text: the word after the level, in the format `cluster.ts`
+ * writes. A shape that strict is the point. A file's `2026-11-10T09:00:00Z INFO
+ * starting` also has a word after its level, and it is not a pod.
  */
-export function appendLines(
-  lines: readonly LogLine[],
-  batch: readonly LogLine[],
-  max: number
-): readonly LogLine[] {
-  if (batch.length === 0) {
-    return lines;
-  }
-  const next = lines.concat(batch);
-  return next.length > max ? next.slice(next.length - max) : next;
+export function sourceOf(text: string): string {
+  return /^\d\d:\d\d:\d\d\.\d{3} (?:DEBUG|INFO |WARN |ERROR) (\S+) /.exec(text)?.[1] ?? '';
 }
 
 /**
- * A test for one line against a filter, or `undefined` where the filter's query
- * does not compile -- which a literal query never fails to.
- */
-export function lineTest(by: LogFilter): ((line: LogLine) => boolean) | undefined {
-  const least = LEVELS.indexOf(by.level);
-  let pattern: RegExp | undefined;
-  if (by.filter !== '') {
-    try {
-      pattern = searchPattern(by.filter);
-    } catch {
-      return undefined;
-    }
-  }
-  return (line) =>
-    LEVELS.indexOf(line.level) >= least &&
-    (by.source === undefined || line.source === by.source) &&
-    (pattern === undefined || line.text.search(pattern) >= 0);
-}
-
-/** The lines a filter keeps, in order. */
-export function filterLines(lines: readonly LogLine[], by: LogFilter): readonly LogLine[] {
-  const test = lineTest(by);
-  return test === undefined ? [] : lines.filter(test);
-}
-
-/**
- * Where a search goes next: the first line after `from` that matches, wrapping
- * at the end, or before it with `direction` -1. `-1` where nothing matches.
+ * What the view lets through, for the pager's `accept`: a least level and a pod.
+ * `undefined` where it lets everything through, which is the answer that costs
+ * the pager nothing -- no list of shown lines to keep.
  *
- * @param lines - The lines on show.
- * @param query - What was typed after `/`.
- * @param from - Where the cursor is, or `-1` for nowhere.
- * @param direction - `1` for `n`, `-1` for `N`.
+ * @param level - The least urgent level shown.
+ * @param source - One pod's lines, or every pod's.
  */
-export function nextMatch(
-  lines: readonly LogLine[],
-  query: string,
-  from: number,
-  direction: 1 | -1
-): number {
-  if (query === '' || lines.length === 0) {
-    return -1;
+export function acceptLine(
+  level: Level,
+  source: string | undefined
+): ((text: string) => boolean) | undefined {
+  const least = LEVELS.indexOf(level);
+  if (least === 0 && source === undefined) {
+    return undefined;
   }
-  const pattern = searchPattern(query);
-  const count = lines.length;
-  const start = from < 0 ? (direction === 1 ? -1 : count) : from;
-  for (let n = 1; n <= count; n++) {
-    const i = (((start + n * direction) % count) + count) % count;
-    if ((lines[i] as LogLine).text.search(pattern) >= 0) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-/** How many of the lines match a query. */
-export function countMatches(lines: readonly LogLine[], query: string): number {
-  if (query === '') {
-    return 0;
-  }
-  const pattern = searchPattern(query);
-  let n = 0;
-  for (const line of lines) {
-    if (line.text.search(pattern) >= 0) {
-      n++;
-    }
-  }
-  return n;
-}
-
-/** A piece of a line, and whether a search matched it. */
-export interface Run {
-  readonly match: boolean;
-  readonly text: string;
-}
-
-/**
- * A line cut into the runs a search did and did not match, for drawing the
- * matches reversed. One run, unmatched, where the query is empty or finds nothing.
- */
-export function matchRuns(text: string, query: string): Run[] {
-  if (query === '') {
-    return [{ match: false, text }];
-  }
-  const runs: Run[] = [];
-  let at = 0;
-  for (const found of text.matchAll(searchPattern(query))) {
-    const end = found.index + found[0].length;
-    if (end === found.index) {
-      continue;
-    }
-    if (found.index > at) {
-      runs.push({ match: false, text: text.slice(at, found.index) });
-    }
-    runs.push({ match: true, text: found[0] });
-    at = end;
-  }
-  if (at < text.length || runs.length === 0) {
-    runs.push({ match: false, text: text.slice(at) });
-  }
-  return runs;
+  return (text) =>
+    LEVELS.indexOf(levelOf(text)) >= least && (source === undefined || sourceOf(text) === source);
 }
 
 /** Where log lines come from: whatever arrived since the last read. */

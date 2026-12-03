@@ -17,7 +17,6 @@
 
 import { AccountContext, type Settings } from './account.ts';
 import { SETTINGS_CHECKS } from './checks.ts';
-import { createForm } from './form.ts';
 import { Appearance, Notifications, Profile, Session } from './sections.tsx';
 import { useApp } from '@ttylabs/sigil/app';
 import { Button, describeButton } from '@ttylabs/sigil/components/button';
@@ -27,6 +26,7 @@ import { unicodeSupported } from '@ttylabs/sigil/components/note';
 import { Panel } from '@ttylabs/sigil/components/panel';
 import { showToast } from '@ttylabs/sigil/components/toast';
 import type { Element } from '@ttylabs/sigil/element';
+import { createForm } from '@ttylabs/sigil/form';
 import type { KeyEvent } from '@ttylabs/sigil/input';
 import { onCleanup, onMount, useContext } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';

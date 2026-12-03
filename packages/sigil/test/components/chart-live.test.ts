@@ -631,6 +631,104 @@ describe('a live chart’s host', () => {
     picture(root, 20);
     expect(labels()).toBe(before);
   });
+
+  it('should rewrite the texts of a row that moved, rather than build new ones', async () => {
+    const data = new Series(12, [1, 4, 2, 8, 5, 7, 3, 6]);
+    const chart = Sparkline({ ascii: false, data, height: 3, max: 8, min: 0 });
+    const root = column(undefined, chart);
+    picture(root, 12);
+    const texts = () => (chart.children[1]?.children ?? []).flatMap((row) => row.children);
+    const before = texts();
+    expect(before.length).toBeGreaterThan(0);
+    const said = before.map((node) => node.text);
+
+    data.push(2, 8, 1);
+    await flush();
+    const drawn = picture(root, 12);
+    const after = texts();
+    expect(after).toHaveLength(before.length);
+    for (const [i, node] of after.entries()) {
+      expect(node, `text ${i}`).toBe(before[i]);
+    }
+    // and the texts say something else now, so that identity is not the whole claim
+    expect(after.map((node) => node.text)).not.toEqual(said);
+    const fresh = Sparkline({ ascii: false, data: data.get(), height: 3, max: 8, min: 0 });
+    expect(drawn).toEqual(picture(column(undefined, fresh), 12));
+  });
+
+  it('should draw a line chart as a fresh one would after its runs change colour and number', async () => {
+    const up = new Series(24, []);
+    const down = new Series(24, []);
+    const series = (a: Series, b: Series) => [
+      { data: a, label: 'up', role: 'success' as const },
+      { data: b, label: 'down', role: 'error' as const },
+    ];
+    const chart = LineChart({
+      ascii: false,
+      height: 4,
+      series: series(up, down),
+      legend: true,
+    });
+    const root = column(undefined, chart);
+    for (let tick = 0; tick < 40; tick++) {
+      // one series climbs and the other falls, crossing each other, so a row's
+      // runs gain and lose a colour as the lines scroll
+      up.push((tick * 7) % 23);
+      down.push(22 - ((tick * 5) % 23));
+      await flush();
+      const fresh = LineChart({
+        ascii: false,
+        height: 4,
+        series: series(new Series(24, up.get()), new Series(24, down.get())),
+        legend: true,
+      });
+      // coloured, since the colour of a run is the thing a rewritten text can get wrong
+      expect(coloured(root, 30), `tick ${tick}`).toEqual(coloured(column(undefined, fresh), 30));
+    }
+  });
+
+  it('should draw what a fresh chart draws when a running app rewrites its texts', async () => {
+    // through `runApp()`, which settles from marks rather than restyling the whole
+    // tree as `renderToLines()` does: a class write and a width write have to
+    // reach the screen by way of the incremental restyler
+    const screenOf = async (data: [Series, Series]) => {
+      const term = createTestTerminal({ colorLevel: 1, columns: 30, rows: 8 });
+      const app = runApp(
+        () =>
+          row(
+            LineChart({
+              ascii: false,
+              props: { height: 6, width: 30 },
+              series: [
+                { data: data[0], label: 'a', role: 'success' },
+                { data: data[1], label: 'b', role: 'error' },
+              ],
+            })
+          ),
+        { detect: false, terminal: term.terminal }
+      );
+      await frame(app);
+      return { app, term };
+    };
+    const a = new Series(20, []);
+    const b = new Series(20, []);
+    const live = await screenOf([a, b]);
+    try {
+      for (let tick = 0; tick < 25; tick++) {
+        a.push((tick * 7) % 19);
+        b.push(18 - ((tick * 5) % 19));
+        await frame(live.app);
+        const fresh = await screenOf([new Series(20, a.get()), new Series(20, b.get())]);
+        try {
+          expect(live.term.viewport, `tick ${tick}`).toEqual(fresh.term.viewport);
+        } finally {
+          fresh.app.exit(0);
+        }
+      }
+    } finally {
+      live.app.exit(0);
+    }
+  });
 });
 
 /**

@@ -1,5 +1,5 @@
 import { elementChildren, nameOf, ownText, settingAttrs, type XmlNode } from './names.js';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 
 /**
@@ -156,7 +156,7 @@ export function readElement(el: XmlNode, path: string, shape: ReadShape): unknow
   // mapping worth picking. Asked before anything else, so the message names the
   // element rather than whichever name happened to collide inside it
   if (text.trim() !== '' && (attrs.length > 0 || children.length > 0)) {
-    throw new Error(
+    throw new CLIError(
       __`${at(el, shape.what)}: <${escapeControls(nameOf(el))}> has text beside its attributes or children, which has no config path`
     );
   }
@@ -197,7 +197,7 @@ export function readElement(el: XmlNode, path: string, shape: ReadShape): unknow
     // parse error before this is reached. It is the cost of a path not carrying
     // a prefix, which `nameOf()` has the argument for
     if (Object.hasOwn(from, name)) {
-      throw new Error(
+      throw new CLIError(
         __`${at(el, shape.what)}: <${escapeControls(nameOf(el))}> has two attributes called "${escapeControls(name)}" under different namespace prefixes`
       );
     }
@@ -239,12 +239,12 @@ export function readElement(el: XmlNode, path: string, shape: ReadShape): unknow
     // interpolated into it cannot write theirs, which is the printf problem the
     // i18n work already refuses
     if (from[name] === 'attribute') {
-      throw new Error(
+      throw new CLIError(
         __`${at(el, shape.what)}: <${escapeControls(nameOf(el))}> sets "${escapeControls(name)}" both as an attribute and as a child element`
       );
     }
     if ((spellings.get(name) as Set<string>).size > 1) {
-      throw new Error(
+      throw new CLIError(
         __`${at(el, shape.what)}: <${escapeControls(nameOf(el))}> has children called "${escapeControls(name)}" under more than one namespace prefix`
       );
     }
@@ -290,7 +290,7 @@ export function readDocument(root: XmlNode, shape: ReadShape): Record<string, un
   const value = readElement(root, '', shape);
 
   if (!isRecord(value)) {
-    throw new Error(__`${shape.what} must hold an object`);
+    throw new CLIError(__`${shape.what} must hold an object`);
   }
 
   return value;

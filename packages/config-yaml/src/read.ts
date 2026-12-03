@@ -1,5 +1,5 @@
 import { isPlainObject } from '@ttylabs/sigil/config';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import {
   isAlias,
@@ -166,7 +166,7 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   // the source is the config file's rather than ours (SIG-412)
   const first = doc.errors[0];
   if (first) {
-    throw new Error(
+    throw new CLIError(
       __`Failed to parse ${read.what}: ${escapeControls(first.message.split('\n')[0])}`
     );
   }
@@ -177,7 +177,7 @@ export function assertReadable(doc: Document, read: ReadShape): void {
   // thing shape, so it is read off the warnings rather than left
   const unresolved = doc.warnings.find((it) => it.code === 'TAG_RESOLVE_FAILED');
   if (unresolved) {
-    throw new Error(
+    throw new CLIError(
       __`Failed to parse ${read.what}: ${escapeControls(unresolved.message.split('\n')[0])}`
     );
   }
@@ -476,7 +476,7 @@ export function readDocument(doc: Document, read: ReadShape): unknown {
   try {
     return unshare(doc.toJS());
   } catch (e: unknown) {
-    throw new Error(
+    throw new CLIError(
       __`Failed to read ${read.what}: ${escapeControls((e as Error).message.split('\n')[0])}`
     );
   }
@@ -515,7 +515,7 @@ export function rootOf(doc: Document, read: ReadShape): Record<string, unknown> 
   }
 
   if (!isPlainObject(value)) {
-    throw new Error(__`${read.what} must hold an object`);
+    throw new CLIError(__`${read.what} must hold an object`);
   }
 
   return value;

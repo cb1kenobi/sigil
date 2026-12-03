@@ -45,7 +45,7 @@ import { isQuiet, writeNote } from '../report.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
 import { confirm } from '@ttylabs/sigil/components/prompt';
 import { table } from '@ttylabs/sigil/components/table';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 import { copyFileSync, mkdirSync } from 'node:fs';
@@ -184,7 +184,7 @@ const add: AnyCommand = command({
     const packages = [...new Set(parsed.map((p) => p.pkg))];
 
     if (packages.length > 1) {
-      throw new Error(
+      throw new CLIError(
         `One registry at a time, and this names ${packages.map(escapeControls).join(' and ')}. ` +
           `Run \`sigil add\` once per registry.`
       );
@@ -202,13 +202,13 @@ const add: AnyCommand = command({
     if (plan.missing.length > 0) {
       const have = Object.keys(registry.manifest.entries).sort().map(escapeControls).join(', ');
       const asked = plan.missing.map((n) => `"${escapeControls(n)}"`).join(' or ');
-      throw new Error(`${escapeControls(registry.pkg)} has no ${asked}. It has: ${have}`);
+      throw new CLIError(`${escapeControls(registry.pkg)} has no ${asked}. It has: ${have}`);
     }
 
     const clashes = plan.files.filter((file) => file.exists);
 
     if (clashes.length > 0 && !argv.force) {
-      throw new Error(
+      throw new CLIError(
         `${clashes.map((f) => escapeControls(f.shown)).join(', ')} already ${clashes.length === 1 ? 'exists' : 'exist'}. ` +
           `Pass --force to overwrite, having looked at what is there.`
       );

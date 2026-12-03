@@ -23,9 +23,6 @@ export const stylesheet = `
   .hint { flex-shrink: 0 }
   .view { flex-direction: column; flex-grow: 1; min-height: 0 }
   .grow { flex-grow: 1; min-height: 0 }
-  .log-line { flex-direction: row }
-  .log-line text { white-space: nowrap; flex-shrink: 0 }
-  .match { inverse: true }
   .footer { flex-direction: row; height: 1; padding-left: 1; column-gap: 2 }
   /* the status says what just happened, so it keeps its width and the key help
      beside it takes what is left */

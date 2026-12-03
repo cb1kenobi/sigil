@@ -61,7 +61,7 @@ import {
 } from './compile.ts';
 import { isInside } from './discover.ts';
 import { renameWithRetrySync } from '@ttylabs/sigil/config';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { cache } from '@ttylabs/sigil/paths';
 import { isFreshStamp } from '@ttylabs/sigil/updates';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -151,7 +151,7 @@ export function isVersion(version: unknown): version is string {
  */
 export function cacheDir(root: string, runtime: Runtime, version: string): string {
   if (!isVersion(version)) {
-    throw new Error(
+    throw new CLIError(
       `"${escapeControls(version)}" is not a ${runtime} version, so there is nothing to download. Name one as <major>.<minor>.<patch>, for example ${example(runtime)}.`
     );
   }
@@ -159,7 +159,7 @@ export function cacheDir(root: string, runtime: Runtime, version: string): strin
   const into = join(root, version);
 
   if (!isInside(root, into)) {
-    throw new Error(
+    throw new CLIError(
       `Refusing to install ${runtime} ${version} at ${escapeControls(into)}, which is outside the runtime cache ${escapeControls(root)}.`
     );
   }
@@ -664,7 +664,7 @@ async function fetchJson(url: string): Promise<unknown> {
   const response = await fetch(url, { signal: AbortSignal.timeout(LIST_TIMEOUT) });
 
   if (!response.ok) {
-    throw new Error(`${url} answered ${response.status}`);
+    throw new CLIError(`${url} answered ${response.status}`);
   }
 
   return response.json();
@@ -732,7 +732,7 @@ export function bunVersion(exec: string): string {
   const run = spawnSync(exec, ['--revision'], { encoding: 'utf-8', timeout: 30_000 });
 
   if (run.error) {
-    throw new Error(
+    throw new CLIError(
       `Failed to run bun at ${escapeControls(exec)}: ${escapeControls(run.error.message)}`
     );
   }
@@ -741,7 +741,7 @@ export function bunVersion(exec: string): string {
   const version = said.split('+')[0] ?? '';
 
   if (run.status !== 0 || !isVersion(version)) {
-    throw new Error(
+    throw new CLIError(
       `${escapeControls(exec)} did not report a release version (it said "${escapeControls(said.slice(0, 80))}"), so there is no published digest to check the runtime it would embed for another platform against.\n  Use a release of Bun, with --runtime bun@<version>.`
     );
   }
@@ -749,7 +749,7 @@ export function bunVersion(exec: string): string {
   // before anything is fetched: a Bun that cannot embed a runtime it was handed
   // would only be found out after the download, by `assertEmbedded()`
   if (compare(version, BUN_COMPILES_FROM) < 0) {
-    throw new Error(
+    throw new CLIError(
       `${escapeControls(exec)} is Bun ${version}, which accepts "compile" in Bun.build() and ignores it, so it cannot embed the runtime sigil verified for another platform; use ${BUN_COMPILES_FROM} or newer.`
     );
   }
@@ -851,7 +851,7 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
   const root = target ? cache(CACHE, TARGETS, bunTriple(target)) : cache(CACHE, runtime);
 
   if (!root) {
-    throw new Error(
+    throw new CLIError(
       target
         ? `Cannot work out where to cache the ${runtime} ${version} runtime for ${bunTriple(target)}: there is no XDG cache directory.`
         : `Cannot work out where to cache a runtime: no XDG cache directory, and ${runtime} ${version} is not installed.`
@@ -884,7 +884,7 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // handed, and nothing here has decided yet that it should
     const actual = createHash(expected.algorithm).update(bytes).digest('hex');
     if (actual !== expected.hex) {
-      throw new Error(
+      throw new CLIError(
         `Refusing ${runtime} ${version}: ${basename(url)} does not match the ${expected.algorithm} digest ${expected.source} publishes for it.\n  expected ${expected.algorithm}:${expected.hex}\n  got      ${expected.algorithm}:${actual}\n  Nothing was extracted or run, and nothing was cached. Try again; if this repeats, something between here and the origin is serving a different file.`
       );
     }
@@ -897,14 +897,16 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     });
 
     if (tar.status !== 0) {
-      throw new Error(
+      throw new CLIError(
         `Could not extract ${runtime} ${version}:\n${said({ stderr: (tar.stderr || tar.error?.message || `tar exited ${tar.status}`).trim() })}`
       );
     }
 
     const candidates = findBinaries(partial, executable(runtime, target?.platform));
     if (candidates.length === 0) {
-      throw new Error(`Downloaded ${runtime} ${version} but found no ${basename(binary)} in it.`);
+      throw new CLIError(
+        `Downloaded ${runtime} ${version} but found no ${basename(binary)} in it.`
+      );
     }
 
     // one, because the one that is hashed into the record is the one that runs,
@@ -912,7 +914,7 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // archive has exactly one: node's `bin/node` or `node.exe`, bun's
     // `package/bin/bun`
     if (candidates.length > 1) {
-      throw new Error(
+      throw new CLIError(
         `Downloaded ${runtime} ${version} but its archive holds ${candidates.length} files named ${basename(binary)}, so there is no telling which is the runtime. Nothing was cached.`
       );
     }
@@ -1017,7 +1019,7 @@ async function get(
   }
 
   if (!response.ok) {
-    throw new Error(
+    throw new CLIError(
       `Could not download ${runtime} ${version}: ${url} answered ${response.status}.\n  Check the version exists, and pin one that does with --runtime ${runtime}@<version>. "sigil package" at a terminal, with neither --runtime nor "package.runtime" in sigil.json, offers the newest of each line.`
     );
   }
@@ -1040,7 +1042,7 @@ async function get(
   try {
     return JSON.parse(body as string) as unknown;
   } catch {
-    throw new Error(
+    throw new CLIError(
       `Could not download ${runtime} ${version}: ${url} did not answer with JSON, so there is nothing to check the download against. Something between here and the origin may be answering in its place, such as a sign-in page.\n  Nothing was downloaded, extracted or run.`
     );
   }
@@ -1092,13 +1094,13 @@ function failed(
   // undici's own text, the same on node 22, 24 and 26; a host name that happens
   // to contain the word is not a redirect
   if (why?.message === 'unexpected redirect') {
-    return new Error(
+    return new CLIError(
       `Refusing ${runtime} ${version}: ${url} answered with a redirect, which is not followed -- these origins serve these files directly, so a redirect means something between here and them is answering instead.\n  Nothing was downloaded, extracted or run.`,
       { cause: error }
     );
   }
 
-  return new Error(
+  return new CLIError(
     `Could not download ${runtime} ${version}: ${url} ${what} (${reason}).\n  A runtime is verified against its origin when it is fetched, so a fetch needs the network; one already cached and verified does not. Check the connection and try again.`,
     { cause: error }
   );
@@ -1144,7 +1146,7 @@ async function originDigest(runtime: Runtime, version: string, url: string): Pro
     }
 
     if (found.size !== 1) {
-      throw new Error(
+      throw new CLIError(
         `Refusing ${runtime} ${version}: ${sums} ${found.size ? `lists ${file} with ${found.size} different digests` : `has no line for ${file}`}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
       );
     }
@@ -1165,7 +1167,7 @@ async function originDigest(runtime: Runtime, version: string, url: string): Pro
 
   const hex = sri === undefined ? '' : Buffer.from(sri, 'base64').toString('hex');
   if (hex.length !== 128) {
-    throw new Error(
+    throw new CLIError(
       `Refusing ${runtime} ${version}: ${doc} publishes no sha512 integrity for ${file}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
     );
   }
@@ -1412,13 +1414,13 @@ export function parseSpec(text: string): Spec {
   const version = at === -1 ? undefined : text.slice(at + 1);
 
   if (!(RUNTIMES as readonly string[]).includes(runtime)) {
-    throw new Error(
+    throw new CLIError(
       `"${escapeControls(runtime)}" is not a runtime. Use ${RUNTIMES.join(' or ')}, optionally with a version -- ${RUNTIMES.map((one) => `${one}@<version>`).join(' or ')}.`
     );
   }
 
   if (version !== undefined && !isVersion(version)) {
-    throw new Error(
+    throw new CLIError(
       `"${escapeControls(version)}" is not a version. Name one as <major>.<minor>.<patch>, for example ${example(runtime as Runtime)}.`
     );
   }
@@ -1426,7 +1428,7 @@ export function parseSpec(text: string): Spec {
   if (runtime === 'node' && version !== undefined && !canEmbed(version)) {
     const [major, minor] = NODE_BUILD_SEA;
 
-    throw new Error(
+    throw new CLIError(
       `Node ${version} cannot package itself: a single executable is built by injecting a blob into a node binary, and Node only gained the ability to do that for itself in ${major}.${minor}. Below that it can write the blob and nothing can inject it.\n  Use node@${major}.${minor}.0 or newer. If you want Node ${version.split('.')[0]}'s behaviour, bun@1.3 is node-compat 24 and bun@1.2 is node-compat 22, measured -- and needs no injection.`
     );
   }

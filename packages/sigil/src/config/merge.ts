@@ -1,4 +1,5 @@
 import { __ } from '../i18n/index.js';
+import { CLIError } from '../util/cli-error.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { deletePath, isPlainObject, isUnsafeKey, readPath, segments, writePath } from './dotted.js';
 
@@ -148,7 +149,9 @@ function copyInto(value: unknown, where: string, seen: WeakSet<object>, nulls: b
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
       if (isUnsafeKey(key)) {
-        throw new Error(__`Unsafe config key "${escapeControls(key)}" in ${escapeControls(where)}`);
+        throw new CLIError(
+          __`Unsafe config key "${escapeControls(key)}" in ${escapeControls(where)}`
+        );
       }
       // `undefined` beside `null`, because neither is a value: left in, a key
       // whose value is `undefined` is one `Object.keys()` reports and `has()`
@@ -474,7 +477,7 @@ export function overlay(
       // the answer either: it would drop a `null` the file holds for a key
       // nobody claimed, and `editJsonc` would then remove it
       if (at !== undefined && at !== null && !isPlainObject(at)) {
-        throw new Error(
+        throw new CLIError(
           __`"${escapeControls(parts.slice(0, i + 1).join('.'))}" in ${escapeControls(where)} is not an object`
         );
       }

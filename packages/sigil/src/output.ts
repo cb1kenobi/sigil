@@ -22,6 +22,7 @@
  * terminal's.
  */
 
+import { CLIError } from './util/cli-error.js';
 import { fstatSync, writeSync } from 'node:fs';
 
 /**
@@ -145,7 +146,7 @@ export function writeFully(text: string, write: WriteBytes): void {
       taken = write(bytes, done);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
-      throw new Error(
+      throw new CLIError(
         `The output was cut off: ${done} of ${bytes.length} bytes were written` +
           `${code ? ` (${code})` : ''}.`,
         { cause: err }
@@ -153,7 +154,7 @@ export function writeFully(text: string, write: WriteBytes): void {
     }
 
     if (taken <= 0) {
-      throw new Error(
+      throw new CLIError(
         `The output was cut off: ${done} of ${bytes.length} bytes were written, ` +
           `and the destination took no more.`
       );
@@ -256,6 +257,21 @@ export function writeOut(text: string): void {
  * `node:fs` alone and the slot is an `AsyncLocalStorage` (SIG-745).
  */
 const RUN_OUTPUT = Symbol.for('@ttylabs/sigil.runOutput');
+
+/**
+ * What a crash prints for the `main()` call this runs inside, which is how a
+ * renderer handed no settings -- `runApp()` reporting a failed frame -- prints it
+ * the way `main()` would.
+ *
+ * @returns What the running `main()` call's settings say a crash prints, or
+ * `undefined` outside one, which is the renderer's own default.
+ */
+export function runCrashes(): 'message' | 'stack' | undefined {
+  const lookup = (globalThis as unknown as Record<symbol, unknown>)[RUN_OUTPUT] as
+    | (() => { crashes?: 'message' | 'stack' } | undefined)
+    | undefined;
+  return lookup?.()?.crashes;
+}
 
 /**
  * Where output goes for the `main()` call this runs inside: the sink its caller

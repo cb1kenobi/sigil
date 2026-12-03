@@ -13,6 +13,7 @@
  * which is module-wide.
  */
 
+import { CLIError } from '../src/error-handler.js';
 import { main } from '../src/index.js';
 import type { ParseState } from '../src/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,7 +87,7 @@ describe('the timing line', () => {
         commands: {
           boom: {
             run: () => {
-              throw new Error('nope');
+              throw new CLIError('nope');
             },
           },
         },

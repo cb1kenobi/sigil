@@ -8,13 +8,24 @@
  * field is a `State` a control writes, a `Computed` that says what is wrong with
  * it, and whether it has been touched -- and the form adds up whether anything
  * changed and whether everything is valid. The settings screen and the login
- * dialog are both written over it, which is the evidence that it is one shape
- * and not two. `examples/AGENTS.md` has the reasons, under "A settings screen".
+ * dialog of `examples/settings` are both written over it, which is the evidence
+ * that it is one shape and not two. `AGENTS.md` beside this file has the reasons.
+ *
+ * ```js
+ * import { createForm } from '@ttylabs/sigil/form';
+ *
+ * const form = createForm(
+ *   { email: '', sms: false, phone: '' },
+ *   { phone: (phone, { sms }) => (sms && phone === '' ? 'SMS needs a phone number' : undefined) }
+ * );
+ * form.fields.sms.value.set(true);
+ * form.errors.get(); // ['phone']
+ * ```
  */
 
-import type { Element } from '@ttylabs/sigil/element';
-import { createEffect } from '@ttylabs/sigil/renderer';
-import { Computed, State, untrack } from '@ttylabs/sigil/signals';
+import type { Element } from '../element/index.js';
+import { createEffect } from '../renderer/owner.js';
+import { Computed, State, untrack } from '../signals/index.js';
 
 /**
  * What is wrong with one field's value, or `undefined` when nothing is.
@@ -79,9 +90,9 @@ export function createForm<V extends object>(
   const saved = new State<V>({ ...initial });
 
   // every field's state first, so a check can read any of them
-  const values = Object.fromEntries(keys.map((key) => [key, new State(initial[key])])) as {
-    [K in keyof V]: State<V[K]>;
-  };
+  const values = Object.fromEntries(
+    keys.map((key) => [key, new State(initial[key])])
+  ) as unknown as { [K in keyof V]: State<V[K]> };
   const read = (): V =>
     Object.fromEntries(keys.map((key) => [key, values[key].get()])) as unknown as V;
 
@@ -97,7 +108,9 @@ export function createForm<V extends object>(
   ) as unknown as { [K in keyof V]: Field<V[K]> };
 
   const dirty = new Computed(() => keys.some((key) => fields[key].changed.get()));
-  const errors = new Computed(() => keys.filter((key) => fields[key].error.get() !== undefined));
+  const errors = new Computed<readonly (keyof V)[]>(() =>
+    keys.filter((key) => fields[key].error.get() !== undefined)
+  );
   const valid = new Computed(() => errors.get().length === 0);
 
   const untouch = (): void => {
