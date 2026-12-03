@@ -120,7 +120,7 @@ export function createReplies(context: ReplyContext): Replies {
    * reorders, or a multiplexer that answers for itself first, can put the DA1 in
    * front of a reply in the *same chunk*, and a probe that settled on the spot had
    * already stopped collecting by the time the next key was routed. The reply was
-   * then dropped rather than read, since `takeReply()` claims it either way. So a
+   * then dropped rather than read, since `take()` claims it either way. So a
    * satisfied query waits for the end of the chunk, which costs nothing and is
    * what "matched by shape rather than by position" was supposed to mean.
    */

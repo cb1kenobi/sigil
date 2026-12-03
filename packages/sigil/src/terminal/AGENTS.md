@@ -160,7 +160,8 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   what stops it; both are pinned, the second by a paste, since a suite that stays
   green with a guard deleted is a suite that says the guard is decoration.
 - **A capability reply inside a bracketed paste is content, deliberately.**
-  `flushPaste()` dispatches without consulting `takeReply()`, so
+  `flushPaste()` dispatches without consulting the reply decoder (`take()` in
+  `input/replies.ts`), so
   `PASTE_START ESC ] 11 ; rgb:... BEL PASTE_END` puts the payload in the answer.
   That is right twice over: what is between the markers is content by definition,
   and the ordinary way to meet those bytes is a user pasting text that happens to
@@ -305,7 +306,7 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   the last query was the obvious answer and is refused: "the probe is over" has to
   mean something, and an open-ended grace period is Alt-] lost permanently. A
   _whole_ reply arriving after the probe is still dropped rather than typed, because
-  `takeReply()` claims one whether or not anybody asked.
+  `take()` (`input/replies.ts`) claims one whether or not anybody asked.
 - **A reply split _mid-payload_ after the probe settled waits on the query
   deadline, for control strings only (SIG-403).** The entry above is a split at the
   introducer; this is the one after it, which the framing cannot reach either and
@@ -345,13 +346,13 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   multiplexer that answers XTVersion for itself, or any terminal that reorders, can
   put the DA1 _in front of_ another reply in the same chunk. A probe that settled on
   the spot had stopped collecting by the time the next key was routed, and
-  `takeReply()` drops a reply either way, so the version was thrown away rather
-  than read. `satisfied` holds them and `settleSatisfied()` runs after the decode
-  loop, which costs nothing and is what "matched by shape rather than by position"
-  was supposed to mean in the first place. It also removed a `clearTimeout()`:
-  settling inside the routing armed a key timer that `armExpiry()` then assigned
-  over, orphaning it, and with the settle deferred nothing can arm one before
-  `armExpiry()` runs.
+  `take()` (`input/replies.ts`) drops a reply either way, so the version was
+  thrown away rather than read. `satisfied` (in `createReplies()`) holds them and
+  `settleSatisfied()` runs after the decode loop, which costs nothing and is what
+  "matched by shape rather than by position" was supposed to mean in the first
+  place. It also removed a `clearTimeout()`: settling inside the routing armed a
+  key timer that `armExpiry()` then assigned over, orphaning it, and with the
+  settle deferred nothing can arm one before `armExpiry()` runs.
 - **Except a handler that calls `feed()` can, which made that last clause false
   until SIG-112 measured it.** `keys()` is re-entered by a `feed()` from inside
   the routing -- an ordinary `bind()` handler is enough and no sequence is
