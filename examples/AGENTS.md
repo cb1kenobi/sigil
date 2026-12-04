@@ -2165,7 +2165,12 @@ live region, and what a line prints goes into the scrollback above them.
   `(async () => (<line>))()` -- an expression, whose value is the line's -- and then as
   `(async () => { <line, lifted> })()`. The declarators are written from the code and not
   from the lexer's blanked copy, which erased every string, template and regular expression
-  in them (round 2). `lift()` writes the `const`, `let`, `var`,
+  in them (round 2) -- less the comments at either end of each (`codeIn()`, which reads
+  `Scan.comments`, since the blanked copy cannot tell a comment from a string): a name with
+  no value is written three times, `x = typeof x === 'undefined' ? undefined : x`, and a
+  `//` after it ended the line at the first, leaving a bare read that threw where `node`
+  does not, and a `//` after a pattern closed over the `)` it is wrapped in (found in
+  review of PR #802). `lift()` writes the `const`, `let`, `var`,
   `function` and `class` at the **top level** (found with the lexer's own bracket depth,
   `src/scan.ts`), and a `var` below it that no function scopes, as assignments, and an assignment to an undeclared name in sloppy mode
   makes a global, which is what `node`'s REPL does with a parser. So such a binding is a

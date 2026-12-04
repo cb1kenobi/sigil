@@ -252,6 +252,24 @@ describe('running a line', () => {
       expect(await evaluate('inBlock')).toBe(3);
     });
 
+    // found in review of PR #802: the name was copied with the comment after it, so the
+    // rewrite was `acc // total = typeof acc // total ...` and only a bare read was left
+    it('should keep a comment after a var with no value out of what it is rewritten to', async () => {
+      await evaluate(
+        'for (let n = 0; n < 3; n++) { var acc // total\n acc = (acc ?? 0) + n; await null }'
+      );
+      expect(await evaluate('acc')).toBe(3);
+
+      await evaluate('var top // note\nawait null');
+      expect(await evaluate('typeof top')).toBe('undefined');
+      expect(await evaluate('"top" in globalThis')).toBe(true);
+    });
+
+    // and a pattern is wrapped in parentheses, which a `//` after it would have commented out
+    it('should keep a comment after a pattern out of the parentheses it is wrapped in', async () => {
+      expect(await evaluate('const { q } = await Promise.resolve({ q: 1 }) // c\nq')).toBe(1);
+    });
+
     it.each([
       ['a branch with no block', 'if (true) var viaIf = await Promise.resolve(1)', 'viaIf', 1],
       ['an else', 'if (false) {} else { var viaElse = await Promise.resolve(2) }', 'viaElse', 2],

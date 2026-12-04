@@ -120,10 +120,13 @@ export function lift(js: string): string {
     }
     // a declarator with nothing to assign is `undefined`, one at a time: `let a, b = await p`
     // and written from the code itself, with its strings, templates and regular expressions.
-    // Below the top level it keeps what it had, since it may be reached again in a loop
+    // Below the top level it keeps what it had, since it may be reached again in a loop.
+    // Without the comments around it: a name is written three times, and a `//` after
+    // it would end the line on the first, or close over the `)` a pattern is wrapped in
     const body = declarators
-      .map(({ from, to }) => {
-        const text = js.slice(from, to).trim();
+      .map(({ from, to }) => codeIn(js, found, from, to))
+      .filter(({ text }) => text !== '')
+      .map(({ from, to, text }) => {
         if (indexOfTop(found.skeleton.slice(from, to), '=') >= 0) {
           return text;
         }
@@ -164,6 +167,40 @@ export function lift(js: string): string {
     }
   }
   return compose(js, edits, hoisted, js.length, '') ?? js;
+}
+
+/**
+ * A range of the code without the white space and comments at either end of it.
+ *
+ * @returns Where what is left starts and ends, and its text.
+ */
+function codeIn(
+  js: string,
+  found: Scan,
+  from: number,
+  to: number
+): { from: number; text: string; to: number } {
+  for (;;) {
+    while (from < to && /\s/.test(js.charAt(from))) {
+      from++;
+    }
+    const comment = found.comments.find((one) => one.start === from);
+    if (comment === undefined || comment.start >= to) {
+      break;
+    }
+    from = comment.end;
+  }
+  for (;;) {
+    while (to > from && /\s/.test(js.charAt(to - 1))) {
+      to--;
+    }
+    const comment = found.comments.find((one) => one.end === to && one.start >= from);
+    if (comment === undefined) {
+      break;
+    }
+    to = comment.start;
+  }
+  return { from, text: js.slice(from, Math.max(from, to)), to: Math.max(from, to) };
 }
 
 /** Where the code ends, not counting the comments, white space and `;` that trail it. */
