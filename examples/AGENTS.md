@@ -2562,10 +2562,37 @@ with no VHS; the rest is recorded here.
   could still differ under extreme load -- one run in about 150 differed in review and was not
   reproduced.
 
-- **Known to move with the toolchain.** The file manager's preview says `64x32 PNG, 255 B`, which
-  is the length of what `encodePng()` makes with `node:zlib`, so a zlib that compresses differently
-  is a recording that is out of date, with `pnpm record` as the answer. `git init` will one day
-  default to SHA-256 objects, which changes every hash in the git client's log in the same way.
+- **Nothing in a recording depends on what the toolchain computes at record time (SIG-844, SIG-845).**
+  Two things did, and both are fixed rather than listed. The file manager's preview says
+  `64x32 PNG, 255 B`, which was the length of what `encodePng()` made with `node:zlib` -- so a
+  Node release that compresses the same pixels differently was a recording out of date with
+  nothing changed. The picture is the PNG's own bytes now, a base64 string in
+  `file-manager.ts` and not a committed binary, which `sources.test.ts` would need an entry for;
+  they are what `encodePng()` made, so the recording did not move. And the git client's fixture
+  runs `git init --object-format=sha1`: git means to make SHA-256 the default, which would change
+  every hash in the log. `--object-format` is git 2.29, and every runner image CI uses is past it.
+  What does still move is the example's own output through a component or a theme, which is
+  what the test is for, with `pnpm record` as the answer.
+
+- **The poster is a marker the script writes, not a second written down on the website
+  (SIG-846).** `rec.poster()` puts an asciicast `m` event labelled `poster` at the current
+  virtual time, once per script (a second call throws), so when a script is re-recorded with
+  different timing the poster moves with the screen it was called after. `readRecording()` in
+  `website/src/lib/gallery-data.ts` reads it and the page hands it to the player, to the
+  millisecond -- one on, because the player draws a poster from the events strictly before its
+  time and an app's output can land in the marker's own slice. The poster is not moved by the
+  player's `idleTimeLimit` of 3 s, so a pause longer than that before a poster would show an
+  earlier screen than the marker names; `gallery.test.ts` holds every script to it. A recording
+  with no marker fails `readRecording()`, so the page fails to build
+  and `gallery.test.ts` fails, which is how a new script that forgets one is caught. The calls
+  were placed at the end of the step whose screen was the one `floor(poster)` used to show
+  (identical, for ten of the twelve; `system-monitor` and `log-browser` had no step ending
+  on that screen and took the nearest hold). A marker is not output, so `stop()` still ends the
+  recording on an empty `o` event, and the player shows a marker as a tick on its seek bar, labelled `poster`, except
+  `hello`'s, which is at the very end.
+  The label is spelled in two places, `POSTER` in `cast.ts` and `POSTER_LABEL` in
+  `gallery-data.ts`, because the website cannot import from a package's tests; `gallery.test.ts`
+  reads the committed files for the one and the other.
 
 - **Size.** A recording is a short session at a size a page holds, under 100 kB, and the
   test fails past it. Truecolor is the default and `colorLevel` is a script's to lower: the

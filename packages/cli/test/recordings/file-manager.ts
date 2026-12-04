@@ -1,7 +1,6 @@
 import { load } from './examples.ts';
 import { MemoryFs } from './memory-fs.ts';
 import { type Script } from './recorder.ts';
-import { encodePng } from '@ttylabs/sigil/png';
 import { provideContext } from '@ttylabs/sigil/renderer';
 import { KEYS } from '@ttylabs/sigil/testing';
 import { posix } from 'node:path';
@@ -22,28 +21,21 @@ const START = '/home/dev/projects';
 const TRASH = '/home/dev/.Trash';
 
 /**
- * A picture for the preview: a sunset over water, drawn from arithmetic so the
- * same bytes come out on every run.
+ * A picture for the preview: a sunset over water, 64 by 32, as the bytes of the
+ * PNG itself.
+ *
+ * Written out and not encoded here, because the preview says how big the file is
+ * (`255 B`) and a zlib that compresses the same pixels to a different length
+ * would make the recording out of date with nothing in the example changed
+ * (SIG-845). The pixels were drawn from arithmetic and encoded once by
+ * `encodePng()`; what the recording holds is what is below.
  */
+const SUNSET =
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAMAAACVQ462AAAAY1BMVEUoKG4yLW88MXBGNnFQOnJaP3NkQ3RuSHV4THaCUXeMVXj/1niWWnmgXnqqY3u0Z3y+bH3IcH7SdX/ceYDmfoEUMloXNV0ZOV8cPGIeP2QhQ2cjRmkmSWwoTW4rUHEtU3MwV3YIlQIVAAAAV0lEQVR4nO3QwQ4AEAgG4DIb3v9lueCGDn/a3KxOrHwVosdgfgSiAw7cgJUbChBg6njFBPvgCbrUUCPzH6C6r4HUxA2VKRNkqvsIQ12hKDkTYAkHHPgEmIUFBrZTSOYVAAAAAElFTkSuQmCC';
+
+/** The picture, as the file system holds it. */
 function picture(): Uint8Array {
-  const width = 64;
-  const height = 32;
-  const data = new Uint8Array(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const sky = y < 20;
-      const t = sky ? y / 20 : (y - 20) / 12;
-      const sun = Math.hypot(x - 32, (y - 14) * 1.6) < 8;
-      const [r, g, b] = sun
-        ? [255, 214, 120]
-        : sky
-          ? [Math.round(40 + 200 * t), Math.round(40 + 90 * t), Math.round(110 + 20 * t)]
-          : [Math.round(20 + 30 * t), Math.round(50 + 40 * t), Math.round(90 + 30 * t)];
-      const at = (y * width + x) * 4;
-      data.set([r, g, b, 255], at);
-    }
-  }
-  return encodePng({ data, height, width });
+  return Buffer.from(SUNSET, 'base64');
 }
 
 const GUIDE = `# Guide
@@ -158,6 +150,7 @@ export const fileManager: Script = {
     await rec.hold(600);
     await rec.press(KEYS.right);
     await rec.hold(2200);
+    rec.poster();
     await rec.press(KEYS.left, KEYS.left);
     // dot files are hidden until asked for
     await rec.press('.');
