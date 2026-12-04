@@ -15851,12 +15851,66 @@ the probes and the sabotage pass are in
   on every update is the cost windowing avoids and a width that breathes: a live
   CPU column is `0.0` one second and `100.0` the next, and every column to its right
   would move with it. So a column keeps the widest cell it has held (`selectRow()`'s
-  "a table that holds still", for data that moves), and only row objects it has not
-  seen are measured -- a `WeakSet`, so an immutable update measures what changed.
-  `refresh()` measures from scratch, and replacing `columns` starts again. `width`
-  declares the width and skips measuring entirely, which a column of views wants:
-  a measured column formats every new row, and a badge is an element. A sortable
-  heading keeps two columns back for its arrow, `selectRow()`'s rule.
+  "a table that holds still", for data that moves), and only the rows it has not
+  met are measured. `refresh()` measures from scratch, and replacing `columns`
+  starts again. `width` declares the width and skips measuring entirely, which a
+  column of views wants: a measured column formats every row it measures, and a
+  badge is an element. A sortable heading keeps two columns back for its arrow,
+  `selectRow()`'s rule.
+
+  **"Met" is the row's key and not the row object (SIG-815), and a known row is
+  measured only where it is drawn.** It was a `WeakSet` of row objects, so an
+  immutable update measured what changed -- and a live table's every reading is a
+  new object per row, so it formatted all of them, about 15% of a 1.8 ms frame over a
+  thousand rows. An update now measures the rows whose `key` the last update did not
+  hold, wherever they are, and the rows in view, and no other: a new reading of a
+  known process costs nothing off screen. Four things follow, each a limit chosen
+  rather than missed -- and one safety net under them, which review found was
+  needed.
+  - **A table with no `key` measures every replaced row.** `key` defaults to the row,
+    so identity is the only memory it has, which is the cost of not saying what a row
+    is and the one the cursor already pays by losing its row on every update.
+  - **A row is measured the first time its key is met, in view or not**, so a static
+    table and a paginated one still move no column as the page turns, and a new
+    process that is wider than any before it widens the column as it appears.
+  - **A known row that grows while out of view is measured when it is drawn.** Not
+    before: formatting every row of every reading to keep a width right for a row
+    nobody can see is the cost this removes. The row is asked for its cells when it
+    comes into view, and a cell wider than the widest the column has held is the new
+    widest (`noteWidths()`, in `row` and in `updateRow`). It cannot lay out from
+    inside the list's own update, which would build the rows it is writing, so it
+    writes a signal and an effect lays out at the next flush: a row drawn wider than
+    its column is clipped for one flush and then the column grows. That is the
+    answer for a wheel scroll, a taller terminal, a `reveal()`, and a reading that
+    arrives before the first layout, where there is no view to measure. **A one-shot
+    render has no next flush**: `renderToString()` of a table whose rows were
+    replaced by wider ones before it was ever laid out keeps the ellipsis, where the
+    identity `WeakSet` measured every replaced object. A printed table is built from
+    its rows and not replaced under itself, so that is the cost of the rule. The write
+    is a State's, so it is also refused inside a `Computed`, as `relayout()`'s
+    `digits` write already was on a narrow table; `noteWidths()` holds the width
+    capped by `maxWidth`, so a capped column neither writes for a cell past its cap
+    nor adds to that. The call in `updateRow` is belt and braces: it fires only when
+    two changes land with no layout between them, and no test of its own reaches it.
+  - **What `measure()` reads as the view can be the wrong one, and that is why the
+    net is there.** It runs in an effect before the list reacts to the same change,
+    so the scroll offset it reads is the one from before a re-sort or a page turn
+    moved it. For a live table at the top, which is the case that matters, the rows
+    it measures are the rows drawn and the column is right in the same frame; in any
+    other, the draw corrects it a flush later. Measuring from the draw alone would
+    be the same for every live reading, a clipped cell for a flush every time a
+    value went wider, which is why both are kept.
+  - **The widest row leaving does not shrink the column: it holds.** A column only
+    grows, as it always did, and what is held is the running maximum. Shrinking to
+    the rows in view is the breathing the rule exists against, a CPU column going
+    from `0.0` to `100.0` and every column to its right with it.
+
+  The keys held are the last update's rows and no more, so a process that exits is
+  forgotten rather than kept for ever. The view is asked of the list's own viewport
+  (`rowWindow()` over its scroll offset and height) and is empty before a layout.
+  The figures are under "A full-screen performance
+  budget" in `src/renderer`.
+
 - **Fitting is hide, narrow, grow -- in that order, in `fitColumns()`.** Columns are
   hidden only while even their **minimums** do not fit, the lowest `priority`
   first and the rightmost among equals (`fitKeyHelp()`'s rule for the footer, so the
@@ -16022,8 +16076,8 @@ the probes and the sabotage pass are in
   `toggleAllPageRowsSelected()`, ticks the page too. An app that wants every row
   writes its `selected` State from its own key.
 
-  **Widths are measured over every row**, as before, not over the page, so a page
-  turn moves no column; `should measure the columns over every row` fails with
+  **Widths are measured over every row the table meets**, not over the page, so a
+  page turn moves no column; `should measure the columns over every row` fails with
   `measure()` handed the page. **A new sort keeps the page**: the table writes the
   paginator's `total` and nothing else, so going back to page one on a sort or a
   search is the app's (the dashboard does it on a search). **The cursor on a page

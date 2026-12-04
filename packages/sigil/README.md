@@ -6983,7 +6983,7 @@ held, up to `maxWidth`, with two columns kept back on a sortable heading for the
 arrow; it grows when a wider cell arrives and does not give the width back when that
 row goes, so a live table does not shift under the reader every tick. `width`
 declares the width instead, which is what a large table or a column of views wants:
-a measured column formats every row it has not seen. When the table is wider than
+a measured column formats every row whose `key` it has not met, and the rows in view. When the table is wider than
 that, the room left over goes to the columns with a `grow`, in proportion; when it
 is narrower, a column with a `minWidth` gives way toward it first, and then columns
 are **hidden** -- the lowest `priority` first, the rightmost among equals -- rather
