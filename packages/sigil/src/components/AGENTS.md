@@ -8075,8 +8075,9 @@ and not the stack overflow that one fixed: no spread was involved.
   `width * height` whatever the number of bars; `should cost the same to draw
   128,000 bars as 16,000` reads that as growth over a span, bound 4 where linear is
   8, and `should build no more elements than the width has room for` counts
-  them. `data-sized.test.ts` draws 200,000 in a spawned node, which is where the
-  heap ran out. Before the change the fitting tests failed, the 128,000-bar
+  them. `data-sized.test.ts` drew 200,000 in a spawned node, which is where the
+  heap ran out, and draws 50,000 now (SIG-773), which is a smaller test of the heap
+  and is pinned by what it draws rather than by running out. Before the change the fitting tests failed, the 128,000-bar
   growth read took 50 s, and the 200,000-bar cases ended the worker with an out of
   memory exit.
 - **The live chart's first drawing is made at the size it asks for, so what it
@@ -17090,8 +17091,8 @@ was never read. No error, and a derivation that did nothing at all.
   titles, a tab list's labels, and a failed task's subtree in `tasks.ts`. Each is a `for` loop over `append()`, which is what
   SIG-363 did and what was decided over the alternative: `box()` takes no array,
   and the element factories gained no API for it. `test/components/box-children.test.ts`
-  is the regression test, at 200,000 entries in a spawned node for the reason the
-  bullet below gives, and every case there failed with `RangeError` before the
+  is the regression test, at 50,000 entries in a spawned node on a small stack for
+  the reason the bullet below gives, and every case there failed with `RangeError` before the
   change. It covers the representative sites and not every one: a menu, a
   palette, a radio set, the key-select prompt, a group, a task failure and help's
   lists have no case of their own, so a revert of one of those is caught by review
@@ -17136,8 +17137,8 @@ was never read. No error, and a derivation that did nothing at all.
   whose limit moved fails on that rather than passing a test that no longer
   overflows anything. The stack is lowered rather than raised because lowering
   is the one direction that is safe on every platform: 100 KB starts and 50 KB
-  does not, so 200 is the least that leaves room for node, the `import()` and
-  the components on a node this was not run on.
+  does not, so 200 is twice the least, which leaves room for node, the `import()`
+  and the components on a node and a platform this was not run on.
 - **`tableView([])` is an empty table, which is what `table([])` already drew.**
   The columns were read off the first row, so no rows and no `columns` reached
   `Object.keys(undefined)`. A missing first row is no columns now: the element is

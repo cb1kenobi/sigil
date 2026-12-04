@@ -811,7 +811,10 @@ describe('TextArea()', () => {
     // argument list an array method was called with, which a fresh array is 1 of
     // and a spread of 20,000 lines is 20,000 of: no machine decides it. What a
     // long paste costs beyond that is counted rather than timed, in
-    // `editing-snap.test.ts`
+    // `editing-snap.test.ts`. What the count does not see is a spread into a callee
+    // it does not wrap -- `Math.max(...lines)`, or `box(props, ...rows)` -- and
+    // there is no real-overflow backstop for the text area, as the parser has
+    // one: a spread of the rows of a view is `box-children.test.ts`'s
     it('should take a long file without spreading it onto the stack', async () => {
       const value = new State('');
       const s = scene({ value });

@@ -41,7 +41,7 @@ const count = 80_000;
 
 /**
  * Letters in one short option group, for the path that is not a list of values.
- * The group's expansion is one entry a letter and is queued behind the rest of
+ * The group's expansion is one entry a letter and is queued ahead of the rest of
  * argv, so it spreads as many arguments as it has letters: 71,910 is twice the
  * 35,955 a bare spread overflows at here (35,660 when it was measured again for
  * this, in a worker that had only filled an array first), as 80,000 is of the

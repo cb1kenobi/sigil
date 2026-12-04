@@ -21,7 +21,7 @@ const run = promisify(execFile);
  * vitest worker's stack is four times a main thread's and spreads 494,000 arguments
  * without complaint, so a test written here passes against the code that fails an
  * app. The child's stack is lowered instead of its list raised (SIG-773):
- * `small-stack.ts` says how, and why -- twelve views of 200,000 entries were seven
+ * `small-stack.ts` says how, and why -- twelve views of 200,000 entries were 8.7
  * seconds of `beforeAll` on a laptop, against a hook of 120 s on a runner sixteen
  * times as slow. Each case is a process of its own and they run one after another,
  * since a machine running the rest of the suite has deadlines of its own. The

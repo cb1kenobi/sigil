@@ -2562,8 +2562,9 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   SIG-773, at about twice the 0.5 MB figure: `queue.unshift(...expanded)` put back
   in place of the two `append()`s fails it with `RangeError: Maximum call stack
   size exceeded`, restored byte-exact. The
-  million-value tests are gone, and the backstop does what they did for the three
-  paths they covered in a thread that makes the overflow cheap. No limit is raised.
+  million-value tests are gone, and the backstop does what they did for the two
+  paths they covered, and for the group's expansion as well, in a thread that
+  makes the overflow cheap. No limit is raised.
 
   Whether the million-string `values` array made the rest of the file slow was
   measured (SIG-769 asked, because it was built once for the whole describe): the
@@ -2584,7 +2585,9 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   app does not fail a test" in `src/components/AGENTS.md`. And the 600,000-line paste in `text-area.test.ts`
   is a count of the widest array call over 20,000 lines with `observeArrays()`,
   which moved from `regressions.test.ts` to `test/observe-arrays.ts` so that
-  there is one of it: the million-line version took 10,121 ms of 10,000 on the
+  there is one of it, and gives up the real overflow for what the count sees --
+  a spread into `Math.max()` or `box()` on the text area's paste path is not
+  one of them, and has no backstop there: the million-line version took 10,121 ms of 10,000 on the
   Windows node 22 job (SIG-444), which is a ratio of 41 against a laptop and not
   16, and 600,000 was 2.1x under the limit at that ratio. Not changed, because a
   million items cost 0.03 to 0.17 s and keep at least 3.7x at 16x: `maxOf()` and
