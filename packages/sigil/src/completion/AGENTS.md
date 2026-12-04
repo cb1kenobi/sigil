@@ -491,9 +491,27 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   deadline that fails rather than paces. It runs every bash the machine has by
   what it resolves to -- `bash` on `PATH` and, on a Mac, `/bin/bash` -- so a Mac
   with a Homebrew bash checks 3.2 and 5 at once, and Linux CI checks 5. It is
-  skipped on Windows, where there is no pty, and wherever there is no `bun` --
-  which on CI is a silent skip, so the workflow installs one and the job logs are
-  where to look for the test's name. The driver runs with `TERM=dumb` and
+  skipped on Windows, where there is no pty, and off CI wherever there is no
+  `bun` or no bash. **On CI it fails instead** (SIG-865): a missing `bun` used to
+  be a silent skip that reported green, with the workflow installing one and the
+  job logs the only place to notice. The rule is `bunPty()` in
+  `packages/sigil/test/bun-pty.ts`, one definition shared with
+  `packages/cli/test/hung-up-terminal.test.ts` rather than copied. It lives in
+  `packages/sigil` and `@ttylabs/cli` imports it by relative path. A file outside a
+  package's `rootDir` is TS6059 even under `noEmit`, and `packages/sigil`
+  emits declarations, so its `rootDir` has to stay its own directory; `cli`
+  emits nothing, so its `tsconfig.json` says `"rootDir": "../.."`, and its
+  build's `tsconfig.build.json` still says `./src`. A test importing a test
+  helper is not a runtime dependency. What
+  that costs is a known turbo hole, left alone: the helper is in no `inputs` of
+  `@ttylabs/cli#build` or its `type-check`, so a type error introduced in its
+  dozen lines would not move those hashes. Turbo does accept
+  `../sigil/test/bun-pty.ts` as an input; it is not added because it would
+  take a second override in `packages/cli/turbo.json` and the guard tests that
+  repeat the root's list, for a file with no logic to get wrong. It takes the
+  `bun` the caller found rather than looking one up, since the two packages find
+  it through different `whichSync()`s. Confirmed by sabotage: `bun` off `PATH` with `CI=1` fails eight tests across both files, the
+  first naming the missing `bun`, and without `CI` skips them as before. The driver runs with `TERM=dumb` and
   `INPUTRC=/dev/null`, so no user's readline settings reach it. The `-o default`
   file fallback is in it, because readline quotes a filename itself and must go on
   doing so.

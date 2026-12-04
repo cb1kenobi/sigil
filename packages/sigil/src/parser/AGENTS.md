@@ -3010,7 +3010,9 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
   runs `fixtures/hang-up.mjs` under `bun` -- `Bun.spawn({ terminal })` is the pty,
   and it replaced a Python `os.openpty()` harness in SIG-858, because the
   repository holds no Python -- and is skipped on Windows and wherever there is no
-  `bun`. On CI it fails instead of skipping when `bun` is missing (`mustRun`), and
+  `bun`. On CI it fails instead of skipping when `bun` is missing (`mustRun`, from
+  `bunPty()` in `packages/sigil/test/bun-pty.ts`, which `completion.test.ts`'s
+  real-bash half shares), and
   `test.yml` and `publish.yml` both install one. The harness closes the pty while the app runs, and
   Bun's terminal makes the child a session leader with the pty as its controlling
   terminal, so closing it also sends **SIGHUP**: a program with no handler dies
