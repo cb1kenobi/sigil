@@ -250,6 +250,32 @@ describe('TerminalView', () => {
     expect(m.term.viewport[0]).toBe(String.fromCodePoint(0x4e2d, 0x6587));
   });
 
+  it('should draw an underline cursor on a cell that is already underlined', async () => {
+    const m = await mount({ colorLevel: 1 });
+    // underlined text, then the underline shape, then the cursor back on the first cell
+    await m.write('\x1b[4mab\x1b[0m\x1b[4 q\x1b[1;1H');
+    const from = m.term.output.length;
+    await m.focus();
+
+    // the underline was there already and adds nothing, so the cell is inverted instead
+    // any SGR that carries a 7, by itself or among others, with the escape taken off
+    expect(m.term.output.slice(from).replaceAll('\x1b', '')).toMatch(
+      /\[(?:[0-9;]*;)?7(?:;[0-9;]*)?m/
+    );
+  });
+
+  it('should still draw a bar cursor on an inverted cell, as the cell without its inverse', async () => {
+    const m = await mount({ colorLevel: 1 });
+    await m.write('\x1b[7mab\x1b[0m\x1b[6 q\x1b[1;2H');
+    const from = m.term.output.length;
+    await m.focus();
+
+    // flipped rather than set: the one cell the cursor is on is drawn plainly among inverted ones
+    const drawn = m.term.output.slice(from);
+    expect(drawn).not.toBe('');
+    expect(drawn).not.toContain('\x1b[7m');
+  });
+
   it('should stand a cursor out of a screen drawn in reverse video', async () => {
     const m = await mount({ colorLevel: 1 });
     await m.write('ab\x1b[?5h');

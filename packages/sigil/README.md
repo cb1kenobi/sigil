@@ -10048,12 +10048,15 @@ pseudo-terminal. The child sees `isTTY` as false, so a shell, an editor or `top`
 will usually refuse to draw; it suits programs that draw anyway, which is most
 build and test tools given `FORCE_COLOR`, and the environment it sets asks for
 that (`TERM`, `COLORTERM`, `FORCE_COLOR`, `COLUMNS`, `LINES`). `kill()` sends
-`SIGHUP` to the child (and not to what it started), `exited` resolves once its pipes have
+`SIGHUP` to the child's whole process group on a POSIX platform (on Windows it ends the child alone), `exited` resolves once its pipes have
 been quiet for a moment after it exits even if a grandchild still holds them, `shell: true`
 runs a command line through the platform's shell (which is what `npm` needs on Windows),
 and `resize()` can only send `SIGWINCH`: there is no terminal to tell
 the size to. A pty package will give a child a real one and match the same four
-methods.
+methods. On a POSIX platform the child leads a process group and a session of its own, so it's
+not sent the host's Ctrl-C or a hung-up terminal by the kernel and has no controlling terminal;
+instead the host hangs up every child it still holds when it exits or is sent `SIGINT`,
+`SIGTERM` or `SIGHUP`. A host killed with `SIGKILL` leaves them running.
 
 ### `sigil/updates`
 
