@@ -717,7 +717,16 @@ commit message in a text area. What it settled:
   bumps (and `refresh()` bumps when the read threw, so a failed refresh still
   reads the diff again) -- the counter because a refresh can leave every file as it was and still
   change a branch's log or a commit's patch, and `resource()` does not load the
-  same key twice. The loader hands `queue()` its `AbortSignal`, and `queue()`
+  same key twice. It is a `rev` field of every loaded key variant and not only a
+  signal the key function reads (found in review of PR #815): the resource
+  compares keys with `Object.is` unless it is given `equals`, so the fresh object
+  the key function returns after a bump already started a load, and removing the
+  bare read fails the test below -- but the dependence was invisible, and the
+  first `equals` anyone added would have silently stopped a refresh reloading
+  the diff. With the counter in the key, a structural comparison still sees it
+  move. `should read the log of the selected branch again when a refresh finds it
+  changed outside the app` pins it, asserting on the diff pane's own line, since
+  the commit list shows the same subject. The loader hands `queue()` its `AbortSignal`, and `queue()`
   skips a job whose signal has fired by its turn, so a diff somebody moved past
   is dropped from the line without running a git. A job that has _started_ is
   left to finish: its answer is dropped when it lands, by the resource, and

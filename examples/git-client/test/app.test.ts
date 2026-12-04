@@ -387,6 +387,32 @@ for (const [syntax, App] of [
     );
 
     it(
+      'should read the log of the selected branch again when a refresh finds it changed outside the app',
+      async () => {
+        const repo = repository();
+        const client = await mount(App, repo);
+        // the branches list, with the cursor on the branch checked out
+        await client.press('2');
+        expect(client.screen()).toMatch(/Log of main/);
+        expect(client.screen()).not.toMatch(/made elsewhere/);
+
+        // a commit on that branch from another terminal: the selection is the
+        // same branch, so only the refresh says the log moved
+        repo.write('c.txt', ['see']);
+        repo.git('add', '.');
+        repo.git('commit', '-q', '-m', 'made elsewhere');
+        await client.press('r');
+
+        // the commit list shows the subject too: only the diff pane prints the age after it
+        expect(client.screen()).toMatch(/made elsewhere \(/);
+
+        await client.press('q');
+        expect(await client.app.exited).toBe(0);
+      },
+      LONG
+    );
+
+    it(
       'should drop a diff that was overtaken, whether it had started or not',
       async () => {
         const repo = repository();

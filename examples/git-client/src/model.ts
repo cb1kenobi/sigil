@@ -203,13 +203,15 @@ const LOADING: DiffContent = { ...NOTHING, note: 'Loading...' };
 
 /**
  * What the diff is a diff of, which is the key of its resource: the selection of
- * the list the pane is showing, and the file as the last status read it. A new key
- * is a new load, and the one it overtook is dropped.
+ * the list the pane is showing, and the file as the last status read it, with how
+ * many times the repository has been read (`rev`) -- a refresh that changes nothing
+ * the selection names can still change what it says. A new key is a new load, and
+ * the one it overtook is dropped.
  */
 type DiffKey =
-  | { readonly kind: 'branches'; readonly name: string | undefined }
-  | { readonly kind: 'commits'; readonly sha: string | undefined }
-  | { readonly kind: 'files'; readonly file: FileChange | undefined }
+  | { readonly kind: 'branches'; readonly name: string | undefined; readonly rev: number }
+  | { readonly kind: 'commits'; readonly rev: number; readonly sha: string | undefined }
+  | { readonly kind: 'files'; readonly file: FileChange | undefined; readonly rev: number }
   | { readonly kind: 'loading' }
   | { readonly kind: 'problem' };
 
@@ -464,16 +466,16 @@ export function createModel(): Model {
       if (!loaded.get()) {
         return { kind: 'loading' };
       }
-      revision.get();
+      const rev = revision.get();
       switch (subject.get()) {
         case 'files': {
           const path = fileCursor.get();
-          return { file: files.get().find((it) => it.path === path), kind: 'files' };
+          return { file: files.get().find((it) => it.path === path), kind: 'files', rev };
         }
         case 'branches':
-          return { kind: 'branches', name: branchCursor.get() };
+          return { kind: 'branches', name: branchCursor.get(), rev };
         case 'commits':
-          return { kind: 'commits', sha: commitCursor.get() };
+          return { kind: 'commits', rev, sha: commitCursor.get() };
       }
     },
     async (key, signal): Promise<DiffContent> => {
