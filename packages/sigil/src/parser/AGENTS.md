@@ -1580,6 +1580,35 @@ it is a crash.
   `salvagedSetting()`, because a `settings` getter that throws must not cost the
   error being reported (found by an existing test, `should still render when
   reading the settings is what threw`).
+- **A built app whose settings cannot be read still prints the built answer
+  (SIG-821), and `runApp()`'s report is colored for its own terminal (SIG-822).**
+  The bake into `schema.settings` is the one place a `settings` that is not an
+  object takes away: `main()` refuses it, `crashesSetting()` has no half left to
+  salvage, and the crash that refusal is fell through to `'stack'` -- a built app
+  printing a stack to its users for exactly the app whose settings are broken. A
+  `crashes` that is neither answer (`'messages'`) fails the merge the same way, and
+  what was salvaged was the typo itself, so `crashesSetting()` keeps a salvaged
+  value only if it is one of the two. So
+  `sigil build` writes the same answer a second time, under
+  `Symbol.for('@ttylabs/sigil.builtCrashes')` on the object its `compose()` hands
+  `main()`: a data property of a literal, which reading cannot throw on, and
+  outside `settings` so nothing that fails to merge can lose it. `handleError()`
+  asks it **last** -- after the merged or salvaged settings and the running call's
+  slot -- so every stated answer outranks a build's default, and a nested `main()`
+  still inherits its caller's. The slot is deliberately not filled from it up
+  front, for that same reason. It reaches `main()` as a property of the schema
+  rather than as an `AppOptions` field, so the public options gain nothing; the
+  cost is that a schema an app copies without its symbol keys is unbuilt to this
+  one fallback, which a nested call is answered for by the slot. What an unbuilt app
+  prints is untouched: nothing writes the key. `runApp()` reports a failed frame
+  through `renderError()` with its terminal's `stderr` on the context, so the color
+  decision is `supportsColor({ stream })` of the stream the report goes to and not
+  of `process.stderr`; `crashes` is not passed, because the renderer already reads
+  the running call's, which is the resolved answer. Covered by `a crash, from
+  source and built` in `packages/cli/test/crashes-build.test.ts` and `the color of
+  a crash it reports` in `test/renderer/app.test.ts`. A test app terminal claims
+  to be a TTY, so `app.test.ts` stubs `NO_COLOR` for the rest of its file: the
+  machine running the suite would otherwise decide whether a stack arrives plain.
 - **A serialized crash is built the same way.** `--format json` of a built crash is
   `{ "error": { "message": "<the generic sentence>" } }` with no `name`; from
   source it is the real message and name and never the stack. `code` is there for

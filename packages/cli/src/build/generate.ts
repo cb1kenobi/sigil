@@ -425,7 +425,11 @@ export function generateBin(options: GenerateBinOptions): string {
   // wins over it, as a version string does and for the same reason -- an app that
   // says `'stack'` in its schema means it -- and a `settings` that is not
   // an object is handed on as it is, so `main()` refuses it as it refuses it
-  // from source. The prototype is kept (`Object.create()`, not a spread),
+  // from source. The answer is written a second time under a `Symbol.for()` key on
+  // the object `compose()` returns, because `settings` is the one place that can
+  // fail to be read: the crash that refusing a bad one is has to print as a built
+  // app's does, and a data property of a literal cannot throw when read -- `main()`
+  // asks it last, after every setting. The prototype is kept (`Object.create()`, not a spread),
   // because a settings object whose values are on one is read the same from both
   const bakeSettings = `function bake(settings) {
   if (settings === undefined) {
@@ -453,7 +457,8 @@ export function generateBin(options: GenerateBinOptions): string {
   return {
     ...schema,
     commands,
-    settings: bake(schema.settings),${bakedVersion}${bakedLocale}
+    settings: bake(schema.settings),
+    [Symbol.for('@ttylabs/sigil.builtCrashes')]: ${quote(crashes)},${bakedVersion}${bakedLocale}
   };
 }`;
 
