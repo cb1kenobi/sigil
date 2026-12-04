@@ -18510,20 +18510,51 @@ is where a schema meets it.
   and `EPERM`, `EBUSY` and `EACCES` on Windows, where a lock mid-delete or under a scanner
   answers the link as it answers the create. The worst a link that does not work costs is the
   empty moment it was there to remove, which is the state before this entry and not a new
-  one; it is not remembered across calls, so such a directory pays a failed `link` per lock.
+  one. **Remembered per history file (SIG-780)**: a refusal that is `EPERM`, `ENOTSUP`,
+  `EOPNOTSUPP`, `EXDEV` or `ENOSYS` **and is followed by a create that works** is kept for the
+  life of the process, keyed by the lock's resolved path, and the lock is then made in place with
+  no staged file at all -- so such a directory pays one failed `link` and not one per appended
+  line. The create is the evidence: a lock that is held answers the create as it answered the
+  link, so a refusal followed by a held lock proves nothing about the file system and is not
+  kept. `EBUSY` and `EACCES` are never kept, and `EPERM` is not kept on Windows, because there they
+  are a scanner or a lock mid-delete and say nothing about hard links -- and a lock mid-delete
+  can be gone between the refused link and the create that follows it, which the first draft
+  took for proof (found by review, and `should not take EPERM on Windows` pins it). The cost
+  is that a Windows volume that really has no links (FAT, exFAT) is asked each time, as it was
+  before this entry; `CreateHardLinkW` there may also answer with an errno outside the set,
+  which is reasoned and not run. Wrongly kept costs the empty
+  moment SIG-762 removed and nothing else, and it ends with the process. The memory is a module
+  `Set`, not a property of a history, because two histories over one file are one file
+  system.
   **What it costs.** Seven calls for an uncontended lock cycle where there were five --
   open, write, close, link and unlink of the staged file, then the release's read and
   unlink -- measured by review at about 300 microseconds against 80 on APFS over 5,000
   cycles, once per appended line, which is nothing beside a person typing; and the staged
   file's removal happens while the lock is held, retried for up to a quarter of a second,
-  inside the three seconds the holder is promised. Not measured on Windows under a scanner,
-  where each of those calls is the slow part and `STALE_LOCK`'s margin is the number to
-  watch: `packages/cli/test/repl-history.test.ts` prints the trim's time on all nine jobs.
+  inside the three seconds the holder is promised. **Measured on Windows (SIG-780)**, on the
+  three `windows-latest` jobs of the PR that added the line, which have Defender in the loop:
+  `packages/cli/test/repl-history.test.ts` times 300 uncontended appends in one process --
+  each a `sync()`, the lock cycle and the write -- and the trim beside it. Node 22: append
+  median 1.14 ms, p95 6.58 ms, max 31.1 ms; trim of 1,500 entries median 8.5 ms, max 13.0 ms.
+  Node 24: append 2.09 / 5.23 / 16.3 ms; trim 12.0 / 93.3 ms. Node 26: append 2.44 / 17.3 /
+  35.2 ms; trim 14.2 / 41.3 ms. Against macOS on APFS, about 0.4 ms median per append, that is
+  three to six times the median and a worst case of 35 ms, which is a hundredth of
+  `STALE_LOCK` and not the margin to watch. The trim's worst case, 93 ms, is three percent of it.
+  One run of each, on shared runners: the shape of the cost and not a benchmark. The test
+  fails if an append or a trim exceeds half of `STALE_LOCK`.
   **The staged file lives from the call to the lock**, up to the five seconds a waiter
   waits, so a process killed while it waits -- the loop is synchronous, a signal is delivered
   after it -- leaves `<file>.<token>.tmp` behind. It holds a token and nothing else, is
-  `0o600`, and nothing reads or sweeps it; one in a rare kill is the cost, and a sweep of
-  old ones on load is the follow-up if it is ever seen.
+  `0o600`. **Swept on load (SIG-780):** `createHistory()` removes every `<file>.<pid>.<random>.tmp`
+  beside its file whose mtime is older than `STALE_LOCK`, once, before it reads the file. A live
+  waiter touches its staged file every `STAGE_FRESH`, so a live one is never that old; the one
+  exception is a staged file whose touch was refused, which is old and in use, so this process's
+  own staged files are also skipped by path (`inFlight`, a module `Set`) and not only by age.
+  The name is matched by shape -- digits, a dot, then 8 to 13 of `[a-z0-9]` -- so `<file>.bak`,
+  another history's files and `<file>.2024.backup.tmp` are not touched. A user's own file
+  that is exactly that shape and old would be: that is the cost of a sweep with no marker. A file that cannot be
+  removed is left for the next load. A sweep is one `readdir` per history built, which is once
+  per REPL and not per line.
   **What is checked and what is not.** Verified on the machine this was written on (macOS,
   APFS: `link` is `EEXIST` over an existing name, the lock reads `nlink` 2 and then 1, the
   mode is `0o600`). Linux and Windows are **reasoned from their semantics and run by CI**,
@@ -18540,8 +18571,8 @@ is where a schema meets it.
   those: a directory every process of which links does not have it, and a mixed fleet of
   versions closes it as the old ones go.
   A lock this user can delete and not read is still taken over by an unconditional unlink.
-  The temporary file of a process killed between creating it and removing it is left, holding
-  a token and nothing else; nothing reads it.
+  The temporary file of a process killed between creating it and removing it is left until
+  the next load of that history after it is `STALE_LOCK` old, which removes it.
   `repl-history-takeover.test.ts` pins it. `should never be what a waiter finds` reads the
   lock **inside** the create, from the mock of `openSync` and `linkSync`, which is the window
   the empty lock lived in: one thread cannot be a waiter and a holder inside the same two
