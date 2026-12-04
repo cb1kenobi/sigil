@@ -15,8 +15,9 @@
 // selecting text, and a transcript is text somebody copies out of. `--mouse` turns it on, for the
 // wheel, and a drag then selects and copies in the terminal's place (SIG-856).
 import { App, stylesheet } from './root.tsx';
-import { appOptions, selectWithMouse } from './shell.ts';
+import { appOptions } from './shell.ts';
 import { runApp } from '@ttylabs/sigil/app';
+import { enableSelection } from '@ttylabs/sigil/renderer';
 
 export default {
   name: 'cloud-shell',
@@ -33,8 +34,11 @@ export default {
       mouse: argv.mouse,
       sheets: [stylesheet],
     });
-    if (argv.mouse) {
-      selectWithMouse(app);
+    // `app.input` is what a refusal to start does not have, and the renderer does not exist
+    // until `runApp()` has returned. A drag selects and letting go copies, over OSC 52: every key
+    // is the line editor's or the quit, so release is the trigger
+    if (argv.mouse && app.input !== undefined) {
+      enableSelection(app.view, app.input, { copyOnRelease: true, keys: false });
     }
     process.exitCode = await app.exited;
   },

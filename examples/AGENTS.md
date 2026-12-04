@@ -2174,11 +2174,9 @@ layout places as well -- and it held without a change to `Repl`.
   `entry.test.ts`'s two per entry for the line that hands the flag over. See the chat's entry
   for the decision, which is one.
 
-  **A drag selects and copies under it too (SIG-856)**, by `selectWithMouse()`, which is
-  copied into `shell.ts` from the chat's rather than shared, since the two examples are
-  packages of their own and one function is not worth a dependency between them -- the
-  framework is where a third caller would want it, as a `copyOnRelease` option on
-  `enableSelection()`. The decisions are the chat's, and the default is still off and still
+  **A drag selects and copies under it too (SIG-856)**, by the same call as the chat's, `enableSelection(app.view, app.input, { copyOnRelease: true,
+  keys: false })`: the copy-on-release handler was first written in each example and is the
+  framework's now, as `copyOnRelease`, so nothing is copied between the two. The decisions are the chat's, and the default is still off and still
   Chris's to settle once he has tried OSC 52 in his terminals. Two differ. **The help pane
   under the line is `selectable={false}` as well as the header**: it is the shell's hint rather
   than output, and a drag from the transcript down to the line would otherwise copy the usage
@@ -2737,13 +2735,16 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   cannot say whether it arrived. **`--mouse` is still off by default and that is still a
   pending call for Chris**, to be made after trying it in the terminals he uses: if OSC 52 is
   on in them, the chat has no reason left to leave the mouse off.
-  `selectWithMouse()` in `chat.ts` is the one place both entries call, with `argv.mouse`,
-  after `runApp()` returns -- the renderer does not exist while the component's body runs,
-  which is why it is not inside it. It does two things. **Copy is on release, not on a key**,
+  Each entry calls `enableSelection(app.view, app.input, { copyOnRelease: true, keys: false })`
+  when `argv.mouse` is set and `app.input` exists (a refusal to start has none), after `runApp()`
+  returns -- the renderer does not exist while the component's body runs, which is why it is
+  not inside it. **Copy is on release, not on a key**,
   because every key is taken: Ctrl-C quits, Ctrl-Shift-C reaches the app as the same byte
   without the Kitty protocol, and the line editor owns the printable ones and most of the chords, so a key the demo picks (Ctrl-Y)
   would be an arbitrary one here; a terminal's own "copy on select" is also release, so there is
-  nothing to learn. It copies only a selection that exists, so a click writes nothing.
+  nothing to learn. `copyOnRelease` copies only for the release that ends a drag the driver began, so a click
+  and a stray or shift-led release write nothing; the decision is under "Selection and the
+  clipboard" in `packages/sigil/src/input/AGENTS.md`.
   **`keys: false`**, because `enableSelection()` would otherwise bind Shift-arrow and the
   line editor has the focus. **`selectable={false}` is on the header** and nothing else of the
   chat's own, because a drag from the transcript up to the line crossed it and a copy of
@@ -2763,7 +2764,7 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   `should copy what a drag selects over OSC 52 with --mouse` per entry, which drags over a
   typed word in the real process and reads `Screen.clipboard` off the bytes. Sabotaged: the
   `enableSelection()` call dropped fails the first two in each syntax, the `selectable` props
-  fail the third, and the `selectWithMouse()` line dropped from an entry fails its test.
+  fail the third, and the `enableSelection()` line dropped from an entry fails its test.
 
 - **Not done:** a windowed Markdown view, which is SIG-468's; a reply that is rendered as it
   is cut rather than rebuilt; and a `newline` key on `Repl`.

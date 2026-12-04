@@ -9,10 +9,11 @@
  * `src/ui.ts` has the same line, for the reason `examples/AGENTS.md` records.
  */
 
-import { appOptions, selectWithMouse } from './chat.ts';
+import { appOptions } from './chat.ts';
 import { App, stylesheet } from './root.ui.ts';
 import { main } from '@ttylabs/sigil';
 import { runApp } from '@ttylabs/sigil/app';
+import { enableSelection } from '@ttylabs/sigil/renderer';
 import { readFileSync } from 'node:fs';
 
 await main({
@@ -33,8 +34,11 @@ await main({
         mouse: argv.mouse,
         sheets: [stylesheet],
       });
-      if (argv.mouse) {
-        selectWithMouse(app);
+      // `app.input` is what a refusal to start does not have, and the renderer does not exist
+      // until `runApp()` has returned. A drag selects and letting go copies, over OSC 52: every key
+      // is the line editor's or the quit, so release is the trigger
+      if (argv.mouse && app.input !== undefined) {
+        enableSelection(app.view, app.input, { copyOnRelease: true, keys: false });
       }
       process.exitCode = await app.exited;
     },

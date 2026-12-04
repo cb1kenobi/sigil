@@ -14,7 +14,7 @@
  */
 
 import { MODELS, streamReply, type Turn } from './assistant.ts';
-import { type App, useApp } from '@ttylabs/sigil/app';
+import { useApp } from '@ttylabs/sigil/app';
 import {
   type AutocompleteRangeSource,
   type Choice,
@@ -26,13 +26,7 @@ import {
   scrollControl,
 } from '@ttylabs/sigil/components';
 import { type Element, scrollBy } from '@ttylabs/sigil/element';
-import {
-  type Context,
-  createContext,
-  enableSelection,
-  onCleanup,
-  useContext,
-} from '@ttylabs/sigil/renderer';
+import { type Context, createContext, onCleanup, useContext } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -71,48 +65,6 @@ export const appOptions: { keyboard: true; quitKey: false } = {
   keyboard: true,
   quitKey: false,
 };
-
-/**
- * What `--mouse` adds to a running app besides the wheel: a drag selects text, and letting go
- * copies it, over OSC 52 (SIG-856).
- *
- * The mouse is reported, so the terminal no longer selects text itself, and a conversation is
- * text somebody copies out of: this is the app doing it instead. A drag is a selection, an
- * alt-drag a rectangle, and the copy happens on release rather than on a key -- Ctrl-C is the
- * quit, Ctrl-Shift-C reaches the app as the same byte without the Kitty protocol, and the line
- * editor reads most of the rest. Release is what a terminal's own "copy on select" does,
- * and it leaves nothing to learn. `keys: false` leaves Shift-arrow to the line editor, which
- * has the focus and owns it.
- *
- * The highlight is over cells and not over text, so a wheel notch scrolls the text out from under
- * it and it stays where it was until the next click. The router never offers the notch to this
- * handler to clear it: the scroll box takes the wheel first, and the copy was made on release.
- *
- * @param app - What `runApp()` returned. A refusal to start has no renderer and is left alone.
- */
-export function selectWithMouse(app: App): void {
-  const { input } = app;
-  if (!app.interactive || input === undefined) {
-    return;
-  }
-  const selection = enableSelection(app.view, input, { keys: false });
-  // whether an unshifted left press is down, so that only the release that ends a drag copies: a
-  // release with no press behind it -- shift let go mid-click, a press outside the window -- would
-  // otherwise copy whatever an earlier drag left selected
-  let pressed = false;
-  input.onMouse((event) => {
-    if (event.kind === 'mouseup' && event.button === 'left') {
-      const ended = pressed;
-      pressed = false;
-      // shift is the terminal's own override where it works, and `enableSelection()` leaves it alone
-      if (ended && !event.shift && selection.current !== undefined) {
-        selection.copy();
-      }
-    } else if (event.kind === 'mousedown' && event.button === 'left') {
-      pressed = !event.shift;
-    }
-  });
-}
 
 /** What you said. */
 export interface User {

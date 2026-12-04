@@ -8,7 +8,6 @@ import {
   KEYS_HINT,
   REPLYING_HINT,
   SAVE_FILE,
-  selectWithMouse,
   SHIFT_KEYS_HINT,
   slashFooter,
 } from '../src/chat.ts';
@@ -16,7 +15,7 @@ import * as jsx from '../src/root.tsx';
 import * as tag from '../src/root.ui.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
 import type { Element } from '@ttylabs/sigil/element';
-import { provideContext } from '@ttylabs/sigil/renderer';
+import { enableSelection, provideContext } from '@ttylabs/sigil/renderer';
 import { createTestTerminal, ctrl, frame, KEYS, type TestTerminal } from '@ttylabs/sigil/testing';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -105,8 +104,8 @@ async function mount(
     terminal: term.terminal,
   });
   // what `--mouse` does in the entries, which the entry test shows they call
-  if (opts.mouse) {
-    selectWithMouse(app);
+  if (opts.mouse && app.input !== undefined) {
+    enableSelection(app.view, app.input, { copyOnRelease: true, keys: false });
   }
 
   // an effect, the frame it asks for, and an effect that frame wakes are each a
