@@ -1,0 +1,962 @@
+this was written while the app was full screen
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                           ••••                                 ••••
+                         ••    •                               •    ••
+                        •       •                             •       •
+                       •         •                           •         •
+                      •           •                         •           •
+                                   •                       •             •
+                     •              •
+                    •                                     •               •
+                                     •                   •                 •
+•                  •                  •
+ •                •                                     •                   •
+                                       •               •                     •
+  •              •                      •
+   •            •                                     •                       •
+               •                         •           •                         •
+    •                                     •         •
+     •       ••                            •       •
+      ••    •                               ••    •
+        ••••                                  ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                          ••••                                 ••••
+                        ••    •                               •    ••
+                       •       •                             •       •
+                      •         •                           •         •
+                     •           •                         •           •
+                                  •                       •             •
+                    •              •
+                   •                                     •               •
+                                    •                   •                 •
+                  •                  •
+•                •                                     •                   •
+                                      •               •                     •
+ •              •                      •
+  •            •                                     •                       •
+              •                         •           •                         •
+   •                                     •         •                           •
+    •       ••                            •       •
+     ••    •                               ••    •
+       ••••                                  ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                         ••••                                 ••••
+                       ••    •                               •    ••
+                      •       •                             •       •
+                     •         •                           •         •
+                    •           •                         •           •
+                                 •                       •             •
+                   •              •
+                  •                                     •               •
+                                   •                   •                 •
+                 •                  •
+                •                                     •                   •
+                                     •               •                     •
+•              •                      •
+ •            •                                     •                       •
+             •                         •           •                         •
+  •                                     •         •                           •
+   •       ••                            •       •                             •
+    ••    •                               ••    •
+      ••••                                  ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                        ••••                                 ••••
+                      ••    •                               •    ••
+                     •       •                             •       •
+                    •         •                           •         •
+                   •           •                         •           •
+                                •                       •             •
+                  •              •
+                 •                                     •               •
+                                  •                   •                 •
+                •                  •
+               •                                     •                   •
+                                    •               •                     •
+              •                      •
+•            •                                     •                       •
+            •                         •           •                         •
+ •                                     •         •                           •
+  •       ••                            •       •                             •
+   ••    •                               ••    •                               •
+     ••••                                  ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                       ••••                                 ••••
+                     ••    •                               •    ••
+                    •       •                             •       •
+                   •         •                           •         •
+                  •           •                         •           •
+                               •                       •             •
+                 •              •
+                •                                     •               •
+                                 •                   •                 •
+               •                  •
+              •                                     •                   •
+                                   •               •                     •
+             •                      •
+            •                                     •                       •
+           •                         •           •                         •
+•                                     •         •                           •
+ •       ••                            •       •                             •
+  ••    •                               ••    •                               •
+    ••••                                  ••••                                 •
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                      ••••                                 ••••
+                    ••    •                               •    ••
+                   •       •                             •       •
+                  •         •                           •         •
+                 •           •                         •           •
+                              •                       •             •
+                •              •
+               •                                     •               •
+                                •                   •                 •
+              •                  •
+             •                                     •                   •
+                                  •               •                     •
+            •                      •
+           •                                     •                       •
+          •                         •           •                         •
+                                     •         •                           •
+•       ••                            •       •                             •
+ ••    •                               ••    •                               •
+   ••••                                  ••••                                 ••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                     ••••                                 ••••
+                   ••    •                               •    ••
+                  •       •                             •       •
+                 •         •                           •         •
+                •           •                         •           •
+                             •                       •             •
+               •              •
+              •                                     •               •
+                               •                   •                 •
+             •                  •
+            •                                     •                   •
+                                 •               •                     •
+           •                      •
+          •                                     •                       •
+         •                         •           •                         •
+                                    •         •                           •
+       ••                            •       •                             •
+••    •                               ••    •                               •
+  ••••                                  ••••                                 •••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                    ••••                                 ••••
+                  ••    •                               •    ••
+                 •       •                             •       •
+                •         •                           •         •
+               •           •                         •           •
+                            •                       •             •
+              •              •
+             •                                     •               •
+                              •                   •                 •
+            •                  •
+           •                                     •                   •
+                                •               •                     •
+          •                      •
+         •                                     •                       •
+        •                         •           •                         •
+                                   •         •                           •
+      ••                            •       •                             •
+•    •                               ••    •                               •
+ ••••                                  ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                   ••••                                 ••••
+                 ••    •                               •    ••
+                •       •                             •       •
+               •         •                           •         •
+              •           •                         •           •
+                           •                       •             •
+             •              •
+            •                                     •               •
+                             •                   •                 •
+           •                  •
+          •                                     •                   •
+                               •               •                     •
+         •                      •
+        •                                     •                       •
+       •                         •           •                         •
+                                  •         •                           •
+     ••                            •       •                             •
+    •                               ••    •                               •    •
+••••                                  ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                  ••••                                 ••••
+                ••    •                               •    ••
+               •       •                             •       •
+              •         •                           •         •
+             •           •                         •           •
+                          •                       •             •
+            •              •
+           •                                     •               •
+                            •                   •                 •
+          •                  •
+         •                                     •                   •
+                              •               •                     •
+        •                      •
+       •                                     •                       •
+      •                         •           •                         •
+                                 •         •                           •
+    ••                            •       •                             •
+   •                               ••    •                               •    ••
+•••                                  ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                 ••••                                 ••••
+               ••    •                               •    ••
+              •       •                             •       •
+             •         •                           •         •
+            •           •                         •           •
+                         •                       •             •
+           •              •
+          •                                     •               •
+                           •                   •                 •
+         •                  •
+        •                                     •                   •
+                             •               •                     •
+       •                      •
+      •                                     •                       •
+     •                         •           •                         •
+                                •         •                           •
+   ••                            •       •                             •       •
+  •                               ••    •                               •    ••
+••                                  ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                ••••                                 ••••
+              ••    •                               •    ••
+             •       •                             •       •
+            •         •                           •         •
+           •           •                         •           •
+                        •                       •             •
+          •              •
+         •                                     •               •
+                          •                   •                 •
+        •                  •
+       •                                     •                   •
+                            •               •                     •
+      •                      •
+     •                                     •                       •
+    •                         •           •                         •
+                               •         •                           •         •
+  ••                            •       •                             •       •
+ •                               ••    •                               •    ••
+•                                  ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+               ••••                                 ••••
+             ••    •                               •    ••
+            •       •                             •       •
+           •         •                           •         •
+          •           •                         •           •
+                       •                       •             •
+         •              •
+        •                                     •               •
+                         •                   •                 •
+       •                  •
+      •                                     •                   •
+                           •               •                     •
+     •                      •
+    •                                     •                       •
+   •                         •           •                         •           •
+                              •         •                           •         •
+ ••                            •       •                             •       •
+•                               ••    •                               •    ••
+                                  ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+              ••••                                 ••••
+            ••    •                               •    ••
+           •       •                             •       •
+          •         •                           •         •
+         •           •                         •           •
+                      •                       •             •
+        •              •
+       •                                     •               •
+                        •                   •                 •
+      •                  •
+     •                                     •                   •
+                          •               •                     •
+    •                      •                                                   •
+   •                                     •                       •
+  •                         •           •                         •           •
+                             •         •                           •         •
+••                            •       •                             •       •
+                               ••    •                               •    ••
+                                 ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+             ••••                                 ••••
+           ••    •                               •    ••
+          •       •                             •       •
+         •         •                           •         •
+        •           •                         •           •
+                     •                       •             •
+       •              •
+      •                                     •               •
+                       •                   •                 •
+     •                  •
+    •                                     •                   •
+                         •               •                     •               •
+   •                      •                                                   •
+  •                                     •                       •
+ •                         •           •                         •           •
+                            •         •                           •         •
+•                            •       •                             •       •
+                              ••    •                               •    ••
+                                ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+            ••••                                 ••••
+          ••    •                               •    ••
+         •       •                             •       •
+        •         •                           •         •
+       •           •                         •           •
+                    •                       •             •
+      •              •
+     •                                     •               •
+                      •                   •                 •
+    •                  •                                                       •
+   •                                     •                   •
+                        •               •                     •               •
+  •                      •                                                   •
+ •                                     •                       •
+•                         •           •                         •           •
+                           •         •                           •         •
+                            •       •                             •       •
+                             ••    •                               •    ••
+                               ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+           ••••                                 ••••
+         ••    •                               •    ••
+        •       •                             •       •
+       •         •                           •         •
+      •           •                         •           •
+                   •                       •             •
+     •              •
+    •                                     •               •
+                     •                   •                 •                   •
+   •                  •                                                       •
+  •                                     •                   •
+                       •               •                     •               •
+ •                      •                                                   •
+•                                     •                       •
+                         •           •                         •           •
+                          •         •                           •         •
+                           •       •                             •       •
+                            ••    •                               •    ••
+                              ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+          ••••                                 ••••
+        ••    •                               •    ••
+       •       •                             •       •
+      •         •                           •         •
+     •           •                         •           •
+                  •                       •             •
+    •              •                                                           •
+   •                                     •               •
+                    •                   •                 •                   •
+  •                  •                                                       •
+ •                                     •                   •
+                      •               •                     •               •
+•                      •                                                   •
+                                     •                       •
+                        •           •                         •           •
+                         •         •                           •         •
+                          •       •                             •       •
+                           ••    •                               •    ••
+                             ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+         ••••                                 ••••
+       ••    •                               •    ••
+      •       •                             •       •
+     •         •                           •         •
+    •           •                         •           •
+                 •                       •             •                       •
+   •              •                                                           •
+  •                                     •               •
+                   •                   •                 •                   •
+ •                  •                                                       •
+•                                     •                   •
+                     •               •                     •               •
+                      •                                                   •
+                                    •                       •
+                       •           •                         •           •
+                        •         •                           •         •
+                         •       •                             •       •
+                          ••    •                               •    ••
+                            ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+        ••••                                 ••••
+      ••    •                               •    ••
+     •       •                             •       •
+    •         •                           •         •
+   •           •                         •           •                         •
+                •                       •             •                       •
+  •              •                                                           •
+ •                                     •               •
+                  •                   •                 •                   •
+•                  •                                                       •
+                                     •                   •
+                    •               •                     •               •
+                     •                                                   •
+                                   •                       •
+                      •           •                         •           •
+                       •         •                           •         •
+                        •       •                             •       •
+                         ••    •                               •    ••
+                           ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+       ••••                                 ••••
+     ••    •                               •    ••
+    •       •                             •       •
+   •         •                           •         •                           •
+  •           •                         •           •                         •
+               •                       •             •                       •
+ •              •                                                           •
+•                                     •               •
+                 •                   •                 •                   •
+                  •                                                       •
+                                    •                   •
+                   •               •                     •               •
+                    •                                                   •
+                                  •                       •
+                     •           •                         •           •
+                      •         •                           •         •
+                       •       •                             •       •
+                        ••    •                               •    ••
+                          ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+      ••••                                 ••••
+    ••    •                               •    ••
+   •       •                             •       •                             •
+  •         •                           •         •                           •
+ •           •                         •           •                         •
+              •                       •             •                       •
+•              •                                                           •
+                                     •               •
+                •                   •                 •                   •
+                 •                                                       •
+                                   •                   •
+                  •               •                     •               •
+                   •                                                   •
+                                 •                       •
+                    •           •                         •           •
+                     •         •                           •         •
+                      •       •                             •       •
+                       ••    •                               •    ••
+                         ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+     ••••                                 ••••
+   ••    •                               •    ••                               •
+  •       •                             •       •                             •
+ •         •                           •         •                           •
+•           •                         •           •                         •
+             •                       •             •                       •
+              •                                                           •
+                                    •               •
+               •                   •                 •                   •
+                •                                                       •
+                                  •                   •
+                 •               •                     •               •
+                  •                                                   •
+                                •                       •
+                   •           •                         •           •
+                    •         •                           •         •
+                     •       •                             •       •
+                      ••    •                               •    ••
+                        ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+    ••••                                 ••••                                  •
+  ••    •                               •    ••                               •
+ •       •                             •       •                             •
+•         •                           •         •                           •
+           •                         •           •                         •
+            •                       •             •                       •
+             •                                                           •
+                                   •               •
+              •                   •                 •                   •
+               •                                                       •
+                                 •                   •
+                •               •                     •               •
+                 •                                                   •
+                               •                       •
+                  •           •                         •           •
+                   •         •                           •         •
+                    •       •                             •       •
+                     ••    •                               •    ••
+                       ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+   ••••                                 ••••                                  ••
+ ••    •                               •    ••                               •
+•       •                             •       •                             •
+         •                           •         •                           •
+          •                         •           •                         •
+           •                       •             •                       •
+            •                                                           •
+                                  •               •
+             •                   •                 •                   •
+              •                                                       •
+                                •                   •
+               •               •                     •               •
+                •                                                   •
+                              •                       •
+                 •           •                         •           •
+                  •         •                           •         •
+                   •       •                             •       •
+                    ••    •                               •    ••
+                      ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+  ••••                                 ••••                                  •••
+••    •                               •    ••                               •
+       •                             •       •                             •
+        •                           •         •                           •
+         •                         •           •                         •
+          •                       •             •                       •
+           •                                                           •
+                                 •               •
+            •                   •                 •                   •
+             •                                                       •
+                               •                   •
+              •               •                     •               •
+               •                                                   •
+                             •                       •
+                •           •                         •           •
+                 •         •                           •         •
+                  •       •                             •       •
+                   ••    •                               •    ••
+                     ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+ ••••                                 ••••                                  ••••
+•    •                               •    ••                               •
+      •                             •       •                             •
+       •                           •         •                           •
+        •                         •           •                         •
+         •                       •             •                       •
+          •                                                           •
+                                •               •
+           •                   •                 •                   •
+            •                                                       •
+                              •                   •
+             •               •                     •               •
+              •                                                   •
+                            •                       •
+               •           •                         •           •
+                •         •                           •         •
+                 •       •                             •       •
+                  ••    •                               •    ••
+                    ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+••••                                 ••••                                  ••••
+    •                               •    ••                               •    •
+     •                             •       •                             •
+      •                           •         •                           •
+       •                         •           •                         •
+        •                       •             •                       •
+         •                                                           •
+                               •               •
+          •                   •                 •                   •
+           •                                                       •
+                             •                   •
+            •               •                     •               •
+             •                                                   •
+                           •                       •
+              •           •                         •           •
+               •         •                           •         •
+                •       •                             •       •
+                 ••    •                               •    ••
+                   ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+•••                                 ••••                                  ••••
+   •                               •    ••                               •    ••
+    •                             •       •                             •
+     •                           •         •                           •
+      •                         •           •                         •
+       •                       •             •                       •
+        •                                                           •
+                              •               •
+         •                   •                 •                   •
+          •                                                       •
+                            •                   •
+           •               •                     •               •
+            •                                                   •
+                          •                       •
+             •           •                         •           •
+              •         •                           •         •
+               •       •                             •       •
+                ••    •                               •    ••
+                  ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+••                                 ••••                                  ••••
+  •                               •    ••                               •    ••
+   •                             •       •                             •       •
+    •                           •         •                           •
+     •                         •           •                         •
+      •                       •             •                       •
+       •                                                           •
+                             •               •
+        •                   •                 •                   •
+         •                                                       •
+                           •                   •
+          •               •                     •               •
+           •                                                   •
+                         •                       •
+            •           •                         •           •
+             •         •                           •         •
+              •       •                             •       •
+               ••    •                               •    ••
+                 ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+•                                 ••••                                  ••••
+ •                               •    ••                               •    ••
+  •                             •       •                             •       •
+   •                           •         •                           •         •
+    •                         •           •                         •
+     •                       •             •                       •
+      •                                                           •
+                            •               •
+       •                   •                 •                   •
+        •                                                       •
+                          •                   •
+         •               •                     •               •
+          •                                                   •
+                        •                       •
+           •           •                         •           •
+            •         •                           •         •
+             •       •                             •       •
+              ••    •                               •    ••
+                ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                                 ••••                                  ••••
+•                               •    ••                               •    ••
+ •                             •       •                             •       •
+  •                           •         •                           •         •
+   •                         •           •                         •
+    •                       •             •                       •            •
+     •                                                           •
+                           •               •
+      •                   •                 •                   •
+       •                                                       •
+                         •                   •
+        •               •                     •               •
+         •                                                   •
+                       •                       •
+          •           •                         •           •
+           •         •                           •         •
+            •       •                             •       •
+             ••    •                               •    ••
+               ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                                ••••                                  ••••
+                               •    ••                               •    ••
+•                             •       •                             •       •
+ •                           •         •                           •         •
+  •                         •           •                         •
+   •                       •             •                       •            •
+    •                                                           •              •
+                          •               •
+     •                   •                 •                   •
+      •                                                       •
+                        •                   •
+       •               •                     •               •
+        •                                                   •
+                      •                       •
+         •           •                         •           •
+          •         •                           •         •
+           •       •                             •       •
+            ••    •                               •    ••
+              ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                               ••••                                  ••••
+                              •    ••                               •    ••
+                             •       •                             •       •
+•                           •         •                           •         •
+ •                         •           •                         •
+  •                       •             •                       •            •
+   •                                                           •              •
+                         •               •                                     •
+    •                   •                 •                   •
+     •                                                       •
+                       •                   •
+      •               •                     •               •
+       •                                                   •
+                     •                       •
+        •           •                         •           •
+         •         •                           •         •
+          •       •                             •       •
+           ••    •                               •    ••
+             ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                              ••••                                  ••••
+                             •    ••                               •    ••
+                            •       •                             •       •
+                           •         •                           •         •
+•                         •           •                         •
+ •                       •             •                       •            •
+  •                                                           •              •
+                        •               •                                     •
+   •                   •                 •                   •
+    •                                                       •                  •
+                      •                   •
+     •               •                     •               •
+      •                                                   •
+                    •                       •
+       •           •                         •           •
+        •         •                           •         •
+         •       •                             •       •
+          ••    •                               •    ••
+            ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                             ••••                                  ••••
+                            •    ••                               •    ••
+                           •       •                             •       •
+                          •         •                           •         •
+                         •           •                         •
+•                       •             •                       •            •
+ •                                                           •              •
+                       •               •                                     •
+  •                   •                 •                   •
+   •                                                       •                  •
+                     •                   •                                     •
+    •               •                     •               •
+     •                                                   •
+                   •                       •
+      •           •                         •           •
+       •         •                           •         •
+        •       •                             •       •
+         ••    •                               •    ••
+           ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                            ••••                                  ••••
+                           •    ••                               •    ••
+                          •       •                             •       •
+                         •         •                           •         •
+                        •           •                         •
+                       •             •                       •            •
+•                                                           •              •
+                      •               •                                     •
+ •                   •                 •                   •
+  •                                                       •                  •
+                    •                   •                                     •
+   •               •                     •               •
+    •                                                   •                      •
+                  •                       •
+     •           •                         •           •
+      •         •                           •         •
+       •       •                             •       •
+        ••    •                               •    ••
+          ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                           ••••                                  ••••
+                          •    ••                               •    ••
+                         •       •                             •       •
+                        •         •                           •         •
+                       •           •                         •
+                      •             •                       •            •
+                                                           •              •
+                     •               •                                     •
+•                   •                 •                   •
+ •                                                       •                  •
+                   •                   •                                     •
+  •               •                     •               •
+   •                                                   •                      •
+                 •                       •                                     •
+    •           •                         •           •
+     •         •                           •         •
+      •       •                             •       •
+       ••    •                               •    ••
+         ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                          ••••                                  ••••
+                         •    ••                               •    ••
+                        •       •                             •       •
+                       •         •                           •         •
+                      •           •                         •
+                     •             •                       •            •
+                                                          •              •
+                    •               •                                     •
+                   •                 •                   •
+•                                                       •                  •
+                  •                   •                                     •
+ •               •                     •               •
+  •                                                   •                      •
+                •                       •                                     •
+   •           •                         •           •                         •
+    •         •                           •         •
+     •       •                             •       •
+      ••    •                               •    ••
+        ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+
+ a full-screen canvas
+ 80x24 — resize the window and watch
+
+                         ••••                                  ••••
+                        •    ••                               •    ••
+                       •       •                             •       •
+                      •         •                           •         •
+                     •           •                         •
+                    •             •                       •            •
+                                                         •              •
+                   •               •                                     •
+                  •                 •                   •
+                                                       •                  •
+                 •                   •                                     •
+•               •                     •               •
+ •                                                   •                      •
+               •                       •                                     •
+  •           •                         •           •                         •
+   •         •                           •         •
+    •       •                             •       •                            •
+     ••    •                               •    ••
+       ••••                                 ••••
+ Ctrl-C, or wait, and your log comes back
+and here is your terminal, exactly as you left it

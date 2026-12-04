@@ -1,0 +1,182 @@
+-- as built: three hundred processes, sorted by CPU, eleven rows of them built
+      PID  USER      CPU% ▼    MEM%    RSS  STATE    COMMAND
+❯ ◯   317  postgres    99.5     1.5   585M  [RUN]    zsh                       █
+  ◯  4071  nobody      99.0     0.2   277M  [RUN]    kernel_task               │
+  ◯  2419  chris       98.7     1.8    79M  [RUN]    node server.js            │
+  ◯   157  chris       97.4     2.9   498M  [RUN]    postgres: writer          │
+  ◯  5553  nobody      95.9     2.1    42M  [RUN]    sshd: chris@pts/0         │
+  ◯  3647  root        95.8     1.2   387M  [RUN]    cargo build --release     │
+  ◯   629  postgres    95.1     1.6   796M  [RUN]    zsh                       │
+  ◯  4081  postgres    93.6     2.1    46M  [RUN]    cargo build --release     │
+  ◯  4641  root        92.3     1.9    95M  [RUN]    cargo build --release     │
+  ◯  3837  postgres    91.4     1.0   259M  [RUN]    sshd: chris@pts/0         │
+  ◯  5085  root        91.4     1.7   243M  [RUN]    vim notes.md              │
+300 processes · 0 ticked · sorted by cpu, from the top
+
+cursor on pid 317 · columns: pid user cpu mem rss state command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- Down, Down, Space: the third busiest process ticked
+      PID  USER      CPU% ▼    MEM%    RSS  STATE    COMMAND
+  ◯   317  postgres    99.5     1.5   585M  [RUN]    zsh                       █
+  ◯  4071  nobody      99.0     0.2   277M  [RUN]    kernel_task               │
+❯ ◉  2419  chris       98.7     1.8    79M  [RUN]    node server.js            │
+  ◯   157  chris       97.4     2.9   498M  [RUN]    postgres: writer          │
+  ◯  5553  nobody      95.9     2.1    42M  [RUN]    sshd: chris@pts/0         │
+  ◯  3647  root        95.8     1.2   387M  [RUN]    cargo build --release     │
+  ◯   629  postgres    95.1     1.6   796M  [RUN]    zsh                       │
+  ◯  4081  postgres    93.6     2.1    46M  [RUN]    cargo build --release     │
+  ◯  4641  root        92.3     1.9    95M  [RUN]    cargo build --release     │
+  ◯  3837  postgres    91.4     1.0   259M  [RUN]    sshd: chris@pts/0         │
+  ◯  5085  root        91.4     1.7   243M  [RUN]    vim notes.md              │
+300 processes · 1 ticked · sorted by cpu, from the top
+
+cursor on pid 2419 · columns: pid user cpu mem rss state command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- three seconds: re-sorted under the cursor, which keeps its place on the third row
+      PID  USER      CPU% ▼    MEM%    RSS  STATE    COMMAND
+  ◯  4667  postgres    95.8     3.3   818M  [RUN]    vim notes.md              █
+  ◯  5718  chris       91.5     2.8   776M  [RUN]    vim notes.md              │
+❯ ◯  5689  _window…    90.1     2.1   274M  [RUN]    kernel_task               │
+  ◯  6028  postgres    89.1     3.9   545M  [RUN]    kernel_task               │
+  ◯  3740  nobody      88.2     1.3   687M  [RUN]    cargo build --release     │
+  ◯  4844  _window…    87.6     1.8   458M  [RUN]    WindowServer -daemon      │
+  ◯  1993  chris       87.5     2.9   757M  [RUN]    launchd                   │
+  ◯  4951  nobody      86.1     2.8   690M  [RUN]    cargo build --release     │
+  ◯  1060  _window…    85.2     1.5   534M  [RUN]    Google Chrome Helper (Ren…│
+  ◯  1884  postgres    82.8     1.8   124M  [RUN]    WindowServer -daemon      │
+  ◯  4790  nobody      82.2     2.3   856M  [RUN]    node server.js            │
+300 processes · 1 ticked · sorted by cpu, from the top
+
+cursor on pid 5689 · columns: pid user cpu mem rss state command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- f, two seconds: following now -- the cursor rides with its process
+      PID  USER      CPU% ▼    MEM%    RSS  STATE    COMMAND
+  ◯  2758  root        21.8     0.2   802M  [RUN]    kernel_task               │
+  ◯  4711  _window…    21.7     0.8   721M  [RUN]    kernel_task               │
+  ◯   864  nobody      21.4     1.7   687M  [RUN]    WindowServer -daemon      │
+  ◯  5567  root        21.2     2.1   628M  [RUN]    Google Chrome Helper (Ren…│
+  ◯  3534  chris       20.3     3.1   547M  [RUN]    sshd: chris@pts/0         █
+  ◯  5806  nobody      20.3     0.9   800M  [RUN]    WindowServer -daemon      │
+  ◯  1648  chris       19.8     1.5   293M  [RUN]    postgres: writer          │
+  ◯  6197  root        18.5     1.6    18M  [RUN]    Google Chrome Helper (Ren…│
+  ◯  2700  nobody      17.0     2.3   804M  [RUN]    sshd: chris@pts/0         │
+  ◯  3399  chris       17.0     2.1   613M  [RUN]    sshd: chris@pts/0         │
+❯ ◯  5689  _window…    17.0     2.2   274M  [RUN]    kernel_task               │
+300 processes · 1 ticked · sorted by cpu, from the top · following
+
+cursor on pid 5689 · columns: pid user cpu mem rss state command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- 1: sorted by pid, and the cursor still on its process
+    PID ▲  USER        CPU%    MEM%    RSS  STATE    COMMAND
+  ◯  5567  root        21.2     2.1   628M  [RUN]    Google Chrome Helper (Ren…│
+  ◯  5569  _window…     0.0     1.6   129M  [RUN]    sshd: chris@pts/0         │
+  ◯  5602  root        46.4     2.4   236M  [RUN]    Google Chrome Helper (Ren…│
+  ◯  5604  postgres     0.0     2.0   189M  [RUN]    node server.js            │
+  ◯  5618  nobody      36.7     1.9   442M  [RUN]    sshd: chris@pts/0         │
+  ◯  5647  postgres    35.4     2.9   785M  [RUN]    postgres: writer          │
+  ◯  5652  root        10.1     0.9   489M  [RUN]    postgres: writer          │
+  ◯  5666  nobody      69.2     2.1   751M  [RUN]    node server.js            │
+  ◯  5668  postgres     0.0     2.9   440M  [STOP]   postgres: writer          █
+  ◯  5673  nobody       1.9     0.5   510M  [RUN]    cargo build --release     │
+❯ ◯  5689  _window…    17.0     2.2   274M  [RUN]    kernel_task               │
+300 processes · 1 ticked · sorted by pid · following
+
+cursor on pid 5689 · columns: pid user cpu mem rss state command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- a second more, sorted by pid: the numbers change and nothing moves
+    PID ▲  USER        CPU%    MEM%    RSS  STATE    COMMAND
+  ◯  5604  postgres     6.4     2.0   189M  [RUN]    node server.js            │
+  ◯  5618  nobody      15.6     2.0   442M  [RUN]    sshd: chris@pts/0         │
+  ◯  5647  postgres     9.5     2.9   785M  [RUN]    postgres: writer          │
+  ◯  5652  root        12.6     1.0   489M  [RUN]    postgres: writer          │
+  ◯  5666  nobody       9.0     2.1   751M  [RUN]    node server.js            │
+  ◯  5668  postgres     0.0     2.9   440M  [STOP]   postgres: writer          │
+  ◯  5673  nobody      21.5     0.5   510M  [RUN]    cargo build --release     │
+❯ ◯  5689  _window…    57.8     2.2   274M  [RUN]    kernel_task               │
+  ◯  5718  chris       32.7     2.7   776M  [RUN]    vim notes.md              █
+  ◯  5737  chris        6.1     0.5   819M  [RUN]    vim notes.md              │
+  ◯  5806  nobody       0.2     1.0   800M  [RUN]    WindowServer -daemon      │
+300 processes · 1 ticked · sorted by pid · following
+
+cursor on pid 5689 · columns: pid user cpu mem rss state command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- 4 twice: memory from the top, then from the bottom
+      PID  USER        CPU%  MEM% ▲    RSS  STATE    COMMAND
+  ◯  1259  postgres     0.9     2.2   199M  [RUN]    postgres: writer          │
+  ◯  1260  root         0.0     2.2   166M  [STOP]   postgres: writer          │
+  ◯  1515  postgres     0.0     2.2   557M  [STOP]   WindowServer -daemon      │
+  ◯  1581  _window…     0.3     2.2   566M  [RUN]    kernel_task               │
+  ◯  2700  nobody       8.8     2.2   804M  [RUN]    sshd: chris@pts/0         │
+  ◯  3319  nobody       8.7     2.2   880M  [RUN]    launchd                   │
+  ◯  3736  chris        0.5     2.2   568M  [RUN]    postgres: writer          █
+  ◯  4550  chris        3.2     2.2   206M  [RUN]    sshd: chris@pts/0         │
+  ◯  4915  chris       61.8     2.2   531M  [RUN]    zsh                       │
+  ◯  5429  nobody       1.2     2.2   632M  [RUN]    kernel_task               │
+❯ ◯  5689  _window…    57.8     2.2   274M  [RUN]    kernel_task               │
+300 processes · 1 ticked · sorted by mem · following
+
+cursor on pid 5689 · columns: pid user cpu mem rss state command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- narrower: the command gives way, then RSS, USER and STATE go
+      PID    CPU%  MEM% ▲  COMMAND
+  ◯  1259     0.9     2.2  postgres: writer  │
+  ◯  1260     0.0     2.2  postgres: writer  │
+  ◯  1515     0.0     2.2  WindowServer -dae…│
+  ◯  1581     0.3     2.2  kernel_task       │
+  ◯  2700     8.8     2.2  sshd: chris@pts/0 │
+  ◯  3319     8.7     2.2  launchd           │
+  ◯  3736     0.5     2.2  postgres: writer  █
+  ◯  4550     3.2     2.2  sshd: chris@pts/0 │
+  ◯  4915    61.8     2.2  zsh               │
+  ◯  5429     1.2     2.2  kernel_task       │
+❯ ◯  5689    57.8     2.2  kernel_task       │
+300 processes · 1 ticked · sorted by mem ·
+following
+
+cursor on pid 5689 · columns: pid cpu mem command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- 2 at that width: USER is hidden, so its digit does nothing
+      PID    CPU%  MEM% ▲  COMMAND
+  ◯  1259     0.9     2.2  postgres: writer  │
+  ◯  1260     0.0     2.2  postgres: writer  │
+  ◯  1515     0.0     2.2  WindowServer -dae…│
+  ◯  1581     0.3     2.2  kernel_task       │
+  ◯  2700     8.8     2.2  sshd: chris@pts/0 │
+  ◯  3319     8.7     2.2  launchd           │
+  ◯  3736     0.5     2.2  postgres: writer  █
+  ◯  4550     3.2     2.2  sshd: chris@pts/0 │
+  ◯  4915    61.8     2.2  zsh               │
+  ◯  5429     1.2     2.2  kernel_task       │
+❯ ◯  5689    57.8     2.2  kernel_task       │
+300 processes · 1 ticked · sorted by mem ·
+following
+
+cursor on pid 5689 · columns: pid cpu mem command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+
+-- Enter: the current row opened
+      PID  USER        CPU%  MEM% ▲    RSS  STATE    COMMAND
+  ◯  1259  postgres     0.9     2.2   199M  [RUN]    postgres: writer          │
+  ◯  1260  root         0.0     2.2   166M  [STOP]   postgres: writer          │
+  ◯  1515  postgres     0.0     2.2   557M  [STOP]   WindowServer -daemon      │
+  ◯  1581  _window…     0.3     2.2   566M  [RUN]    kernel_task               │
+  ◯  2700  nobody       8.8     2.2   804M  [RUN]    sshd: chris@pts/0         │
+  ◯  3319  nobody       8.7     2.2   880M  [RUN]    launchd                   │
+  ◯  3736  chris        0.5     2.2   568M  [RUN]    postgres: writer          █
+  ◯  4550  chris        3.2     2.2   206M  [RUN]    sshd: chris@pts/0         │
+  ◯  4915  chris       61.8     2.2   531M  [RUN]    zsh                       │
+  ◯  5429  nobody       1.2     2.2   632M  [RUN]    kernel_task               │
+❯ ◯  5689  _window…    57.8     2.2   274M  [RUN]    kernel_task               │
+300 processes · 1 ticked · sorted by mem · following
+opened 5689: kernel_task
+cursor on pid 5689 · columns: pid user cpu mem rss state command
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open · f follow …
+

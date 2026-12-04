@@ -1,0 +1,2 @@
+This demo reads keys and the mouse, so it needs a terminal.
+Run it without a pipe: node demos/element/08-scroll.js

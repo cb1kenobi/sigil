@@ -1,0 +1,60 @@
+shrinks to its message, with a title set into the border:
+
+╭─ Next steps ───────────╮
+│ Your project is ready. │
+│                        │
+│   $ cd my-app          │
+│   $ npm install        │
+│   $ npm run dev        │
+╰────────────────────────╯
+
+
+the four states take their colour from a theme role:
+
+╭─ info ──────────────────────╮
+│ A new version is available. │
+╰─────────────────────────────╯
+╭─ success ────────────────╮
+│ Built 12 files in 340ms. │
+╰──────────────────────────╯
+╭─ warning ──────────────────╮
+│ This option is deprecated. │
+╰────────────────────────────╯
+╭─ error ────────────────────╮
+│ Could not read sigil.json. │
+╰────────────────────────────╯
+
+
+the title can sit at the left, in the middle, or at the right:
+
+╭─ Title ────────────╮
+│ titleAlign: 'left' │
+╰────────────────────╯
+╭─────── Title ────────╮
+│ titleAlign: 'center' │
+╰──────────────────────╯
+╭───────────── Title ─╮
+│ titleAlign: 'right' │
+╰─────────────────────╯
+
+
+long messages wrap, and wide characters keep the border straight:
+
+╭─ Wrapping ─────────────────────────────╮
+│ A message longer than the room it is   │
+│ given is wrapped inside the box rather │
+│ than running off the edge.             │
+│                                        │
+│ 日本語のテキストも、絵文字 🙂          │
+│ も、枠からはみ出しません。             │
+╰────────────────────────────────────────╯
+
+
+the border is rounded, or ASCII where the terminal cannot draw it:
+
++- ASCII -------+
+| border: ascii |
++---------------+
++- Detected -----------------+
+| TERM=linux is read as such |
++----------------------------+

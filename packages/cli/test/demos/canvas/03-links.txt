@@ -1,0 +1,16 @@
+
+
+
+
+
+
+
+
+\u001b[8A\u001b[1mdependencies\u001b[22m                                                    \u001b[1B\u000d                                                                \u001b[1B\u000d  \u001b[4;34m\u001b]8;;https://www.npmjs.com/package/chalk\u001b\chalk\u001b[24;39m\u001b]8;;\u001b\         \u001b[90m5.6.2\u001b[39m                                           \u001b[1B\u000d  \u001b[4;34m\u001b]8;;https://www.npmjs.com/package/picocolors\u001b\picocolors\u001b[24;39m\u001b]8;;\u001b\    \u001b[90m1.1.1\u001b[39m                                           \u001b[1B\u000d  \u001b[4;34m\u001b]8;;https://www.npmjs.com/package/kleur\u001b\kleur\u001b[24;39m\u001b]8;;\u001b\         \u001b[90m4.1.5\u001b[39m                                           \u001b[1B\u000d                                                                \u001b[1B\u000d\u001b[90mdeclared in\u001b[39m \u001b[4;34m\u001b]8;;file://<root>/demos/canvas/03-links.js\u001b\demos/canvas/03-links.js\u001b[24;39m\u001b]8;;\u001b\                            \u001b[1B\u000d                                                                \u001b[8B
+this line is not a link
+
+with links      898 bytes
+without them    656 bytes
+
+a link with a control character is refused:
+  Invalid style link: control characters would end the sequence early

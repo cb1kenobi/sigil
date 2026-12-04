@@ -22,6 +22,9 @@ import { describe, expect, it } from 'vitest';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const demos = resolve(root, 'demos');
 
+/** Where what the pinned demos draw is kept, one text file each, under the path the demo has. */
+const DRAWN = resolve(dirname(fileURLToPath(import.meta.url)), 'demos');
+
 /**
  * A specifier resolved the way the *demo* resolves it, rather than the way this
  * file would.
@@ -221,14 +224,130 @@ const EXPECTED: Record<string, { code: number; stderr: RegExp }> = {
   },
 };
 
+/**
+ * The demos whose output *is* the claim, and what each of them is pinned to (SIG-777).
+ *
+ * The exit code and an empty stderr say a demo ran, and not that it drew what it is for:
+ * with the first version of SIG-392's change `demos/element/02-overlay.js` drew its menu as
+ * unstyled text on the border, `╰─openrenamedelete───╯`, and this file stayed green. So the
+ * demos about drawing, styling, layout and overlays -- the three directories whose subject
+ * that is, and the components below, each of which is a layout or an overlay -- are also
+ * compared to what they drew when it was last looked at, under `test/demos/`. A demo about
+ * behaviour is left to its exit code: what it prints is a narrative, and a narrative is
+ * not worth a diff on every edit.
+ *
+ * A component demo is in the list only if it printed the same bytes on every run of eight
+ * at once, which four that are about time did not: `39-tree`, `51-toast`, `52-tooltip` and
+ * `64-tree-list-view` each differed on some run, and a pin that fails under load is worse than
+ * none. `pnpm vitest run packages/cli/test/demos.test.ts -u` writes them again.
+ */
+const PINNED_DIRECTORIES = ['demos/canvas/', 'demos/element/', 'demos/style/'];
+
+const PINNED_COMPONENTS = new Set(
+  [
+    '03-table',
+    '14-group',
+    '17-note',
+    '21-list',
+    '27-charts',
+    '30-badge',
+    '31-rule',
+    '36-select-row',
+    '41-collapsible',
+    '47-diff',
+    '48-tabs',
+    '49-modal',
+    '54-markdown',
+    '56-panels',
+    '58-list-view',
+    '60-live-charts',
+    '61-menus',
+    '62-slider',
+    '63-data-table',
+    '66-diff-view',
+    '67-treemap',
+  ].map((name) => `demos/components/${name}.js`)
+);
+
+/** Whether a demo, by its repository path, is one whose drawing is pinned. */
+function isPinned(name: string): boolean {
+  return PINNED_DIRECTORIES.some((dir) => name.startsWith(dir)) || PINNED_COMPONENTS.has(name);
+}
+
+/** Where a pinned demo's drawing is kept. */
+function drawnFile(name: string): string {
+  return join(DRAWN, name.replace(/^demos\//u, '').replace(/\.js$/u, '.txt'));
+}
+
+/**
+ * The variables a pinned demo keeps: the few a child needs to be found, as a recording does.
+ * What it draws is not the machine's -- not its colour scheme, its terminal, its locale or
+ * whether CI said `FORCE_COLOR` -- and what is left over is `TERM`, which is the one a terminal
+ * that draws Unicode has, and which is also what makes Windows answer yes to
+ * `unicodeSupported()` where a bare environment would draw every border in ASCII.
+ */
+const KEPT = new Set([
+  'COMSPEC',
+  'PATH',
+  'PATHEXT',
+  'SYSTEMROOT',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'WINDIR',
+]);
+
+function pinnedEnvironment(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const name of Object.keys(process.env)) {
+    if (!KEPT.has(name.toUpperCase())) {
+      env[name] = undefined;
+    }
+  }
+  return { ...env, FORCE_COLOR: '0', NO_COLOR: '1', TERM: 'xterm-256color' };
+}
+
+/** Every character a reader cannot see, or a diff cannot show, but a line break and a space. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u{2800}]/gu;
+
+/**
+ * What a demo wrote, as a file that can be committed and read in a diff.
+ *
+ * - The checkout's own address is a token, as a path and as a `file:` link: `03-links.js` links
+ *   its own file, and the same demo is at another address on every machine.
+ * - A line ending is `\n`, which a pipe on Windows is not guaranteed to hand over.
+ * - What is not seen is written as an escape, which is what `sources.test.ts` holds the
+ *   repository to -- the escape that starts a colour, a carriage return, the blank braille
+ *   cell a sparkline is made of. Exact, so that the styling a demo draws is pinned along
+ *   with its characters.
+ */
+function drawn(stdout: string): string {
+  const here = root.split(sep).join('/');
+  return stdout
+    .replaceAll(pathToFileURL(root).href, 'file://<root>')
+    .replaceAll(root, '<root>')
+    .replaceAll(here, '<root>')
+    .replaceAll('\r\n', '\n')
+    .replaceAll(UNSEEN, (char) => {
+      if (char === ' ' || char === '\n') {
+        return char;
+      }
+      const code = char.codePointAt(0) ?? 0;
+      return `\\u${code.toString(16).padStart(4, '0')}`;
+    });
+}
+
 describe('running the demos', () => {
   for (const file of scripts(demos)) {
     // the keys above are written the way the repository spells a path
     const name = relative(root, file).split(sep).join('/');
     const expected = EXPECTED[name];
+    const pinned = isPinned(name);
 
-    it.concurrent(`should run ${name}`, async () => {
-      const { code, stderr, stdout } = await run(file, root);
+    // `expect` from the test's own context, since a snapshot taken by a concurrent test
+    // needs to know which test took it
+    it.concurrent(`should run ${name}`, async ({ expect }) => {
+      const { code, stderr, stdout } = await run(file, root, [], pinned ? pinnedEnvironment() : {});
 
       expect(`${stdout}${stderr}`, 'a stack reached the output').not.toMatch(STACK);
       expect(code, 'exit code').toBe(expected?.code ?? 0);
@@ -237,6 +356,28 @@ describe('running the demos', () => {
       } else {
         expect(stderr, 'nothing was expected on stderr').toBe('');
       }
+      if (pinned) {
+        await expect(drawn(stdout), 'what it drew; if it should, run with -u').toMatchFileSnapshot(
+          drawnFile(name)
+        );
+      }
     }, 45_000);
   }
+
+  it('should have a drawing for every pinned demo, and for nothing else', () => {
+    const names = scripts(demos).map((file) => relative(root, file).split(sep).join('/'));
+    const pinned = names.filter(isPinned);
+
+    // a pinned name that is not a demo is a typo, which pins nothing and says nothing
+    for (const name of PINNED_COMPONENTS) {
+      expect(names, name).toContain(name);
+    }
+    expect(pinned.length).toBeGreaterThan(30);
+    expect(
+      readdirSync(DRAWN, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name))
+        .toSorted()
+    ).toEqual(pinned.map(drawnFile).toSorted());
+  });
 });

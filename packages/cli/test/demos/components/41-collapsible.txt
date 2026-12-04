@@ -1,0 +1,78 @@
+-- as built: the stack closed, the first question open
+✖ Deploy failed
+▸ Show stack
+
+Questions
+▾ Why did it fail?
+  Run it again with --verbose to see each step.
+▸ Where do logs go?
+▸ How do I roll back?
+focus: nothing
+keys:  (none listed)
+
+-- Tab: the focus is on "Show stack", and the footer lists its keys
+✖ Deploy failed
+▸ Show stack
+
+Questions
+▾ Why did it fail?
+  Run it again with --verbose to see each step.
+▸ Where do logs go?
+▸ How do I roll back?
+focus: "Show stack"
+keys:  enter/space toggle · → open · ← close
+
+-- Enter: the stack opens
+✖ Deploy failed
+▾ Show stack
+  Error: connect ECONNREFUSED 10.0.0.4:5432
+  #0 connect (db.js:41:11)
+  #1 migrate (deploy.js:88:5)
+  #2 main (cli.js:12:3)
+
+Questions
+▾ Why did it fail?
+  Run it again with --verbose to see each step.
+▸ Where do logs go?
+▸ How do I roll back?
+focus: "Show stack"
+keys:  enter/space toggle · → open · ← close
+
+-- Left closes it; two Tabs reach "Where do logs go?", past the open answer
+✖ Deploy failed
+▸ Show stack
+
+Questions
+▾ Why did it fail?
+  Run it again with --verbose to see each step.
+▸ Where do logs go?
+▸ How do I roll back?
+focus: "Where do logs go?"
+keys:  enter/space toggle · → open · ← close
+
+-- Right: it opens, and "Why did it fail?" closes, because they share a group
+✖ Deploy failed
+▸ Show stack
+
+Questions
+▸ Why did it fail?
+▾ Where do logs go?
+  To the directory below, which is focusable:
+  ~/.cache/deploy/logs
+▸ How do I roll back?
+focus: "Where do logs go?"
+keys:  enter/space toggle · → open · ← close
+
+-- Tab: the field inside the open answer is in the ring now
+✖ Deploy failed
+▸ Show stack
+
+Questions
+▸ Why did it fail?
+▾ Where do logs go?
+  To the directory below, which is focusable:
+  ~/.cache/deploy/logs
+▸ How do I roll back?
+focus: "~/.cache/deploy/logs"
+keys:  (none listed)
+

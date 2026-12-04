@@ -1,0 +1,176 @@
+────────── at the terminal's width, links with their URLs written out ──────────
+
+Release 2.1.0
+
+The markdown release: markdown() draws a document like this one, and
+parseMarkdown() reads one. See the README
+(https://github.com/cb1kenobi/sigil#readme) or the changelog
+(https://github.com/cb1kenobi/sigil/releases).
+
+Added
+
+• A renderer for the subset a README is made of:
+
+  ◦ headings, emphasis and strong emphasis
+  ◦ lists that nest, and code spans
+
+• Tables, with their columns lined up:
+
+  Option      Default   Meaning
+  ──────────  ────────  ───────────────────────────────────
+  width       terminal  The columns to wrap at
+  hyperlinks  detected  OSC 8, or the URL after the words
+  baseUrl               What a relative link is resolved by
+
+Fixed
+
+1. A link in a pipe kept its URL out of sight.
+2. A wide character -- 日本語 -- put the columns after it out of line.
+
+Removed
+
+• ~~--legacy~~, deprecated since 1.4.[1] Use --mode instead.
+
+Still to do
+
+☒ Task lists, strikethrough and footnotes[2]
+☐ Multi-line reference definitions
+
+│ Anything the subset does not read, such as <b>raw HTML</b>, is shown the way
+│ it was written.
+
+  npm install @ttylabs/sigil
+
+────────────────────────────────────────────────────────────────────────────────
+[1] It read its configuration from the working directory, which is nowhere an
+    installed CLI can rely on.
+[2] GitHub's extensions, read by default, since GitHub is where a README is
+    written.
+
+───── at 44 columns, the table wrapped ─────
+
+Release 2.1.0
+
+The markdown release: markdown() draws a
+document like this one, and parseMarkdown()
+reads one. See the README
+(https://github.com/cb1kenobi/sigil#readme)
+or the changelog
+(https://github.com/cb1kenobi/sigil/releases
+).
+
+Added
+
+• A renderer for the subset a README is made
+  of:
+
+  ◦ headings, emphasis and strong emphasis
+  ◦ lists that nest, and code spans
+
+• Tables, with their columns lined up:
+
+  Option      Default   Meaning
+  ──────────  ────────  ────────────────────
+  width       terminal  The columns to wrap
+                        at
+  hyperlinks  detected  OSC 8, or the URL
+                        after the words
+  baseUrl               What a relative link
+                        is resolved by
+
+Fixed
+
+1. A link in a pipe kept its URL out of
+   sight.
+2. A wide character -- 日本語 -- put the
+   columns after it out of line.
+
+Removed
+
+• ~~--legacy~~, deprecated since 1.4.[1] Use
+  --mode instead.
+
+Still to do
+
+☒ Task lists, strikethrough and footnotes[2]
+☐ Multi-line reference definitions
+
+│ Anything the subset does not read, such as
+│ <b>raw HTML</b>, is shown the way it was
+│ written.
+
+  npm install @ttylabs/sigil
+
+────────────────────────────────────────────
+[1] It read its configuration from the
+    working directory, which is nowhere an
+    installed CLI can rely on.
+[2] GitHub's extensions, read by default,
+    since GitHub is where a README is
+    written.
+
+─────────────────────────────── through a theme ────────────────────────────────
+
+Release 2.1.0
+
+The markdown release: markdown() draws a document like this one, and
+parseMarkdown() reads one. See the README
+(https://github.com/cb1kenobi/sigil#readme) or the changelog
+(https://github.com/cb1kenobi/sigil/releases).
+
+Added
+
+• A renderer for the subset a README is made of:
+
+  ◦ headings, emphasis and strong emphasis
+  ◦ lists that nest, and code spans
+
+• Tables, with their columns lined up:
+
+  Option      Default   Meaning
+  ──────────  ────────  ───────────────────────────────────
+  width       terminal  The columns to wrap at
+  hyperlinks  detected  OSC 8, or the URL after the words
+  baseUrl               What a relative link is resolved by
+
+Fixed
+
+1. A link in a pipe kept its URL out of sight.
+2. A wide character -- 日本語 -- put the columns after it out of line.
+
+Removed
+
+• ~~--legacy~~, deprecated since 1.4.[1] Use --mode instead.
+
+Still to do
+
+☒ Task lists, strikethrough and footnotes[2]
+☐ Multi-line reference definitions
+
+│ Anything the subset does not read, such as <b>raw HTML</b>, is shown the way
+│ it was written.
+
+  npm install @ttylabs/sigil
+
+────────────────────────────────────────────────────────────────────────────────
+[1] It read its configuration from the working directory, which is nowhere an
+    installed CLI can rely on.
+[2] GitHub's extensions, read by default, since GitHub is where a README is
+    written.
+
+─────────────────────── with a highlighter the app wrote ───────────────────────
+
+Code blocks take the app's own highlighter. markdown() here is inline code, so
+it is not handed to it:
+
+  import { readFile } from 'node:fs/promises';
+  import { markdown } from '@ttylabs/sigil/components';
+
+  /* the app brings the grammar,
+     and the theme brings the colours */
+  const notes = await readFile('CHANGELOG.md', 'utf8');
+  console.log(markdown(notes, { highlight, width: 80 }));
+
+A language the highlighter does not know is drawn as before:
+
+  npm install @ttylabs/sigil

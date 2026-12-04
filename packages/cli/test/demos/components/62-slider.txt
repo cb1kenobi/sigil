@@ -1,0 +1,90 @@
+-- as built: nothing focused, every thumb hollow
+Volume     ━━○─────────────────────   9%
+Balance    ━━━━━━━━━━━━○─────────── center
+Speed      ━━━━━━━━○─────────────── 1.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+nothing changed yet
+keys:  (none listed)
+
+-- Tab: the volume has the focus, and its thumb fills in
+Volume     ━━●─────────────────────   9%
+Balance    ━━━━━━━━━━━━○─────────── center
+Speed      ━━━━━━━━○─────────────── 1.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+nothing changed yet
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+
+-- Right: 10%, and the readout was already wide enough for it
+Volume     ━━●─────────────────────  10%
+Balance    ━━━━━━━━━━━━○─────────── center
+Speed      ━━━━━━━━○─────────────── 1.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+volume is now 10%
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+
+-- End: 100%, and the track has not moved a column
+Volume     ━━━━━━━━━━━━━━━━━━━━━━━● 100%
+Balance    ━━━━━━━━━━━━○─────────── center
+Speed      ━━━━━━━━○─────────────── 1.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+volume is now 100%
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+
+-- Page Down twice: a tenth of the range each time
+Volume     ━━━━━━━━━━━━━━━━━━●─────  80%
+Balance    ━━━━━━━━━━━━○─────────── center
+Speed      ━━━━━━━━○─────────────── 1.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+volume is now 80%
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+
+-- Tab to the balance, and Left three times
+Volume     ━━━━━━━━━━━━━━━━━━○─────  80%
+Balance    ━━━━━━━━●───────────────    L 3
+Speed      ━━━━━━━━○─────────────── 1.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+balance is now L 3
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+
+-- Tab twice: past the disabled brightness, round to the volume
+Volume     ━━━━━━━━━━━━━━━━━━●─────  80%
+Balance    ━━━━━━━━○───────────────    L 3
+Speed      ━━━━━━━━○─────────────── 1.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+balance is now L 3
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+
+-- A press at the left of the speed track: the thumb jumps there, and it has the focus
+Volume     ━━━━━━━━━━━━━━━━━━○─────  80%
+Balance    ━━━━━━━━○───────────────    L 3
+Speed      ●─────────────────────── 0.50x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+speed is now 0.50x
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+
+-- Dragged right, then off the edge of the region: the thumb clamps at the top
+Volume     ━━━━━━━━━━━━━━━━━━○─────  80%
+Balance    ━━━━━━━━○───────────────    L 3
+Speed      ━━━━━━━━━━━━━━━━━━━━━━━● 2.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+speed is now 2.00x
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+
+-- Released out there, then moved: the drag ended, so nothing follows
+Volume     ━━━━━━━━━━━━━━━━━━○─────  80%
+Balance    ━━━━━━━━○───────────────    L 3
+Speed      ━━━━━━━━━━━━━━━━━━━━━━━● 2.00x
+Brightness ━━━━━━━━━━━━━━━━○───────  70%
+
+speed is now 2.00x
+keys:  ← less · → more · pgdn much less · pgup much more · home minimum · end maximum
+

@@ -1,0 +1,3 @@
+This demo animates and reads keys, so it needs a terminal on both sides.
+Piped, every animation collapses to its end state -- which is what you would want
+in a log: one line per thing that happened rather than one per tick.

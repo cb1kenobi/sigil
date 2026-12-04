@@ -1,0 +1,29 @@
+columns inferred from the first row:
+
+file                 size     note
+dist/index.mjs       12.4 kB  entry
+dist/ansi.mjs        4.9 kB
+dist/components.mjs  11.2 kB  lazy
+
+
+declared columns, right aligned sizes, truncated names:
+
+  File                 Size  Note
+  dist/index.mjs    12.4 kB  entry
+  dist/ansi.mjs      4.9 kB
+  dist/components…  11.2 kB  lazy
+
+
+rows as arrays, and no header:
+
+  ✔  parser      1292 tests
+  ✔  components  118 tests
+  ✖  canvas      not started
+
+
+wide characters and emoji:
+
+  Name        Language
+  index.js    English
+  日本語.js   日本語
+  🙂emoji.js  Emoji

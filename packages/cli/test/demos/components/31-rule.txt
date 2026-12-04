@@ -1,0 +1,32 @@
+a plain line, dimmed because a divider recedes:
+
+────────────────────────────────────────────
+
+with a label, which the line keeps clear of the ends:
+
+── left ────────────────────────────────────
+────────────────── center ──────────────────
+─────────────────────────────────── right ──
+
+the four line styles:
+
+────────────────── single ──────────────────
+══════════════════ double ══════════════════
+━━━━━━━━━━━━━━━━━━━ bold ━━━━━━━━━━━━━━━━━━━
+------------------ ascii -------------------
+
+a role colours the whole rule, label included:
+
+────────────────── accent ──────────────────
+───────────────── success ──────────────────
+─────────────────── warn ───────────────────
+────────────────── error ───────────────────
+
+wide characters are measured in columns, and a long label is cut:
+
+──────────────── 日本語 🙂 ─────────────────
+─ A label that is far longer than the lin… ─
+
+ASCII where the terminal cannot draw it, read out of the env it was handed:
+
+---------------- TERM=linux ----------------

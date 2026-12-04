@@ -1,0 +1,152 @@
+-- as built: two thousand packages, twelve rows of them built
+/ filter, or / from anywhere
+❯ ◯ cli-core-plus1201                     91.0k█
+  ◯ core-cli1610                          91.0k│
+  ◯ @parse/path-parse-next1536            90.9k│
+  ◯ core-log-lite1090                     90.9k│
+  ◯ @kit/kit-js1722                       90.8k│
+  ◯ color-path-lite1064                   90.8k│
+  ◯ kit-stream-utils                      90.8k│
+  ◯ @core/log-core                        90.8k│
+  ◯ parse-path-utils1163                  90.7k│
+  ◯ @log/cli-log891                       90.7k│
+  ◯ core-stream-utils                     90.7k│
+  ◯ stream-parse-plus1235                 90.7k│
+2000 shown · 0 ticked
+
+focus: the list, cursor on cli-core-plus1201
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open …
+
+-- Down, Space, Down, Space: two ticked
+/ filter, or / from anywhere
+  ◯ cli-core-plus1201                     91.0k█
+  ◯ core-cli1610                          91.0k│
+  ◉ @parse/path-parse-next1536            90.9k│
+❯ ◉ core-log-lite1090                     90.9k│
+  ◯ @kit/kit-js1722                       90.8k│
+  ◯ color-path-lite1064                   90.8k│
+  ◯ kit-stream-utils                      90.8k│
+  ◯ @core/log-core                        90.8k│
+  ◯ parse-path-utils1163                  90.7k│
+  ◯ @log/cli-log891                       90.7k│
+  ◯ core-stream-utils                     90.7k│
+  ◯ stream-parse-plus1235                 90.7k│
+2000 shown · 2 ticked
+
+focus: the list, cursor on core-log-lite1090
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open …
+
+-- three seconds of downloads: the list re-sorts, the cursor stays on its package
+/ filter, or / from anywhere
+  ◯ @cli/kit-cli                          96.2k█
+  ◯ @cli/test-cli                         92.1k│
+  ◯ cli-core-plus1201                     91.0k│
+  ◯ core-cli1610                          91.0k│
+  ◉ @parse/path-parse-next1536            90.9k│
+❯ ◉ core-log-lite1090                     90.9k│
+  ◯ @kit/kit-js1722                       90.8k│
+  ◯ color-path-lite1064                   90.8k│
+  ◯ kit-stream-utils                      90.8k│
+  ◯ @core/log-core                        90.8k│
+  ◯ parse-path-utils1163                  90.7k│
+  ◯ @log/cli-log891                       90.7k│
+2000 shown · 2 ticked
+
+focus: the list, cursor on core-log-lite1090
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open …
+
+-- Page Down twice: a page is the view less one row
+/ filter, or / from anywhere
+  ◯ @log/log-js999                        90.5k│
+  ◯ cli-kit2                              90.5k█
+  ◯ @color/color-utils1944                90.5k│
+  ◯ color-stream854                       90.4k│
+  ◯ test-glob1678                         90.3k│
+  ◯ parse-stream-x1453                    90.3k│
+  ◯ cli-glob871                           90.3k│
+  ◯ @stream/glob-stream-js957             90.2k│
+  ◯ path-glob21376                        90.2k│
+  ◯ @test/core-test1680                   90.2k│
+  ◯ glob-core-js                          90.1k│
+❯ ◯ core-lite                             90.1k│
+2000 shown · 2 ticked
+
+focus: the list, cursor on core-lite
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open …
+
+-- / and "core-x": the filter is the app's, a Computed over rankBy()
+/ core-x
+❯ ◯ core-x1400                            25.0k█
+  ◯ kit-core-x                            55.3k█
+  ◯ cli-core-x                            35.4k│
+  ◯ test-core-x                           50.8k│
+  ◯ glob-core-x                           25.9k│
+  ◯ @core/core-x                          24.1k│
+  ◯ color-core-x                           1.1k│
+  ◯ stream-core-x                         69.3k│
+  ◯ kit-core-x1402                        37.1k│
+  ◯ log-core-x1409                        35.3k│
+  ◯ path-core-x1406                       46.4k│
+  ◯ test-core-x1408                       13.6k│
+93 shown · 2 ticked
+
+focus: the filter, cursor on core-x1400
+keys:  (none listed)
+
+-- Tab, End, Space, Enter: the last match ticked and opened
+/ core-x
+  ◯ @stream/color-stream-x                61.9k│
+  ◯ @color/parse-color-x1443              49.1k│
+  ◯ color-parse-next                      73.4k│
+  ◯ color-parse-next1534                  21.8k│
+  ◯ @color/test-color-x                   18.6k│
+  ◯ @color/stream-color-x                 45.1k│
+  ◯ color-test-next                       47.3k│
+  ◯ color-stream-next                      6.3k│
+  ◯ @test/color-test-next1584             80.3k│
+  ◯ @color/test-color-next1548            75.5k│
+  ◯ @color/stream-color-next1545          88.8k█
+❯ ◉ @stream/color-stream-next1554         60.1k█
+93 shown · 3 ticked
+opened @stream/color-stream-next1554
+focus: the list, cursor on @stream/color-stream-next1554
+keys:  ↑/↓ move · space select · ctrl-a select all · enter open …
+
+-- a filter that matches nothing: the empty state
+/ zzz
+No package matches
+
+
+
+
+
+
+
+
+
+
+
+0 shown · 3 ticked
+opened @stream/color-stream-next1554
+focus: the filter, cursor on @cli/kit-cli
+keys:  (none listed)
+
+-- the filter cleared: all three ticks survived it
+/ filter, or / from anywhere
+❯ ◯ @cli/kit-cli                          96.2k█
+  ◯ @cli/test-cli                         92.1k│
+  ◯ cli-core-plus1201                     91.0k│
+  ◯ core-cli1610                          91.0k│
+  ◉ @parse/path-parse-next1536            90.9k│
+  ◉ core-log-lite1090                     90.9k│
+  ◯ @kit/kit-js1722                       90.8k│
+  ◯ color-path-lite1064                   90.8k│
+  ◯ kit-stream-utils                      90.8k│
+  ◯ @core/log-core                        90.8k│
+  ◯ parse-path-utils1163                  90.7k│
+  ◯ @log/cli-log891                       90.7k│
+2000 shown · 3 ticked
+opened @stream/color-stream-next1554
+focus: the filter, cursor on @cli/kit-cli
+keys:  (none listed)
+
