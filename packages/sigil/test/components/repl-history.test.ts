@@ -282,6 +282,27 @@ describe('createHistory() over a file', () => {
       expect(b.entries).toEqual(a.entries);
     });
 
+    it('should read a whole file again when it was replaced and kept the identity the old one had', () => {
+      // a Windows file's inode is 64 bits of its ID, and CI saw the trim's replacement answer
+      // as the file that was read (SIG-860). A file rewritten in place keeps its inode on
+      // every platform, so this is the same collision on the machine it is written on
+      const file = fileIn('sigil-history-same-inode-');
+      const a = createHistory({ file, max: 4 });
+      for (const line of ['1', '2', '3', '4']) {
+        a.add(line);
+      }
+      const before = statSync(file);
+      const lines = Array.from({ length: 6 }, (_, i) => JSON.stringify(`n${i}`));
+      writeFileSync(file, `${lines.join('\n')}\n`);
+      const after = statSync(file);
+      expect(`${after.dev}:${after.ino}`).toBe(`${before.dev}:${before.ino}`);
+      expect(after.size).toBeGreaterThan(before.size);
+
+      a.sync();
+
+      expect(a.entries).toEqual(['n2', 'n3', 'n4', 'n5']);
+    });
+
     it('should lose nothing when one writer trims while the other appends', () => {
       const file = fileIn('sigil-history-race-');
       const lines = Array.from({ length: 40 }, (_, i) => JSON.stringify(`old ${i}`));

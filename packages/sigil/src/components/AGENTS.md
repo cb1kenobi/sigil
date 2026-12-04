@@ -18472,7 +18472,8 @@ is where a schema meets it.
   waits as an append does, where a load does not. The mode is `0o600`, because a line is
   sometimes a secret. A reader keeps the offset and the inode it read to and takes
   only what was appended since -- a different inode or a shorter file is a trim by
-  somebody else and is read whole again -- which is how a second REPL hears of a line
+  somebody else and is read whole again (and so are the last bytes it read, when they are not
+  where they were: see SIG-860 below) -- which is how a second REPL hears of a line
   at its next prompt and when the history is walked or searched. **A failure is
   reported once to `onError` and the history carries on in memory**, and what the
   session holds is kept when the file cannot be read: a prompt that forgets what was
@@ -18801,6 +18802,36 @@ is where a schema meets it.
   at the end of exactly what had been read advances its offset and keeps its own line rather
   than reading the file back (a read-back's stat, open, read and close fewer an entry, and the reason a line is not
   read twice is `should not read its own line back as another writer's`).
+- **A reader checks the bytes it read, because the inode is not proof that a file is the one it read (SIG-860).**
+  `should read a whole file again after the other writer trimmed it from under it`
+  failed on the Windows jobs three times in two days, on `main`'s code and on a pull
+  request that did not touch the history, and passed on a rerun each time: `a.entries`
+  was `['2', '3', '4', 'n29']` where `['n26', 'n27', 'n28', 'n29']` was wanted, which is
+  the old reader's four entries with the new file's tail read from the old offset. That
+  can only happen when `sync()` saw the same `dev:ino` and a size not below the offset,
+  so the identity it was handed was the old file's. What is known and what is not: libuv
+  (1.52, the one in node 24) sets `st_ino` to `FILE_STAT_BASIC_INFORMATION.FileId.QuadPart`
+  -- 64 bits of a file's ID, which is all it keeps and is not unique on every Windows file
+  system -- and a file rewritten **in place** keeps its inode on every platform. Nobody
+  here has a Windows machine and the draft pull request's CI was the only loop, so the
+  reuse itself was not observed; what was reproduced is the consequence, by a rewrite in
+  place, which hands `sync()` exactly that pair on any platform. `mtime` and `birthtime`
+  were refused as the fix: NTFS stamps a file from a clock that ticks about every 15 ms,
+  and its file tunneling gives a file renamed over a name that was just replaced the
+  **old** file's creation time, so neither tells two files made a few milliseconds apart.
+  What does is the content. The reader keeps the last 64 bytes it consumed (`tail`) and
+  `sync()` reads from where they start rather than from the offset, so a file that is
+  not holding them there is read whole again exactly as a different inode is. It costs
+  nothing -- the read was happening anyway, 64 bytes earlier -- and an unchanged file is
+  still one `stat`. The limit: a replacement of exactly the same size is not looked at,
+  because there is no read to put the check in; it is noticed when the file next grows.
+  Bytes are the unit throughout now -- `load()` reads a buffer and the offset is its
+  length -- where it was the length of the decoded string re-encoded, which is the same
+  number except for a file that is not valid UTF-8. Pinned by `should read a whole file
+  again when it was replaced and kept the identity the old one had` in
+  `test/components/repl-history.test.ts`, which asserts the inode really is the same
+  before it asserts anything else.
+
 - **`writeAtomicSync()` is imported from `../config/atomic.js`, not the `config`
   entry.** The entry made the config module a chunk of its own under a 656-byte
   stub, which was a fourteenth module on `config.mjs`'s graph for a function that
