@@ -555,6 +555,63 @@ describe('DataTable()', () => {
     });
   });
 
+  describe('a width found where a row is drawn (SIG-815)', () => {
+    const many = (wide: (pid: number) => boolean): readonly Proc[] =>
+      Array.from({ length: 1000 }, (_, i) => ({
+        cpu: 0,
+        name: `p${i}`,
+        pid: i,
+        user: wide(i) ? 'a-much-longer-user' : 'root',
+      }));
+    const never = (): boolean => false;
+
+    it('should widen a column for a row a re-sort brings into view from a scrolled list', () => {
+      const rows = new State<readonly Proc[]>(many(never));
+      const sort = new State<DataTableSort | undefined>({ column: 'pid' });
+      const host = procs({ rows, sort });
+      picture(host, 60);
+      control(host).reveal(500);
+      flush();
+      picture(host, 60);
+
+      rows.set(many((pid) => pid >= 990));
+      flush();
+      sort.set({ column: 'pid', descending: true });
+      flush();
+      picture(host, 60);
+      flush();
+
+      expect(picture(host, 60)[0]).toMatch(/USER {16}/u);
+    });
+
+    it('should widen a column for one replaced row once the list is scrolled to it', () => {
+      const rows = new State<readonly Proc[]>(many(never));
+      const host = procs({ rows });
+      picture(host, 60);
+
+      rows.set(many((pid) => pid === 500));
+      flush();
+      expect(picture(host, 60)[0]).not.toMatch(/USER {16}/u);
+      control(host).reveal(500);
+      flush();
+      picture(host, 60);
+      flush();
+
+      expect(picture(host, 60)[0]).toMatch(/USER {16}/u);
+    });
+
+    it('should widen a column for a reading that came before the first layout', () => {
+      const rows = new State<readonly Proc[]>(many(never).slice(0, 20));
+      const host = procs({ rows });
+      rows.set(many((pid) => pid === 0).slice(0, 20));
+      flush();
+      picture(host, 60);
+      flush();
+
+      expect(picture(host, 60)[0]).toMatch(/USER {16}/u);
+    });
+  });
+
   describe('sorting', () => {
     it('should sort on a click on a heading: its first direction, the other way, and back as they came', () => {
       const host = procs();

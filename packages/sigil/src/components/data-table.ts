@@ -196,7 +196,7 @@ export interface DataTableProps<T, K = T> {
    * unticks them where they all are, leaving the other pages' ticks alone. Column
    * widths are measured over every row the table meets, so a page turn moves no
    * column; a row it already holds that is replaced by a wider one is measured
-   * once it is on the page shown.
+   * once it is drawn, which is at most a flush late.
    */
   paginator?: Paginator;
   /** The host box's own props: a height, a border, a class. */
@@ -584,6 +584,31 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
   let built: ListControl<K> | undefined;
   const digits = new State<readonly number[]>([]);
 
+  /**
+   * Written when a row is drawn wider than its column was measured for, which is
+   * what `measure()` could not know: it reads the view before the list has moved it.
+   */
+  const grew = new State(0);
+  /**
+   * Holds what a drawn row says about the widths: a measured column's cell wider
+   * than the widest it has held is the new widest, and the next flush lays out again.
+   * The one measurement that is of what is drawn, so it is right after any scroll,
+   * re-sort or page turn, and it costs no formatting because the row has just been
+   * asked for its cells.
+   */
+  const noteWidths = (columns: readonly Spec<T>[], cells: readonly TableCell[]): void => {
+    for (const [n, spec] of columns.entries()) {
+      const at = layout.shown[n] as number;
+      if (
+        spec.column.width === undefined &&
+        (cells[n] as TableCell).width > (widest[at] as number)
+      ) {
+        widest[at] = (cells[n] as TableCell).width;
+        untrack(() => grew.set(grew.get() + 1));
+      }
+    }
+  };
+
   /** The rows the viewport shows now, in the order the list has them; none before a layout. */
   const inView = (): readonly T[] => {
     const viewport = built?.scroll.viewport;
@@ -800,8 +825,10 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
     row: (row) => {
       const list = untrack(() => readSpecs());
       const columns = layout.shown.map((i) => list[i] as Spec<T>);
+      const cells = columns.map((spec) => cellOf(row, spec));
+      noteWidths(columns, cells);
       return tableRowView(
-        columns.map((spec) => cellOf(row, spec)),
+        cells,
         layout.widths as number[],
         columns.map((spec) => spec.column),
         gap,
@@ -825,6 +852,7 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
         return false;
       }
       const next = columns.map((spec) => cellOf(row, spec));
+      noteWidths(columns, next);
       if (next.some((cell) => cell.view)) {
         return false;
       }
@@ -837,6 +865,14 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
   });
   const control = listControl<K>(list_) as ListControl<K>;
   built = control;
+
+  // what a drawn row said about the widths, which is the one thing a draw cannot
+  // act on itself: laying out again from inside the list's own update would build
+  // the rows it is in the middle of writing
+  createEffect(() => {
+    grew.get();
+    untrack(relayout);
+  });
 
   createEffect(() => {
     sort.get();

@@ -2135,7 +2135,7 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   about 38%, `measureUncached` and `makeItem` the top of it, then the table's own
   `measure()` at about 15%.
 
-  **`measure()` is O(rows in view) on a live table now (SIG-815).** It remembered the
+  **`measure()` formats O(rows in view) on a live table now (SIG-815).** It remembered the
   row objects it had measured, and a reading replaces every one, so it formatted a
   thousand cells a frame; it remembers the rows' keys and measures a row it has not
   met and the rows on screen, which the entry under "A data table" in `src/components`
