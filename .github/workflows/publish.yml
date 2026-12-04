@@ -134,6 +134,13 @@ jobs:
       - name: Install zsh
         run: sudo apt-get update && sudo apt-get install -y zsh
 
+      # `hung-up-terminal.test.ts` fails on CI without a bun, which opens its pty:
+      # the same step, and the same pin, as in `test.yml` (SIG-858)
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
       # publishing is irreversible, so the suite runs here too rather than
       # trusting that the commit was green when it was merged
       - name: Test
