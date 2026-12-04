@@ -511,6 +511,23 @@ for (const [syntax, root] of [
         expect(copied.split('\n')[1]).toBe('writ');
       });
 
+      it('should copy only for the release that ends a drag', async () => {
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        await chat.say('write me some code');
+        for (let i = 0; i < 20 && !chat.rows().some((r) => r.includes('write me some code')); i++) {
+          await chat.press(wheel('up', 20, 10));
+        }
+        const y = chat.rows().findIndex((row) => row.includes('write me some code'));
+        const x = (chat.rows()[y] ?? '').indexOf('write me some code');
+        await chat.press(...drag({ x, y }, { x: x + 4, y }));
+        expect(chat.term.screen.clipboard).toHaveLength(1);
+
+        // a release no press of ours began, and one whose press had shift held
+        await chat.press(`${ESC}[<0;${x + 1};${y + 1}m`);
+        await chat.press(`${ESC}[<4;${x + 1};${y + 1}M`, `${ESC}[<0;${x + 1};${y + 1}m`);
+        expect(chat.term.screen.clipboard, 'the selection is not copied again').toHaveLength(1);
+      });
+
       it('should leave the header out of what a drag copies', async () => {
         const chat = await mount(root, { mouse: true, rows: 24 });
         await chat.press(...drag({ x: 0, y: 0 }, { x: 30, y: 0 }));

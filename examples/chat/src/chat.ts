@@ -79,8 +79,8 @@ export const appOptions: { keyboard: true; quitKey: false } = {
  * The mouse is reported, so the terminal no longer selects text itself, and a conversation is
  * text somebody copies out of: this is the app doing it instead. A drag is a selection, an
  * alt-drag a rectangle, and the copy happens on release rather than on a key -- Ctrl-C is the
- * quit, Ctrl-Shift-C reaches the app as the same byte without the Kitty protocol, and every other
- * chord is one the line editor reads. Release is what a terminal's own "copy on select" does,
+ * quit, Ctrl-Shift-C reaches the app as the same byte without the Kitty protocol, and the line
+ * editor reads most of the rest. Release is what a terminal's own "copy on select" does,
  * and it leaves nothing to learn. `keys: false` leaves Shift-arrow to the line editor, which
  * has the focus and owns it.
  *
@@ -96,13 +96,20 @@ export function selectWithMouse(app: App): void {
     return;
   }
   const selection = enableSelection(app.view, input, { keys: false });
+  // whether an unshifted left press is down, so that only the release that ends a drag copies: a
+  // release with no press behind it -- shift let go mid-click, a press outside the window -- would
+  // otherwise copy whatever an earlier drag left selected
+  let pressed = false;
   input.onMouse((event) => {
-    // shift is the terminal's own override where it works, and `enableSelection()` leaves it alone
-    if (event.shift) {
-      return;
-    }
-    if (event.kind === 'mouseup' && event.button === 'left' && selection.current !== undefined) {
-      selection.copy();
+    if (event.kind === 'mouseup' && event.button === 'left') {
+      const ended = pressed;
+      pressed = false;
+      // shift is the terminal's own override where it works, and `enableSelection()` leaves it alone
+      if (ended && !event.shift && selection.current !== undefined) {
+        selection.copy();
+      }
+    } else if (event.kind === 'mousedown' && event.button === 'left') {
+      pressed = !event.shift;
     }
   });
 }

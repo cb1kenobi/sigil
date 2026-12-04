@@ -22,8 +22,9 @@ app, it stops doing its own text selection, and copying what a command printed i
 of why you keep a transcript -- so with `--mouse` the app selects for itself: a drag
 selects, and letting go copies it to the clipboard, and an alt-drag selects a rectangle.
 The copy is an OSC 52 sequence, which the terminal has to accept: iTerm2 asks for
-"Applications in terminal may access clipboard" in Settings, Profiles, Terminal, and tmux
-needs `set -g set-clipboard on`. The header and the help pane are not selectable. There is
+"Applications in terminal may access clipboard" in its settings, and tmux
+needs `set -g set-clipboard on`. The header and the help pane's text are not selectable. A dialog open over the
+screen takes the mouse, so the F1 help cannot be selected. There is
 no answer to a copy, so nothing says whether it arrived. In iTerm2 alt-drag is the
 terminal's own selection, which is what option does there, and it never reaches the app.
 

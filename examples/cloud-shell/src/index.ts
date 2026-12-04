@@ -13,7 +13,7 @@
 //
 // The mouse is off, as the log browser's is: a terminal that reports the mouse stops
 // selecting text, and a transcript is text somebody copies out of. `--mouse` turns it on, for the
-// wheel.
+// wheel, and a drag then selects and copies in the terminal's place (SIG-856).
 import { App, stylesheet } from './root.tsx';
 import { appOptions, selectWithMouse } from './shell.ts';
 import { runApp } from '@ttylabs/sigil/app';

@@ -449,6 +449,20 @@ for (const [syntax, root] of [
         expect(copied?.at(-1)).toBe('acme');
       });
 
+      it('should copy only for the release that ends a drag', async () => {
+        const shell = await mount(root, { mouse: true, rows: 24 });
+        await shell.submit('storage buckets list');
+        const at = find(shell, 'acme-assets');
+        const { x, y } = at;
+        await shell.press(...drag(at, { x: x + 4, y }));
+        expect(shell.term.screen.clipboard).toHaveLength(1);
+
+        // a release no press of ours began, and one whose press had shift held
+        await shell.press(`${ESC}[<0;${x + 1};${y + 1}m`);
+        await shell.press(`${ESC}[<4;${x + 1};${y + 1}M`, `${ESC}[<0;${x + 1};${y + 1}m`);
+        expect(shell.term.screen.clipboard, 'the selection is not copied again').toHaveLength(1);
+      });
+
       it('should leave the header and the help pane out of what a drag copies', async () => {
         const shell = await mount(root, { mouse: true, rows: 24 });
         await shell.press(...drag({ x: 0, y: 0 }, { x: 30, y: 0 }));
