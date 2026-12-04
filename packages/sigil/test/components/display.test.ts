@@ -1,7 +1,7 @@
 import { mountLive } from '../../src/components/mount.js';
 import { createProgress, renderBar } from '../../src/components/progress.js';
 import { createSpinner, DOTS, LINE } from '../../src/components/spinner.js';
-import { table, tableView, tableWidths } from '../../src/components/table.js';
+import { table, tableView } from '../../src/components/table.js';
 import { box, renderToString, text } from '../../src/element/index.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { stringWidth } from '../../src/width/index.js';
@@ -653,20 +653,10 @@ describe('tableView()', () => {
     expect(renderToString(element, { width })).to.equal('a  b');
   });
 
-  // a column's width was `Math.max(heading, ...cells)`, which puts every row on
-  // the stack as an argument and threw `RangeError: Maximum call stack size
-  // exceeded` past about 124,000 rows on a main thread. A million, because a
-  // vitest worker has four times that stack; the whole of `tableView()` is run on a
-  // real main thread with a small stack in `data-sized.test.ts`
-  it('should measure a column over more rows than a call has room for arguments', () => {
-    const cells = Array.from({ length: 1_000_000 }, (_, i) => [
-      { text: '', width: i === 123_456 ? 9 : 1 },
-    ]);
-
-    expect(tableWidths(['heading'], cells, [{}], true)).to.deep.equal([9]);
-    expect(tableWidths(['heading'], cells, [{}], false)).to.deep.equal([9]);
-    expect(tableWidths(['a much longer heading'], cells, [{}], true)).to.deep.equal([21]);
-  });
+  // a column's width was `Math.max(heading, ...cells)`, which threw past about 124,000
+  // rows on a main thread. Its test is in `data-sized.test.ts`, on a main thread with a
+  // small stack (SIG-861): a vitest worker spreads four times as many, so it took a
+  // million cells here
 });
 
 describe('tableView() and the level it was built at', () => {

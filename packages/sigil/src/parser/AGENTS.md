@@ -2632,6 +2632,38 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   about 7,900 links. They need their own answer -- a smaller size, or a count --
   and the signals' sizing is that subsystem's to decide.
 
+  **The ones under 3x were converted, round two (SIG-861), at the ratio Windows
+  has shown, which is 41 and not 16** -- and it is a count or a smaller size in
+  every case, with no limit raised. `held-limit.test.ts` still counts what the
+  router examines but over 200,000 characters of a control string and 16 limits
+  of an `ESC` run, where a quadratic is still a hundred times the bound and more
+  than seven times it. `DEEP` in `deep-chain.test.ts` is 30,000, which is nearly
+  four times the 7,900 that overflows a worker, and 6,000 fails nine of its tests.
+  The two bar-chart growth ratios are counts of the bars a chart _reads_ out of
+  16,000 and 128,000 through a `Proxy` over the array -- 20 at both widths and
+  1,000 at both heights. The line chart's scale and a table column's width
+  (`display.test.ts`) are cases of `data-sized.test.ts`'s small-stack child
+  instead of a million values in a worker, and the million-edit diff of
+  `config-yaml`'s `write.test.ts` is the widest `push()` over 20,000, a spy of its
+  own that is narrower than `observeArrays()` because that file is outside the
+  package's `rootDir`: `tsc` refuses the import (TS6059), and `editsFor()` appends
+  with nothing but `push()`. Each was sabotaged: the cut removed from the held read, the resume taken
+  out of the held string, `Math.min(...found)` in the line chart's scale,
+  `Math.max(heading, ...cells)` in a column, and `push(...editsFor())` in the
+  diff, each failing only what it should. The two timeouts on Windows were
+  processes and not data: `diff-lines-patch.test.ts` made a repository, and so
+  four `git`s and a `git diff`, for every selection it staged, 21 spawns for the
+  one test that timed out; it makes one and copies the index file for each
+  selection (`GIT_INDEX_FILE`), which costs no process, and reads `rest` only
+  where a test asks, so that test is 10. `new-tui.test.ts` made the same
+  `sigil new demo --yes` three times -- a node stripping the types off the CLI's
+  source, about 0.8 s of CPU, mostly loading modules -- and makes it once, in
+  whichever test reaches it first. What was not done is a compile cache for
+  those children: `NODE_COMPILE_CACHE` in a `tempDir()` took a spawn from about
+  1.0 s to 0.7 s on a loaded machine, which is less than the dedupe and turns the
+  cache on for a process that reads it, against "Disabling was chosen over
+  redirecting" in `src/testing/AGENTS.md`.
+
 ### An environment variable on a negated flag is read through the negation
 
 - **`NO_COLOR=1` on `'--no-color': { env: 'NO_COLOR' }` is `color: false`.**

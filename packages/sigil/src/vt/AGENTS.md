@@ -203,6 +203,11 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   there are indices -- would sweep to no purpose on every new link, which took about
   6 s for the same 100,000, so a sweep that leaves fewer than 256 slots of room under the limit has the next 4,096 new links
   taken without one; the link that finds no room is still drawn unlinked, as before.
+  The test for it counts the sweeps and does not time them (SIG-869): a sweep
+  reads `link` off every line of the history, and nothing else the writes do reaches
+  the oldest of them, so a getter on that one line is a counter -- 100,001 where the
+  hold-off is taken out, and at most 25 with it, for 100,000 new links over a table
+  that is full. It was a bound of 2.5 s on the clock and took 2,517 ms on a CI runner.
   What a sweep does not do is run before the table is big: entries are held until the
   first 4,096 are used, which is the memory cost: a few hundred kilobytes for ordinary targets, and at worst 4,096 of the 8 KiB an OSC may be.
 - **Synchronized output is the emulator's flag and the view's wait** (SIG-827).

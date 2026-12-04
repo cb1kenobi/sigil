@@ -498,10 +498,29 @@ function run(dir: string, ...argv: string[]) {
   );
 }
 
+/**
+ * `sigil new demo --yes` and nothing else, run once for the file and shared by what
+ * asks about it (SIG-861). Each run is a node loading a CLI whose source it has to
+ * strip the types from -- about 0.8 s of CPU on a laptop and most of it module
+ * loading -- and three tests made the very same one. On a Windows runner under load
+ * two of them ran past 10 s in a row, so what is asked of a command line that is
+ * the same is asked of one run of it, made by whichever test reaches it first.
+ */
+const bare = ((): (() => { dir: string; ran: ReturnType<typeof run> }) => {
+  let result: { dir: string; ran: ReturnType<typeof run> } | undefined;
+  return () => {
+    if (result === undefined) {
+      const dir = tempDir('sigil-new-tui-');
+      result = { dir, ran: run(dir, 'demo', '--yes') };
+    }
+    return result;
+  };
+})();
+
 describe('the flags', () => {
   it('should write no full-screen app under --yes alone', () => {
-    const dir = tempDir('sigil-new-tui-');
-    expect(run(dir, 'demo', '--yes').status).toBe(0);
+    const { dir, ran } = bare();
+    expect(ran.status).toBe(0);
 
     expect(existsSync(join(dir, 'demo', 'src', 'ui'))).toBe(false);
   });
@@ -549,16 +568,22 @@ describe('the flags', () => {
       ran.stdout.indexOf('npm run dev -- --help')
     );
     // and not when there is no app to have a syntax
-    expect(run(tempDir('sigil-new-tui-'), 'demo', '--yes').stdout).not.toContain('build-free');
+    expect(bare().ran.stdout).not.toContain('build-free');
   });
 
   it.each([
     { flags: ['--lang', 'ts'], language: 'ts', what: 'with --lang ts' },
-    { flags: [], language: 'ts', what: 'under --yes alone' },
+    { flags: undefined, language: 'ts', what: 'under --yes alone' },
     { flags: ['--lang', 'js'], language: 'js', what: 'with --lang js' },
   ])('should write $language $what', ({ flags, language }) => {
-    const dir = tempDir('sigil-new-tui-');
-    expect(run(dir, 'demo', '--yes', ...flags).status).toBe(0);
+    const { dir, ran } =
+      flags === undefined
+        ? bare()
+        : (() => {
+            const own = tempDir('sigil-new-tui-');
+            return { dir: own, ran: run(own, 'demo', '--yes', ...flags) };
+          })();
+    expect(ran.status).toBe(0);
 
     expect(existsSync(join(dir, 'demo', 'src', `index.${language}`))).toBe(true);
     expect(existsSync(join(dir, 'demo', 'tsconfig.json'))).toBe(language === 'ts');

@@ -4,6 +4,28 @@ import { absent, file, read } from './helpers.js';
 import { createConfigSync } from '@ttylabs/sigil/config';
 import { describe, expect, it } from 'vitest';
 
+/**
+ * The widest argument list `Array.prototype.push` is called with while `run` runs,
+ * which is the size of a spread into it: `push(...edits)` is every edit at once.
+ *
+ * Narrower than `observeArrays()` in `packages/sigil/test/`, which counts every method
+ * a spread feeds, because that file is outside this package's `rootDir` and a test here
+ * cannot import it; `editsFor()` appends with `push()` and nothing else.
+ */
+function widestPush<T>(run: () => T): { result: T; widest: number } {
+  const original = Array.prototype.push;
+  let widest = 0;
+  Array.prototype.push = function (this: unknown[], ...items: unknown[]): number {
+    widest = Math.max(widest, items.length);
+    return original.apply(this, items);
+  };
+  try {
+    return { result: run(), widest };
+  } finally {
+    Array.prototype.push = original;
+  }
+}
+
 describe('writing a value back', () => {
   /** A config over one YAML layer. */
   const over = (path: string) => createConfigSync({ layers: [{ name: 'u', store: yaml(path) }] });
@@ -105,16 +127,25 @@ flow: {x: 1, y: 2}
       ]);
     });
 
-    it('should diff a list of a million changed elements, which threw RangeError', () => {
+    it('should diff a list of changed elements without spreading its edits, which threw', () => {
       // each level returned its own list and its parent spread it into `push()`,
       // which puts every edit on the call stack as an argument: an app's main
-      // thread threw past about 124,000. A million, because this file runs in a
-      // worker whose stack is four times as large and passed at 200,000
-      const n = 1_000_000;
-      const edits = editsFor(
-        { a: { list: Array.from({ length: n }, () => 0) } },
-        { a: { list: Array.from({ length: n }, () => 1) } }
+      // thread threw past about 124,000, and this file runs in a worker whose stack
+      // is four times as large. A million of them cost 252 ms on a laptop, which is
+      // under three times of headroom on a Windows runner, so what is asserted is the
+      // widest argument list an array method was called with (SIG-861): one edit at a
+      // time here, and the whole list for a spread. What it does not see is a spread
+      // into anything but `push()`
+      const n = 20_000;
+      const { result: edits, widest } = widestPush(() =>
+        editsFor(
+          { a: { list: Array.from({ length: n }, () => 0) } },
+          { a: { list: Array.from({ length: n }, () => 1) } }
+        )
       );
+      // more than nothing, or a wrapper that saw no call would pass
+      expect(widest).toBeGreaterThan(0);
+      expect(widest).toBeLessThan(100);
       expect(edits).toHaveLength(n);
       expect(edits[0]).toStrictEqual({ at: ['a', 'list', '0'], drop: false, value: 1 });
       expect(edits[n - 1]).toStrictEqual({

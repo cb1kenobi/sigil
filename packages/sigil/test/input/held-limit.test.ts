@@ -75,13 +75,13 @@ describe('a held key sequence that keeps growing', () => {
 
   it('should be read in work linear in its length, for a run of ESC', () => {
     const { feed, stop } = recording();
-    const total = HELD_LIMIT * 64;
+    const total = HELD_LIMIT * 16;
     const examined = feedRun(feed, ESC.repeat(total));
     stop();
 
     // every read measures what is held plus what it brought, and what is held
     // is cut at the limit, so no read costs more than that. Quadratic is
-    // total / READ / 2 times total, which is thirty-two times this
+    // total / READ / 2 times total, which is more than seven times this
     const reads = total / READ;
     expect(examined).toBeLessThanOrEqual(reads * (HELD_LIMIT + READ));
     expect(examined).toBeLessThan((total * total) / READ / 8);
@@ -89,7 +89,7 @@ describe('a held key sequence that keeps growing', () => {
 
   it('should be read in work linear in its length, for a CSI parameter run', () => {
     const { feed, stop } = recording();
-    const total = HELD_LIMIT * 64;
+    const total = HELD_LIMIT * 16;
     const examined = feedRun(feed, `${ESC}[${'1'.repeat(total)}`);
     stop();
 
@@ -100,7 +100,7 @@ describe('a held key sequence that keeps growing', () => {
 
   it('should cost twice the work for twice the run, not four times', () => {
     const scale = (run: (n: number) => string): number[] =>
-      [HELD_LIMIT * 16, HELD_LIMIT * 32].map((n) => {
+      [HELD_LIMIT * 8, HELD_LIMIT * 16].map((n) => {
         const { feed, stop } = recording();
         const examined = feedRun(feed, run(n));
         stop();
@@ -196,12 +196,12 @@ describe('a held key sequence that keeps growing', () => {
 
     it.each(introducers)('should be searched in work linear in its length, for a %s', (_, open) => {
       const { feed, stop } = recording();
-      const total = 1_000_000;
+      const total = 200_000;
       const examined = feedRun(feed, open + 'A'.repeat(total));
       stop();
 
       // each read looks through what it brought and one byte of what was held.
-      // Quadratic is total / READ / 2 times total, which is five hundred times this
+      // Quadratic is total / READ / 2 times total, which is a hundred times this
       const reads = Math.ceil((total + open.length) / READ);
       expect(examined).toBeLessThanOrEqual(reads * (READ + 1) + open.length * 4);
       expect(examined).toBeLessThan(total * 2);
@@ -350,7 +350,7 @@ describe('a held key sequence that keeps growing', () => {
       });
       try {
         const { feed, stop } = recording();
-        const total = 1_000_000;
+        const total = 200_000;
         feedRun(feed, `${ESC}]52;c;${'A'.repeat(total)}`);
         stop();
         // the end of what was held and the read, which is the read and five bytes
@@ -386,7 +386,7 @@ describe('a held key sequence that keeps growing', () => {
     });
 
     it('should cost twice the work for twice the payload, with a query outstanding', () => {
-      const scale = [HELD_LIMIT * 16, HELD_LIMIT * 32].map((n) => {
+      const scale = [HELD_LIMIT * 8, HELD_LIMIT * 16].map((n) => {
         const { terminal } = createTestTerminal();
         const input = createInput({ root: box({}), terminal });
         void input.query({ timeout: 5000, until: () => false, write: `${ESC}]52;c;?\u0007` });
