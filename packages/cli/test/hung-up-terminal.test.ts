@@ -1,4 +1,5 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { whichSync } from '@ttylabs/sigil/which';
+import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -20,71 +21,29 @@ import { describe, expect, it } from 'vitest';
  *
  * A real pty needs `openpty(3)`, which node has no way to ask for and this
  * repository takes no dependency to get (see "`runOnTerminal()` spawns the real
- * program" in `packages/sigil/src/testing/AGENTS.md`). Python's `os.openpty()` is
- * what ships on every machine this suite runs on except Windows, so the harness is
- * a few lines of it, run with `-I` so nothing in the working directory is loaded.
- * The test is skipped where there is no `python3` that can open one, and on
- * Windows, which has no pty of this kind.
+ * program" in `packages/sigil/src/testing/AGENTS.md`). Bun's `Bun.spawn({ terminal })`
+ * is what opens one, so the test spawns `bun` on `fixtures/hang-up.mjs`, which
+ * starts the app on a pty, closes the pty under it and reports back as JSON. That
+ * is Python's `os.openpty()` before SIG-858, which the repository no longer holds
+ * anywhere. The test is skipped where there is no `bun` and on Windows, which has
+ * no pty of this kind.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'main-output', 'app.mjs');
+const harness = join(here, 'fixtures', 'hang-up.mjs');
+
+/** The `bun` the harness runs under, if there is one and a pty can exist here at all. */
+const bun = process.platform === 'win32' ? undefined : whichSync('bun');
 
 /**
- * Starts `node app ticks` with stdout the slave end of a pty and stderr a pipe,
- * waits for its first line, closes the master end, and reports how it ended.
+ * Runs the harness and resolves with the app's exit code and what it wrote to
+ * stderr. The harness runs `node app ticks` with its stdout on a pty, closes the
+ * pty once the app has said it is running, and collects how it ended.
  */
-const HARNESS = `
-import os, sys
-master, slave = os.openpty()
-err_r, err_w = os.pipe()
-pid = os.fork()
-if pid == 0:
-    os.close(master)
-    os.close(err_r)
-    os.dup2(slave, 1)
-    os.dup2(err_w, 2)
-    os.execv(sys.argv[1], sys.argv[1:])
-os.close(slave)
-os.close(err_w)
-seen = b''
-while b'ready' not in seen:
-    try:
-        chunk = os.read(master, 4096)
-    except OSError:
-        # Linux says EIO, not end of file, once the slave side is closed
-        break
-    if not chunk:
-        break
-    seen += chunk
-os.close(master)
-err = b''
-while True:
-    chunk = os.read(err_r, 4096)
-    if not chunk:
-        break
-    err += chunk
-_, status = os.waitpid(pid, 0)
-# os.waitstatus_to_exitcode() is 3.9 and later, and this is not worth a version floor
-code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
-sys.stdout.write(str(code) + '\\n' + err.decode())
-`;
-
-/** Whether this machine can open a pty from Python, which is the whole of what the harness needs. */
-function canOpenPty(): boolean {
-  if (process.platform === 'win32') {
-    return false;
-  }
-  const probe = spawnSync('python3', ['-I', '-c', 'import os; os.close(os.openpty()[0])'], {
-    stdio: 'ignore',
-  });
-  return probe.status === 0;
-}
-
-/** Runs the harness and resolves with the app's exit code and what it wrote to stderr. */
 function hangUp(args: string[]): Promise<{ code: number; stderr: string }> {
   return new Promise((settle, fail) => {
-    const child = spawn('python3', ['-I', '-c', HARNESS, process.execPath, app, ...args], {
+    const child = spawn(bun!, [harness, process.execPath, app, ...args], {
       env: { ...process.env, NODE_NO_WARNINGS: '1' },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -99,26 +58,32 @@ function hangUp(args: string[]): Promise<{ code: number; stderr: string }> {
       clearTimeout(timer);
       fail(error);
     });
-    child.on('close', () => {
+    child.on('close', (status) => {
       clearTimeout(timer);
-      const [code, ...rest] = out.split('\n');
-      settle({ code: Number(code), stderr: rest.join('\n') });
+      try {
+        settle(JSON.parse(out) as { code: number; stderr: string });
+      } catch {
+        fail(new Error(`the harness exited ${status} and said: ${out}`));
+      }
     });
   });
 }
 
 /**
  * Whether the test runs. Windows has no pty of this kind and is skipped. Anywhere
- * else a machine with no usable `python3` is skipped too -- except on CI, where
- * the only end-to-end proof of this going quiet is a test that fails rather than
- * one that is not there.
+ * else a machine with no `bun` is skipped too -- except on CI, where the only
+ * end-to-end proof of this going quiet is a test that fails rather than one that
+ * is not there.
  */
-const available = canOpenPty();
+const available = bun !== undefined;
 const mustRun = process.platform !== 'win32' && process.env.CI !== undefined;
 
 describe.skipIf(!available && !mustRun)('an app whose terminal hung up under it', () => {
-  it('should have a python3 that can open a pty', () => {
-    expect(available, 'no python3 here can open a pty, so the hang-up cannot be tested').toBe(true);
+  it('should have a bun that can open a pty', () => {
+    expect(
+      available,
+      'no bun here, so a pty cannot be opened and the hang-up cannot be tested'
+    ).toBe(true);
   });
 
   it('should finish and exit 0 rather than die with write EIO', async () => {

@@ -1340,3 +1340,31 @@ describe('forgetting an unmounted element', () => {
     expect(it.tick(0).styles.get(child)?.width).toEqual(cells(10));
   });
 });
+
+describe('forgetting a subtree too deep to recurse over', () => {
+  interface Node {
+    readonly children?: readonly Node[];
+    name: string;
+  }
+
+  it('should forget every level of it', () => {
+    // far past where a call per level gives out -- about 50,000 levels once warm, in
+    // the worker these run in -- so this fails with a `RangeError` if `forget()`
+    // recurses (SIG-776). Read through a transition, as the test
+    // above does: a base nobody kept animates nothing
+    const from = declare({ transition: 'width 100ms linear', width: '10' });
+    const to = declare({ transition: 'width 100ms linear', width: '20' });
+    const it = new Animator<Node>(cascade());
+    const leaf: Node = { name: 'leaf' };
+    let root = leaf;
+    for (let level = 1; level < 100_000; level++) {
+      root = { children: [root], name: 'box' };
+    }
+
+    it.observe(leaf, from, 0);
+    it.forget(root);
+
+    it.observe(leaf, to, 0);
+    expect(it.tick(0).styles.size).toBe(0);
+  });
+});

@@ -160,7 +160,8 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   what stops it; both are pinned, the second by a paste, since a suite that stays
   green with a guard deleted is a suite that says the guard is decoration.
 - **A capability reply inside a bracketed paste is content, deliberately.**
-  `flushPaste()` dispatches without consulting `takeReply()`, so
+  `flushPaste()` dispatches without consulting the reply decoder (`take()` in
+  `input/replies.ts`), so
   `PASTE_START ESC ] 11 ; rgb:... BEL PASTE_END` puts the payload in the answer.
   That is right twice over: what is between the markers is content by definition,
   and the ordinary way to meet those bytes is a user pasting text that happens to
@@ -305,7 +306,7 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   the last query was the obvious answer and is refused: "the probe is over" has to
   mean something, and an open-ended grace period is Alt-] lost permanently. A
   _whole_ reply arriving after the probe is still dropped rather than typed, because
-  `takeReply()` claims one whether or not anybody asked.
+  `take()` (`input/replies.ts`) claims one whether or not anybody asked.
 - **A reply split _mid-payload_ after the probe settled waits on the query
   deadline, for control strings only (SIG-403).** The entry above is a split at the
   introducer; this is the one after it, which the framing cannot reach either and
@@ -345,13 +346,13 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   multiplexer that answers XTVersion for itself, or any terminal that reorders, can
   put the DA1 _in front of_ another reply in the same chunk. A probe that settled on
   the spot had stopped collecting by the time the next key was routed, and
-  `takeReply()` drops a reply either way, so the version was thrown away rather
-  than read. `satisfied` holds them and `settleSatisfied()` runs after the decode
-  loop, which costs nothing and is what "matched by shape rather than by position"
-  was supposed to mean in the first place. It also removed a `clearTimeout()`:
-  settling inside the routing armed a key timer that `armExpiry()` then assigned
-  over, orphaning it, and with the settle deferred nothing can arm one before
-  `armExpiry()` runs.
+  `take()` (`input/replies.ts`) drops a reply either way, so the version was
+  thrown away rather than read. `satisfied` (in `createReplies()`) holds them and
+  `settleSatisfied()` runs after the decode loop, which costs nothing and is what
+  "matched by shape rather than by position" was supposed to mean in the first
+  place. It also removed a `clearTimeout()`: settling inside the routing armed a
+  key timer that `armExpiry()` then assigned over, orphaning it, and with the
+  settle deferred nothing can arm one before `armExpiry()` runs.
 - **Except a handler that calls `feed()` can, which made that last clause false
   until SIG-112 measured it.** `keys()` is re-entered by a `feed()` from inside
   the routing -- an ordinary `bind()` handler is enough and no sequence is
@@ -511,3 +512,23 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   itself is unchanged by default: it gained the `streamFirst` option and nothing
   else. Covered by `size` in
   `test/terminal/terminal.test.ts`, which pins both streams.
+- **The keyboard mode is on the restore list, and it follows the alternate screen
+  (SIG-854).** `enableKeyboardProtocol()` writes `CSI > 1 u` and is the loudest entry
+  after the mouse: a shell left with it pushed is sent Ctrl-C as `CSI 99 ; 5 u`, which
+  the line discipline never turns into SIGINT. It is called only after the terminal
+  has answered `CSI ? u` (`queryKeyboard()`, driven by `InputOptions.keyboard`), never
+  speculatively. The terminal keeps a stack of modes **per screen**, so what was asked
+  for is a flag and what is written is per screen: `syncKeyboard()` makes the screen
+  that is showing agree with the flag, and nothing ever writes to the other one, because
+  a pop there takes an entry somebody else pushed and leaves ours. The alternate screen
+  is popped before it is left and pushed on each entry, so a mode is never left behind
+  on a screen that was left and a new one never starts without it. A `runApp()` canvas
+  that a prompt evicts does **not** come back (`begin()` refuses for good once evicted),
+  so for an app the sequence is one push and one pop on the alternate screen and the
+  re-entry is for a caller that leaves and enters it itself -- found by a probe in
+  review, which is also why there is no `runApp()` test of it. The main screen is **not** pushed when the alternate one goes:
+  an app that is ending would write a push and a pop for nothing, and what shows there is
+  a prompt, which reads either encoding. A pop the other screen was owed -- asked for on
+  main, taken back while the alternate screen was up -- is paid by `leaveAltScreen()`,
+  and `restore()` pays whatever is left. Covered by `the keyboard protocol (SIG-854)`
+  in `test/terminal/terminal.test.ts`.

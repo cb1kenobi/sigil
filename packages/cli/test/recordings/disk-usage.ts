@@ -122,6 +122,7 @@ export const diskUsage: Script = {
     await rec.press(KEYS.enter);
     rec.expect('Map: ');
     await rec.hold(1800);
+    rec.poster();
     await rec.press(KEYS.backspace);
     await rec.hold(1200);
     // the map has the focus: its arrows move to the next tile

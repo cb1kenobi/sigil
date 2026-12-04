@@ -9,6 +9,7 @@
  * of.
  */
 
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { createContext, type Context } from '@ttylabs/sigil/renderer';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -56,18 +57,20 @@ export function createWorkspace(root: string = process.cwd()): Workspace {
     read(path) {
       const size = statSync(path).size;
       if (size > MAX_BYTES) {
-        throw new Error(`${path} is ${Math.round(size / 1024 / 1024)} MiB, past the 8 MiB limit`);
+        throw new CLIError(
+          `${path} is ${Math.round(size / 1024 / 1024)} MiB, past the 8 MiB limit`
+        );
       }
       const bytes = readFileSync(path);
       if (bytes.includes(0)) {
-        throw new Error(`${path} is a binary file`);
+        throw new CLIError(`${path} is a binary file`);
       }
       try {
         // fatal, so a byte that is not UTF-8 refuses the file rather than becoming
         // U+FFFD; and the BOM kept in the text, so a save writes it back
         return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
       } catch {
-        throw new Error(`${path} is not UTF-8`);
+        throw new CLIError(`${path} is not UTF-8`);
       }
     },
     write(path, text) {

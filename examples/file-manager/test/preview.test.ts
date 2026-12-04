@@ -166,6 +166,55 @@ describe('a preview', () => {
     expect(opened).toStrictEqual([]);
   });
 
+  it('should hand its signal to the read, and reject with its reason when it fires', async () => {
+    const root = tempDir();
+    write(root, { 'a.txt': 'alpha\n' });
+    const controller = new AbortController();
+    let given: AbortSignal | undefined;
+    const waiting: Files = {
+      ...files,
+      read: (_path, _limit, signal) => {
+        given = signal;
+        return new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      },
+    };
+    const pending = readPreview(waiting, await entryOf(root, 'a.txt'), {
+      hidden: false,
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(given).toBe(controller.signal);
+    const reason = new Error('overtaken');
+    controller.abort(reason);
+    // the read's own error would be a note about a file that is fine: the answer
+    // for a signal that fired is that it fired
+    await expect(pending).rejects.toBe(reason);
+  });
+
+  it('should read nothing at all for a signal that has already fired', async () => {
+    const root = tempDir();
+    write(root, { 'a.txt': 'alpha\n' });
+    const opened: string[] = [];
+    const watching: Files = {
+      ...files,
+      read: (path, limit, signal) => {
+        opened.push(path);
+        return files.read(path, limit, signal);
+      },
+    };
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      readPreview(watching, await entryOf(root, 'a.txt'), {
+        hidden: false,
+        signal: controller.signal,
+      })
+    ).rejects.toThrow();
+    expect(opened).toStrictEqual([]);
+  });
+
   it('should say why a directory cannot be read rather than throw', async () => {
     const root = tempDir();
     const gone: Entry = {

@@ -148,3 +148,26 @@ export const ENABLE_MOUSE_MOTION: string = `${ESC}[?1003h`;
 
 /** Stops any-event tracking. */
 export const DISABLE_MOUSE_MOTION: string = `${ESC}[?1003l`;
+
+/**
+ * Asks the terminal to report keys the legacy encoding cannot spell, in the Kitty
+ * keyboard protocol's own words: push the "disambiguate escape codes" flag, `1`,
+ * onto the terminal's stack of keyboard modes.
+ *
+ * Flag `1` and no other. It is the smallest request that makes Shift-Enter, Ctrl-I
+ * and Ctrl-Shift-letter arrive as `CSI code ; modifiers u`, and it leaves a key
+ * that produces text as the text it always was -- so a program that never read the
+ * protocol still reads a typed `a` as `a`. The flags that report key releases
+ * (`2`), every key as an escape code (`8`) and the text with them (`16`) change
+ * what a plain letter looks like, which is a change to every reader of the stream
+ * rather than to the keys that could not be told apart.
+ *
+ * A push and not a set (`CSI = 1 ; 1 u`), because the stack is what makes this
+ * safe to hand back: a pop restores whatever was there before, where a set
+ * leaves nothing to restore *to*. Each screen has a stack of its own, so a push
+ * and its pop have to be made on the same one -- see `Terminal.enableKeyboardProtocol()`.
+ */
+export const PUSH_KEYBOARD_FLAGS: string = `${ESC}[>1u`;
+
+/** Pops the mode `PUSH_KEYBOARD_FLAGS` pushed. Whatever pushed it owes the terminal this one. */
+export const POP_KEYBOARD_FLAGS: string = `${ESC}[<u`;

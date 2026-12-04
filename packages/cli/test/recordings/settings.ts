@@ -71,6 +71,7 @@ export const settings: Script = {
     await rec.press(KEYS.down, KEYS.down);
     rec.expect('not signed in');
     await rec.hold(1000);
+    rec.poster();
     await rec.press(KEYS.tab, KEYS.enter);
     rec.expect('Any user name');
     await rec.hold(800);

@@ -60,7 +60,7 @@ export const COLUMNS = { narrow: 40, recipe: 52, rendered: 80 } as const;
 const WIDE = 160;
 
 /** The keys each interactive example is asked about, in the order the list gives them. */
-const PROBE = [
+export const PROBE = [
   'up',
   'down',
   'left',
@@ -183,8 +183,15 @@ export function footerEntries(screen: string): { keys: string; words: string }[]
   return entries.map((it) => ({ keys: it![1]!, words: it![2]!.replace(/\s*…$/u, '') }));
 }
 
-/** A footer's spelling of a key, as the probe names it. */
-const FOOTER_NAMES: Readonly<Record<string, ProbedKey>> = {
+/**
+ * A footer's spelling of a key, as the probe names it.
+ *
+ * A key a footer spells with a name of its own has to be here or the probe's row
+ * and the footer's list it twice; one it prints as a character (`a`) or a chord
+ * of one (`alt-enter`) is the same word in both and is left to pass through.
+ * `footer-keys.test.ts` holds every probe step to an entry.
+ */
+export const FOOTER_NAMES: Readonly<Record<string, ProbedKey>> = {
   'ctrl-c': 'ctrlC',
   'ctrl-d': 'ctrlD',
   backspace: 'backspace',
@@ -195,6 +202,7 @@ const FOOTER_NAMES: Readonly<Record<string, ProbedKey>> = {
   home: 'home',
   pgdn: 'pageDown',
   pgup: 'pageUp',
+  'shift-tab': 'shiftTab',
   space: 'space',
   tab: 'tab',
   '↑': 'up',

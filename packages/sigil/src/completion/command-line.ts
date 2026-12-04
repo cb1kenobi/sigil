@@ -62,6 +62,7 @@ import {
   offeredChild,
   oneLine,
   optionsOf,
+  type Suggestion,
   sortedChildren,
   valuesAt,
   valuesFor,
@@ -217,7 +218,11 @@ export interface CommandLine {
    * the slot has no source, so that the script offers what it was written with.
    * Never rejects: a source that fails offers nothing of its own.
    */
-  values(line: string, cursor: number, signal: AbortSignal): Promise<readonly string[] | undefined>;
+  values(
+    line: string,
+    cursor: number,
+    signal: AbortSignal
+  ): Promise<readonly Suggestion[] | undefined>;
   /** The root the line is read from. */
   readonly root: InternalCommand;
   /**
@@ -429,7 +434,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
    * @param signal - Aborts when the answer is no longer wanted.
    * @returns The values to offer, or `undefined` where the slot has no source.
    */
-  function ask(reading: Reading, signal: AbortSignal): Promise<readonly string[] | undefined> {
+  function ask(reading: Reading, signal: AbortSignal): Promise<readonly Suggestion[] | undefined> {
     const { slot } = reading;
     const decl = sourced(slot)!;
     return valuesAt(decl, {
@@ -444,7 +449,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
   function candidates(
     reading: Reading,
     cursor: number,
-    asked?: readonly string[]
+    asked?: readonly Suggestion[]
   ): Completion | undefined {
     const { at, slot } = reading;
     if (slot.kind === 'extra') {
@@ -463,12 +468,14 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     // what the slot's source said, when it has one and has been asked; and
     // otherwise what the declaration lists, which is the same answer for a slot
     // with no source and the fallback for one whose source failed
-    const valuesOf = (decl: InternalOption | InternalArgument): readonly string[] =>
-      (sourced(slot) === decl ? asked : undefined) ?? valuesFor(decl.type, decl.choices) ?? [];
+    const valuesOf = (decl: InternalOption | InternalArgument): readonly Suggestion[] =>
+      (sourced(slot) === decl ? asked : undefined) ??
+      valuesFor(decl.type, decl.choices)?.map((value): Suggestion => ({ value })) ??
+      [];
 
     if (slot.kind === 'value') {
-      for (const value of valuesOf(slot.option)) {
-        add(value);
+      for (const { description, value } of valuesOf(slot.option)) {
+        add(value, description);
       }
     } else if (slot.kind === 'option') {
       for (const option of optionsOf(reading.options)) {
@@ -490,8 +497,8 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
         add(token, oneLine(child.desc));
       }
       if (slot.arg !== undefined) {
-        for (const value of valuesOf(slot.arg)) {
-          add(value);
+        for (const { description, value } of valuesOf(slot.arg)) {
+          add(value, description);
         }
       }
     }
@@ -548,7 +555,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     line: string,
     cursor: number,
     signal: AbortSignal
-  ): Promise<readonly string[] | undefined> {
+  ): Promise<readonly Suggestion[] | undefined> {
     let reading = read(line, cursor);
     while (reading.pending !== undefined) {
       await wait(reading.pending, signal);

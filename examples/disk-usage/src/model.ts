@@ -32,7 +32,13 @@ import {
 } from '@ttylabs/sigil/components';
 import { type Element, printable } from '@ttylabs/sigil/element';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
-import { createEffect, onCleanup, onMount, useContext } from '@ttylabs/sigil/renderer';
+import {
+  createEffect,
+  createResource,
+  onCleanup,
+  onMount,
+  useContext,
+} from '@ttylabs/sigil/renderer';
 import { Computed, State, untrack } from '@ttylabs/sigil/signals';
 import { basename, dirname } from 'node:path';
 
@@ -87,6 +93,13 @@ export interface Model {
   readonly status: State<string>;
 }
 
+/** What a scan that landed says: the tree, how it was asked for, and how long it took. */
+interface Scanned {
+  readonly again: boolean;
+  readonly found: Scan;
+  readonly seconds: string;
+}
+
 /** How often a running scan's counts reach the screen. */
 const PROGRESS_MS = 100;
 
@@ -122,8 +135,10 @@ export function createModel(): Model {
     undefined
   );
 
+  /** One per scan asked for: a new object is a new key, so a scan is started even for the same disk. */
+  const request = new State<{ again: boolean }>({ again: false });
+
   let disposed = false;
-  let running: AbortController | undefined;
   /**
    * Set from the moment a delete asks until the disk has answered: a second `d`
    * or `t` opens no second confirm, and `r` scans nothing, while a delete is on its way.
@@ -139,7 +154,6 @@ export function createModel(): Model {
   );
   onCleanup(() => {
     disposed = true;
-    running?.abort();
   });
 
   const toast = (message: string, variant: NoteVariant = 'error'): void => {
@@ -212,73 +226,124 @@ export function createModel(): Model {
 
   // -- scanning -----------------------------------------------------------------
   /**
+   * What a scan asked for is, from that moment: running, and not failed. The
+   * resource starts its load a frame after the key changed, and `d` and `t` ask
+   * whether a scan is running -- so this is written here, synchronously, and not
+   * by the load, or a delete could be confirmed in the frame between.
+   */
+  const ask = (again: boolean): void => {
+    progress.set(startProgress());
+    failed.set('');
+    status.set(again ? 'Rescanning...' : 'Scanning...');
+  };
+
+  /**
+   * The scan, as a resource: a newer request aborts the walk of the one it
+   * replaces, and what an overtaken walk ends with is dropped. The held value is
+   * the last tree that landed, and it stays through a scan that fails.
+   */
+  const scanning = createResource(
+    () => request.get(),
+    async ({ again }, signal): Promise<Scanned> => {
+      const counts = startProgress();
+      const started = performance.now();
+      progress.set({ ...counts });
+      // the scan writes its counts into one object as it goes, and the screen is
+      // told about them a few times a second rather than once per file
+      const timer = setInterval(() => {
+        progress.set({ ...counts });
+      }, PROGRESS_MS);
+      // stopped the moment the scan is thrown away, rather than once its walk next
+      // looks at the signal: until then it would go on writing its own counts over
+      // the scan that replaced it
+      signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+      try {
+        const found = await scanDisk(disk, { progress: counts, signal });
+        return { again, found, seconds: ((performance.now() - started) / 1000).toFixed(1) };
+      } catch (err) {
+        // a new error for every scan that fails: the resource tells a reader the
+        // error changed by `Object.is`, so a second failure with the very same
+        // reason would be heard by nobody
+        throw new Error(
+          `Could not scan ${disk.root}: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err }
+        );
+      } finally {
+        clearInterval(timer);
+      }
+    }
+  );
+
+  /**
    * Scans the root, throwing away a scan still running. `again` is whether
    * somebody asked, which is what the status says once it ends -- "Rescanned"
    * for `r` even when the first scan had not finished, since that is the key
    * that was pressed.
    */
-  const rescan = async (again: boolean): Promise<void> => {
-    running?.abort();
-    const controller = new AbortController();
-    running = controller;
-    const counts = startProgress();
-    const started = performance.now();
-    progress.set({ ...counts });
-    failed.set('');
-    status.set(again ? 'Rescanning...' : 'Scanning...');
-    // the scan writes its counts into one object as it goes, and the screen is
-    // told about them a few times a second rather than once per file
-    const timer = setInterval(() => {
-      progress.set({ ...counts });
-    }, PROGRESS_MS);
-    // stopped the moment the scan is thrown away, rather than once its walk next
-    // looks at the signal: until then it would go on writing its own counts over
-    // the scan that replaced it
-    controller.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
-    try {
-      const found = await scanDisk(disk, { progress: counts, signal: controller.signal });
-      if (controller.signal.aborted || disposed) {
-        return;
-      }
+  const rescan = (again: boolean): void => {
+    ask(again);
+    request.set({ again });
+  };
+
+  // a scan has landed: its tree replaces the last, and says how it went
+  createEffect(() => {
+    const landed = scanning.latest();
+    if (landed === undefined) {
+      return;
+    }
+    untrack(() => {
+      const { again, found, seconds } = landed;
       scan.set(found);
-      const seconds = ((performance.now() - started) / 1000).toFixed(1);
+      // a scan that landed did not fail, whatever an earlier failure's effect wrote
+      // after `ask()` had cleared it
+      failed.set('');
       status.set(
         `${again ? 'Rescanned' : 'Scanned'} ${formatCount(found.root.files)} files in ${seconds} s` +
           (found.errors > 0 ? `, ${formatCount(found.errors)} unreadable` : '')
       );
       // the selection and the open branches stay where they were if those are
       // still there, and go to the root otherwise
-      const at = untrack(() => current.get());
+      const at = current.get();
       if (at === undefined || findNode(found.root, at) === undefined) {
         current.set(found.root.path);
       }
-      const open = untrack(() => expanded.get());
       expanded.set(
         new Set([
           found.root.path,
-          ...[...open].filter((p) => findNode(found.root, p) !== undefined),
+          ...[...expanded.get()].filter((p) => findNode(found.root, p) !== undefined),
         ])
       );
-    } catch (err) {
-      if (controller.signal.aborted || disposed) {
-        return;
-      }
-      const message = `Could not scan ${disk.root}: ${err instanceof Error ? err.message : String(err)}`;
+    });
+  });
+
+  // a scan has failed: the tree before it stays, and says why where there is none
+  createEffect(() => {
+    const err = scanning.error();
+    if (err === undefined) {
+      return;
+    }
+    untrack(() => {
+      const message = err instanceof Error ? err.message : String(err);
       failed.set(message);
       status.set('Scan failed');
       // the map says why only where there is no tree to draw; over the last
       // scan's tree, which stays, it is said here
-      if (untrack(() => scan.get()) !== undefined) {
+      if (scan.get() !== undefined) {
         toast(message);
       }
-    } finally {
-      clearInterval(timer);
-      if (running === controller) {
-        running = undefined;
-        progress.set(undefined);
-      }
+    });
+  });
+
+  // nothing is counting once no scan is running
+  createEffect(() => {
+    if (!scanning.pending()) {
+      untrack(() => progress.set(undefined));
     }
-  };
+  });
+
+  // the resource's first load has started by now, under `createEffect()`; this
+  // zeroes its counts and says so
+  ask(false);
 
   // -- what the screen says ---------------------------------------------------
   const totals = (): string => {
@@ -495,7 +560,7 @@ export function createModel(): Model {
         return;
       }
       toast(`Could not delete ${node.name}: ${reason(failure)}`);
-      void rescan(true);
+      rescan(true);
       return;
     }
     // a trash inside the directory scanned -- scanning a home directory on Linux,
@@ -504,7 +569,7 @@ export function createModel(): Model {
     // Windows not saying where; and Windows compares paths without case
     const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
     if (trashing && (where === '' || isInside(fold(where), fold(found.root.path)))) {
-      void rescan(true);
+      rescan(true);
       toast(movedLine(node.name), 'success');
       return;
     }
@@ -582,7 +647,7 @@ export function createModel(): Model {
     // selected once the scan that finds it has reached the tree's rows: a
     // selection the rows do not have yet is one the list puts back on a row it has
     reselect = last.original;
-    void rescan(true);
+    rescan(true);
   };
 
   // -- keys -------------------------------------------------------------------
@@ -641,7 +706,7 @@ export function createModel(): Model {
         status.set('Wait for the delete to finish before scanning again');
         return;
       }
-      void rescan(true);
+      rescan(true);
     };
     off.push(input.fallback('r', askedRescan, { description: 'rescan', priority: 2 }));
     onCleanup(() => {
@@ -677,8 +742,6 @@ export function createModel(): Model {
       input.focus.focus(given.tree);
     });
   };
-
-  void rescan(false);
 
   return {
     attach,
