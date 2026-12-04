@@ -2671,22 +2671,23 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   measured, by taking the `typeof argv.lang === 'string'` branch out of
   `askLanguage()` and running the old command line, which wrote `src/index.ts` and a
   `tsconfig.json` all the same. So that spawn could not tell the flag from the
-  default, so making it cheaper was never going to make it right. It asks
+  default, so making it cheaper would not have made it right. It asks
   `askLanguage({ lang: 'ts' }, false)` in the worker instead: a flag that is not read
   falls through to the question, and a worker has no terminal to put it on, so it
-  rejects with `Cannot prompt`, and the answer goes through `scaffold()`. That
+  rejects with `Cannot prompt`. That
   fails under the same sabotage, which the spawn did not. The flag on a real command line is
   still run, by the `--lang js` row (the default is `ts`, so `js` is the value
-  that proves the flag reached the scaffold) and by every `the hint for ... ts`
-  run, which has no `--yes` and fails as `Cannot prompt` without it -- each fails
+  that proves the flag reached the scaffold) and by the second run of every
+  `the hint for ... ts`, which has no `--yes` and fails as `Cannot prompt` without it -- each fails
   under that sabotage too. Spawns of `sigil new` counted by a `NODE_OPTIONS`
   preload that logs each: the three rows were 3 and are 2, and the whole file was
   113 and is 112. The compile cache is
   still not taken, and the entry above stands: the answer was one spawn fewer rather
   than a cheaper one, so there is nothing to reconcile with "Disabling was chosen
-  over redirecting". What this does not reach is the flag being _parsed_ in the
-  worker, which needs `parse()`, and that is not exported: the flag's `choices` are
-  checked only by the spawns above.
+  over redirecting". The flag's `choices` are still checked only by the spawns
+  above. `parse()` is not exported, but `main()` parses it in a worker and rejects
+  `--lang py` with a `UsageError` before writing anything, so that is available if
+  the `--lang py` row ever needs the same treatment; it was not taken here.
 
 ### An environment variable on a negated flag is read through the negation
 

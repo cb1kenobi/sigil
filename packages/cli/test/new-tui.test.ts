@@ -596,17 +596,11 @@ describe('the flags', () => {
     // what `--yes` alone writes and cannot tell the flag from the default: ignoring
     // the flag left it passing. The flag is asked of `askLanguage()` instead, where
     // ignoring it falls through to a question and a vitest worker has no terminal to
-    // put it on, so it rejects -- and what it answers is written by the scaffold
-    // in-process. The flag on a real command line is the `--lang js` row above, and
-    // `--lang ts` on one is every `the hint for ... ts` run below, which has no
-    // `--yes` and fails as "Cannot prompt" if the flag is not read.
-    const language = await askLanguage({ lang: 'ts' }, false);
-    expect(language).toBe('ts');
-
-    const map = files({ language });
-    expect(map.has('src/index.ts')).toBe(true);
-    expect(map.has('src/index.js')).toBe(false);
-    expect(map.has('tsconfig.json')).toBe(true);
+    // put it on, so it rejects. What `ts` writes is the `under --yes alone` row's and
+    // the scaffold tests'. The flag on a real command line is the `--lang js` row
+    // above, and `--lang ts` on one is the second run of every `the hint for ... ts`
+    // below, which has no `--yes` and fails as "Cannot prompt" if the flag is not read.
+    expect(await askLanguage({ lang: 'ts' }, false)).toBe('ts');
   });
 
   it('should refuse a --lang it does not know, before the first question', () => {
