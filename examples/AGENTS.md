@@ -1134,9 +1134,19 @@ in half blocks from the start.
   64 KB, cut back to the last whole line and then to 1,000 lines; a NUL in the
   first 8,000 bytes is binary (git's test); a PNG is decoded whole under 8 MB. A
   FIFO, a socket or a device is a note without being opened, since a read of a
-  FIFO waits for a writer that may never come. A read is one at a time and a read
-  the cursor overtook is done again for wherever it is when the first ends, so
-  holding `j` reads two files rather than one per row.
+  FIFO waits for a writer that may never come. The preview is a resource, so a
+  read the cursor overtook is told to stop and its answer is dropped (SIG-795):
+  `readPreview()` and `files.read()` take the load's `AbortSignal`, and
+  `files.read()` reads in 64 KB chunks and looks at it between them, so holding
+  `j` over a directory of large files stops each read where it is rather than
+  reading every one to its end. A signal that fires is the one thing
+  `readPreview()` rejects for -- with the signal's reason, not a note about a
+  file that is fine -- where every other failure is still a note. The directory
+  listing is checked before and after `list()` and not inside it, since
+  `readdir` takes no signal; the PNG decode, which cannot stop part way, is
+  skipped if the signal fired during the read before it. The in-memory
+  `Files` the recordings use takes the signal too, and only checks it up
+  front, since its read is synchronous.
 
 - **Text is cut, not folded, and drawn by `codeView()`.** A line is cut at the
   pane's edge behind a gutter of line numbers, the way a pager shows code, and
@@ -1895,6 +1905,35 @@ about where the space went.
   the directory it shows. And the queued-read test aborted before anything was
   queued, so a check outside the limiter passed it; it aborts while one read is in
   flight and two wait.
+
+- **The scan is a resource, and the rescan that was written by hand is gone**
+  (SIG-792). `rescan()` aborted the scan it replaced, kept a `running` controller
+  and tested `aborted || disposed` after every `await`; that is
+  `createResource()`, so the key is `request`, a `State` that `rescan(again)`
+  sets to a new object each time -- a counter would do, but an object holds `again`
+  as well, which is what the status says once the scan ends, and `Object.is` is
+  what makes `r` start a scan when nothing else changed. The load is the walk with
+  its progress timer, which still stops on the signal; what lands is applied by an
+  effect on `latest()` and what fails by one on `error()`, so a scan that fails
+  leaves the tree it had, and says why on the map or in a toast as before. The
+  scan stays a `State` and is not the resource's own value, because a delete
+  writes it too. Progress is cleared by an effect on `pending()` rather than
+  by the load, so a load that was overtaken cannot clear the counts of the one that
+  replaced it.
+
+  Two things the review of the port found, both pinned. The resource starts its
+  load a frame after the key changes, so what a scan asked for is written by
+  `rescan()` itself (`ask()`: counts, no failure, `Rescanning...`) -- `d` and
+  `t` ask whether a scan is running by `progress`, and with it written by the load
+  a delete could be confirmed, and run, under a scan that had been asked for and
+  not yet begun. And `error()` notifies by `Object.is`, so a disk that fails twice
+  with one error object would be heard once: the load throws a new `Error` of its
+  own each time. A test that an overtaken scan is dropped holds the first scan
+  after its listing, adds a file, replaces it and lets the first go; that scan then
+  ends by finding its signal fired, which is an error, so what the test pins is that
+  the screen says nothing of it -- the walk always looks at the signal, so a scan
+  that answers after being overtaken cannot be made from outside, and the
+  resource's own tests are where that case is.
 
 - **Not done:** renaming and opening files, which the ticket put out of scope; a
   filter by name or kind; the blocks a file holds, as against its length;

@@ -109,7 +109,10 @@ function memoryFiles(fs: MemoryFs) {
     copy: async (from: string, to: string) => fs.copy(from, to),
     list: async (dir: string): Promise<Entry[]> => fs.names(dir).map((name) => entry(dir, name)),
     move: async (from: string, to: string) => fs.move(from, to),
-    read: async (path: string, limit: number) => fs.read(path, limit),
+    read: async (path: string, limit: number, signal?: AbortSignal) => {
+      signal?.throwIfAborted();
+      return fs.read(path, limit);
+    },
     real: async (path: string) => path,
     remove: async (path: string) => fs.remove(path),
     restore: async (item: { original: string; path: string }) => {

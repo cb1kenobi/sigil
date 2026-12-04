@@ -370,13 +370,14 @@ export function createModel(): Model {
   // -- the preview ------------------------------------------------------------
   // holding `j` down asks for a preview per row: a read that was overtaken is
   // dropped when it lands, and the pane keeps the last preview until the next one
-  // does. `readPreview()` takes no signal, so an overtaken read runs to its end
+  // does, and the signal it is given stops the read of a file it overtook
   const previewing = createResource(
     () => {
       const entry = currentEntry();
       return { entry, hidden: hidden.get() };
     },
-    ({ entry, hidden: all }) => (entry ? readPreview(files, entry, { hidden: all }) : NOTHING),
+    ({ entry, hidden: all }, signal) =>
+      entry ? readPreview(files, entry, { hidden: all, signal }) : NOTHING,
     { initial: LOADING }
   );
 

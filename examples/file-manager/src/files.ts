@@ -33,6 +33,9 @@ export interface Entry {
   readonly size: number;
 }
 
+/** How much of a file one `read()` takes before it looks at its signal again. */
+export const READ_CHUNK: number = 64 * 1024;
+
 /** What the manager does to the file system, replaceable in a test. */
 export interface Files {
   /** Copies a file or a whole directory to a path that does not exist yet. */
@@ -46,9 +49,11 @@ export interface Files {
    *
    * @param path - Absolute.
    * @param limit - The most bytes to read.
+   * @param signal - Stops the read, between its chunks, when it fires: the read
+   *   rejects with the signal's reason and the file is closed.
    * @returns At most `limit` bytes from the start of the file.
    */
-  read(path: string, limit: number): Promise<Uint8Array>;
+  read(path: string, limit: number, signal?: AbortSignal): Promise<Uint8Array>;
   /** Removes a file, a link, or a directory and everything in it. */
   remove(path: string): Promise<void>;
   /**
@@ -107,13 +112,22 @@ export function createFiles(opts: FilesOptions = {}): Files {
         await rm(from, { force: false, maxRetries: 2, recursive: true });
       }
     },
-    async read(path, limit) {
+    async read(path, limit, signal) {
+      signal?.throwIfAborted();
       const handle = await open(path, 'r');
       try {
         const buffer = new Uint8Array(limit);
         let filled = 0;
         while (filled < limit) {
-          const { bytesRead } = await handle.read(buffer, filled, limit - filled, null);
+          // a read of a picture is megabytes: a chunk at a time, so that a signal
+          // that fires is heard between them rather than after the last
+          signal?.throwIfAborted();
+          const { bytesRead } = await handle.read(
+            buffer,
+            filled,
+            Math.min(limit - filled, READ_CHUNK),
+            null
+          );
           if (bytesRead === 0) {
             break;
           }
