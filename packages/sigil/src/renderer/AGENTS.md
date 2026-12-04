@@ -2135,6 +2135,28 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   about 38%, `measureUncached` and `makeItem` the top of it, then the table's own
   `measure()` at about 15%.
 
+  **`measure()` is O(rows in view) on a live table now (SIG-815).** It remembered the
+  row objects it had measured, and a reading replaces every one, so it formatted a
+  thousand cells a frame; it remembers the rows' keys and measures a row it has not
+  met and the rows on screen, which the entry under "A data table" in `src/components`
+  records with what it costs a column. Interleaved with the code before the change,
+  six runs each of `--only table --seconds 1`, on node 24.18.0 on an Apple M5 Pro
+  with a load average of 21 to 28 from other builders (allocation is `n/a` on 24,
+  with or without `--expose-gc`):
+
+  | table alone, frame after frame | before          | after           |
+  | ------------------------------ | --------------- | --------------- |
+  | p50                            | 1.74 to 1.91 ms | 1.48 to 1.68 ms |
+  | p99                            | 2.58 to 3.79 ms | 2.15 to 2.92 ms |
+
+  About 0.3 ms, which is the 15% the profile said. One run of each at a load of 50 to
+  90 read 3.65 and 3.15 ms before and 2.16 to 3.27 after, which is the load and is
+  left out of the range. The suite holds the count and not the time: `should measure
+  only the rows in view when a reading replaces every row object` formats a thousand
+  rows in the first reading and ten or fewer in each one after, and the sabotage that
+  asks every key to be new again fails it with the whole thousand. `charts` is the
+  fourth workload, the charts alone, for whoever works on those next (SIG-818).
+
 ### A frame writes back what the restyler settled (SIG-392)
 
 `settleStyles()` walked every element on every frame, and so did the restyler

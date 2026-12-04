@@ -467,6 +467,94 @@ describe('DataTable()', () => {
     expect(formatted).toBe(6);
   });
 
+  describe('measuring a column with no declared width (SIG-815)', () => {
+    /** A thousand processes, each reading of them a new object per row. */
+    const reading = (tick: number): readonly Proc[] =>
+      Array.from({ length: 1000 }, (_, i) => ({
+        cpu: tick,
+        name: `p${i}`,
+        pid: i,
+        user: 'root',
+      }));
+
+    it('should measure only the rows in view when a reading replaces every row object', () => {
+      let formatted = 0;
+      const rows = new State<readonly Proc[]>(reading(0));
+      const host = procs({
+        columns: [
+          { header: 'PID', key: 'pid' },
+          {
+            format: (name) => {
+              formatted++;
+              return String(name);
+            },
+            header: 'NAME',
+            key: 'name',
+          },
+        ],
+        rows,
+      });
+      picture(host);
+      // the first reading meets a thousand keys and measures every one
+      expect(formatted).toBeGreaterThanOrEqual(1000);
+
+      const visible = 5;
+      for (let tick = 1; tick <= 3; tick++) {
+        formatted = 0;
+        rows.set(reading(tick));
+        flush();
+        // each row in view is formatted to be measured and again to be written, and
+        // the other nine hundred and ninety-five are not formatted at all
+        expect(formatted).toBeLessThanOrEqual(visible * 2);
+      }
+    });
+
+    it('should measure a row with a key it has not met, whether or not it is in view', () => {
+      const rows = new State<readonly Proc[]>(reading(0));
+      const host = procs({ rows });
+      const head = picture(host, 60)[0];
+      expect(head).toMatch(/USER {2}/u);
+
+      rows.set([...reading(0), { cpu: 0, name: 'late', pid: 5000, user: 'a-much-longer-user' }]);
+      flush();
+
+      // at the bottom of a thousand, and the column is already wide enough for it
+      expect(picture(host, 60)[0]).toMatch(/USER {16}/u);
+    });
+
+    it('should hold a width when the row that made it is replaced by a narrower one', () => {
+      const rows = new State<readonly Proc[]>(
+        reading(0).map((p) => (p.pid === 0 ? { ...p, user: 'a-much-longer-user' } : p))
+      );
+      const host = procs({ rows });
+      const head = picture(host, 60)[0];
+      expect(head).toMatch(/USER {16}/u);
+
+      rows.set(reading(1));
+      flush();
+
+      expect(picture(host, 60)[0]).toBe(head);
+    });
+
+    it('should measure what a re-sort brings into view, and not before it is there', () => {
+      const rows = new State<readonly Proc[]>(reading(0));
+      const sort = new State<DataTableSort | undefined>({ column: 'pid' });
+      const host = procs({ rows, sort });
+      const head = picture(host, 60)[0];
+
+      // the row at the bottom of the thousand grows a wider user while out of view,
+      // which no column has to make room for yet
+      rows.set(reading(1).map((p) => (p.pid === 999 ? { ...p, user: 'a-much-longer-user' } : p)));
+      flush();
+      expect(picture(host, 60)[0]).toBe(head);
+
+      // and once the order puts it on screen, the column is as wide as it needs
+      sort.set({ column: 'pid', descending: true });
+      flush();
+      expect(picture(host, 60)[0]).toMatch(/USER {16}/u);
+    });
+  });
+
   describe('sorting', () => {
     it('should sort on a click on a heading: its first direction, the other way, and back as they came', () => {
       const host = procs();

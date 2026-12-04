@@ -15736,12 +15736,46 @@ the probes and the sabotage pass are in
   on every update is the cost windowing avoids and a width that breathes: a live
   CPU column is `0.0` one second and `100.0` the next, and every column to its right
   would move with it. So a column keeps the widest cell it has held (`selectRow()`'s
-  "a table that holds still", for data that moves), and only row objects it has not
-  seen are measured -- a `WeakSet`, so an immutable update measures what changed.
-  `refresh()` measures from scratch, and replacing `columns` starts again. `width`
-  declares the width and skips measuring entirely, which a column of views wants:
-  a measured column formats every new row, and a badge is an element. A sortable
-  heading keeps two columns back for its arrow, `selectRow()`'s rule.
+  "a table that holds still", for data that moves), and only the rows it has not
+  met are measured. `refresh()` measures from scratch, and replacing `columns`
+  starts again. `width` declares the width and skips measuring entirely, which a
+  column of views wants: a measured column formats every row it measures, and a
+  badge is an element. A sortable heading keeps two columns back for its arrow,
+  `selectRow()`'s rule.
+
+  **"Met" is the row's key and not the row object (SIG-815), and a known row is
+  measured only where it is drawn.** It was a `WeakSet` of row objects, so an
+  immutable update measured what changed -- and a live table's every reading is a
+  new object per row, so it formatted all of them, about 15% of a 1.8 ms frame over a
+  thousand rows. An update now measures the rows whose `key` the last update did not
+  hold, wherever they are, and the rows in view, and no other: a new reading of a
+  known process costs nothing off screen. Four things follow, each a limit chosen
+  rather than missed.
+  - **A table with no `key` measures every replaced row.** `key` defaults to the row,
+    so identity is the only memory it has, which is the cost of not saying what a row
+    is and the one the cursor already pays by losing its row on every update.
+  - **A row is measured the first time its key is met, in view or not**, so a static
+    table and a paginated one still move no column as the page turns, and a new
+    process that is wider than any before it widens the column as it appears.
+  - **A known row that grows while out of view is not measured until it is in view.**
+    The column can be narrower than that row until an update, a re-sort or a page
+    turn brings it into view -- the measuring effect reads the shown order, so the
+    last two re-measure what they show. A wheel scroll alone is not one of them, so a
+    row that grew while away is clipped for the rest of the tick: for a live table
+    that is until the next reading, and for a static one it never happens, since its
+    rows do not change. The alternative was formatting every row of every reading to
+    keep a width right for a row nobody can see.
+  - **The widest row leaving does not shrink the column: it holds.** A column only
+    grows, as it always did, and what is held is the running maximum. Shrinking to
+    the rows in view is the breathing the rule exists against, a CPU column going
+    from `0.0` to `100.0` and every column to its right with it.
+
+  The keys held are the last update's rows and no more, so a process that exits is
+  forgotten rather than kept for ever. The view is asked of the list's own viewport
+  (`rowWindow()` over its scroll offset and height) and is empty before a layout,
+  when every key is new anyway. The figures are under "A full-screen performance
+  budget" in `src/renderer`.
+
 - **Fitting is hide, narrow, grow -- in that order, in `fitColumns()`.** Columns are
   hidden only while even their **minimums** do not fit, the lowest `priority`
   first and the rightmost among equals (`fitKeyHelp()`'s rule for the footer, so the

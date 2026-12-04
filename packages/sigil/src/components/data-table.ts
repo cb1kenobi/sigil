@@ -59,6 +59,7 @@ import {
 import { formatLine, unicodeSupported } from './note.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
 import { pageBounds, type Paginator } from './paginator.js';
+import { rowWindow } from './scroll-box.js';
 import type { SelectRowColumn } from './select-row.js';
 import {
   cellOrder,
@@ -123,7 +124,7 @@ export interface DataTableColumn<T = TableRow> extends SelectRowColumn {
    * The column's width, declared rather than measured. Left out, the column is as
    * wide as its heading and the widest cell it has held, up to `maxWidth`.
    * Declaring it is what a large or a fast-changing table wants: a measured column
-   * formats every row it has not seen before.
+   * formats every row whose `key` it has not met, and the rows in view.
    */
   width?: number;
 }
@@ -177,7 +178,7 @@ export interface DataTableProps<T, K = T> {
    * What identifies a row, which the cursor and the selection hold. Defaults to
    * the row itself, which is right for rows that are never replaced; rows fetched
    * again every second -- a process list -- want their own id here, or the cursor
-   * loses its row on every update.
+   * loses its row on every update, and the table measures every one of them again.
    */
   key?: (row: T) => K;
   /** Whether more than one row can be selected, as in a list. */
@@ -193,7 +194,9 @@ export interface DataTableProps<T, K = T> {
    * not. The selection is by key and outlives a page turn, so a row ticked on one
    * page is still ticked on the next; Ctrl-A ticks the rows on the page shown, and
    * unticks them where they all are, leaving the other pages' ticks alone. Column
-   * widths are measured over every row, so a page turn moves no column.
+   * widths are measured over every row the table meets, so a page turn moves no
+   * column; a row it already holds that is replaced by a wider one is measured
+   * once it is on the page shown.
    */
   paginator?: Paginator;
   /** The host box's own props: a height, a border, a class. */
@@ -567,8 +570,13 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
   let measuredFor: readonly Spec<T>[] | undefined;
   /** Each column's widest, heading included: only ever grows. */
   let widest: number[] = [];
-  /** The row objects already measured, so an update measures only what is new. */
-  let seen = new WeakSet<object>();
+  /**
+   * The keys of the rows the last update held, so an update measures a row it has
+   * not met before and a row in view, and no other: a live table replaces every
+   * row object on every reading, and the row's key is what says it is the same row.
+   */
+  let known = new Set<unknown>();
+  const keyOf = props.key ?? ((row: T) => row as unknown as K);
   /** The columns the layout last had room for, in cells; `Infinity` before one. */
   let room = Number.POSITIVE_INFINITY;
   let layout: Layout = { shown: [], widths: [] };
@@ -576,15 +584,28 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
   let built: ListControl<K> | undefined;
   const digits = new State<readonly number[]>([]);
 
+  /** The rows the viewport shows now, in the order the list has them; none before a layout. */
+  const inView = (): readonly T[] => {
+    const viewport = built?.scroll.viewport;
+    const size = viewport?.content ?? viewport?.box;
+    if (viewport === undefined || size === undefined) {
+      return [];
+    }
+    const all = untrack(() => paged.get());
+    const { first, length } = rowWindow(all.length, 1, viewport.scroll?.y ?? 0, size.height);
+    return all.slice(first, first + length);
+  };
+
   /**
-   * Measures the rows not measured yet, and keeps the widest each column has held.
-   * `tableWidths()` does the measuring, over the new rows and the heading.
+   * Measures the rows with no measurement to stand on -- a key not held at the last
+   * update -- and the rows in view, and keeps the widest each column has held.
+   * `tableWidths()` does the measuring, over those rows and the heading.
    */
   const measure = (list: readonly Spec<T>[], rows: readonly T[]): void => {
     if (list !== measuredFor) {
       measuredFor = list;
       widest = list.map(() => 0);
-      seen = new WeakSet();
+      known = new Set();
       // a new column set is a new layout even where it fits to the same columns at
       // the same widths: swapped columns, a new format or align, a column that stopped
       // sorting -- so `relayout()` has nothing to call the same, and rebuilds the rows
@@ -592,16 +613,25 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
       layout = { shown: [], widths: [] };
     }
     const head = headOf(list);
-    const fresh = rows.filter((row) => {
-      if (typeof row !== 'object' || row === null) {
-        return true;
+    // a row whose key was held is a reading of a row already measured, and what its
+    // cells say now is measured only where it is drawn: a process that is not on
+    // screen costs nothing however often it is replaced
+    const held = known;
+    known = new Set();
+    const fresh: T[] = [];
+    for (const row of rows) {
+      const key = keyOf(row);
+      known.add(key);
+      if (!held.has(key)) {
+        fresh.push(row);
       }
-      if (seen.has(row)) {
-        return false;
+    }
+    const taken = new Set<T>(fresh);
+    for (const row of inView()) {
+      if (!taken.has(row)) {
+        fresh.push(row);
       }
-      seen.add(row);
-      return true;
-    });
+    }
     // a column with a declared width is never measured, so its cells are not
     // even formatted: a column of badges builds no badge to be measured
     const blank: TableCell = { text: '', width: 0 };
@@ -742,6 +772,9 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
   createEffect(() => {
     const list = readSpecs();
     const rows = readRows();
+    // read for the order and the page, so a re-sort or a page turn measures what it
+    // brings into view
+    paged.get();
     untrack(() => {
       measure(list, rows);
       relayout();

@@ -424,7 +424,8 @@ the `ui` tag run by plain `node`.
   every reading. `stress/monitor.js` feeds the same machine to the monitor's own
   `App` through `SystemContext`, so the stand-ins and the components they wait for
   are measured on one input. `stress/measure.js` is the harness and
-  `stress/benchmark.js` the script run by hand. `test/stress.test.js` holds the
+  `stress/benchmark.js` the script run by hand. `--only` names one of its four
+  workloads, `charts` and `table` being the two halves of `stress` (SIG-818). `test/stress.test.js` holds the
   counts to ceilings, and it runs as the example's own project.
 
   `stress/` sits beside `src/` so the contract above is untouched: none of it is
