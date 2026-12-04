@@ -53,7 +53,10 @@ export const LIVE_TIMEOUT_SECONDS = 3;
  *   the file, nothing but the subshell holds the pipe, and the tab is over when the
  *   subshell is. It is also what lets an interrupt end the tab at once: zsh would not
  *   notice a Ctrl-C until the pipe closed. `mktemp` is on macOS and every Linux, and a
- *   file that cannot be made is a failure like any other. The kill still reaches the
+ *   file that cannot be made is a failure like any other. The redirect is `>|` because
+ *   the file exists already, which `noclobber` refuses, and `command` is on `mktemp`,
+ *   `cat` and `rm` because an alias of the user's -- `cat -n` -- is expanded where the
+ *   function is defined and would put numbers in front of the marker. The kill still reaches the
  *   started process and its direct children only, so a deeper descendant is no longer
  *   waited for rather than ended, and runs on to its own end.
  * - **A trap on `INT`, `TERM` and `HUP` kills the app and removes the file.** A job
@@ -78,17 +81,17 @@ ${pre}_query() {
   (
     exec 2>/dev/null
 ${setup}    __app= __dog=
-    __f=$(mktemp "\${TMPDIR:-/tmp}/sigil-live.XXXXXX") || exit 1
-    trap 'pkill -9 -P $__app 2>/dev/null; kill -9 $__app 2>/dev/null; kill $__dog 2>/dev/null; rm -f "$__f"; exit 130' INT TERM HUP
-    ${quoted} completion "--live=$1" </dev/null >"$__f" &
+    __f=$(command mktemp "\${TMPDIR:-/tmp}/sigil-live.XXXXXX") || exit 1
+    trap 'pkill -9 -P $__app 2>/dev/null; kill -9 $__app 2>/dev/null; kill $__dog 2>/dev/null; command rm -f "$__f"; exit 130' INT TERM HUP
+    ${quoted} completion "--live=$1" </dev/null >|"$__f" &
     __app=$!
     ( trap 'kill $__spid 2>/dev/null; exit 0' TERM; sleep ${LIVE_TIMEOUT_SECONDS} & __spid=$!; wait $__spid; pkill -9 -P $__app 2>/dev/null; kill -9 $__app 2>/dev/null ) >/dev/null 2>&1 &
     __dog=$!
     wait $__app
     __rc=$?
     kill $__dog 2>/dev/null
-    cat "$__f"
-    rm -f "$__f"
+    command cat "$__f"
+    command rm -f "$__f"
     exit $__rc
   )
 }

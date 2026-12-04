@@ -364,20 +364,42 @@ describe.skipIf(!bash)('in bash', () => {
     expect(performance.now() - started).toBeLessThan(30_000);
   }, 40_000);
 
-  it('should not wait for a descendant that holds the output past the kill (SIG-864)', () => {
-    // the tab used to last as long as the `sleep` did, because it held the pipe
-    // `$(...)` was reading: forty seconds here
-    const started = performance.now();
-    expect(tab([['liveapp', 'get', '']], WRAPPED)).toEqual([[]]);
-    expect(performance.now() - started).toBeLessThan(20_000);
-  }, 60_000);
+  it.skipIf(process.platform === 'win32')(
+    'should not wait for a descendant that holds the output past the kill (SIG-864)',
+    () => {
+      // the tab used to last as long as the `sleep` did, because it held the pipe
+      // `$(...)` was reading: forty seconds here
+      const started = performance.now();
+      expect(tab([['liveapp', 'get', '']], WRAPPED)).toEqual([[]]);
+      expect(performance.now() - started).toBeLessThan(20_000);
+    },
+    60_000
+  );
 
-  it('should leave no file behind, for an answer or for a kill', () => {
-    const { program, temp } = withTemp('bash-temp');
-    expect(tab([['liveapp', 'get', '']], program)[0]).toHaveLength(4);
-    expect(tab([['liveapp', 'hang', '']], program)).toEqual([[]]);
-    expect(readdirSync(temp)).toEqual([]);
-  }, 60_000);
+  it.skipIf(process.platform === 'win32')(
+    'should ask the app under noclobber and over aliases of cat, rm and mktemp',
+    () => {
+      // the file exists before the app writes to it, which noclobber refuses to redirect onto,
+      // and an alias is expanded where the function is defined, which is when the script is sourced
+      const program =
+        "shopt -s expand_aliases; set -o noclobber; alias cat='cat -n' rm='rm -i' mktemp='mktemp -q'; " +
+        PROGRAM;
+      expect(tab([['liveapp', 'get', '']], program)).toEqual([
+        ['alpha', 'beta', 'gamma', 'two\\ words'],
+      ]);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should leave no file behind, for an answer or for a kill',
+    () => {
+      const { program, temp } = withTemp('bash-temp');
+      expect(tab([['liveapp', 'get', '']], program)[0]).toHaveLength(4);
+      expect(tab([['liveapp', 'hang', '']], program)).toEqual([[]]);
+      expect(readdirSync(temp)).toEqual([]);
+    },
+    60_000
+  );
 
   it('should end an app that ignores TERM, which is why the kill is not a TERM', () => {
     const started = performance.now();
@@ -543,18 +565,35 @@ describe.skipIf(!zsh)('in zsh', () => {
     expect(performance.now() - started).toBeLessThan(30_000);
   }, 40_000);
 
-  it('should not wait for a descendant that holds the output past the kill (SIG-864)', () => {
-    const started = performance.now();
-    expect(tab(['liveapp', 'get', ''], WRAPPED)).toEqual(['call:files']);
-    expect(performance.now() - started).toBeLessThan(20_000);
-  }, 60_000);
+  it.skipIf(process.platform === 'win32')(
+    'should not wait for a descendant that holds the output past the kill (SIG-864)',
+    () => {
+      const started = performance.now();
+      expect(tab(['liveapp', 'get', ''], WRAPPED)).toEqual(['call:files']);
+      expect(performance.now() - started).toBeLessThan(20_000);
+    },
+    60_000
+  );
 
-  it('should leave no file behind, for an answer or for a kill', () => {
-    const { program, temp } = withTemp('zsh-temp');
-    expect(tab(['liveapp', 'get', ''], program)).toHaveLength(4);
-    expect(tab(['liveapp', 'hang', ''], program)).toEqual(['call:files']);
-    expect(readdirSync(temp)).toEqual([]);
-  }, 60_000);
+  it.skipIf(process.platform === 'win32')(
+    'should ask the app under noclobber and over aliases of cat, rm and mktemp',
+    () => {
+      const program =
+        "setopt noclobber; alias cat='cat -n' rm='rm -i' mktemp='mktemp -q'; " + PROGRAM;
+      expect(tab(['liveapp', 'get', ''], program)).toHaveLength(4);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should leave no file behind, for an answer or for a kill',
+    () => {
+      const { program, temp } = withTemp('zsh-temp');
+      expect(tab(['liveapp', 'get', ''], program)).toHaveLength(4);
+      expect(tab(['liveapp', 'hang', ''], program)).toEqual(['call:files']);
+      expect(readdirSync(temp)).toEqual([]);
+    },
+    60_000
+  );
 
   it('should end an app that ignores TERM', () => {
     const started = performance.now();

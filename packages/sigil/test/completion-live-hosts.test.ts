@@ -100,6 +100,8 @@ describe('completion --live in a process that is not the script’s spawn', () =
     expect(seen.written).toEqual([]);
   });
 
+  // last, and it has to stay last: its `main()` never settles, because `process.exit`
+  // is mocked, and every `main()` started after it in this file reads as nested
   it('should still answer a script, which is the one main() in its process', async () => {
     const seen = spy();
 

@@ -2,7 +2,7 @@
  * Types a tab into an interactive shell on a pty, presses Ctrl-C while the app is
  * still starting, and says what the prompt and the app did, as JSON on stdout:
  *
- *   bun interrupt.mjs SHELL SCRIPT  ->  {"backMs":120,"appGone":true}
+ *   bun interrupt.mjs SHELL SCRIPT  ->  {"appGone":true,"back":true,"backMs":120}
  *
  * For `completion-live-interrupt.test.ts` (SIG-864). Run under Bun because Node has
  * no pty, for the reason `hang-up.mjs` gives. `SHELL` is the path of a bash or

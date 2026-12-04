@@ -2225,8 +2225,13 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   anything because `hosted()` is not published, and it covers a command that runs the
   app's own schema again, which a mark on `state.schema` can never reach. What it costs
   is that two top-level `main()`s in flight at once are read as nested, which
-  `nested-call.ts` already says of itself, so a script's spawn -- the only `main()` in
-  its process -- is never refused. The MCP child is not reachable from a client:
+  `nested-call.ts` already says of itself, and so is a **launcher**: a bin whose outer
+  `main()` forwards argv to a second one over the app's own schema is a nested `main()`
+  too, and the script's query to it is refused (measured; before this change it
+  answered). That is the shape the ticket asked to cover -- a nested `main()` is
+  indistinguishable from the one a host starts -- so the limit is taken and stated in the
+  README: a script's spawn is refused unless it is the only `main()` in its process,
+  and the script then offers what it carries. The MCP child is not reachable from a client:
   `completion` is not a tool, and the server answers `Unknown tool`, so the test speaks
   to the child over IPC as the server would. Covered in
   `test/completion-live-hosts.test.ts` (the helper, a nested `main()`, and that the
@@ -2379,6 +2384,16 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   for an interrupted function and is still printed; it was measured and is left. The
   variables the trap reads are set empty first, so a signal before the app starts kills
   nothing (an empty `$__app` expands to nothing, where `0` would name the process group).
+
+  Two shell options and one habit would have broken the file, and are handled (found by
+  review, and covered for both shells): `noclobber` refuses `>` onto a file that exists, which
+  `mktemp` has just made, so the app never started and every tab fell back -- the redirect is
+  `>|`; and an alias of the user's, `alias cat='cat -n'`, is expanded where the function is
+  defined, which is when the script is sourced, and put numbers in front of the marker -- so
+  `mktemp`, `cat` and `rm` go through `command`. A signal in the instant between starting the
+  app and `__app=$!` still finds the trap with nothing to kill, removes the file and leaves
+  the app to run on with no watchdog; it was left, because closing it needs `$!` in a trap
+  and `$!` is an error under `set -u` before any job exists.
 
   What the kill still does not reach is a descendant deeper than the app's direct
   children: it is no longer **waited for**, which is the whole of the bound, but it runs on
