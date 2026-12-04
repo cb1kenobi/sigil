@@ -41,6 +41,20 @@ describe('selectedCharacters()', () => {
     expect(selectedCharacters('a😀b', { anchor: at(0, 0), caret: at(0, 3) })).toBe(2);
   });
 
+  it('should not read the text while the selection has one place', () => {
+    // the footer asks on every key, and a pass over a 50,000-line file for a count
+    // of nothing was most of what a key cost there
+    const unread = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('the text was read');
+        },
+      }
+    ) as unknown as string;
+    expect(selectedCharacters(unread, { anchor: at(7, 3), caret: at(7, 3) })).toBe(0);
+  });
+
   it('should count over the text the area holds, which has no control character, and not throw', () => {
     // a form feed is dropped from the area's lines, so the places are into `ab\nc`
     expect(selectedCharacters('a\u000Cb\nc', { anchor: at(0, 0), caret: at(1, 1) })).toBe(4);

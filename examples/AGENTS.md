@@ -1555,10 +1555,24 @@ below with the measurements.
   about `LIVE_LIMIT` and `PAUSE` and has nothing left to be about; "no preview
   limit" is `MAX_PREVIEW`'s and its test is unchanged.
 
-- **A highlighted 50,000-line file is 29.5 ms a key, and the same file as text is
-  2.3.** The difference is `highlightCode()` over the whole value on every key,
-  which is SIG-382's incremental highlight, measured and reported rather than
-  built here.
+- **A highlighted 50,000-line file is 2.3 ms a key, and the same file as text is
+  2.6 (SIG-843).** It was 29.5 and 2.3 when SIG-296 measured it, and the difference
+  was `highlightCode()` over the whole value on every key, which is SIG-382's
+  incremental highlight and is built now. Measured again over 1.9 MB of this
+  repository's TypeScript: 7.8 ms a key highlighted and 8.2 as text, **neither of
+  them the highlight** -- `selectedCharacters()`, the footer's count of what is
+  selected, joined and split the whole value on every key to answer 0, 5.5 ms of it
+  (removing it, and a profile of the key loop: `pastedBlock()` and the split), and had since SIG-518
+  gave the footer a selection to read. It returns 0 before it reads the text now,
+  as the comment at its call site already said it did, and `should not read the text
+  while the selection has one place` in `test/selection.test.ts` is the regression:
+  a text that throws when read. What makes it worth the entry is that the README's
+  own table could not have shown it -- the two rows beside each other were both
+  slow, and the one that was meant to explain the other read as equal. A figure
+  that stops moving between two rows is as much a reason to profile as one that
+  moves. `scripts/measure.ts` is the harness, one process per row per run, and
+  `README.md` has the machine and the spread; it is run by vitest because node
+  cannot read the JSX, and is not in `pnpm test`.
 
 - **Its temp directories are removed by the test file**, the git client's
   arrangement and its reason: one file makes directories, and an `afterAll`
