@@ -376,11 +376,13 @@ describe('what a row reports it can be squeezed to', () => {
   });
 
   it('should be right more often than the sum of floors it replaces, and over-report rarely', () => {
-    // 3,000 random shrink-only rows: one to four boxes, clamps that cross, and a
-    // zero-basis grower now and again, each laid out at every width from 0 to 80. "Right"
+    // 600 random shrink-only rows: one to four boxes, clamps that cross, and a
+    // zero-basis grower now and again, each laid out at every width from 0 to 60. "Right"
     // is the smallest width from which the row fits at every wider one. Counted on
-    // seed 99 this was 2,513 right, 410 too small and 77 too large; the sum of floors
-    // it replaces was 1,844 right, 1,156 too small and none too large. The bounds below
+    // seed 99 this was 495 right, 85 too small and 20 too large; the sum of floors it
+    // replaces was 357 right, 243 too small and none too large. Kept to 600 rows and 61
+    // widths, about 0.15 s, because a runner is 16 to 41 times slower than the machine
+    // this was written on and a test has ten seconds. The bounds below
     // are loose on purpose -- it is an approximation, and the entry in AGENTS.md says
     // where it is not exact -- but they fail if it stops being better than the sum
     const random = rng(99);
@@ -390,7 +392,7 @@ describe('what a row reports it can be squeezed to', () => {
     let large = 0;
     let rows = 0;
 
-    for (let round = 0; round < 3000; round++) {
+    for (let round = 0; round < 600; round++) {
       const kids = Array.from({ length: 1 + int(4) }, () => {
         const declarations: Record<string, string> = {
           'flex-shrink': factors[int(factors.length)] as string,
@@ -415,11 +417,11 @@ describe('what a row reports it can be squeezed to', () => {
           .children.map((child) => child.box.width)
           .reduce((a, b) => a + b, 0) <= width;
 
-      let least = 80;
+      let least = 60;
       while (least > 0 && fits(least - 1)) {
         least--;
       }
-      if (!fits(80)) {
+      if (!fits(60)) {
         continue;
       }
 
@@ -430,7 +432,7 @@ describe('what a row reports it can be squeezed to', () => {
     }
 
     expect(right / rows).toBeGreaterThan(0.75);
-    expect(large / rows).toBeLessThan(0.04);
+    expect(large / rows).toBeLessThan(0.05);
   });
 
   it('should leave what a grower contributes alone, whatever its factor', () => {

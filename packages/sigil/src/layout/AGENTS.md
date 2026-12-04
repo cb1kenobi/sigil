@@ -806,15 +806,19 @@ the entry it belongs to.
   with `max-width: 20` is a row that hangs out of every room under twenty and
   reported nothing. Exact for every line is a simulation of the placement.
 
-  How far off, by a test that is committed so the figures can be reproduced: 3,000
+  How far off, by a test that is committed so the figures can be reproduced: 600
   random shrink-only rows (seed 99, one to four boxes with clamps that cross and the
-  odd zero-basis grower) laid out at every width from 0 to 80, "right" being the
+  odd zero-basis grower) laid out at every width from 0 to 60, "right" being the
   smallest width from which the row fits at every wider one -- fit is not monotone in
   width, so the definition matters, and a row can fit at 0, not at 5 and again at 18.
-  The minimum was right in **2,513**, too small in 410 and too large in 77, against
-  1,844, 1,156 and none for the sum of floors it replaces; the test asserts the shape
-  rather than the counts. So the trade is about 670 more right answers, and 746 fewer
-  too-small ones, for 77 that keep a row wider than it needed to be. The first
+  The minimum was right in **495**, too small in 85 and too large in 20, against 357,
+  243 and none for the sum of floors it replaces; the test asserts the shape rather
+  than the counts. So the trade is about 140 more right answers, and 158 fewer
+  too-small ones, for 20 that keep a row wider than it needed to be. The corpus is
+  600 rows and not the 3,000 it was first written at (2,513, 410 and 77, against
+  1,844, 1,156 and none -- the same proportions) because that took 0.9 s here and a
+  CI runner is 16 to 41 times slower, against a ten-second limit it hit on node 24
+  and ubuntu. The first
   version of this paragraph said "exact", and was wrong about both of the above.
   `should agree with what the placement does at the size it reports` lays three cases
   out at their minimum and one under.
