@@ -121,6 +121,13 @@ const MIN_TEXT_NARROW = 4;
 /** The columns between one table column and the next, as `table()` has them. */
 const TABLE_GAP = 2;
 
+/**
+ * How many lines of code or rows of a table are one piece of a document that is
+ * taken apart. A block with no more than this is one piece, as it was: a piece is
+ * built whole, and a short block is not worth the bookkeeping of being several.
+ */
+const PIECE_ROWS = 50;
+
 /** A bullet per depth, cycling, and what each is where box drawing is not safe. */
 const BULLETS = ['•', '◦', '▪'];
 const ASCII_BULLETS = ['*', '-', '+'];
@@ -287,8 +294,8 @@ export function markdown(
 }
 
 /**
- * A piece of a document that can be built without the rest: a block, or one item
- * of a list.
+ * A piece of a document that can be built without the rest: a block, one item
+ * of a list, or fifty rows of a table or lines of code.
  *
  * What the viewer windows by. A document is a column of blocks, and a block is
  * the unit a reader scrolls past -- except a list, which is routinely most of a
@@ -326,6 +333,14 @@ export interface MarkdownPart {
 export function markdownParts(document: readonly MarkdownBlock[], ctx: Context): MarkdownPart[] {
   const parts: MarkdownPart[] = [];
   for (const block of document) {
+    if (block.type === 'code' && block.text.split('\n').length > PIECE_ROWS) {
+      parts.push(...codeParts(block, ctx));
+      continue;
+    }
+    if (block.type === 'table' && block.rows.length > PIECE_ROWS) {
+      parts.push(...tableParts(block, ctx));
+      continue;
+    }
     if (block.type !== 'list') {
       parts.push({
         build: () => blockView(block, ctx),
@@ -349,6 +364,107 @@ export function markdownParts(document: readonly MarkdownBlock[], ctx: Context):
         list: builder.classes,
       });
     }
+  }
+  return parts;
+}
+
+/**
+ * A fingerprint of a block's text, for a key that says what a piece depends on
+ * beyond the lines it holds: what the highlighter made of the whole block, and
+ * what the columns of the whole table came to.
+ *
+ * FNV-1a over the code units, with the length: a key is that and the piece's own
+ * text, so two blocks would have to agree in both to be taken for one.
+ */
+function fingerprint(text: string): string {
+  let hash = 0x81_1c_9d_c5;
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01_00_01_93);
+  }
+  return `${(hash >>> 0).toString(36)}.${text.length}`;
+}
+
+/**
+ * A code block as pieces of `PIECE_ROWS` lines, which is what lets a pasted log
+ * of ten thousand lines be windowed like the rest of the document.
+ *
+ * The highlighter is asked about the whole block once, when the first piece is
+ * built, and each piece takes its own stretch of what it said by offset -- a block
+ * comment that runs across the cut is one span, drawn in both pieces. A piece is
+ * what `codeBlock()` makes of its lines, so each carries the block's own box and
+ * padding, and the rows are the rows the whole block would have had.
+ *
+ * @param block - The block, which has more lines than a piece.
+ * @param ctx - The room, and the app's highlighter.
+ * @returns The pieces, in order.
+ */
+function codeParts(block: Extract<MarkdownBlock, { type: 'code' }>, ctx: Context): MarkdownPart[] {
+  const lines = block.text.split('\n');
+  let marks: CodeMarks | undefined;
+  // what the highlighter said depends on every line, so it is in each key; with
+  // none, a piece is its lines and nothing else
+  const tag = ctx.highlight ? fingerprint(`${block.info}\n${block.text}`) : '';
+  const parts: MarkdownPart[] = [];
+  let start = 0;
+  for (let from = 0; from < lines.length; from += PIECE_ROWS) {
+    const to = Math.min(lines.length, from + PIECE_ROWS);
+    const text = lines.slice(from, to).join('\n');
+    const at = start;
+    start += text.length + 1;
+    let estimate = 0;
+    for (let i = from; i < to; i++) {
+      estimate += Math.max(1, Math.ceil((lines[i] as string).length / Math.max(1, ctx.room - 2)));
+    }
+    parts.push({
+      build: () => {
+        marks ??= codeMarks(block.text, block.info, ctx);
+        return codeBlock(text, ctx, {
+          marked: marks.marked,
+          tokens: marks.tokens?.slice(at, at + text.length),
+        });
+      },
+      estimate,
+      // the gap after the last is the document's, and a block has none inside it
+      gap: to === lines.length ? 1 : 0,
+      key: JSON.stringify(['code', block.info, tag, from, text]),
+    });
+  }
+  return parts;
+}
+
+/**
+ * A table as pieces of `PIECE_ROWS` rows.
+ *
+ * The columns are measured over every row, once, when the first piece is built, so
+ * the pieces line up: each is the rows of the one table, at the widths the whole
+ * of it came to. The heading and the rule under it are the first piece's only. They
+ * are not repeated at the top of the others, which a reader wants and which would
+ * make the pieces draw something the whole table does not: `markdownView()` and
+ * the viewer are one drawing, and the differential test says so.
+ *
+ * @param block - The table, which has more rows than a piece.
+ * @param ctx - The room.
+ * @returns The pieces, in order.
+ */
+function tableParts(
+  block: Extract<MarkdownBlock, { type: 'table' }>,
+  ctx: Context
+): MarkdownPart[] {
+  let layout: TableLayout | undefined;
+  const tag = fingerprint(JSON.stringify(block));
+  const parts: MarkdownPart[] = [];
+  for (let from = 0; from < block.rows.length; from += PIECE_ROWS) {
+    const to = Math.min(block.rows.length, from + PIECE_ROWS);
+    parts.push({
+      build: () => {
+        layout ??= tableLayout(block, ctx);
+        return tableBlock(block, ctx, layout, from, to);
+      },
+      // a row each, and the heading and its rule above the first
+      estimate: to - from + (from === 0 ? 2 : 0),
+      gap: to === block.rows.length ? 1 : 0,
+      key: JSON.stringify(['table', tag, from, block.rows.slice(from, to)]),
+    });
   }
   return parts;
 }
@@ -474,7 +590,7 @@ function blockView(block: MarkdownBlock, ctx: Context): Element {
       return flow(words(block.children, ctx), 'sigil-markdown-paragraph', undefined, ctx.room);
     }
     case 'code': {
-      return codeBlock(block.text, block.info, ctx);
+      return codeBlock(block.text, ctx, codeMarks(block.text, block.info, ctx));
     }
     case 'quote': {
       return quote(block.children, ctx);
@@ -492,6 +608,32 @@ function blockView(block: MarkdownBlock, ctx: Context): Element {
       return footnotes(block, ctx);
     }
   }
+}
+
+/** What a highlighter made of a block of code, for the whole block or a stretch of it. */
+interface CodeMarks {
+  /** Whether it marked anything in the whole block, which is what decides the plain role. */
+  readonly marked: boolean;
+  /** A token for each code unit, or `undefined` where there is no highlighter. */
+  readonly tokens: readonly (string | undefined)[] | undefined;
+}
+
+/**
+ * Asks the highlighter about a whole block.
+ *
+ * @param code - The code.
+ * @param info - The language, as the fence named it, or `''`.
+ * @param ctx - The app's highlighter.
+ * @returns The token of every code unit, and whether any is marked.
+ */
+function codeMarks(code: string, info: string, ctx: Context): CodeMarks {
+  // a hook that throws is the caller's code failing, and is left to reach the
+  // caller -- the answer `diff()` and `multiline()` give -- and a span out of range
+  // is clipped and a bad token name refused by the validator all three share
+  const tokens = ctx.highlight
+    ? tokensOf(code, ctx.highlight(code, info === '' ? undefined : info))
+    : undefined;
+  return { marked: tokens?.some((token) => token !== undefined) === true, tokens };
 }
 
 /**
@@ -512,19 +654,11 @@ function blockView(block: MarkdownBlock, ctx: Context): Element {
  * draws in, which is why it cannot stay under tokens that are there.
  *
  * @param code - The code.
- * @param info - The language, as the fence named it, or `''`.
- * @param ctx - The room, and the app's highlighter.
+ * @param ctx - The room.
+ * @param marks - What the highlighter made of the block it is a part of.
  * @returns Its tree.
  */
-function codeBlock(code: string, info: string, ctx: Context): Element {
-  // a hook that throws is the caller's code failing, and is left to reach the
-  // caller -- the answer `diff()` and `multiline()` give -- and a span out of range
-  // is clipped and a bad token name refused by the validator all three share
-  const tokens = ctx.highlight
-    ? tokensOf(code, ctx.highlight(code, info === '' ? undefined : info))
-    : undefined;
-  const marked = tokens?.some((token) => token !== undefined) === true;
-
+function codeBlock(code: string, ctx: Context, { marked, tokens }: CodeMarks): Element {
   return codeView(code, {
     class: 'sigil-markdown-code',
     // a block the hook marked nothing in is drawn as it was: the accent
@@ -924,21 +1058,19 @@ const JUSTIFY: Record<NonNullable<MarkdownAlign>, string> = {
  *
  * @param block - The table.
  * @param ctx - The room.
+ * @param layout - The measured columns, which the pieces of one table share.
+ * @param from - The first row of the body to draw. The heading is drawn with row 0.
+ * @param to - One past the last.
  * @returns Its tree.
  */
-function tableBlock(block: Extract<MarkdownBlock, { type: 'table' }>, ctx: Context): Element {
-  const columns: Column[] = block.align.map((align) => ({ align: align ?? 'left' }));
-  // a column is as wide as what is drawn in it, so a cell cannot hold a URL that
-  // only some levels draw: its links are decided at the level the view was built at
-  const inCell: Context = { ...ctx, follow: false };
-  const lines = [block.head, ...block.rows].map((row) => row.map((cell) => words(cell, inCell)));
-  const natural = tableWidths(
-    [],
-    lines.map((row) => row.map((cell) => ({ text: '', width: Math.max(1, lineWidth(cell)) }))),
-    columns,
-    false
-  );
-  const widths = fit(natural, ctx.room - TABLE_GAP * Math.max(0, natural.length - 1));
+function tableBlock(
+  block: Extract<MarkdownBlock, { type: 'table' }>,
+  ctx: Context,
+  layout: TableLayout = tableLayout(block, ctx),
+  from = 0,
+  to = block.rows.length
+): Element {
+  const { columns, lines, widths } = layout;
   const line = ctx.unicode ? '─' : '-';
 
   const row = (cells: Word[][][], classes: string): Element =>
@@ -959,26 +1091,58 @@ function tableBlock(block: Extract<MarkdownBlock, { type: 'table' }>, ctx: Conte
 
   // appended one at a time rather than spread into `box()`: a row for each row
   // of the table, and a rule cell for each column (SIG-417)
-  const rule = box({ class: 'sigil-table-row', 'column-gap': TABLE_GAP, 'flex-shrink': 0 });
-  for (const w of widths) {
-    rule.append(
-      textNode(line.repeat(w), {
-        class: 'sigil-markdown-table-rule sigil-muted',
-        'flex-shrink': 0,
-        'white-space': 'pre',
-        width: w,
-      })
-    );
+  const table = box({ class: 'sigil-table sigil-markdown-table', 'flex-direction': 'column' });
+  // the heading and the rule are above the first row, and only there: a piece
+  // that begins further down is the rows, at the widths of the whole
+  if (from === 0) {
+    const rule = box({ class: 'sigil-table-row', 'column-gap': TABLE_GAP, 'flex-shrink': 0 });
+    for (const w of widths) {
+      rule.append(
+        textNode(line.repeat(w), {
+          class: 'sigil-markdown-table-rule sigil-muted',
+          'flex-shrink': 0,
+          'white-space': 'pre',
+          width: w,
+        })
+      );
+    }
+    table.append(row(lines[0], 'sigil-table-cell sigil-table-head sigil-heading'), rule);
   }
-  const table = box(
-    { class: 'sigil-table sigil-markdown-table', 'flex-direction': 'column' },
-    row(lines[0], 'sigil-table-cell sigil-table-head sigil-heading'),
-    rule
-  );
-  for (let i = 1; i < lines.length; i++) {
+  // `lines` has the heading first, so row `i` of the body is `lines[i + 1]`
+  for (let i = from + 1; i <= to; i++) {
     table.append(row(lines[i], 'sigil-table-cell sigil-markdown-cell'));
   }
   return table;
+}
+
+/** What a table's pieces share: its columns, the words of every cell, and the widths. */
+interface TableLayout {
+  readonly columns: Column[];
+  readonly lines: Word[][][][];
+  readonly widths: number[];
+}
+
+/**
+ * Measures a table: every cell's words, and the columns over every row.
+ *
+ * @param block - The table.
+ * @param ctx - The room.
+ * @returns What a piece of it is built from.
+ */
+function tableLayout(block: Extract<MarkdownBlock, { type: 'table' }>, ctx: Context): TableLayout {
+  const columns: Column[] = block.align.map((align) => ({ align: align ?? 'left' }));
+  // a column is as wide as what is drawn in it, so a cell cannot hold a URL that
+  // only some levels draw: its links are decided at the level the view was built at
+  const inCell: Context = { ...ctx, follow: false };
+  const lines = [block.head, ...block.rows].map((row) => row.map((cell) => words(cell, inCell)));
+  const natural = tableWidths(
+    [],
+    lines.map((row) => row.map((cell) => ({ text: '', width: Math.max(1, lineWidth(cell)) }))),
+    columns,
+    false
+  );
+  const widths = fit(natural, ctx.room - TABLE_GAP * Math.max(0, natural.length - 1));
+  return { columns, lines, widths };
 }
 
 /**

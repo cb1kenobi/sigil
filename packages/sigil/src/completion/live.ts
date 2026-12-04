@@ -22,6 +22,7 @@
 
 import type { ParseState } from '../types.js';
 import { openCommandLine } from './command-line.js';
+import type { Suggestion } from './typed.js';
 
 export { LIVE_MARKER, liveText } from './typed.js';
 
@@ -38,7 +39,7 @@ export { LIVE_MARKER, liveText } from './typed.js';
 export async function answerLive(
   state: ParseState,
   line: string
-): Promise<readonly string[] | undefined> {
+): Promise<readonly Suggestion[] | undefined> {
   const reader = await openCommandLine({ pause: 0, schema: state.schema });
   return reader.values(line, line.length, new AbortController().signal);
 }

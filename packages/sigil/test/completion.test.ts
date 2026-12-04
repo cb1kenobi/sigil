@@ -2052,13 +2052,14 @@ describe('a candidate inserted by a real interactive bash', () => {
   // visible past readline -- which is where this reads it: an interactive bash
   // on a pty, the line typed, TAB, Enter, and the argv the command received.
   //
-  // Python's `pty` is the terminal because nothing in node opens one and this
-  // package takes no dependency to get one. No sleeps: readline handles the
-  // TAB completely before it reads the Enter behind it, so the keys go in one
-  // write and the only waiting is for output, under a deadline that fails
-  // rather than one that paces.
+  // Bun's `terminal` is the pty because nothing in node opens one and this
+  // package takes no dependency to get one: `fixtures/bash-pty.mjs` is the
+  // driver, run under `bun`, and the suite skips where there is none. No sleeps:
+  // readline handles the TAB completely before it reads the Enter behind it, so
+  // the keys go in one write and the only waiting is for output, under a
+  // deadline that fails rather than one that paces.
   const bash = whichSync('bash');
-  const python = whichSync('python3');
+  const bun = whichSync('bun');
   // every bash this machine has, by what it resolves to: on a Mac `/bin/bash`
   // is 3.2 and a `bash` on `PATH` may be a 5 from Homebrew, and both are
   // somebody's shell
@@ -2069,57 +2070,9 @@ describe('a candidate inserted by a real interactive bash', () => {
         .map((it) => realpathSync(it))
     ),
   ];
-  const skip = process.platform === 'win32' || !python || bashes.length === 0;
+  const skip = process.platform === 'win32' || !bun || bashes.length === 0;
 
-  const DRIVER = [
-    'import json, os, pty, select, sys, time',
-    'bash, rcfile, cwd, cases = sys.argv[1], sys.argv[2], sys.argv[3], json.loads(sys.argv[4])',
-    'pid, fd = pty.fork()',
-    'if pid == 0:',
-    '    os.chdir(cwd)',
-    "    env = {'HOME': cwd, 'PATH': '/usr/bin:/bin', 'TERM': 'dumb', 'INPUTRC': os.devnull}",
-    "    os.execve(bash, [bash, '--noprofile', '--rcfile', rcfile, '-i'], env)",
-    "buf = b''",
-    'def until(marks):',
-    '    global buf',
-    '    deadline = time.monotonic() + 15',
-    '    while True:',
-    '        hits = sorted((buf.find(m), m) for m in marks if buf.find(m) >= 0)',
-    '        if hits:',
-    '            at, mark = hits[0]',
-    '            out, buf = buf[:at], buf[at + len(mark):]',
-    '            return mark, out',
-    '        left = deadline - time.monotonic()',
-    '        if not select.select([fd], [], [], max(left, 0))[0]:',
-    "            sys.exit('waited for %r and got %r' % (marks, buf))",
-    '        try:',
-    '            chunk = os.read(fd, 4096)',
-    '        except OSError:',
-    "            chunk = b''",
-    '        if not chunk:',
-    "            sys.exit('bash exited: %r' % buf)",
-    '        buf += chunk',
-    "until([b'READY> '])",
-    'results = []',
-    'for typed in cases:',
-    // TAB then Enter, as codes rather than escapes
-    '    os.write(fd, typed.encode() + bytes([9, 13]))',
-    "    mark, out = until([b'ARGV:', b'CONT> ', b'READY> '])",
-    // a prompt with no argv before it is a line bash refused to run, such as
-    // a history expansion that found no event, so what it said is the answer
-    "    if mark == b'READY> ':",
-    "        results.append('not run: ' + out.decode('utf8', 'replace').strip())",
-    '        continue',
-    "    if mark == b'CONT> ':",
-    // a continuation prompt is an unterminated quote; Ctrl-C abandons the line
-    '        os.write(fd, bytes([3]))',
-    '        results.append(None)',
-    '    else:',
-    "        results.append(until([b':END'])[1].decode())",
-    "    until([b'READY> '])",
-    "os.write(fd, b'exit' + bytes([13]))",
-    'print(json.dumps(results))',
-  ].join('\n');
+  const driver = join(here, 'fixtures', 'bash-pty.mjs');
 
   const app: Schema = {
     commands: {
@@ -2196,10 +2149,7 @@ describe('a candidate inserted by a real interactive bash', () => {
         `source ${bashQuote(script)}`,
       ].join('\n')
     );
-    const driver = join(box, 'drive.py');
-    writeFileSync(driver, DRIVER);
-
-    const out = execFileSync(python!, [driver, shell, rcfile, cwd, JSON.stringify(lines)], {
+    const out = execFileSync(bun!, [driver, shell, rcfile, cwd, JSON.stringify(lines)], {
       encoding: 'utf8',
       timeout: 60_000,
     });

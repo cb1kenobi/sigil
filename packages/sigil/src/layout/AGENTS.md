@@ -713,36 +713,146 @@ the entry it belongs to.
   (`0.7 + 0.2 + 0.1`): the comparison has a `1e-9` of slack and a test whose
   sabotage is removing it.
 
-  A second pass, which a clamp starts, counts what the movable items have already
-  moved from their bases against the fraction rather than adding the fraction
-  again. That is not what CSS does, which resets the unfrozen items to their
-  bases and recomputes, and the two agree on the grow side and not always on the
-  shrink side: shrink weights are scaled by the basis, so an item can already
-  have moved more than the fraction allows and the pass then stops where CSS would
-  take some of it back. Measured over 300,000 random rows without min or max,
-  1,359 differed from CSS by a cell or more that way, though it never invents a cell and the
-  engine before this entry was further out still (`[0, 0, 0, 0]` where CSS
-  has about `[3, 0, 4, 3]`, the branch `[0, 0, 3, 2]`). The same goes for where a
-  clamp is involved at all: `growing` is decided from the bases and every clamped
-  item is frozen, both older shortcuts than this entry, so a first pass can see a
-  free space the clamps are about to change and cap on it -- 1.5% of random rows
-  with min or max ended farther from CSS than before, and once a clamp flips the
-  sign of the free space the fraction no longer applies. Narrowed rather than
-  chased: fractional factors with no clamp in play are CSS, and the rest is the
-  engine's existing approximation of the freeze loop, which a ticket about the
-  freeze loop would fix for every factor and not only these. A `flex-grow` below
-  one is also a basis the measure does not know about: `maxContentMain()` still
-  assumes a grower takes its content, so a fractional grower reaches the
-  documented unsettled-width overlap that two integer growers already do, and
-  `minimumMain()` reports no floor for a `flex-shrink: 0.5` child. The shrink side
-  leaves the box overflowing by what was not taken back -- `flex-shrink: 0.5` on a
-  thirty-wide box in a twenty-wide row is twenty-five, which is CSS and is not
-  fixed. Two factors that sum to one or more, and every integer factor, are
-  untouched: the committed corpus and a 140,000-layout sweep with `0.25` and `0.5`
-  added to the fuzzer's factors found no invariant failure, and the extra reduce
-  per pass was not measurable (median 2.9 to 4.3 ms over 300 four-cell rows
-  either way, on a busy machine; the fastest passes 1.3 to 2.1 ms on both
-  sides). The fuzzer keeps the fractions.
+- **`resolveFlexible()` is CSS's freeze loop, steps 1 to 5 of §9.7, and nothing is
+  carried from one pass to the next but who is frozen (SIG-775).** SIG-393 made the
+  fraction right and its review found the loop around it was a shortcut, in three
+  places that only show once an item meets its `min-` or `max-`: whether a line grows
+  was read from the **bases** where CSS reads the _hypothetical_ sizes, so a
+  `min-width` that makes the sizes not fit left the line growing into room that was
+  not there; **every** clamped item was frozen at once where CSS freezes by the sign
+  of the **total violation** -- positive freezes the items a minimum held up,
+  negative the items a maximum held down, zero the rest, so an item that is clamped
+  in one pass and would not be in the next is left to the next; and a later pass
+  adjusted from where the last one stopped where CSS recomputes every unfrozen item
+  from its **base**, which is also why a fraction had to be counted against what had
+  already moved. All three are gone, and so is that counting: a pass is the free
+  space the frozen items leave, the fraction of the _initial_ free space where the
+  unfrozen factors sum below one, a share by weight, and a clamp.
+
+  **Whole cells are the engine's and CSS has none, so there are two places a
+  fraction is rounded and they are the rule rather than a finding.** The §9.7.4b
+  fraction is floored, as above, and the §9.7.4c share goes through
+  `distributeCells()`, which floors and carries forward. The violations are then
+  taken over those whole targets, so every freeze decision is integer arithmetic --
+  and is therefore the engine's own rather than real CSS's: a violation of a third of
+  a cell rounds to a share of nothing and leaves an item unfrozen for a pass that
+  real numbers would have frozen it in. Against an independent real-number §9.7 over
+  40,000 rows the farthest any item ends is nothing in 20,712, one cell in 18,683,
+  two in 494 and three to seven in 111. The ticket's own row (shrink factors `.2 .7 .1 .1` over bases `8 2 6
+  4` in no room) is `[3.08, 0, 4.15, 2.77]` in real numbers and `[4, 0, 4, 2]` in
+  cells, each within one cell of CSS where the engine had stopped at `[0, 0, 3, 2]`.
+  The weights are not changed by any of it: a shrink weight is still the factor
+  times the **border-box** basis where CSS says the _inner_ one, which is an older
+  decision and not this one's.
+
+  **`test/layout/flex-resolution.test.ts` is the guard, and it is a differential
+  against the specification written out a second time.** `reference()` is §9.7 over
+  plain numbers -- no `Item`, no `frozen` flag, a list of sizes where the engine
+  keeps a field -- with the two roundings above as its only concessions, and 15,000
+  random rows with clamps that cross, margins, gaps and factors from `0` to `3`
+  including `0.1`, `0.25` and `0.7` find no difference. The same corpus against the
+  engine this replaced differs in 419 to 451 of every 3,000, and each of the three
+  shortcuts fails it alone: reading `growing` from the bases, freezing every clamped
+  item, and flexing from where the last pass stopped rather than from the bases. The
+  named cases beside it
+  exist because a differential can only fail where its corpus reaches, and two of
+  the three shortcuts passed every hand-written case until a row was built for them:
+  the maximum freeze needs an item a minimum pushes up and a maximum holds down in
+  the _same_ pass, and `should freeze the maximums when the total violation is
+  negative` is that row. A corpus that stopped reaching a clamp, a fraction or a line
+  a minimum turns into a shrink would pass whatever the engine did, so the test
+  asserts it reaches each.
+
+  **What it moves, over 140,000 layouts -- 200 seeds, 100 trees, seven sizes --
+  against `main`'s engine.** Zero invariant failures either way, and the strict
+  count, which includes the legitimate overflow this file records, went from
+  **135,538 to 135,471**: 67 fewer, net. **36,350 of the 140,000 differ box for box**,
+  which is a great many and is the point: the old loop was wrong wherever a clamp
+  met a second flexible item, and a fuzzer's trees are clamps -- every text carries
+  an automatic minimum. It is not the fraction: with the generator's factors
+  limited to `0 1 2 3` the figure is **27,585**, so **integer factors are not
+  unaffected once a clamp is in play**, which is what SIG-393 measured only without
+  one. The smallest such layout is a row of two texts, the first `flex-grow: 1` and
+  the second `flex-grow: 0` with a `max-width` its longest word overrides: its bases
+  sum to exactly the row, so the old engine saw no room to hand out, while the
+  second's hypothetical size is five and leaves five cells for CSS to grow the first
+  into. It came out three cells where CSS has eight.
+
+  **A fractional factor now moves the two measures, and one of them is left alone on
+  purpose.** `minimumTotal()` is the minimum of a nowrap row, replacing a sum of
+  per-item `minimumMain()`: where the shrink factors of the items still unfrozen sum
+  to less than one, only that fraction of an overflow is ever handed back, so no room
+  under the line's hypothetical size is one it fits in, and the line reports that
+  size. `flex-shrink: 0.5` on a thirty-wide box reported no minimum and hung five
+  cells out of a twenty-wide row; it reports thirty.
+
+  It is a sum, an approximation and not a proof, and review found its edges.
+  **Which factors count is the freeze loop's question, not "has something to give".**
+  An item held at its own `min-width` freezes at the first violation and is not
+  counted. An item with a **basis of nothing** has a weight of nothing, is never
+  violated and never frozen, and keeps its factor in the sum for good: a `flex: 1`
+  spacer beside a `flex-shrink: 0.5` box takes the whole overflow back and the row
+  fits in nothing, where counting only items with something to give reported thirty
+  and pushed a row that fits ten cells out of its parent. Pinned. **Two directions of
+  error are left.** A line whose factors reach one and which then loses items to
+  their floors can be left with factors under one, and the sum of floors under-reports
+  there. And a first pass that hands an item more than it has to give freezes it at
+  its floor, after which the items left are capped by a fraction of the _initial_
+  overflow, which can be more than they have left to take back -- so a line whose
+  factors sum below one can fit under its hypothetical size, and the rule
+  over-reports. The commonest way in is a basis past its own `max-width`, whose whole
+  basis counts in that overflow. Skipping the rule for such a line was tried and is
+  worse: it puts back the sum of floors, and `flex-shrink: 0.5` on a thirty-wide box
+  with `max-width: 20` is a row that hangs out of every room under twenty and
+  reported nothing. Exact for every line is a simulation of the placement.
+
+  How far off, by a test that is committed so the figures can be reproduced: 600
+  random shrink-only rows (seed 99, one to four boxes with clamps that cross and the
+  odd zero-basis grower) laid out at every width from 0 to 60, "right" being the
+  smallest width from which the row fits at every wider one -- fit is not monotone in
+  width, so the definition matters, and a row can fit at 0, not at 5 and again at 18.
+  The minimum was right in **495**, too small in 85 and too large in 20, against 357,
+  243 and none for the sum of floors it replaces; the test asserts the shape rather
+  than the counts. So the trade is about 140 more right answers, and 158 fewer
+  too-small ones, for 20 that keep a row wider than it needed to be. The corpus is
+  600 rows and not the 3,000 it was first written at (2,513, 410 and 77, against
+  1,844, 1,156 and none -- the same proportions) because that took 0.9 s here and a
+  CI runner is 16 to 41 times slower, against a ten-second limit it hit on node 24
+  and ubuntu. The first
+  version of this paragraph said "exact", and was wrong about both of the above.
+  `should agree with what the placement does at the size it reports` lays three cases
+  out at their minimum and one under.
+
+  `maxContentMain()` is **unchanged, and that is the decision rather than a gap.** A
+  grower whose factors sum below one is handed only that fraction, so being given its
+  content means asking for the content over the factor -- unbounded as the factor
+  goes to zero. An animated `flex-grow` from 0 would then make its row jump from its
+  basis to the width of the screen on the first frame, which is a worse
+  discontinuity than the one this ticket removes, and no browser sums anything but
+  the contributions. The item is placed at what it was given and its text measured
+  again at that width, which is the same reach of the unsettled-width overlap two
+  integer growers already have. Pinned by `should leave what a grower contributes
+  alone, whatever its factor`.
+
+  **An animated `flex-grow` from 0 to 1 grows through the fractions, a box at a
+  time.** A factor is a number like any other, so a transition walks it, and a
+  fraction below one hands out that fraction of what is free: eleven free cells under
+  a linear 400ms transition are 0, 2, 5, 8 and 11 at each quarter, where before
+  SIG-393 the box took all of it at the first frame past zero. Pinned by `should grow
+  a flex-grow transition through its fractions` in `test/renderer/animation.test.ts`,
+  read off where a label beside the box lands. That is a rendered frame sequence and
+  not a look at a screen.
+
+  What it costs is nothing a run can tell from noise, on a shared machine with a load
+  average of 20 to 37. Layout alone, 60 help rows and 200 table
+  rows through `layoutTree()`, interleaved, six rounds of forty and run three times:
+  the table's median is **0.62 ms against 0.63-0.64** and the help screen's **0.17
+  against 0.15-0.16**. The first version was **25%** slower on the table, and that
+  was the minimum rewrite asking for each item's hypothetical size twice and two
+  `Array.from` per line, both gone; a figure is only worth anything if the run before
+  it is recorded. The system monitor's stress workload, interleaved, three rounds each
+  of 300 frames: p50 **4.50, 4.88 and 6.91 ms against 4.45, 4.61 and 4.33**, the 6.91
+  being the first pass and a loaded one.
 
 - **A tree nested about a thousand deep cannot be laid out, and that is a limit
   rather than a defect (SIG-393).** Layout recurses once per level -- `measure()`
@@ -765,8 +875,8 @@ the entry it belongs to.
   it deeper than layout allows, and its own per-level cost was not measured (it is
   the walk SIG-392 is changing). Building a deep tree bottom-up has no limit at all
   (100,000 levels is fine), and building one top-down by appending to each new
-  leaf is not a stack problem but is quadratic: 5,000 levels took 0.15 s and 20,000
-  took 46 s.
+  leaf was not a stack problem but was quadratic: 5,000 levels took 0.15 s and 20,000
+  took 46 s. Both are settled by SIG-776 below, along with the style walk.
 
   **Converting layout to iteration is refused.** `measure()` and `layoutNode()` are
   mutually recursive through the cache, `wrapIntoLines()`, `resolveFlexible()` and
@@ -780,10 +890,63 @@ the entry it belongs to.
   too deeply to lay out`. Only a `RangeError` whose message names a call stack is
   rewritten; any other goes through as it was. A caller's `measure` callback that
   recurses without end is a stack overflow too and is relabelled, with the original
-  as its `cause` and a sentence in the message that says so. It costs one `try` on the way in and nothing measurable. What it does not
-  cover is the style walk: `renderToString()` of a tree deep enough to overflow
-  `settleStyles()` before layout is reached still throws the bare engine message,
-  and that walk is in `element/paint.ts`, which is not this file's to change.
+  as its `cause` and a sentence in the message that says so. It costs one `try` on the way in and nothing measurable. The style walk it did not
+  cover was the one that gave out first, and SIG-776 made it a loop, so a tree too
+  deep for layout now says so at any depth.
+
+- **A walk that runs before layout is a loop, and the ones after it are not, because
+  layout is the limit that matters (SIG-776).** What a frame does to a deep tree,
+  in order, with where each recursive walk gave out on Node 24.18 at its default
+  stack of 984 KB -- a chain of single-child boxes, one fresh process per
+  measurement, "cold" being the first call and "warm" being after 3,000 calls at
+  depth 200, which is the range the entry above gives for layout because the
+  engine's optimized frames are smaller:
+
+  | walk                                                                  | cold  | warm   | now                     |
+  | --------------------------------------------------------------------- | ----- | ------ | ----------------------- |
+  | `Restyler.update()`, which `settleStyles()` runs first in every frame | 3,866 | 6,161  | a loop                  |
+  | `Element#adopt()`, on attaching or detaching a subtree in a `Tree`    | 5,134 | 12,411 | a loop                  |
+  | `Restyler`'s `touchClasses()` and `touchChildren()`                   | 5,134 | 12,411 | a loop                  |
+  | `Restyler.forget()` and `Animator.forget()`                           | 5,134 | 12,411 | a loop                  |
+  | `layoutTree()`, `measureSubtree()`                                    | 625   | 1,241  | a clear error (SIG-393) |
+  | `paint()`                                                             | 4,768 | 7,723  | recursive, after layout |
+  | `selectableAt()`                                                      | 4,426 | 7,723  | recursive, after layout |
+  | `hitTest()`                                                           | 6,600 | 8,846  | recursive, after layout |
+
+  The first four are the walks a deep tree meets without layout having said
+  anything, and the first mattered most: a frame settles styles before it lays out,
+  so the clear error was reachable only for trees between 625 and 3,866 levels, and
+  a deeper one died in the style walk with the engine's own message.
+  Each of the four is now an explicit stack and is measured at 100,000 levels, in order --
+  the style walk and the marking of a subtree push children last to first so they
+  pop in document order, which is what a child's inherited style reading its
+  parent's resolved one depends on; the other three only set a field or delete map
+  entries, so their order is nothing. The last
+  three are recursive on purpose: each runs on a laid-out tree, a tree that deep
+  was refused by layout first (625 cold, 1,241 warm against 4,426 and up), and
+  converting them would buy a depth no frame reaches. `arrange()`'s own walk and
+  `arrangedExtent()` are the same case and could not be isolated, since layout runs
+  before either. What this does **not** cover is outside `src/element` and
+  `src/style`: the focus ring's walk in `input/index.ts` and the renderer's, which
+  is the owner tree's `disposeOwner()` and the component calls that nest it -- the
+  same shape of limit and measured by nobody (the owner tree's is reached only
+  through components nested that deep; the focus ring's walks elements).
+
+  **Building one level at a time was quadratic because `insertBefore()` asked
+  whether the child contained its new parent, which is a walk to the root.**
+  `contains()` climbs from the parent through every ancestor, so appending to the
+  previous leaf walked a chain as long as the tree. A childless element contains
+  nothing but itself, so the walk is only made for a child that has children:
+  building a chain went from 48 ms to 3 ms at 5,000 levels and from 1,490 ms to 9 ms
+  at 20,000, and 100,000 take 30 ms, which is linear. The ticket's 46 s at 20,000
+  did not reproduce here; the shape is the same, quadratic in the depth, and it is
+  the only walk in an append that is. What is left is an
+  append of a **subtree** at a deep point, which still climbs: it is asked of each
+  element once per append and is linear in the depth of the parent, not the tree.
+  `should not walk the ancestors to append a childless element` counts calls to
+  `contains()` rather than timing anything, and also counts the one it must still
+  make. See `test/element/element.test.ts`, `test/style/invalidate.test.ts` and
+  `test/style/animate.test.ts`.
 
 ### Out of flow, paint order, and clipping
 

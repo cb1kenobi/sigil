@@ -6,6 +6,7 @@ import {
   isInside,
   nameProblem,
   planPaste,
+  READ_CHUNK,
   planRename,
   sortEntries,
   visibleEntries,
@@ -13,7 +14,7 @@ import {
 import { ignoresCase, removeTempDirs, tempDir, write } from './fixture.ts';
 import { existsSync, linkSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 /**
  * The rules the manager asks before it changes anything, and the calls it makes
@@ -114,6 +115,49 @@ describe('inside', () => {
     // a sibling whose name starts with the directory's is not inside it
     expect(isInside(`${root}-other`, root)).toBe(false);
     expect(isInside(join(root, '..a'), root)).toBe(true);
+  });
+});
+
+describe('reading the start of a file', () => {
+  const files = createFiles();
+
+  it('should read at most the limit, from the start', async () => {
+    const root = tempDir();
+    write(root, { 'a.txt': 'alpha beta' });
+    const bytes = await files.read(join(root, 'a.txt'), 5);
+    expect(new TextDecoder().decode(bytes)).toBe('alpha');
+  });
+
+  it('should stop between chunks when its signal fires, rather than reading to the limit', async () => {
+    const root = tempDir();
+    write(root, { 'big.bin': new Uint8Array(READ_CHUNK * 8).fill(1) });
+    const controller = new AbortController();
+    // fires the signal as the third chunk is about to be read; a read that
+    // ignored it would look at the signal once, or once per chunk and never stop
+    const reason = new Error('overtaken');
+    const check = vi.spyOn(controller.signal, 'throwIfAborted');
+    check.mockImplementation(() => {
+      if (check.mock.calls.length === 4) {
+        controller.abort(reason);
+      }
+      if (controller.signal.aborted) {
+        throw reason;
+      }
+    });
+    await expect(files.read(join(root, 'big.bin'), READ_CHUNK * 8, controller.signal)).rejects.toBe(
+      reason
+    );
+    // once before the open, then before each chunk until the one that fired
+    expect(check.mock.calls).toHaveLength(4);
+  });
+
+  it('should not open a file for a signal that has already fired', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    // the path is not there: an open would reject with ENOENT instead
+    await expect(
+      files.read(join(tempDir(), 'nothing.txt'), 10, controller.signal)
+    ).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 

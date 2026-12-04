@@ -61,6 +61,78 @@ function newlines(): (chunk: Uint8Array) => Uint8Array {
   };
 }
 
+/** The signals that end a host, and so the ones a child's group has to be taken down on. */
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+/** The process groups of children that have been started and whose pipes have not all closed. */
+const groups = new Set<number>();
+
+/** Takes the hooks off the process again; set while there is a group to take down. */
+let detach: (() => void) | undefined;
+
+/** Sends `SIGHUP` to every group still held, as a terminal closing would. */
+function hangUpAll(): void {
+  for (const pid of groups) {
+    try {
+      process.kill(-pid, 'SIGHUP');
+    } catch {
+      // a group with nobody left in it is what this is for
+    }
+  }
+}
+
+/**
+ * Holds a child's group, and takes it down with the host where the host ends by itself.
+ *
+ * A child that leads a group of its own is no longer in the host's terminal's
+ * foreground group or its session, so a Ctrl-C, a hung-up terminal or a `kill`
+ * that reaches the host stops reaching the child -- which is a process left
+ * running with nobody to read it. The `exit` event covers a host that ends by
+ * `process.exit()` or by running out of work. A signal that ends a host with no
+ * listener never raises it, so `SIGINT`, `SIGTERM` and `SIGHUP` are heard too, and
+ * stand down the way `createTerminal()`'s do: a listener replaces the default
+ * action, so once the groups are taken down this one is removed and the signal is
+ * raised again if nothing else is listening to it. What none of it can reach is
+ * `SIGKILL`, or a host that crashes outright: the group lives on. The hooks are on
+ * the process only while there is a group to take down.
+ */
+function hold(pid: number): void {
+  groups.add(pid);
+  if (detach !== undefined) {
+    return;
+  }
+  const handlers = new Map<NodeJS.Signals, () => void>();
+  const stop = (): void => {
+    process.removeListener('exit', hangUpAll);
+    for (const [signal, handler] of handlers) {
+      process.removeListener(signal, handler);
+    }
+    detach = undefined;
+  };
+  process.on('exit', hangUpAll);
+  for (const signal of SIGNALS) {
+    const handler = (): void => {
+      hangUpAll();
+      groups.clear();
+      stop();
+      if (process.listenerCount(signal) === 0) {
+        process.kill(process.pid, signal);
+      }
+    };
+    handlers.set(signal, handler);
+    process.on(signal, handler);
+  }
+  detach = stop;
+}
+
+/** Lets go of a group whose pipes have all closed, and of the process's hooks when none is left. */
+function release(pid: number): void {
+  groups.delete(pid);
+  if (groups.size === 0) {
+    detach?.();
+  }
+}
+
 /** How long a child that has exited is given for its pipes to close before it is reported. */
 const DRAIN_MS = 250;
 
@@ -106,10 +178,11 @@ export interface EmulatorChild {
    * Ends the child.
    *
    * `SIGHUP`, which is what closing a terminal does and what a pty's `kill()`
-   * sends, so swapping the pipes for a pty changes nothing for the program. A
-   * platform with no signals ends the process the one way it can. It reaches the
-   * child and not what the child started: closing a pty ends the whole session and
-   * closing a pipe does not, so a runner a script launched is left running.
+   * sends, so swapping the pipes for a pty changes nothing for the program. It goes
+   * to the child's whole process group, so a runner a script launched is hung up with
+   * it, as closing a pty would. A platform with no signals ends the process the one
+   * way it can, which is the child alone: Windows has no group to signal, so what a
+   * child started there outlives it.
    */
   kill(): void;
   /**
@@ -163,9 +236,18 @@ export function spawnInEmulator(
     cwd: options.cwd,
     shell: options.shell,
     env: env as NodeJS.ProcessEnv,
+    // a group of its own, on a platform that has them, so `kill()` can reach what the
+    // child started; it is a session of its own too, which is what `hold()` is for
+    detached: process.platform !== 'win32',
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  /** The child's process group, which may have members until every pipe it held has closed. */
+  const pid = process.platform !== 'win32' ? child.pid : undefined;
+  if (pid !== undefined) {
+    hold(pid);
+    child.once('close', () => release(pid));
+  }
 
   const write = (data: string): void => {
     if (child.stdin?.writable) {
@@ -242,9 +324,17 @@ export function spawnInEmulator(
     kill() {
       if (process.platform === 'win32') {
         child.kill();
-      } else {
-        child.kill('SIGHUP');
+        return;
       }
+      if (pid !== undefined && groups.has(pid)) {
+        try {
+          process.kill(-pid, 'SIGHUP');
+          return;
+        } catch {
+          // nobody is left in it, or it is not ours to signal: the child is all there is
+        }
+      }
+      child.kill('SIGHUP');
     },
     process: child,
     resize() {

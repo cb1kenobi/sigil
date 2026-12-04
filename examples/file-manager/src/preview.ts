@@ -63,22 +63,28 @@ const MARKDOWN = new Set(['.markdown', '.md', '.mdown', '.mkd']);
  * {@link MAX_IMAGE_BYTES}. Nothing else is opened at all -- a FIFO would block the
  * read for as long as nobody writes to it, and a device is not a document.
  *
- * Never throws: a file that cannot be read is a note saying why.
+ * Never throws for a file: one that cannot be read is a note saying why. The one
+ * thing that does reject is `signal` firing, with its reason, since nobody is
+ * waiting for what it would have said -- and the read stops where it is rather
+ * than going on to the end of a file nobody wants.
  *
  * @param files - The file system.
  * @param entry - What is selected.
- * @param opts - Whether hidden names are listed.
+ * @param opts - Whether hidden names are listed, and a signal that stops the read.
  * @returns The preview.
  */
 export async function readPreview(
   files: Files,
   entry: Entry,
-  opts: { hidden: boolean }
+  opts: { hidden: boolean; signal?: AbortSignal }
 ): Promise<PreviewFor> {
   const path = entry.path;
+  const { signal } = opts;
   try {
+    signal?.throwIfAborted();
     if (entry.kind === 'directory') {
       const all = sortEntries(await files.list(path));
+      signal?.throwIfAborted();
       const entries = visibleEntries(all, { filter: '', hidden: opts.hidden });
       const hidden = all.length - entries.length;
       return {
@@ -116,7 +122,9 @@ export async function readPreview(
           preview: { kind: 'note', note: `A picture too large to preview (${size})` },
         };
       }
-      const bytes = await files.read(path, entry.size);
+      const bytes = await files.read(path, entry.size, signal);
+      // decoding a picture is the expensive half and cannot be stopped part way
+      signal?.throwIfAborted();
       try {
         const image = decodePng(bytes);
         return {
@@ -136,7 +144,8 @@ export async function readPreview(
         };
       }
     }
-    const bytes = await files.read(path, MAX_TEXT_BYTES);
+    const bytes = await files.read(path, MAX_TEXT_BYTES, signal);
+    signal?.throwIfAborted();
     if (bytes.subarray(0, SNIFF).includes(0)) {
       return { about: size, path, preview: { kind: 'note', note: `A binary file, ${size}` } };
     }
@@ -150,6 +159,9 @@ export async function readPreview(
       preview: { cut, kind: 'text', lang: ext.slice(1) || undefined, text },
     };
   } catch (err) {
+    if (signal?.aborted) {
+      throw signal.reason;
+    }
     return { about: '', path, preview: { kind: 'note', note: cannotRead(err), role: 'error' } };
   }
 }

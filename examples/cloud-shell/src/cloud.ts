@@ -197,8 +197,13 @@ export function cloudSchema(opts: CloudOptions = {}): Schema {
    * could not follow `create` and `delete`; a source is called each time and reads
    * the world as it is. It suggests only: `describe nope` is still the error the
    * command raises, because the instance is looked up when it runs.
+   *
+   * Each name carries its zone and status beside it (SIG-782), which is what a
+   * person choosing between `web-1` and `web-2` wants to see: the popup shows it
+   * as the hint and zsh's menu beside the value.
    */
-  const instanceNames = (): string[] => world.instances.map((i) => i.name);
+  const instanceNames = (): { description: string; value: string }[] =>
+    world.instances.map((i) => ({ description: `${i.zone} ${i.status}`, value: i.name }));
 
   return {
     name: 'cloud',

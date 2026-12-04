@@ -43,6 +43,17 @@ function el(spec: string, children: Node[] = []): Node {
 
 const as = (node: Node): StyleTarget => node as unknown as StyleTarget;
 
+/** Every node `update()` re-resolved, read off the cascade it asked. */
+function spy(cascade: Cascade): Set<Node> {
+  const seen = new Set<Node>();
+  const resolve = cascade.resolveSheets.bind(cascade);
+  cascade.resolveSheets = (node, parent) => {
+    seen.add(node as unknown as Node);
+    return resolve(node, parent);
+  };
+  return seen;
+}
+
 describe('the dirty bits', () => {
   it('should be ordered the way a frame settles them', () => {
     expect(DIRTY_ORDER).toEqual(['style', 'layout', 'paint']);
@@ -433,6 +444,118 @@ describe('sideways', () => {
   });
 });
 
+describe('a class change and the siblings (SIG-817)', () => {
+  /** Three siblings, and every element `update()` re-resolved. */
+  function row() {
+    const a = el('text');
+    const b = el('text');
+    const c = el('text');
+    const parent = el('box', [a, b, c]);
+    return { a, b, c, parent };
+  }
+
+  it('should leave the siblings alone when no rule reads a sibling', () => {
+    const { a, b, c, parent } = row();
+    const cascade = new Cascade([
+      parseStylesheet('.on { bold: true } text:nth-child(2) { dim: true }'),
+    ]);
+    const restyler = new Restyler(cascade);
+    restyler.update(as(parent));
+
+    const seen = spy(cascade);
+    a.classes.push('on');
+    restyler.touchClasses(as(a));
+    restyler.update(as(parent));
+
+    expect([...seen]).toEqual([a]);
+    expect(restyler.styleOf(as(a))?.bold).toBe(true);
+    // not read from a class, so there was nothing to get wrong
+    expect(restyler.styleOf(as(b))?.dim).toBe(true);
+    expect(restyler.styleOf(as(c))?.dim).toBe(false);
+  });
+
+  it('should read a structural pseudo-class as no reason to restyle a sibling', () => {
+    // `:nth-child()` and `:first-child` read where an element sits, which a class
+    // does not move -- an insertion does, and that goes through `touchChildren()`
+    for (const css of [
+      'text:first-child { bold: true }',
+      'text:last-child { bold: true }',
+      'text:nth-child(2n+1) { bold: true }',
+      'text:not(:first-child) { bold: true }',
+    ]) {
+      expect(new Cascade([parseStylesheet(css)]).readsSiblings()).toBe(false);
+    }
+  });
+
+  it('should find a sibling combinator wherever a rule keeps one', () => {
+    for (const css of [
+      '.a + .b { bold: true }',
+      '.a ~ .b { bold: true }',
+      '.a + .b .c { bold: true }',
+      '.a > .b ~ .c { bold: true }',
+      '.x, .a + .b { bold: true }',
+      // a media query that does not apply still counts, so a resize cannot make it stale
+      '@media (min-width: 999) { .a ~ .b { bold: true } }',
+    ]) {
+      expect(new Cascade([parseStylesheet(css)]).readsSiblings()).toBe(true);
+    }
+    expect(new Cascade([parseStylesheet('.a .b > .c { bold: true }')]).readsSiblings()).toBe(false);
+    expect(new Cascade().readsSiblings()).toBe(false);
+  });
+
+  it('should restyle the siblings once a sheet that reads them is added after the first frame', () => {
+    const { a, b, parent } = row();
+    const cascade = new Cascade([parseStylesheet('.on { dim: true }')]);
+    const restyler = new Restyler(cascade, { incremental: true });
+    cascade.onChange(() => restyler.touchSheets());
+    restyler.update(as(parent));
+
+    a.classes.push('on');
+    restyler.touchClasses(as(a));
+    restyler.update(as(parent));
+    expect(restyler.styleOf(as(b))?.bold).toBe(false);
+
+    const sibling = parseStylesheet('.on + text { bold: true }');
+    cascade.add(sibling);
+    restyler.update(as(parent));
+    expect(restyler.styleOf(as(b))?.bold).toBe(true);
+
+    // and the flag is read again for the next change, not remembered from the first
+    a.classes.pop();
+    restyler.touchClasses(as(a));
+    restyler.update(as(parent));
+    expect(restyler.styleOf(as(b))?.bold).toBe(false);
+
+    // taking it out again puts the narrow answer back
+    cascade.remove(sibling);
+    restyler.update(as(parent));
+    const seen = spy(cascade);
+    a.classes.push('on');
+    restyler.touchClasses(as(a));
+    restyler.update(as(parent));
+    expect([...seen]).toEqual([a]);
+  });
+
+  it('should read a replaced sheet again', () => {
+    const { a, b, parent } = row();
+    const plain = parseStylesheet('.on { dim: true }');
+    const cascade = new Cascade([plain]);
+    const restyler = new Restyler(cascade, { incremental: true });
+    cascade.onChange(() => restyler.touchSheets());
+    restyler.update(as(parent));
+    expect(cascade.readsSiblings()).toBe(false);
+
+    cascade.replace(plain, parseStylesheet('.on ~ text { bold: true }'));
+    restyler.update(as(parent));
+    expect(cascade.readsSiblings()).toBe(true);
+
+    a.classes.push('on');
+    restyler.touchClasses(as(a));
+    restyler.update(as(parent));
+    expect(restyler.styleOf(as(b))?.bold).toBe(true);
+  });
+});
+
 describe('the terminal changing', () => {
   const sheet = parseStylesheet(
     '.panel { padding: 1 } @media (min-width: 100) { .panel { padding: 4 } }'
@@ -668,9 +791,27 @@ describe('the walk an update makes', () => {
     restyler.touchClasses(as(leaf));
     const update = restyler.update(as(root));
 
-    // the leaf and its forty-nine siblings, which a class change restyles sideways
-    expect(update.restyled).toBe(50);
+    // the leaf alone: `text { color: red }` reads no sibling, so a class change
+    // has nobody to restyle sideways (SIG-817)
+    expect(update.restyled).toBe(1);
     expect(update.paint.size).toBe(0);
+    expect(update.settled.size).toBe(1);
+    expect(update.settled.has(as(leaf))).toBe(true);
+  });
+
+  it('should settle a leaf and its forty-nine siblings once a rule reads siblings', () => {
+    const { leaves, root } = branches();
+    const restyler = new Restyler(new Cascade([parseStylesheet('.on + text { color: red }')]), {
+      incremental: true,
+    });
+    restyler.update(as(root));
+
+    const leaf = leaves[0]?.[0] as Node;
+    leaf.classes.push('on');
+    restyler.touchClasses(as(leaf));
+    const update = restyler.update(as(root));
+
+    expect(update.restyled).toBe(50);
     expect(update.settled.size).toBe(50);
     expect(update.settled.has(as(leaf))).toBe(true);
   });
@@ -804,17 +945,6 @@ describe('a focus-within change', () => {
     }
   }
 
-  /** Every node `update()` re-resolved, read off the cascade it asked. */
-  function spy(cascade: Cascade): Set<Node> {
-    const seen = new Set<Node>();
-    const resolve = cascade.resolveSheets.bind(cascade);
-    cascade.resolveSheets = (node, parent) => {
-      seen.add(node as unknown as Node);
-      return resolve(node, parent);
-    };
-    return seen;
-  }
-
   it('should restyle the two chains a focus move flips, not the tree', () => {
     // SIG-372: the root is an ancestor of everything, so `touchClasses()` on
     // every link of both chains would restyle the whole screen on every move
@@ -909,7 +1039,31 @@ describe('a focus-within change', () => {
     restyler.update(as(root));
 
     expect(restyler.styleOf(as(a.title))?.bold).toBe(false);
-    // the subtree and the siblings, which is `touchClasses()`
+    // the subtree, which is `touchClasses()`; the footer beside it is not, since
+    // no rule here reads a sibling
+    expect(seen.has(a.title)).toBe(true);
+    expect(seen.has(footer)).toBe(false);
+    expect(seen.has(root)).toBe(false);
+  });
+
+  it('should restyle the siblings too once a rule reads them', () => {
+    const { a, b, footer, root } = screen();
+    const cascade = new Cascade([
+      parseStylesheet(`
+        .panel:focus-within .a-title { bold: true }
+        .panel + .footer { dim: true }
+      `),
+    ]);
+    const restyler = new Restyler(cascade);
+    a.panel.states.push('focus-within');
+    restyler.update(as(root));
+
+    const seen = spy(cascade);
+    move([a.panel], [b.panel]);
+    restyler.touchState(as(a.panel), 'focus-within');
+    restyler.touchState(as(b.panel), 'focus-within');
+    restyler.update(as(root));
+
     expect(seen.has(a.title)).toBe(true);
     expect(seen.has(footer)).toBe(true);
     expect(seen.has(root)).toBe(false);
@@ -925,5 +1079,54 @@ describe('a focus-within change', () => {
     // is not a change to the sheet set -- cannot make the answer stale
     expect(cascade.reaches('focus-within')).toBe(true);
     expect(cascade.reaches('focus')).toBe(false);
+  });
+});
+
+describe('a tree too deep to recurse over', () => {
+  // far past where a call per level gives out: about 3,900 levels for the update walk
+  // in a fresh process and 6,000 once warm, and a worker thread, which is where these
+  // run, has about four times the stack -- so about 25,000 warm for the update and
+  // 50,000 for the others. 100,000 fails each with a `RangeError` if its walk
+  // recurses, however the engine has warmed (SIG-776)
+  const DEPTH = 100_000;
+
+  /** A chain built bottom-up, which has no recursion of its own to run out of. */
+  function chain(): { leaf: Node; root: Node } {
+    const leaf = el('box.leaf');
+    let root = leaf;
+    for (let level = 1; level < DEPTH; level++) {
+      root = el('box', [root]);
+    }
+    return { leaf, root };
+  }
+
+  it('should resolve every level of it in one update', () => {
+    const { leaf, root } = chain();
+    const restyler = new Restyler(new Cascade([]));
+
+    const update = restyler.update(as(root));
+
+    expect(update.settled.size).toBe(DEPTH);
+    expect(restyler.styleOf(as(leaf))).toBeDefined();
+  });
+
+  it('should mark every level of a subtree a class change reaches', () => {
+    const { root } = chain();
+    const restyler = new Restyler(new Cascade([]), { incremental: true });
+    restyler.update(as(root));
+
+    restyler.touchClasses(as(root));
+
+    expect(restyler.update(as(root)).settled.size).toBe(DEPTH);
+  });
+
+  it('should forget every level of a subtree that was unmounted', () => {
+    const { leaf, root } = chain();
+    const restyler = new Restyler(new Cascade([]));
+    restyler.update(as(root));
+
+    restyler.forget(as(root));
+
+    expect(restyler.styleOf(as(leaf))).toBeUndefined();
   });
 });

@@ -139,7 +139,8 @@ node examples/system-monitor/stress/benchmark.js
 ```
 
 The script prints each workload's frame time, bytes, allocation and tree, frame
-after frame and then paced at 30 and at 60 frames a second. `test/stress.test.js`
+after frame and then paced at 30 and at 60 frames a second. `--only stress`, `table`, `charts` or `monitor` runs one workload: the table
+alone and the charts alone are the two halves of `stress`. `test/stress.test.js`
 holds the counts to ceilings in the suite. The figures, and why the suite holds
 counts and no time, are under "A full-screen performance budget" in
 `packages/sigil/src/renderer/AGENTS.md`.
