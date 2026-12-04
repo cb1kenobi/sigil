@@ -149,13 +149,18 @@ export async function registerCompletion(root: InternalCommand, schema: Schema):
       // a script asking, rather than anybody typing: what was typed is the one
       // value, attached, so it arrives whole and as typed
       if (typeof state.argv.live === 'string') {
-        const { isHosted } = await import('../completion/command-line.js');
-        // a host running lines through `commandLine()` is a process of its own, and
+        const [{ isHosted }, { isNested }] = await Promise.all([
+          import('../completion/hosted.js'),
+          import('../nested-call.js'),
+        ]);
+        // a host running the app in its own process -- a `commandLine()`, the testing
+        // helper -- or a `main()` inside another one -- an MCP call's child, a
+        // command that runs the app's own schema -- is not what a script spawned, and
         // this query writes to the real stdout and ends the process: the host's
-        // output would be skipped and the host ended (SIG-784). Refused before
-        // anything is written; the query is a shell script's, and a script spawns
-        // the app
-        if (isHosted(state.schema)) {
+        // output would be skipped and the host ended (SIG-784, SIG-862). Refused
+        // before anything is written; the query is a shell script's, and a script
+        // spawns the app
+        if (isHosted(state.schema) || isNested()) {
           throw new UsageError(
             __`"--live" answers a shell script and is not available here`,
             'unknown-option'

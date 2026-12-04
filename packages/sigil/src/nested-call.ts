@@ -57,6 +57,21 @@ const calls = new AsyncLocalStorage<Call>();
 const inFlight: Call[] = [];
 
 /**
+ * Whether the `main()` running this code was started from inside another one.
+ *
+ * Asked by what only makes sense as a process's own entry: the `completion
+ * --live` query ends the process, and a `main()` inside a host's line or an MCP
+ * call's child is a part of something else that must not be ended (SIG-862). It
+ * reads the call this code is running in, so it answers for the call asking and
+ * not for whatever else happens to be in flight.
+ *
+ * @returns `true` when a `main()` is in flight around this one.
+ */
+export function isNested(): boolean {
+  return calls.getStore()?.parent !== undefined;
+}
+
+/**
  * Runs one `main()` call, and puts the parent's locale back when it returns.
  *
  * On every way out -- a return, a handled error, a rethrow -- and whatever the
