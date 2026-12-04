@@ -31,6 +31,10 @@ await main({
           // counted beside `main()`'s own listener, which it does not replace: how many
           // writes failed is what says the terminal really hung up under the loop
           let failed = 0;
+          // a hang-up that finds the program the terminal's foreground process kills
+          // it with SIGHUP, and a program that is dead has nothing to test. One that
+          // has a handler for it lives on, and its next write fails `EIO`: the case
+          process.on('SIGHUP', () => {});
           process.stdout.on('error', () => void failed++);
           process.stdout.write('ready\n');
           for (let i = 0; i < 40; i++) {

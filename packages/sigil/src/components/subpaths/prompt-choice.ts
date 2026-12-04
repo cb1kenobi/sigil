@@ -1,6 +1,7 @@
 export {
   type Choice,
   type ChoiceEntry,
+  listWindow,
   PROMPT_SYMBOLS,
   promptChoice,
   promptSameValue,

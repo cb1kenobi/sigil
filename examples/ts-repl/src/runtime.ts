@@ -16,7 +16,9 @@
  *   evaluated by name, which is a read of a variable and runs nothing -- or throws,
  *   inside its temporal dead zone, which is "not found".
  *
- * What cannot be reached this way is `foo().bar`, `a[0].b`, `'abc'.` and
+ * A primitive literal is the exception that stays inside the rule: `'abc'.` and `(42).` are
+ * read off the prototype of what wraps a value of that kind, which is a descriptor walk like
+ * any other and runs nothing. What cannot be reached this way is `foo().bar`, `a[0].b` and
  * `(x as Foo).`: none of them is a chain of names. Those are where the type checker the
  * ticket does not ask for would be needed.
  */
@@ -148,6 +150,24 @@ export function member(value: unknown, name: string): Lookup {
   return NOT_FOUND;
 }
 
+/**
+ * Follows names off a value that is already in hand: a literal's stand-in, or what
+ * `head()` found.
+ *
+ * @param start - Where the walk begins.
+ * @param names - The names after it.
+ */
+export function walk(start: Lookup, names: readonly string[]): Lookup {
+  let found = start;
+  for (const name of names) {
+    if (!found.found) {
+      return found;
+    }
+    found = member(found.value, name);
+  }
+  return found;
+}
+
 /** Resolves a chain of names, the first against the context and the rest off the value. */
 export function resolve(
   global: object,
@@ -160,14 +180,7 @@ export function resolve(
   if (first === undefined) {
     return NOT_FOUND;
   }
-  let found = head(global, context, first, passthrough, shadowing);
-  for (const name of rest) {
-    if (!found.found) {
-      return found;
-    }
-    found = member(found.value, name);
-  }
-  return found;
+  return walk(head(global, context, first, passthrough, shadowing), rest);
 }
 
 /** What a data property holds, or `undefined` where it is a getter or is not there. */

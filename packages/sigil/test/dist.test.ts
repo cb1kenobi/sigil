@@ -739,6 +739,37 @@ describe('what importing the package costs', () => {
     }
   );
 
+  it.each(['command-repl', 'group', 'repl', 'tree-list-view'])(
+    'should not load the prompt stack to read a node, a key table or a back through components/%s',
+    (name) => {
+      // SIG-774: a tree list read its nodes and glyphs from `tree.ts`, which is a prompt;
+      // `group()` took `PromptBack` from `prompt.ts`; and the REPL took its key table,
+      // its list window and its line-mode switch from it. `tree-choice`, `prompt-back`,
+      // `prompt-keys`, `prompt-choice` and `accessible` are what they read now, and the
+      // source half is `prompt-stack.test.ts`, since a re-export is transparent here
+      const graph = staticGraph(`components/${name}.mjs`);
+
+      expect(carriers(graph, 'Input ended before the prompt was answered'), name).toEqual([]);
+      expect(
+        carriers(staticGraph('components/prompt.mjs'), 'Input ended before the prompt was answered')
+      ).not.toEqual([]);
+    }
+  );
+
+  it.each(['accessible', 'prompt-back', 'prompt-keys', 'tree-choice'])(
+    'should keep components/%s free of the prompt stack',
+    (name) => {
+      // SIG-774: the four modules the split made, each of which is a thing the prompt
+      // module was holding for somebody who asks no question
+      const graph = staticGraph(`components/${name}.mjs`);
+
+      expect(
+        carriers(graph, 'Input ended before the prompt was answered'),
+        [...graph].join(', ')
+      ).toEqual([]);
+    }
+  );
+
   it('should keep the glyphs and the choice helpers free of the prompt stack', () => {
     // SIG-399: `prompt-choice` is the object of glyphs and the walk over a list of
     // choices, which is arithmetic and a frozen object. It was 654 B over two
@@ -1133,6 +1164,8 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   canvas: [82, 41_901],
   // a component's subpath, as of SIG-330: its own module and the stack it is
   // drawn with, which is most of every figure here
+  // SIG-774: `promptAsLines()` and `forcedAccessible()`, 363 B over two modules
+  'components/accessible': [1, 363],
   'components/autocomplete': [535, 273_833],
   'components/badge': [417, 213_490],
   // as of SIG-277, which added these three after the rest were measured
@@ -1155,7 +1188,8 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/color-level': [17, 8_371],
   // SIG-713, measured when it was added: `repl()`'s graph and the facade over it, which
   // reaches the parser and `main()` only through `await import()` -- 312,195 B over 60
-  'components/command-repl': [610, 312_195],
+  // SIG-774: the prompt stack came out of it; was 324,390 B with it
+  'components/command-repl': [576, 294_796],
   // added when SIG-310 split the ring and the console patch out of the overlay
   'components/console-capture': [4, 1_573],
   'components/control': [347, 177_632],
@@ -1178,7 +1212,8 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/field-layout': [241, 122_875],
   'components/file-picker': [544, 278_258],
   'components/fuzzy': [12, 5_734],
-  'components/group': [520, 265_788],
+  // SIG-774: `PromptBack` came out of the prompt module; was 285,593 B with it
+  'components/group': [437, 223_724],
   'components/group-multiselect': [526, 269_187],
   // added by SIG-289: the lexers and nothing else, since the
   // module imports only a type -- which is what lets a highlighter be imported
@@ -1220,8 +1255,14 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/progress': [418, 213_934],
   'components/prompt': [519, 265_496],
   // SIG-399: the glyphs and the choice helpers, 654 B over two modules
-  'components/prompt-choice': [2, 654],
+  // SIG-774 added `listWindow()`: 804 B over two modules
+  'components/prompt-choice': [2, 804],
+  // SIG-774: `PromptBack` and the i18n tag its default message is written with
+  'components/prompt-back': [11, 5_281],
   'components/prompt-error': [1, 178],
+  // SIG-774: the key table, which is the input module's `formatKey()` and `parseKeys()`
+  // and the signal graph -- 73,331 B over 23 modules, and no prompt
+  'components/prompt-keys': [144, 73_331],
   'components/qrcode': [312, 159_675],
   // SIG-399: as above; was 272,287 B at SIG-635
   'components/radio-set': [439, 224_555],
@@ -1229,7 +1270,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // shares a key table and a window with, the key-help footer and the console
   // capture -- 302,670 B over 56 modules, which is the autocomplete prompt's 287,168
   // and the line editor's own
-  'components/repl': [592, 302_670],
+  // SIG-774: the key table, the list window and the line-mode switch came out of the prompt
+  // module; was 316,660 B with it
+  'components/repl': [561, 287_066],
   // and its history, which is `node:fs`, `paths` and the atomic write: 8,655 B over 6
   'components/repl-history': [17, 8_655],
   'components/rule': [303, 154_822],
@@ -1258,9 +1301,11 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/token': [2, 655],
   'components/tooltip': [425, 217_558],
   'components/tree': [566, 289_620],
-  // added by SIG-282: the tree's module and the list view's,
-  // which it is built on
-  'components/tree-list-view': [623, 318_600],
+  // SIG-774: the node, the guide and the fixed run, 3,121 B over four modules
+  'components/tree-choice': [7, 3_121],
+  // added by SIG-282: the tree's module and the list view's, which it is built on;
+  // SIG-774 took the node and the glyphs out of the tree prompt, and it was 340,565 B with it
+  'components/tree-list-view': [481, 245_897],
   // added by SIG-480: the treemap's module, `Pixels`, and the
   // renderer's `trackedRaw()`
   'components/treemap': [495, 253_183],

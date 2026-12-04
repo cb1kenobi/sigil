@@ -1776,19 +1776,81 @@ decided once, for all of them. The runs and the sabotage passes are in
   `lineConfirm()` and the rest, so `prompt.mjs` imports the line engine whether it is
   a module of its own or not, and every component that imports `runPrompt()` imports
   `prompt.mjs`. The one component outside the prompts that reads it is `repl.ts`,
-  which asks `promptAsLines()` and also takes `promptKeys()` and `listWindow()`, so
-  moving the line mode alone leaves it where it was. A file of 3,700 lines instead of
+  which asks `promptAsLines()` and also took `promptKeys()` and `listWindow()`, so
+  moving the line mode alone left it where it was (all three moved, SIG-774, below). A file of 3,700 lines instead of
   4,500 is not what the ticket's title is about, and a split of the line engine
   would be a refactor of every prompt's imports taken for the sake of one file's
   size. Left as one decision rather than three: reopen it when a component that is
   not a prompt needs only `forcedAccessible()` and `asLines()`.
 
-  What still pulls the prompt stack into something that does not ask a question,
-  measured the same way and left for their own tickets because each is a different
-  seam: `tree-list-view` (a tree list that draws, through `tree.ts`, which is a
-  prompt, and `path.ts` behind it), `group` (`PromptBack` is written in `prompt.ts`
-  and its default message wants the i18n tag, which `prompt-error` deliberately does
-  not import) and `repl` and `command-repl` (`promptKeys()` and `listWindow()`).
+  **Four were left, and SIG-774 took them, so no component that asks no question
+  loads the prompt stack.** `tree-list-view`, `group`, `repl` and `command-repl`
+  each reached the stack for something that is not a prompt. The REPL was the one
+  the ticket asked to check first, and it does not legitimately need the stack: it
+  mounts its own live region, reads its own keys and has a line form of its own, and
+  what it took from `prompt.ts` was a key table, a list window and the switch that
+  says whether to use the line form -- none of which runs a prompt. Five modules,
+  each holding only names that were already published, for the registry's reason
+  (`registry.test.ts` asks the built subpath for every name an entry imports):
+
+  - `tree-choice` -- `TreeGuide`, `TreeGlyphs`, `treeGlyphs()`, `TREE_FIXED`,
+    `TreeChoice`, `TreeChoiceItem`, `TreeChildren`, `TreeChoiceParts` and
+    `treeChoiceOf()`, which is what a node is and what a tree is drawn with, out of
+    `tree.ts`. Not `path.ts`: `tree-list-view` reached it only through `tree.ts`,
+    so it needed nothing of its own. `tree.ts` re-exports every name.
+  - `prompt-back` -- `PromptBack`, which **has its own module and `prompt-error`
+    did not take it**. The default message is a translated one, the tag with
+    "Went back" in it, and `prompt-error` is 178 B because it imports only the
+    class it extends; putting the i18n tag behind it would give `token`, which
+    throws a `PromptError`, a translation table it never reads. So the cost went
+    to the one class that needs it, 5,281 B over five modules, and `group` imports
+    `PromptError` from `prompt-error` where it had it from the prompt.
+  - `prompt-keys` -- `promptKeys()`, `PromptKeys` and `PromptKeyHelp`, the key
+    table a prompt and the REPL both build. It is 73,331 B over 23 modules, which is
+    the input module's `formatKey()` and `parseKeys()` and the signal graph, and no
+    prompt: a component that answers a key has to have them.
+  - `accessible` -- `AccessibleOptions`, `forcedAccessible()` and `promptAsLines()`,
+    which is **the third seam the paragraph above said to reopen when a component
+    that is not a prompt needs only the switch**, and the REPL is that component. It
+    is the switch alone, 363 B: the line engine, `runLinePrompt()` and the forms, did
+    not move, for the reason given above.
+  - `listWindow()` joined `prompt-choice`, where the walk over a list already was,
+    rather than a module of its own: it is the arithmetic of which rows of a list are
+    on screen, 150 B, and `prompt-choice` was written to hold exactly that kind of
+    thing. It is `windowStart()` in the prompt, imported under the published name.
+
+  `prompt.ts` re-exports every name it moved, so `promptKeys()`, `PromptBack` and
+  the rest are one binding from either path -- an `instanceof PromptBack` in
+  `group()` is true of one a prompt threw. Measured with `staticGraph()` before and
+  after, bytes over modules:
+
+  | subpath                     |          before |           after |  change |
+  | --------------------------- | --------------: | --------------: | ------: |
+  | `components/tree-list-view` | 340,565 over 65 | 245,897 over 45 | -94,668 |
+  | `components/group`          | 285,593 over 54 | 223,724 over 42 | -61,869 |
+  | `components/repl`           | 316,660 over 64 | 287,066 over 62 | -29,594 |
+  | `components/command-repl`   | 324,390 over 68 | 294,796 over 66 | -29,594 |
+  | `components/tree-choice`    |             new |    3,121 over 4 |     new |
+  | `components/prompt-back`    |             new |    5,281 over 5 |     new |
+  | `components/prompt-keys`    |             new |  73,331 over 23 |     new |
+  | `components/accessible`     |             new |      363 over 2 |     new |
+  | `components/prompt-choice`  |      654 over 2 |      804 over 2 |    +150 |
+  | `components/tree`           | 309,464 over 60 | 310,006 over 64 |    +542 |
+  | `components/path`           | 293,094 over 56 | 293,388 over 59 |    +294 |
+  | `components/prompt`         | 285,176 over 53 | 285,568 over 56 |    +392 |
+
+  The last three are what it costs: a prompt now has the modules it re-exports to
+  import, a few hundred bytes of import statements against the sixty to ninety
+  kilobytes freed. The REPL freed least, **29.6 kB and not the 62 kB a switch
+  did**, because most of what it still loads is its own: the input stack, the code
+  view it highlights with and the key-help footer. That is measured rather than
+  assumed, and it is why the ceiling came down to 561 KiB and no further. A
+  `carriers` check for the prompt's own message holds the four in
+  `test/dist.test.ts`, sabotaged with a value call to `refusePrompt()` in each --
+  and a plain re-export through `prompt.ts` does **not** trip it, which
+  `test/components/prompt-stack.test.ts` is for: it asks that none of the four reads
+  `./prompt.js` or `./tree.js`, because an ejected copy's import is rewritten to the
+  prompt subpath and that is the whole stack again.
 
 - **Named after the file, not the export, with no exceptions.**
   `group-multiselect` rather than `groupMultiselect`. A module exports several
@@ -8003,13 +8065,14 @@ questions were settled as below. The sabotage runs are in
   that walk, for a colour model the sheet cannot reach.
 
   **What a rewrite costs a class that moved, and why it is left.** A class write
-  on a text marks the text's siblings for restyling, because a sibling combinator
+  on a text marks the text's siblings for restyling where a sibling combinator
   can see it, so a bar that crosses from empty to filled restyles its row. It is
   the cost of `touchClasses()` and not of the rewrite: the same flip was a removal
   and an insertion, which `touchChildren()` marks over the whole row. Narrowing it
-  is a change to style invalidation for every element, which this is not the
-  ticket for. Keeping a blank run's old class to skip the write was refused: a
-  theme may paint a background on `.sigil-chart-series-N`, and a blank cell that
+  is a change to style invalidation for every element, which this was not the
+  ticket for; SIG-817 did it, and a sheet with no sibling combinator -- every
+  built-in one -- no longer restyles the row at all. Keeping a blank run's old class to skip the
+  write was refused: a theme may paint a background on `.sigil-chart-series-N`, and a blank cell that
   kept it would draw one.
 
   **Selection, hit testing and `excludeFromStats` are unchanged, which is what
@@ -8075,8 +8138,9 @@ and not the stack overflow that one fixed: no spread was involved.
   `width * height` whatever the number of bars; `should cost the same to draw
   128,000 bars as 16,000` reads that as growth over a span, bound 4 where linear is
   8, and `should build no more elements than the width has room for` counts
-  them. `data-sized.test.ts` draws 200,000 in a spawned node, which is where the
-  heap ran out. Before the change the fitting tests failed, the 128,000-bar
+  them. `data-sized.test.ts` drew 200,000 in a spawned node, which is where the
+  heap ran out, and draws 50,000 now (SIG-773), which is a smaller test of the heap
+  and is pinned by what it draws rather than by running out. Before the change the fitting tests failed, the 128,000-bar
   growth read took 50 s, and the 200,000-bar cases ended the worker with an out of
   memory exit.
 - **The live chart's first drawing is made at the size it asks for, so what it
@@ -9988,11 +10052,74 @@ does.
   old range read as the end, and the reader was carried past it). A trim moves the
   offset **up**, below the old range by construction, so it needs none. A reader who really is at the end afterwards
   stays paused until they scroll to it, which is the cheaper way to be wrong. And a search
-  that stopped at `MAX_MATCHES` is run again when a trim leaves its matches under the cap,
-  where it had stayed `truncated` over a window full of matches and said none. A log that
-  stays over the cap pays that search on every append (6 ms against 2 ms at 50,000 lines),
-  which is the price of a count that is true. Not done: `G` at the true end of a paused pager
-  writes no offset, so it does not resume following; `F` does.
+  that stopped at `MAX_MATCHES` is carried on when a trim leaves its matches under the cap,
+  where it had stayed `truncated` over a window full of matches and said none -- see
+  "A count that is kept" below for how, which is no longer a search from the start.
+
+  **`G`, End and `>` resume following, whether or not the offset moves (SIG-801).** The
+  move is `maxTop() - top()`, which is zero for a reader already on the last line, and a
+  write of nothing is not a write: the box never heard the reader reach the end, so a
+  pager paused there (by `F`, say) stayed paused while the lines arrived below the
+  window. The ticket's two answers were `G` setting `tail` and the box resuming on any
+  request for the end. The first is taken, because it is `F`'s own spelling, it is one
+  line in the pager, and it leaves the box's rule -- a follow is a function of where the
+  offset is -- alone. `G` sets it before the move and not after, so a reader who is not at
+  the end is carried there by the box's own follow rather than racing it. Where there is no
+  `tail` it does nothing, and a document that fits still hands the key on. What does
+  **not** change is the rule above: the pager's own refold, refilter and re-anchor never
+  write the offset while paused. `G` is the reader's, so it is the one move that may.
+
+  **`&!pattern` hides the lines that match (SIG-802).** A leading `!` in what `&` (or
+  `filter()`) is given inverts the match, as in `less`, and the rest is read by
+  `searchPattern()` as ever -- so literal and smart case, or a regular expression where
+  `search` says so. A pattern that really begins with a `!` is written `\!`, which is
+  `less`'s spelling: the backslash is taken off, so in `'regex'` mode `\!` and `!` after it
+  are one thing, and in literal mode it is the only way. A `!` with nothing after it
+  **clears**, like an empty query, and does not hide every line, which is what inverting an
+  empty pattern would say: nobody types `&!` meaning "show me nothing". `filterQuery` and
+  the status line keep the text as typed (`&!health`), because that is what the reader
+  would retype to change it, and a filter that leaves nothing says `Nothing left after
+  !health` where a positive one says `No matches for`, since lines matching is the reason
+  for the first and not the second. The `&` rules stand: line numbers map back to the
+  document, an empty `&` clears, and a bad pattern leaves the filter in force -- the sense
+  with it, so `&!a(` over `&!x` leaves a filter that still hides `x`.
+
+  **Marks: `m` and a letter set one, `'` and a letter go to it (SIG-804).** A mark is a
+  place in the **document** -- the line's number counted from the first line ever added,
+  and an offset into it -- and not a row, so an append, a filter, a refold and a trim that
+  leaves the line all leave it where it was, and a folded line is returned to at the row
+  the reader was on. It is the line the window **starts** on that is saved, which is what
+  `less` saves. Letters are `a`-`z` and `A`-`Z`, and a capital is its own mark; `less`'s
+  special marks (`'` for the previous place, `^`, `$`) are not here. A mark whose line
+  `maxLines` dropped says `Mark a is gone: its line was dropped` on the status line, and one
+  a filter hides says so, and a letter nothing set says so; **each leaves the view where it
+  was**, because jumping somewhere else would claim that place was the mark. The message
+  stays until the next key, search or filter -- not a scroll, since a following pager scrolls
+  on every append and the message would be gone before it was read. A jump is the pager's own move and follows `reveal()`'s rule:
+  a reader who is following is leaving the end on purpose and the box hears it, and one
+  who is paused stays paused. Anything but a letter after `m` or `'` drops the prompt and
+  is **not claimed** (Escape is), so Tab still moves the focus and an app's key still
+  arrives. Marks are not on the `Pager` interface: a reader sets them and an app that
+  wanted one has `search()` and the offset. Neither key is claimed by anything else in the
+  pager, and the log browser binds neither.
+
+  **A count that is kept: a capped search is carried on, not run again (SIG-807).** A search
+  stops at `MAX_MATCHES`, and the lines after the match it stopped at are never read. A trim
+  that drops matches leaves it under the cap with lines unread, and `recollect()` read them
+  all again -- every append, for a log that stays over the cap. `resume()` reads from the
+  last match held instead: the lines after it, up to the cap again or the end, which makes
+  the count exact in the second case and a floor in the first, as it was. The line the cap
+  fell in the middle of is the one place this can go wrong, and `scanLines()` takes the last
+  match as `after` so that what it already collected of that line is read and not added:
+  `aaa` collected as one match is continued with the other two, never with three again
+  and never with none. Where a trim took **every** match there is no last one to go on
+  from, and every line held is read, which is the old cost paid in the one case that needs
+  it. A truncated count is never shown smaller than it is: it is still `N+` until a scan
+  has reached the end. Measured at the pager, with a probe and not the log browser's
+  `measure.ts` (which never appends over a search that has hit the cap), over 50,000 lines and a
+  search for `e` that is over it, 50 lines an append: 9.8 ms before and 3.8 ms after, against 1.0 ms with no search at all. What is left of the gap is the trim's pass
+  over the 100,000 matches it renumbers and the line index it rebuilds, which is a
+  different cost and not the one the ticket named.
 
   **A colour per line is `lineClass(line, index)`, and SGR is still stripped.** The
   ticket's third question, and the entry above had already answered it: keeping the
@@ -10082,9 +10209,8 @@ does.
   test that belongs here.
 
   **Not done:** carrying the input's colour through (a role per line instead);
-  incremental search; `-F` (quit when it fits on one screen); marks; `&!pattern`, which
-  `less` has and a caller can write with `accept()`; an `append()` that takes a half
-  line; `accept` being a `State`, which is one effect; and a horizontal scrollbar for
+  incremental search; `-F` (quit when it fits on one screen); `less`'s special marks;
+  an `append()` that takes a half line; `accept` being a `State`, which is one effect; and a horizontal scrollbar for
   `wrap: false`.
 
 ### A tree: `tree()`, `selectTree()` and `directoryTree()`
@@ -13807,14 +13933,38 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   gone is the one box around all the items, so `:first-child` and sibling
   selectors on items do not. The gap between pieces is `padding-bottom` on that
   box, which is what `row-gap` is in the whole.
-- **Not windowed below an item or a block: a table's rows, a code block's lines, a
-  quote's blocks, a nested list.** Each is one piece. An item holding a list of ten
-  thousand items is one piece, and so is a code block of ten thousand lines, and
-  so is a table; each costs what it cost before, and nothing else does. Table rows
-  need the columns measured over every row, which `tableBlock()` already does in
-  one pass, and code lines need the highlighter's spans cut by offset, which
-  `codeBlock()` already does; both can be split when a document turns up that needs
-  it, and neither was needed to bring a decisions file from seven seconds down.
+- **Not windowed below an item or a block: a quote's blocks, a nested list.** Each
+  is one piece. An item holding a list of ten thousand items is one piece, and
+  costs what it cost before. A table's rows and a code block's lines are pieces
+  since SIG-838, below.
+- **A long table is pieces of rows and a long code block is pieces of lines, fifty
+  to a piece (SIG-838).** `PIECE_ROWS` in `markdown.ts`; a block of that many or
+  fewer is one piece, as it always was, so nothing short changed. `markdownParts()`
+  cuts the rest: `tableParts()` and `codeParts()`, each piece built by the function
+  that builds the whole, over its own stretch. Three decisions came with it.
+  **The heading and its rule are the first piece's and are not repeated.** The
+  ticket said "repeating the table header as needed" and the differential test says
+  the viewer draws the rows `markdownView()` does, which a header above every piece
+  would break at the first cut. A sticky header is a different thing -- one drawn
+  over the view and not in the flow -- and is not here. **The columns are measured
+  over every row, once, and shared.** `tableLayout()` is the words of every cell and
+  the widths, memoized by the first piece to be built and read by the rest, so the
+  pieces line up and a table of five thousand rows costs the words of five thousand
+  rows when its first screen is drawn and not their layout. Measuring each piece
+  over its own rows is the obvious wrong answer and is what the differential
+  catches: the columns jump at every cut. `markdownView()` goes through the same
+  `tableLayout()`, so it is one function and the whole table is the case of
+  one piece. **The highlighter is asked once for the whole block, and a piece takes
+  its stretch by offset.** `codeMarks()` is the call, memoized the same way, and a
+  comment that opens in one piece and closes in another is one span drawn in both;
+  whether the block is "marked" at all, which decides the plain role, is the
+  block's and not the piece's. A piece's key holds a fingerprint of the whole block
+  when there is a highlighter, since an edit above can change what a piece is
+  highlighted as, and the viewer reuses a built element by key; a table's always
+  does, for the widths. What a cut costs is `.sigil-table` and
+  `.sigil-markdown-code-block` on each piece's box rather than one box around all
+  of them, so a sibling or `:first-child` selector on a row reaches the first of its
+  piece -- the same price the list items pay.
 - **A piece's height is a guess until it has been drawn, and the layout's after.**
   The choices were three. Fixed-height `rows` is the scroll box's tier and its
   reason for refusing anything else is recorded above: a height that disagrees
@@ -13829,11 +13979,24 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   the real layout gave each built piece and replaces the guess. What a guess costs
   is the scrollbar for the part nobody has scrolled through, which settles as it is
   read. A jump to the end lands by the guess, and the pieces there are drawn at
-  their height and make the document longer than it was thought, so the first
-  `End` can land short and the second is the end. Pinning the offset to the end as
-  the last pieces were measured was written and taken out in review: it cannot tell
-  an `End` from a Page Down the scroll box clamped at the guessed end, and moved
-  that one past rows nobody had been shown. `should know how long the document is once it has been drawn
+  their height and make the document longer than it was thought. That used to mean
+  the first `End` could land short and the second was the end (SIG-841). Pinning
+  the offset to the end as the last pieces were measured was written and taken out
+  in review: it cannot tell an `End` from a Page Down the scroll box clamped at the
+  guessed end, and moved that one past rows nobody had been shown. What tells them
+  apart is the key, so the viewer hears one: it wraps the scroll box's `onKey`, and
+  `End` is an **intent** (`pinned`) to be at the end of the document, held until the
+  view is there and every piece in it has been drawn (`viewMeasured()`: the last
+  piece alone is not enough, since the ones above it in the last screen can still
+  be guesses even when it is known) -- `settle()`, asked after every
+  height that moved, a new document and a new height -- and dropped when the reader
+  scrolls off it. A move the viewer makes itself is not the reader leaving
+  (`moveTo()`). Only the key makes the intent: a scrollbar drag or a
+  `scrollTo()` to the guessed end is still the end of what is known, and the second
+  press of whatever it was still reaches the real one. `should land on the end with
+  the first End` and `should not move past rows nobody was shown` are the two
+  halves, the second over every alignment of the last piece against the page, which
+  is what makes a clamp land before the piece was ever in view. `should know how long the document is once it has been drawn
   through` is the claim, and `should keep what is read where it is, scrolling up
   into what was never drawn` is what stops the guess being visible.
 - **A piece that starts above the top of the view moves the offset by what it
@@ -13896,11 +14059,26 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   would mean publishing the first two, which is the document taken apart and is a
   reasonable thing to offer, and is a decision of its own. Its page on the website
   lists no `sigil add` line for the same reason.
-- **At the end, the view does not follow growth.** A piece being typed in at the
-  end of the document moves the end away from the view; the reader at the bottom
-  stays where they are, and a block appended below is not followed. `tail` is the
-  scroll box's way to follow an end and the viewer does not offer it.
-- **Not done:** the pieces under an item or a block, above; an incremental parse;
+- **`tail` follows the end of the document, with its own intent and not the scroll
+  box's (SIG-842).** The scroll box's `tail` reads the end from the last layout and
+  writes the offset to it, and on this body that end is a sum of guesses that
+  moves when a piece is drawn: it would pause when the viewer's own scroll anchoring
+  moved the offset, and resume on a clamped Page Down. So the option has the
+  scroll box's contract -- `true`, or a `State` that is written as the reader
+  scrolls and goes to the end when written `true` -- over the viewer's `pinned`.
+  Following is the same intent as an `End`, held for good: scrolling off the end
+  drops it, and scrolling **onto** it picks it up again only when what is in view
+  has been drawn -- at the scroll if it already has been, and otherwise from the
+  layout that draws it (`arriving`, the reader's own and cleared by an app writing
+  `false`), since a wheel notch to the end of a document that changed while they were
+  away fires before the frame that draws the new last piece, and no later scroll
+  comes once they are there. So a Page Down that was clamped at a guess does not resume
+  following and is not carried past the rows between it and the end. `End` while
+  following is the same as resuming. The `tail` is the viewer's own and is not
+  passed to the scroll box, which would fight it for the offset. Growth is
+  followed by `reflow()` asking `settle()`, so a piece written a word at a time at
+  the end of the document is followed as it wraps.
+- **Not done:** the pieces under an item or a quote, above; an incremental parse;
   the horizontal axis, which no piece asks for since a document wraps; and
   following a caret, which is the editor's to do through `scrollControl()` if it
   ever wants the preview to track the source.
@@ -15736,12 +15914,66 @@ the probes and the sabotage pass are in
   on every update is the cost windowing avoids and a width that breathes: a live
   CPU column is `0.0` one second and `100.0` the next, and every column to its right
   would move with it. So a column keeps the widest cell it has held (`selectRow()`'s
-  "a table that holds still", for data that moves), and only row objects it has not
-  seen are measured -- a `WeakSet`, so an immutable update measures what changed.
-  `refresh()` measures from scratch, and replacing `columns` starts again. `width`
-  declares the width and skips measuring entirely, which a column of views wants:
-  a measured column formats every new row, and a badge is an element. A sortable
-  heading keeps two columns back for its arrow, `selectRow()`'s rule.
+  "a table that holds still", for data that moves), and only the rows it has not
+  met are measured. `refresh()` measures from scratch, and replacing `columns`
+  starts again. `width` declares the width and skips measuring entirely, which a
+  column of views wants: a measured column formats every row it measures, and a
+  badge is an element. A sortable heading keeps two columns back for its arrow,
+  `selectRow()`'s rule.
+
+  **"Met" is the row's key and not the row object (SIG-815), and a known row is
+  measured only where it is drawn.** It was a `WeakSet` of row objects, so an
+  immutable update measured what changed -- and a live table's every reading is a
+  new object per row, so it formatted all of them, about 15% of a 1.8 ms frame over a
+  thousand rows. An update now measures the rows whose `key` the last update did not
+  hold, wherever they are, and the rows in view, and no other: a new reading of a
+  known process costs nothing off screen. Four things follow, each a limit chosen
+  rather than missed -- and one safety net under them, which review found was
+  needed.
+  - **A table with no `key` measures every replaced row.** `key` defaults to the row,
+    so identity is the only memory it has, which is the cost of not saying what a row
+    is and the one the cursor already pays by losing its row on every update.
+  - **A row is measured the first time its key is met, in view or not**, so a static
+    table and a paginated one still move no column as the page turns, and a new
+    process that is wider than any before it widens the column as it appears.
+  - **A known row that grows while out of view is measured when it is drawn.** Not
+    before: formatting every row of every reading to keep a width right for a row
+    nobody can see is the cost this removes. The row is asked for its cells when it
+    comes into view, and a cell wider than the widest the column has held is the new
+    widest (`noteWidths()`, in `row` and in `updateRow`). It cannot lay out from
+    inside the list's own update, which would build the rows it is writing, so it
+    writes a signal and an effect lays out at the next flush: a row drawn wider than
+    its column is clipped for one flush and then the column grows. That is the
+    answer for a wheel scroll, a taller terminal, a `reveal()`, and a reading that
+    arrives before the first layout, where there is no view to measure. **A one-shot
+    render has no next flush**: `renderToString()` of a table whose rows were
+    replaced by wider ones before it was ever laid out keeps the ellipsis, where the
+    identity `WeakSet` measured every replaced object. A printed table is built from
+    its rows and not replaced under itself, so that is the cost of the rule. The write
+    is a State's, so it is also refused inside a `Computed`, as `relayout()`'s
+    `digits` write already was on a narrow table; `noteWidths()` holds the width
+    capped by `maxWidth`, so a capped column neither writes for a cell past its cap
+    nor adds to that. The call in `updateRow` is belt and braces: it fires only when
+    two changes land with no layout between them, and no test of its own reaches it.
+  - **What `measure()` reads as the view can be the wrong one, and that is why the
+    net is there.** It runs in an effect before the list reacts to the same change,
+    so the scroll offset it reads is the one from before a re-sort or a page turn
+    moved it. For a live table at the top, which is the case that matters, the rows
+    it measures are the rows drawn and the column is right in the same frame; in any
+    other, the draw corrects it a flush later. Measuring from the draw alone would
+    be the same for every live reading, a clipped cell for a flush every time a
+    value went wider, which is why both are kept.
+  - **The widest row leaving does not shrink the column: it holds.** A column only
+    grows, as it always did, and what is held is the running maximum. Shrinking to
+    the rows in view is the breathing the rule exists against, a CPU column going
+    from `0.0` to `100.0` and every column to its right with it.
+
+  The keys held are the last update's rows and no more, so a process that exits is
+  forgotten rather than kept for ever. The view is asked of the list's own viewport
+  (`rowWindow()` over its scroll offset and height) and is empty before a layout.
+  The figures are under "A full-screen performance
+  budget" in `src/renderer`.
+
 - **Fitting is hide, narrow, grow -- in that order, in `fitColumns()`.** Columns are
   hidden only while even their **minimums** do not fit, the lowest `priority`
   first and the rightmost among equals (`fitKeyHelp()`'s rule for the footer, so the
@@ -15907,8 +16139,8 @@ the probes and the sabotage pass are in
   `toggleAllPageRowsSelected()`, ticks the page too. An app that wants every row
   writes its `selected` State from its own key.
 
-  **Widths are measured over every row**, as before, not over the page, so a page
-  turn moves no column; `should measure the columns over every row` fails with
+  **Widths are measured over every row the table meets**, not over the page, so a
+  page turn moves no column; `should measure the columns over every row` fails with
   `measure()` handed the page. **A new sort keeps the page**: the table writes the
   paginator's `total` and nothing else, so going back to page one on a sort or a
   search is the app's (the dashboard does it on a search). **The cursor on a page
@@ -16195,7 +16427,7 @@ was reached, the measurements and the sabotage pass are in
   `tokensOf()` itself. Over 50,000 lines with a regex highlighter a keystroke costs
   **about 20ms**, half of it the hook: a whole-value hook is O(value) by
   definition. A highlighter that carries `lines` -- `highlightCode()` does, for
-  JavaScript, TypeScript, JSON, YAML and a diff -- is driven a line at a time
+  JavaScript, TypeScript, JSON, the shell, YAML and a diff -- is driven a line at a time
   instead: the area keeps the state each line starts in and the spans of each line
   as offsets into the line, and an edit lexes the lines it changed and as many
   after as it takes to reach one that ends in the state it ended in before
@@ -16354,8 +16586,8 @@ was reached, the measurements and the sabotage pass are in
   claimed, the prompt's own case. Three more on `pastedBlock()`'s pattern -- a tab
   dropped, a line break dropped, nothing dropped -- each fail the prompt's tests.
 - **Not done:** undo; soft wrap; `charLimit`; select-all, a double-click word and
-  a scroll bar; indenting a selection with Tab; an incremental highlight for the
-  shell and Markdown (SIG-382 did the rest); and `multiline()` onto the element.
+  a scroll bar; indenting a selection with Tab; an incremental highlight for
+  Markdown (SIG-382 and SIG-848 did the rest); and `multiline()` onto the element.
 
 ### Syntax highlighting: a lexer per language, and one seam for four components (SIG-289)
 
@@ -16504,9 +16736,9 @@ measurements, the review findings and the sabotage pass are in
   - **`start(lang)` answers `undefined` for a language it cannot read a line at a
     time**, and the area then asks the whole function, as it always did. That is
     what lets one highlighter be incremental for some languages and whole for
-    the rest, which `highlightCode()` is today: JavaScript, TypeScript, JSON, YAML
-    and a diff are read a line at a time and the shell and Markdown are one pass
-    over the value, below.
+    the rest, which `highlightCode()` is today: JavaScript, TypeScript, JSON, the
+    shell (SIG-848), YAML and a diff are read a line at a time and Markdown is one
+    pass over the value, below.
   - **A line's spans are offsets into the line, and one past its end is its line
     break.** Line-relative is the point: an edit above a line moves nothing the
     area has filed for it, where a span into the whole value shifts every offset
@@ -16517,7 +16749,7 @@ measurements, the review findings and the sabotage pass are in
     `highlightCode(code)` is byte for byte what it was. That is the contract an
     external highlighter writes to, and it is the whole of it.
   - **The whole-value answer is the line answer folded, so they cannot disagree.**
-    `highlightCode()` for those five languages is `lexLines()` over their
+    `highlightCode()` for those six languages is `lexLines()` over their
     `LineLexer`, the one definition: there is no second lexer to drift from the
     first, which is the failure `scanQuoted` and `calledAt` being shared already
     avoid. Checked against the old whole-document lexers kept in a scratch copy:
@@ -16559,21 +16791,55 @@ measurements, the review findings and the sabotage pass are in
     in a backslash before a line break no longer continues onto the next line, since
     JSON has no such string. Both are the fuzz's two exclusions, and a string in
     JavaScript still continues over a backslash and a break.
-  - **Whole-value reading is about 30% slower for the five languages and nothing
-    is slower for the others.** 5.7 MB of this repository's TypeScript, 146,686
-    lines, took **50.6 ms to 51.9 ms** before and takes **66.5 ms to 68.4 ms**
-    after, three runs each on an otherwise loaded machine: an object for the line's
-    answer, one for its spans and one for its state, per line. It is what a
-    per-line protocol costs and it is paid by the seams that read a value once, in
-    tens of microseconds for anything a screen shows. Not chased: the incremental
-    path is what makes the number matter less, and an allocation-free line protocol
-    would be a worse interface for an external implementer to write to.
+  - **Whole-value reading was about 30% slower for the five languages SIG-382 moved and nothing
+    is slower for the others, and SIG-850 took about half of that back.** 5.7 MB of
+    this repository's TypeScript, 146,686 lines, took **50.6 ms to 51.9 ms** before
+    and takes **66.5 ms to 68.4 ms** after, three runs each on an otherwise loaded
+    machine: an object for the line's answer, one for its spans and one for its
+    state, per line. It is what a per-line protocol costs and it is paid by the
+    seams that read a value once, in tens of microseconds for anything a screen
+    shows.
+  - **The fold is the cheaper way into the same lexers, and the protocol is
+    unchanged (SIG-850).** The ticket said "keep the protocol; optimize only the
+    internal fold", and the cost it was after was never the protocol's arity: a
+    line's lexer built a `Spans` and a list of its own, `lexLines()` then copied
+    every span out of it into a second `Spans` shifted to the line's place, and a
+    result object carried the two. So each language is a `StepLexer`, a
+    `LineLexer` that also has `step(text, state, next, out)`: the lexer's one
+    definition, which writes a line's spans into the `Spans` it is handed and
+    answers the state alone. `line()` is derived from it -- a fresh `Spans`, the
+    list and the state -- and is what the text area and an app reads, so no lexer
+    exists twice and `LineLexer` is the interface it was. `Spans` is told where the
+    line is (`base`, set per line) and where the value ends (`limit`), so the fold
+    writes each span once, at its place in the whole value, and the clamp of a span
+    over the last line's break to the end of the value is the sink's rather than a
+    loop's. A `step()` that outlives its call would be the one way to get this
+    wrong, which is why it is not exported and `line()` never shares a list:
+    `should hand a line its own spans` in `highlight-shell.test.ts` is that.
+    Measured on the same 5.8 MB (150,726 lines) with the builds alternating,
+    four runs each, minimum of fifteen reads, on node 24.18 under load: before
+    SIG-382 **50.4 to 51.8 ms**, the fold of SIG-382 **65.7 to 67.4 ms**, this one
+    **58.6 to 60.9 ms**. The rest is the per-line cost of a lexer that starts from
+    a state (the profile is 60% `lexScriptLine`, 14% the identifier regular
+    expression, and 1.4% the collector), which is what an incremental lexer is for
+    and not something a faster fold reaches. The shell, read as the same text,
+    went from **29.9 ms** as one pass to **38.3 ms** as a fold.
   - **The area lexes before it tells the app, and a lexer that throws makes the
     next edit lex everything.** `changed()` used to call `onChange` first, so a
     handler that threw on an edit that changed the line count left `begun` and
     `spans` a line short for good. The whole-value path heals on the next edit by
     construction; this one has a flag set while it lexes and cleared when it is done,
     and an edit that finds it set lexes the lot.
+    Pinned (SIG-851) by a lexer that throws on the third line of an edit that makes
+    the rest of the value a comment, then an edit on a line it never reached, compared
+    with a fresh area: with the flag taken out the later lines draw as code. A second test does the
+    same for a value the app wrote, which is the flag in `rehighlight()`. The
+    per-language fuzz is run twice (SIG-852), once at colour level 1 and once at level
+    3 under a sheet that gives every `TOKEN_ROLE` name a colour of its own, because the
+    default sheet shares seven roles among eighteen names and a token labelled as its
+    sibling draws the same picture there. A name the fuzz's languages emit that the sheet
+    does not list fails the second run, so a new token kind has to join the list;
+    a name only Markdown emits (`emphasis`, `strong`) is not fuzzed.
   - **The area keeps one state and one list of spans per line, spliced on an
     edit.** `begun[i]` is the state line `i` starts in, `spans[i]` is what was said
     of it. An edit that replaces `n` lines with `m` splices both -- a `concat` over
@@ -16606,16 +16872,83 @@ measurements, the review findings and the sabotage pass are in
     and breaks no lexer written to this seam, and it was not added here because
     nothing could exercise it. What it cannot be is asynchronous, for the reason
     the first entry above gives.
-  - **Not done: the shell and Markdown.** `start()` answers `undefined` for them
-    and a text area over either is read whole, as before. The shell keeps a stack
-    of what each open parenthesis was, a queue of here-document delimiters that
-    has become the next line's body, whether it is inside a single or a
-    double-quoted string and the `${`/`finder()` memos that keep it linear --
-    several times what the script lexer carries, in a lexer that is itself 350
-    lines of locals closing over `code`. Markdown embeds the other lexers in a
-    fence, so its state is a fence and the _inner_ lexer's state, which only
-    exists once the shell has one; and its HTML comment and inline scans read
-    across lines. They are the next two tickets, in that order, and each is a
+  - **The shell, a line at a time (SIG-848), and what it carries.** The state is
+    what the whole-value lexer's locals held across a line break, and nothing is
+    guessed: `cases` and `pattern` (a `case` pattern is next), `command`, `naming`
+    and `wantIn` (which are reset at every break the lexer sees and so only cross
+    one inside a string or a word), the `parens` stack, the queue of here-documents,
+    and a `mode` -- inside a `'...'`, inside a `"..."` (and one that resumed after
+    the `)` of a substitution it held, which differs below), a `$'...'` that a
+    backslash carried over, or the rest of a word that did. A line starts a
+    here-document's body when it begins in no mode with a queue, a line break
+    inside a string is not the end of a command and queues nothing, and a
+    delimiter is a line that is nothing at all. What each of them is, and why:
+    - **`parens` is a list that shares its tail, with a hash**, for the reason the
+      script lexer's holes are: `(` on every line is a stack as deep as the file, and
+      a copy per line is its square. `equal()` stops at the first node two stacks
+      share and tells two that share none and differ apart by hash before any walk,
+      because it is asked once per line an edit reads on through. Two that are
+      equal and share nothing -- every line of a re-lex pushes its own nodes -- are
+      walked in full, so `sameShell()` asks the bounded queue first and the stacks
+      only once everything else is the same.
+    - **The queue is an array that is shared and grown in place by one state, and a
+      range of it.** `<<a '` closed and reopened on every line adds one entry to a
+      queue that is already there on every line, and a copy per line is the square
+      again (the `<<a '` shape in `highlight-shell.test.ts` is the test). A state owns the array only
+      past its own `to`: `push` when `docs.length === to`, a copy when another state
+      already grew it. Two queues are the same when they share the array and the
+      bounds, or when they are no more than sixteen long and equal entry by entry;
+      **longer ones that do not share an array are called different.** That is
+      allowed -- "two states differ when they do not" costs lines lexed and never
+      correctness -- and it is what stops an edit to a line that queued thousands
+      from walking the queue once per line of their bodies. What it costs is that
+      editing such a line lexes the bodies, which are as long as the queue.
+    - **A single-quoted string unclosed runs to the end of the value, as it did.**
+      Each line reads the `'` it is looking for within itself and the state stays
+      put, so the cost is one search per line and the stop rule ends nowhere before
+      the end. A quote typed ten lines above the one that closes it lexes eleven
+      lines (`should read on only as far as a quote or a here-document stays open`).
+    - **A word a backslash carries over the break is drawn as what it was when it
+      began**, and that is a deliberate difference. `FOO=1 \\<newline>run` is one
+      word, `run` the command, and the rest of it is drawn on the next line as
+      `cont`. What cannot be known on the first line is what the later ones say, so
+      `a[x\\<newline>]=1`, an assignment whose subscript runs over a line
+      continuation, is a command to a lexer that has seen one line of it and was a
+      variable when the whole value was read. It is the one difference the
+      differential found and it is pinned (`should read a subscript across a line
+      continuation as a command`).
+    - **A quirk of the whole-value lexer is kept, because the port is meant to
+      change nothing else.** After a `)` hands a string back to its text, the call
+      that reads it sets `command = false` on return -- so a second `$(` in the
+      same string leaves its first word an argument: `"$(a) $(b)"` marks `a`
+      and not `b`. A line break in that string does not change it, which is why
+      `mode` has `'again'` beside `'double'` and is the only reason it does. Whether
+      `b` should be a command is another ticket; the test pins it so the answer is
+      changed on purpose.
+
+    Checked against the whole-value lexer it replaced, kept in a scratch copy and
+    run over every shell file and fenced shell block in the repository (499), every
+    other text file read as shell, and 1.7 million random programs of up to 150
+    pieces built from the lexer's own punctuation (quotes, `$(`, `$((`,
+    here-documents with and without `-`, backslashes and breaks, `case`, `;;`,
+    `\r`): **no difference** but the one above. That copy is not kept -- there is one
+    definition of the shell now -- so what stands in its place is
+    `test/components/highlight-shell.test.ts`: the carried state pinned a field at
+    a time, an edit read from its first changed line and compared with a fresh
+    read for 1,500 random programs of six edits each (which is what `equal()` has
+    to be right about), the text area's own keystroke fuzz, the per-key line
+    counts, and the growth of `equal()` over deep stacks and long queues.
+    Sabotaged: `equal()` ignoring the mode, the queue, the stack or the hash, a
+    queue copied per line, the brace memo, the queue cap, the `'again'` override,
+    a continued word not drawn or not continued, a `$'` that a backslash does not
+    carry, and a body line that ignores a string: all caught. The `a[x\\<newline>]`
+    case needed its own pin, and `pattern` left out of the state's identity
+    survived until a line that changes only it was written.
+
+  - **Not done: Markdown.** `start()` answers `undefined` for it and a text area
+    over one is read whole, as before. It embeds the other lexers in a fence, so its
+    state is a fence and the _inner_ lexer's state, which the shell now has; and
+    its HTML comment and inline scans read across lines. It is the next ticket, a
     port of one function to the same protocol with the same differential check.
   - **Measured, as of this change, on node 26.10 on arm64 macOS, under load.** A
     keystroke in the middle of the editor example's 50,000-line TypeScript file:
@@ -17062,7 +17395,7 @@ was never read. No error, and a derivation that did nothing at all.
 
 - **A min or a max over a list as long as the caller's data goes through
   `maxOf()` or `minOf()`, never through a spread.** `Math.max(...values)` puts
-  every element on the call stack as an argument, and past about 125,000 of them
+  every element on the call stack as an argument, and past about 124,000 of them
   a main thread throws `RangeError: Maximum call stack size exceeded` -- which is
   the line chart of a long series, the bar chart of many bars and the table of
   many rows that SIG-363 reported, with `tableView()` throwing at 100,000 one-cell
@@ -17090,20 +17423,20 @@ was never read. No error, and a derivation that did nothing at all.
   titles, a tab list's labels, and a failed task's subtree in `tasks.ts`. Each is a `for` loop over `append()`, which is what
   SIG-363 did and what was decided over the alternative: `box()` takes no array,
   and the element factories gained no API for it. `test/components/box-children.test.ts`
-  is the regression test, at 200,000 entries in a spawned node for the reason the
-  bullet below gives, and every case there failed with `RangeError` before the
+  is the regression test, at 50,000 entries in a spawned node on a small stack for
+  the reason the bullet below gives, and every case there failed with `RangeError` before the
   change. It covers the representative sites and not every one: a menu, a
   palette, a radio set, the key-select prompt, a group, a task failure and help's
   lists have no case of their own, so a revert of one of those is caught by review
   and not by the suite.
 - **What is left is a spread over one line's worth, and is a limit rather than a
-  fix.** One log line that wraps to more than about 125,000 rows is not data in
+  fix.** One log line that wraps to more than about 124,000 rows is not data in
   the sense above, and Chris decided on 2026-11-24 that it is recorded and not
   fixed: `log-stream.ts` pushes the rows of one wrapped line
   (`out.push(...finish(line))`). The same reading holds for the other places that
   spread the pieces of a single line -- `diff.ts`'s runs of one source line, a
   menu item's label parts, the pager's cells for one line -- which were left on
-  that reading and not separately decided: a source line of more than 125,000
+  that reading and not separately decided: a source line of more than 124,000
   tokens still throws `RangeError` on a main thread. The children of a component
   that are the **caller's own arguments** -- `panel(props, ...children)`,
   `button(...buttons)` and the like -- are left too: a caller that spread more
@@ -17120,11 +17453,24 @@ was never read. No error, and a derivation that did nothing at all.
   `the scale of an unusual series`, which passed before the change and after it.
 - **The size that fails an app does not fail a test, so the tests are bigger or
   are not on the test's own thread.** vitest runs a file in a worker, whose stack
-  is four times a main thread's: a worker spreads 300,000 arguments and fails at
-  500,000. So a regression test written at 200,000 passed against the code it was
-  written for. The cheap ones run in-process at a million; the bar chart and the
-  table, which cost seconds of elements at that size, run at 200,000 in a spawned
-  node in `test/components/data-sized.test.ts`, which is where an app runs them.
+  is four times a main thread's: a worker spreads about 494,000 arguments and
+  fails just past it. So a regression test written at 200,000 passed against the
+  code it was written for. The cheap ones run in-process at a million; the bar
+  chart and the table, which cost seconds of elements at that size, run in a
+  spawned node in `test/components/data-sized.test.ts`, which is where an app
+  runs them, and so do the twelve views of `box-children.test.ts`. Those children
+  run on a **small stack** and not at a bigger size (SIG-773): `node
+  --stack-size=200` overflows a bare spread at about 24,000 arguments where the
+  default does at about 124,000, so 50,000 entries cross it, and building 200,000
+  elements for each of twelve views was nine seconds of hook on a laptop and, at
+  the 16 times a CI runner costs, 140 s of a 120 s hook. `test/components/small-stack.ts`
+  is the one definition of the stack, the size and the premise each child checks
+  of itself -- that a bare spread of that many values threw there -- so a node
+  whose limit moved fails on that rather than passing a test that no longer
+  overflows anything. The stack is lowered rather than raised because lowering
+  is the one direction that is safe on every platform: 100 KB starts and 50 KB
+  does not, so 200 is twice the least, which leaves room for node, the `import()`
+  and the components on a node and a platform this was not run on.
 - **`tableView([])` is an empty table, which is what `table([])` already drew.**
   The columns were read off the first row, so no rows and no `columns` reached
   `Object.keys(undefined)`. A missing first row is no columns now: the element is
@@ -18011,10 +18357,16 @@ is where a schema meets it.
   terminal Ctrl-S is the flow-control key `XOFF`, which raw mode turns off (`libuv` clears
   `IXON`), so it reaches the REPL; a terminal in cooked mode never does, and the line mode
   has no keys at all. Priority 1 in the key help beside Ctrl-R, so it is the first thing a
-  narrow terminal drops. **An embedded `Repl()` takes Ctrl-S**: like Ctrl-R it is the line's
+  narrow terminal drops. **An embedded `Repl()` takes Ctrl-S by default**: like Ctrl-R it is the line's
   and is not passed on, so a full-screen app that binds Ctrl-S to save loses it while the line
-  has the focus. No example does, and there is no opt-out; the app that wants the key puts its
-  binding on something that has the focus when the line does not. Pinned by the `Ctrl-S` block in `repl.test.ts`: first and second
+  has the focus -- unless it passes `historySearch: false` (SIG-808), which is the opt-out
+  and is one switch for **both** keys. Not Ctrl-S alone, and not a rebind: Ctrl-S is the
+  partner of Ctrl-R, a search that can only go towards the oldest is half a feature, and an
+  app that wants the key for itself has no use for the other half either. A rebind would
+  want a second key spelling for a pair that has one meaning, and an app that wants other keys
+  turns the pair off and binds its own. With it `false` neither
+  key is in the table, so neither is listed in the footer and both go on to whatever is
+  around the line, as an unbound key does; Up and Down still walk the history. Pinned by the `Ctrl-S` block in `repl.test.ts`: first and second
   press, turning a Ctrl-R round, no newer match, backspace looking again from the oldest,
   Enter not running the match, Escape, and case. `examples/ts-repl` is the caller that asked
   for it.
@@ -18034,8 +18386,14 @@ is where a schema meets it.
   cluster (a hook that changes token per code unit would otherwise draw an accent and its letter
   as two fixed-width texts and lose the accent, or split a joined emoji; found by review round 1
   of SIG-716), which `boundary()` settles for text that is not ASCII. **The dim suggestion is not highlighted**, since it is not what was
-  typed and a keyword-coloured ghost reads as a promise. The last text and its tokens are kept,
-  so a draw that only moved the caret does not ask again (asserted by counting). The submitted
+  typed and a keyword-coloured ghost reads as a promise. The last **two** texts and their
+  tokens are kept, least recently **used** first out -- a hit moves to the front, or a search
+  stepping through matches would evict the whole text that never changed -- so a draw that only moved the caret does not ask again (asserted by
+  counting), and neither does a history search drawn over held rows (SIG-809): a draw asks
+  about the whole text for the rows above the line and, while a search is under way, about the
+  entry shown in place of the line, so with one entry each question evicted the other and every
+  draw ran the highlighter twice. Two is the number of texts one draw asks about; a third entry
+  would only keep what no draw asks again. The submitted
   line is drawn in the same colours when the region is given up, which is what the scrollback
   keeps. **A highlighter that throws, or names a token no class can carry, is reported once to
   `onError`, after the frame, and the line is plain from then on**: it is called on every
@@ -18045,6 +18403,36 @@ is where a schema meets it.
   app is editing and a REPL is the thing a person is typing a command into. Highlighting
   changes nothing about what is drawn in columns, which `should draw the same text as it does
   with no highlighter` asserts over a held row and a popup.
+- **A `newline` key cuts the line at the caret, and a paste still never does (SIG-855).**
+  `newline: 'alt+enter'` is one key, spelled as `input.bind()` spells it, in the line's own
+  key table, so it is listed in the footer beside the rest (`new line`, priority 2) and a
+  sequence is refused where it is written, as every prompt key table refuses one. It does
+  what `isContinued()` does at the end of a row without asking the app: what is before the
+  caret is held above as a row, and the line goes on with what was after it, the caret at the
+  start. The whole text is still one history entry and one `onSubmit()`, and the completer
+  and the highlighter see the joined text, as they do for a held row. **There is no default
+  key**, because the one that is natural, Shift-Enter, arrives as Enter in a terminal
+  that was not asked for the Kitty protocol or did not grant it (SIG-854); Alt-Enter,
+  an escape and a return, is what a terminal can send for it (Terminal.app and iTerm2 only
+  with Option as Meta). **It takes a list too (SIG-859)**, `['shift+enter', 'alt+enter']`:
+  one string was the first shape and nothing else was wanted, and the second key is the one
+  thing an app that reads Shift-Enter cannot do without, since a terminal that does not send
+  it still has Alt-Enter. A list rather than a rule that adds Alt-Enter to every Shift-Enter,
+  because which keys work is the app's to say and a key bound to nothing the terminal can
+  send is harmless and unlisted nowhere. Each is a line of the key table of its own with the
+  same description, which the footer prints as one entry, `shift-enter/alt-enter new line`.
+  It is not made to follow `InputRouter.keyboard`: the table is built once, and a binding
+  that cannot fire costs nothing, so the app that wants the footer to name only the key that
+  works writes its own `footer`, as the chat does. **There is no predicate**: the
+  chat example used to refuse the key on a command, since a command is one line, and gave
+  that up with the workaround -- a command written over several rows is read as words, which
+  is what `line.split(/\s+/)` does with a line break, and an app that wants otherwise judges
+  the line in `onSubmit()`. `repl()` and `commandRepl()` take it too, since both spread their options into
+  `createRepl()`. **A key the line already answers is never reached**, since the first
+  registration wins: `'enter'`, `'tab'`, `'up'` and Ctrl-R are accepted and do nothing.
+  Documented and not refused, the way `promptKeys()` is for every prompt. **Rows above the
+  line are not editable once broken**, as with `isContinued()`: Up, Down and Backspace do not
+  go back into them, and Ctrl-C clears all. Joining rows at Backspace is a follow-up.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw
@@ -18272,20 +18660,51 @@ is where a schema meets it.
   and `EPERM`, `EBUSY` and `EACCES` on Windows, where a lock mid-delete or under a scanner
   answers the link as it answers the create. The worst a link that does not work costs is the
   empty moment it was there to remove, which is the state before this entry and not a new
-  one; it is not remembered across calls, so such a directory pays a failed `link` per lock.
+  one. **Remembered per history file (SIG-780)**: a refusal that is `EPERM`, `ENOTSUP`,
+  `EOPNOTSUPP`, `EXDEV` or `ENOSYS` **and is followed by a create that works** is kept for the
+  life of the process, keyed by the lock's resolved path, and the lock is then made in place with
+  no staged file at all -- so such a directory pays one failed `link` and not one per appended
+  line. The create is the evidence: a lock that is held answers the create as it answered the
+  link, so a refusal followed by a held lock proves nothing about the file system and is not
+  kept. `EBUSY` and `EACCES` are never kept, and `EPERM` is not kept on Windows, because there they
+  are a scanner or a lock mid-delete and say nothing about hard links -- and a lock mid-delete
+  can be gone between the refused link and the create that follows it, which the first draft
+  took for proof (found by review, and `should not take EPERM on Windows` pins it). The cost
+  is that a Windows volume that really has no links (FAT, exFAT) is asked each time, as it was
+  before this entry; `CreateHardLinkW` there may also answer with an errno outside the set,
+  which is reasoned and not run. Wrongly kept costs the empty
+  moment SIG-762 removed and nothing else, and it ends with the process. The memory is a module
+  `Set`, not a property of a history, because two histories over one file are one file
+  system.
   **What it costs.** Seven calls for an uncontended lock cycle where there were five --
   open, write, close, link and unlink of the staged file, then the release's read and
   unlink -- measured by review at about 300 microseconds against 80 on APFS over 5,000
   cycles, once per appended line, which is nothing beside a person typing; and the staged
   file's removal happens while the lock is held, retried for up to a quarter of a second,
-  inside the three seconds the holder is promised. Not measured on Windows under a scanner,
-  where each of those calls is the slow part and `STALE_LOCK`'s margin is the number to
-  watch: `packages/cli/test/repl-history.test.ts` prints the trim's time on all nine jobs.
+  inside the three seconds the holder is promised. **Measured on Windows (SIG-780)**, on the
+  three `windows-latest` jobs of the PR that added the line, which have Defender in the loop:
+  `packages/cli/test/repl-history.test.ts` times 300 uncontended appends in one process --
+  each a `sync()`, the lock cycle and the write -- and the trim beside it. Node 22: append
+  median 1.14 ms, p95 6.58 ms, max 31.1 ms; trim of 1,500 entries median 8.5 ms, max 13.0 ms.
+  Node 24: append 2.09 / 5.23 / 16.3 ms; trim 12.0 / 93.3 ms. Node 26: append 2.44 / 17.3 /
+  35.2 ms; trim 14.2 / 41.3 ms. Against macOS on APFS, about 0.4 ms median per append, that is
+  three to six times the median and a worst case of 35 ms, which is a hundredth of
+  `STALE_LOCK` and not the margin to watch. The trim's worst case, 93 ms, is three percent of it.
+  One run of each, on shared runners: the shape of the cost and not a benchmark. The test
+  fails if an append or a trim exceeds half of `STALE_LOCK`.
   **The staged file lives from the call to the lock**, up to the five seconds a waiter
   waits, so a process killed while it waits -- the loop is synchronous, a signal is delivered
   after it -- leaves `<file>.<token>.tmp` behind. It holds a token and nothing else, is
-  `0o600`, and nothing reads or sweeps it; one in a rare kill is the cost, and a sweep of
-  old ones on load is the follow-up if it is ever seen.
+  `0o600`. **Swept on load (SIG-780):** `createHistory()` removes every `<file>.<pid>.<random>.tmp`
+  beside its file whose mtime is older than `STALE_LOCK`, once, before it reads the file. A live
+  waiter touches its staged file every `STAGE_FRESH`, so a live one is never that old; the one
+  exception is a staged file whose touch was refused, which is old and in use, so this process's
+  own staged files are also skipped by path (`inFlight`, a module `Set`) and not only by age.
+  The name is matched by shape -- digits, a dot, then 8 to 13 of `[a-z0-9]` -- so `<file>.bak`,
+  another history's files and `<file>.2024.backup.tmp` are not touched. A user's own file
+  that is exactly that shape and old would be: that is the cost of a sweep with no marker. A file that cannot be
+  removed is left for the next load. A sweep is one `readdir` per history built, which is once
+  per REPL and not per line.
   **What is checked and what is not.** Verified on the machine this was written on (macOS,
   APFS: `link` is `EEXIST` over an existing name, the lock reads `nlink` 2 and then 1, the
   mode is `0o600`). Linux and Windows are **reasoned from their semantics and run by CI**,
@@ -18302,8 +18721,8 @@ is where a schema meets it.
   those: a directory every process of which links does not have it, and a mixed fleet of
   versions closes it as the old ones go.
   A lock this user can delete and not read is still taken over by an unconditional unlink.
-  The temporary file of a process killed between creating it and removing it is left, holding
-  a token and nothing else; nothing reads it.
+  The temporary file of a process killed between creating it and removing it is left until
+  the next load of that history after it is `STALE_LOCK` old, which removes it.
   `repl-history-takeover.test.ts` pins it. `should never be what a waiter finds` reads the
   lock **inside** the create, from the mock of `openSync` and `linkSync`, which is the window
   the empty lock lived in: one thread cannot be a waiter and a holder inside the same two

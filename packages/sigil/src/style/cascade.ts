@@ -312,6 +312,7 @@ export class Cascade {
   #buckets: Index | undefined;
   #keyframes: Map<string, Keyframes> | undefined;
   #reaching: Set<StyleState> | undefined;
+  #sibling: boolean | undefined;
   #importants: Set<PropertyName> | undefined;
   readonly #listeners = new Set<() => void>();
   readonly #sheets: Stylesheet[] = [];
@@ -430,6 +431,7 @@ export class Cascade {
     this.#buckets = undefined;
     this.#keyframes = undefined;
     this.#reaching = undefined;
+    this.#sibling = undefined;
     this.#importants = undefined;
     // a copy, so that one subscribing or leaving mid-dispatch cannot change who is called
     const listeners = [...this.#listeners];
@@ -508,6 +510,42 @@ export class Cascade {
       this.#reaching = found;
     }
     return this.#reaching.has(state);
+  }
+
+  /**
+   * Whether any rule relates an element to a sibling, with `+` or `~` (SIG-817).
+   *
+   * What a restyler reads to decide whether a class or state change on an element
+   * can change what its siblings match. Only a sibling combinator can carry it
+   * there: a class on `a` is read from `b` as `.a + .b` or `.a ~ .b` and no
+   * other way, since `:first-child`, `:last-child` and `:nth-child()` count where
+   * an element sits and never what its neighbours are. Where in the list it sits
+   * is an insertion or a removal, which marks the parent's children and not this.
+   * Every sheet is read, a rule inside a media query that does not apply
+   * included, so a resize cannot make it stale. Built on the first ask and thrown
+   * away with the bucket index, so a sheet added, removed or replaced -- a theme
+   * swapped at runtime -- is read again.
+   *
+   * @returns Whether a sibling combinator is in any sheet.
+   */
+  readsSiblings(): boolean {
+    if (this.#sibling === undefined) {
+      let found = false;
+      search: for (const sheet of this.#sheets) {
+        for (const rule of sheet.rules) {
+          for (const selector of rule.selectors) {
+            for (const step of selector.steps) {
+              if (step.combinator === 'next-sibling' || step.combinator === 'later-sibling') {
+                found = true;
+                break search;
+              }
+            }
+          }
+        }
+      }
+      this.#sibling = found;
+    }
+    return this.#sibling;
   }
 
   /**

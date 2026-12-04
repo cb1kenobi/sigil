@@ -241,6 +241,44 @@ describe('a transition through the frame loop', () => {
     view.dispose();
   });
 
+  it('should grow a flex-grow transition through its fractions, a box at a time', () => {
+    // the factor is a number like any other, so a transition walks it from 0 to 1, and
+    // a fraction of one hands out that fraction of the free space (SIG-393). Eleven
+    // cells are free beside the one-cell label, so at a quarter, a half and three
+    // quarters the box is two, five and eight cells wide -- where any factor above zero used
+    // to take the lot at the first frame. That is the SIG-393 rule reached through the frame
+    // loop, kept by SIG-775 through the rewritten resolution. Read off where the label
+    // lands, which is what a viewer sees
+    const h = harness(12, 1);
+    const cascade = sheets(`
+      box { height: 1 }
+      box.grower { flex-grow: 0; transition: flex-grow 400ms linear }
+      box.grower.on { flex-grow: 1 }
+    `);
+
+    let node: Element;
+    const view = render(() => box({}, (node = box({ class: 'grower' })), text('x')), {
+      backend: h.backend,
+      cascade,
+      effects,
+      reducedMotion: 'no-preference',
+      terminal: h.terminal,
+    });
+
+    expect(h.picture()).toBe('x...........');
+
+    node!.addClass('on');
+    const columns: number[] = [];
+    for (let at = 0; at <= 400; at += 100) {
+      vi.setSystemTime(at);
+      view.frame();
+      columns.push(h.picture().indexOf('x'));
+    }
+
+    expect(columns).toEqual([0, 2, 5, 8, 11]);
+    view.dispose();
+  });
+
   it('should say whether anything is in flight', () => {
     const h = harness();
     const cascade = sheets(`

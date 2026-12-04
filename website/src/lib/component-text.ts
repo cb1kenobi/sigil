@@ -66,7 +66,7 @@ export function viewLabels(
 }
 
 /** How a key is printed on a keycap. */
-const CAPS: Readonly<Record<string, string>> = {
+export const CAPS: Readonly<Record<string, string>> = {
   backspace: 'Backspace',
   ctrlC: 'Ctrl C',
   ctrlD: 'Ctrl D',

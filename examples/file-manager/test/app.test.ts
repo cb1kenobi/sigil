@@ -640,6 +640,45 @@ for (const [syntax, App] of [
       LONG
     );
 
+    it(
+      'should stop reading a file once the cursor has left it',
+      async () => {
+        // holding `j` down asks for a preview per row: the read of a file the
+        // cursor has moved off is told to stop, rather than running to its end
+        const { work } = workspace();
+        const slow = join(work, 'a.txt');
+        let signal: AbortSignal | undefined;
+        const m = await mount(App, work, {
+          wrap: (files) => ({
+            ...files,
+            read: async (path, limit, given) => {
+              if (path === slow) {
+                signal = given;
+                await new Promise((_, reject) => {
+                  given?.addEventListener('abort', () => reject(given.reason), { once: true });
+                });
+              }
+              return files.read(path, limit, given);
+            },
+          }),
+        });
+        // `term.press()` rather than `press()`, which waits for every read to end
+        // and this one is held open
+        await m.term.press('j', 'j');
+        for (let waited = 0; signal === undefined && waited < 2000; waited += 5) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        expect(signal).toBeDefined();
+        expect(signal?.aborted).toBe(false);
+        await m.term.press('j');
+        await m.settle();
+        expect(signal?.aborted).toBe(true);
+        expect(m.screen()).toMatch(/─ data\.bin · 4 B/u);
+        m.app.exit(0);
+      },
+      LONG
+    );
+
     it.skipIf(!ignoresCase())(
       'should take a start spelled in another case as the directory spells it',
       async () => {

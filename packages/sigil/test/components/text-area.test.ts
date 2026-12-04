@@ -19,6 +19,7 @@ import { createInput, type MouseEvent } from '../../src/input/index.js';
 import { flush, State } from '../../src/signals/index.js';
 import { alt, createTestTerminal, ctrl, KEYS, settleKeys } from '../../src/testing/index.js';
 import { themedCascade } from '../../src/theme/index.js';
+import { observeArrays } from '../observe-arrays.js';
 import { DERIVED } from './form-harness.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -798,24 +799,36 @@ describe('TextArea()', () => {
       expect(stopped).toBe(true);
     });
 
-    // 600,000 lines, because a spread into `splice()` fails at about 110,000 to
-    // 124,000 on a main thread, by node version, and at about 494,000 in the
-    // vitest worker this runs in -- a worker's 4 MB of stack less the 192 KiB
-    // node reserves, over eight bytes an argument. Measured on darwin arm64 for
-    // node 22, 24 and 26, and expected to match elsewhere because node sets a
-    // worker's stack limit itself. That is 20 percent past the worker's limit,
-    // which is the margin a slightly larger stack would need to eat; it was a
-    // million, which on the Windows node 22 job took 10,121ms of a 10,000ms
-    // timeout, twice in one day (SIG-444). What a long paste costs beyond that is
-    // counted rather than timed, in `editing-snap.test.ts`
-    it('should take a long file without overflowing the stack', async () => {
+    // counted rather than run past the stack (SIG-773). A spread into `splice()`
+    // puts every line of the paste on the call stack as an argument, and fails at
+    // about 110,000 to 124,000 of them on a main thread, by node version, and at
+    // about 494,000 in the vitest worker this runs in -- a worker's 4 MB of stack
+    // less the 192 KiB node reserves, over eight bytes an argument. So a test at a
+    // size a worker takes passes against the code that fails an app, and one past
+    // it was a million lines, which on the Windows node 22 job took 10,121ms of a
+    // 10,000ms timeout, twice in one day (SIG-444), and then 600,000, which is
+    // about 4 s there by that ratio. What it asserts instead is the widest
+    // argument list an array method was called with, which a fresh array is 1 of
+    // and a spread of 20,000 lines is 20,000 of: no machine decides it. What a
+    // long paste costs beyond that is counted rather than timed, in
+    // `editing-snap.test.ts`. What the count does not see is a spread into a callee
+    // it does not wrap -- `Math.max(...lines)`, or `box(props, ...rows)` -- and
+    // there is no real-overflow backstop for the text area, as the parser has
+    // one: a spread of the rows of a view is `box-children.test.ts`'s
+    it('should take a long file without spreading it onto the stack', async () => {
       const value = new State('');
       const s = scene({ value });
-      const long = Array.from({ length: 600_000 }, (_, i) => `${i}`).join('\n');
-      await s.term.paste(long);
+      const lines = 20_000;
+      const long = Array.from({ length: lines }, (_, i) => `${i}`).join('\n');
+      const { widest } = await observeArrays(async () => {
+        await s.term.paste(long);
+        await settle();
+      });
       expect(value.get()).toBe(long);
-      await settle();
-      expect(picture(s.root).at(-1)).toBe('599999');
+      expect(picture(s.root).at(-1)).toBe(String(lines - 1));
+      // more than nothing, or a wrapper that saw no call would pass for a paste
+      expect(widest).toBeGreaterThan(0);
+      expect(widest).toBeLessThan(100);
     });
   });
 

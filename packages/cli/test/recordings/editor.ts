@@ -65,6 +65,7 @@ export const editor: Script = {
     await rec.hold(1500);
     await rec.press(ctrl('s'));
     await rec.hold(1200);
+    rec.poster();
     // another file, in another tab, with its syntax coloured
     await rec.escape();
     await rec.press(KEYS.up, KEYS.right, KEYS.down, KEYS.enter);

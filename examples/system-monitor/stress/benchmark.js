@@ -11,13 +11,16 @@
  * the machine -- bytes, cells, elements, the style table -- in
  * `test/stress.test.js`; the times are here, where nothing else is running.
  *
- * Three workloads over one machine, 200 by 60, a thousand processes on sixteen
+ * Four workloads over one machine, 200 by 60, a thousand processes on sixteen
  * cores. `stress` is `app.js`: the screen built from the shipped `DataTable` and
  * the four live charts. `table` is the same screen with the charts left off, which
- * is the table's share of it (SIG-378). `monitor` is the example as it is, with the
- * stand-ins those components are meant to replace. Each is measured twice: frame after
- * frame as fast as they go, which is the frame's own cost, and paced by the
- * renderer at 30 and at 60 frames a second with a reading every frame.
+ * is the table's share of it (SIG-378), and `charts` the same with the table left
+ * off, which is the charts' (SIG-379, SIG-818). `monitor` is the example as it is,
+ * with the stand-ins those components are meant to replace. Each is measured twice:
+ * frame after frame as fast as they go, which is the frame's own cost, and paced by
+ * the renderer at 30 and at 60 frames a second with a reading every frame.
+ *
+ *   node examples/system-monitor/stress/benchmark.js --only charts
  *
  * Imports `@ttylabs/sigil` by name, so it measures `dist/` -- what ships.
  */
@@ -42,6 +45,7 @@ const SECONDS = Number(values.seconds);
 const WORKLOADS = /** @type {const} */ ([
   ['stress', createStress],
   ['table', () => createStress({ charts: false })],
+  ['charts', () => createStress({ table: false })],
   ['monitor', createMonitor],
 ]);
 

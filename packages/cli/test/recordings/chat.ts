@@ -28,6 +28,7 @@ export const chat: Script = {
     await rec.type('write me some code');
     await rec.press(KEYS.enter);
     await rec.hold(6000);
+    rec.poster();
     rec.expect('debounce');
     // a command completes from a popup, and its usage is in the footer
     await rec.type('/mo');

@@ -1,8 +1,9 @@
 import { bashScript } from '../src/completion/bash.js';
 import { openCommandLine, type Completion } from '../src/completion/command-line.js';
 import { answerLive } from '../src/completion/live.js';
+import { LIVE_TIMEOUT_SECONDS } from '../src/completion/query.js';
 import { completionSpec } from '../src/completion/spec.js';
-import { callSource, valuesAt } from '../src/completion/typed.js';
+import { callSource, liveText, valuesAt } from '../src/completion/typed.js';
 import { zshScript } from '../src/completion/zsh.js';
 import { main } from '../src/index.js';
 import { parse } from '../src/parser/parse.js';
@@ -331,6 +332,8 @@ describe('what a script is told about a source', () => {
     const spec = await specOf(app());
     for (const script of [bashScript(spec), zshScript(spec)]) {
       expect(script).toContain('completion "--live=');
+      // the bound on the app, which neither shell has a command for
+      expect(script).toContain(`sleep ${LIVE_TIMEOUT_SECONDS} &`);
       expect(script).toContain('the one place a tab runs `live`');
       expect(script).not.toContain('Nothing in here runs');
     }
@@ -340,7 +343,7 @@ describe('what a script is told about a source', () => {
 describe('answerLive(), what a script asks for', () => {
   async function ask(schema: Schema, words: string[]): Promise<readonly string[] | undefined> {
     const state = await parse({ argv: [], schema });
-    return answerLive(state, words.join(' '));
+    return (await answerLive(state, words.join(' ')))?.map((entry) => entry.value);
   }
 
   it('should answer for the slot the last word is on', async () => {
@@ -395,5 +398,118 @@ describe('the source call', () => {
     expect(await valuesAt({ choices: ['a'], complete: () => [], type: 'string' }, asked)).toEqual(
       []
     );
+  });
+});
+
+describe('a description beside a suggestion (SIG-782)', () => {
+  const described = (): Schema =>
+    withArg({
+      complete: () => [
+        'bare',
+        { description: 'us-east1-b  RUNNING', value: 'web-1' },
+        { description: '', value: 'blank' },
+        { description: 'two\nlines\u0007', value: 'multi' },
+      ],
+    });
+
+  it('should show the description in the REPL as the hint, and nothing where there is none', async () => {
+    const done = await complete(described(), 'go ');
+    expect(done?.items.map((item) => [item.label, item.hint])).toEqual([
+      ['bare', undefined],
+      ['web-1', 'us-east1-b RUNNING'],
+      ['blank', undefined],
+      ['multi', 'two lines'],
+    ]);
+  });
+
+  it("should show an option's descriptions too, after it and after its =", async () => {
+    const schema: Schema = {
+      commands: {
+        go: {
+          options: {
+            '--zone <z>': { complete: () => [{ description: 'closest', value: 'east' }, 'west'] },
+          },
+          run: () => undefined,
+        },
+      },
+      completion: false,
+      name: 'live',
+      schema: false,
+    };
+    for (const line of ['go --zone ', 'go --zone=']) {
+      const done = await complete(schema, line);
+      expect(done?.items.map((item) => [item.label, item.hint])).toEqual([
+        ['east', 'closest'],
+        ['west', undefined],
+      ]);
+    }
+  });
+
+  it('should keep a plain string source exactly as it was, with no hint', async () => {
+    const done = await complete(withArg({ complete: () => ['a', 'b'] }), 'go ');
+    expect(done?.items.map((item) => item.hint)).toEqual([undefined, undefined]);
+  });
+
+  it('should drop an entry whose value is not a string or cannot be typed, as for a bare one', async () => {
+    const schema = withArg({
+      complete: () => [
+        { description: 'no value' },
+        { description: 'not a string', value: 1 },
+        { description: 'cannot be typed', value: 'a\u001bb' },
+        null,
+        { description: 'kept', value: 'ok' },
+      ],
+    });
+    expect(await labels(schema, 'go ')).toEqual(['ok']);
+  });
+
+  it('should keep the first spelling of a repeat, and take a description it lacked', async () => {
+    const schema = withArg({
+      complete: () => [
+        'a',
+        { description: 'later', value: 'a' },
+        { description: 'first', value: 'b' },
+        { description: 'second', value: 'b' },
+      ],
+    });
+    const done = await complete(schema, 'go ');
+    expect(done?.items.map((item) => [item.label, item.hint])).toEqual([
+      ['a', 'later'],
+      ['b', 'first'],
+    ]);
+  });
+
+  it('should narrow described entries to choices, carrying the description', async () => {
+    const schema = withArg({
+      choices: ['a', 'c'],
+      complete: () => [
+        { description: 'about c', value: 'c' },
+        { description: 'about z', value: 'z' },
+        'a',
+      ],
+    });
+    const done = await complete(schema, 'go ');
+    expect(done?.items.map((item) => [item.label, item.hint])).toEqual([
+      ['c', 'about c'],
+      ['a', undefined],
+    ]);
+  });
+
+  it('should write a description after a tab, which no value can hold', async () => {
+    const state = await parse({ argv: [], schema: described() });
+    const answer = await answerLive(state, 'go ');
+    expect(liveText(answer ?? [])).toBe(
+      '\nsigil-live-answer\nbare\nweb-1\tus-east1-b RUNNING\nblank\nmulti\ttwo lines\n'
+    );
+  });
+
+  it('should leave out a value that is the marker, described or not', () => {
+    expect(
+      liveText([
+        { value: 'sigil-live-answer', description: 'x' },
+        { value: 'sigil-live-answer' },
+        { value: 'ok' },
+      ])
+    ).toBe('\nsigil-live-answer\nok\n');
   });
 });

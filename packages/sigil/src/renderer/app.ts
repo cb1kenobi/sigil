@@ -168,6 +168,16 @@ export interface AppOptions extends Pick<
    */
   fullscreen?: boolean;
   /**
+   * Whether to ask the terminal for keys the legacy encoding cannot tell apart --
+   * Shift-Enter above all -- if it says it can send them. Off by default.
+   *
+   * `InputOptions.keyboard`: the Kitty keyboard protocol, asked for only when the
+   * terminal answers its query, and taken back when the app ends however it ends.
+   * Where it is on, `shift+enter` is a key an app can bind; where it is not, Enter
+   * is Enter, as it always was.
+   */
+  keyboard?: boolean;
+  /**
    * Whether to track the mouse, and with motion for `:hover`. Off by default.
    *
    * `InputOptions.mouse` without the surface, which the app knows and the caller
@@ -690,6 +700,13 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
    * `process.exitCode` -- the global state this module does not touch. The code is
    * `exited`'s to carry.
    *
+   * It is handed this app's own `stderr`, which is what decides whether the report is
+   * colored: asked of nothing, the renderer asks `process.stderr`, and an app on a
+   * terminal of its own -- a test's, a custom stream, a process whose stderr was
+   * redirected while the app draws elsewhere -- would be styled for the wrong stream.
+   * What a crash prints needs no argument: the renderer reads the running `main()`
+   * call's `crashes` for itself, which is the resolved answer.
+   *
    * Through the backend rather than straight to stderr, which is the one thing
    * that differs from `render()`'s default: a full-screen backend holds a line
    * written while it owns the screen and writes it once the main screen is back,
@@ -703,7 +720,7 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
    * With no renderer coming at all, which is a refusal, it goes straight out.
    */
   function reportError(error: unknown): void {
-    const line = `${trimTrailingNewlines(renderError(error))}\n`;
+    const line = `${trimTrailingNewlines(renderError(error, { stderr: terminal.stderr }))}\n`;
     if (view) {
       hold(line, 'stderr');
     } else if (rendering) {
@@ -1084,6 +1101,7 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
     // shown to the next key in the same read and not after a frame (SIG-384). The
     // cascade is built below, after the router, and is there by the first key
     hiddenBySheet: hiddenBySheet(() => cascade),
+    keyboard: opts.keyboard,
     mouse: mouse
       ? { motion: mouse !== true && mouse.motion === true, surface: lateSurface(() => view) }
       : undefined,

@@ -481,16 +481,22 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   `build/`. `compopt` could scope it to the file fallback, but it is bash 4.
 
   Pinned by `a candidate inserted by a real interactive bash`, which runs an
-  interactive bash on a pty -- Python's `pty`, since nothing in node opens one
-  and this package takes no dependency -- with `--rcfile` defining `mycli` as a
+  interactive bash on a pty -- Bun's `Bun.spawn({ terminal })`, since nothing in
+  node opens one and this package takes no dependency, driven by
+  `test/fixtures/bash-pty.mjs` under `bun` (it was Python's `pty` until SIG-858,
+  and the repository holds no Python) -- with `--rcfile` defining `mycli` as a
   function that prints its argv, types each line, presses TAB and Enter in one
   write, and reads the argv back. No sleeps: readline finishes the TAB before it
   reads the Enter behind it, so the only waiting is for output, under a
   deadline that fails rather than paces. It runs every bash the machine has by
   what it resolves to -- `bash` on `PATH` and, on a Mac, `/bin/bash` -- so a Mac
   with a Homebrew bash checks 3.2 and 5 at once, and Linux CI checks 5. It is
-  skipped on Windows, where there is no pty. The `-o default` file fallback is
-  in it, because readline quotes a filename itself and must go on doing so.
+  skipped on Windows, where there is no pty, and wherever there is no `bun` --
+  which on CI is a silent skip, so the workflow installs one and the job logs are
+  where to look for the test's name. The driver runs with `TERM=dumb` and
+  `INPUTRC=/dev/null`, so no user's readline settings reach it. The `-o default`
+  file fallback is in it, because readline quotes a filename itself and must go on
+  doing so.
 
   **Two known limits, recorded rather than fixed (SIG-414 review).**
 
@@ -901,7 +907,7 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   What is **not** changed. `bash -n` stays its own spawn, since a syntax check
   is a different process by definition, and so does `declare -F` in `should
   define the function it tells bash to call`. The interactive-bash describe is
-  one `python3` per call and has its own 60 s timeout. The Windows figures are
+  one `bun` per call and has its own 60 s timeout. The Windows figures are
   CI's and the stand-in is a macOS measurement; nothing here was run on
   Windows, and "a spawn is 35 to 70 ms there" is an average over 25 of them
   rather than one timed.
@@ -2073,8 +2079,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   aborts when the answer is no longer wanted. There is no `argv`, deliberately: a
   line being typed has no parse, because what it has not typed yet is exactly what a
   parse would refuse it for. A source that wants the zone typed so far reads it out
-  of `words`. It returns an array, sync or async; anything in it that is not a
-  string is dropped, a repeat is dropped, and so is a value `typeable()` refuses,
+  of `words`. It returns an array, sync or async, of strings or of `{ value,
+  description }` (below); anything in it that is neither is dropped, a repeat is
+  dropped, and so is a value `typeable()` refuses,
   which is the rule every other candidate answers to -- a value is inserted into the
   line, so a cleaned one would be a different token. The result is **not** filtered
   by `typed`: the REPL ranks by it and each shell script filters by it, so a source
@@ -2117,9 +2124,10 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   costs, and that reasoning stands for everything but this: a source is a function of
   an app's data and only the app can call one. So a slot **with a source** runs
   `app completion --live=<the line typed so far>` and every other slot is the baked-in
-  script it always was. A script for an app with no source is **byte for byte what it
-  was**, header comment included -- the functions and the call sites are emitted only
-  when `asksApp()` is true -- and one with a source says in its header that a tab runs
+  script it always was. A script for an app with no source is **what it was**, header
+  comment included -- the functions and the call sites are emitted only
+  when `asksApp()` is true -- apart from `_add` in bash, which every script has and
+  which SIG-783 changed (below); and one with a source says in its header that a tab runs
   the program for those slots and nowhere else.
 
   The line is **one argument in the attached form**, because nothing after `--` is
@@ -2158,13 +2166,50 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   shells, and the app leaves out a value that is the marker itself, so neither what a
   source printed nor a legal value can end or fake it.
 
-  **Two things the protocol does not settle, recorded.** A source that succeeds with an
-  empty list is `0` with a marker and nothing after it, which bash's `-o default` turns
-  into file completion and zsh, which returns `0` and never reaches `_files`, into
-  nothing -- the two shells already disagreed about an empty `COMPREPLY` and this
-  inherits it. And `completion --live=...` typed **inside** a host's `commandLine()`
-  writes to the real stdout and ends the host: it is a hidden protocol flag and the
-  process exit is the point of it, so that is not guarded.
+  **An answer with nothing to offer is files, in both shells (SIG-783).** A source that
+  succeeds with an empty list is `0` with a marker and nothing after it, and so is one
+  none of whose values match what was typed, since the app does not filter and the
+  script does. bash's `-o default` turned an empty `COMPREPLY` into file completion and
+  zsh returned `0` and offered nothing, so the two disagreed -- and the ticket's own
+  guess was "nothing, since the app answered". It is files, for two reasons. It is what a
+  **baked-in** list that matches nothing already does in both shells -- bash's
+  `-o default`, and zsh's `_describe ... && return 0` falling through to `_files` -- so a
+  slot whose values came from `choices` and one whose values came from a source behave
+  alike when nothing matches, which is the one comparison a user can make. And "nothing"
+  is not available in **bash 3.2**: `compopt +o default` is bash 4's, and the
+  alternatives were measured in a real readline -- a single candidate equal to the typed
+  word inserts nothing and appends a space, an empty-string candidate does the same, and
+  two identical ones are collapsed to one -- each a visible artifact where files is
+  not. So it is zsh that moved: `_ask` returns `0` for values offered, `1` for no answer
+  (which falls back to what was baked in), and `2` for an answer that left nothing,
+  which the caller sends to `_files` and **not** to the baked-in list, because the app's
+  answer replaced that. Covered for both shells in
+  `packages/cli/test/completion-live.test.ts`; the bash half asserts a `COMPREPLY` with
+  no placeholder in it, and an earlier version of its harness dropped empty lines and
+  could not have failed on one.
+
+  **`--live` is refused inside a host's `commandLine()`, with a usage error (SIG-784).**
+  Typed at a `commandRepl()` prompt, or run through `commandLine().run()` by a host
+  with a screen of its own, the query wrote its answer to the real stdout -- past the
+  host's output capture -- and then ended the whole host process from the write's
+  callback. Three fixes were on the ticket: refuse it, answer through the host's output
+  and do not exit, or hide `completion` from the REPL. The first, because the query is
+  a protocol between a script and a process the script spawned, and printing marker
+  lines to a person at a prompt has no meaning there; the second would build a way to
+  run the protocol that nothing asks for, and the third would take `completion --help`
+  and the installer from a REPL that can reasonably run them. It is `unknown-option`,
+  exit `2`, thrown before anything is written and before the source is called: the
+  closed `UsageErrorCode` has no `unavailable` and one code is not worth adding for
+  a flag nobody types. How it tells: `commandLine().run()` hands `main()` a copy of
+  the schema marked by `hosted()` in `command-line.ts`, a `Symbol.for()` key so that
+  two copies of the package agree, and the handler asks `isHosted(state.schema)`.
+  Marked in `run()` rather than by `withReplCommands()`, because that is only applied
+  for a `session` and a host with its own `Repl()` has none. A nested `main()` inside a hosted
+  line is marked only if it was handed `state.schema` itself: a command holding the
+  app's own schema object, which is the usual case, runs it unmarked, and `--live`
+  there still writes and exits. Measured, and left as it was.
+  The test is in `test/components/command-line.test.ts`, and a run that does not come
+  back is how it fails when the guard is removed.
 
   **The query ends the process itself, from the write's own callback.** It calls
   `process.exit()`: a source may have left a handle open --
@@ -2180,6 +2225,64 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   which drives a real bash and a real zsh over a fixture app that imports the built
   package.
 
+- **A description beside a suggestion: `string | { value, description }` (SIG-782).**
+  A source returns strings, objects, or both, and a plain `string[]` is a source whose
+  values have nothing to say, unchanged. The shape is the entry's rather than a second
+  return type, so one list can describe some of its values; `CompleteEntry` is the
+  exported type. `callSource()` answers `Suggestion[]` and `valuesAt()` and `values()`
+  follow, so a **description travels with its value** through every step that used to
+  carry a string: `choices` narrowing keeps it, the type's own words (`true` and
+  `false`) join it, and the REPL's popup shows it as the `hint` it already has for a
+  command. A description goes through `oneLine()` like every other, so it is one line
+  with nothing a terminal would act on, and one that comes to nothing is none. A repeat
+  keeps the first position and the first description, and **takes a description the first
+  lacked**: listing a value twice, once bare, should not lose what was said about it. An
+  entry with no string `value` is dropped as a non-string always was.
+
+  **The protocol is `value<TAB>description`, and it needs no escaping.** A tab is never in
+  a value, because `typeable()` refuses every control character -- which is also what
+  keeps the value as it is inserted -- and a description is one line, so the first tab
+  on a line is the only one that means anything. A line with no tab is a value alone,
+  which is every line a script written before this reads. Any other separator, or a
+  value that could hold one, would have needed an escaping rule written twice in two
+  shells. The marker test is unchanged and still exact on the whole line, so a
+  description cannot make a line the marker, and a **value** that is the marker is
+  still left out whatever it says. bash cuts at the tab, because it has nowhere to show
+  one; zsh builds a `_describe` pair from the two halves (next). Covered in
+  `packages/cli/test/completion-live.test.ts` for the bytes and for each shell, and for
+  the REPL and `liveText()` in `packages/sigil/test/completion-live.test.ts`.
+
+- **zsh sends live values through `_describe`, so they follow the user's styles
+  (SIG-783).** They went through `compadd`, where a baked-in value went through
+  `_describe -t values value`, so a live value ignored the user's `tag-order`,
+  `group-name` and `list-colors` settings for `values`. Both are one call now. A pair is
+  built from each line: the value with `\` doubled and `:` escaped, the way `_describe`
+  reads a name (`zshPair()` says why, and this is the same rule written in zsh at run
+  time), then `:` and the description when there is one, which is left alone for the
+  reason `zshPair()` gives. Observed in an interactive zsh under a pty with `compinit`:
+  the menu lists the described values beside their descriptions and the bare ones
+  apart, and a value of `a:b\c` is listed whole. A description's own backslash is
+  **dropped by `_describe`'s display**, for a baked-in one as well, so it is neither
+  this module's nor new. `_describe` returns non-zero when nothing matched what was
+  typed, which is how the "nothing matches" half above is reached.
+
+- **bash's loop was quadratic in the length of the answer, and is linear now
+  (SIG-783).** The ticket measured "about 200,000 values took around 5 s, filtered", and
+  the unfiltered case showed the cause: **20,000 values took 40 seconds** and 10,000
+  took 13, because bash 3.2 copies the caller's whole positional-parameter list for
+  **every function call** made inside a function holding it, and `_add` called `_put`
+  once per value with a 20,000-element `$@`. The list is moved into an array and `set --`
+  clears the parameters before the first call, which is 0.7 s for 20,000 unfiltered and
+  7.7 s for 200,000. Measured to be innocent: appending to an array, `read`, `case`.
+  What is left in the filtered case is the ticket's own figure, about 4.4 s at 200,000,
+  and is what a read loop and one `case` per line cost in 3.2. It is **not worth a
+  second mechanism**: splitting the answer on `IFS` was tried and is fast for the split
+  and ruinous for finding the last marker, where `${out##*marker}` over a 3 MB string had
+  not finished after two minutes. So a source that returns that many should **narrow by
+  `typed`**, which it is handed, and the README says so. `_add` is every bash script's,
+  and its change is the one thing a script for an app with no source gained: the same
+  output, in the same order.
+
 - **`--live` is hidden and a protocol, and an app that has its own `completion` has no
   live scripts.** It is on the parser's `completion` command, where
   `registerCompletion()` is the only thing that adds it, and hidden because a menu
@@ -2190,12 +2293,53 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   since `completionScript()` is not exported from a published entry, so this is a limit
   that cannot currently be reached rather than one worth a second query mechanism.
 
-- **The timeout bounds an async source, and nothing bounds the rest.** It is a
-  `Promise.race()`, so a source that **blocks the thread** -- a long synchronous loop,
-  `execFileSync()` -- is not interrupted, in the REPL where it freezes the frame or in
-  the query where the process is stuck; and neither is the app's startup or a command
-  module's import, which the script has no timeout for either (bash 3.2 has no portable
-  `timeout`). A source should be async and give up on `signal`.
+- **The source's timeout bounds an async source, and the script bounds the rest
+  (SIG-783).** The one second is a `Promise.race()`, so a source that **blocks the
+  thread** -- a long synchronous loop, `execFileSync()` -- is not interrupted, and
+  neither is the app's startup or a command module's import. In the REPL a blocking
+  source freezes the frame, and a source should be async and give up on `signal`. In a
+  script it is the process that is stuck, and `query.ts` bounds that:
+  `LIVE_TIMEOUT_SECONDS` (three) from the script starting the app to its answer, after
+  which the app is killed and the status is non-zero, so the caller offers what was
+  baked in as for any failure. Three is longer than the one second on purpose, so a source
+  that is merely slow is still ended by the app's own bound and this is only ever what a
+  hung process meets. There is no `timeout`: it is GNU coreutils, macOS has none, and
+  macOS ships bash 3.2. It is a **background job and a watchdog**, the same eleven
+  lines in both shells, and each part is there for something observed:
+  - **A subshell with its stderr closed.** A job killed by a signal is reported by the
+    shell that waited for it, to the user's terminal.
+  - **The watchdog's output is `/dev/null`.** `$(...)` returns when every holder of its
+    pipe has let go, and the watchdog's `sleep` would hold it for the whole three seconds
+    after the app had answered in thirty milliseconds.
+  - **The watchdog traps `TERM` and takes its `sleep` with it**, because it is killed
+    when the app answers first, and without the trap the `sleep` is left running.
+  - **`pkill -P` before `kill`, and both `-9`.** A program that is a shell function or an
+    alias runs in a subshell and the real process is that subshell's child, so killing only
+    the subshell leaves the app running. The test's program is such a function. `KILL`
+    because an app that handles `TERM` and then blocks the thread outlived a `TERM`
+    (found by review: a 12 second tab).
+  - **zsh `unsetopt bg_nice`**, in the subshell: zsh runs a background job at nice 5, and
+    the app used to run in the foreground (found by review, measured `5` against `0`).
+
+  **The bound is on the process the script started and its direct children, and no
+  deeper (found by review).** The app's stdout is the pipe `$(...)` waits on, so a
+  descendant that is not a direct child -- a wrapper script that does not `exec` -- keeps
+  the tab until it lets go (measured: a `sh -c 'sleep 20'` child made a 20 second tab in
+  bash and 15 in zsh), and so does any function-shaped program where `pkill` is missing.
+  That is a limit and not an orphan, which is what this entry said first. It is narrowed
+  rather than fixed: the fix is a temporary file for the output, a file per tab to bound a
+  shape that was not found in an app built here.
+
+  Checked in an interactive zsh with `compinit` and in an interactive bash 3.2, each
+  under a pty: a tab on the blocking source returned in about three seconds, offered
+  files, and printed nothing to the prompt. The real-shell tests do the same for a source
+  that blocks the thread and for a program that never answers. No test asserts that no
+  process is left behind; it was observed by `ps` after the runs.
+
+  `CompleteSource`'s return type is `readonly CompleteEntry[]` and was `readonly
+  unknown[]`, so a source typed as returning `unknown[]` or `(string | undefined)[]` no
+  longer compiles. The runtime still drops what is not an entry. Taken because the shape is
+  what the type is for, and a source written for SIG-753's `string[]` still type-checks.
 
 - **`sigil build` needs nothing, and the reason is measured rather than assumed.** A
   built app's options and arguments are in its command modules, which are bundled
@@ -2208,10 +2352,10 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   an app whose command module declares one and asking the built binary for both the
   script and the query.
 
-- **Not done:** a description beside a suggestion -- `CompletionOption` and the
-  zsh pairs could carry one and the REPL's `hint` already does, but a source returning
-  `string[]` is the smallest thing that serves the ticket; a `Promise`-returning source
+- **Not done:** a `Promise`-returning source
   being asked to **stream**; a source on a **command** (`choices` has no meaning there
   either); and caching an answer across keystrokes, which the REPL does not do and a
   shell tab cannot -- each tab is a new process and each keystroke in the REPL a new
-  call, so a slow source is slow every time and the timeout is what bounds it.
+  call, so a slow source is slow every time and the timeout is what bounds it. And
+  bash 3.2 filtering a list of 200,000 faster than about four seconds, which is
+  recorded with its measurements above rather than worked on.

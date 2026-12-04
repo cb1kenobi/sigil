@@ -8,6 +8,7 @@
  * this process's environment.
  */
 
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { createContext, type Context } from '@ttylabs/sigil/renderer';
 import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
@@ -120,12 +121,12 @@ export function createGit(opts: GitOptions = {}): Git {
             }
             const code = (err as NodeJS.ErrnoException).code;
             if (code === 'ENOENT') {
-              reject(new Error('git was not found on the PATH'));
+              reject(new CLIError('git was not found on the PATH'));
               return;
             }
             // git's own words, which say what is wrong better than an exit code does
             const said = `${stderr}`.trim() || `${stdout}`.trim();
-            reject(new Error(said || err.message));
+            reject(new CLIError(said || err.message));
           }
         );
         // the stream is there even with no input, and git waits on it for a patch

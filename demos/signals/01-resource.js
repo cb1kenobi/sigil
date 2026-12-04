@@ -75,6 +75,9 @@ try {
 } catch (err) {
   console.log(`  get() rethrows it: ${err.message}`);
 }
+console.log(
+  `  latest() still holds ${JSON.stringify(failing.latest())}, for a view to show beside the error`
+);
 word.set('abcde');
 await sleep(20);
 console.log(`  "abcde" answered ${JSON.stringify(failing.get())}, error ${failing.error()}`);

@@ -62,12 +62,290 @@ describe('running a line', () => {
     expect(await evaluate('afterwards()')).toBe('ok');
   });
 
-  it('should say, rather than guess, when a pattern is nested above an await', async () => {
-    await expect(
-      session.run('const { a: { b } } = await Promise.resolve({ a: { b: 1 } })')
-    ).rejects.toThrow(/pattern that nests cannot be declared above an await/);
+  describe('a line that starts with a brace', () => {
+    it.each([
+      ['two properties', '{ a: 1, b: 2 }', { a: 1, b: 2 }],
+      ['json', '{ "name": "x", "deps": {} }', { name: 'x', deps: {} }],
+      ['rows', '{\n  a: 1,\n  b: [1, 2]\n}', { a: 1, b: [1, 2] }],
+      ['a method', '{ a: 1, f() { return 1 } }', { a: 1, f: expect.any(Function) }],
+      ['an await', '{ a: await 1, b: 2 }', { a: 1, b: 2 }],
+    ])('should run an object with %s as an object, as node does', async (_, line, expected) => {
+      expect(await evaluate(line)).toEqual(expected);
+    });
+
+    it('should run a block that is not an object', async () => {
+      expect(await evaluate('{ let inner = 1; inner + 1 }')).toBe(2);
+    });
   });
 
+  describe('a pattern nested above an await', () => {
+    it('should keep every name of a nested pattern, as node does', async () => {
+      await evaluate(
+        'const { a: { b }, c: [d, { e }] } = await Promise.resolve({ a: { b: 1 }, c: [2, { e: 3 }] })'
+      );
+
+      expect(await evaluate('[b, d, e]')).toEqual([1, 2, 3]);
+    });
+
+    it('should keep the names of a pattern with defaults, a rest, a computed key and a hole', async () => {
+      await evaluate(
+        'const { a: { b = 5 } = {}, ...others } = await Promise.resolve({ z: 1, y: 2 }); let [, [f = 7], ...tail] = await Promise.resolve([0, [], 8, 9])'
+      );
+      await evaluate("const { ['k' + 1]: { m } } = await Promise.resolve({ k1: { m: 4 } })");
+
+      expect(await evaluate('[b, others, f, tail, m]')).toEqual([5, { z: 1, y: 2 }, 7, [8, 9], 4]);
+    });
+
+    it('should read the names of a nested pattern for completion too', () => {
+      expect(declaredNames('const { a: { b }, c: [d] } = x')).toEqual(['b', 'd']);
+    });
+  });
+
+  describe('a declaration of a pattern after a line that has no semicolon', () => {
+    it('should not be taken for a call or an index of the line above', async () => {
+      await evaluate('const pp = await Promise.resolve([1, 2])\nconst [a1, b1] = pp');
+      await evaluate('const oo = await Promise.resolve({ k: 1 })\nconst { k } = oo');
+      await evaluate('if (await Promise.resolve(true)) var [c1] = [9]\nelse var [c2] = [0]');
+
+      expect(await evaluate('[a1, b1, k, c1]')).toEqual([1, 2, 1, 9]);
+    });
+  });
+
+  describe('the value of a line that has an await', () => {
+    it('should print the last expression after a declaration, as node does', async () => {
+      expect(await evaluate('const one = await Promise.resolve(1); one + 1')).toBe(2);
+      expect(await evaluate('one')).toBe(1);
+      expect(await evaluate('let two = await Promise.resolve(2)\ntwo * 5')).toBe(10);
+    });
+
+    it('should print what an assignment came to, and undefined for a declaration', async () => {
+      expect(await evaluate('seven = await Promise.resolve(7)')).toBe(7);
+      expect(await evaluate('const eight = await Promise.resolve(8)')).toBeUndefined();
+      expect(
+        await evaluate('const nine = await Promise.resolve(9); const ten = 10')
+      ).toBeUndefined();
+      expect(await evaluate('function f() {}\nconst x = await 0')).toBeUndefined();
+    });
+
+    it('should print the expression of a statement that runs over lines', async () => {
+      expect(
+        await evaluate(
+          'const list = await Promise.resolve([1, 2, 3])\nlist\n  .map((n) => n * 2)\n  .join()'
+        )
+      ).toBe('2,4,6');
+      expect(await evaluate('const base = await Promise.resolve(1)\nbase +\n  1')).toBe(2);
+    });
+
+    it('should not take what a line break continues for a statement of its own', async () => {
+      // `-1` would be a statement, and the value; it is `a - 1`
+      expect(await evaluate('const a = await Promise.resolve(5); a\n- 1')).toBe(4);
+    });
+
+    it('should print nothing for a line that ends in a statement that is not an expression', async () => {
+      expect(
+        await evaluate('const w = await Promise.resolve(3); if (w) { w + 1 }')
+      ).toBeUndefined();
+      expect(
+        await evaluate('const items = await Promise.resolve([1]); for (const n of items) n')
+      ).toBeUndefined();
+    });
+
+    it.each([
+      ['a string', 'const s1 = await Promise.resolve("ab"); "x" + s1', 'xab'],
+      ['a regular expression', 'const s2 = await Promise.resolve("ab"); /a/.test(s2)', true],
+      ['a template', 'const n3 = await Promise.resolve(3); `total: ${n3}`', 'total: 3'],
+      ['a string alone', 'const q4 = await Promise.resolve(3); "done"', 'done'],
+      ['a comment after the `;`', 'const c5 = await Promise.resolve(5); c5; // done', 5],
+      ['a comment on its own line', 'const c6 = await Promise.resolve(6)\n// next\nc6 * 2', 12],
+    ])(
+      'should print the value of a last statement that begins with %s',
+      async (_, line, expected) => {
+        expect(await evaluate(line)).toBe(expected);
+      }
+    );
+
+    it('should keep the body of a loop or a branch with no braces, which a line break does not end', async () => {
+      await evaluate(
+        'var hits = []; const us = await Promise.resolve([1, 2, 3])\nfor (const u of us)\n  hits.push(u)'
+      );
+      await evaluate('var n2 = 0; const lim = await Promise.resolve(3)\nwhile (n2 < lim)\n  n2++');
+
+      expect(await evaluate('hits')).toEqual([1, 2, 3]);
+      expect(await evaluate('n2')).toBe(3);
+      expect(
+        await evaluate('const w = await Promise.resolve(0)\nif (w)\n  1\nelse\n  2')
+      ).toBeUndefined();
+    });
+
+    it('should keep a pattern on a line of its own that is the body of a head', async () => {
+      await evaluate(
+        'var hit = "no"; if (await Promise.resolve(false))\n  var [g1] = [(hit = "yes")]'
+      );
+      await evaluate('if (await Promise.resolve(false))\n  var { g2 } = { g2: 1 }');
+      await evaluate(
+        'var k = 0; for (const u of await Promise.resolve([1, 2]))\n  var [f1] = [(k += u)]'
+      );
+
+      expect(await evaluate('[hit, typeof g2, f1, k]')).toEqual(['no', 'undefined', 3, 3]);
+    });
+
+    it('should print a promise that is the value, and not wait for it', async () => {
+      const promise = (await session.run('const aa = await 1; Promise.resolve(3)')).value;
+      const never = (await session.run('const bb = await 1; new Promise(() => {})')).value;
+
+      expect(types.isPromise(promise)).toBe(true);
+      expect(types.isPromise(never)).toBe(true);
+    });
+
+    it('should return the value of a function called after it is declared', async () => {
+      expect(
+        await evaluate(
+          'function twice(n: number) { return n * 2 }\ntwice(await Promise.resolve(4))'
+        )
+      ).toBe(8);
+    });
+  });
+
+  describe('a function declared on the line', () => {
+    it('should be there before the line runs, as it is in node', async () => {
+      expect(
+        await evaluate('const r = await later(); function later() { return Promise.resolve(7) }; r')
+      ).toBe(7);
+      expect(await evaluate('r')).toBe(7);
+      expect(await evaluate('typeof later')).toBe('function');
+    });
+
+    it('should hoist an async function and a generator, each past what is before it', async () => {
+      await evaluate(
+        'const got = [await a(), [...g()]]\nasync function a() { return 1 }\nfunction* g() { yield 2 }'
+      );
+
+      expect(await evaluate('got')).toEqual([1, [2]]);
+    });
+
+    // the function is cut out of where it was, and a line above with no `;` would run
+    // into a line below that starts with a bracket -- one expression, where node has two
+    it('should keep the statements on either side of it apart', async () => {
+      await evaluate('var seen = []');
+      expect(
+        await evaluate(
+          'const xs = await Promise.resolve([1])\nfunction show(x) { seen.push(x) }\n[1, 2].forEach(show)\nxs'
+        )
+      ).toEqual([1]);
+      expect(await evaluate('seen')).toEqual([1, 2]);
+      expect(
+        await evaluate('const n = await Promise.resolve(2)\nfunction id(x) { return x }\n(n)')
+      ).toBe(2);
+    });
+
+    it('should leave a class where it is, which is not there before the line runs', async () => {
+      await expect(
+        session.run('const made = new K(await Promise.resolve(1)); class K {}')
+      ).rejects.toThrow(/K is not defined|before initialization/);
+    });
+  });
+
+  describe('a var below the top level', () => {
+    it('should keep a var in a block, as node does', async () => {
+      await evaluate('if (true) { var inBlock = await Promise.resolve(3) }');
+
+      expect(await evaluate('inBlock')).toBe(3);
+    });
+
+    // found in review of PR #802: the name was copied with the comment after it, so the
+    // rewrite was `acc // total = typeof acc // total ...` and only a bare read was left
+    it('should keep a comment after a var with no value out of what it is rewritten to', async () => {
+      await evaluate(
+        'for (let n = 0; n < 3; n++) { var acc // total\n acc = (acc ?? 0) + n; await null }'
+      );
+      expect(await evaluate('acc')).toBe(3);
+
+      await evaluate('var top // note\nawait null');
+      expect(await evaluate('typeof top')).toBe('undefined');
+      expect(await evaluate('"top" in globalThis')).toBe(true);
+    });
+
+    // and a pattern is wrapped in parentheses, which a `//` after it would have commented out
+    it('should keep a comment after a pattern out of the parentheses it is wrapped in', async () => {
+      expect(await evaluate('const { q } = await Promise.resolve({ q: 1 }) // c\nq')).toBe(1);
+    });
+
+    it.each([
+      ['a branch with no block', 'if (true) var viaIf = await Promise.resolve(1)', 'viaIf', 1],
+      ['an else', 'if (false) {} else { var viaElse = await Promise.resolve(2) }', 'viaElse', 2],
+      ['a loop', 'for (var i = 0; i < 3; i++) { await null; var last = i }', '[i, last]', [3, 2]],
+      ['the head of a loop', 'for (var j = await Promise.resolve(2); j > 0; j--) {}', 'j', 0],
+      ['a for of', 'for (var each of [1, 2]) { await null }', 'each', 2],
+      ['a for in', 'for (var key in { p: 1, q: 2 }) { await null }', 'key', 'q'],
+      ['a for of with a pattern', 'for (var { n } of [{ n: 5 }]) { await null }', 'n', 5],
+      [
+        'a try and its catch',
+        'try { var viaTry = await Promise.resolve(3) } catch { var viaCatch = 0 }',
+        'viaTry',
+        3,
+      ],
+      [
+        'a switch',
+        'switch (await Promise.resolve(1)) { case 1: var viaCase = "one" }',
+        'viaCase',
+        'one',
+      ],
+      ['a bare block', '{ var bare = await Promise.resolve(6) }', 'bare', 6],
+      [
+        'several declarators',
+        'if (true) { var s1 = 1, s2 = await Promise.resolve(2) }',
+        '[s1, s2]',
+        [1, 2],
+      ],
+      ['a pattern', 'if (true) { var { p1 } = await Promise.resolve({ p1: 8 }) }', 'p1', 8],
+      [
+        'a block inside a block',
+        'if (true) { if (true) { var deep = await Promise.resolve(9) } }',
+        'deep',
+        9,
+      ],
+    ])('should keep a var in %s', async (_, line, read, expected) => {
+      await evaluate(line);
+
+      expect(await evaluate(read)).toEqual(expected);
+    });
+
+    it('should not reset a var with no initializer that a loop reaches again', async () => {
+      await evaluate('for (let n = 0; n < 3; n++) { var acc; acc = (acc ?? 0) + n; await null }');
+
+      expect(await evaluate('acc')).toBe(3);
+    });
+
+    it('should leave a var in a function as the function own', async () => {
+      await evaluate(
+        'const inner = await Promise.resolve(() => { var hidden = 1; return hidden })'
+      );
+      await evaluate(
+        'const viaFunction = await Promise.resolve(function () { if (true) { var hidden2 = 1 } })'
+      );
+      await evaluate('const viaMethod = await Promise.resolve({ m() { var hidden3 = 1 } })');
+
+      await evaluate(
+        'function viaDeclaration() { var hidden4 = 1 }\nclass Holder { method() { var hidden5 = 1 } }\nconst viaArrow = () => { var hidden6 = 1 }\nviaDeclaration(); new Holder().method(); viaArrow()\nawait null'
+      );
+      expect(await evaluate('[typeof hidden4, typeof hidden5, typeof hidden6]')).toEqual([
+        'undefined',
+        'undefined',
+        'undefined',
+      ]);
+      expect(await evaluate('typeof hidden')).toBe('undefined');
+      expect(await evaluate('typeof hidden2')).toBe('undefined');
+      expect(await evaluate('typeof hidden3')).toBe('undefined');
+    });
+
+    it('should not take a property called var, or a word that contains it', async () => {
+      await evaluate(
+        'const o = await Promise.resolve({ var: 1 }); o.var = 2; const variable = o.var'
+      );
+
+      expect(await evaluate('[o.var, variable]')).toEqual([2, 2]);
+    });
+  });
   it('should print a promise a line evaluates to and not wait for it, as node does', async () => {
     // through the box: an `await` of the value itself would adopt it, which is the point
     const never = (await session.run('new Promise(() => {})')).value;
@@ -247,6 +525,10 @@ describe('where a line is not finished', () => {
     ['an open expression in a template', 'const s = `a${ f('],
     ['an open block comment', '/* started'],
     ['a type being written over rows', 'type T = {\n  a: number,'],
+    ['an open paren after an operator', 'foo(\n  a +'],
+    ['an open object that wants a value', 'const o = {\n  a: 1,\n  b:'],
+    ['an open paren with an await', 'foo(await x,'],
+    ['an open paren the engine would call missing', 'foo(1'],
   ])('should continue on %s', (_, text) => {
     expect(isContinued(text)).toBe(true);
   });
@@ -267,6 +549,37 @@ describe('where a line is not finished', () => {
   ])('should not continue on %s', (_, text) => {
     expect(isContinued(text)).toBe(false);
   });
+
+  // a regular expression after a paren is read as a division, so its bracket is counted open
+  // -- and a line that also has a syntax error of its own used to be held, for ever
+  it.each([
+    ['a regular expression after a paren and a stray word', 'if (ok) /\\(/.test(s) foo bar'],
+    ['a regular expression after a paren and a stray number', 'while (i--) /[(]/.exec(s) 1 2'],
+    ['a bracket that is closed and one that is not mended by a row', 'foo(1 2'],
+    ['an error on the second row', 'const a = 1\nif (ok) /\\(/.test(s) foo bar'],
+    ['an error inside a body', 'function f() {\n  if (ok) /\\(/.test(s) foo bar\n}'],
+    ['an error after an open bracket', 'foo(\n  1 2'],
+  ])('should run %s, so the error is shown rather than the prompt held', (_, text) => {
+    expect(isContinued(text)).toBe(false);
+  });
+
+  // the stripper reads a brace as a block, and its error in an object is at a character
+  it.each([
+    ['an object on a line', '{ a: 1, b: {'],
+    ['an object over rows', '{\n  a: 1,\n  b: {'],
+    ['a json paste', '{ "name": "x", "deps": {'],
+    ['an object with an array', '{ a: 1, b: ['],
+    ['a block', '{ let a = 1;\n  foo('],
+  ])('should continue on %s that starts with a brace', (_, text) => {
+    expect(isContinued(text)).toBe(true);
+  });
+
+  it.each([
+    ['a method with a regular expression after a paren', '{ a: 1, f() { if (ok) /\\(/.test(s) } }'],
+    ['an arrow with one', '{ a: 1, b: () => { if (ok) /[(]/.test(s) } }'],
+  ])('should not continue on a complete object with %s', (_, text) => {
+    expect(isContinued(text)).toBe(false);
+  });
 });
 
 describe('what can be typed here', () => {
@@ -282,7 +595,6 @@ describe('what can be typed here', () => {
 
     expect(labels('list.')).toEqual(expect.arrayContaining(['length', 'map', 'push', 'toString']));
     expect(labels('list.')).not.toContain('0');
-    expect(labels('"abc".')).toEqual([]);
   });
 
   describe('a value with an index per element', () => {
@@ -358,7 +670,7 @@ describe('what can be typed here', () => {
 
   it('should complete a dot command at the start of a line', () => {
     expect(labels('.he')).toEqual(['.help']);
-    expect(labels('.')).toEqual(['.help', '.clear', '.exit']);
+    expect(labels('.')).toEqual(['.help', '.clear', '.load', '.save', '.exit']);
     // past the first word it is a line like any other
     expect(labels('.help x')).toEqual([]);
   });
@@ -547,6 +859,114 @@ describe('what can be typed here', () => {
   });
 });
 
+describe('a primitive literal before the dot', () => {
+  it.each([
+    ['a string', "'abc'.", 'toUpperCase'],
+    ['a string in double quotes', '"abc".', 'padStart'],
+    ['a template without a substitution', '`abc`.', 'slice'],
+    ['a string in parentheses', "('abc').", 'trim'],
+    ['a number in parentheses', '(42).', 'toFixed'],
+    ['a number in two', '((42)).', 'toFixed'],
+    ['a number with its decimal point', '42..', 'toFixed'],
+    ['a decimal', '1.5.', 'toFixed'],
+    ['a hexadecimal number', '0xff.', 'toString'],
+    ['a bigint', '10n.', 'toLocaleString'],
+    ['a boolean', 'true.', 'valueOf'],
+    ['a boolean in parentheses', '(false).', 'valueOf'],
+    ['a string after an operator', "x + 'abc'.", 'endsWith'],
+    ['a string in a call', "log('abc'.", 'repeat'],
+    ['a string after an optional dot', "'abc'?.", 'at'],
+    ['a number after an arrow', 'x => (42).', 'toFixed'],
+    ['a number after a comparison', 'a > (42).', 'toFixed'],
+    ['a string after a negation', "!('abc').", 'trim'],
+    ['a string after a spread', "[...('abc').", 'trim'],
+  ])('should offer the properties of %s', (_, line, expected) => {
+    expect(labels(line)).toContain(expected);
+  });
+
+  it('should offer the methods of the kind and not of another', () => {
+    expect(labels("'abc'.")).not.toContain('toFixed');
+    expect(labels('(42).')).not.toContain('toUpperCase');
+    expect(labels("'abc'.")).toEqual(expect.arrayContaining(['length', 'charAt', 'toString']));
+  });
+
+  it('should narrow by what is typed, and follow a name after the literal', () => {
+    expect(labels("'abc'.to")).toEqual(expect.arrayContaining(['toUpperCase', 'toString']));
+    expect(labels("'abc'.to").every((name) => name.toLowerCase().startsWith('to'))).toBe(true);
+    // `length` is a number, and its methods are a number's
+    expect(labels("'abc'.length.")).toContain('toFixed');
+    expect(labels("'abc'.length.")).not.toContain('toUpperCase');
+  });
+
+  it('should say what the member of a literal is in the footer, under the literal as typed', () => {
+    const at = (line: string): unknown => session.describeAt(line, line.length);
+
+    expect(at("'abc'.length")).toEqual({ description: 'number', expression: "'abc'.length" });
+    expect(at('(42).toFixed')).toEqual({
+      description: 'function toFixed, 1 parameter',
+      expression: '(42).toFixed',
+    });
+  });
+
+  it.each([
+    ['a number and its decimal point', '42.'],
+    ['a call with a number for an argument', 'f(42).'],
+    ['a call of what a call returned', 'f()(42).'],
+    ['an optional call', 'f?.(42).'],
+    ['a call with a type argument', "f<string>('abc')."],
+    ['a call of a non-null name', "f!('abc')."],
+    ['a call of a function expression', "x = function () {}('abc')."],
+    ['an index', 'a[0].'],
+    ['a tagged template, which is a call', 'tag`abc`.'],
+    ['a template with a substitution, which is not read', '`a${1}`.'],
+    ['a string that is not closed', "'abc."],
+    ['a regular expression, which is not a primitive', '/a/.'],
+    ['null, which has no properties', 'null.'],
+    ['a property that is called true', 'a.true.'],
+    ['a sum, which is not a literal', '(1 + 2).'],
+    ['a string inside a string', "const s = \"'abc'."],
+  ])('should offer nothing after %s', (_, line) => {
+    expect(labels(line)).toEqual([]);
+  });
+
+  it('should offer what the program added to the prototype of the kind', async () => {
+    await evaluate('String.prototype.shout = function () { return this.toUpperCase() }');
+
+    expect(labels("'abc'.sh")).toEqual(['shout']);
+    expect(labels('(42).sh')).toEqual([]);
+  });
+
+  it('should read a getter on the prototype as a getter and not run it', async () => {
+    await evaluate(
+      'var hits = 0; Object.defineProperty(String.prototype, "sneaky", { get() { hits++; return {} }, configurable: true })'
+    );
+
+    expect(session.complete("'abc'.sneak", 11)?.items).toEqual([
+      { hint: 'getter', label: 'sneaky' },
+    ]);
+    // nothing follows a getter, since following it would be reading it
+    expect(session.complete("'abc'.sneaky.", 13)).toBeUndefined();
+    expect(session.describeAt("'abc'.sneaky", 12)).toEqual({
+      description: 'getter, not read',
+      expression: "'abc'.sneaky",
+    });
+    expect(await evaluate('hits')).toBe(0);
+  });
+
+  it('should take a literal for what starts a reference, with the names after it', () => {
+    expect(referenceAt("'abc'.length.", 13)).toMatchObject({
+      chain: ['length'],
+      literal: { start: 0 },
+      word: '',
+    });
+    expect(referenceAt('x + (42).to', 11)).toMatchObject({
+      chain: [],
+      literal: { start: 4 },
+      word: 'to',
+    });
+  });
+});
+
 describe('what is under the caret', () => {
   it('should say what a function is by its name and how many parameters it declared', () => {
     expect(session.describeAt('Math.max', 8)).toEqual({
@@ -618,7 +1038,7 @@ describe('the name at the caret', () => {
     expect(referenceAt(line, cursor)).toMatchObject({ chain, word });
   });
 
-  it.each(['foo().', 'a[0].', '"s".', '1.', '(x as Foo).', 'a.1'])(
+  it.each(['foo().', 'a[0].', '1.', '(x as Foo).', 'a.1'])(
     'should not take %j for a chain of names',
     (line) => {
       expect(referenceAt(line, line.length)).toBeUndefined();

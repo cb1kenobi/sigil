@@ -563,6 +563,44 @@ describe('commandLine()', () => {
     expect(line.isContinued('deploy prod')).toBe(false);
   });
 
+  it('should refuse completion --live as a usage error, and neither write nor end the host (SIG-784)', async () => {
+    const schema: Schema = {
+      commands: {
+        deploy: {
+          args: [{ complete: () => ['dev', 'prod'], name: '<env>' }],
+          run(): void {},
+        },
+      },
+      name: 'ops',
+    };
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(((
+      _text: unknown,
+      callback?: () => void
+    ) => {
+      callback?.();
+      return true;
+    }) as never);
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+
+    const line = await commandLine({ schema });
+    const out = sink();
+    const err = sink();
+    // the unfixed query awaits a promise that never settles once it has written, so
+    // a run that does not come back is the defect rather than a slow test
+    const timedOut = Symbol('timed out');
+    const result = await Promise.race([
+      line.run('completion --live="deploy "', { stderr: err, stdout: out }),
+      new Promise<symbol>((resolve) => setTimeout(resolve, 1000, timedOut)),
+    ]);
+
+    expect(result).not.toBe(timedOut);
+    expect(result).toMatchObject({ exitCode: 2 });
+    expect(exit).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(out.text()).toBe('');
+    expect(err.text()).toContain('--live');
+  });
+
   it('should refuse a missing schema', async () => {
     await expect(commandLine({} as never)).rejects.toThrow('Expected a schema');
   });

@@ -55,6 +55,13 @@ export interface EmulatorModes {
   mouseEncoding: MouseEncoding;
   /** DECSCNM: the whole screen drawn inverted. */
   reverseVideo: boolean;
+  /**
+   * DECSET 2026, synchronized output: the program is in the middle of a frame, and
+   * what is on the screen now is not one to show. The emulator applies everything as
+   * it arrives and does not hold anything back itself; a view that paints is the one
+   * to wait for this to clear.
+   */
+  syncOutput: boolean;
 }
 
 /** Where the cursor is and how it looks. */
@@ -102,6 +109,15 @@ const MAX_CLUSTER = 32;
 
 /** The most links one emulator remembers, which is what a cell's index can name. */
 const MAX_LINKS = 0xffff;
+
+/** How big the link table gets before the first sweep for links no cell holds. */
+const MIN_SWEEP = 4096;
+
+/** How many new links to take without a sweep after one that freed almost nothing. */
+const SWEEP_HOLD_OFF = 4096;
+
+/** A sweep that leaves less room than this under the limit was not worth its scan, and the next one waits. */
+const SWEEP_WORTH = 256;
 
 /**
  * DEC special graphics: what `ESC ( 0` makes of `0x5f` to `0x7e`.
@@ -210,8 +226,12 @@ export class Emulator {
   readonly #parser: Parser;
   readonly #linkIndex = new Map<string, number>();
   readonly #links: string[] = [''];
+  /** Table slots a sweep emptied, taken before the table grows. */
+  readonly #freeLinks: number[] = [];
   readonly #scrollbackLimit: number;
   #alt = false;
+  /** Whether the alternate screen was entered by 1049, which is what saved the main screen's cursor. */
+  #altSavedCursor = false;
   #altLines: Line[] = [];
   #blink = true;
   #charsets: string[] = ['B', 'B', 'B', 'B'];
@@ -219,6 +239,10 @@ export class Emulator {
   #decoder: TextDecoder | undefined;
   #gl = 0;
   #lastPrinted = '';
+  /** The table size that makes the next new link sweep first. */
+  #sweepAt = MIN_SWEEP;
+  /** New links still to take before a sweep is allowed again. */
+  #sweepHoldOff = 0;
   #lines: Line[] = [];
   #mainLines: Line[] = [];
   #origin = false;
@@ -231,6 +255,7 @@ export class Emulator {
   #scrollBottom = 0;
   #scrollTop = 0;
   #shape: CursorShape = 'block';
+  #syncFrames = 0;
   #tabs: boolean[] = [];
   #title = '';
   #version = 0;
@@ -256,6 +281,7 @@ export class Emulator {
     mouse: 'none',
     mouseEncoding: 'x10',
     reverseVideo: false,
+    syncOutput: false,
   };
 
   constructor(options: EmulatorOptions = {}) {
@@ -317,6 +343,17 @@ export class Emulator {
    */
   get scrolled(): number {
     return this.#scrolled;
+  }
+
+  /**
+   * How many times synchronized output has been begun: set while it was not.
+   *
+   * A view that only sees the emulator between writes cannot tell a frame that
+   * went on from one that ended and another that began inside the same write, and
+   * this is what says so.
+   */
+  get syncFrames(): number {
+    return this.#syncFrames;
   }
 
   /** How many rows of history there are above the screen. */
@@ -391,6 +428,7 @@ export class Emulator {
     this.#parser.reset();
     this.#decoder = undefined;
     this.#alt = false;
+    this.#altSavedCursor = false;
     this.#lines = this.#mainLines;
     this.#softReset();
     this.#pen = { attrs: 0, bg: DEFAULT_COLOR, fg: DEFAULT_COLOR, link: 0 };
@@ -432,9 +470,19 @@ export class Emulator {
     }
 
     this.#cols = cols;
-    this.#resizeRows(this.#mainLines, rows, !this.#alt, true);
     if (this.#alt) {
-      this.#resizeRows(this.#altLines, rows, true, false);
+      // the main screen is behind the alternate one, and the cursor that says
+      // which of its rows matter is the one 1049 saved: entered by 47 or 1047, which
+      // save nothing and share the cursor, there is none to keep in view, and it is
+      // cut at the bottom -- whatever an earlier DECSC left in `#saved`
+      const saved = this.#altSavedCursor ? this.#saved : undefined;
+      const shift = this.#resizeRows(this.#mainLines, rows, saved?.y, true);
+      if (saved !== undefined) {
+        saved.y += shift;
+      }
+      this.#y += this.#resizeRows(this.#altLines, rows, this.#y, false);
+    } else {
+      this.#y += this.#resizeRows(this.#mainLines, rows, this.#y, true);
     }
     this.#lines = this.#alt ? this.#altLines : this.#mainLines;
     this.#rows = rows;
@@ -771,13 +819,19 @@ export class Emulator {
    *
    * @param lines - The buffer's rows, changed in place.
    * @param rows - The new count.
-   * @param owner - Whether the cursor is on this buffer.
+   * @param cursorY - The row of the cursor this buffer is read against: the live one,
+   *   or the one 1049 saved for the main screen while the alternate screen is up.
+   *   `undefined` when there is none, and the buffer is cut and padded at the bottom.
    * @param history - Whether this buffer is the one the scrollback belongs to.
+   * @returns How many rows that cursor moved: negative for rows lost from the top, positive
+   *   for rows taken back from the history.
    */
-  #resizeRows(lines: Line[], rows: number, owner: boolean, history: boolean): void {
+  #resizeRows(lines: Line[], rows: number, cursorY: number | undefined, history: boolean): number {
     const have = lines.length;
+    let shift = 0;
     if (rows < have) {
-      const drop = owner ? Math.min(have - rows, Math.max(0, this.#y - (rows - 1))) : 0;
+      const drop =
+        cursorY === undefined ? 0 : Math.min(have - rows, Math.max(0, cursorY - (rows - 1)));
       const gone = lines.splice(0, drop);
       if (history && this.#scrollbackLimit > 0) {
         this.#scrollback.push(...gone);
@@ -788,18 +842,19 @@ export class Emulator {
         }
       }
       lines.length = rows;
-      this.#y -= drop;
+      shift = -drop;
     } else if (rows > have) {
       let add = rows - have;
-      if (owner && history && this.#scrollback.length > 0) {
+      if (cursorY !== undefined && history && this.#scrollback.length > 0) {
         const pulled = this.#scrollback.splice(-Math.min(add, this.#scrollback.length));
         this.#scrolled -= pulled.length;
         lines.unshift(...pulled.map((line) => line.resized(this.#cols, DEFAULT_COLOR)));
-        this.#y += pulled.length;
+        shift = pulled.length;
         add -= pulled.length;
       }
       lines.push(...blankLines(add, this.#cols));
     }
+    return shift;
   }
 
   // --- control characters ---------------------------------------------------
@@ -985,13 +1040,80 @@ export class Emulator {
     if (known !== undefined) {
       return known;
     }
-    if (this.#links.length > MAX_LINKS) {
-      return 0;
+    let index = this.#freeLinks.pop();
+    if (index === undefined && this.#links.length >= this.#sweepAt) {
+      if (this.#sweepHoldOff > 0) {
+        this.#sweepHoldOff--;
+      } else {
+        this.#sweepLinks();
+        index = this.#freeLinks.pop();
+      }
     }
-    const index = this.#links.length;
-    this.#links.push(uri);
+    if (index === undefined) {
+      if (this.#links.length > MAX_LINKS) {
+        return 0;
+      }
+      index = this.#links.length;
+      this.#links.push(uri);
+    } else {
+      this.#links[index] = uri;
+    }
     this.#linkIndex.set(uri, index);
     return index;
+  }
+
+  /**
+   * Frees the table entries that no cell holds, so a program that prints a link per
+   * line neither grows the table without bound nor runs out of indices.
+   *
+   * It marks every index a cell can still be read with -- the main screen, the
+   * alternate one, the history, and the pens a program has saved or is writing
+   * with -- and empties the rest. A live index is never moved or reused, which is
+   * the rule that matters: a cell holding it would read the wrong URL. A freed one
+   * is reused by the next new link.
+   */
+  #sweepLinks(): void {
+    const links = this.#links;
+    const marked = new Uint8Array(links.length);
+    marked[this.#pen.link] = 1;
+    marked[this.#saved?.pen.link ?? 0] = 1;
+    marked[this.#savedAlt?.pen.link ?? 0] = 1;
+    for (const buffer of [this.#mainLines, this.#altLines, this.#scrollback]) {
+      for (const line of buffer) {
+        const link = line.link;
+        for (let x = 0; x < link.length; x++) {
+          marked[link[x]] = 1;
+        }
+      }
+    }
+
+    // trailing dead entries shorten the table, so what is left is dense at the front
+    let end = links.length;
+    while (end > 1 && marked[end - 1] === 0) {
+      end--;
+    }
+    for (let i = end; i < links.length; i++) {
+      this.#linkIndex.delete(links[i]);
+    }
+    links.length = end;
+    this.#freeLinks.length = 0;
+    let live = 0;
+    for (let i = end - 1; i >= 1; i--) {
+      if (marked[i] === 1) {
+        live++;
+      } else {
+        if (links[i] !== '') {
+          this.#linkIndex.delete(links[i]);
+          links[i] = '';
+        }
+        this.#freeLinks.push(i);
+      }
+    }
+    // the next sweep waits until the table has doubled, so what a sweep costs is
+    // paid for by the links that filled it
+    this.#sweepAt = Math.min(MAX_LINKS + 1, Math.max(MIN_SWEEP, (live + 1) * 2));
+    // a table that is nearly all live sweeps to no purpose each time it is full
+    this.#sweepHoldOff = MAX_LINKS - live < SWEEP_WORTH ? SWEEP_HOLD_OFF : 0;
   }
 
   // --- CSI ------------------------------------------------------------------
@@ -1017,6 +1139,10 @@ export class Emulator {
         } else if (final === 'n' && sequence.params[0]?.[0] === 6) {
           this.#reply(`\x1b[?${this.#reportY()};${this.#x + 1}R`);
         }
+      } else if (intermediates === '$' && final === 'p') {
+        // DECRQM: is this mode set? A program asks for 2026 to learn whether it may use it
+        const mode = Math.max(0, sequence.params[0]?.[0] ?? 0);
+        this.#reply(`\x1b[?${mode};${this.#privateModeState(mode)}$y`);
       }
       return;
     }
@@ -1042,6 +1168,23 @@ export class Emulator {
     if (intermediates === '!') {
       if (final === 'p') {
         this.#softReset();
+      }
+      return;
+    }
+    if (intermediates === '$') {
+      if (final === 'p') {
+        const mode = Math.max(0, sequence.params[0]?.[0] ?? 0);
+        const state =
+          mode === 4
+            ? this.#insert
+              ? 1
+              : 2
+            : mode === 20
+              ? this.modes.lineFeedNewLine
+                ? 1
+                : 2
+              : 0;
+        this.#reply(`\x1b[${mode};${state}$y`);
       }
       return;
     }
@@ -1389,6 +1532,7 @@ export class Emulator {
         if (on) {
           this.#saveCursor();
           this.#useAlt(true);
+          this.#altSavedCursor = true;
         } else {
           this.#useAlt(false);
           this.#restoreCursor();
@@ -1423,11 +1567,102 @@ export class Emulator {
         this.modes.bracketedPaste = on;
         break;
       }
+      case 2026: {
+        if (on && !this.modes.syncOutput) {
+          this.#syncFrames++;
+        }
+        this.modes.syncOutput = on;
+        break;
+      }
       default: {
-        // 2026 (synchronized output) and the rest are accepted and ignored
+        // the rest are accepted and ignored
         break;
       }
     }
+  }
+
+  /**
+   * What DECRQM says about a private mode: `1` set, `2` reset, `0` not recognized.
+   *
+   * Only the modes this emulator acts on are recognized. A mode that is accepted and
+   * ignored answers `0`, which is the truth a program can act on: it must not
+   * assume what it asked for happened.
+   */
+  #privateModeState(mode: number): 0 | 1 | 2 {
+    const { modes } = this;
+    let on: boolean;
+    switch (mode) {
+      case 1: {
+        on = modes.appCursor;
+        break;
+      }
+      case 5: {
+        on = modes.reverseVideo;
+        break;
+      }
+      case 6: {
+        on = this.#origin;
+        break;
+      }
+      case 7: {
+        on = this.#wrap;
+        break;
+      }
+      case 9: {
+        on = modes.mouse === 'x10';
+        break;
+      }
+      case 12: {
+        on = this.#blink;
+        break;
+      }
+      case 25: {
+        on = this.#visible;
+        break;
+      }
+      case 47:
+      case 1047:
+      case 1049: {
+        on = this.#alt;
+        break;
+      }
+      case 1000: {
+        on = modes.mouse === 'normal';
+        break;
+      }
+      case 1002: {
+        on = modes.mouse === 'button';
+        break;
+      }
+      case 1003: {
+        on = modes.mouse === 'any';
+        break;
+      }
+      case 1004: {
+        on = modes.focusEvents;
+        break;
+      }
+      case 1005: {
+        on = modes.mouseEncoding === 'utf8';
+        break;
+      }
+      case 1006: {
+        on = modes.mouseEncoding === 'sgr';
+        break;
+      }
+      case 2004: {
+        on = modes.bracketedPaste;
+        break;
+      }
+      case 2026: {
+        on = modes.syncOutput;
+        break;
+      }
+      default: {
+        return 0;
+      }
+    }
+    return on ? 1 : 2;
   }
 
   #useAlt(on: boolean): void {
@@ -1435,6 +1670,7 @@ export class Emulator {
       return;
     }
     this.#alt = on;
+    this.#altSavedCursor = false;
     this.#wrapPending = false;
     if (on) {
       this.#altLines = blankLines(this.#rows, this.#cols);
@@ -1505,6 +1741,7 @@ export class Emulator {
     this.modes.mouse = 'none';
     this.modes.mouseEncoding = 'x10';
     this.modes.reverseVideo = false;
+    this.modes.syncOutput = false;
     this.#insert = false;
     this.#origin = false;
     this.#wrap = true;

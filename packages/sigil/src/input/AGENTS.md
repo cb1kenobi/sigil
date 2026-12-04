@@ -627,7 +627,7 @@ the entry it belongs to.
   `Event` so a mouse event could join it, and `:hover` parsed and matched nothing on
   the explicit ground that the selector engine must not assume it never will -- and
   both held. The Kitty protocol is the same shape of answer, opt-in by query, and
-  worth having the day something needs a key the legacy encoding cannot spell.
+  is now read and asked for (SIG-854): see "Reading Shift-Enter" below.
 - **A binding is a key or a sequence of them, and the order between the two is
   the Ctrl-C guarantee.** `bind(fn)` sees every key before anything else does;
   `bind('g g', fn)` is consulted after every one of those and before the focused
@@ -782,8 +782,9 @@ the entry it belongs to.
   and a `schedule` would have been a second way to say `timed`, which already is
   the rule `util/timed.ts` owns. The shape follows what the code read.
 
-  What stays in `createInput()` is deliberate and is the follow-up list rather
-  than an oversight: **the chunk reader** (`consume()`, `keys()`, the held tail and
+  What stayed in `createInput()` was deliberate and was the follow-up list rather
+  than an oversight -- and **SIG-786 and SIG-787 took all of it but the router
+  object that wires them**, in the three entries below: **the chunk reader** (`consume()`, `keys()`, the held tail and
   its escape timer, `expire()`), which is interleaved with the paste markers and
   cannot come out without the paste; **paste**, **the mouse** (hover, capture,
   routing), **focus**, and the router object that wires them. The decoder was not
@@ -794,6 +795,131 @@ the entry it belongs to.
   **not edited** in the move, and are the proof it changed nothing; the two new
   files pin the units' own contracts. `render()` in the renderer has the same
   shape and is not touched.
+
+- **The chunk reader and bracketed paste are one module, `chunk-reader.ts`**
+  (SIG-786), and the two came out together because they cannot be separated: the
+  start marker flushes the key held in front of it and the end marker hands
+  control to handlers before the bytes after it are read, and `closeOut()` is
+  what keeps either from reading past the other. **`createChunkReader()`** owns
+  the held tail and its edge, whether the tail is a control string, the reply
+  wait's start, the paste being held with its tail, length and idle timer, and
+  the escape timer; its functions are `consume()`, `keys()`, `armExpiry()`,
+  `expiryFor()`, `expire()`, `releasePaste()`, `endPaste()`, `closeOut()` and
+  `flushPaste()`, moved without a line of them changing but the name by which
+  each reaches the router. Its context is seven things, which is the whole of
+  what the closure read:
+
+  - `stopped()`, asked between keys and between chunks;
+  - `bracketed()`, which is `terminal.bracketedPaste` and is asked of the
+    terminal on every chunk and not of the router, for the reason the line in
+    `consume()` gives;
+  - `timed`, the wrapper a timer's callback goes through, and `failed`, where a
+    throw from a paste's delivery goes;
+  - `route(key)`, which is the router's `route()` and so is where a reply, a
+    mouse report, a binding and the focused element are tried;
+  - `deliverPaste(text)`, which **stays in the router**: it reads the focus,
+    `pasters` and `dispatch()`, and is the half of a paste that is about who
+    receives it. The reader keeps `flushPaste()`, the catch around it, because
+    what a paste's delivery throws goes to `failed()` and not back through a
+    `write()`;
+  - `replies`, the decoder, which the reader asks `decoding()`, `outstanding`
+    and `settleSatisfied()` of. The two are built in the order decoder, then
+    reader, with the decoder's `idle()` reaching the reader lazily, because each
+    needs the other and neither is called while the router is being built.
+
+  What the router asks of the reader is `consume()` for a chunk and for `feed()`,
+  `holding` for the held-keys probe, and `discard()` and `endPaste()` for
+  `stop()`, which are the three lines it used to write over `timer`, `held` and
+  `endPaste` directly, in the same order. `idle()` is the one call back from the
+  decoder (SIG-398's seam) and is the reader's because it is the reader's timer.
+  `ESCAPE_TIMEOUT`, `PASTE_TIMEOUT`, `PASTE_LIMIT` and `HELD_LIMIT` moved with
+  the code that waits on them and are re-exported from `index.ts`, where they
+  are still named, the way `SEQUENCE_TIMEOUT` is. `test/input/chunk-reader.test.ts`
+  builds a reader over a function that records its keys and a fake clock, and
+  none of `input.test.ts`, `held-limit.test.ts`, `capabilities.test.ts` or the
+  rest was edited, which is the proof the move changed nothing.
+
+  Two things the sabotage pass showed and the unit does not pin, both
+  equivalent rather than missed. The `if (stopped)` at the top of `consume()` is
+  covered by the loop condition and the check after it, so removing it changes
+  nothing; it is kept because it is the sentence the comment above it says. And
+  reading the keys before a start marker as `final` is redundant with the
+  `closeOut()` after it, which flushes whatever they left held on
+  `ESCAPE_TIMEOUT`'s reading before the paste begins -- what makes the order right
+  is that `closeOut()` and `final` are each enough, and the test that pins the order fails only when both go.
+
+- **Focus is `focus-ring.ts`, and it takes the tree and one thing to tell**
+  (SIG-787). **`createFocusRing()`** owns the `current` signal, the move
+  (`writingTo`, `moves` and the `moveFocus()` call with its three steps), the ring
+  and `step()`, `lastIndex`, and the repair `reconcileFocus()` -- and, with them,
+  the module-level helpers that say what is drawn and what a Tab stops on
+  (`focusables()`, `ringPosition()`, `hidesItself()`, `displayed()`, `attached()`),
+  which nothing else in `index.ts` read. `FocusRing` moved with it and is
+  re-exported from `index.ts` as a type, so that the module does not import the
+  one that imports it. Its context is three things, and they are the whole of what
+  the closure read:
+
+  - `root`, the tree the ring is walked over;
+  - `hiddenBySheet`, read off the context **at each use** and not once at build,
+    because the router's own `opts.hiddenBySheet` was read at each use; the router
+    hands it over as a getter on `opts`;
+  - `clearSequence()`, which is the matcher's `clear()`: a half-entered sequence
+    does not survive a move of the focus, and the matcher is the other module.
+
+  What the router asks of it is `focus`, which is the router's public `focus`,
+  and `reconcile()`, which a key, a paste and `router.reconcile()` ask. `current`
+  is `focus.current`. `test/input/focus-ring.test.ts` builds a ring over an
+  element tree and a counter standing in for the matcher; none of `input.test.ts`
+  was edited. Compared by identity there, through `same()`: `toEqual()` on an
+  element does not see its private fields, so `toEqual([early, last])` passed with
+  the order reversed, which the sabotage pass showed.
+
+  One mutant the unit does not kill, and that is equivalent rather than missed:
+  `attached(at, root)` in `step()` only separates an unmounted element from one
+  that hangs off the root and is not a Tab stop, and for the unmounted one
+  `ringPosition()` answers `0` because it is not in the document order -- which is
+  exactly where the start-over branch lands.
+
+- **The mouse's routing is `pointer.ts`, and `mouse.ts` stays the grammar**
+  (SIG-787). **`createPointer()`** owns the chain under the pointer (`hovering`),
+  the capture (`pressed`), the probe latch (`locating`), the router-level mouse
+  handlers (`mousers`), and the functions that turn a report into events:
+  `routeMouse()`, `deliver()`, `bubble()`, `setHover()`, `overhear()`,
+  `relocate()`, `onCanvas()`, `common()`, `focusFromPress()` and `takeMouse()`.
+  The event types (`MouseEvent`, `MouseHandler`, `MouseSurface`, `MouseOptions`)
+  moved with it and are re-exported from `index.ts` as types. It is called
+  `pointer.ts` and not `mouse-router.ts` because `test/input/mouse-router.test.ts`
+  is the existing suite for the router's mouse and a second file of that name would
+  say the move had replaced it. Its context is five things, which is the whole of
+  what the closure read:
+
+  - `mouse`, the options the router was built with, **or `undefined`**: a pointer
+    is built for every router, as the closure always carried the guards, and
+    without options it claims a report and routes nothing;
+  - `root`, the tree a report is hit-tested against;
+  - `stopped()`, asked before a probe is sent;
+  - `cursor()`, which asks the terminal where the cursor is and is
+    `queryCursor(router)` in the router -- the canvas learns where it sits by
+    asking through the router, which owns stdin;
+  - `focus(element)`, because a press that nothing stopped focuses the nearest
+    focusable element under it, which is the one write the mouse makes outside
+    its own state.
+
+  What the router asks of it is `take()`, which `routeKey()` tries after the
+  reply decoder and before the dispatch, `onMouse()` for `InputRouter.onMouse`,
+  `hovered` for `InputRouter.hovered`, `locate()` for the one probe a router sends
+  as it starts, and `forget()`, which is the three lines `stop()` wrote over
+  `hovering` and `pressed` and hands back who was hovered so that `stop()` still
+  clears each `:hover` under its own `attempt()`. The tracking mode itself
+  (`enableMouse()`, `disableMouse()` and `hadMouse`) stays in the router: it is a
+  terminal write with a restore order, and the pointer writes nothing.
+  `test/input/pointer.test.ts` builds a pointer over an element tree and a canvas
+  that is a plain object; none of `mouse-router.test.ts` was edited.
+
+  One mutant the unit does not kill and that is equivalent: `setHover(inside ?
+  ancestry(under) : [], ...)` -- `under` is already `undefined` off the canvas, so
+  the `inside` conjunct is the same answer said twice, which the click's own
+  comment records for its own guard.
 
 ### Key sequences
 
@@ -1375,6 +1501,131 @@ the absence here is settled rather than pending.
   pins the entries here that need no router: the three shapes of `take()`, the
   commit at the node reached, the trail handed rather than read, the clamp, and
   a disposer called under a running deadline.
+
+### Reading Shift-Enter: the Kitty keyboard protocol and modifyOtherKeys
+
+The chat example (SIG-715) wanted Shift-Enter for a new line and used Alt-Enter,
+because nothing in this directory read a terminal that could say which it was:
+legacy Shift-Enter is the byte Enter is, and `CSI 13 ; 2 u` and
+`CSI 27 ; 2 ; 13 ~` were read as nothing. SIG-854 reads both, and asks for the first
+where the terminal says it can send it. **The key an app binds is `'shift+enter'`.**
+
+- **Decoding does not wait to be asked.** Both spellings decode whether or not this
+  router requested either, which is the half that costs nothing and cannot be wrong
+  in a way a user sees: a terminal that sends them was told to by somebody -- the app
+  that spawned this one, the user's own `modifyOtherKeys` setting, a multiplexer --
+  and a program reading them as nothing is the failure the ticket opened on. They are
+  one function, `readCoded()` in `src/components/keys.ts`, because
+  `CSI code ; modifiers u` is both the Kitty protocol and xterm's `formatOtherKeys` of 1
+  and the mask is one bitmask in all three. Two readers of it is how a terminal that
+  speaks one would come to disagree about Ctrl-C with one that speaks the other, and
+  **Ctrl-C has to agree**: with the flag on a modified key is no longer a control byte,
+  and `CSI 99 ; 5 u` must be what `0x03` was or a prompt cannot be escaped.
+- **Names are the legacy encoding's, so one binding works wherever the key can be sent.**
+  A letter held with Ctrl is lower case with `ctrl` set, as `readOne()` names it; Alt and
+  Shift over a letter is the capital with **no** shift flag, which is what `ESC A` has
+  always decoded to and what `parseKeys()` tells a caller to write; Shift over a key
+  that is not a character -- Enter, Tab, Backspace, Space -- is `shift`. A character
+  with no case keeps the flag it arrived with, so `alt+shift+1` is neither `alt+1` nor
+  `alt+!`, because a terminal says only the unshifted code unless it was also asked for
+  alternate keys. Left as a known limit rather than guessed at.
+- **A key a `Key` has no field for is `unknown`, and is not the nearest thing.** Super,
+  Hyper and Meta (mask bits 8, 16 and 32) are not Alt: reading Cmd-A as Alt-A fires an
+  `alt+a` binding on a key nobody pressed, which is worse than a key that fires
+  nothing. The same for the keypad keys this has no name for (KP_BEGIN, the keypad's
+  Insert), the media keys and the modifier keys themselves,
+  which live in the private-use block, and for a release (`:3`) -- this never requests
+  the flags that send one, so one that arrives is somebody else's leftover state and
+  not a second press. The lock bits, 64 and 128, are ignored: a caps lock is not a
+  modifier the user meant. `CSI ? flags u`, the query's reply, has a `?` where a key has
+  a digit, which is what leaves it to the reply table.
+- **Asking is opt-in, and a query goes first.** `InputOptions.keyboard` and
+  `runApp({ keyboard: true })`. The router writes `CSI ? u` and pushes
+  `CSI > 1 u` only if the terminal answers: a terminal that never heard of the push
+  is not guaranteed to ignore it, and the one outcome nobody can undo from here is a
+  mode left on -- after which Ctrl-C reaches the shell as `CSI 99 ; 5 u`, the line
+  discipline never sees a `0x03`, and the user has a terminal that cannot interrupt.
+  Off by default for the mouse's reason: an app that wants Shift-Enter is the one to say
+  so, and it is not on for the app that never asked for it. The ticket says "request the
+  protocol where the terminal supports it", which could be read as on by default; the
+  cost of that reading is every `runApp()` app taking a mode its author never chose, so
+  it is the app's call. Listed under "Decisions to confirm" on the PR.
+- **One flag, the first.** "Disambiguate escape codes" and nothing else. It is the
+  smallest request that makes Shift-Enter, Ctrl-I against Tab and Ctrl-Shift-letter
+  distinct, and it leaves a key that produces text as the text it always was -- a
+  program reading `a` still reads `a`. The flags that report releases (2), every key
+  as an escape code (8) and text as code points (16) change what a plain letter looks
+  like for every reader of the stream. A _push_ rather than a set, because the stack is
+  what makes the pop restore what was there before.
+- **No DA1 sentinel on this query, which is the reverse of every other probe's
+  rule and for a reason.** A sentinel's reply ends every query waiting on a device
+  reply, and `runApp()` has its own `detect()` batch outstanding beside this one: that
+  batch's DA1 can arrive first and end this probe before the terminal had answered it.
+  So it waits on its deadline instead, which is a timer that holds nothing open and, for
+  a terminal without the protocol, 250ms in which an `ESC ]` is read as the start of a
+  reply rather than as Alt-] -- `queryCursor()`'s own trade. `DetectOptions.keyboard` puts the same query inside the
+  batch, where the sentinel is the router's own, for a caller that wants
+  `Capabilities.keyboard` and nothing turned on.
+- **Taken back where the router is told to, and where it is not.** `stop()` pops it,
+  only if this router pushed it -- a mode somebody else pushed is theirs. A signal and a
+  crash reach it through the terminal's restore list, with the alternate screen and the
+  mouse: see "Asking the terminal what it is" in `src/terminal`, which records the one
+  thing that is particular here, that each screen has a stack of its own.
+- **Escape is a sequence of its own once the flag is on, and that is the point.**
+  `CSI 27 u` decodes to `escape`, and nothing waits `ESCAPE_TIMEOUT` over it. It does not
+  make the held-ESC machinery unnecessary: the router cannot know the flag took.
+  What the flag takes away is worth saying too: Ctrl-M, Ctrl-H and Ctrl-[ are `ctrl+m`,
+  `ctrl+h` and `ctrl+[` instead of Enter, Backspace and Escape, and Ctrl-Space is
+  `ctrl+space` rather than the Ctrl-backtick the NUL byte decodes to -- that is the
+  disambiguation working, and a binding written for the legacy name does not fire for
+  an app that opted in. The keypad's Enter and navigation keys are named as the keys
+  they are, because the flag is what makes a terminal send them as codes -- and it
+  sends the keypad's digits and operators as codes too, so those decode, with no Ctrl
+  or Alt held, to the character they type as both name **and** sequence. That is the
+  one key whose `sequence` is not the bytes that arrived, and deliberately:
+  `typedText()` inserts only a key whose name is its own sequence, so a digit named `1`
+  over the escape would still type nothing, and the numpad would be dead for exactly
+  the apps that opted in. Held with Ctrl or Alt one keeps its raw sequence and is named
+  as the character, so `ctrl+1` matches it; Shift on a digit is dropped, as the legacy
+  encoding drops it. Found in review of PR #795.
+  `src/vt/keys.ts` re-encodes a key from what it _is_ and so hands a child the bytes a
+  legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter; the
+  child's own Kitty support is the `vt` ticket this one feeds.
+- **Whether it was granted is `InputRouter.keyboard`, a `State<boolean>` (SIG-859).**
+  The chat wanted to name the key that works in the terminal it is in, and nothing exposed
+  the answer: the router asks, pushes and forgets, and `Capabilities.keyboard` is the
+  probe's, which `runApp()` does not hand an app. The smallest thing that says it is one
+  field on the router the app already holds. It is a signal and not a getter because the
+  answer arrives after the first frame -- `sequence` is the same shape for the same reason
+  -- so a footer reading it is redrawn when the terminal answers, where a plain boolean read
+  at the first frame would say Alt-Enter in every terminal for ever. `true` is exactly "this
+  router pushed the mode": it is set where `hadKeyboard` is and back to `false` where the
+  pop is, so a terminal that never answers, an app that did not ask, and a stream that is
+  not a TTY are all `false`, which is the answer an app wants for "can I tell the user to
+  press Shift-Enter". What it does not say is that a terminal which sends `CSI 13;2u` for
+  another reason -- the user's own configuration, a multiplexer -- would also be heard:
+  decoding does not wait for it, and an app that names a key from this names the one it
+  knows works. It follows the router and not the screen, so it stays `true` across the
+  moment between leaving one screen and the push on the next that `Terminal.keyboardProtocol`
+  describes.
+- **What was not done.** `modifyOtherKeys` is decoded and **not requested**: it has no
+  reliable query (`CSI ? 4 m` is answered by xterm and few others), and the terminals
+  that speak only it are the ones the legacy fallback is already kind to. `ctrl+shift+a`
+  is still refused by `parseKeys()` -- "a terminal does not report shift with a
+  character" was true of every terminal when it was written and is now true of every
+  terminal without the flag; a binding that is silent on the others is the trap the
+  refusal exists for, so lifting it is its own decision. Neither was needed for
+  Shift-Enter.
+- **Which terminals send what: recorded from each project's documentation, not
+  measured here**, because measuring one needs the terminal and there is none in this
+  repository. Kitty protocol: kitty, Ghostty, WezTerm, foot, Alacritty (0.13), iTerm2
+  (3.5), Rio. modifyOtherKeys: xterm, and anything emulating it. Neither, as far as
+  those projects say: Terminal.app, and a multiplexer that is not passing extended keys
+  through. Anything that sends neither
+  sends Shift-Enter as Enter, and `shift+enter` never fires there -- an app that binds it
+  gives Enter its other meaning too, which is the same advice `parseKeys()` gives for
+  `ctrl+space`. The PR for SIG-854 lists what to try by hand, which is where a
+  terminal's real answer gets recorded.
 
 ### The mouse
 
@@ -2014,8 +2265,9 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   selected_ would be that failure wearing a condition, which is worse than the
   unconditional version because the same key then does two things depending on
   invisible state. Ctrl-Shift-C reaches a terminal as the same `0x03` Ctrl-C does
-  without the Kitty keyboard protocol, which is explicitly out of scope: a
-  framework claiming it would be claiming a key it cannot hear. And there is no
+  without the Kitty keyboard protocol, which SIG-854 reads where an app asks for it
+  and which still is not what a default can lean on: a framework claiming the key
+  would be claiming one most terminals cannot send. And there is no
   third convention a terminal app can rely on. So `enableSelection()` binds nothing
   for it and `handle.copy()` is what an app calls; the demo picks Ctrl-Y, which is
   the app's choice rather than the framework's. It keeps vi's yank mnemonic while

@@ -72,7 +72,7 @@ export default function Examples() {
               <RecordingPlayer
                 columns={size.columns}
                 label={`A recording of the ${entry.title} example`}
-                poster={entry.poster}
+                poster={size.poster}
                 rows={size.rows}
                 src={recordingHref(entry.slug)}
               />

@@ -212,16 +212,28 @@ export interface CompleteContext {
 }
 
 /**
+ * One suggestion from a `complete` source (SIG-782): a bare value, or a value with a
+ * line about it.
+ *
+ * The line is shown beside the value where the shell or the prompt has room for
+ * one -- the REPL's popup and zsh's menu -- and left off where it has not, which
+ * is bash. It is never part of what is inserted. A `string` is a value with
+ * nothing to say, so a source that returns plain strings is unchanged.
+ */
+export type CompleteEntry = string | { description?: string; value: string };
+
+/**
  * Supplies the values a completion offers, at the time it is asked for (SIG-753).
  *
- * Sync or async. Whatever is not a string is dropped, and a source that throws,
- * rejects or takes too long offers nothing of its own. See
+ * Sync or async. An entry is a string or `{ value, description }`; whatever else is
+ * in the list is dropped, and a source that throws, rejects or takes too long
+ * offers nothing of its own. See
  * `packages/sigil/src/completion/AGENTS.md` for how it combines with `choices`
  * and what a shell script does with it.
  */
 export type CompleteSource = (
   ctx: CompleteContext
-) => readonly unknown[] | Promise<readonly unknown[]>;
+) => readonly CompleteEntry[] | Promise<readonly CompleteEntry[]>;
 
 export interface Argument {
   [key: string]: unknown; // custom data

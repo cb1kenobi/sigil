@@ -118,6 +118,19 @@ const FOUR_AND_THREE = NUMBERS.map((n) => (n === '3' ? 'three' : n === '4' ? 'fo
 /** What a mounted client is driven with. */
 interface Mounted {
   readonly app: App;
+  /** The arguments of every git the client has run, in the order it asked. */
+  readonly calls: readonly (readonly string[])[];
+  /**
+   * Holds every git from now on until `release()`: it is asked for and recorded
+   * and does not run. `hold(false)` lets them all through.
+   */
+  hold(on?: boolean): void;
+  /** How many gits and file reads have finished. */
+  finished(): number;
+  /** The most gits and file reads in flight at once, ever. */
+  peak(): number;
+  /** Lets the first `count` held gits run. */
+  release(count: number): void;
   /** Presses keys, waiting for git to finish after each. */
   press(...keys: string[]): Promise<void>;
   /** The screen, a row a line. */
@@ -149,22 +162,35 @@ async function mount(
 ): Promise<Mounted> {
   const real = createGit({ cwd: repo.dir, env: repo.env });
   let running = 0;
+  let peak = 0;
+  let done = 0;
   let delay = 0;
+  let holding = false;
+  const waiting: (() => void)[] = [];
+  const calls: string[][] = [];
   const counted = <T>(work: Promise<T>): Promise<T> => {
     running++;
+    peak = Math.max(peak, running);
     return work.finally(() => {
       running--;
+      done++;
     });
   };
+  const gate = (): Promise<void> =>
+    holding ? new Promise((resolve) => waiting.push(resolve)) : Promise.resolve();
   const git: Git = {
     cwd: real.cwd,
     readFile: (path, limit) => counted(real.readFile(path, limit)),
-    run: (args, opts) =>
-      counted(
-        delay > 0
-          ? new Promise((resolve) => setTimeout(resolve, delay)).then(() => real.run(args, opts))
-          : real.run(args, opts)
-      ),
+    run: (args, opts) => {
+      calls.push([...args]);
+      return counted(
+        gate().then(() =>
+          delay > 0
+            ? new Promise((resolve) => setTimeout(resolve, delay)).then(() => real.run(args, opts))
+            : real.run(args, opts)
+        )
+      );
+    },
   };
   const term = createTestTerminal({ colorLevel: 0, columns: COLUMNS, rows: ROWS });
   const app = runApp(
@@ -197,7 +223,23 @@ async function mount(
   await settle();
   return {
     app,
+    calls,
+    finished: () => done,
+    hold: (on = true) => {
+      holding = on;
+      if (!on) {
+        for (const resolve of waiting.splice(0)) {
+          resolve();
+        }
+      }
+    },
+    peak: () => peak,
     press,
+    release: (count) => {
+      for (const resolve of waiting.splice(0, count)) {
+        resolve();
+      }
+    },
     screen: () => term.viewport.join('\n'),
     settle,
     slow: (ms) => {
@@ -308,6 +350,123 @@ for (const [syntax, App] of [
         await client.press(' ');
         expect(repo.git('diff', '--cached', '--name-only')).toBe('');
         expect(client.screen()).toMatch(/ M a\.txt/);
+
+        await client.press('q');
+        expect(await client.app.exited).toBe(0);
+      },
+      LONG
+    );
+
+    it(
+      'should never run two gits at once, whatever is pressed while one runs',
+      async () => {
+        const repo = repository();
+        repo.write('a.txt', TWO_HUNKS);
+        repo.write('b.txt', ['bee-edited']);
+        const client = await mount(App, repo);
+
+        // an action, then moves and another action, each pressed while the git
+        // before it is still running: the diff reads those moves ask for and the
+        // refreshes the actions queue are all in the one line, so a read may
+        // never overlap a write to the index
+        client.slow(40);
+        await client.term.press(' ');
+        await client.term.press('j');
+        await client.term.press(' ');
+        await client.term.press('k');
+        await client.settle();
+
+        expect(repo.git('diff', '--cached', '--name-only')).toBe('a.txt\nb.txt\n');
+        expect(client.peak()).toBe(1);
+
+        client.slow(0);
+        await client.press('q');
+        expect(await client.app.exited).toBe(0);
+      },
+      LONG
+    );
+
+    it(
+      'should read the log of the selected branch again when a refresh finds it changed outside the app',
+      async () => {
+        const repo = repository();
+        const client = await mount(App, repo);
+        // the branches list, with the cursor on the branch checked out
+        await client.press('2');
+        expect(client.screen()).toMatch(/Log of main/);
+        expect(client.screen()).not.toMatch(/made elsewhere/);
+
+        // a commit on that branch from another terminal: the selection is the
+        // same branch, so only the refresh says the log moved
+        repo.write('c.txt', ['see']);
+        repo.git('add', '.');
+        repo.git('commit', '-q', '-m', 'made elsewhere');
+        await client.press('r');
+
+        // the commit list shows the subject too: only the diff pane prints the age after it
+        expect(client.screen()).toMatch(/made elsewhere \(/);
+
+        await client.press('q');
+        expect(await client.app.exited).toBe(0);
+      },
+      LONG
+    );
+
+    it(
+      'should drop a diff that was overtaken, whether it had started or not',
+      async () => {
+        const repo = repository();
+        repo.write('c.txt', ['see']);
+        repo.write('d.txt', ['dee']);
+        repo.git('add', '.');
+        repo.git('commit', '-q', '-m', 'second');
+        repo.write(
+          'a.txt',
+          NUMBERS.map((n) => (n === '3' ? 'alpha-edited-a' : n))
+        );
+        repo.write('b.txt', ['bee-edited-b']);
+        repo.write('c.txt', ['see-edited-c']);
+        repo.write('d.txt', ['dee-edited-d']);
+        const client = await mount(App, repo);
+        expect(client.screen()).toMatch(/alpha-edited-a/);
+
+        // three moves with every git held: the diff of b has started and is
+        // waiting on its git, the diff of c is behind it in the line and d
+        // overtakes it before its turn
+        client.hold();
+        const before = client.calls.length;
+        const diffs = (): string[] =>
+          client.calls
+            .slice(before)
+            .filter((it) => it[0] === 'diff')
+            .map((it) => it.at(-1) ?? '');
+        for (const key of ['j', 'j', 'j']) {
+          await client.term.press(key);
+          await frame(client.app);
+          await frame(client.app);
+        }
+        expect(diffs()).toEqual(['b.txt']);
+
+        // the read of b lands while d is still wanted, and what it says is not
+        // shown: the pane holds the last diff it was given until d's arrives
+        const finished = client.finished();
+        client.release(1);
+        const deadline = Date.now() + 10_000;
+        while (client.finished() === finished && Date.now() < deadline) {
+          await frame(client.app);
+        }
+        expect(client.finished()).toBe(finished + 1);
+        for (let n = 0; n < 3; n++) {
+          await frame(client.app);
+        }
+        expect(client.screen()).not.toMatch(/bee-edited-b/);
+        expect(client.screen()).toMatch(/alpha-edited-a/);
+
+        client.hold(false);
+        await client.settle();
+        expect(client.screen()).toMatch(/dee-edited-d/);
+        // c was never read: it was dropped from the line before it started
+        expect(diffs()).toEqual(['b.txt', 'd.txt']);
 
         await client.press('q');
         expect(await client.app.exited).toBe(0);

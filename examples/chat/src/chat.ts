@@ -8,8 +8,7 @@
  * is an app and an owner.
  *
  * What is **not** here is a line editor, a way to draw Markdown or a way to scroll:
- * `createRepl()` is the prompt -- the same editor `Repl()` places, which is what a
- * root holding the controller needs and an element alone cannot give it -- `markdownView()`
+ * `createRepl()` is the prompt -- the same editor `Repl()` places -- `markdownView()`
  * draws a reply, and `ScrollBox` follows the end. This module is the glue between
  * them and a conversation, and the assistant is `assistant.ts`'s.
  */
@@ -59,9 +58,11 @@ export const EnvironmentContext: Context<Environment> = createContext<Environmen
  * What the entries hand `runApp()`, and what the tests that run the app hand it too.
  *
  * `quitKey: false` because the line editor owns every printable key and `q` is a
- * letter in a message.
+ * letter in a message. `keyboard: true` so that a terminal that can tell Shift-Enter
+ * from Enter is asked to, which is what makes it a new line there (SIG-859).
  */
-export const appOptions: { quitKey: false } = {
+export const appOptions: { keyboard: true; quitKey: false } = {
+  keyboard: true,
   quitKey: false,
 };
 
@@ -112,12 +113,20 @@ export interface Chat {
   readonly model: State<string>;
   /** The scroll box's own `onResize`, which is how the width is learned. */
   onResize(control: ScrollControl): boolean;
-  /** What `createRepl()` returned: the line, whose `element` takes the focus. */
+  /** What `createRepl()` returned: its `element` is the prompt a root places. */
   readonly repl: ReplController;
 }
 
-/** The text the line shows, and the keys under it, as one string each for both syntaxes. */
+/**
+ * The text the line shows, and the keys under it, as one string each for both syntaxes.
+ *
+ * The one that is true until the terminal says otherwise: Alt-Enter is an escape and a return,
+ * which every terminal can send, though some only with Option set to act as Meta.
+ */
 export const KEYS_HINT = 'Enter send, Alt-Enter new line, Up recall, / commands';
+
+/** What it says once the terminal has granted the keyboard protocol, which is when Shift-Enter is heard. */
+export const SHIFT_KEYS_HINT = 'Enter send, Shift-Enter new line, Up recall, / commands';
 
 /** What it says while a reply is arriving, in its place. */
 export const REPLYING_HINT = 'Replying. Esc stops it, PageUp reads back.';
@@ -239,15 +248,6 @@ export function transcriptMarkdown(messages: readonly Message[]): string {
 function known(name: string): boolean {
   return MODELS.some((model) => model.name === name);
 }
-
-/** The Enter a line is handed to carry on with a line of its own. */
-const ENTER = Object.freeze({
-  ctrl: false,
-  meta: false,
-  name: 'enter',
-  sequence: '\r',
-  shift: false,
-});
 
 /**
  * Builds the chat's state for a root component, and wires its keys.
@@ -431,27 +431,23 @@ export function useChat(): Chat {
 
   // --- the line ---
 
-  /**
-   * Whether the Enter that is being read is a new line and not a send. Set by Alt-Enter,
-   * which has no meaning to the line and so reaches the app, and read by `isContinued()`
-   * on the very next Enter.
-   */
-  let newline = false;
-
   const repl = createRepl({
     completer: completeCommand,
     footer: (line) => {
       if (line.startsWith('/')) {
         return slashFooter(line);
       }
-      return replying.get() ? REPLYING_HINT : KEYS_HINT;
+      if (replying.get()) {
+        return REPLYING_HINT;
+      }
+      // read here, in the footer, because the answer arrives after the first frame: the
+      // hint starts as the one that is true everywhere and changes when the terminal says
+      return input.keyboard.get() ? SHIFT_KEYS_HINT : KEYS_HINT;
     },
     history,
-    isContinued: () => {
-      const held = newline;
-      newline = false;
-      return held;
-    },
+    // both always, so that a terminal that grants the protocol still has Alt-Enter, and one
+    // that does not has nothing bound to a key it cannot send
+    newline: ['shift+enter', 'alt+enter'],
     onExit: () => app.exit(0),
     onSubmit: (line) => {
       // what you send, and what a command answers, is what you came to see. A reply that
@@ -476,20 +472,6 @@ export function useChat(): Chat {
 
   // --- the keys ---
 
-  /**
-   * Alt-Enter. The line's own multiline is a callback asked on Enter, so a new line is an
-   * Enter that is told it is not the last: the app sets what `isContinued()` answers and
-   * hands the line the key. Not on a command, which is one line, and not in a search or
-   * a popup the line is in the middle of.
-   */
-  const newLine = (): void => {
-    if (repl.line.get().startsWith('/')) {
-      return;
-    }
-    newline = true;
-    repl.typeAhead([{ key: ENTER, pasted: false }]);
-  };
-
   const scroll = (pages: number): void => {
     const viewport = transcript === undefined ? undefined : scrollControl(transcript)?.viewport;
     if (viewport !== undefined) {
@@ -501,7 +483,6 @@ export function useChat(): Chat {
   };
 
   const off = [
-    input.fallback('alt+enter', newLine, { description: 'new line', priority: 5 }),
     input.fallback('escape', stop, { description: 'stop the reply', priority: 4 }),
     input.fallback('pageup', () => scroll(-1), { description: 'scroll up', priority: 2 }),
     input.fallback('pagedown', () => scroll(1), { description: 'scroll down', priority: 2 }),

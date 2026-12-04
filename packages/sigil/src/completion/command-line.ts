@@ -62,6 +62,7 @@ import {
   offeredChild,
   oneLine,
   optionsOf,
+  type Suggestion,
   sortedChildren,
   valuesAt,
   valuesFor,
@@ -217,7 +218,11 @@ export interface CommandLine {
    * the slot has no source, so that the script offers what it was written with.
    * Never rejects: a source that fails offers nothing of its own.
    */
-  values(line: string, cursor: number, signal: AbortSignal): Promise<readonly string[] | undefined>;
+  values(
+    line: string,
+    cursor: number,
+    signal: AbortSignal
+  ): Promise<readonly Suggestion[] | undefined>;
   /** The root the line is read from. */
   readonly root: InternalCommand;
   /**
@@ -429,7 +434,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
    * @param signal - Aborts when the answer is no longer wanted.
    * @returns The values to offer, or `undefined` where the slot has no source.
    */
-  function ask(reading: Reading, signal: AbortSignal): Promise<readonly string[] | undefined> {
+  function ask(reading: Reading, signal: AbortSignal): Promise<readonly Suggestion[] | undefined> {
     const { slot } = reading;
     const decl = sourced(slot)!;
     return valuesAt(decl, {
@@ -444,7 +449,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
   function candidates(
     reading: Reading,
     cursor: number,
-    asked?: readonly string[]
+    asked?: readonly Suggestion[]
   ): Completion | undefined {
     const { at, slot } = reading;
     if (slot.kind === 'extra') {
@@ -463,12 +468,14 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     // what the slot's source said, when it has one and has been asked; and
     // otherwise what the declaration lists, which is the same answer for a slot
     // with no source and the fallback for one whose source failed
-    const valuesOf = (decl: InternalOption | InternalArgument): readonly string[] =>
-      (sourced(slot) === decl ? asked : undefined) ?? valuesFor(decl.type, decl.choices) ?? [];
+    const valuesOf = (decl: InternalOption | InternalArgument): readonly Suggestion[] =>
+      (sourced(slot) === decl ? asked : undefined) ??
+      valuesFor(decl.type, decl.choices)?.map((value): Suggestion => ({ value })) ??
+      [];
 
     if (slot.kind === 'value') {
-      for (const value of valuesOf(slot.option)) {
-        add(value);
+      for (const { description, value } of valuesOf(slot.option)) {
+        add(value, description);
       }
     } else if (slot.kind === 'option') {
       for (const option of optionsOf(reading.options)) {
@@ -490,8 +497,8 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
         add(token, oneLine(child.desc));
       }
       if (slot.arg !== undefined) {
-        for (const value of valuesOf(slot.arg)) {
-          add(value);
+        for (const { description, value } of valuesOf(slot.arg)) {
+          add(value, description);
         }
       }
     }
@@ -548,7 +555,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     line: string,
     cursor: number,
     signal: AbortSignal
-  ): Promise<readonly string[] | undefined> {
+  ): Promise<readonly Suggestion[] | undefined> {
     let reading = read(line, cursor);
     while (reading.pending !== undefined) {
       await wait(reading.pending, signal);
@@ -706,6 +713,39 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener('abort', done, { once: true });
   });
+}
+
+/**
+ * The key a schema is marked with when a host runs it a line at a time, shared
+ * through `Symbol.for()` for the reason `run-output.ts` shares its slot: two
+ * copies of the package must agree on it.
+ */
+const HOSTED = Symbol.for('@ttylabs/sigil.hosted');
+
+/**
+ * A copy of the schema marked as run by a host, a line at a time (SIG-784).
+ *
+ * `commandLine().run()` hands `main()` this copy, so that a command which only
+ * makes sense as its own process -- the `completion --live` query, which writes
+ * to the real stdout and ends the process -- can tell it is not in one. The mark
+ * is a symbol-keyed property, so nothing that reads a schema by name sees it. It
+ * is applied last, over the copy the hook wrappers made.
+ *
+ * @param schema - The schema a line is run against.
+ * @returns The marked copy.
+ */
+export function hosted(schema: Schema): Schema {
+  return { ...schema, [HOSTED]: true } as Schema;
+}
+
+/**
+ * Whether a host is running this schema a line at a time.
+ *
+ * @param schema - `state.schema`.
+ * @returns `true` for a copy {@link hosted} made.
+ */
+export function isHosted(schema: Schema): boolean {
+  return (schema as unknown as Record<symbol, unknown>)[HOSTED] === true;
 }
 
 /** What the REPL's own commands need of the session they are in. */

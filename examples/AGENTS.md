@@ -424,7 +424,8 @@ the `ui` tag run by plain `node`.
   every reading. `stress/monitor.js` feeds the same machine to the monitor's own
   `App` through `SystemContext`, so the stand-ins and the components they wait for
   are measured on one input. `stress/measure.js` is the harness and
-  `stress/benchmark.js` the script run by hand. `test/stress.test.js` holds the
+  `stress/benchmark.js` the script run by hand. `--only` names one of its four
+  workloads, `charts` and `table` being the two halves of `stress` (SIG-818). `test/stress.test.js` holds the
   counts to ceilings, and it runs as the example's own project.
 
   `stress/` sits beside `src/` so the contract above is untouched: none of it is
@@ -704,11 +705,47 @@ commit message in a text area. What it settled:
 - **One git at a time.** Every call goes through one promise chain: two Spaces
   pressed quickly are two `git add`s, and two gits writing one index is one of
   them failing on `index.lock`. An action reads the repository again after it,
-  through the same chain, so the refresh sees what the action wrote. A diff asked
-  for while one is already waiting is the same request -- holding `j` down asks
-  for one diff, of wherever the cursor is when it runs, not one per row -- and
-  quitting aborts the git in flight, so the shell does not get the terminal back
-  under a `git log` still writing.
+  through the same chain, so the refresh sees what the action wrote. Quitting
+  aborts the git in flight, so the shell does not get the terminal back under a
+  `git log` still writing.
+
+- **The diff is a `createResource()` over the selection, and the one-at-a-time
+  chain is still what runs it (SIG-791).** It was hand-written coalescing: a flag
+  said a diff was already waiting, and the one that ran read the cursors at its
+  turn, so holding `j` asked for one diff and could not drop one that had
+  started. The key is the selection of the list the pane is showing, the file as
+  the last status read it, and a `revision` counter that `readRepository()`
+  bumps (and `refresh()` bumps when the read threw, so a failed refresh still
+  reads the diff again) -- the counter because a refresh can leave every file as it was and still
+  change a branch's log or a commit's patch, and `resource()` does not load the
+  same key twice. It is a `rev` field of every loaded key variant and not only a
+  signal the key function reads (found in review of PR #815): the resource
+  compares keys with `Object.is` unless it is given `equals`, so the fresh object
+  the key function returns after a bump already started a load, and removing the
+  bare read fails the test below -- but the dependence was invisible, and the
+  first `equals` anyone added would have silently stopped a refresh reloading
+  the diff. With the counter in the key, a structural comparison still sees it
+  move. `should read the log of the selected branch again when a refresh finds it
+  changed outside the app` pins it, asserting on the diff pane's own line, since
+  the commit list shows the same subject. The loader hands `queue()` its `AbortSignal`, and `queue()`
+  skips a job whose signal has fired by its turn, so a diff somebody moved past
+  is dropped from the line without running a git. A job that has _started_ is
+  left to finish: its answer is dropped when it lands, by the resource, and
+  killing a git in the middle of what may touch the index is a cost for no gain.
+  The pane keeps the last diff until the next one lands, and a failed load is a
+  toast from an effect that reads `error()`. The key is `loading` until the
+  first read has landed, which is also a fix: the first frame used to say `No
+  changes: the working tree is clean` over a list of changed files, the diff
+  having been asked for before there were any. One thing is a frame slower than
+  before, the diff after a refresh, because the load now starts in the resource's
+  effect rather than straight from the promise that finished the refresh; the
+  recording moved by exactly that and by the two false `clean` frames above.
+  Pinned by `should never run two gits at once` (the test's wrapper counts gits in
+  flight, and it fails with the chain taken out) and `should drop a diff that was
+  overtaken` (every git held: the diff of the file passed over is never asked
+  for, and the answer of the one that had started is not shown -- the first fails
+  without the signal given to `queue()`, the second with the loader writing the
+  pane itself).
 
 - **Destructive means it loses work git cannot give back, and that is behind
   `confirmModal()` with `initial: 'no'`.** Discarding a file's unstaged changes
@@ -1134,9 +1171,19 @@ in half blocks from the start.
   64 KB, cut back to the last whole line and then to 1,000 lines; a NUL in the
   first 8,000 bytes is binary (git's test); a PNG is decoded whole under 8 MB. A
   FIFO, a socket or a device is a note without being opened, since a read of a
-  FIFO waits for a writer that may never come. A read is one at a time and a read
-  the cursor overtook is done again for wherever it is when the first ends, so
-  holding `j` reads two files rather than one per row.
+  FIFO waits for a writer that may never come. The preview is a resource, so a
+  read the cursor overtook is told to stop and its answer is dropped (SIG-795):
+  `readPreview()` and `files.read()` take the load's `AbortSignal`, and
+  `files.read()` reads in 64 KB chunks and looks at it between them, so holding
+  `j` over a directory of large files stops each read where it is rather than
+  reading every one to its end. A signal that fires is the one thing
+  `readPreview()` rejects for -- with the signal's reason, not a note about a
+  file that is fine -- where every other failure is still a note. The directory
+  listing is checked before and after `list()` and not inside it, since
+  `readdir` takes no signal; the PNG decode, which cannot stop part way, is
+  skipped if the signal fired during the read before it. The in-memory
+  `Files` the recordings use takes the signal too, and only checks it up
+  front, since its read is synchronous.
 
 - **Text is cut, not folded, and drawn by `codeView()`.** A line is cut at the
   pane's edge behind a gutter of line numbers, the way a pager shows code, and
@@ -1544,10 +1591,24 @@ below with the measurements.
   about `LIVE_LIMIT` and `PAUSE` and has nothing left to be about; "no preview
   limit" is `MAX_PREVIEW`'s and its test is unchanged.
 
-- **A highlighted 50,000-line file is 29.5 ms a key, and the same file as text is
-  2.3.** The difference is `highlightCode()` over the whole value on every key,
-  which is SIG-382's incremental highlight, measured and reported rather than
-  built here.
+- **A highlighted 50,000-line file is 2.3 ms a key, and the same file as text is
+  2.6 (SIG-843).** It was 29.5 and 2.3 when SIG-296 measured it, and the difference
+  was `highlightCode()` over the whole value on every key, which is SIG-382's
+  incremental highlight and is built now. Measured again over 1.9 MB of this
+  repository's TypeScript: 7.8 ms a key highlighted and 8.2 as text, **neither of
+  them the highlight** -- `selectedCharacters()`, the footer's count of what is
+  selected, joined and split the whole value on every key to answer 0, 5.5 ms of it
+  (removing it, and a profile of the key loop: `pastedBlock()` and the split), and had since SIG-518
+  gave the footer a selection to read. It returns 0 before it reads the text now,
+  as the comment at its call site already said it did, and `should not read the text
+  while the selection has one place` in `test/selection.test.ts` is the regression:
+  a text that throws when read. What makes it worth the entry is that the README's
+  own table could not have shown it -- the two rows beside each other were both
+  slow, and the one that was meant to explain the other read as equal. A figure
+  that stops moving between two rows is as much a reason to profile as one that
+  moves. `scripts/measure.ts` is the harness, one process per row per run, and
+  `README.md` has the machine and the spread; it is run by vitest because node
+  cannot read the JSX, and is not in `pnpm test`.
 
 - **Its temp directories are removed by the test file**, the git client's
   arrangement and its reason: one file makes directories, and an `afterAll`
@@ -1896,6 +1957,35 @@ about where the space went.
   queued, so a check outside the limiter passed it; it aborts while one read is in
   flight and two wait.
 
+- **The scan is a resource, and the rescan that was written by hand is gone**
+  (SIG-792). `rescan()` aborted the scan it replaced, kept a `running` controller
+  and tested `aborted || disposed` after every `await`; that is
+  `createResource()`, so the key is `request`, a `State` that `rescan(again)`
+  sets to a new object each time -- a counter would do, but an object holds `again`
+  as well, which is what the status says once the scan ends, and `Object.is` is
+  what makes `r` start a scan when nothing else changed. The load is the walk with
+  its progress timer, which still stops on the signal; what lands is applied by an
+  effect on `latest()` and what fails by one on `error()`, so a scan that fails
+  leaves the tree it had, and says why on the map or in a toast as before. The
+  scan stays a `State` and is not the resource's own value, because a delete
+  writes it too. Progress is cleared by an effect on `pending()` rather than
+  by the load, so a load that was overtaken cannot clear the counts of the one that
+  replaced it.
+
+  Two things the review of the port found, both pinned. The resource starts its
+  load a frame after the key changes, so what a scan asked for is written by
+  `rescan()` itself (`ask()`: counts, no failure, `Rescanning...`) -- `d` and
+  `t` ask whether a scan is running by `progress`, and with it written by the load
+  a delete could be confirmed, and run, under a scan that had been asked for and
+  not yet begun. And `error()` notifies by `Object.is`, so a disk that fails twice
+  with one error object would be heard once: the load throws a new `Error` of its
+  own each time. A test that an overtaken scan is dropped holds the first scan
+  after its listing, adds a file, replaces it and lets the first go; that scan then
+  ends by finding its signal fired, which is an error, so what the test pins is that
+  the screen says nothing of it -- the walk always looks at the signal, so a scan
+  that answers after being overtaken cannot be made from outside, and the
+  resource's own tests are where that case is.
+
 - **Not done:** renaming and opening files, which the ticket put out of scope; a
   filter by name or kind; the blocks a file holds, as against its length;
   and watching the disk, which `r` stands in for.
@@ -2038,7 +2128,10 @@ layout places as well -- and it held without a change to `Repl`.
   does not require: `describe nope` is still the command's own "was not found", since
   an instance is looked up when the command runs. `create` takes a name that does
   not exist yet and has none. The source is one function in `cloudSchema()` closed
-  over the world, and neither root nor `shell.ts` knows about it. The decisions are
+  over the world, and neither root nor `shell.ts` knows about it. It returns
+  `{ value, description }` with the zone and the status as the description (SIG-782), so
+  the popup shows `us-central1-a RUNNING` beside `web-1` and zsh's menu does the same; bash
+  has nowhere to show one. The decisions are
   under "A completion source" in `packages/sigil/src/completion/AGENTS.md`.
 
 - **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
@@ -2056,7 +2149,7 @@ live region, and what a line prints goes into the scrollback above them.
 
 - **It is the gallery's first inline example, and not a demo.** The ticket's choice was
   here or `demos/`. A demo is one idea in one file with nothing to test, and this is
-  eight modules and eighty tests whose point is that `repl()` carries a whole program
+  eight modules and a suite whose point is that `repl()` carries a whole program
   -- which is the claim the gallery exists to make. What it costs is the contract: every
   rule above is about an app that takes the screen, and the example has no root
   component, no alternate screen and nothing to refuse piped (piped it **reads lines**,
@@ -2094,8 +2187,25 @@ live region, and what a line prints goes into the scrollback above them.
   kept, so one that failed halfway is not taken for a binding. `debugger` is not evaluated.
   What is out of scope: a program that reaches the _host_ global (`process.exit.constructor(
   'return globalThis')()`) and redefines `process` or `navigator` there, which is host
-  tampering and not a thing a completion should be written against. A call, an index or a literal before
-  the dot (`foo().`, `a[0].`, `'abc'.`) is not a chain of names and completes to nothing.
+  tampering and not a thing a completion should be written against. A call or an index before
+  the dot (`foo().`, `a[0].`) is not a chain of names and completes to nothing.
+  **A primitive literal is the one thing before a dot that is not a name and is still
+  answered (SIG-813)**: `'abc'.`, `"abc".`, a template with no substitution, `(42).`, `42..`,
+  `1.5.`, `10n.`, `true.` and any of them in parentheses. The rule above is "stop at anything
+  that would have to run", and a literal is not a call: what it is, is known from how it is
+  written, so `literalEndingAt()` in `src/scan.ts` reads only its kind off the lexer's own
+  spans and hands back `''`, `0`, `0n` or `false` as a stand-in -- nothing the person typed is
+  evaluated.
+  The names are then read off the wrapper's prototype by the same descriptor walk as any
+  other value, with a getter listed and not read, and **the wrapper is made by the context's
+  own `Object`**, captured when the context is made as the global is: the host's would answer
+  for the host's `String.prototype` and miss `String.prototype.shout = ...`, which `node` offers.
+  What it does not answer, and is stated rather than found: `42.` (the dot is the number's own),
+  a call with a literal for an argument (`f(42).`, `f?.(42).`, `f<T>(42).`, `f!(42).`) or after a call, a tagged template, a
+  template with a substitution (its value is a string, but the line is code and not a literal),
+  a regular expression (an object, with `lastIndex` and a flag set that the stand-in cannot
+  say), a sum in parentheses, and `null` and `undefined`, which have no properties. The footer
+  names the literal as it was typed (`'abc'.length`, `number`).
   The inspector route was not taken because it runs code under a flag the engine owns,
   needs the context's id out of a debugger protocol, and answers the question for
   expressions this is not trying to answer: `foo().` completing from what `foo` returns
@@ -2138,7 +2248,9 @@ live region, and what a line prints goes into the scrollback above them.
   `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` into a `TypeScriptError` that says types are
   stripped and nothing is compiled, lists the three, and says a const object does for an
   enum; it is printed as it is, and any other error is `Uncaught <name>: <message>`.
-  A line that is not TypeScript at all stays the `SyntaxError` the parser gave it.
+  A line that is not TypeScript at all stays the `SyntaxError` the parser gave it, and
+  carries the stripper's own error as its `cause`, which is the only place the position of
+  that error is (SIG-814, "A line is held" below).
 
 - **Top-level `await` is a rewrite of the declarations above it, and has limits that are
   written down rather than guessed at.** A script cannot `await` and an async function
@@ -2146,32 +2258,88 @@ live region, and what a line prints goes into the scrollback above them.
   `(async () => (<line>))()` -- an expression, whose value is the line's -- and then as
   `(async () => { <line, lifted> })()`. The declarators are written from the code and not
   from the lexer's blanked copy, which erased every string, template and regular expression
-  in them (round 2). `lift()` writes the `const`, `let`, `var`,
+  in them (round 2) -- less the comments at either end of each (`codeIn()`, which reads
+  `Scan.comments`, since the blanked copy cannot tell a comment from a string): a name with
+  no value is written three times, `x = typeof x === 'undefined' ? undefined : x`, and a
+  `//` after it ended the line at the first, leaving a bare read that threw where `node`
+  does not, and a `//` after a pattern closed over the `)` it is wrapped in (found in
+  review of PR #802). `lift()` writes the `const`, `let`, `var`,
   `function` and `class` at the **top level** (found with the lexer's own bracket depth,
-  `src/scan.ts`) as assignments, and an assignment to an undeclared name in sloppy mode
+  `src/scan.ts`), and a `var` below it that no function scopes, as assignments, and an assignment to an undeclared name in sloppy mode
   makes a global, which is what `node`'s REPL does with a parser. So such a binding is a
   global and not a `const`: it can be assigned to and declared again, where a plain
   `const` declared twice is `Identifier has already been declared`, as in `node`. A
-  declaration with no initializer is `undefined`, a line made of declarations prints
-  `undefined` where `node` prints its last expression, and a pattern that **nests**
-  (`{ a: { b } }`) above an `await` is refused with a message, not rewritten wrongly. The
-  alternative was a parser, which is a dependency, and `@ttylabs/sigil` carries none.
-  **A line with `await (` or `await [` is tried as async first**, because those compile as a
-  script -- a call of a function called `await` -- and fail at run time, unless it declares a
-  function or a class, which as an expression would declare nothing (`async function f() {
-  await (x) }` goes to the script, where `await` inside it is the function's); every other
-  line is a script first and async only when it does not compile. The cost: a `const h =
-  async () => { await (x) }` on a line of its own is lifted and so is a global and not a
-  `const`. A declarator
-  with nothing to assign is `undefined` one at a time (`let a, b = await p`). Not lifted: a
-  `var` below the top level (`if (x) { var y = await z }`), and a function declared after the
-  `await` that calls it, whose hoisting the assignment gives up. **A line's value is boxed**:
-  `run()` resolves with `{ value }`, because a promise returned from an async function is
-  adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
-  process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
-  `node` prints `Promise { 3 }`. Only an `await` in the line waits, and one that never settles
-  still ends the process the same way, since nothing is left to keep it alive while a line runs
-  (the terminal is given back and stdin is not being read).
+  declaration with no initializer is `undefined`. The alternative was a parser, which is a dependency, and `@ttylabs/sigil`
+  carries none. **SIG-810 closed the four gaps this entry used to list**, each with the
+  lexer and the engine and no parser:
+  - **A line's value is its last statement, where that is an expression.** The body of an
+    async function throws it away, so `const x = await p; x + 1` printed `undefined` where
+    `node` prints `2`. `lift()` tries each place a statement could start, latest first (after a
+    `;`, after a line break the next line does not continue, after a function or class), composes
+    the lifted code before it with `return (` the rest `)` after it, and asks the engine whether
+    that compiles: the engine is what says which start is a real one, so `list\n  .map(f)`
+    (a line break the next line continues, which a start list that took every line break
+    would split into `list` and a method with no object) is one expression and `a +\nb` is
+    too. A line that **ends in a declaration** has no value, as in `node` (`const x = await p`
+    is `undefined`), and so does one that ends in a statement that is not an expression
+    (`if`, `for`). Not every ambiguity is the engine's to settle: `x\n(y)` and `x\n-1` are
+    one statement to a parser and two to a start list, and the start list refuses a next line
+    that begins with a character that continues one (`CONTINUES`) rather than asking. It also
+    refuses a start straight after a head that has no body yet (`takesStatement()`: `if (x)`,
+    `for (...)`, `while (x)`, `else`, `do`), which the engine would accept -- `for (u of us)\nreturn
+    (hits.push(u))` compiles, and runs the loop once (found by review round 1) -- so it is the
+    one place a compile does not say whether a start is real. The start is read off the code
+    and not the skeleton, which has blanked a string, a template and a regular expression the
+    last statement may begin with, and a comment after the last `;` is not part of it
+    (`Scan.comments`). **The value is boxed**, `{ value: expr }`, as `run()` boxes
+    everything: a promise that is the last expression is a value to print, as in `node`, and
+    not something to wait for. **A rewritten pattern starts with a `;`**, because it begins
+    with a bracket and the line above, with no `;` of its own, would take it for a call or an
+    index (`pp = await p\n[a, b] = pp`); not after a head that wants a body, where it would
+    be the body.
+  - **What is left, and is different from `node`:** a last statement that follows a block's
+    `}` on the same or the next line (`for (...) {} x`) has no value, since a block's end is
+    not a start; a trailing `{ x }` is an object and not a block; a function declared in a
+    block is not a global; and a `var` in a block that is a `case` clause's own (`case 1: {
+    var x }`) is left to the wrapper, the brace after a `:` being read as not-a-block. A `do { } while (x)` with
+    no `;` after it hides the next line's value (`takesStatement()` cannot tell its `while (x)`
+    from a head), and so does a statement after a label that follows a head. Each is
+    the safe direction to be wrong in. A `var` that is never reached is not declared.
+  - **A `function` at the top level is hoisted.** Its assignment goes to the front of the
+    body, since a declaration is there before the line runs: `r = await f(); function f() {}`
+    printed a `TypeError`. A `;` is left where the function was, because cutting it out
+    joined the statements on either side: `xs = await p` above and `[1, 2].forEach(f)` below
+    became one index expression and threw, where `node` runs two (found in review of PR #802).
+    A class is not moved, because it is not there before the line runs in `node` either.
+  - **A `var` in a block, a branch, a loop, a `switch` or the head of a `for`, with no
+    function around it, is lifted as a top-level one is.** Which brace is a block is read off
+    what stands before it (`opensBlock()` in `src/scan.ts`): `if (x) {`, `else {`, `try {` and a
+    statement start are blocks, and `=> {`, `foo(x) {`, a class body and an object are **not**,
+    so a `var` that is not certainly the program's is left to the function it is in -- the safe
+    direction to be wrong in. A `for (var x of xs)` loses only its keyword, since the loop
+    assigns it. A nested `var` with no initializer keeps what it had rather than being set to
+    `undefined`, because a loop reaches it again; a top-level one is still `undefined`, which
+    is the older rule. A `var` that is **never reached** is not declared, where `node` hoists it
+    as `undefined`: the assignment is where the global is made.
+  - **A pattern that nests is rewritten, to any depth.** It was refused with a message,
+    and the refusal was never needed: an assignment pattern takes a nested pattern exactly as
+    a declaration does, so `{ a: { b } } = x` is already the rewrite. What `patternNames()`
+    now reads, to any depth, is a name, a default, a rest, a computed key and a hole, and what
+    it does not read (a member expression as a target, which is an assignment and not a
+    declaration) leaves the line as it was for the engine to name.
+    **A line with `await (` or `await [` is tried as async first**, because those compile as a
+    script -- a call of a function called `await` -- and fail at run time, unless it declares a
+    function or a class, which as an expression would declare nothing (`async function f() {
+    await (x) }` goes to the script, where `await` inside it is the function's); every other
+    line is a script first and async only when it does not compile. The cost: a `const h =
+    async () => { await (x) }` on a line of its own is lifted and so is a global and not a
+    `const`. A declarator
+    with nothing to assign is `undefined` one at a time (`let a, b = await p`). **A line's value is boxed**:
+    `run()` resolves with `{ value }`, because a promise returned from an async function is
+    adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
+    process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
+    `node` prints `Promise { 3 }`. Only an `await` in the line waits, and Ctrl-C ends the wait
+    (SIG-811, below).
 
 - **A line is held on brackets, a template literal and a block comment, and nothing else.**
   `isContinued()` is `scan()`'s `open > 0` or `unfinished`: the lexer that colours the line
@@ -2182,15 +2350,39 @@ live region, and what a line prints goes into the scrollback above them.
   `repl()`'s own multiline rule draws ("there is no bracket or quote matching, because what
   a finished line is belongs to the language") -- stopping at the cases that cannot be a
   complete statement is what a callback this size can say without a grammar.
-  **For an open bracket the engine has the last word**: a lexer cannot tell a division from a
+  **For an open bracket the stripper has the last word**: a lexer cannot tell a division from a
   regular expression after a `)`, so `if (ok) /\(/.test(s)` counts a bracket open that is in
-  a regex, and a line that stripped and compiled is finished whatever was counted, which is
-  `isContinued()`'s second look. Without it that line could not be submitted at all. A line
-  that does not compile is held, which is every real open bracket.
+  a regex, and a line the stripper parses is finished whatever was counted, which is
+  `isContinued()`'s second look. Without it that line could not be submitted at all. **A
+  line it does not parse is held only where the error is at the end of the text (SIG-814).**
+  That is every real open bracket -- `foo(1,`, `x = {\n  b:`, `function f() {` -- and not
+  `if (ok) /\(/.test(s) foo bar`, whose error is at `foo`, which no row can mend: it used
+  to be held for ever, the user never seeing the error. The ticket suggested "any error
+  but unexpected end of input", and that is not available: the engine says `missing )
+  after argument list` for `foo(1`, which is open, and says the same for `foo(1 2`, which is
+  not, and in the async wrapper a real open bracket is `Unexpected token '}'`. The stripper's
+  messages are no better (`Expression expected` is at the end for `foo(1,` and mid-line for
+  `foo(,)`), so what is read is **its position**: the error's stack is the line it is on and,
+  under it, a row of `^` at the character it did not accept -- and **no such row where the
+  text ran out**, since there is no character to point at. `strip()` keeps that error as the
+  `cause` of the `SyntaxError` it throws, and `ranOut()` reads it -- the caret row is looked for
+  in every row before the error's own header, since an error after the first row is printed
+  with the row above it first. A text that starts with a `{` is read both ways, as a block and
+  as an object (`(` and the text), and is held if it ran out as either: the stripper reads
+  `{ a: 1, b: {` as a block and reports its error at a character, and `compile()` reads it as
+  the object it is -- `run()` too, through `stripLine()`, which strips a brace-leading line again
+  in parentheses when the stripper will not take it, since an object with two properties is
+  not a block and `{ a: 1, b: 2 }` was a syntax error at the prompt before. It is whole as
+  either reading or not at all, so a complete object with a regular expression after a paren in
+  it is run and not held. A line like `{ a: 1 } (` is held, where it was run: a hopeless line
+  is held until its bracket closes, which Ctrl-C clears. It is the format of an
+  experimental feature, and a Node that prints it differently reads as "ran out", which is
+  the old behavior: the line is held. Pinned by the cases above in `test/session.test.ts`,
+  with `foo(1` and `foo(await x,` among those that must still hold.
 
-- **The REPL's own commands are `.help`, `.clear` and `.exit`, and a dot followed by a
-  digit is a number.** `node` has eight; the rest (`.load`, `.save`, `.editor`, `.break`)
-  need a file system dialogue or a second editing mode this does not have. `.5 + 1` is an
+- **The REPL's own commands are `.help`, `.clear`, `.load`, `.save` and `.exit`, and a dot
+  followed by a digit is a number.** `node` has eight; the other two (`.editor`, `.break`)
+  need a second editing mode this does not have, and `.break` is Ctrl-C on a held line. `.5 + 1` is an
   expression, as it is in `node`, so only `.` and a letter is a command and an unknown one
   is `Invalid REPL keyword`. Ctrl-C and Ctrl-D are `repl()`'s, which are `node`'s.
 
@@ -2210,8 +2402,56 @@ live region, and what a line prints goes into the scrollback above them.
   writes one does it with the console already given back, so it lands where it should). The
   popup above the line was done by SIG-746 and is not wanted here: the footer is one row.
 
-- **Not done:** type checking of any kind, so no error until the line runs; `.load` and
-  `.save`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
+- **A line that is waiting is abandoned on Ctrl-C, and the key is a signal (SIG-811).**
+  `repl()` gives the terminal back before `onSubmit` runs, and a terminal that is not in raw
+  mode turns Ctrl-C into `SIGINT` itself, with nothing reading stdin: so nothing in `repl()`
+  can hear it and nothing needed to change there. `startRepl()` listens for `SIGINT` for the
+  life of one line (`interruptible()` in `src/repl.ts`) and races it against what the line came
+  to. Measured on a real pty, with Bun, before the change: a promise that never settled ended
+  the process with Node's exit 13 a moment after the line began, because a signal handler is
+  unref'd and nothing else is left. So **the wait holds the process alive with a timer**, only
+  where somebody is typing: a pipe has stdin to keep it alive, and a script piped in whose
+  `await` never settles should end, as it did, and not hang. The work is **abandoned, not
+  stopped** -- a promise cannot be -- so it is handled where it was dropped: what it rejects
+  with later is nobody's, and an unhandled rejection from it would end the process. The line
+  says `Interrupted: the line is abandoned...` on stderr, which is the second sentence's
+  honesty about the first. **The listener is installed only where somebody is typing**: over a pipe the default
+  `SIGINT` ends the process, as it did, and not one line of a script. A synchronous loop
+  is not this path: `breakOnSigint` in `session.run()` stops one, and what it throws is an
+  error like any other, except that a `.load` stops at it (`ERR_SCRIPT_EXECUTION_INTERRUPTED`).
+  **Its limit is a known regression and is left**: `breakOnSigint` covers only a script's
+  first synchronous part, so `await 1; for (;;) {}` is a loop after the first `await`, which
+  runs on the event loop it blocks -- a listener there never runs, and it has replaced the
+  default that used to end the process, so Ctrl-C does nothing (Ctrl-\, `SIGQUIT`, or
+  `kill` ends it). Taking the listener away would give back a process that dies on a line
+  that is merely waiting, which is the bug; a watchdog thread to tell the two apart is more
+  machinery than an example is worth. Found by review round 1. The source of the signal is a seam
+  (`interrupts`, defaulting to `SIGINT`) because a unit test has no kernel to send one;
+  `test/entry.test.ts` sends a real one to a spawned entry, and `test/interrupt.test.ts`
+  presses Ctrl-C on a **real pty** through `test/pty.mjs`, run under Bun, which is the only
+  thing that can open one from a script. It is skipped on Windows, where Bun has
+  no pty and a child signalled with `SIGINT` is ended, and where there is no `bun`; the claim
+  that Ctrl-C is `SIGINT` on a Windows console is Node's and is not checked here.
+
+- **`.save` writes what the session was given and `.load` runs it through the same path
+  (SIG-812).** `.save <file>` writes every line run in this session -- as typed, types and
+  all, a held line as the several rows it was, failed lines too, none that was abandoned, and no dot command -- each
+  followed by a line break, and replaces the file. That is `node`'s, except that **`.clear`
+  forgets the lines with the bindings**: `node` keeps them, and a file that replays lines from
+  before a reset reproduces a state nobody is in. The history file is not it: that is every
+  session's and every typed line. `.load <file>` reads the file, splits it into lines and
+  joins them with `isContinued()` as Enter would, so a function body over several rows is one
+  entry, and runs each through `run()`, the function typed input goes through -- so
+  top-level `await` and stripping and the printing are the same, an entry is recorded for
+  `.save`, and Ctrl-C abandons the load at the line it was waiting on -- or running, when it is
+  a synchronous loop -- and runs none of the rest. A line that throws is printed and the load goes on, which is `node`'s, though a script
+  whose later lines depend on an earlier failure will print more errors. A name is resolved
+  from the working directory, a directory or a missing file is said rather than thrown, and
+  there is no file name completion. A `.` line in a loaded file is TypeScript like any other
+  (`.help` is a syntax error) since the file is the program's and not the REPL's.
+
+- **Not done:** type checking of any kind, so no error until the line runs; `.editor` and
+  `.break`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
   flag for anything.
 
 ### A chat interface, with message bubbles over a Repl prompt (SIG-715)
@@ -2232,37 +2472,56 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   twins share but the markup, `useChat()` as `useShell()` is the cloud shell's, and
   `src/assistant.ts` is the model, which has no screen.
 - **The prompt is `createRepl()` and not `Repl()`, and it is the same component.** `Repl()`
-  is `createRepl(props).element` and hands back the element alone; the one thing this
-  needs that the element cannot give is the controller, for the new line below. A
-  root places `chat.repl.element`, so the twins no longer carry `Repl`'s props in their
-  markup, which `cloud-shell` does. Not a change to `Repl`: `createRepl` is exported
-  from the same subpath, and `packages/sigil/src/components/repl*.ts` is untouched.
-- **Alt-Enter is the new line, and Shift-Enter is not, because nothing can hear it.**
+  is `createRepl(props).element` and hands back the element alone. The controller was
+  needed for `typeAhead()`, which the new line below once used and no longer does (SIG-855);
+  what is left of the reason is that `useChat()` builds the prompt and a root places
+  `chat.repl.element`, so the twins do not carry `Repl`'s props in their markup, which
+  `cloud-shell` does. `Repl()` would do now, and swapping it is a follow-up and not a
+  behaviour. Not a change to `Repl`: `createRepl` is exported from the same subpath.
+- **Alt-Enter is the new line, and Shift-Enter is not, because nothing can hear it.** (True
+  when this was written; SIG-854 reads it and SIG-859 binds it, in the entry below.)
   The ticket's premise was that `src/input/capabilities.ts` knows which terminals
   report Shift-Enter. It does not: no module under `src/input/` reads the Kitty
   keyboard protocol or `modifyOtherKeys`, which "Input and focus" records as out of
   scope. Measured with a REPL focused under `runApp()`: Shift-Enter in the legacy
   encoding is the byte Enter is; `CSI 13;2u` and `CSI 27;2;13~`, which a terminal that
   has the protocol sends, are read as nothing at all; a bare line feed is Enter, so
-  there is no Ctrl-J either; and `ESC CR`, which is Alt-Enter, arrives as `alt+enter`
-  at an app's fallback because the line takes no key with that name. So Alt-Enter is the
-  one that works in every terminal, and the README says a terminal that can map a key
-  to bytes can map Shift-Enter to those two. If the decoder ever reads Shift-Enter
-  it is one more `input.fallback()` beside this one.
-- **A new line is an Enter that is told it is not the last.** `Repl`'s multiline is a
-  callback asked on Enter (`isContinued()`), and nothing lets an app put a line break
-  in the line, since a write to the line's `State` has its control characters dropped.
-  So the fallback sets a flag, hands the controller an Enter with `typeAhead()`, and
-  `isContinued()` answers once with the flag and clears it: the line holds what was
-  typed above the next row and the whole text is one history entry and one send. Not
-  on a command, which is one line -- the line is checked before the key is handed
-  over, since an Enter that is told "continue" on `/hel` would hold it and make `p` and
-  Enter a different message. The first row's check is the line's current row, and a
-  `/` on a later row is prose, which is right; a held row above a `/` row is the one
-  case it cannot see. A **pasted** line break is `Repl`'s own and never reaches this: it
-  is a space. A follow-up would be a `newline` key on `ReplProps`, which would make the
-  flag, the controller and the key hand-off a one-line option; it is not made here
-  because `repl*.ts` is another ticket's (SIG-716's) while this one is open.
+  there is no Ctrl-J either; and `ESC CR`, which is Alt-Enter, arrives as `alt+enter`.
+  So Alt-Enter is the one that works in the terminals that send an escape for Option or
+  Alt (Terminal.app and iTerm2 only with that switched on), and the README says a terminal
+  that can map a key to bytes can map Shift-Enter to those two. If the decoder ever reads
+  Shift-Enter it is a change to the one `newline` string.
+- **Shift-Enter is a new line where the terminal grants it, and the footer says which key
+  (SIG-859).** `appOptions` carries `keyboard: true`, so the entries and the tests ask the
+  terminal for the Kitty keyboard protocol (SIG-854), and `newline` is
+  `['shift+enter', 'alt+enter']`: both always bound, because a binding for a key the
+  terminal cannot send costs nothing and one list needs no second code path. What differs
+  is only what the footer `KEYS_HINT` says. It starts as `Alt-Enter new line`, which is
+  true everywhere, and becomes `SHIFT_KEYS_HINT` when `app.input.keyboard` turns `true`
+  -- the answer arrives after the first frame, so the footer reads a signal rather than a
+  value taken at start. It names one key in each case and not both, because a footer that
+  said `Shift-Enter or Alt-Enter` would say what is true in no terminal. `KEYS_HINT` is
+  still the string the suite waits for, since the test terminal answers nothing until a test
+  presses the reply, which is what makes the first-frame case and the granted case two
+  tests. **Not covered:** xterm and anything that speaks `modifyOtherKeys` only, which is
+  decoded and not requested (SIG-854), so those are Alt-Enter terminals here; and Terminal.app,
+  which has neither and with Option not acting as Meta has no new line key at all.
+- **A new line is `Repl`'s `newline` key, bound to Alt-Enter (SIG-855).** It was an Enter
+  that was told it was not the last: `Repl` had no way to put a line break in the line, so
+  the fallback set a flag, handed the controller an Enter with `typeAhead()`, and
+  `isContinued()` answered once with the flag -- about thirty lines that every app wanting
+  a multiline prompt would have copied, and `newline: 'alt+enter'` is one. The behaviour
+  is the same where it matters: the line holds what was typed above the next row, and the
+  whole text is one history entry and one send. **What changed is a command.** The old
+  fallback checked the line first and did nothing on a `/`, since an Enter told "continue"
+  on `/hel` held it and made `p` and Enter a different message; the key cannot ask that,
+  and `newline` takes no predicate (see "A `newline` key" under "A REPL" in
+  `packages/sigil/src/components/AGENTS.md`). So a command written over several rows is
+  one line to `run()`, whose `split(/\s+/)` reads the break as a space -- `/model`,
+  Alt-Enter, `sigil-mini` and Enter switches the model, which `should read a command
+  written over several rows as words` asserts. A **pasted** line break is `Repl`'s own and
+  is a space. It was not Shift-Enter, for the reason above; SIG-859 made `newline` a list
+  that holds both (the entry above).
 - **`onSubmit` returns nothing, and that is why the line stays live while a reply
   arrives.** Returning the promise holds the line: `Repl` queues every key it would
   take while a submit is pending and **Escape is one of them** -- measured, with a
@@ -2470,10 +2729,37 @@ with no VHS; the rest is recorded here.
   could still differ under extreme load -- one run in about 150 differed in review and was not
   reproduced.
 
-- **Known to move with the toolchain.** The file manager's preview says `64x32 PNG, 255 B`, which
-  is the length of what `encodePng()` makes with `node:zlib`, so a zlib that compresses differently
-  is a recording that is out of date, with `pnpm record` as the answer. `git init` will one day
-  default to SHA-256 objects, which changes every hash in the git client's log in the same way.
+- **Nothing in a recording depends on what the toolchain computes at record time (SIG-844, SIG-845).**
+  Two things did, and both are fixed rather than listed. The file manager's preview says
+  `64x32 PNG, 255 B`, which was the length of what `encodePng()` made with `node:zlib` -- so a
+  Node release that compresses the same pixels differently was a recording out of date with
+  nothing changed. The picture is the PNG's own bytes now, a base64 string in
+  `file-manager.ts` and not a committed binary, which `sources.test.ts` would need an entry for;
+  they are what `encodePng()` made, so the recording did not move. And the git client's fixture
+  runs `git init --object-format=sha1`: git means to make SHA-256 the default, which would change
+  every hash in the log. `--object-format` is git 2.29, and every runner image CI uses is past it.
+  What does still move is the example's own output through a component or a theme, which is
+  what the test is for, with `pnpm record` as the answer.
+
+- **The poster is a marker the script writes, not a second written down on the website
+  (SIG-846).** `rec.poster()` puts an asciicast `m` event labelled `poster` at the current
+  virtual time, once per script (a second call throws), so when a script is re-recorded with
+  different timing the poster moves with the screen it was called after. `readRecording()` in
+  `website/src/lib/gallery-data.ts` reads it and the page hands it to the player, to the
+  millisecond -- one on, because the player draws a poster from the events strictly before its
+  time and an app's output can land in the marker's own slice. The poster is not moved by the
+  player's `idleTimeLimit` of 3 s, so a pause longer than that before a poster would show an
+  earlier screen than the marker names; `gallery.test.ts` holds every script to it. A recording
+  with no marker fails `readRecording()`, so the page fails to build
+  and `gallery.test.ts` fails, which is how a new script that forgets one is caught. The calls
+  were placed at the end of the step whose screen was the one `floor(poster)` used to show
+  (identical, for ten of the twelve; `system-monitor` and `log-browser` had no step ending
+  on that screen and took the nearest hold). A marker is not output, so `stop()` still ends the
+  recording on an empty `o` event, and the player shows a marker as a tick on its seek bar, labelled `poster`, except
+  `hello`'s, which is at the very end.
+  The label is spelled in two places, `POSTER` in `cast.ts` and `POSTER_LABEL` in
+  `gallery-data.ts`, because the website cannot import from a package's tests; `gallery.test.ts`
+  reads the committed files for the one and the other.
 
 - **Size.** A recording is a short session at a size a page holds, under 100 kB, and the
   test fails past it. Truecolor is the default and `colorLevel` is a script's to lower: the
@@ -2485,3 +2771,34 @@ with no VHS; the rest is recorded here.
   string it made. Control characters are JSON escapes, so the file holds no raw `ESC`; every
   character `sources.test.ts` refuses -- the format characters, every space but the ordinary
   one, the default-ignorable code points -- is written as an escape too, by `cast.ts`.
+
+### Which of an example's errors are messages and which are crashes (SIG-820)
+
+The rule is the one under "Three kinds of failure" in `packages/sigil/src/parser/AGENTS.md`:
+a message **addressed to the person running the app** is a `CLIError`, and the program being wrong
+is a plain `Error`. An example is what somebody copies, so it follows the rule rather than
+throwing `Error` for everything and leaving the class to the one place it matters.
+
+- **`CLIError`, imported from `@ttylabs/sigil/error-handler`.** The log browser's `environment()`
+  (`Cannot read <file>: ENOENT`) is the one that **reaches the error handler**: it runs in the
+  entry's `run()` before `runApp()`, so as a plain `Error` a source run printed a stack and a built
+  app printed `Something went wrong` with the file name nowhere in it. The editor's workspace
+  (`is a binary file`, `is not UTF-8`, `past the 8 MiB limit`), the file manager's trash and
+  take-back failures, and the git client's `git was not found on the PATH` and git's own stderr
+  are `CLIError`s too, and each of those **is caught** (`open()`'s `status`, `act()`'s toast,
+  the git client's `run()` and `readRepository()`) -- so the class changes nothing a person sees
+  today. It is there because the message is for them and because a copy of the code that lets one
+  escape then prints right. The file manager's `Refused` stays a plain `Error` subclass: it is
+  only ever thrown inside `act()` and is how a warning is told from an error there.
+- **A plain `Error`, on purpose.** Every `The <app> needs keys: run it with runApp() on a
+  terminal`: `useApp().input` is `undefined` only when `runApp()` refused to start, and it
+  refuses **before** the component is called, with a `CLIError` of its own. So the guard is
+  unreachable under `runApp()`; what reaches it is a component run some other way -- one given an `AppContext` with
+  no `input`, as a test or an embedder can -- which is the program being wrong, and a stack is the
+  thing for that. The dashboard's `DataTable() returned an element it has no control for` is an
+  invariant. The two `measure` scripts (`log-browser/scripts/measure.ts`,
+  `system-monitor/stress/measure.js`) are run by hand by the person changing the app.
+- **Pinned by `a file that cannot be read` in `log-browser/test/entry.test.ts`**, which spawns
+  both entries -- the built `bin` and `src/ui.ts` -- with a file that is not there and reads stderr:
+  the message, no stack, no generic line, exit `1`. Both fail when the class is wrong: the built one
+  for the missing message and the generic line, the source one for the stack under it.
