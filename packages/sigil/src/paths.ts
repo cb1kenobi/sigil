@@ -34,8 +34,8 @@ let _state: string | undefined;
 let _tmp: string | undefined;
 
 /**
- * The user's cache directory: `XDG_CACHE_HOME`, or the platform's own, with any segments joined
- * onto it.
+ * The user's cache directory, which is `XDG_CACHE_HOME` or the platform's own, with any segments
+ * joined onto it.
  */
 export function cache(...paths: string[]): string | undefined {
   if (!_cache) {
@@ -63,7 +63,10 @@ export function configHome(...paths: string[]): string | undefined {
   return _config && paths ? join(_config, ...paths) : _config;
 }
 
-/** The config search path: `configHome()` first, then each directory of `XDG_CONFIG_DIRS`. */
+/**
+ * The config search path, which is `configHome()` first and then each directory of
+ * `XDG_CONFIG_DIRS`.
+ */
 export function configDirs(): string[] | undefined {
   if (!_configDirs) {
     _configDirs = combinePaths(configHome(), splitDirs(process.env.XDG_CONFIG_DIRS));
@@ -72,8 +75,8 @@ export function configDirs(): string[] | undefined {
 }
 
 /**
- * The user's data directory: `XDG_DATA_HOME`, or the platform's own, with any segments joined onto
- * it.
+ * The user's data directory, which is `XDG_DATA_HOME` or the platform's own, with any segments
+ * joined onto it.
  */
 export function data(...paths: string[]): string | undefined {
   if (!_data) {
@@ -82,7 +85,7 @@ export function data(...paths: string[]): string | undefined {
   return _data && paths ? join(_data, ...paths) : _data;
 }
 
-/** The data search path: `data()` first, then each directory of `XDG_DATA_DIRS`. */
+/** The data search path, which is `data()` first and then each directory of `XDG_DATA_DIRS`. */
 export function dataDirs(): string[] | undefined {
   if (!_dataDirs) {
     _dataDirs = combinePaths(
@@ -148,8 +151,8 @@ export function runtime(...paths: string[]): string | undefined {
 }
 
 /**
- * The user's state directory: `XDG_STATE_HOME`, or the platform's own, with any segments joined
- * onto it.
+ * The user's state directory, which is `XDG_STATE_HOME` or the platform's own, with any segments
+ * joined onto it.
  */
 export function state(...paths: string[]): string | undefined {
   if (!_state) {

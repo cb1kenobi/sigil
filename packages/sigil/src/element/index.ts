@@ -111,8 +111,8 @@ export type LayoutHandler = (element: Element) => boolean;
 export type RawPainter = Painter;
 
 /**
- * What `raw()` takes besides its props: the painter, and whether the cells it paints are text,
- * which decides if they can be selected.
+ * What `raw()` takes besides its props: how it measures and how it paints, and whether the cells
+ * it paints are text, which decides if they can be selected.
  */
 export interface RawOptions {
   /**

@@ -3228,7 +3228,7 @@ error, pick its exit code, and write it. It also exports the classes the handler
 tells apart, `CLIError` and `UsageError` -- see [`CLIError` and
 `UsageError`](#clierror-and-usageerror) for which failure is which -- and
 `errorHandler`, `renderError`, `errorExitCode` and `errorMessage`, which are
-described [above](#errorhandler-rendererror-errorexitcode-errormessage).
+described [under their own heading](#errorhandler-rendererror-errorexitcode-errormessage).
 
 ```js
 import {
@@ -8914,10 +8914,14 @@ function Pipeline() {
   createEffect(() => heading.setText(`${steps.get().length} steps, ${seconds.get()}s`));
 
   return box(
-    {},
+    { flexDirection: 'column' },
     heading,
     Show({ when: () => steps.get().length > 0, children: () => text('Running:') }),
-    For({ each: () => steps.get(), children: (step) => text(`- ${step}`) })
+    For({
+      each: () => steps.get(),
+      props: { flexDirection: 'column' },
+      children: (step) => text(`- ${step}`),
+    })
   );
 }
 

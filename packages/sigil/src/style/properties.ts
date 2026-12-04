@@ -73,13 +73,13 @@ export type Visibility = 'visible' | 'hidden';
 /** One child's own `align-items`, or `auto` to take its container's. */
 export type AlignSelf = AlignItems | 'auto';
 /**
- * How an element is placed: `static` in the flow, `relative` offset from where the flow put it, or
- * `absolute` and `fixed` out of the flow.
+ * How an element is placed, where `static` stays in the flow, `relative` is offset from where the
+ * flow put it, and `absolute` and `fixed` leave the flow.
  */
 export type Position = 'absolute' | 'fixed' | 'relative' | 'static';
 /**
- * What happens to content that does not fit its box: shown, clipped, scrollable, or scrollable
- * only where it overflows.
+ * Whether a box clips what its children draw, and so may be scrolled, which every value but
+ * `visible` does.
  */
 export type Overflow = 'visible' | 'hidden' | 'scroll' | 'auto';
 /** Where a text's lines sit inside the box that holds it. */
@@ -87,8 +87,8 @@ export type TextAlign = 'left' | 'center' | 'right';
 /** A change of case applied to a text as it is drawn. */
 export type TextTransform = 'none' | 'uppercase' | 'lowercase' | 'capitalize';
 /**
- * Whether a text wraps: `normal` does, while `pre` and `nowrap` keep every space and break only at
- * a newline.
+ * Whether a text wraps, where `normal` does and `pre` and `nowrap` keep every space and break only
+ * at a newline.
  */
 export type WhiteSpace = 'normal' | 'pre' | 'nowrap';
 /**

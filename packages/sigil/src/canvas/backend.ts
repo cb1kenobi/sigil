@@ -571,8 +571,8 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
 const ORIGIN: { x: number; y: number } = Object.freeze({ x: 0, y: 0 });
 
 /**
- * Takes the alternate screen and returns a backend that draws to it, giving the screen back when
- * it stops.
+ * Returns a backend that draws on the alternate screen, taking it at the first frame and giving it
+ * back when it stops.
  */
 export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): CanvasBackend {
   const terminal = opts.terminal ?? defaultTerminal;

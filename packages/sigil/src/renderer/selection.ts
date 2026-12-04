@@ -29,10 +29,7 @@ import type { Renderer } from './index.js';
 /** Which modifier makes a drag rectangular. */
 export type BlockModifier = 'alt' | 'ctrl' | 'none';
 
-/**
- * What `enableSelection()` takes: which modifier makes a drag rectangular, and whether to bind
- * keys.
- */
+/** which modifier makes a drag rectangular, whether to bind keys, and the clipboard options. */
 export interface SelectionOptions {
   /**
    * What makes a drag rectangular rather than linear. Alt by default.

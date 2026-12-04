@@ -544,8 +544,8 @@ export interface LeaderBindings {
 }
 
 /**
- * Routes keys, paste and mouse reports through the app's bindings, and then to the focused
- * element.
+ * Routes keys through the app's bindings and then to the focused element, and paste and mouse
+ * reports through the tree.
  */
 export interface InputRouter {
   /**

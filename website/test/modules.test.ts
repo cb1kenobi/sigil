@@ -129,7 +129,7 @@ describe('the modules list', () => {
   });
 
   it('should draw every page from README sections, not leave one to its module comment', () => {
-    // SIG-799: `renderer` and `error-handler` had none, so their pages were a table
+    // SIG-799: `renderer` had none, so its page was a module comment and a table
     const bare = MODULES.filter((entry) => entry.readme.length === 0).map((entry) => entry.slug);
 
     assert.deepEqual(bare, []);
@@ -205,7 +205,7 @@ describe('a module page', () => {
   });
 
   it('should describe every export in its own documentation, so no row of a table is blank', () => {
-    // SIG-798: 88 exports shipped with no comment, and a blank row tells a reader
+    // SIG-798: 93 exports shipped with no comment, and a blank row tells a reader
     // nothing here and nothing in their editor's hover. Nothing is excused; a name
     // that genuinely cannot carry a comment would be listed here with the reason
     const undescribed = MODULES.flatMap((entry) =>
