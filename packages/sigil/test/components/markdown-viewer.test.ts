@@ -2,7 +2,9 @@ import { strip } from '../../src/ansi/index.js';
 import { MarkdownViewer, type MarkdownViewerProps } from '../../src/components/markdown-viewer.js';
 import { markdown, type MarkdownOptions } from '../../src/components/markdown.js';
 import { scrollControl } from '../../src/components/scroll-box.js';
+import type { HighlightSpan } from '../../src/components/token.js';
 import { box, type Element, renderToLines, scrollRange } from '../../src/element/index.js';
+import type { Key, KeyEvent } from '../../src/input/index.js';
 import { flush, State } from '../../src/signals/index.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { describe, expect, it } from 'vitest';
@@ -45,6 +47,26 @@ function mount(
       strip(line).trimEnd()
     );
   return { draw, host, root };
+}
+
+/** A key event as the router builds one. */
+function keyEvent(name: string): KeyEvent {
+  const key: Key = { ctrl: false, meta: false, name, sequence: '', shift: false };
+  return {
+    current: undefined,
+    key,
+    paste: false,
+    stop(): void {},
+    stopped: false,
+    target: undefined,
+  };
+}
+
+/** Words that cannot share a row, so each paragraph is taller than its guess. */
+function tall(count: number, words = 10): string {
+  const paragraph = (i: number): string =>
+    Array.from({ length: words }, () => String.fromCharCode(97 + (i % 26)).repeat(25)).join(' ');
+  return Array.from({ length: count }, (_, i) => paragraph(i)).join('\n\n');
 }
 
 /** How many elements under a root carry a class. */
@@ -113,6 +135,24 @@ function mixed(times = 1): string {
   return `${section.repeat(times)}Closing words.[^1]\n\n[^1]: A note.\n`;
 }
 
+/** A table of `count` rows whose cells wrap differently, a code block of `count` lines, and text around them. */
+function long(count: number): string {
+  const table = [
+    '| id | what it is | notes |',
+    '| -: | - | :-: |',
+    ...Array.from(
+      { length: count },
+      (_, i) =>
+        `| ${i} | row ${i}${' with some words'.repeat(i % 4)} | ${i % 3 === 0 ? 'a note that is longer than the rest of this row' : 'n'} |`
+    ),
+  ].join('\n');
+  const code = Array.from(
+    { length: count },
+    (_, i) => `const line${i} = ${i}; // ${'x'.repeat((i % 5) * 20)}`
+  ).join('\n');
+  return `# Before\n\n${table}\n\nBetween the two.\n\n\`\`\`js\n${code}\n\`\`\`\n\nAfter.\n`;
+}
+
 describe('MarkdownViewer', () => {
   describe('what it draws', () => {
     it.each([30, 60, 100])('should draw a document as markdown() does, at %i columns', (width) => {
@@ -120,6 +160,62 @@ describe('MarkdownViewer', () => {
       const rows = whole(source, width);
       const view = mount(source, rows.length + 4);
       expect(view.draw(width).slice(0, rows.length)).toStrictEqual(rows);
+    });
+
+    it.each([30, 60, 100])(
+      'should draw a long table and a long code block as markdown() does, at %i columns',
+      (width) => {
+        const source = long(130);
+        const rows = whole(source, width);
+        const view = mount(source, rows.length + 4);
+        expect(view.draw(width).slice(0, rows.length)).toStrictEqual(rows);
+      }
+    );
+
+    it('should draw highlighted code as markdown() does where a span runs across two pieces', () => {
+      // a comment from the middle of one piece to the middle of the next, and a
+      // string inside the first, so each cut meets a span that is open
+      const lines = Array.from({ length: 130 }, (_, i) => `let a${i} = 'text' + ${i};`);
+      lines[40] = '/* a comment that opens here';
+      lines[70] = 'and closes here */ let b = 1;';
+      const code = lines.join('\n');
+      const source = `\`\`\`js\n${code}\n\`\`\`\n`;
+      const highlight: MarkdownOptions['highlight'] = (text) => {
+        const spans: HighlightSpan[] = [];
+        const comment = {
+          end: text.indexOf('*/') + 2,
+          start: text.indexOf('/*'),
+          token: 'comment',
+        };
+        spans.push(comment);
+        for (const m of text.matchAll(/'[^']*'/g)) {
+          spans.push({ end: m.index + m[0].length, start: m.index, token: 'string' });
+        }
+        return spans;
+      };
+      const width = 60;
+      const options = { ...OPTIONS, colorLevel: 3 as const, highlight, width };
+      const rows = markdown(source, options).split('\n');
+      const host = MarkdownViewer({
+        ...OPTIONS,
+        colorLevel: 3,
+        highlight,
+        scrollbar: false,
+        source,
+        props: { 'flex-grow': 1, 'min-height': 0 },
+      });
+      const root = box({ 'flex-direction': 'column', height: rows.length + 2 }, host);
+      const drawn = renderToLines(root, {
+        cascade: themedCascade(),
+        colorLevel: 3,
+        height: rows.length + 2,
+        width,
+      });
+      expect(drawn.slice(0, rows.length).map((row) => row.trimEnd())).toStrictEqual(
+        rows.map((row) => row.trimEnd())
+      );
+      // and the cut is inside the comment, which is what makes this a test of it
+      expect(rows[45]).toContain('\u001B[');
     });
 
     it('should draw nothing for no source, and a document for one that arrives', () => {
@@ -149,6 +245,53 @@ describe('MarkdownViewer', () => {
       expect(built).toBeLessThanOrEqual(14);
       // and the whole of it is a few hundred elements, not the tens of thousands
       expect(count(view.root)).toBeLessThan(400);
+    });
+
+    it('should build the rows in view of one long table, and not the table', () => {
+      const rows = Array.from({ length: 5000 }, (_, i) => `| ${i} | row ${i} |`).join('\n');
+      const view = mount(`# Long\n\n| id | what |\n| - | - |\n${rows}\n`, 12);
+      const drawn = view.draw(40);
+      expect(drawn.slice(0, 5)).toStrictEqual([
+        'Long',
+        '',
+        'id    what',
+        '────  ────────',
+        '0     row 0',
+      ]);
+      // the heading and the first piece, and not the five thousand rows
+      expect(count(view.root, 'sigil-table-row')).toBeLessThanOrEqual(80);
+      expect(count(view.root)).toBeLessThan(900);
+    });
+
+    it('should build the lines in view of one long code block, and not the block', () => {
+      const code = Array.from({ length: 5000 }, (_, i) => `line ${i}`).join('\n');
+      const view = mount(`\`\`\`\n${code}\n\`\`\`\n`, 12);
+      const drawn = view.draw(40);
+      expect(drawn.slice(0, 2)).toStrictEqual(['  line 0', '  line 1']);
+      expect(count(view.root, 'sigil-code-row')).toBeLessThanOrEqual(120);
+      expect(count(view.root)).toBeLessThan(900);
+    });
+
+    it('should scroll through a long table and code block and draw each screen as the whole does', () => {
+      const source = long(130);
+      const width = 44;
+      const height = 9;
+      const rows = whole(source, width);
+      const view = mount(source, height);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(width);
+      let at = 0;
+      for (let step = 0; step < 400; step++) {
+        viewport.scrollTo(0, at);
+        const shown = view.draw(width);
+        at = viewport.scroll?.y ?? 0;
+        expect(shown, `at row ${at}`).toStrictEqual(slice(rows, at, height));
+        if (at + height >= rows.length) {
+          break;
+        }
+        at += 17;
+      }
+      expect(at + height).toBeGreaterThanOrEqual(rows.length);
     });
 
     it('should build more of a long document as a taller pane is given', () => {
@@ -230,6 +373,104 @@ describe('MarkdownViewer', () => {
       expect(view.draw(width)).toStrictEqual(slice(rows, rows.length - height, height));
     });
 
+    it('should land on the end with the first End, whatever the last pieces were guessed at', () => {
+      const source = tall(40);
+      const width = 44;
+      const height = 20;
+      const rows = whole(source, width);
+      const view = mount(source, height);
+      view.draw(width);
+      view.host.onKey?.(keyEvent('end'));
+      for (let i = 0; i < 6; i++) {
+        view.draw(width);
+      }
+      // what is on screen is the end of the document, though the offset is in the
+      // heights of what was never drawn above it
+      expect(view.draw(width)).toStrictEqual(slice(rows, rows.length - height, height));
+    });
+
+    it('should not move past rows nobody was shown when a Page Down is clamped at the guessed end', () => {
+      // ending in a piece a few rows more than its guess, which a Page Down can reach
+      // the guessed end of before it was ever in view -- and where the pieces before
+      // it put its start is what decides that, so each length is tried
+      const width = 44;
+      const height = 12;
+      for (const [before, words] of Array.from(
+        { length: 30 },
+        (_, i) => [4 + (i % 15), 13 + (i % 2)] as const
+      )) {
+        const last = Array.from({ length: words }, (_, i) => String(i).padStart(25, 'z')).join(' ');
+        const source = `${tall(before, 6)}\n\n${last}`;
+        const rows = whole(source, width);
+        const view = mount(source, height);
+        const { viewport } = scrollControl(view.host) as { viewport: Element };
+        view.draw(width);
+        const seen = new Set<string>();
+        for (let step = 0; step < 400; step++) {
+          for (const row of view.draw(width)) {
+            seen.add(row);
+          }
+          const was = viewport.scroll?.y ?? 0;
+          view.host.onKey?.(keyEvent('pagedown'));
+          view.draw(width);
+          view.draw(width);
+          if ((viewport.scroll?.y ?? 0) === was) {
+            break;
+          }
+        }
+        // a page is a row short of the view, so no row is skipped between two
+        expect(
+          rows.filter((row) => row !== '' && !seen.has(row)),
+          `after ${before} paragraphs and ${words} words`
+        ).toStrictEqual([]);
+      }
+    });
+
+    it('should land on the end with the first End when the last piece was drawn before', () => {
+      // the end piece is known and the ones above it in the last screen are not
+      const footer = 'footer '.repeat(30).trim();
+      const body = (count: number): string => `${tall(count)}\n\n${footer}`;
+      const source = new State(body(20));
+      const width = 44;
+      const height = 12;
+      const view = mount(source, height);
+      view.draw(width);
+      view.host.onKey?.(keyEvent('end'));
+      for (let i = 0; i < 6; i++) {
+        view.draw(width);
+      }
+      view.host.onKey?.(keyEvent('home'));
+      view.draw(width);
+      source.set(body(26));
+      flush();
+      view.draw(width);
+      view.host.onKey?.(keyEvent('end'));
+      for (let i = 0; i < 6; i++) {
+        view.draw(width);
+      }
+      const rows = whole(source.get(), width);
+      expect(view.draw(width)).toStrictEqual(slice(rows, rows.length - height, height));
+    });
+
+    it('should not follow an End that the reader leaves with a key before it settles', () => {
+      const source = tall(40);
+      const width = 44;
+      const height = 20;
+      const view = mount(source, height);
+      const { viewport } = scrollControl(view.host) as { viewport: Element };
+      view.draw(width);
+      view.host.onKey?.(keyEvent('end'));
+      view.host.onKey?.(keyEvent('up'));
+      const at = viewport.scroll?.y ?? 0;
+      for (let i = 0; i < 6; i++) {
+        view.draw(width);
+      }
+      // moved by the pieces drawn above it and no more: still a row short of an end
+      // it was not asked to settle on
+      expect(viewport.scroll?.y ?? 0).toBeLessThan(scrollRange(viewport).y);
+      expect(at).toBeGreaterThan(0);
+    });
+
     it('should keep what is read where it is, scrolling up into what was never drawn', () => {
       const source = mixed(5);
       const width = 44;
@@ -248,6 +489,162 @@ describe('MarkdownViewer', () => {
         expect(now.slice(1), `step ${step}`).toStrictEqual(before.slice(0, -1));
         before = now;
       }
+    });
+  });
+
+  describe('with tail', () => {
+    const width = 44;
+    const height = 12;
+    /** The document drawn through enough frames for what it grows by to be laid out. */
+    const settled = (view: { draw: (width: number) => string[] }): string[] => {
+      let rows = view.draw(width);
+      for (let i = 0; i < 6; i++) {
+        rows = view.draw(width);
+      }
+      return rows;
+    };
+    const endOf = (source: string): string[] => {
+      const rows = whole(source, width);
+      return slice(rows, rows.length - height, height);
+    };
+
+    it('should follow a document that grows at the end', () => {
+      let text = tall(12);
+      const source = new State(text);
+      const view = mount(source, height, { tail: true });
+      expect(settled(view)).toStrictEqual(endOf(text));
+      for (let i = 12; i < 16; i++) {
+        text = `${text}\n\n${tall(i + 1)
+          .split('\n\n')
+          .at(-1)}`;
+        source.set(text);
+        flush();
+        expect(settled(view), `after ${i - 11} appended`).toStrictEqual(endOf(text));
+      }
+    });
+
+    it('should follow the paragraph being written at the end', () => {
+      // a streamed reply: the last piece gets longer a word at a time
+      let text = `${tall(6)}\n\nThe reply`;
+      const source = new State(text);
+      const view = mount(source, height, { tail: true });
+      settled(view);
+      for (let word = 0; word < 40; word++) {
+        text = `${text} ${'w'.repeat(20)}${word}`;
+        source.set(text);
+        flush();
+        expect(settled(view), `after ${word} words`).toStrictEqual(endOf(text));
+      }
+    });
+
+    it('should stop following when the reader scrolls up, and follow again at the end', () => {
+      let text = tall(12);
+      const source = new State(text);
+      const view = mount(source, height, { tail: true });
+      settled(view);
+      view.host.onKey?.(keyEvent('up'));
+      view.host.onKey?.(keyEvent('up'));
+      const reading = settled(view);
+      expect(reading).not.toStrictEqual(endOf(text));
+      // text arrives below what is being read, and does not move it
+      text = `${text}\n\n${'x'.repeat(25)}\n\n${'y'.repeat(25)}`;
+      source.set(text);
+      flush();
+      expect(settled(view)).toStrictEqual(reading);
+      // the end is following again
+      view.host.onKey?.(keyEvent('end'));
+      expect(settled(view)).toStrictEqual(endOf(text));
+      text = `${text}\n\n${'z'.repeat(25)}`;
+      source.set(text);
+      flush();
+      expect(settled(view)).toStrictEqual(endOf(text));
+    });
+
+    it('should follow again when the reader pages down onto the end', () => {
+      let text = tall(12);
+      const source = new State(text);
+      const view = mount(source, height, { tail: true });
+      settled(view);
+      view.host.onKey?.(keyEvent('home'));
+      settled(view);
+      // down by pages, each drawn, so that what is read has been measured
+      for (let page = 0; page < 40; page++) {
+        view.host.onKey?.(keyEvent('pagedown'));
+        settled(view);
+      }
+      expect(settled(view)).toStrictEqual(endOf(text));
+      text = `${text}\n\n${'x'.repeat(25)}\n\n${'y'.repeat(25)}`;
+      source.set(text);
+      flush();
+      expect(settled(view)).toStrictEqual(endOf(text));
+    });
+
+    it('should follow again when the reader pages onto an end that changed while they were away', () => {
+      let text = `${tall(12)}\n\nThe reply`;
+      const source = new State(text);
+      const view = mount(source, height, { tail: true });
+      settled(view);
+      view.host.onKey?.(keyEvent('home'));
+      settled(view);
+      // the end changes while the reader is at the top, so it is not drawn
+      text = `${text}\n\nOne more line.`;
+      source.set(text);
+      flush();
+      settled(view);
+      for (let page = 0; page < 40; page++) {
+        view.host.onKey?.(keyEvent('pagedown'));
+        settled(view);
+      }
+      expect(settled(view)).toStrictEqual(endOf(text));
+      text = `${text}\n\n${'x'.repeat(25)}\n\n${'y'.repeat(25)}`;
+      source.set(text);
+      flush();
+      expect(settled(view)).toStrictEqual(endOf(text));
+    });
+
+    it('should say whether it is following through a State, and follow when it is written', () => {
+      const following = new State(true);
+      let text = tall(12);
+      const source = new State(text);
+      const view = mount(source, height, { tail: following });
+      settled(view);
+      expect(following.get()).toBe(true);
+
+      view.host.onKey?.(keyEvent('pageup'));
+      settled(view);
+      expect(following.get()).toBe(false);
+      text = `${text}\n\n${'x'.repeat(25)}`;
+      source.set(text);
+      flush();
+      const reading = settled(view);
+      expect(reading).not.toStrictEqual(endOf(text));
+
+      following.set(true);
+      flush();
+      expect(settled(view)).toStrictEqual(endOf(text));
+      following.set(false);
+      flush();
+      text = `${text}\n\n${'y'.repeat(25)}`;
+      source.set(text);
+      flush();
+      expect(settled(view)).not.toStrictEqual(endOf(text));
+    });
+
+    it('should not follow until it is asked to', () => {
+      let text = tall(12);
+      const source = new State(text);
+      const view = mount(source, height);
+      const top = settled(view);
+      text = `${text}\n\nmore`;
+      source.set(text);
+      flush();
+      expect(settled(view)).toStrictEqual(top);
+    });
+
+    it('should refuse a tail that is not a boolean or a State', () => {
+      expect(() => MarkdownViewer({ source: 'a', tail: 'yes' as unknown as boolean })).toThrow(
+        TypeError
+      );
     });
   });
 

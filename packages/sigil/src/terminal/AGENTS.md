@@ -511,3 +511,23 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   itself is unchanged by default: it gained the `streamFirst` option and nothing
   else. Covered by `size` in
   `test/terminal/terminal.test.ts`, which pins both streams.
+- **The keyboard mode is on the restore list, and it follows the alternate screen
+  (SIG-854).** `enableKeyboardProtocol()` writes `CSI > 1 u` and is the loudest entry
+  after the mouse: a shell left with it pushed is sent Ctrl-C as `CSI 99 ; 5 u`, which
+  the line discipline never turns into SIGINT. It is called only after the terminal
+  has answered `CSI ? u` (`queryKeyboard()`, driven by `InputOptions.keyboard`), never
+  speculatively. The terminal keeps a stack of modes **per screen**, so what was asked
+  for is a flag and what is written is per screen: `syncKeyboard()` makes the screen
+  that is showing agree with the flag, and nothing ever writes to the other one, because
+  a pop there takes an entry somebody else pushed and leaves ours. The alternate screen
+  is popped before it is left and pushed on each entry, so a mode is never left behind
+  on a screen that was left and a new one never starts without it. A `runApp()` canvas
+  that a prompt evicts does **not** come back (`begin()` refuses for good once evicted),
+  so for an app the sequence is one push and one pop on the alternate screen and the
+  re-entry is for a caller that leaves and enters it itself -- found by a probe in
+  review, which is also why there is no `runApp()` test of it. The main screen is **not** pushed when the alternate one goes:
+  an app that is ending would write a push and a pop for nothing, and what shows there is
+  a prompt, which reads either encoding. A pop the other screen was owed -- asked for on
+  main, taken back while the alternate screen was up -- is paid by `leaveAltScreen()`,
+  and `restore()` pays whatever is left. Covered by `the keyboard protocol (SIG-854)`
+  in `test/terminal/terminal.test.ts`.

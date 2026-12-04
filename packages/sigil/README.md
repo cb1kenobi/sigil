@@ -4235,7 +4235,8 @@ the word, and the arrows mirror, so Up goes into the popup and Down comes back o
 | Ctrl-D     | Leaves on an empty line, and deletes under the caret otherwise                      |
 
 Ctrl-S is the line's, like Ctrl-R: an app that binds it elsewhere (a save) loses it while an
-embedded `Repl()` has the focus. The rest are the text field's keys. `help: true` lists them under the line, from the
+embedded `Repl()` has the focus, unless it passes `historySearch: false`, which turns both keys
+off together and leaves them to whatever is around the line. The rest are the text field's keys. `help: true` lists them under the line, from the
 same table that dispatches them.
 
 **`highlight`** draws the line as code while it is typed: it takes `TextArea()`'s
@@ -4281,6 +4282,16 @@ completer: async (line, cursor, signal) => {
 far joined by `\n`; `true` opens another line under a `... ` prompt, and the whole is
 one `onSubmit` and one history entry. There is no bracket or quote matching: what a
 finished line is belongs to the language.
+
+**`newline`** names a key that puts a line break in the line where Enter would run it:
+`newline: 'alt+enter'`. The line is cut at the caret and what was before it is held above,
+as `isContinued` holds a row; the whole is still one `onSubmit` and one history entry.
+There is no default, because Shift-Enter is the same byte as Enter in a terminal without the
+Kitty keyboard protocol, and Alt-Enter is an escape and a return, which a terminal can send
+(Terminal.app and iTerm2 only with Option set to act as Meta or Esc+). The key must be one the
+line does not already answer: the first binding wins, so `'enter'` or `'up'` here is never reached.
+Once a line is broken, the rows above are not editable: Up, Down and Backspace do not go back
+into them, and Ctrl-C clears the whole.
 
 **History** is in memory, and `historyFile` keeps it in a file -- `replHistoryFile(name)`
 is where an app's belongs, under the XDG state directory. The file is append-only, one
@@ -5779,8 +5790,9 @@ A Markdown document in a scrolling pane that **builds only the part in view**.
 building but the layout, which a frame runs again over every element whenever any
 text in the tree changes -- 105 ms a key beside a 51 kB file in the editor example.
 `MarkdownViewer` reads the document, takes it apart into pieces -- a block, or one
-**item of a list**, since a long list is one block and most of a long document -- and
-builds the pieces in view and the two spacers that stand in for the rest. A key in
+**item of a list**, since a long list is one block and most of a long document, and a
+**table** or a **code block** of more than fifty rows or lines is cut into pieces of
+fifty -- and builds the pieces in view and the two spacers that stand in for the rest. A key in
 the editor beside that file is 8 ms, and the preview no longer waits for a pause or
 refuses a large file.
 
@@ -5797,7 +5809,13 @@ only thing that knows, so a piece is held to a guess from its text until it is b
 and to the height the layout gave it from then on: the scrollbar's length is a
 guess for the part of a long document nobody has scrolled through, and settles as it
 is read. Scrolling up into a piece that has not been drawn keeps what is being read
-where it is rather than letting the page slide. The body is `.sigil-markdown-viewer`
+where it is rather than letting the page slide. `End` goes to the end of the document
+and not the end of what has been drawn, and `tail` keeps the view there while the
+document grows, the way `ScrollBox`'s does: `tail: true` follows, scrolling up stops
+it and reaching the end again resumes, and a `State` says whether it is following
+and follows when it is written `true`. A table's pieces share the columns of the
+whole table, and only the first has the heading; a code block is highlighted once
+and each piece takes its stretch of it. The body is `.sigil-markdown-viewer`
 and each piece `.sigil-markdown-unit`, which also carries `.sigil-markdown-list` for an
 item of one. `markdownView()` is unchanged and is
 still the whole document at once: it returns a tree for a width, which `markdown()`
@@ -9969,14 +9987,15 @@ stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the
 sixteen, the 256-colour cube and 24-bit, in the semicolon and the colon form --
 with bold, dim, italic, underline, inverse, hidden, strikethrough and overline;
 the alternate screen; the cursor and the keypad modes; bracketed paste; focus
-and mouse reporting; the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
+and mouse reporting; synchronized output (mode 2026, as `vt.modes.syncOutput`, with
+`vt.syncFrames` counting the frames begun); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
 hyperlinks. Anything else is dropped, as a terminal drops what it does not know:
 it is never printed. `OSC 52`, which would let a program write your clipboard, is
 among what is dropped.
 
 **It answers what a program asks it**, which an editor does before it draws: a
-cursor position report, the device attributes and the text area size come back
-on the `reply` event, and `spawnInEmulator()` writes them to the child.
+cursor position report, the device attributes, the text area size and whether a mode
+is set (DECRQM) come back on the `reply` event, and `spawnInEmulator()` writes them to the child.
 
 ```js
 vt.on('reply', (data) => child.write(data));

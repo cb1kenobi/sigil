@@ -615,16 +615,17 @@ for (const [syntax, root] of [
         expect(chat.screen()).not.toContain('Esc stops a reply');
       });
 
-      it('should not start a new line on a command, which is one line', async () => {
+      it('should read a command written over several rows as words', async () => {
         const chat = await mount(root);
-        await chat.type('/hel');
+        await chat.type('/model');
         await chat.press(KEYS.escape + KEYS.enter);
-
-        expect(chat.screen()).not.toContain('... ');
-        await chat.type('p');
+        await chat.type('sigil-mini');
         await chat.press(KEYS.enter);
-        // `/help` ran, which a held `/hel` would have made impossible
-        expect(chat.screen()).toContain('Esc stops a reply');
+        await chat.settle();
+
+        // the rows are one line, and a line break is white space to the word split
+        expect(chat.rows()[0]).toContain('sigil-mini');
+        expect(bubbles(chat.rows())).toHaveLength(0);
       });
 
       it('should keep a pasted line break in the message as a space, never as a send', async () => {

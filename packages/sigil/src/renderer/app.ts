@@ -168,6 +168,16 @@ export interface AppOptions extends Pick<
    */
   fullscreen?: boolean;
   /**
+   * Whether to ask the terminal for keys the legacy encoding cannot tell apart --
+   * Shift-Enter above all -- if it says it can send them. Off by default.
+   *
+   * `InputOptions.keyboard`: the Kitty keyboard protocol, asked for only when the
+   * terminal answers its query, and taken back when the app ends however it ends.
+   * Where it is on, `shift+enter` is a key an app can bind; where it is not, Enter
+   * is Enter, as it always was.
+   */
+  keyboard?: boolean;
+  /**
    * Whether to track the mouse, and with motion for `:hover`. Off by default.
    *
    * `InputOptions.mouse` without the surface, which the app knows and the caller
@@ -1084,6 +1094,7 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
     // shown to the next key in the same read and not after a frame (SIG-384). The
     // cascade is built below, after the router, and is there by the first key
     hiddenBySheet: hiddenBySheet(() => cascade),
+    keyboard: opts.keyboard,
     mouse: mouse
       ? { motion: mouse !== true && mouse.motion === true, surface: lateSurface(() => view) }
       : undefined,

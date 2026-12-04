@@ -2232,11 +2232,12 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   twins share but the markup, `useChat()` as `useShell()` is the cloud shell's, and
   `src/assistant.ts` is the model, which has no screen.
 - **The prompt is `createRepl()` and not `Repl()`, and it is the same component.** `Repl()`
-  is `createRepl(props).element` and hands back the element alone; the one thing this
-  needs that the element cannot give is the controller, for the new line below. A
-  root places `chat.repl.element`, so the twins no longer carry `Repl`'s props in their
-  markup, which `cloud-shell` does. Not a change to `Repl`: `createRepl` is exported
-  from the same subpath, and `packages/sigil/src/components/repl*.ts` is untouched.
+  is `createRepl(props).element` and hands back the element alone. The controller was
+  needed for `typeAhead()`, which the new line below once used and no longer does (SIG-855);
+  what is left of the reason is that `useChat()` builds the prompt and a root places
+  `chat.repl.element`, so the twins do not carry `Repl`'s props in their markup, which
+  `cloud-shell` does. `Repl()` would do now, and swapping it is a follow-up and not a
+  behaviour. Not a change to `Repl`: `createRepl` is exported from the same subpath.
 - **Alt-Enter is the new line, and Shift-Enter is not, because nothing can hear it.**
   The ticket's premise was that `src/input/capabilities.ts` knows which terminals
   report Shift-Enter. It does not: no module under `src/input/` reads the Kitty
@@ -2244,25 +2245,27 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   scope. Measured with a REPL focused under `runApp()`: Shift-Enter in the legacy
   encoding is the byte Enter is; `CSI 13;2u` and `CSI 27;2;13~`, which a terminal that
   has the protocol sends, are read as nothing at all; a bare line feed is Enter, so
-  there is no Ctrl-J either; and `ESC CR`, which is Alt-Enter, arrives as `alt+enter`
-  at an app's fallback because the line takes no key with that name. So Alt-Enter is the
-  one that works in every terminal, and the README says a terminal that can map a key
-  to bytes can map Shift-Enter to those two. If the decoder ever reads Shift-Enter
-  it is one more `input.fallback()` beside this one.
-- **A new line is an Enter that is told it is not the last.** `Repl`'s multiline is a
-  callback asked on Enter (`isContinued()`), and nothing lets an app put a line break
-  in the line, since a write to the line's `State` has its control characters dropped.
-  So the fallback sets a flag, hands the controller an Enter with `typeAhead()`, and
-  `isContinued()` answers once with the flag and clears it: the line holds what was
-  typed above the next row and the whole text is one history entry and one send. Not
-  on a command, which is one line -- the line is checked before the key is handed
-  over, since an Enter that is told "continue" on `/hel` would hold it and make `p` and
-  Enter a different message. The first row's check is the line's current row, and a
-  `/` on a later row is prose, which is right; a held row above a `/` row is the one
-  case it cannot see. A **pasted** line break is `Repl`'s own and never reaches this: it
-  is a space. A follow-up would be a `newline` key on `ReplProps`, which would make the
-  flag, the controller and the key hand-off a one-line option; it is not made here
-  because `repl*.ts` is another ticket's (SIG-716's) while this one is open.
+  there is no Ctrl-J either; and `ESC CR`, which is Alt-Enter, arrives as `alt+enter`.
+  So Alt-Enter is the one that works in the terminals that send an escape for Option or
+  Alt (Terminal.app and iTerm2 only with that switched on), and the README says a terminal
+  that can map a key to bytes can map Shift-Enter to those two. If the decoder ever reads
+  Shift-Enter it is a change to the one `newline` string.
+- **A new line is `Repl`'s `newline` key, bound to Alt-Enter (SIG-855).** It was an Enter
+  that was told it was not the last: `Repl` had no way to put a line break in the line, so
+  the fallback set a flag, handed the controller an Enter with `typeAhead()`, and
+  `isContinued()` answered once with the flag -- about thirty lines that every app wanting
+  a multiline prompt would have copied, and `newline: 'alt+enter'` is one. The behaviour
+  is the same where it matters: the line holds what was typed above the next row, and the
+  whole text is one history entry and one send. **What changed is a command.** The old
+  fallback checked the line first and did nothing on a `/`, since an Enter told "continue"
+  on `/hel` held it and made `p` and Enter a different message; the key cannot ask that,
+  and `newline` takes no predicate (see "A `newline` key" under "A REPL" in
+  `packages/sigil/src/components/AGENTS.md`). So a command written over several rows is
+  one line to `run()`, whose `split(/\s+/)` reads the break as a space -- `/model`,
+  Alt-Enter, `sigil-mini` and Enter switches the model, which `should read a command
+  written over several rows as words` asserts. A **pasted** line break is `Repl`'s own and
+  is a space. It is still not Shift-Enter, for the reason above, and when SIG-854 and
+  SIG-859 read it, it is a change to the one string.
 - **`onSubmit` returns nothing, and that is why the line stays live while a reply
   arrives.** Returning the promise holds the line: `Repl` queues every key it would
   take while a submit is pending and **Escape is one of them** -- measured, with a
