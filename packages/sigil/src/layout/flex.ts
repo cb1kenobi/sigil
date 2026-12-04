@@ -1633,21 +1633,34 @@ function minimumMain(item: Item, axis: Axis): number {
  * A line whose shrink factors sum to less than one is handed back only that
  * fraction of what it overflows by (CSS §9.7.4b, and `resolveFlexible()` does the
  * same), so a squeeze always leaves the rest hanging out: `flex-shrink: 0.5` on a
- * thirty-wide box in a twenty-wide row is twenty-five. No room smaller than the
- * line's hypothetical size is one it fits in, however far under its sum of floors
- * the items could go -- which is exact rather than approximate, since a fraction of
- * an overflow is always less than the overflow. So the answer for such a line is the
- * size it already asks for, the same one an item that cannot shrink at all gives.
+ * thirty-wide box in a twenty-wide row is twenty-five. A first pass can take back
+ * only a fraction of the overflow, however far under its sum of floors the items
+ * could go, so the answer for such a line is the size it already asks for, the same
+ * one an item that cannot shrink at all gives. That is the case the sum of floors
+ * had no answer to, and it is an approximation, not a proof: a pass that hands an
+ * item more than it has to give freezes it at its floor, and the items left are then
+ * capped by a fraction of the *initial* overflow, which can be more than they have
+ * left to take back -- so a line can fit somewhat below this, and in whole cells a
+ * share that rounds to nothing can take the last cell back.
  *
- * Only the factors of items that have something to give count. An item whose floor
- * is its hypothetical size is frozen at the first violation and takes no further
- * part, so a `flex-shrink: 1` item held at its `min-width` does not make a line
- * of it and a `flex-shrink: 0.5` one squeezable.
+ * Which factors count is the `resolveFlexible()` question of which items are still
+ * unfrozen. An item that has something to give does. One whose floor is its
+ * hypothetical size is frozen at the first violation and takes no further part, so a
+ * `flex-shrink: 1` item held at its `min-width` does not make a line of it and a
+ * `flex-shrink: 0.5` one squeezable -- except an item with a basis of nothing, whose
+ * weight is zero and which is therefore never violated and never frozen: it keeps
+ * its factor in the sum for good, which is what lets a `flex: 1` spacer beside a
+ * `flex-shrink: 0.5` box take the whole of an overflow back.
+ *
+ * The rule is skipped where an item's basis is past its own maximum, because the
+ * overflow the fraction is taken of is measured from the *bases*, which are then
+ * larger than the hypothetical sizes this reports, and the fraction of that is more
+ * than the line asks for -- so more fits than the rule says.
  *
  * Where the factors sum to one or more but items freeze at their floors on the way
  * the factors left can sum to less than one again, and what is hung out then is
  * not counted here: a minimum that is exact for every line is a simulation of the
- * placement, and this one is a sum.
+ * placement, and this one is a sum. It reports less than the placement needs there.
  *
  * @param line - The items on one line, in placement order.
  * @param gap - The gap between them.
@@ -1657,19 +1670,28 @@ function minimumMain(item: Item, axis: Axis): number {
 function minimumTotal(line: Item[], gap: number, axis: Axis): number {
   let squeezable = 0;
   let floor = 0;
+  let overstated = false;
 
   for (const item of line) {
     const least = minimumMain(item, axis);
     floor += least;
     // an item that cannot shrink at all is its own floor, and is skipped without
     // asking what it would ask for
-    if (item.style.flexShrink > 0 && least < hypotheticalMain(item, axis)) {
+    if (item.style.flexShrink <= 0) {
+      continue;
+    }
+
+    const clamped = clampSize(item.basis, item.minMain, item.maxMain);
+    if (item.basis > clamped) {
+      overstated = true;
+    }
+    if (least < clamped + mainMargins(item, axis) || (item.basis === 0 && clamped === 0)) {
       squeezable += item.style.flexShrink;
     }
   }
 
   const gaps = gap * Math.max(0, line.length - 1);
-  if (squeezable === 0 || squeezable >= 1 - FACTOR_EPSILON) {
+  if (overstated || squeezable === 0 || squeezable >= 1 - FACTOR_EPSILON) {
     return floor + gaps;
   }
 

@@ -733,8 +733,12 @@ the entry it belongs to.
   fraction is rounded and they are the rule rather than a finding.** The §9.7.4b
   fraction is floored, as above, and the §9.7.4c share goes through
   `distributeCells()`, which floors and carries forward. The violations are then
-  taken over those whole targets, so every freeze decision is exact integer
-  arithmetic. The ticket's own row (shrink factors `.2 .7 .1 .1` over bases `8 2 6
+  taken over those whole targets, so every freeze decision is integer arithmetic --
+  and is therefore the engine's own rather than real CSS's: a violation of a third of
+  a cell rounds to a share of nothing and leaves an item unfrozen for a pass that
+  real numbers would have frozen it in. Against an independent real-number §9.7 over
+  40,000 rows the farthest any item ends is nothing in 20,712, one cell in 18,683,
+  two in 494 and three to seven in 111. The ticket's own row (shrink factors `.2 .7 .1 .1` over bases `8 2 6
   4` in no room) is `[3.08, 0, 4.15, 2.77]` in real numbers and `[4, 0, 4, 2]` in
   cells, each within one cell of CSS where the engine had stopped at `[0, 0, 3, 2]`.
   The weights are not changed by any of it: a shrink weight is still the factor
@@ -776,18 +780,38 @@ the entry it belongs to.
 
   **A fractional factor now moves the two measures, and one of them is left alone on
   purpose.** `minimumTotal()` is the minimum of a nowrap row, replacing a sum of
-  per-item `minimumMain()`: where the shrink factors of the items that still have
-  something to give sum to less than one, only that fraction of an overflow is ever
-  handed back, so no room under the line's hypothetical size is one it fits in --
-  exact, since a fraction of an overflow is always less than the overflow -- and the
-  line reports that size. `flex-shrink: 0.5` on a thirty-wide box reported no minimum
-  and hung five cells out of a twenty-wide row; it reports thirty, and
-  `should agree with what the placement does at the size it reports` lays each case
-  out at its minimum and one under. An item held at its own `min-width` is not
-  counted, because it freezes at the first violation and takes no further part. What
-  is still a sum is a line whose factors reach one and which then loses items to
-  their floors, leaving factors under one: exact for every line would be a
-  simulation of the placement, and this is a measure.
+  per-item `minimumMain()`: where the shrink factors of the items still unfrozen sum
+  to less than one, only that fraction of an overflow is ever handed back, so no room
+  under the line's hypothetical size is one it fits in, and the line reports that
+  size. `flex-shrink: 0.5` on a thirty-wide box reported no minimum and hung five
+  cells out of a twenty-wide row; it reports thirty.
+
+  It is a sum, an approximation and not a proof, and review found its edges. **Which
+  factors count is the freeze loop's question, not "has something to give".** An item
+  held at its own `min-width` freezes at the first violation and is not counted. An
+  item with a **basis of nothing** has a weight of nothing, is never violated and
+  never frozen, and keeps its factor in the sum for good: a `flex: 1` spacer beside a
+  `flex-shrink: 0.5` box takes the whole overflow back and the row fits in nothing,
+  where counting only items with something to give reported thirty and pushed a row
+  that fits ten cells out of its parent. **The rule is skipped where a basis is past
+  its own maximum**, because the overflow the fraction is taken of is measured from
+  the bases, which are then larger than the sizes this reports; the row falls back to
+  its floors. Both are pinned. **Two directions of error are left and neither is.**
+  A line whose factors reach one and which then loses items to their floors can be
+  left with factors under one, and the sum of floors under-reports there. And a first
+  pass that hands an item more than it has to give freezes it at its floor, after
+  which the items left are capped by a fraction of the _initial_ overflow, which can
+  be more than they have left to take back -- so a line whose factors sum below one
+  can fit somewhat under its hypothetical size, and the rule over-reports. Exact for
+  every line is a simulation of the placement. Over 20,000 random shrink-only rows
+  (seed 99, one to four boxes with clamps and zero-basis growers) laid out at every
+  width from 0 to 80: the minimum was right in 16,198, too small in 3,716 and too
+  large in 86 -- 38 of those by one cell, the rounding -- against 11,849, 8,151 and 0
+  for the sum of floors it replaces, so the trade is about four thousand more
+  right answers for eighty-six answers that keep a row wider than it needed to be.
+  The first version of this paragraph said "exact", and was wrong about the first
+  two of these. `should agree with what the placement does at the size it reports`
+  lays three cases out at their minimum and one under.
 
   `maxContentMain()` is **unchanged, and that is the decision rather than a gap.** A
   grower whose factors sum below one is handed only that fraction, so being given its

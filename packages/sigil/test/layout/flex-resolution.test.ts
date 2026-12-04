@@ -216,7 +216,8 @@ describe('flexible lengths, against CSS Flexbox 9.7', () => {
     for (let round = 0; round < 3000; round++) {
       const { entries, gap, space } = generate(random);
       const hypothetical = entries.reduce((sum, e) => sum + clamp(e.base, e.min, e.max), 0);
-      const growing = hypothetical + gap * (entries.length - 1) < space;
+      const margins = entries.reduce((sum, e) => sum + e.margin, 0);
+      const growing = hypothetical + margins + gap * (entries.length - 1) < space;
       const used = reference(entries, space, gap);
       seen.add(growing ? 'grows' : 'shrinks');
       if (entries.some((e) => e.grow > 0 && e.grow < 1)) {
@@ -234,8 +235,9 @@ describe('flexible lengths, against CSS Flexbox 9.7', () => {
       // the case the old engine got wrong by deciding from the bases: the bases fit
       // and the hypothetical sizes do not
       if (
-        entries.reduce((sum, e) => sum + e.base, 0) < space &&
-        hypothetical + gap * (entries.length - 1) > space
+        entries.reduce((sum, e) => sum + e.base + e.margin, 0) + gap * (entries.length - 1) <
+          space &&
+        hypothetical + margins + gap * (entries.length - 1) > space
       ) {
         seen.add('a minimum turns a grow into a shrink');
       }
@@ -354,6 +356,34 @@ describe('what a row reports it can be squeezed to', () => {
         expect(used(least - 1)).toBeGreaterThan(least - 1);
       }
     }
+  });
+
+  it('should count a factor that is never frozen, whatever it holds', () => {
+    // a basis of nothing has a weight of nothing, so a spacer's factor stays in the sum
+    // for good and is what lets the whole overflow come back: this row fits in 0
+    const spacer = box({ 'flex-basis': '0', 'flex-grow': '1', height: '1' });
+    expect(minimum(spacer, shrinker('0.5', '30'))).toBe(0);
+    const row = box({ 'flex-direction': 'row' }, spacer, shrinker('0.5', '30'));
+    expect(layoutTree(row, { height: 1, width: 5 }).children.map((c) => c.box.width)).toEqual([
+      0, 5,
+    ]);
+  });
+
+  it('should not apply the fraction where a basis is past its own maximum', () => {
+    // the overflow is taken of the bases, 40 here, so 0.9 of it is more than the line
+    // needs: this fits in 15 as [10, 5], below the 20 its hypothetical sizes add up to
+    const tree = (): LayoutNode =>
+      box(
+        { 'flex-direction': 'row' },
+        shrinker('0.5', '30', { 'max-width': '10' }),
+        shrinker('0.4', '10')
+      );
+    const least = measureSubtree(tree(), 100).minWidth as number;
+    const used = layoutTree(tree(), { height: 1, width: 15 })
+      .children.map((c) => c.box.width)
+      .reduce((a, b) => a + b, 0);
+    expect(used).toBeLessThanOrEqual(15);
+    expect(least).toBeLessThanOrEqual(15);
   });
 
   it('should leave what a grower contributes alone, whatever its factor', () => {

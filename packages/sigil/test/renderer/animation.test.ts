@@ -245,9 +245,10 @@ describe('a transition through the frame loop', () => {
     // the factor is a number like any other, so a transition walks it from 0 to 1, and
     // a fraction of one hands out that fraction of the free space (SIG-393). Eleven
     // cells are free beside the one-cell label, so at a quarter, a half and three
-    // quarters the box is two, five and eight cells wide -- where it used to hold at
-    // nothing until the factor reached one and take the lot at the last frame. Read off
-    // where the label lands, which is what a viewer sees
+    // quarters the box is two, five and eight cells wide -- where any factor above zero used
+    // to take the lot at the first frame. That is the SIG-393 rule reached through the frame
+    // loop, kept by SIG-775 through the rewritten resolution. Read off where the label
+    // lands, which is what a viewer sees
     const h = harness(12, 1);
     const cascade = sheets(`
       box { height: 1 }
