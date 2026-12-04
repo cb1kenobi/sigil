@@ -10214,7 +10214,12 @@ does.
   the end of a chunk is not text and does not open a line, which is what stops a CRLF cut
   between its halves drawing a blank row for the moment between them.
 
-  **What it re-reads is the open line, once per change, and nothing else.** `retract()`
+  **What it re-reads is the open line, once per change, and nothing else.** That is the
+  line's whole length each time, so one line of megabytes written in 1 KB chunks is
+  quadratic -- 7 s for 2 MB, against 5 ms in one chunk (measured in review) -- and is a
+  limit rather than a defect: the work a pager promises is for the lines that arrived,
+  and a stream that never sends a newline has one line. A `\r` progress bar is that
+  stream, since a lone `\r` is not a break. `retract()`
   takes the last line out of every structure -- the lines, the classes, the first-row
   table, the shown list, the rows, the matches and `byLine` -- which are all tails, so
   each is a pop, and `add()` puts the new text back through the same path `append()`
@@ -10248,14 +10253,18 @@ does.
   rows are acted on wants `ListView` -- and a caller that wants to copy or open the line
   under a cursor is the thing that would change it.
 
-  **Twelve sabotages, ten caught the first time and the other two told something.** Not
+  **Fourteen sabotages, ten caught the first time and the other four told something.** Not
   taking the open line back out at all; leaving its matches in; leaving it in the shown
   list, in the classes, and in the rows; `append()` not closing an open line; a trailing
   `\r` kept as text; the current match not kept; the cap's `resume()` taken out; and the
   feed not ending an open line when a file rotates. The eleventh, an early return for a chunk
   that changes nothing, survived: the screen is the same either way, so the test now counts
   the calls to `accept` over a `write('\r')`. The twelfth was the escape hold-back, which
-  survived because `strip()` already did what it was for, and is gone.
+  survived because `strip()` already did what it was for, and is gone. Review found two more that survived: the re-anchor of a
+  paused reader past the end of a line that came out shorter, which needs a draw before it
+  is seen (`following` read true after one, with a filter hiding the open line), and
+  `byLine.delete()`, which needs an earlier match so that the index it clears is not
+  rebuilt from zero. Each has a test now.
 
   **Twenty-one sabotages, twenty caught after five tests were added, and one that
   cannot be.** A trim that keeps the rows', the shown list's, the first-row table's or

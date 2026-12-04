@@ -1052,6 +1052,37 @@ describe('a pager over a document that grows', () => {
       expect(pager.following).to.equal(false);
     });
 
+    it('should leave a paused reader paused when the open line they were on the end of is hidden', () => {
+      const { pager, key, draw } = growing(
+        { accept: (line) => !line.includes('x'), tail: true },
+        20
+      );
+      pager.write('ab');
+      draw();
+      key('G');
+      key('F');
+      expect(pager.following).to.equal(false);
+      pager.write('x');
+      expect(pager.shownCount).to.equal(20);
+      draw();
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should not highlight a stale match when the open line has fewer matches as it grows', () => {
+      const { pager, draw } = empty({ search: 'regex' }, 40);
+      pager.search('a(?!b)');
+      pager.write('a\nxa a');
+      expect(pager.matchCount).to.equal(3);
+      pager.write('b');
+      expect(pager.matchCount).to.equal(2);
+      pager.write('\nxxxa');
+      expect(pager.matchCount).to.equal(3);
+      // the second line holds one match, at column one, and the third one at column three:
+      // the second must not be drawn with the third's
+      const second = draw(40, 1)[1] as string;
+      expect(second.split(`${ESC}[27m`).length - 1).to.equal(1);
+    });
+
     it('should refuse what is not a string', () => {
       const { pager } = empty();
       expect(() => pager.write(5 as unknown as string)).to.throw(TypeError);

@@ -96,7 +96,7 @@ export function acceptLine(
     LEVELS.indexOf(levelOf(text)) >= least && (source === undefined || sourceOf(text) === source);
 }
 
-/** Where log lines come from: whatever arrived since the last read. */
+/** Where the file's text comes from: whatever arrived since the last read. */
 export interface LogFeed {
   /** What the log's title calls it: the file's own name. */
   readonly name: string;
@@ -152,7 +152,8 @@ export function fileFeed(path: string): LogFeed {
           text += decoder.decode(chunk.subarray(0, n), { stream: true });
         }
         if (text !== '') {
-          open = !text.endsWith('\n');
+          // the pager does not count a `\r` at the end as text, so neither does this
+          open = !/\n\r?$/.test(text);
         }
         return text;
       } finally {

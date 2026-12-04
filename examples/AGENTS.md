@@ -944,9 +944,10 @@ screen of code.
   level (`sourceOf()` in `src/logs.ts`). The pattern is **the cluster's exact format**,
   clock and padded level included: a file's `2026-11-10T09:00:00Z INFO starting` also
   has a word after its level, and it is not a pod, so a file line has no source and
-  `l` over a file shows nothing, as it did. `LogLine.source` and `id` are still what a
-  feed makes and a test reads; nothing reads them in the view. Changing the feeds to
-  return strings was refused as churn in `cluster.ts` for no reader.
+  `l` over a file shows nothing, as it did. `LogLine.source` and `id` are still what the
+  cluster makes and a test reads; nothing reads them in the view. The file feed returns
+  text since SIG-805, because the pager draws a half line and a `LogLine` is a whole one;
+  the cluster's stayed, for no reader.
 - **Following is the pager's `tail`, on one `State`.** The log holds `following` as a
   `State` and hands it over as `tail`. The pager writes it as the reader scrolls and
   hears it when the app writes `true`; `F` is the pager's. That was a `ListView` `tail`

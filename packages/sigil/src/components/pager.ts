@@ -329,7 +329,9 @@ export interface Pager {
    * Only the open line is read again. It is folded, run through `accept` and the `&`
    * filter, asked of `lineClass` and searched afresh each time it changes, since what
    * a filter, a class or a search says of `ERR` is not what it says of `ERROR`; the
-   * lines before it are not touched, which is what `append()` already promises. An
+   * lines before it are not touched, which is what `append()` already promises. What that
+   * costs is the open line's length, once per chunk, so a single line of megabytes written
+   * in small chunks is quadratic: a stream with no newlines is better written whole. An
    * escape sequence cut between two chunks is stripped as far as it got, as `strip()` does
    * for one that never ends, so it is never on the screen as `[3`.
    * Where a search has stopped at `MAX_MATCHES` the open line is part of what was
@@ -339,8 +341,8 @@ export interface Pager {
    * writer that sends chunks and one that sends lines can share a pager.
    *
    * @param chunk - Raw text: any number of lines and a part of one. An empty string
-   *   changes nothing. `\r\n` is one break, and a `\r` at the very end of a chunk waits
-   *   for the `\n` that may follow.
+   *   changes nothing. `\r\n` is one break, and a `\r` at the very end of a chunk is
+   *   not text: it is the first half of a break the next chunk may finish.
    */
   write(chunk: string): void;
 }
@@ -1669,8 +1671,10 @@ export function createPager(opts: PagerOptions): Pager {
     const popped = retract();
     openRaw = rest === '' ? undefined : rest;
     add(added, { popped, was });
-    // a line that is shorter than the one it replaces -- the open line grew a
-    // grapheme that folds differently -- must not leave a reader past the end
+    // a line that is shorter than the one it replaces -- one that a filter or `accept`
+    // now hides, or a fold that came out in fewer rows -- must not leave a reader past the
+    // end: the box would clamp them at the next layout and hear that as the end, resuming
+    // a follow they had paused
     if (!following() && top() > maxTop()) {
       reanchor(maxTop());
     }

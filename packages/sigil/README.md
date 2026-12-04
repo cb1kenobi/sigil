@@ -8111,7 +8111,15 @@ log.describe(input);
 stream.on('line', (line) => log.append(line));
 ```
 
-A stream that hands over chunks rather than lines is `write()`'s: `stream.on('data', (chunk) => log.write(chunk))`. A chunk is split on its newlines, and what follows the last one is an **open** line, drawn as the last line now and replaced as more of it arrives, until a newline ends it -- so a writer caught half way through a line is shown as far as it got, and nothing has to hold the part until the rest comes. Only the open line is read again (`lineClass`, `accept`, `&` and an active search each run on its new text, with the same `index`), the lines before it are not, and an escape sequence cut between two chunks stays off the screen until it is whole. `append()` adds whole lines and ends an open one first.
+A stream that hands over chunks rather than lines is `write()`'s:
+`stream.on('data', (chunk) => log.write(chunk))`. A chunk is split on its newlines, and what
+follows the last one is an **open** line, drawn as the last line now and replaced as more of
+it arrives, until a newline ends it -- so a writer caught half way through a line is shown
+as far as it got, and nothing has to hold the part until the rest comes. Only the open line
+is read again (`lineClass`, `accept`, `&` and an active search each run on its new text, with
+the same `index`), and the lines before it are not; an escape sequence cut between two
+chunks is never drawn as its front half. A very long line written in small chunks costs its
+length each time. `append()` adds whole lines and ends an open one first.
 
 `tail` is the scroll box's: while the view is at the end, an append keeps the end
 in view; scrolling up pauses it, reaching the end resumes, and `F` toggles it. The
