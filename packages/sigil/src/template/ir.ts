@@ -155,6 +155,7 @@ export interface IRSlot {
   readonly value: unknown;
 }
 
+/** One node of a template: an element, a slot for a dynamic value, or a run of text. */
 export type IRNode = IRElement | IRSlot | IRText;
 
 /** The three host types. Everything else is a component. */

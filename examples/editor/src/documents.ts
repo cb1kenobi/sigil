@@ -100,6 +100,14 @@ export function createDoc(path: string, text: string): Doc {
  * @returns The count, or 0 while the two ends are one place.
  */
 export function selectedCharacters(text: string, selection: TextAreaSelection): number {
+  // nothing is selected for most keys, and reading the text is a pass over all of
+  // it: a 50,000-line file was 8 ms a key for the footer's count of nothing
+  if (
+    selection.anchor.line === selection.caret.line &&
+    selection.anchor.col === selection.caret.col
+  ) {
+    return 0;
+  }
   const lines = pastedBlock(text).split('\n');
   // a place the text no longer has is the nearest one, as the area reads it
   const near = (at: TextAreaCaret): TextAreaCaret => {

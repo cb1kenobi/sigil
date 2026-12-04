@@ -21,7 +21,7 @@ export class TypeScriptError extends Error {
  * @returns JavaScript, the same length, with every character where it was.
  * @throws {TypeScriptError} For syntax the stripper cannot erase -- an `enum`, a
  *   namespace with a body, a parameter property.
- * @throws {SyntaxError} For a line that is not TypeScript.
+ * @throws {SyntaxError} For a line that is not TypeScript, with the stripper's error as its `cause`.
  */
 export function strip(code: string): string {
   quietExperimental();
@@ -37,7 +37,8 @@ export function strip(code: string): string {
       );
     }
     if (name === 'ERR_INVALID_TYPESCRIPT_SYNTAX') {
-      throw new SyntaxError(message);
+      // the stripper's own error is kept: its stack is the one place it says where
+      throw new SyntaxError(message, { cause: error });
     }
     throw error;
   }

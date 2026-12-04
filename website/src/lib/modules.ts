@@ -36,10 +36,10 @@
  *   page cannot list one that is gone.
  *
  * What is here is the grouping, the title, and one sentence, which is what the
- * index, a search result and the page's own lede say. A subpath the README has
- * no section for (`renderer`, `error-handler`) is documented by its module
- * comment and its exports until somebody writes one, and the page says so by
- * having nothing else on it.
+ * index, a search result and the page's own lede say. A module with no README
+ * section (an empty `readme`) is documented by its module comment and its exports,
+ * and a second subpath on a page with no section of its own has its module comment
+ * under its exports; every module has one today.
  *
  * Imported by the client (the sidebar), so nothing here reads a file.
  */
@@ -224,7 +224,7 @@ export const MODULES: readonly ModuleEntry[] = [
     subpaths: ['renderer'],
     description:
       'Components, effects and the frame loop: where signals, elements, style, layout and the canvas become one thing.',
-    readme: [],
+    readme: ['`sigil/renderer`'],
   },
   {
     slug: 'terminal',
@@ -288,6 +288,7 @@ export const MODULES: readonly ModuleEntry[] = [
     description:
       'Render an error, set the exit code, and tell a failure the app reports on purpose from a crash.',
     readme: [
+      '`sigil/error-handler`',
       '`errorHandler`, `renderError`, `errorExitCode`, `errorMessage`',
       '`CLIError` and `UsageError`',
     ],
@@ -323,7 +324,7 @@ export const MODULES: readonly ModuleEntry[] = [
     subpaths: ['i18n', 'i18n-keys'],
     description:
       'Translation: the __ tag, plurals, the locale chain and catalogs, with the English as the key.',
-    readme: ['`sigil/i18n`', 'Translating'],
+    readme: ['`sigil/i18n`', '`sigil/i18n-keys`', 'Translating'],
   },
   {
     slug: 'testing',

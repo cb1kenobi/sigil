@@ -55,6 +55,10 @@ export interface HelpTarget {
   schema?: Schema;
 }
 
+/**
+ * What the help screen takes: the program's name, the width, and the gap, indent and label width
+ * of its lists.
+ */
 export interface HelpOptions extends StyledOptions {
   /** The columns between a label and its description. Defaults to 2. */
   gap?: number;

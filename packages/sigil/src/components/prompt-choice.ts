@@ -7,6 +7,10 @@
  * choice reads its value, and nothing else a prompt does -- imported the whole
  * prompt and input stack to draw one. `prompt.ts` re-exports every name it moved,
  * so none changed and `PROMPT_SYMBOLS` is one frozen object from either path.
+ *
+ * `listWindow()` joined them (SIG-774): which rows of a list are on screen is the same
+ * kind of arithmetic, and the REPL draws its completions through it without asking
+ * anything of a prompt.
  */
 
 /** A choice offered by `select()` and `multiselect()`. */
@@ -148,4 +152,37 @@ export function promptValue<T>(choice: Choice<T>): T {
 export function promptSameValue(a: unknown, b: unknown): boolean {
   // `Object.is()` for `NaN`, and `===` for the zeroes it tells apart
   return a === b || Object.is(a, b);
+}
+
+/**
+ * Which rows are on screen, keeping the active one among them.
+ *
+ * A canvas is a fixed number of rows and what does not fit is clipped, where the
+ * live region wrote every line and let the terminal scroll -- which was broken in
+ * its own way, since the repaint then walked the cursor up into the log. So a
+ * list longer than the screen shows a window of itself and the window follows the
+ * highlight, which is what every prompt library does and what stops an arrow key
+ * moving a cursor nobody can see.
+ *
+ * Kept as the smallest move rather than as stored scroll state: the only thing
+ * that has to be true is that `active` is on screen, and recomputing it from
+ * `active` alone means nothing to keep in agreement.
+ *
+ * @param count - How many choices there are.
+ * @param active - Which is highlighted.
+ * @param room - How many rows the list may take.
+ * @param from - Where the window starts now.
+ * @returns Where it starts next.
+ */
+export function listWindow(count: number, active: number, room: number, from: number): number {
+  const visible = Math.max(1, Math.min(room, count));
+  const start = Math.min(Math.max(0, from), Math.max(0, count - visible));
+
+  if (active < start) {
+    return active;
+  }
+  if (active >= start + visible) {
+    return active - visible + 1;
+  }
+  return start;
 }

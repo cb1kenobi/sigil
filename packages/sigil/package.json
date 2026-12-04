@@ -49,6 +49,10 @@
       "types": "./dist/components.d.mts",
       "default": "./dist/components.mjs"
     },
+    "./components/accessible": {
+      "types": "./dist/components/accessible.d.mts",
+      "default": "./dist/components/accessible.mjs"
+    },
     "./components/autocomplete": {
       "types": "./dist/components/autocomplete.d.mts",
       "default": "./dist/components/autocomplete.mjs"
@@ -293,6 +297,10 @@
       "types": "./dist/components/prompt.d.mts",
       "default": "./dist/components/prompt.mjs"
     },
+    "./components/prompt-back": {
+      "types": "./dist/components/prompt-back.d.mts",
+      "default": "./dist/components/prompt-back.mjs"
+    },
     "./components/prompt-choice": {
       "types": "./dist/components/prompt-choice.d.mts",
       "default": "./dist/components/prompt-choice.mjs"
@@ -300,6 +308,10 @@
     "./components/prompt-error": {
       "types": "./dist/components/prompt-error.d.mts",
       "default": "./dist/components/prompt-error.mjs"
+    },
+    "./components/prompt-keys": {
+      "types": "./dist/components/prompt-keys.d.mts",
+      "default": "./dist/components/prompt-keys.mjs"
     },
     "./components/qrcode": {
       "types": "./dist/components/qrcode.d.mts",
@@ -392,6 +404,10 @@
     "./components/tree": {
       "types": "./dist/components/tree.d.mts",
       "default": "./dist/components/tree.mjs"
+    },
+    "./components/tree-choice": {
+      "types": "./dist/components/tree-choice.d.mts",
+      "default": "./dist/components/tree-choice.mjs"
     },
     "./components/tree-list-view": {
       "types": "./dist/components/tree-list-view.d.mts",

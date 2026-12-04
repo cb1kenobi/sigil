@@ -797,6 +797,10 @@ export function unowned<T>(fn: () => T): T {
   }
 }
 
+/**
+ * Runs a function now and again whenever a signal it read changes, and returns a function that
+ * stops it.
+ */
 export function effect(fn: () => void | (() => void), options?: EffectOptions): () => void {
   return defaultEffects.effect(fn, options);
 }

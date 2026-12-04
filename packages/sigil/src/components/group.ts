@@ -4,7 +4,8 @@ import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js
 import { type StyledOptions, themedCascade } from '../theme/index.js';
 import { colorLevelOf } from './color-level.js';
 import { mountLevel } from './mount.js';
-import { PromptBack, PromptError } from './prompt.js';
+import { PromptBack } from './prompt-back.js';
+import { PromptError } from './prompt-error.js';
 
 /**
  * Whether something a prompt rejected with is a person leaving.

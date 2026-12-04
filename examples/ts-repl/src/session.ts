@@ -9,8 +9,15 @@
 
 import { lift } from './lift.ts';
 import { quietExperimental } from './quiet.ts';
-import { describe, kind, properties, resolve } from './runtime.ts';
-import { bodyOf, declarations, declaredNames, lexicalNames, scan } from './scan.ts';
+import { describe, kind, properties, resolve, walk } from './runtime.ts';
+import {
+  bodyOf,
+  declarations,
+  declaredNames,
+  lexicalNames,
+  literalEndingAt,
+  scan,
+} from './scan.ts';
 import { strip, TypeScriptError } from './strip.ts';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -100,6 +107,11 @@ interface Reference {
   readonly from: number;
   /** Where it ends. */
   readonly to: number;
+  /**
+   * A primitive literal the chain starts from -- `'abc'.` or `(42).` -- where it starts and a
+   * value of its kind, with the chain only the names after it. There is no name to look up.
+   */
+  readonly literal?: { readonly start: number; readonly value: unknown };
   /** What is typed of it. */
   readonly word: string;
 }
@@ -112,7 +124,8 @@ interface Reference {
  * @param whole - Whether the name is read through to its end, which the footer wants
  *   for the name the caret is in and completion does not.
  * @returns The reference, or `undefined` where the caret is not at a name: inside a
- *   string, after something that is not a chain of names, such as `foo().`.
+ *   string, after something that is not a chain of names or a primitive literal, such as
+ *   `foo().`.
  */
 export function referenceAt(line: string, cursor: number, whole = false): Reference | undefined {
   let from = cursor;
@@ -136,13 +149,18 @@ export function referenceAt(line: string, cursor: number, whole = false): Refere
   const chain: string[] = [];
   let at = from;
   while (line.charAt(at - 1) === '.') {
-    // a spread, `...rest`, is not a member access
-    if (line.charAt(at - 2) === '.') {
-      return chain.length === 0 ? { chain: [], from, to, word } : undefined;
-    }
     let end = at - 1;
     if (line.charAt(end - 1) === '?') {
       end--;
+    }
+    // a literal is asked before a spread, since `42..` is a number and then a dot
+    const literal = literalEndingAt(line, end);
+    if (literal !== undefined) {
+      return { chain, from, literal, to, word };
+    }
+    // a spread, `...rest`, is not a member access
+    if (line.charAt(at - 2) === '.') {
+      return chain.length === 0 ? { chain: [], from, to, word } : undefined;
     }
     let start = end;
     while (start > 0 && IDENT.test(line.charAt(start - 1))) {
@@ -160,6 +178,31 @@ export function referenceAt(line: string, cursor: number, whole = false): Refere
     return undefined;
   }
   return { chain, from, to, word };
+}
+
+/**
+ * The types out of a line, where a line that starts with a brace may be an object.
+ *
+ * The stripper reads a brace as a block, which an object with two properties is not, and
+ * `compile()` reads `{ a: 1, b: 2 }` as the object it is -- once it has got past this. So a
+ * line that does not strip is stripped again in parentheses, which keeps every character
+ * where it was.
+ *
+ * @param code - A line.
+ */
+function stripLine(code: string): string {
+  try {
+    return strip(code);
+  } catch (error) {
+    if (!(error instanceof SyntaxError) || !code.trimStart().startsWith('{')) {
+      throw error;
+    }
+    try {
+      return strip(`(${code}\n)`).slice(1, code.length + 1);
+    } catch {
+      throw error;
+    }
+  }
 }
 
 /** What `createSession()` takes. */
@@ -205,6 +248,7 @@ export function createSession(options: SessionOptions = {}): Session {
   let context: vm.Context;
   let passthrough: Map<string, () => unknown>;
   let global: object;
+  let wrap: (value: unknown) => object;
   let lexical: Set<string>;
   let shadowing: Set<string>;
 
@@ -266,6 +310,9 @@ export function createSession(options: SessionOptions = {}): Session {
     context = vm.createContext(sandbox, { name: 'repl' });
     // captured once: a program can rebind the name, and nothing here asks it again
     global = vm.runInContext('globalThis', context) as object;
+    // and `Object` of the context's own, for a literal: it wraps in the context's `String` and so
+    // on, which a program may have added to, where the host's would not
+    wrap = vm.runInContext('Object', context) as (value: unknown) => object;
     vm.runInContext('var global = globalThis', context);
   }
   reset();
@@ -305,8 +352,7 @@ export function createSession(options: SessionOptions = {}): Session {
     const body = js.replace(/[\s;]+$/, '');
     const asynchronous = (): { async: vm.Script } | undefined => {
       for (const make of [
-        ...(declaresFunction ? [] : [() => `(async () => (\n${body}\n))()`]),
-        // a nested pattern is refused by `lift()`, and that is the error to show
+        ...(declaresFunction ? [] : [() => `(async () => ({ value: (\n${body}\n) }))()`]),
         () => `(async () => {\n${lift(js)}\n})()`,
       ]) {
         const source = make();
@@ -350,11 +396,11 @@ export function createSession(options: SessionOptions = {}): Session {
       if (reference === undefined) {
         return undefined;
       }
-      const { chain, from, word } = reference;
+      const { chain, from, literal, word } = reference;
       // reading to the end of the name it is in, so that what is under the caret is replaced
       const to = referenceAt(line, cursor, true)?.to ?? cursor;
       let names: Suggestion[];
-      if (chain.length === 0) {
+      if (chain.length === 0 && literal === undefined) {
         if (word === '') {
           // a popup on every space would be noise: a name is asked for by typing one
           return undefined;
@@ -368,7 +414,7 @@ export function createSession(options: SessionOptions = {}): Session {
           ...KEYWORDS.map((label) => ({ hint: 'keyword', label })),
         ].filter((n) => !seen.has(n.label) && seen.add(n.label));
       } else {
-        const found = resolve(global, context, chain, passthrough, shadowing);
+        const found = lookup(reference, chain);
         if (!found.found) {
           return undefined;
         }
@@ -401,8 +447,11 @@ export function createSession(options: SessionOptions = {}): Session {
       if (word === '' || cursor < reference.from) {
         return undefined;
       }
-      const found = resolve(global, context, names, passthrough, shadowing);
-      const expression = names.join('.');
+      const found = lookup(reference, names);
+      const expression =
+        reference.literal === undefined
+          ? names.join('.')
+          : line.slice(reference.literal.start, reference.to);
       if (!found.found) {
         return found.getter ? { description: 'getter, not read', expression } : undefined;
       }
@@ -412,7 +461,7 @@ export function createSession(options: SessionOptions = {}): Session {
     reset,
 
     async run(code) {
-      const js = strip(code);
+      const js = stripLine(code);
       const script = compile(js);
       lexical = new Set([...lexical, ...declaredNames(js)]);
       const run = (s: vm.Script): unknown => s.runInContext(context, { breakOnSigint: true });
@@ -420,7 +469,10 @@ export function createSession(options: SessionOptions = {}): Session {
       // to wait for: returned from an async function it would be adopted, and one that never
       // settles would end the process
       if ('async' in script) {
-        return { value: await run(script.async) };
+        // a line with no value to return comes back with none
+        return (
+          ((await run(script.async)) as { value: unknown } | undefined) ?? { value: undefined }
+        );
       }
       const value = run(script);
       // only a line that ran: one that failed may not have declared what it names
@@ -428,6 +480,13 @@ export function createSession(options: SessionOptions = {}): Session {
       return { value };
     },
   };
+
+  /** Where a reference's names lead: off a literal's stand-in, or from the context. */
+  function lookup(reference: Reference, names: readonly string[]): ReturnType<typeof resolve> {
+    return reference.literal === undefined
+      ? resolve(global, context, names, passthrough, shadowing)
+      : walk({ found: true, value: wrap(reference.literal.value) }, names);
+  }
 
   /** What a name the program declared is, for the popup. */
   function hintOfName(name: string): string {

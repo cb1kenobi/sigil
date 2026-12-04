@@ -25,6 +25,10 @@ import { Computed, State, untrack } from './graph.js';
 /** Makes the effect a resource runs its loads from. Both `effect()` and the renderer's `createEffect()` fit. */
 export type MakeEffect = (fn: () => () => void) => () => void;
 
+/**
+ * What `resource()` takes: the effect its loads run from, how two keys compare, and the value to
+ * hold before the first load settles.
+ */
 export interface ResourceOptions<K, V> {
   /**
    * Makes the effect the loads run from. Defaults to `effect()` from this module,

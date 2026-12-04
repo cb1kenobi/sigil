@@ -35,6 +35,10 @@ import { DEFAULT_STYLE, LINK_OFF, RESET, type Style, StyleTable, transition } fr
  */
 const GAP = 4;
 
+/**
+ * What the canvas diff takes: the style table both grids were painted with, and whether to repaint
+ * every cell.
+ */
 export interface DiffOptions {
   /**
    * Ignore the previous frame and repaint every cell.

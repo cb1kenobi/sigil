@@ -51,6 +51,7 @@ examples on GitHub (`cb1kenobi/sigil`).
 | Show a spinner, a bar or a table | `@ttylabs/sigil/components/spinner`, `/progress`, ... | [`sigil/components`](../../README.md#sigilcomponents)                                                                     |
 | Build a full-screen app          | `@ttylabs/sigil/app`, `/element`, `/renderer`         | [Full-screen apps](#full-screen-apps), [docs/full-screen-apps.md](../../docs/full-screen-apps.md)                         |
 | State and effects                | `@ttylabs/sigil/signals`, `/renderer`                 | [State and effects](#state-and-effects), [`sigil/signals`](../../README.md#sigilsignals)                                  |
+| Build and validate a form        | `@ttylabs/sigil/form`                                 | [`sigil/form`](../../README.md#sigilform)                                                                                 |
 | Styling and themes               | a stylesheet string, `@ttylabs/sigil/themes`          | [The stylesheet](../../docs/full-screen-apps.md#the-stylesheet), [`sigil/themes`](../../README.md#sigilthemes)            |
 | Read and write config files      | `@ttylabs/sigil/config`, `@ttylabs/sigil/paths`       | [Config files](#config-files), [Config files](../../README.md#config-files)                                               |
 | Translate messages               | `@ttylabs/sigil/i18n`                                 | [Translating](../../README.md#translating)                                                                                |

@@ -193,6 +193,10 @@ export interface FrameStats {
 /** Called at the top of every frame, before the effects run. */
 export type FrameHandler = (stats: FrameStats | undefined) => void;
 
+/**
+ * What `render()` takes: the backend frames go to, the stylesheets, the colour level and scheme,
+ * and the frame rate.
+ */
 export interface RenderOptions {
   /**
    * Where frames go. Defaults to an inline canvas that follows its content.
@@ -343,6 +347,7 @@ export interface RenderOptions {
   terminal?: Terminal;
 }
 
+/** A mounted component: the frame loop that keeps its canvas current, and what stops it. */
 export interface Renderer {
   /**
    * Whether anything is mid-transition or mid-animation.

@@ -135,6 +135,10 @@ export const watched: unique symbol = Symbol('Signal.subtle.watched');
 /** Option key for the callback fired when a signal loses its last watcher. */
 export const unwatched: unique symbol = Symbol('Signal.subtle.unwatched');
 
+/**
+ * What a signal is made with: how two values compare, and what to run when it gains its first
+ * watcher or loses its last.
+ */
 export interface SignalOptions<T> {
   /**
    * Whether two values count as the same, and so whether dependents re-run.

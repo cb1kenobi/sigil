@@ -78,30 +78,66 @@ it; Alt-Backspace still deletes a word.
 
 ## What it costs
 
-Typing, measured on arm64 macOS as of this change: a key into the text area and
-the frame that draws it, the median of forty, at 160 by 45. Opening is reading
-the file and drawing its first frame. The Markdown rows have the preview showing,
-and were measured again for SIG-468; the rest are SIG-296's.
+Typing, measured as of SIG-843: a key into the text area and the frame that draws
+it, the median of forty, at 160 by 45 -- a key is fed in and a frame forced, so the
+time around it is the whole cost. Opening is Enter on the file in the tree until
+its tab is drawn: reading the file and its first frame. The Markdown rows have the
+preview showing. `scripts/measure.ts` prints these figures for one pass, and the paragraph after
+the table says what it was made of and how the three passes became one.
 
-| File                                      | Open   | A key   |
-| ----------------------------------------- | ------ | ------- |
-| TypeScript, 100 lines                     | 12 ms  | 1.7 ms  |
-| TypeScript, 5,000 lines                   | 11 ms  | 4.5 ms  |
-| TypeScript, 50,000 lines (3.3 MB)         | 40 ms  | 29.5 ms |
-| The same 50,000 lines as `.txt`           | 11 ms  | 2.3 ms  |
-| Markdown, 2 kB (this repository's README) | 21 ms  | 5.3 ms  |
-| Markdown, 51 kB                           | 34 ms  | 8.4 ms  |
-| Markdown, 136 kB                          | 40 ms  | 11 ms   |
-| Markdown, 255 kB                          | 43 ms  | 14.6 ms |
-| Markdown, 919 kB                          | 100 ms | 38.7 ms |
-| Markdown, 1.3 MB                          | 120 ms | 51 ms   |
+| File                                      | Open   | A key  |
+| ----------------------------------------- | ------ | ------ |
+| TypeScript, 100 lines                     | 7 ms   | 1.1 ms |
+| TypeScript, 5,000 lines                   | 12 ms  | 1.2 ms |
+| TypeScript, 50,000 lines (1.9 MB)         | 51 ms  | 2.3 ms |
+| The same 50,000 lines as `.txt`           | 14 ms  | 2.6 ms |
+| Markdown, 2 kB (this repository's README) | 22 ms  | 5.4 ms |
+| Markdown, 51 kB                           | 31 ms  | 8.8 ms |
+| Markdown, 136 kB                          | 37 ms  | 11 ms  |
+| Markdown, 255 kB                          | 48 ms  | 15 ms  |
+| Markdown, 919 kB                          | 89 ms  | 44 ms  |
+| Markdown, 1.3 MB                          | 115 ms | 59 ms  |
 
-The cost that dominated a source file is named rather than worked around. A
-highlighted 50,000-line file spent nearly all of its 29.5 ms highlighting the
-whole value again, which the plain-text line beside it shows; that was before
-SIG-382, and the text area now lexes only the lines an edit changed for
-TypeScript, JavaScript, JSON, the shell (SIG-848), YAML and a diff -- the table is as
-it was measured, and Markdown files are still read whole.
+Made on node 24.18.0, arm64 macOS 27.2.1 on an M5 Pro (18 cores), **not on a quiet
+machine**: other agents were running test suites throughout, and the load average
+read 3 to 11. Each row is a process of its own, five runs of forty keys, and the
+table is the median of three such passes. The runs agreed more than the load
+suggests: a row's key figure moved by 0.1 ms from pass to pass for the TypeScript
+rows and by up to a millisecond for Markdown (the 51 kB row, 8.8 to 9.9 ms, was the
+widest), and opening moved by up to 4 ms. Take them as good to about 10%, and read
+a smaller difference than that as noise.
+
+The files are this repository's own, so that nothing is committed to measure: the
+TypeScript is `packages/sigil/src` end to end, without declaration files and without
+any line over 200 characters, cut at 100, 5,000 and 50,000 lines (its lines are
+shorter than a hand-written file's, which is why 50,000 of them are 1.9 MB), and the Markdown is the repository's decision files and the runtime's
+README, cut at a block near each size. Earlier versions of this table were measured
+over other files, so the 50,000-line row is not comparable with the 3.3 MB one it
+replaces, and a Markdown row differs from the SIG-468 figure for the file it
+borrowed its size from by up to 15% at the two largest sizes, which is a different
+document as much as a different afternoon. The caret is at the top and the key is
+`x`; typing in the middle or at the end of the 50,000-line file, and at colour levels
+0 and 3, measured the same to within 0.4 ms, before the change the last paragraph
+is about.
+
+What a key costs in a long file is what is left once nothing is lexed again. A
+highlighted 50,000-line file spent nearly all of 29.5 ms highlighting the whole
+value again, which the plain-text line beside it showed, and the text area now lexes
+only the lines an edit changed for TypeScript, JavaScript, JSON, the shell (SIG-848),
+YAML and a diff (SIG-382): a highlighted file is within noise of the same file as
+text, and what both pay is the area's own work on a value of that length. Putting the
+whole value through `highlightCode()` again, which is what `highlight` did with a
+function that carries no `lines`, was 33 ms a key over these 1.9 MB, with the selection count
+below still in it, so the incremental path is about 30 ms of a key and not a rounding. Opening is the
+other half: the first lex of a file is read whole, and is the 37 ms between the two
+50,000-line rows. Markdown files are still read whole.
+
+Most of the 8 ms a key cost in that file before this change was neither of those.
+The footer's count of what is selected joined and split the whole value on every key
+to answer 0, so a 50,000-line file was 7.8 ms a key as TypeScript and 8.2 ms as
+text; it returns 0 without reading the text while the selection has one place, which
+its call site always said it did, and that is the 2.3 and 2.6 above. The Markdown
+rows had it too, about 2 ms at the largest, and were measured again without it.
 
 A preview used to cost what its element count cost, on every key and not only when
 it was rebuilt, because a frame lays the whole tree out again once a text in it
@@ -114,17 +150,18 @@ the preview says it is too long instead.
 
 ## Layout
 
-| File                | What it is                                                                  |
-| ------------------- | --------------------------------------------------------------------------- |
-| `src/index.ts`      | The schema `sigil build` compiles: `[dir]`, `--mouse`, and `runApp()`       |
-| `src/root.tsx`      | `App`: the tree, the tabs and the areas, the preview, the footer, the sheet |
-| `src/editor.ts`     | Everything but the tree: documents, areas, saving, dialogs and keys         |
-| `src/documents.ts`  | A document: its text, what was saved, dirty, its tab label                  |
-| `src/palette.ts`    | The command palette, in a dialog                                            |
-| `src/go-to-line.ts` | The dialog that asks Go to line for a line number                           |
-| `src/preview.ts`    | The Markdown preview, a `MarkdownViewer`                                    |
-| `src/workspace.ts`  | `WorkspaceContext`: the directory, and reading and writing a file           |
-| `test/`             | The editor over a test terminal, against a directory each test makes        |
+| File                | What it is                                                                      |
+| ------------------- | ------------------------------------------------------------------------------- |
+| `src/index.ts`      | The schema `sigil build` compiles: `[dir]`, `--mouse`, and `runApp()`           |
+| `src/root.tsx`      | `App`: the tree, the tabs and the areas, the preview, the footer, the sheet     |
+| `src/editor.ts`     | Everything but the tree: documents, areas, saving, dialogs and keys             |
+| `src/documents.ts`  | A document: its text, what was saved, dirty, its tab label                      |
+| `src/palette.ts`    | The command palette, in a dialog                                                |
+| `src/go-to-line.ts` | The dialog that asks Go to line for a line number                               |
+| `src/preview.ts`    | The Markdown preview, a `MarkdownViewer`                                        |
+| `src/workspace.ts`  | `WorkspaceContext`: the directory, and reading and writing a file               |
+| `scripts/`          | `measure.ts`, which prints the cost table; `rows.ts` and `row.ts` are its files |
+| `test/`             | The editor over a test terminal, against a directory each test makes            |
 
 `App` takes no props. It reaches the router and `exit()` through `useApp()`, and
 the directory through `WorkspaceContext`, so `test/editor.test.ts` runs it with

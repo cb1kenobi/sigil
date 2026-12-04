@@ -30,6 +30,10 @@ export interface Definition {
   label: string;
 }
 
+/**
+ * How a list of labels and descriptions is laid out: the gap, the indent, and the widest a label
+ * may get.
+ */
 export interface ListOptions {
   /** The columns between the label and its description. */
   gap: number;

@@ -6,6 +6,10 @@
  */
 export type ColorLevel = 0 | 1 | 2 | 3;
 
+/**
+ * What colour detection reads: the environment, the platform, and the stream the output is bound
+ * for.
+ */
 export interface ColorSupportOptions {
   /** The environment to read. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;

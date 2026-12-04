@@ -474,8 +474,10 @@ function exportsSection(entry: ModuleEntry): string {
       out.push(`### \`${importPath(subpath)}\``, '');
     }
 
-    // the module's own words, for a subpath the page's prose is not about
-    const comment = at === 0 ? undefined : moduleComment(subpath);
+    // the module's own words, for a subpath the page's prose is not about: not one the
+    // README has a section for, which is then on the page already
+    const written = at === 0 || entry.readme.includes(`\`sigil/${subpath}\``);
+    const comment = written ? undefined : moduleComment(subpath);
     if (comment) {
       out.push(commentProse(comment, 4), '');
     }

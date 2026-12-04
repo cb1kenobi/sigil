@@ -13,7 +13,9 @@ import { CLIError } from './cli-error.js';
  * rendered in the reader's locale, and a script or a `beforeError` hook
  * branches on this instead.
  *
- * - `unknown-option`: an option nothing declared, with `allowUnknownOptions: false`.
+ * - `unknown-option`: an option nothing declared, with `allowUnknownOptions: false`,
+ *   or one that exists but is refused where it is typed (`completion --live` inside
+ *   a host's `commandLine()`).
  * - `unknown-command`: a command name that did not resolve, as in `help buidl`.
  * - `unexpected-argument`: a positional with nothing to take it.
  * - `extra-arguments`: what follows `--`, where that is not allowed.

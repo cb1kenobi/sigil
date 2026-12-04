@@ -20,7 +20,7 @@ import { adoptIntoRun, currentRun } from '../signals/effect.js';
 import { effect as defaultEffect, type EffectOptions, unowned, untrack } from '../signals/index.js';
 import { raise, refuseAsync } from '../signals/raise.js';
 
-/** What a component is: a function of props that builds one element. */
+/** What an owner runs when it is disposed: a function that undoes something a component set up. */
 export type Cleanup = () => void;
 
 /**

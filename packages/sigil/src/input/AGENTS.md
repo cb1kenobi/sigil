@@ -782,8 +782,9 @@ the entry it belongs to.
   and a `schedule` would have been a second way to say `timed`, which already is
   the rule `util/timed.ts` owns. The shape follows what the code read.
 
-  What stays in `createInput()` is deliberate and is the follow-up list rather
-  than an oversight: **the chunk reader** (`consume()`, `keys()`, the held tail and
+  What stayed in `createInput()` was deliberate and was the follow-up list rather
+  than an oversight -- and **SIG-786 and SIG-787 took all of it but the router
+  object that wires them**, in the three entries below: **the chunk reader** (`consume()`, `keys()`, the held tail and
   its escape timer, `expire()`), which is interleaved with the paste markers and
   cannot come out without the paste; **paste**, **the mouse** (hover, capture,
   routing), **focus**, and the router object that wires them. The decoder was not
@@ -794,6 +795,131 @@ the entry it belongs to.
   **not edited** in the move, and are the proof it changed nothing; the two new
   files pin the units' own contracts. `render()` in the renderer has the same
   shape and is not touched.
+
+- **The chunk reader and bracketed paste are one module, `chunk-reader.ts`**
+  (SIG-786), and the two came out together because they cannot be separated: the
+  start marker flushes the key held in front of it and the end marker hands
+  control to handlers before the bytes after it are read, and `closeOut()` is
+  what keeps either from reading past the other. **`createChunkReader()`** owns
+  the held tail and its edge, whether the tail is a control string, the reply
+  wait's start, the paste being held with its tail, length and idle timer, and
+  the escape timer; its functions are `consume()`, `keys()`, `armExpiry()`,
+  `expiryFor()`, `expire()`, `releasePaste()`, `endPaste()`, `closeOut()` and
+  `flushPaste()`, moved without a line of them changing but the name by which
+  each reaches the router. Its context is seven things, which is the whole of
+  what the closure read:
+
+  - `stopped()`, asked between keys and between chunks;
+  - `bracketed()`, which is `terminal.bracketedPaste` and is asked of the
+    terminal on every chunk and not of the router, for the reason the line in
+    `consume()` gives;
+  - `timed`, the wrapper a timer's callback goes through, and `failed`, where a
+    throw from a paste's delivery goes;
+  - `route(key)`, which is the router's `route()` and so is where a reply, a
+    mouse report, a binding and the focused element are tried;
+  - `deliverPaste(text)`, which **stays in the router**: it reads the focus,
+    `pasters` and `dispatch()`, and is the half of a paste that is about who
+    receives it. The reader keeps `flushPaste()`, the catch around it, because
+    what a paste's delivery throws goes to `failed()` and not back through a
+    `write()`;
+  - `replies`, the decoder, which the reader asks `decoding()`, `outstanding`
+    and `settleSatisfied()` of. The two are built in the order decoder, then
+    reader, with the decoder's `idle()` reaching the reader lazily, because each
+    needs the other and neither is called while the router is being built.
+
+  What the router asks of the reader is `consume()` for a chunk and for `feed()`,
+  `holding` for the held-keys probe, and `discard()` and `endPaste()` for
+  `stop()`, which are the three lines it used to write over `timer`, `held` and
+  `endPaste` directly, in the same order. `idle()` is the one call back from the
+  decoder (SIG-398's seam) and is the reader's because it is the reader's timer.
+  `ESCAPE_TIMEOUT`, `PASTE_TIMEOUT`, `PASTE_LIMIT` and `HELD_LIMIT` moved with
+  the code that waits on them and are re-exported from `index.ts`, where they
+  are still named, the way `SEQUENCE_TIMEOUT` is. `test/input/chunk-reader.test.ts`
+  builds a reader over a function that records its keys and a fake clock, and
+  none of `input.test.ts`, `held-limit.test.ts`, `capabilities.test.ts` or the
+  rest was edited, which is the proof the move changed nothing.
+
+  Two things the sabotage pass showed and the unit does not pin, both
+  equivalent rather than missed. The `if (stopped)` at the top of `consume()` is
+  covered by the loop condition and the check after it, so removing it changes
+  nothing; it is kept because it is the sentence the comment above it says. And
+  reading the keys before a start marker as `final` is redundant with the
+  `closeOut()` after it, which flushes whatever they left held on
+  `ESCAPE_TIMEOUT`'s reading before the paste begins -- what makes the order right
+  is that `closeOut()` and `final` are each enough, and the test that pins the order fails only when both go.
+
+- **Focus is `focus-ring.ts`, and it takes the tree and one thing to tell**
+  (SIG-787). **`createFocusRing()`** owns the `current` signal, the move
+  (`writingTo`, `moves` and the `moveFocus()` call with its three steps), the ring
+  and `step()`, `lastIndex`, and the repair `reconcileFocus()` -- and, with them,
+  the module-level helpers that say what is drawn and what a Tab stops on
+  (`focusables()`, `ringPosition()`, `hidesItself()`, `displayed()`, `attached()`),
+  which nothing else in `index.ts` read. `FocusRing` moved with it and is
+  re-exported from `index.ts` as a type, so that the module does not import the
+  one that imports it. Its context is three things, and they are the whole of what
+  the closure read:
+
+  - `root`, the tree the ring is walked over;
+  - `hiddenBySheet`, read off the context **at each use** and not once at build,
+    because the router's own `opts.hiddenBySheet` was read at each use; the router
+    hands it over as a getter on `opts`;
+  - `clearSequence()`, which is the matcher's `clear()`: a half-entered sequence
+    does not survive a move of the focus, and the matcher is the other module.
+
+  What the router asks of it is `focus`, which is the router's public `focus`,
+  and `reconcile()`, which a key, a paste and `router.reconcile()` ask. `current`
+  is `focus.current`. `test/input/focus-ring.test.ts` builds a ring over an
+  element tree and a counter standing in for the matcher; none of `input.test.ts`
+  was edited. Compared by identity there, through `same()`: `toEqual()` on an
+  element does not see its private fields, so `toEqual([early, last])` passed with
+  the order reversed, which the sabotage pass showed.
+
+  One mutant the unit does not kill, and that is equivalent rather than missed:
+  `attached(at, root)` in `step()` only separates an unmounted element from one
+  that hangs off the root and is not a Tab stop, and for the unmounted one
+  `ringPosition()` answers `0` because it is not in the document order -- which is
+  exactly where the start-over branch lands.
+
+- **The mouse's routing is `pointer.ts`, and `mouse.ts` stays the grammar**
+  (SIG-787). **`createPointer()`** owns the chain under the pointer (`hovering`),
+  the capture (`pressed`), the probe latch (`locating`), the router-level mouse
+  handlers (`mousers`), and the functions that turn a report into events:
+  `routeMouse()`, `deliver()`, `bubble()`, `setHover()`, `overhear()`,
+  `relocate()`, `onCanvas()`, `common()`, `focusFromPress()` and `takeMouse()`.
+  The event types (`MouseEvent`, `MouseHandler`, `MouseSurface`, `MouseOptions`)
+  moved with it and are re-exported from `index.ts` as types. It is called
+  `pointer.ts` and not `mouse-router.ts` because `test/input/mouse-router.test.ts`
+  is the existing suite for the router's mouse and a second file of that name would
+  say the move had replaced it. Its context is five things, which is the whole of
+  what the closure read:
+
+  - `mouse`, the options the router was built with, **or `undefined`**: a pointer
+    is built for every router, as the closure always carried the guards, and
+    without options it claims a report and routes nothing;
+  - `root`, the tree a report is hit-tested against;
+  - `stopped()`, asked before a probe is sent;
+  - `cursor()`, which asks the terminal where the cursor is and is
+    `queryCursor(router)` in the router -- the canvas learns where it sits by
+    asking through the router, which owns stdin;
+  - `focus(element)`, because a press that nothing stopped focuses the nearest
+    focusable element under it, which is the one write the mouse makes outside
+    its own state.
+
+  What the router asks of it is `take()`, which `routeKey()` tries after the
+  reply decoder and before the dispatch, `onMouse()` for `InputRouter.onMouse`,
+  `hovered` for `InputRouter.hovered`, `locate()` for the one probe a router sends
+  as it starts, and `forget()`, which is the three lines `stop()` wrote over
+  `hovering` and `pressed` and hands back who was hovered so that `stop()` still
+  clears each `:hover` under its own `attempt()`. The tracking mode itself
+  (`enableMouse()`, `disableMouse()` and `hadMouse`) stays in the router: it is a
+  terminal write with a restore order, and the pointer writes nothing.
+  `test/input/pointer.test.ts` builds a pointer over an element tree and a canvas
+  that is a plain object; none of `mouse-router.test.ts` was edited.
+
+  One mutant the unit does not kill and that is equivalent: `setHover(inside ?
+  ancestry(under) : [], ...)` -- `under` is already `undefined` off the canvas, so
+  the `inside` conjunct is the same answer said twice, which the click's own
+  comment records for its own guard.
 
 ### Key sequences
 
@@ -1465,6 +1591,23 @@ where the terminal says it can send it. **The key an app binds is `'shift+enter'
   `src/vt/keys.ts` re-encodes a key from what it _is_ and so hands a child the bytes a
   legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter; the
   child's own Kitty support is the `vt` ticket this one feeds.
+- **Whether it was granted is `InputRouter.keyboard`, a `State<boolean>` (SIG-859).**
+  The chat wanted to name the key that works in the terminal it is in, and nothing exposed
+  the answer: the router asks, pushes and forgets, and `Capabilities.keyboard` is the
+  probe's, which `runApp()` does not hand an app. The smallest thing that says it is one
+  field on the router the app already holds. It is a signal and not a getter because the
+  answer arrives after the first frame -- `sequence` is the same shape for the same reason
+  -- so a footer reading it is redrawn when the terminal answers, where a plain boolean read
+  at the first frame would say Alt-Enter in every terminal for ever. `true` is exactly "this
+  router pushed the mode": it is set where `hadKeyboard` is and back to `false` where the
+  pop is, so a terminal that never answers, an app that did not ask, and a stream that is
+  not a TTY are all `false`, which is the answer an app wants for "can I tell the user to
+  press Shift-Enter". What it does not say is that a terminal which sends `CSI 13;2u` for
+  another reason -- the user's own configuration, a multiplexer -- would also be heard:
+  decoding does not wait for it, and an app that names a key from this names the one it
+  knows works. It follows the router and not the screen, so it stays `true` across the
+  moment between leaving one screen and the push on the next that `Terminal.keyboardProtocol`
+  describes.
 - **What was not done.** `modifyOtherKeys` is decoded and **not requested**: it has no
   reliable query (`CSI ? 4 m` is answered by xterm and few others), and the terminals
   that speak only it are the ones the legacy fallback is already kind to. `ctrl+shift+a`

@@ -38,8 +38,14 @@ import {
  */
 
 export type Display = 'flex' | 'none';
+/**
+ * Which way a flex container lays its children out: along a row or down a column, either one
+ * reversed.
+ */
 export type FlexDirection = 'row' | 'row-reverse' | 'column' | 'column-reverse';
+/** Whether a flex container keeps its children on one line or wraps them onto more. */
 export type FlexWrap = 'nowrap' | 'wrap' | 'wrap-reverse';
+/** How a flex container distributes its children along the main axis. */
 export type JustifyContent =
   | 'flex-start'
   | 'flex-end'
@@ -47,7 +53,9 @@ export type JustifyContent =
   | 'space-between'
   | 'space-around'
   | 'space-evenly';
+/** How a flex container places its children on the cross axis. */
 export type AlignItems = 'flex-start' | 'flex-end' | 'center' | 'stretch';
+/** How a wrapping flex container distributes its lines along the cross axis. */
 export type AlignContent =
   | 'flex-start'
   | 'flex-end'
@@ -55,16 +63,45 @@ export type AlignContent =
   | 'stretch'
   | 'space-between'
   | 'space-around';
+/**
+ * Whether `width` and `height` count the padding and border (`border-box`, the default here) or
+ * only the content.
+ */
 export type BoxSizing = 'border-box' | 'content-box';
+/** Whether an element is drawn; a hidden one still takes up its space. */
 export type Visibility = 'visible' | 'hidden';
+/** One child's own `align-items`, or `auto` to take its container's. */
 export type AlignSelf = AlignItems | 'auto';
+/**
+ * How an element is placed, where `static` stays in the flow, `relative` is offset from where the
+ * flow put it, and `absolute` and `fixed` leave the flow.
+ */
 export type Position = 'absolute' | 'fixed' | 'relative' | 'static';
+/**
+ * Whether a box clips what its children draw, and so may be scrolled, which every value but
+ * `visible` does.
+ */
 export type Overflow = 'visible' | 'hidden' | 'scroll' | 'auto';
+/** Where a text's lines sit inside the box that holds it. */
 export type TextAlign = 'left' | 'center' | 'right';
+/** A change of case applied to a text as it is drawn. */
 export type TextTransform = 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+/**
+ * Whether a text wraps, where `normal` does and `pre` and `nowrap` keep every space and break only
+ * at a newline.
+ */
 export type WhiteSpace = 'normal' | 'pre' | 'nowrap';
+/**
+ * How a line too wide for its box is cut: clipped, or marked with an ellipsis at its end, start or
+ * middle.
+ */
 export type TextOverflow = 'clip' | 'ellipsis' | 'ellipsis-start' | 'ellipsis-middle';
+/**
+ * Which way an animation plays through its keyframes, and whether it turns around on each
+ * iteration.
+ */
 export type AnimationDirection = 'alternate' | 'alternate-reverse' | 'normal' | 'reverse';
+/** Whether an animation's first or last keyframe applies outside the time it runs. */
 export type AnimationFillMode = 'backwards' | 'both' | 'forwards' | 'none';
 
 /**
@@ -163,6 +200,7 @@ export interface Style {
   animationFillMode: AnimationFillMode;
 }
 
+/** The name of any style property, as the `Style` interface spells it. */
 export type PropertyName = keyof Style;
 
 interface Definition<K extends PropertyName = PropertyName> {

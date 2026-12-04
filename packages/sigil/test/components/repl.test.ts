@@ -1886,6 +1886,36 @@ describe('Repl() in a layout', () => {
       expect(keysListed({ help: true })).not.toContain('new line');
     });
 
+    it('should take a list of keys, each of which cuts the line', async () => {
+      const { input, picture, submitted, term } = layout({
+        newline: ['shift+enter', 'alt+enter'],
+      });
+
+      await term.press(...'ab', '\u001b[13;2u', ...'cd', KEYS.escape + KEYS.enter, ...'ef');
+      await settle();
+
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab', '... cd', '... ef']);
+      await term.press(KEYS.enter);
+      await settle();
+      expect(submitted).toEqual(['ab\ncd\nef']);
+      input.stop();
+    });
+
+    it('should list a list of keys as one entry of the footer', () => {
+      const listed = keysListed({ help: true, newline: ['shift+enter', 'alt+enter'] });
+      expect(listed).toContain('new line');
+      expect(listed).toContain('shift-enter/alt-enter new line');
+    });
+
+    it('should refuse a list holding a key that is not one', () => {
+      expect(() => Repl({ newline: ['alt+enter', 7] as never, onSubmit: () => undefined })).toThrow(
+        /newline to be a key name or a list/
+      );
+      expect(() =>
+        Repl({ newline: ['alt+enter', 'ctrl+x ctrl+y'], onSubmit: () => undefined })
+      ).toThrow(/one key/);
+    });
+
     it('should refuse a newline that is not one key', () => {
       expect(() => Repl({ newline: 7 as never, onSubmit: () => undefined })).toThrow(
         /newline to be a key name/

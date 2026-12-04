@@ -230,7 +230,10 @@ speaks the Kitty keyboard protocol -- kitty, Ghostty, WezTerm, foot, iTerm2 and
 Alacritty do -- and turns it on only if it answers, then takes it back when the
 app ends, however it ends. `app.input?.bind('shift+enter', ...)` then fires there,
 and Enter is Enter everywhere else, so an app that binds it should keep Enter's
-other meaning too. The same flag tells Ctrl-I from Tab. A terminal that sends
+other meaning too. The same flag tells Ctrl-I from Tab. Whether the terminal granted it is
+`app.input?.keyboard`, a signal that is `false` until the terminal answers and where it
+never does, which is what an app that names the key in a footer reads to say Shift-Enter in
+one terminal and Alt-Enter in another. A terminal that sends
 `CSI 13 ; 2 u` or xterm's `CSI 27 ; 2 ; 13 ~` is read either way, asked or not.
 
 With `"bin": { "hello": "./dist/hello.mjs" }` in `package.json`, `sigil build`
