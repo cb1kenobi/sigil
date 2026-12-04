@@ -117,8 +117,8 @@ function controlOf(char: string): string | undefined {
  * Encodes a key the Kitty way, for a child that pushed flags.
  *
  * With "disambiguate" the keys the legacy encoding cannot tell apart become
- * `CSI code ; modifiers u` -- Escape, any text key held with Ctrl or Alt, and
- * Enter, Tab, Backspace and Space held with anything -- while a plain or Shift-only
+ * `CSI code ; modifiers u` -- Escape, any text key or Space held with Ctrl or Alt, and
+ * Enter, Tab and Backspace held with anything -- while a plain or Shift-only
  * text key, and Enter, Tab and Backspace on their own, stay the bytes they always
  * were. With "all keys" every one of them is a code, and with "text" a code carries
  * what it types. The navigation and function keys keep their `CSI` forms and
@@ -247,7 +247,9 @@ function isCoded(sequence: string): boolean {
 export function encodeKey(key: Key, modes: KeyModes): string {
   const { name } = key;
   const flags = (modes.keyboard ?? 0) & KITTY_SUPPORTED;
-  if (flags !== 0 && name !== 'unknown') {
+  // the text flag means something only beside "all keys", as the protocol says, so on
+  // its own the child is sent the legacy encoding
+  if ((flags & (KITTY_DISAMBIGUATE | KITTY_ALL_KEYS)) !== 0 && name !== 'unknown') {
     const coded = encodeKitty(key, flags);
     if (coded !== undefined) {
       return coded;

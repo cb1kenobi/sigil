@@ -259,14 +259,17 @@ lost.
 - **What is written is re-encoded from the `Key`, as ever.** With flag 1, Escape and a
   text key held with Ctrl or Alt are `CSI code ; modifiers u`, the code being the key
   unshifted (`Alt-X` is `CSI 120 ; 4 u`, a capital being Shift's mark), and Enter, Tab,
-  Backspace and Space become codes only with a modifier held -- Shift-Enter, Shift-Tab --
-  while a plain or Shift-only text key and a bare Enter, Tab or Backspace stay the bytes
-  they were. LF and BS, which the decoder names Enter and Backspace, are Ctrl-J and Ctrl-H
+  Backspace become codes with any modifier held -- Shift-Enter, Shift-Tab -- while a plain
+  or Shift-only text key (Space included) and a bare Enter, Tab or Backspace stay the
+  bytes they were. The text flag on its own changes nothing, since it means something only
+  beside 8. LF and BS, which the decoder names Enter and Backspace, are Ctrl-J and Ctrl-H
   and are written so. With flag 8 every key is a code, and with 16 beside it a text key
   adds what it types. The navigation keys keep xterm's forms; F1 to F4 leave SS3 for `CSI P`
-  to `CSI S`, and F3 is `CSI 13 ~` since `CSI R` is a cursor report. The key **released**,
-  and Shift on a Ctrl chord, cannot be said: the decoder reads Ctrl-Shift-X as Ctrl-X, so
-  the child is sent the Ctrl-X it can see.
+  to `CSI S`, and F3 is `CSI 13 ~` since `CSI R` is a cursor report. A key **release** cannot be said at all. Ctrl-Shift-X can only when the host
+  terminal sent it as a code (it is `CSI 120 ; 6 u` to the child then); a legacy host
+  sends the control byte, which is Ctrl-X and says nothing of Shift. The application
+  cursor mode still turns an unmodified arrow into `ESC O A` under the flags, as it does
+  without them; kitty's own handling of that pair was not measured here.
 - **A coded key the router could not name is sent to nobody, whatever the child
   enabled.** Super and Hyper combinations, a release, and the keypad's Insert decode as
   `unknown` with the host's bytes, and those bytes used to be forwarded as the fallback --

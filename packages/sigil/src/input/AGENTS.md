@@ -1589,8 +1589,8 @@ where the terminal says it can send it. **The key an app binds is `'shift+enter'
   as the character, so `ctrl+1` matches it; Shift on a digit is dropped, as the legacy
   encoding drops it. Found in review of PR #795.
   `src/vt/keys.ts` re-encodes a key from what it _is_ and so hands a child the bytes a
-  legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter; the
-  child's own Kitty support is the `vt` ticket this one feeds.
+  legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter -- unless the
+  child pushed Kitty flags, which the emulator now answers (SIG-829, `src/vt`).
 - **Whether it was granted is `InputRouter.keyboard`, a `State<boolean>` (SIG-859).**
   The chat wanted to name the key that works in the terminal it is in, and nothing exposed
   the answer: the router asks, pushes and forgets, and `Capabilities.keyboard` is the

@@ -339,6 +339,13 @@ describe('encoding a key for a child that pushed Kitty flags (SIG-829)', () => {
     });
   });
 
+  it('should send Ctrl-Shift over a letter when the host said it, and Escape and Ctrl-C legacy for the text flag alone', () => {
+    expect(kitty('\x1b[97;6u', 1)).toBe('\x1b[97;6u');
+    expect(kitty('\x1b', 16)).toBe('\x1b');
+    expect(kitty('\x03', 16)).toBe('\x03');
+    expect(kitty('\x1bOP', 16)).toBe('\x1bOP');
+  });
+
   it('should ignore the flags it does not write', () => {
     // event types and alternate keys: a press is all there is to send
     expect(kitty('a', 2)).toBe('a');
