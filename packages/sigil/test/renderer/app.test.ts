@@ -4,6 +4,7 @@ import { Pane, paneControl } from '../../src/components/pane.js';
 import { box, type Element, text } from '../../src/element/index.js';
 import { CLIError } from '../../src/error-handler.js';
 import { type Catalog, loadCatalog } from '../../src/i18n/index.js';
+import { QUERY_TIMEOUT } from '../../src/input/index.js';
 import { type App, AppContext, runApp, useApp } from '../../src/renderer/app.js';
 import { createEffect, onCleanup, onMount, useContext } from '../../src/renderer/index.js';
 import { State } from '../../src/signals/index.js';
@@ -449,6 +450,56 @@ describe('runApp()', () => {
     term.stdin.destroy(new Error('stdin broke'));
     expect(await app.exited).toBe(1);
     expect(reports.map(String)).toEqual(['Error: stdin broke']);
+  });
+
+  describe('the keyboard protocol (SIG-854)', () => {
+    const query = '\u001b[?u';
+    const push = '\u001b[>1u';
+    const pop = '\u001b[<u';
+
+    it('should write nothing about the keyboard unless the app asked', async () => {
+      const { app, term } = start(() => text('x'));
+      await tick(5);
+      expect(term.output).not.toContain(query);
+      expect(term.output).not.toContain(push);
+      app.exit();
+      await app.exited;
+      expect(term.output).not.toContain(pop);
+    });
+
+    it('should push once the terminal answers, and pop before leaving the alternate screen', async () => {
+      const { app, term } = start(() => text('x'), { keyboard: true });
+      expect(term.output).toContain(query);
+      expect(term.output).not.toContain(push);
+
+      await term.press('\u001b[?0u');
+      expect(term.output).toContain(push);
+      expect(term.screen.alternate).toBe(true);
+
+      // and Shift-Enter is a key the app can bind from here on
+      const fired: string[] = [];
+      app.input?.bind('shift+enter', () => void fired.push('shift+enter'));
+      await term.press('\u001b[13;2u');
+      expect(fired).toEqual(['shift+enter']);
+
+      app.exit();
+      await app.exited;
+      const out = term.output;
+      expect(out.split(push)).toHaveLength(2);
+      expect(out.split(pop)).toHaveLength(2);
+      // each screen has its own stack: the pop written after the switch back would
+      // leave this one pushed
+      expect(out.indexOf(pop)).toBeLessThan(out.lastIndexOf('\u001b[?1049l'));
+    });
+
+    it('should push nothing for a terminal that never answers', async () => {
+      const { app, term } = start(() => text('x'), { keyboard: true });
+      await tick(QUERY_TIMEOUT + 20);
+      expect(term.output).not.toContain(push);
+      app.exit();
+      await app.exited;
+      expect(term.output).not.toContain(pop);
+    });
   });
 
   describe('a handler of the app that throws (SIG-524)', () => {
