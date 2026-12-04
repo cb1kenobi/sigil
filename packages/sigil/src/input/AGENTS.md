@@ -627,7 +627,7 @@ the entry it belongs to.
   `Event` so a mouse event could join it, and `:hover` parsed and matched nothing on
   the explicit ground that the selector engine must not assume it never will -- and
   both held. The Kitty protocol is the same shape of answer, opt-in by query, and
-  worth having the day something needs a key the legacy encoding cannot spell.
+  is now read and asked for (SIG-854): see "Reading Shift-Enter" below.
 - **A binding is a key or a sequence of them, and the order between the two is
   the Ctrl-C guarantee.** `bind(fn)` sees every key before anything else does;
   `bind('g g', fn)` is consulted after every one of those and before the focused
@@ -1376,6 +1376,114 @@ the absence here is settled rather than pending.
   commit at the node reached, the trail handed rather than read, the clamp, and
   a disposer called under a running deadline.
 
+### Reading Shift-Enter: the Kitty keyboard protocol and modifyOtherKeys
+
+The chat example (SIG-715) wanted Shift-Enter for a new line and used Alt-Enter,
+because nothing in this directory read a terminal that could say which it was:
+legacy Shift-Enter is the byte Enter is, and `CSI 13 ; 2 u` and
+`CSI 27 ; 2 ; 13 ~` were read as nothing. SIG-854 reads both, and asks for the first
+where the terminal says it can send it. **The key an app binds is `'shift+enter'`.**
+
+- **Decoding does not wait to be asked.** Both spellings decode whether or not this
+  router requested either, which is the half that costs nothing and cannot be wrong
+  in a way a user sees: a terminal that sends them was told to by somebody -- the app
+  that spawned this one, the user's own `modifyOtherKeys` setting, a multiplexer --
+  and a program reading them as nothing is the failure the ticket opened on. They are
+  one function, `readCoded()` in `src/components/keys.ts`, because
+  `CSI code ; modifiers u` is both the Kitty protocol and xterm's `formatOtherKeys` of 1
+  and the mask is one bitmask in all three. Two readers of it is how a terminal that
+  speaks one would come to disagree about Ctrl-C with one that speaks the other, and
+  **Ctrl-C has to agree**: with the flag on a modified key is no longer a control byte,
+  and `CSI 99 ; 5 u` must be what `0x03` was or a prompt cannot be escaped.
+- **Names are the legacy encoding's, so one binding works wherever the key can be sent.**
+  A letter held with Ctrl is lower case with `ctrl` set, as `readOne()` names it; Alt and
+  Shift over a letter is the capital with **no** shift flag, which is what `ESC A` has
+  always decoded to and what `parseKeys()` tells a caller to write; Shift over a key
+  that is not a character -- Enter, Tab, Backspace, Space -- is `shift`. A character
+  with no case keeps the flag it arrived with, so `alt+shift+1` is neither `alt+1` nor
+  `alt+!`, because a terminal says only the unshifted code unless it was also asked for
+  alternate keys. Left as a known limit rather than guessed at.
+- **A key a `Key` has no field for is `unknown`, and is not the nearest thing.** Super,
+  Hyper and Meta (mask bits 8, 16 and 32) are not Alt: reading Cmd-A as Alt-A fires an
+  `alt+a` binding on a key nobody pressed, which is worse than a key that fires
+  nothing. The same for the keypad keys this has no name for (KP_BEGIN, the keypad's
+  Insert), the media keys and the modifier keys themselves,
+  which live in the private-use block, and for a release (`:3`) -- this never requests
+  the flags that send one, so one that arrives is somebody else's leftover state and
+  not a second press. The lock bits, 64 and 128, are ignored: a caps lock is not a
+  modifier the user meant. `CSI ? flags u`, the query's reply, has a `?` where a key has
+  a digit, which is what leaves it to the reply table.
+- **Asking is opt-in, and a query goes first.** `InputOptions.keyboard` and
+  `runApp({ keyboard: true })`. The router writes `CSI ? u` and pushes
+  `CSI > 1 u` only if the terminal answers: a terminal that never heard of the push
+  is not guaranteed to ignore it, and the one outcome nobody can undo from here is a
+  mode left on -- after which Ctrl-C reaches the shell as `CSI 99 ; 5 u`, the line
+  discipline never sees a `0x03`, and the user has a terminal that cannot interrupt.
+  Off by default for the mouse's reason: an app that wants Shift-Enter is the one to say
+  so, and it is not on for the app that never asked for it. The ticket says "request the
+  protocol where the terminal supports it", which could be read as on by default; the
+  cost of that reading is every `runApp()` app taking a mode its author never chose, so
+  it is the app's call. Listed under "Decisions to confirm" on the PR.
+- **One flag, the first.** "Disambiguate escape codes" and nothing else. It is the
+  smallest request that makes Shift-Enter, Ctrl-I against Tab and Ctrl-Shift-letter
+  distinct, and it leaves a key that produces text as the text it always was -- a
+  program reading `a` still reads `a`. The flags that report releases (2), every key
+  as an escape code (8) and text as code points (16) change what a plain letter looks
+  like for every reader of the stream. A _push_ rather than a set, because the stack is
+  what makes the pop restore what was there before.
+- **No DA1 sentinel on this query, which is the reverse of every other probe's
+  rule and for a reason.** A sentinel's reply ends every query waiting on a device
+  reply, and `runApp()` has its own `detect()` batch outstanding beside this one: that
+  batch's DA1 can arrive first and end this probe before the terminal had answered it.
+  So it waits on its deadline instead, which is a timer that holds nothing open and, for
+  a terminal without the protocol, 250ms in which an `ESC ]` is read as the start of a
+  reply rather than as Alt-] -- `queryCursor()`'s own trade. `DetectOptions.keyboard` puts the same query inside the
+  batch, where the sentinel is the router's own, for a caller that wants
+  `Capabilities.keyboard` and nothing turned on.
+- **Taken back where the router is told to, and where it is not.** `stop()` pops it,
+  only if this router pushed it -- a mode somebody else pushed is theirs. A signal and a
+  crash reach it through the terminal's restore list, with the alternate screen and the
+  mouse: see "Asking the terminal what it is" in `src/terminal`, which records the one
+  thing that is particular here, that each screen has a stack of its own.
+- **Escape is a sequence of its own once the flag is on, and that is the point.**
+  `CSI 27 u` decodes to `escape`, and nothing waits `ESCAPE_TIMEOUT` over it. It does not
+  make the held-ESC machinery unnecessary: the router cannot know the flag took.
+  What the flag takes away is worth saying too: Ctrl-M, Ctrl-H and Ctrl-[ are `ctrl+m`,
+  `ctrl+h` and `ctrl+[` instead of Enter, Backspace and Escape, and Ctrl-Space is
+  `ctrl+space` rather than the Ctrl-backtick the NUL byte decodes to -- that is the
+  disambiguation working, and a binding written for the legacy name does not fire for
+  an app that opted in. The keypad's Enter and navigation keys are named as the keys
+  they are, because the flag is what makes a terminal send them as codes -- and it
+  sends the keypad's digits and operators as codes too, so those decode, with no Ctrl
+  or Alt held, to the character they type as both name **and** sequence. That is the
+  one key whose `sequence` is not the bytes that arrived, and deliberately:
+  `typedText()` inserts only a key whose name is its own sequence, so a digit named `1`
+  over the escape would still type nothing, and the numpad would be dead for exactly
+  the apps that opted in. Held with Ctrl or Alt one keeps its raw sequence and is named
+  as the character, so `ctrl+1` matches it; Shift on a digit is dropped, as the legacy
+  encoding drops it. Found in review of PR #795.
+  `src/vt/keys.ts` re-encodes a key from what it _is_ and so hands a child the bytes a
+  legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter; the
+  child's own Kitty support is the `vt` ticket this one feeds.
+- **What was not done.** `modifyOtherKeys` is decoded and **not requested**: it has no
+  reliable query (`CSI ? 4 m` is answered by xterm and few others), and the terminals
+  that speak only it are the ones the legacy fallback is already kind to. `ctrl+shift+a`
+  is still refused by `parseKeys()` -- "a terminal does not report shift with a
+  character" was true of every terminal when it was written and is now true of every
+  terminal without the flag; a binding that is silent on the others is the trap the
+  refusal exists for, so lifting it is its own decision. Neither was needed for
+  Shift-Enter.
+- **Which terminals send what: recorded from each project's documentation, not
+  measured here**, because measuring one needs the terminal and there is none in this
+  repository. Kitty protocol: kitty, Ghostty, WezTerm, foot, Alacritty (0.13), iTerm2
+  (3.5), Rio. modifyOtherKeys: xterm, and anything emulating it. Neither, as far as
+  those projects say: Terminal.app, and a multiplexer that is not passing extended keys
+  through. Anything that sends neither
+  sends Shift-Enter as Enter, and `shift+enter` never fires there -- an app that binds it
+  gives Enter its other meaning too, which is the same advice `parseKeys()` gives for
+  `ctrl+space`. The PR for SIG-854 lists what to try by hand, which is where a
+  terminal's real answer gets recorded.
+
 ### The mouse
 
 Enable `1002` plus `1006`, translate the report into the canvas, hit-test the
@@ -2014,8 +2122,9 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   selected_ would be that failure wearing a condition, which is worse than the
   unconditional version because the same key then does two things depending on
   invisible state. Ctrl-Shift-C reaches a terminal as the same `0x03` Ctrl-C does
-  without the Kitty keyboard protocol, which is explicitly out of scope: a
-  framework claiming it would be claiming a key it cannot hear. And there is no
+  without the Kitty keyboard protocol, which SIG-854 reads where an app asks for it
+  and which still is not what a default can lean on: a framework claiming the key
+  would be claiming one most terminals cannot send. And there is no
   third convention a terminal app can rely on. So `enableSelection()` binds nothing
   for it and `handle.copy()` is what an app calls; the demo picks Ctrl-Y, which is
   the app's choice rather than the framework's. It keeps vi's yank mnemonic while

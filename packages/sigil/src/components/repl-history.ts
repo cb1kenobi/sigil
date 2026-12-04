@@ -57,6 +57,7 @@ import {
   linkSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   statSync,
@@ -64,7 +65,7 @@ import {
   utimesSync,
   writeSync,
 } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export interface HistoryOptions {
   /**
@@ -438,6 +439,8 @@ function createLock(lock: string, token: string): boolean {
  * `EBUSY` and `EACCES` are also what a lock mid-delete or under a scanner answers. All of
  * them are handed to `createLock()`, which reads each one correctly for itself, so the
  * worst a link that does not work costs is the empty moment it was written to remove.
+ * One that is followed by a create that works is remembered, per lock, for the life of the
+ * process (SIG-780), so such a directory pays one failed link and no staged file after.
  *
  * @param lock - The lock file.
  * @param token - What it holds.
@@ -449,10 +452,86 @@ function linkLock(lock: string, token: string, staged: string): boolean {
     linkSync(staged, lock);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') {
       return false;
     }
-    return createLock(lock, token);
+    const made = createLock(lock, token);
+    // refused with what a file system without hard links answers, and then the name was
+    // free to create: the link is what was wrong and not the lock, so it is not asked
+    // again for this lock (SIG-780). A lock that was held answers the create as it
+    // answered the link, and `EBUSY` and `EACCES` are somebody holding it, so neither is
+    // evidence about the file system. Nor is `EPERM` on Windows, where a lock mid-delete
+    // answers it, and can be gone by the time the create is tried
+    if (
+      made &&
+      code !== undefined &&
+      NO_LINKS.has(code) &&
+      !(code === 'EPERM' && process.platform === 'win32')
+    ) {
+      refused.add(resolve(lock));
+    }
+    return made;
+  }
+}
+
+/** The errors that say a file system has no hard links, as opposed to a lock somebody is holding. */
+const NO_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS']);
+
+/**
+ * The locks whose directory refused a hard link, for the life of the process (SIG-780).
+ *
+ * Keyed by the lock's resolved path, which is one per history file. Such a lock is made in
+ * place with no staged file, so a mount without hard links pays one failed `link` and not
+ * one per appended line.
+ */
+const refused = new Set<string>();
+
+/** The staged files of calls still running in this process, which a sweep must not touch. */
+const inFlight = new Set<string>();
+
+/** What `stage()` makes between the file name and `.tmp`: a process id, a dot, a random number in base 36. */
+const TOKEN_NAME = /^\d+\.[a-z0-9]{8,13}$/;
+
+/**
+ * Removes the staged files that a dead process left behind (SIG-780).
+ *
+ * A call waiting for the lock touches its file every `STAGE_FRESH`, so a live one is never
+ * as old as `STALE_LOCK`, and a file is removed only when it is. This process's own are
+ * skipped by name and not by age, since one whose touch was refused is old and in use.
+ * Nothing here is a lock and nothing here throws: a file that cannot be removed is left
+ * for the next load.
+ *
+ * @param file - The history file.
+ */
+function sweep(file: string): void {
+  const dir = dirname(file);
+  const prefix = `${basename(file)}.`;
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (
+      !name.startsWith(prefix) ||
+      !name.endsWith('.tmp') ||
+      !TOKEN_NAME.test(name.slice(prefix.length, -'.tmp'.length))
+    ) {
+      continue;
+    }
+    const path = join(dir, name);
+    if (inFlight.has(resolve(path))) {
+      continue;
+    }
+    try {
+      if (Date.now() - statSync(path).mtimeMs > STALE_LOCK) {
+        unlinkSync(path);
+      }
+    } catch {
+      // gone already, or refused: the next load looks again
+    }
   }
 }
 
@@ -470,6 +549,7 @@ function linkLock(lock: string, token: string, staged: string): boolean {
 function stage(file: string, token: string): string {
   const staged = `${file}.${token}.tmp`;
   const fd = openSync(staged, 'wx', 0o600);
+  inFlight.add(resolve(staged));
   try {
     try {
       writeSync(fd, token);
@@ -485,6 +565,7 @@ function stage(file: string, token: string): string {
 
 /** Removes a staged file, and says nothing if it cannot: a stray temporary file is litter and not a lock. */
 function removeStaged(staged: string): void {
+  inFlight.delete(resolve(staged));
   try {
     untilFree(() => unlinkSync(staged), APPEND_WAIT);
   } catch {
@@ -504,8 +585,11 @@ function locked(file: string, wait: number, fn: () => void): boolean {
   const lock = `${file}.lock`;
   const until = Date.now() + wait;
   const token = newToken();
-  /** The file the lock is linked from. It is removed as soon as the lock is had. */
-  const staged = stage(file, token);
+  /**
+   * The file the lock is linked from. It is removed as soon as the lock is had. None where
+   * this lock's directory has refused a link: that one is made in place.
+   */
+  const staged = refused.has(resolve(lock)) ? undefined : stage(file, token);
   let removed = false;
   /** When the staged file's times were last set. */
   let touched = Date.now();
@@ -515,7 +599,7 @@ function locked(file: string, wait: number, fn: () => void): boolean {
   let looked = 0;
   try {
     for (;;) {
-      if (Date.now() - touched > STAGE_FRESH) {
+      if (staged !== undefined && Date.now() - touched > STAGE_FRESH) {
         touched = Date.now();
         try {
           const now = new Date();
@@ -528,8 +612,10 @@ function locked(file: string, wait: number, fn: () => void): boolean {
           aged = true;
         }
       }
-      if (aged ? createLock(lock, token) : linkLock(lock, token, staged)) {
-        removeStaged(staged);
+      if (aged || staged === undefined ? createLock(lock, token) : linkLock(lock, token, staged)) {
+        if (staged !== undefined) {
+          removeStaged(staged);
+        }
         removed = true;
         try {
           fn();
@@ -594,7 +680,7 @@ function locked(file: string, wait: number, fn: () => void): boolean {
       sleepSync(1);
     }
   } finally {
-    if (!removed) {
+    if (!removed && staged !== undefined) {
       removeStaged(staged);
     }
   }
@@ -853,6 +939,9 @@ export function createHistory(opts: HistoryOptions = {}): History {
     },
   };
 
+  if (file !== undefined) {
+    sweep(file);
+  }
   load();
   return history;
 }

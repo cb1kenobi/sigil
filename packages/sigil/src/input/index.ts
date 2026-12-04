@@ -37,8 +37,10 @@
  * Shift-drag overrides it in most terminals and not all.
  *
  * The Kitty keyboard protocol is the remaining answer of this shape, opt-in by
- * query, and worth having the day something needs a key the legacy encoding
- * cannot spell.
+ * query: `keyboard: true` asks the terminal whether it speaks it and pushes the
+ * smallest request that makes Shift-Enter a key of its own only if it says so.
+ * Reading what it sends does not wait for that -- `CSI 13 ; 2 u` and xterm's
+ * `CSI 27 ; 2 ; 13 ~` decode whether or not this router asked for either.
  */
 
 import {
@@ -76,6 +78,7 @@ import {
   QUERY_TIMEOUT,
   type QueryOptions,
   queryCursor,
+  queryKeyboard,
 } from './capabilities.js';
 import {
   type MouseButton,
@@ -135,6 +138,7 @@ export {
   type DetectOptions,
   FOREGROUND_COLOR,
   isCapabilityResponse,
+  KEYBOARD_QUERY,
   type ModeState,
   PALETTE_COLORS,
   PALETTE_SIZE,
@@ -143,6 +147,7 @@ export {
   QUERY_TIMEOUT,
   type QueryOptions,
   queryCursor,
+  queryKeyboard,
   type ReportedColor,
   queryMode,
   readCapabilities,
@@ -786,6 +791,20 @@ export interface InputRouter {
 }
 
 export interface InputOptions {
+  /**
+   * Whether to ask the terminal for keys the legacy encoding cannot tell apart, if
+   * it says it can send them. Off by default.
+   *
+   * Asks once, with the Kitty keyboard protocol's own query, and **only if the
+   * terminal answers** pushes its "disambiguate" flag -- so `shift+enter` is a key
+   * of its own where it can be and is Enter where it cannot, as it always was. The
+   * request is taken back on `stop()`, and on a signal or a crash by the
+   * terminal's own restore list. Ctrl-I against Tab and Ctrl-Shift-letter ride on
+   * the same flag. Off by default for the mouse's reason: the one thing worse than
+   * a key that cannot be told apart is a mode left on, and the app that wants
+   * Shift-Enter is the one to say so.
+   */
+  keyboard?: boolean;
   /**
    * Whether to track the mouse, and what to translate a report against.
    *
@@ -2684,6 +2703,11 @@ export function createInput(opts: InputOptions = {}): InputRouter {
   // 12 M` into whatever the user types next every time they move the pointer
   const hadMouse = mouse ? terminal.enableMouse({ motion: mouse.motion === true }) : false;
 
+  // set when the terminal has answered and this router is what pushed the mode, so
+  // that it is also what pops it. Later than the two above, because the answer is
+  // the thing it waits for
+  let hadKeyboard = false;
+
   let stopped = false;
 
   const router: InputRouter = {
@@ -3011,6 +3035,9 @@ export function createInput(opts: InputOptions = {}): InputRouter {
       if (hadMouse) {
         attempt(() => terminal.disableMouse());
       }
+      if (hadKeyboard) {
+        attempt(() => terminal.disableKeyboardProtocol());
+      }
 
       // and the hover states go, without dispatching the leave a moving pointer
       // would have. Nothing will ever clear them otherwise -- the reports have
@@ -3051,6 +3078,24 @@ export function createInput(opts: InputOptions = {}): InputRouter {
   // re-anchored since -- does not lose its first click to learning where it is
   if (mouse) {
     void relocate();
+  }
+
+  if (opts.keyboard === true) {
+    void (async () => {
+      try {
+        const flags = await queryKeyboard(router);
+        // a router stopped while the question was out is not going to read the
+        // answer, and a mode pushed after its `stop()` would be nobody's to pop
+        if (flags !== undefined && !stopped) {
+          hadKeyboard = terminal.enableKeyboardProtocol();
+        }
+      } catch {
+        // a write that failed is a stream that is gone, which is the same answer
+        // as a terminal that said nothing: the keys stay as they were. Swallowed
+        // rather than reported for `relocate()`'s reason -- this runs from no
+        // frame, and nobody asked for the report
+      }
+    })();
   }
 
   return router;

@@ -488,10 +488,13 @@ export class Animator<T extends object> {
    * @param target - The element that went, and everything under it.
    */
   forget(target: T): void {
-    this.#base.delete(target);
-    this.#entries.delete(target);
-    for (const child of (target as { children?: readonly T[] }).children ?? []) {
-      this.forget(child);
+    const stack = [target];
+    for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+      this.#base.delete(at);
+      this.#entries.delete(at);
+      for (const child of (at as { children?: readonly T[] }).children ?? []) {
+        stack.push(child);
+      }
     }
   }
 

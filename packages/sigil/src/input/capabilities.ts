@@ -64,6 +64,8 @@ export type CapabilityKind =
   | 'cursor'
   /** A window-op reply carrying a pixel geometry. */
   | 'size'
+  /** The Kitty keyboard protocol's reply: the flags currently in effect. */
+  | 'keyboard'
   /** An OSC reply. Its command is the first parameter and the rest is `text`. */
   | 'osc'
   /** A control string this does not interpret, which is still not a key. */
@@ -141,6 +143,17 @@ export const CELL_PIXELS: string = `${CSI}16t`;
 export function requestMode(mode: number): string {
   return `${CSI}?${mode}$p`;
 }
+
+/**
+ * Asks whether the terminal speaks the Kitty keyboard protocol.
+ *
+ * The reply is `CSI ? flags u`, the flags being what is in effect now -- `0` for
+ * a terminal that has the protocol and has not been asked to use it. A terminal
+ * that lacks the protocol answers nothing, so this is a question with a deadline
+ * and not one with a negative answer. Written by `queryKeyboard()`, and by a probe
+ * that asked for `keyboard`.
+ */
+export const KEYBOARD_QUERY: string = `${CSI}?u`;
 
 /**
  * Asks the terminal for its background colour.
@@ -289,6 +302,13 @@ export function parseCapabilityResponse(sequence: string): CapabilityReply | und
     return reply('size', sequence, prefix, '', numbers(params));
   }
 
+  // the Kitty keyboard protocol's reply, `CSI ? flags u`. No key leads with a `?`
+  // -- a key is `CSI code ; modifiers u` -- so the prefix is what makes this a
+  // reply rather than a guess, the way it does for DA1
+  if (final === 'u' && prefix === '?' && intermediates === '') {
+    return reply('keyboard', sequence, prefix, '', numbers(params));
+  }
+
   // CPR: `CSI row ; column R`, or `CSI ? row ; column R` for DECXCPR. Parsed
   // here and gated in `isCapabilityResponse()`, for the reason recorded there
   if (final === 'R' && intermediates === '' && /^\d+;\d+$/.test(params)) {
@@ -337,7 +357,9 @@ function numbers(params: string): number[] {
  * - DECRPM, `CSI ? Pd ; Ps $ y`, on the `$` intermediate no keyboard sends;
  * - device attributes, `CSI ? ... c` and `CSI > ... c`, on the private prefix a
  *   bare request does not carry;
- * - a three-parameter window-op reply, `CSI 4 ; h ; w t`.
+ * - a three-parameter window-op reply, `CSI 4 ; h ; w t`;
+ * - the Kitty keyboard protocol's, `CSI ? flags u`, on a `?` no key leads with --
+ *   while `CSI 97 ; 5 u` with none is Ctrl-A and is a key.
  *
  * What is **not** claimed, and each is a decision rather than an omission:
  *
@@ -421,6 +443,14 @@ export interface Capabilities {
   readonly colorLevel?: ColorLevel;
   /** What DA1 said, as its raw parameters. */
   readonly device?: readonly number[];
+  /**
+   * The Kitty keyboard protocol's flags in effect, from `CSI ? u`.
+   *
+   * Present only where the terminal answered, which is the whole of what it says:
+   * a terminal without the protocol is silent rather than negative, so absent is
+   * `no answer` and not `no`.
+   */
+  readonly keyboard?: number;
   /** The terminal's own name, lowercased, from XTVersion. */
   readonly name?: string;
   /** The terminal's background, from an OSC 11 reply, on 0-255 per channel. */
@@ -545,6 +575,13 @@ export interface DetectOptions {
   palette?: boolean;
   /** Ask for the cell and text-area pixel geometry. Off by default. */
   geometry?: boolean;
+  /**
+   * Ask whether the terminal speaks the Kitty keyboard protocol. Off by default.
+   *
+   * Reads only: it records `Capabilities.keyboard` and turns nothing on.
+   * `InputOptions.keyboard` is what asks for the protocol.
+   */
+  keyboard?: boolean;
   /** What the environment inferred, which a reply may only refine upwards. */
   colorLevel?: ColorLevel;
   /** Milliseconds to wait. Defaults to `QUERY_TIMEOUT`. */
@@ -666,6 +703,9 @@ export async function detectCapabilities(
   if (opts.geometry) {
     parts.push(CELL_PIXELS, TEXT_AREA_PIXELS);
   }
+  if (opts.keyboard) {
+    parts.push(KEYBOARD_QUERY);
+  }
   // last, always: its reply is what says the ones before it are answered or
   // never will be
   parts.push(DA1);
@@ -699,6 +739,7 @@ export function readCapabilities(
   const palette: (ReportedColor | undefined)[] = Array.from({ length: PALETTE_SIZE });
   let cell: { height: number; width: number } | undefined;
   let device: readonly number[] | undefined;
+  let keyboard: number | undefined;
   let name: string | undefined;
   /**
    * Every name that answered, because more than one thing may.
@@ -717,6 +758,10 @@ export function readCapabilities(
   for (const it of replies) {
     if (it.kind === 'device' && it.prefix === '?' && device === undefined) {
       device = it.params;
+    } else if (it.kind === 'keyboard' && keyboard === undefined) {
+      // an omitted parameter is zero, which is what a terminal that has the
+      // protocol and has not been asked for anything says
+      keyboard = it.params[0] ?? 0;
     } else if (it.kind === 'version') {
       // `Ghostty 1.0.1`, `WezTerm 20240203-110809`, `kitty 0.32.2`, `foot(1.16.2)`
       const match = /^([^\s(]+)[\s(]*(.*?)\)?$/.exec(it.text.trim());
@@ -787,6 +832,7 @@ export function readCapabilities(
       : {}),
     ...(device ? { device } : {}),
     ...(foreground ? { foreground } : {}),
+    ...(keyboard === undefined ? {} : { keyboard }),
     ...(name === undefined ? {} : { name }),
     ...(palette.some((it) => it !== undefined) ? { palette: Object.freeze(palette) } : {}),
     ...(pixels ? { pixels: Object.freeze(pixels) } : {}),
@@ -868,4 +914,39 @@ export async function queryCursor(
 
   const found = replies.find((it) => it.kind === 'cursor');
   return found ? { column: found.params[1], row: found.params[0] } : undefined;
+}
+
+/**
+ * Asks whether the terminal speaks the Kitty keyboard protocol.
+ *
+ * What the router asks before it pushes the protocol, and the only thing that
+ * decides it: `CSI > 1 u` is not safe to write at a terminal that has not said it
+ * understands, because a terminal that does not may do anything with it and the
+ * one outcome nobody can undo from here is a mode left on.
+ *
+ * **No DA1 sentinel**, which is what the other probes do and the reason this one
+ * does not. A sentinel's reply ends *every* query waiting on a device reply, and
+ * an app has the `detect()` batch outstanding beside this -- whose own DA1 can
+ * arrive first and would end this probe before the terminal had answered it. The
+ * cost is the deadline rather than a round trip for a terminal that stays silent,
+ * which is every terminal without the protocol and is paid in a timer that holds
+ * nothing open, like `queryCursor()`'s.
+ *
+ * @param router - The thing that owns stdin.
+ * @param opts - How long to wait.
+ * @returns The flags in effect, which `0` is a yes to, or `undefined` when
+ *   nothing answered.
+ */
+export async function queryKeyboard(
+  router: InputRouter,
+  opts: { timeout?: number } = {}
+): Promise<number | undefined> {
+  const replies = await router.query({
+    timeout: opts.timeout,
+    until: (it) => it.kind === 'keyboard',
+    write: KEYBOARD_QUERY,
+  });
+
+  const found = replies.find((it) => it.kind === 'keyboard');
+  return found ? (found.params[0] ?? 0) : undefined;
 }

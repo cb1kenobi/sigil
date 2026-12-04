@@ -118,6 +118,7 @@ export const systemMonitor: Script = {
     await rec.hold(1200);
     await rec.press('s');
     await rec.hold(1500);
+    rec.poster();
     await rec.press('s');
     await rec.hold(1500);
     // the filter, then the confirm that stands in front of a kill

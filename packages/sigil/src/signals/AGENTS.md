@@ -582,6 +582,21 @@ graph is underneath. The decisions, each of which was a "to settle" on the ticke
   `Object.is` -- two failures with one primitive reason are one change; one that reads
   `get()` in a tracked scope is being handed a throw, as it would be by a
   `Computed`.
+- **`latest()` reads the held value and never throws, so a view can show the last
+  good value with the error beside it** (SIG-796). `get()` rethrows while an
+  error is held, and `error()` had no counterpart for the value, so a pane that
+  wanted both -- the old listing, and a line saying the refresh failed -- could
+  not have them. It is not a second way to read: it is the value `get()` returns
+  when nothing is held against it, tracked through the same `Computed`, so it
+  re-runs a reader exactly when the value changes and says nothing when a load
+  fails -- a failure leaves the value alone, and `error()` is what notifies of
+  that. Named for the value being the _latest answer_ rather than the current
+  one, which is what a held value is while a load runs. Before the first answer
+  it is `initial`, like `get()`. Without it the answer was to hold the value
+  in a `State` beside the resource and write it from the load, which is the
+  counter-and-flag bookkeeping the resource exists to remove. Pinned in
+  `test/signals/resource.test.ts`, with a sabotage for each of "does not
+  throw" and "tracks".
 - **A superseded load never reports, and "superseded" is one fact.** Each run of
   the effect owns one `AbortController`, and the effect's cleanup aborts it, which
   runs before the next run and at disposal. A load that lands is the answer only

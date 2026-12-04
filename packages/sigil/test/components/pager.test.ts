@@ -867,6 +867,29 @@ describe('a pager over a document that grows', () => {
       expect(growing().key('F')).to.equal(false);
     });
 
+    it('should resume following on G, End and > at the end of a paused pager', () => {
+      for (const jump of ['G', 'end', '>']) {
+        const { pager, key, rows } = growing({ tail: true });
+        // paused with the reader already on the last line, so a move to the end is a move of nothing
+        key('F');
+        expect(pager.following).to.equal(false);
+        key(jump);
+        expect(pager.following).to.equal(true);
+        pager.append(['line 21']);
+        expect(rows().at(-1)).to.equal('line 21');
+      }
+    });
+
+    it('should take a pager that is not at the end there, and following again', () => {
+      const { pager, key, rows } = growing({ tail: true });
+      key('k');
+      key('k');
+      expect(pager.following).to.equal(false);
+      key('G');
+      expect(pager.following).to.equal(true);
+      expect(rows().at(-1)).to.equal('line 20');
+    });
+
     it('should be the app’s State when it hands one over, written as the reader scrolls', () => {
       const following = new State(true);
       const { pager, key, rows } = growing({ tail: following });
@@ -1083,6 +1106,326 @@ describe('a pager over a document that grows', () => {
       expect(pager.search('one')).to.equal(1);
       pager.append(['x one more', 'y one more']);
       expect(pager.matchCount).to.equal(2);
+    });
+  });
+
+  describe('&!', () => {
+    it('should hide the lines that match, and number the rest as the document does', () => {
+      const { pager, rows, draw } = growing({ lineNumbers: true }, 30, { width: 40 });
+      expect(pager.filter('!line 1')).to.equal(19);
+      expect(pager.shownCount).to.equal(19);
+      expect(pager.filterQuery).to.equal('!line 1');
+      expect(rows().slice(0, 3)).to.deep.equal([' 2 line 2', ' 3 line 3', ' 4 line 4']);
+      expect(status(draw())).to.match(/^&!line 1 {2}showing 19 of 30/);
+    });
+
+    it('should be typed on the status line like any filter', () => {
+      const { pager, key } = growing({}, 30, { width: 40 });
+      key('&');
+      for (const char of '!line 2') {
+        key(char === ' ' ? 'space' : char);
+      }
+      key('enter');
+      expect(pager.shownCount).to.equal(19);
+    });
+
+    it('should test lines as they arrive, hiding the ones that match', () => {
+      const { pager, key, rows } = growing({}, 3);
+      pager.filter('!health');
+      pager.append(['health ok', 'real 1', 'health ok', 'real 2']);
+      expect(pager.shownCount).to.equal(5);
+      key('G');
+      expect(rows().slice(-2)).to.deep.equal(['real 1', 'real 2']);
+    });
+
+    it('should take a leading backslash as a literal !', () => {
+      const { pager } = growing({ content: ['a!b', 'ab', '!c'] });
+      expect(pager.filter('\\!c')).to.equal(1);
+      expect(pager.filterQuery).to.equal('\\!c');
+      expect(pager.filter('!c')).to.equal(2);
+    });
+
+    it('should clear on a ! with nothing after it, rather than hide every line', () => {
+      const { pager } = growing({}, 5);
+      pager.filter('line 1');
+      expect(pager.filter('!')).to.equal(5);
+      expect(pager.filterQuery).to.equal(undefined);
+    });
+
+    it('should leave the filter in force, and its sense, where the pattern does not compile', () => {
+      const { pager } = growing({ search: 'regex' }, 30, { width: 60 });
+      pager.filter('!line 2');
+      pager.filter('!a(');
+      expect(pager.filterError).to.be.a('string');
+      expect(pager.filterQuery).to.equal('!line 2');
+      expect(pager.shownCount).to.equal(19);
+      pager.append(['line 2x', 'other']);
+      expect(pager.shownCount).to.equal(20);
+      // and a bad pattern does not turn a filter that shows into one that hides, or back
+      pager.filter('line 2');
+      pager.filter('!a(');
+      expect(pager.filterQuery).to.equal('line 2');
+      expect(pager.shownCount).to.equal(12);
+      pager.filter('!line 2');
+      pager.filter('a(');
+      expect(pager.filterQuery).to.equal('!line 2');
+      expect(pager.shownCount).to.equal(20);
+    });
+
+    it('should switch between hiding and showing, and clear', () => {
+      const { pager, key } = growing({}, 30, { width: 40 });
+      pager.filter('line 1');
+      expect(pager.shownCount).to.equal(11);
+      pager.filter('!line 1');
+      expect(pager.shownCount).to.equal(19);
+      pager.filter('line 1');
+      expect(pager.shownCount).to.equal(11);
+      pager.filter('!line 1');
+      expect(key('escape')).to.equal(true);
+      expect(pager.shownCount).to.equal(30);
+    });
+
+    it('should search only the lines that are left, and say so when none are', () => {
+      const { pager, draw, rows } = growing({}, 5, { width: 60 });
+      pager.filter('!line 1');
+      expect(pager.search('line')).to.equal(4);
+      expect(pager.filter('!line')).to.equal(0);
+      expect(status(draw())).to.match(/^&!line {2}Nothing left after !line/);
+      expect(rows().every((line) => line === '')).to.equal(true);
+    });
+  });
+
+  describe('marks', () => {
+    it('should return to the line m was pressed on, after the reader has gone elsewhere', () => {
+      const { pager, key, rows } = growing({}, 30, { height: 4 });
+      for (let i = 0; i < 5; i++) {
+        key('j');
+      }
+      expect(key('m')).to.equal(true);
+      expect(key('a')).to.equal(true);
+      key('G');
+      expect(rows()[0]).to.equal('line 28');
+      expect(key("'")).to.equal(true);
+      expect(key('a')).to.equal(true);
+      expect(rows()[0]).to.equal('line 6');
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should keep a letter apart from another, and say a letter that was never set', () => {
+      const { key, rows, draw } = growing({}, 30, { height: 4 });
+      key('j');
+      key('m');
+      key('a');
+      key('G');
+      key('m');
+      key('b');
+      key('g');
+      key("'");
+      key('b');
+      expect(rows()[0]).to.equal('line 28');
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal('line 2');
+      key("'");
+      key('c');
+      expect(rows()[0]).to.equal('line 2');
+      expect(status(draw())).to.equal('Mark c is not set');
+    });
+
+    it('should tell capitals from lower case, as less does', () => {
+      const { key, rows } = growing({}, 30, { height: 4 });
+      key('j');
+      key('m');
+      key('A');
+      key('G');
+      key('m');
+      key('a');
+      key('g');
+      key("'");
+      key('A');
+      expect(rows()[0]).to.equal('line 2');
+    });
+
+    it('should name a line and not a screen position, so an append and a refold leave it', () => {
+      const { pager, key, rows, draw } = growing({ wrap: true }, 30, { height: 4, width: 12 });
+      pager.append('abcdefghijklmnopqrstuvwxyz');
+      key('G');
+      key('k');
+      key('k');
+      key('m');
+      key('x');
+      const was = rows()[0];
+      key('g');
+      pager.append(['line 32']);
+      draw(30);
+      key("'");
+      key('x');
+      expect(rows()[0]).not.to.equal('line 1');
+      draw(12);
+      key('g');
+      key("'");
+      key('x');
+      expect(rows()[0]).to.equal(was);
+    });
+
+    it('should survive a filter that leaves the line, and say when one hides it', () => {
+      const { pager, key, rows, draw } = growing({}, 30, { height: 4, width: 40 });
+      for (let i = 0; i < 9; i++) {
+        key('j');
+      }
+      key('m');
+      key('a');
+      expect(rows()[0]).to.equal('line 10');
+      pager.filter('line');
+      key('g');
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal('line 10');
+      pager.filter('line 2');
+      expect(rows()[0]).to.equal('line 20');
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal('line 20');
+      expect(status(draw())).to.match(/Mark a is on a line the filter hides/);
+      pager.filter('');
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal('line 10');
+    });
+
+    it('should say a mark is gone where maxLines dropped its line, and leave the view alone', () => {
+      const { pager, key, rows, draw } = growing({ maxLines: 20 }, 20, { height: 4 });
+      key('j');
+      key('m');
+      key('a');
+      pager.append(['line 21', 'line 22']);
+      key('G');
+      const before = rows();
+      key("'");
+      key('a');
+      expect(rows()).to.deep.equal(before);
+      expect(status(draw())).to.match(/Mark a is gone/);
+      // and a mark on a line that is still held counts from the first line ever added
+      key('m');
+      key('b');
+      pager.append(['line 23']);
+      key('g');
+      key("'");
+      key('b');
+      expect(rows()[0]).to.equal('line 20');
+    });
+
+    it('should pause a reader who is following, which is leaving the end on purpose', () => {
+      const { pager, key, rows } = growing({ tail: true }, 30, { height: 4 });
+      key('g');
+      key('m');
+      key('a');
+      key('G');
+      expect(pager.following).to.equal(true);
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal('line 1');
+      expect(pager.following).to.equal(false);
+      pager.append(['line 31']);
+      expect(rows()[0]).to.equal('line 1');
+    });
+
+    it('should keep a paused reader paused through a mark the old range calls the end', () => {
+      const { pager, key, rows } = growing({ tail: true }, 100, { width: 40 });
+      key('m');
+      key('a');
+      const mark = rows()[0];
+      key('k');
+      key('k');
+      key('k');
+      // lines the last layout has not met, so the mark is the end of a range that is gone;
+      // and no frame between the two keys, which `key()` would draw
+      pager.append(Array.from({ length: 50 }, (_, i) => `more ${i}`));
+      pager.element.onKey?.(keyEvent("'"));
+      pager.element.onKey?.(keyEvent('a'));
+      expect(pager.following).to.equal(false);
+      expect(rows()[0]).to.equal(mark);
+      expect(pager.following).to.equal(false);
+      pager.append(['one more']);
+      expect(rows()[0]).to.equal(mark);
+    });
+
+    it('should return to the row of a folded line the reader was on, at any width', () => {
+      const long = 'abcdefghijklmnopqrstuvwxyz';
+      const { key, rows, draw } = growing(
+        { content: [long, ...Array.from({ length: 30 }, (_, i) => `line ${i + 2}`)], wrap: true },
+        0,
+        { height: 4, width: 12 }
+      );
+      key('j');
+      expect(rows()[0]).to.equal('lmnopqrstuv');
+      key('m');
+      key('a');
+      key('G');
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal('lmnopqrstuv');
+      key('G');
+      draw(40);
+      key("'");
+      key('a');
+      expect(rows()[0]).to.equal(long);
+    });
+
+    it('should clear what it said at the next key, and at a search', () => {
+      const { pager, key, draw } = growing({}, 30, { height: 4, width: 40 });
+      key("'");
+      key('z');
+      expect(status(draw())).to.equal('Mark z is not set');
+      key('j');
+      expect(status(draw())).to.equal('');
+      key("'");
+      key('z');
+      pager.search('line 2');
+      expect(status(draw())).to.match(/match 1 of/);
+      key("'");
+      key('z');
+      pager.filter('line');
+      expect(status(draw())).to.match(/^&line/);
+    });
+
+    it('should take only ASCII letters as names for marks', () => {
+      const { key } = growing({}, 30, { height: 4 });
+      key('m');
+      expect(key('1')).to.equal(false);
+      key('m');
+      expect(key('\u212a')).to.equal(false);
+      key('m');
+      expect(key('k')).to.equal(true);
+    });
+
+    it('should give a mark up on Escape, and let a key that names none go on', () => {
+      const { key, rows, draw } = growing({}, 30, { height: 4 });
+      key('m');
+      expect(status(draw())).to.equal('mark:');
+      expect(key('escape')).to.equal(true);
+      expect(status(draw())).not.to.match(/mark:/);
+      key('m');
+      // Enter names no mark: the prompt is dropped, and the key is not the prompt's to claim
+      expect(key('enter')).to.equal(false);
+      expect(rows()[0]).to.equal('line 1');
+      expect(status(draw())).not.to.match(/mark:/);
+      key('m');
+      expect(key('tab')).to.equal(false);
+      expect(status(draw())).not.to.match(/mark:/);
+    });
+
+    it('should show what it is waiting for, and list its keys', () => {
+      const ui = createTestTerminal();
+      const { key, draw, pager } = growing({}, 30, { height: 4 });
+      key("'");
+      expect(status(draw())).to.equal('go to mark:');
+      key('escape');
+      const input = createInput({ root: pager.element, terminal: ui.terminal });
+      pager.describe(input);
+      input.focus.focus(pager.element);
+      expect(input.bindings().map((b) => b.keys)).to.include.members(['m', "'"]);
+      input.stop();
     });
   });
 
@@ -1339,6 +1682,59 @@ describe('a pager over a document that grows', () => {
       pager.append(Array.from({ length: 10 }, () => 'a'));
       expect(pager.matchCount).to.equal(10);
       expect(status(draw())).to.match(/match 1 of 10$/);
+    });
+
+    it('should go on from where the cap stopped it, and not read the lines again', () => {
+      const { pager } = growing({ content: [], maxLines: MAX_MATCHES }, 0, { width: 40 });
+      pager.search('a');
+      pager.append(Array.from({ length: MAX_MATCHES + 50 }, () => 'a'));
+      expect(pager.matchCount).to.equal(MAX_MATCHES);
+      const read = vi.spyOn(String.prototype, 'matchAll');
+      try {
+        pager.append(Array.from({ length: 10 }, () => 'a'));
+        expect(pager.matchCount).to.equal(MAX_MATCHES);
+        // the lines that arrived and the one the cap stopped in, which is to say a handful
+        // and not the hundred thousand held
+        expect(read.mock.calls.length).to.be.below(50);
+      } finally {
+        read.mockRestore();
+      }
+    });
+
+    it('should count the line the cap fell in the middle of once', () => {
+      const lines = 40_000;
+      const { pager, draw } = growing({ content: [], maxLines: lines }, 0, { width: 40 });
+      pager.search('a');
+      pager.append(Array.from({ length: lines }, () => 'aaa'));
+      expect(pager.matchCount).to.equal(MAX_MATCHES);
+      // 6,700 lines go and 33,300 of the match lines are left: 99,900, under the cap
+      pager.append(Array.from({ length: 6_700 }, () => 'b'));
+      expect(pager.matchCount).to.equal(99_900);
+      expect(status(draw())).to.match(/match 1 of 99900$/);
+    });
+
+    it('should read every line again when the trim took every match', () => {
+      const { pager, draw } = growing({ content: [], maxLines: MAX_MATCHES }, 0, { width: 40 });
+      pager.search('a');
+      pager.append(Array.from({ length: MAX_MATCHES }, () => 'a'));
+      pager.append(Array.from({ length: MAX_MATCHES }, () => 'b'));
+      expect(pager.matchCount).to.equal(0);
+      expect(status(draw())).to.match(/No matches for a/);
+      pager.append(['a']);
+      expect(pager.matchCount).to.equal(1);
+    });
+
+    it('should carry a search through a filter on from where it stopped', () => {
+      const { pager } = growing({ content: [], maxLines: 50_000 }, 0, { width: 40 });
+      pager.filter('!skip');
+      pager.search('a');
+      pager.append(Array.from({ length: 40_000 }, () => 'aaa'));
+      expect(pager.matchCount).to.equal(MAX_MATCHES);
+      // hidden lines after the one the cap stopped in, which the search must not read
+      pager.append(Array.from({ length: 10_000 }, (_, i) => (i % 2 === 0 ? 'skip aaa' : 'aaa')));
+      // 20,000 of the first lines go: 20,000 left, and 5,000 of the 10,000 after them
+      pager.append(Array.from({ length: 20_000 }, () => 'b'));
+      expect(pager.matchCount).to.equal(75_000);
     });
 
     it('should stop at the cap, and say the count is a floor', () => {

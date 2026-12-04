@@ -75,6 +75,7 @@ export const tsRepl: Script = {
     await rec.press(KEYS.tab);
     await rec.type('(p.');
     await rec.hold(700);
+    rec.poster();
     await rec.type('x, p.y)');
     await rec.hold(400);
     await rec.press(KEYS.enter);

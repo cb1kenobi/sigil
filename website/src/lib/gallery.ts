@@ -14,7 +14,8 @@
  * cloned the repository.
  *
  * Imported by the sitemap and by tests, so it reads no file. What the recording
- * holds -- its size and how long it runs -- is `gallery-data.ts`.
+ * holds -- its size, how long it runs and which frame is its poster -- is
+ * `gallery-data.ts`.
  */
 
 /** Where the gallery is, which is where the header's Examples item goes. */
@@ -33,8 +34,6 @@ export interface GalleryEntry {
   readonly blurb: string;
   /** What it was written in, which is part of what the example is for. */
   readonly syntax: string;
-  /** What the first screen the player shows is: the second at which the recording is worth looking at. */
-  readonly poster: number;
 }
 
 /** In the order the page lists them: the smallest first, and then by what a reader reaches for. */
@@ -45,7 +44,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'The smallest full-screen app: three rows to move between and press, and a line that adds them up.',
     syntax: 'JSX and the ui tag',
-    poster: 4,
   },
   {
     slug: 'settings',
@@ -53,7 +51,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A settings screen and a login form: a radio set, a slider, switches and checkboxes, an error under each field, and a dialog whose Sign in waits until the form is valid.',
     syntax: 'JSX',
-    poster: 13,
   },
   {
     slug: 'dashboard',
@@ -61,7 +58,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A dashboard in the shape of shadcn’s: cards with trends, a chart over 7, 30 or 90 days, and a table that sorts, searches and has a menu on each row, in light and dark.',
     syntax: 'JSX',
-    poster: 6,
   },
   {
     slug: 'system-monitor',
@@ -69,7 +65,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A btop-shaped monitor: a sparkline per core, memory and network charts, and a process table that refreshes every second under a selection that keeps its row.',
     syntax: 'the ui tag',
-    poster: 9,
   },
   {
     slug: 'git-client',
@@ -77,7 +72,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A lazygit-shaped client over real git: files, branches and the log beside a diff, with single hunks staged, a commit written in a dialog and a branch made from it.',
     syntax: 'JSX and the ui tag',
-    poster: 9,
   },
   {
     slug: 'log-browser',
@@ -85,7 +79,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A k9s- and lnav-shaped browser: live tables that keep the cursor on its row, a describe pager, and a log that follows, pauses when you scroll up, and filters.',
     syntax: 'JSX and the ui tag',
-    poster: 13,
   },
   {
     slug: 'file-manager',
@@ -93,7 +86,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A file manager in Miller columns: the directory above, the one you are in and a preview, with text highlighted, Markdown rendered and a picture in half blocks.',
     syntax: 'JSX and the ui tag',
-    poster: 9,
   },
   {
     slug: 'editor',
@@ -101,7 +93,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A text editor with a Markdown preview drawn beside its source as you type, tabs that mark unsaved work, syntax colour, and a command palette.',
     syntax: 'JSX',
-    poster: 8,
   },
   {
     slug: 'disk-usage',
@@ -109,7 +100,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A disk space visualizer: a size-sorted tree beside a treemap of the same files, one selection between the two, and a move to the trash that can be taken back.',
     syntax: 'JSX',
-    poster: 6,
   },
   {
     slug: 'cloud-shell',
@@ -117,7 +107,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'An interactive shell in the shape of gcloud interactive: a completion menu that opens at the word, a help pane that follows the line, and tables for the output.',
     syntax: 'JSX and the ui tag',
-    poster: 12,
   },
   {
     slug: 'ts-repl',
@@ -125,7 +114,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'The Node REPL, but TypeScript, and inline rather than full-screen: the line highlighted as it is typed, a popup of what follows a dot, and a footer that says what the name under the caret is.',
     syntax: 'TypeScript, over the Repl component',
-    poster: 8,
   },
   {
     slug: 'chat',
@@ -133,7 +121,6 @@ export const GALLERY: readonly GalleryEntry[] = [
     blurb:
       'A chat in the shape of ChatGPT and Claude: message bubbles that grow as a simulated reply streams in, Markdown with highlighted code, and slash commands that complete from a popup.',
     syntax: 'JSX and the ui tag',
-    poster: 7,
   },
 ];
 

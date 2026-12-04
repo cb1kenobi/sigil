@@ -1017,11 +1017,108 @@ describe('a reply that arrives late and split mid-payload (SIG-403)', () => {
   });
 });
 
+describe('where the wait on a held reply starts, and what reads it when it ends (SIG-789)', () => {
+  /** A router and the sequences it dispatched. */
+  function router(): {
+    feed: (chunk: string) => void;
+    names: string[];
+    router: ReturnType<typeof createInput>;
+    seen: string[];
+  } {
+    const h = harness();
+    const seen: string[] = [];
+    const names: string[] = [];
+    const input = createInput({ paste: false, terminal: h.terminal });
+    input.bind((event: KeyEvent) => {
+      seen.push(event.key.sequence);
+      names.push(event.key.name);
+    });
+    return { feed: h.feed, names, router: input, seen };
+  }
+
+  // the wait is counted from when the tail was first waited on, and a query
+  // standing over it is a time it was not: held through the whole of one, the
+  // reply gets its quarter second from the moment the last query goes. Without
+  // the reset in `idle()` the clock is the one the first, abandoned, timer
+  // started, and a query longer than the deadline leaves nothing to wait
+  it('should give a reply held through a query the full wait once the query goes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { feed, router: input, seen } = router();
+
+      feed(`${ESC}]11;rgb:11`);
+      await vi.advanceTimersByTimeAsync(100);
+      const probe = input.query({ timeout: QUERY_TIMEOUT + 50, write: '\u001b[c' });
+      feed('1');
+      await vi.advanceTimersByTimeAsync(QUERY_TIMEOUT + 50);
+      await probe;
+
+      expect(seen, 'flushed the instant the query went').toEqual([]);
+      await vi.advanceTimersByTimeAsync(QUERY_TIMEOUT - 1);
+      expect(seen, 'flushed before the wait was over').toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(seen).toEqual([`${ESC}]11;rgb:111`]);
+      input.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // a tail that expired leaves its start behind, and a reply starting a second
+  // later is a new one: its wait begins when `keys()` finds nothing held
+  it('should start a new reply on a fresh wait after an earlier one expired', async () => {
+    vi.useFakeTimers();
+    try {
+      const { feed, router: input, seen } = router();
+
+      feed(`${ESC}]11;rgb:11`);
+      await vi.advanceTimersByTimeAsync(QUERY_TIMEOUT);
+      expect(seen, 'the first never flushed').toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      feed(`${ESC}]10;rgb:11`);
+      await vi.advanceTimersByTimeAsync(QUERY_TIMEOUT - 1);
+      expect(seen, 'the second inherited the first wait').toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(seen).toHaveLength(2);
+      input.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // `keys()` reads a held `ESC ]` as the start of a reply while a query is
+  // outstanding, and the flush after silence has to read it the same way: a
+  // second query can start between the timer being armed and it firing
+  it('should flush a held introducer the way it was read when a query started meanwhile', async () => {
+    vi.useFakeTimers();
+    try {
+      const { feed, names, router: input } = router();
+
+      const first = input.query({ timeout: 20, write: '\u001b[c' });
+      feed(`${ESC}]`);
+      await vi.advanceTimersByTimeAsync(20);
+      await first;
+      expect(names, 'the introducer was dispatched while a query held it').toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(10);
+      const second = input.query({ timeout: 1000, write: '\u001b[c' });
+      await vi.advanceTimersByTimeAsync(ESCAPE_TIMEOUT);
+
+      expect(names, 'read as Alt-] although a query was asking').toEqual(['unknown']);
+      input.stop();
+      await second;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('what round two found', () => {
   // the sentinel is written last, so its reply normally arrives last -- but a
   // multiplexer that answers for itself can put the DA1 in front of a reply in the
   // *same chunk*, and a probe that settled on the spot had stopped collecting by
-  // the time the next key was routed. `takeReply()` claims it either way, so the
+  // the time the next key was routed. `take()` claims it either way, so the
   // reply was dropped rather than read
   it('should collect a reply that arrives after the sentinel in one chunk', async () => {
     const h = harness();

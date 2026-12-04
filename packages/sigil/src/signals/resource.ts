@@ -53,6 +53,12 @@ export interface Resource<V> {
    * last settled load threw, like a `Computed`.
    */
   get(): V;
+  /**
+   * The last value a load produced, read without the rethrow `get()` does, so a
+   * view can go on showing it with the error beside it. Tracked like `get()`.
+   * Before the first answer it is the initial value.
+   */
+  latest(): V;
   /** Whether a load is in flight, including the first. */
   pending(): boolean;
 }
@@ -176,6 +182,7 @@ export function resource<K, V>(
       }
       return value.get();
     },
+    latest: () => value.get(),
     pending: () => pending.get(),
   };
 }

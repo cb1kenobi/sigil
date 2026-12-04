@@ -345,7 +345,7 @@ function refill($: ParsedValue[], entries: ParsedValue[]): void {
  * Appends every entry of a list to another, one at a time.
  *
  * `to.push(...from)` puts every entry on the call stack as an argument, and past
- * about 125,000 of them a main thread throws `RangeError: Maximum call stack size
+ * about 124,000 of them (about 110,000 on node 22) a main thread throws `RangeError: Maximum call stack size
  * exceeded` -- which is a glob of 200,000 files handed to `<files...>`, the same
  * after `--`, or one short option group that long. So anything as long as argv,
  * or as one of its tokens, is appended with this rather than spread.
