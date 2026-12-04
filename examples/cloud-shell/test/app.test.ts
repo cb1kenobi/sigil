@@ -330,12 +330,14 @@ for (const [syntax, root] of [
             .join(' ');
           expect(text).toContain('[options] <name>');
           await shell.press(KEYS.pageDown, KEYS.pageDown, KEYS.pageDown);
-          expect(
-            shell
-              .screen()
-              .replaceAll(/[│█╭╮╰╯─]/g, ' ')
-              .replaceAll(/\s+/g, ' ')
-          ).toContain('asia-east1-a)');
+          const scrolled = shell
+            .screen()
+            .replaceAll(/[│█╭╮╰╯─]/g, ' ')
+            .replaceAll(/\s+/g, ' ');
+          // a row cut at the edge of a 60 column dialog ends in `(choic`, so the word that
+          // follows it is what says the row was wrapped and not cut
+          expect(scrolled).toContain('(choices: e2-micro');
+          expect(scrolled).toContain('asia-east1-a)');
         });
       }
 

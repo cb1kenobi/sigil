@@ -138,7 +138,9 @@ export const HELP_MAX_WIDTH = 100;
 
 /**
  * What the help dialog takes beside the help itself: the panel's border and its padding on
- * both sides, and the scroll box's scrollbar column with a space before it.
+ * both sides, and the scroll box's scrollbar column. One of the six is a gutter of our own: the
+ * box's viewport is five cells narrower than the dialog, and the sixth keeps the help off the
+ * scrollbar, which five would leave it touching.
  */
 const HELP_CHROME = 6;
 

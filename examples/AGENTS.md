@@ -2180,13 +2180,16 @@ layout places as well -- and it held without a change to `Repl`.
   shrank and the help inside it did not: its lines ran to the dialog's edge and were cut
   there rather than wrapped. `helpWidths()` takes the terminal's width at the moment of F1
   and returns the dialog's width and the help's, which is six less -- the border and the
-  padding on both sides, and the scrollbar's column with the space before it -- and
+  padding on both sides, and the scrollbar's column, plus one cell of gutter of our own so that the help does not
+  touch the scrollbar (measured: five would draw, and look worse) -- and
   `helpView()` wraps what it says to that. The limit is `HELP_MAX_WIDTH`, 100, because a
   line of help is something to read and a terminal of 200 columns is not a reason to make
   one 200 cells long; on a 160-column terminal the dialog is 100 and centered. It is read
   once and not followed: the `Modal` takes a number, so a terminal resized under an open
-  dialog leaves it at the width it opened with (and the panel's `max-width: 100%` clips
-  it, as it clips any dialog), and closing and opening it again is the way to a new one.
+  dialog leaves it at the width it opened with (the panel itself never exceeds the screen),
+  and closing and opening it again is the way to a new one. Below about 30 columns
+  `helpView()` cuts a line rather than wrapping it, which is its behaviour at a width that
+  small and not this example's.
   The height is still 12 rows and is **not** the screen's: it was not asked for. Tests
   are under `the help behind F1` in `test/app.test.ts`: the dialog's width read off its
   border at 44, 60 and 80 columns, text that is cut at 44 with the old fixed width, and
