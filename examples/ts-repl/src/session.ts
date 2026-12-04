@@ -33,6 +33,8 @@ export interface Completion {
 export const DOT_COMMANDS: readonly Suggestion[] = [
   { hint: 'list the commands', label: '.help' },
   { hint: 'forget every binding and start again', label: '.clear' },
+  { hint: 'run a file, a line at a time', label: '.load' },
+  { hint: 'write this session to a file', label: '.save' },
   { hint: 'leave', label: '.exit' },
 ];
 

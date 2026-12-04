@@ -188,6 +188,26 @@ describe('the command tree', () => {
     }
   );
 
+  it("should show each instance's zone and status beside its name, as the world has them now", async () => {
+    const { line, run } = await shell();
+    const at = 'compute instances describe ';
+    const hints = async (text: string): Promise<(string | undefined)[][]> => {
+      const range = await line.completer(text, text.length, new AbortController().signal);
+      return (range?.items ?? []).map((item) =>
+        typeof item === 'string' ? [item] : [item.label, item.hint]
+      );
+    };
+
+    expect(await hints(at)).toEqual([
+      ['web-1', 'us-central1-a RUNNING'],
+      ['web-2', 'us-central1-b RUNNING'],
+      ['batch-1', 'europe-west1-b TERMINATED'],
+    ]);
+    // a status that changes is shown as it is now, since the source is asked each time
+    await run('compute instances stop web-2');
+    expect((await hints(`${at}web-2`))[0]).toEqual(['web-2', 'us-central1-b TERMINATED']);
+  });
+
   it("should suggest an instance name and not require it, so a name that does not exist is still the command's error", async () => {
     const { line, run } = await shell();
 

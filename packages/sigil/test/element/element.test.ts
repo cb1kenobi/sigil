@@ -3,14 +3,15 @@ import {
   arrange,
   box,
   createTree,
-  type Element,
+  Element,
   paint,
   raw,
+  renderToString,
   resolveStyles,
   text,
 } from '../../src/element/index.js';
 import { Cascade, parseStylesheet, Restyler } from '../../src/style/index.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 /**
  * The element tree, and the two passes that put one on screen.
@@ -106,6 +107,42 @@ describe('an element', () => {
 
     expect(() => inner.append(outer)).toThrow(/cannot contain itself/);
     expect(() => outer.append(outer)).toThrow(/cannot contain itself/);
+  });
+
+  it('should not walk the ancestors to append a childless element', () => {
+    // building one level at a time was quadratic: every append asked whether the
+    // child contained its new parent, which is a walk from the parent to the root,
+    // and a childless element contains nothing -- so appending to the previous
+    // leaf walked a chain as long as the tree. Counted rather than timed, since a
+    // walk of this length is invisible to a clock until the tree is thousands deep
+    const walks = vi.spyOn(Element.prototype, 'contains');
+    try {
+      for (const attached of [false, true]) {
+        walks.mockClear();
+        const root = box();
+        if (attached) {
+          createTree(root);
+        }
+        let leaf = root;
+        for (let level = 0; level < 300; level++) {
+          const next = box();
+          leaf.append(next);
+          leaf = next;
+        }
+        expect(walks).toHaveBeenCalledTimes(0);
+      }
+
+      // and the walk is still made where it can find something: an element with
+      // children can be an ancestor of the one it is being added to
+      walks.mockClear();
+      const outer = box({}, box());
+      const inner = box();
+      outer.append(inner);
+      expect(() => inner.append(outer)).toThrow(/cannot contain itself/);
+      expect(walks).toHaveBeenCalledTimes(1);
+    } finally {
+      walks.mockRestore();
+    }
   });
 
   it('should move a child rather than duplicate it', () => {
@@ -853,5 +890,42 @@ describe('the tree against the cascade', () => {
     expect(picture(root, 6, 3, restyler)).toBe(['', ' hi', ''].join('\n'));
     expect(root.style.paddingTop).toBe(1);
     expect(label.style.color).not.toBe(root.style.color);
+  });
+});
+
+describe('a tree too deep to recurse over', () => {
+  // far past where a call per level gives out -- about 5,000 levels for the walk that
+  // carries a tree's membership down a subtree in a fresh process, about 12,000 once
+  // warm, and a worker has a larger stack than a process does -- so each test fails with a `RangeError` if its walk recurses (SIG-776)
+  const DEPTH = 300_000;
+
+  /** A chain built bottom-up, which has no recursion of its own to run out of. */
+  function chain(depth = DEPTH): { leaf: Element; top: Element } {
+    const leaf = box();
+    let top = leaf;
+    for (let level = 1; level < depth; level++) {
+      top = box({}, top);
+    }
+    return { leaf, top };
+  }
+
+  it('should put every level of a subtree into a tree and take it out again', () => {
+    const { leaf, top } = chain();
+    const root = box();
+    const tree = createTree(root);
+
+    root.append(top);
+    expect(leaf.tree).toBe(tree);
+
+    top.remove();
+    expect(leaf.tree).toBeUndefined();
+  });
+
+  it('should say what is wrong rather than overflow when the tree cannot be laid out', () => {
+    // the style walk used to give out first, at about 3,900 levels, with the
+    // engine's own message -- before layout, which says what it is, was reached
+    const { top } = chain(100_000);
+
+    expect(() => renderToString(top, { width: 10 })).toThrow(/nested too deeply to lay out/);
   });
 });

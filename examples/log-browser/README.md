@@ -52,7 +52,8 @@ The log is a pager, so these are the pager's keys:
 | `F`                      | Stop following, or start again                                                  |
 | `/`                      | Search. Enter goes to the first match below the window. An empty search repeats |
 | `n` `N`                  | The next and the previous match, wrapping at the ends                           |
-| `&`                      | Show only the lines that match. An empty filter shows them all                  |
+| `&`                      | Show only the lines that match. `&!text` hides them. An empty filter shows all  |
+| `m` then a letter        | Mark the line at the top. `'` then the letter comes back to it                  |
 | `L`                      | Show only this level and worse: debug, info, warn, error, then all again        |
 
 A query is read the way the pager reads one. It is literal, so `.` and `(` are

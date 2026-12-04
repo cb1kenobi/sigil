@@ -154,9 +154,8 @@ const CODED_NAMES: Record<number, string> = {
   27: 'escape',
   32: 'space',
   127: 'backspace',
-  // the keypad keys that are not text, which is the only ones the protocol reports
-  // as a code while the "disambiguate" flag is all that is on: Enter and the
-  // navigation block, named as the legacy encoding names them
+  // the keypad keys that are not text, named as the legacy encoding names them; the
+  // ones that are text are `KEYPAD_TEXT`, below
   57414: 'enter',
   57417: 'left',
   57418: 'right',
@@ -167,6 +166,43 @@ const CODED_NAMES: Record<number, string> = {
   57423: 'home',
   57424: 'end',
   57426: 'delete',
+};
+
+/**
+ * The keypad keys that type a character, and the character each one types.
+ *
+ * With the "disambiguate" flag on, a terminal reports **every** keypad key as a
+ * code -- the digits and the operators as well as Enter and the arrows -- where
+ * without it NumLock's digits arrive as the plain characters. So these have to type
+ * what they typed before, or the numpad goes dead for exactly the apps that opted
+ * in. A name alone is not enough: `typedText()` inserts only a key whose name is its
+ * own sequence, and the sequence here is the escape. So one held with no Ctrl and no
+ * Alt decodes to the key the legacy encoding gives the same press, the character as
+ * its name **and** its sequence. That is the one place a key's `sequence` is not the
+ * bytes that arrived, and deliberately: what was typed is the character, and the
+ * escape is only the protocol's spelling of the key. Held with Ctrl or Alt, it keeps
+ * its raw sequence as every other coded key does and is named as the character, so
+ * `ctrl+1` matches a numpad 1 as it matches the row above the letters. Shift is
+ * dropped, as the legacy encoding cannot carry it on a digit either.
+ */
+const KEYPAD_TEXT: Record<number, string> = {
+  57399: '0',
+  57400: '1',
+  57401: '2',
+  57402: '3',
+  57403: '4',
+  57404: '5',
+  57405: '6',
+  57406: '7',
+  57407: '8',
+  57408: '9',
+  57409: '.',
+  57410: '/',
+  57411: '*',
+  57412: '-',
+  57413: '+',
+  57415: '=',
+  57416: ',',
 };
 
 /**
@@ -236,6 +272,18 @@ function readCoded(params: string, final: string, sequence: string): Key | undef
   const [mask, event] = (modifiers ?? '').split(':');
   const modifier = Number.parseInt(mask ?? '', 10);
   const bits = Number.isNaN(modifier) ? 0 : modifier - 1;
+
+  const typed = KEYPAD_TEXT[point];
+  if (typed !== undefined) {
+    if ((bits & UNSPELLED_MODIFIERS) !== 0 || event === '3') {
+      return key({ name: 'unknown', sequence });
+    }
+    const ctrl = (bits & 4) !== 0;
+    const meta = (bits & 2) !== 0;
+    return ctrl || meta
+      ? key({ ctrl, meta, name: typed, sequence })
+      : key({ name: typed, sequence: typed });
+  }
 
   let name = CODED_NAMES[point];
   const named = name !== undefined;

@@ -10,10 +10,11 @@ const LINE_HEIGHT = 1.1;
 /** About how wide a column is in the page, in pixels: what stops a small terminal being blown up to the page's width. */
 const COLUMN_PX = 10.5;
 
-/** `npt:M:SS`, the form the player reads a poster time in. */
+/** `npt:M:SS.mmm`, the form the player reads a poster time in, to the millisecond a marker is written to. */
 export function posterAt(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  return `npt:${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+  const ms = Math.max(0, Math.round(seconds * 1000));
+  const rest = ((ms % 60_000) / 1000).toFixed(3).padStart(6, '0');
+  return `npt:${Math.floor(ms / 60_000)}:${rest}`;
 }
 
 export interface RecordingPlayerProps {
@@ -21,7 +22,7 @@ export interface RecordingPlayerProps {
   readonly columns: number;
   /** What a screen reader calls the recording: what it is of. */
   readonly label: string;
-  /** The second whose screen the player shows until it is played. */
+  /** The second whose screen the player shows until it is played: the recording's own `poster` marker. */
   readonly poster: number;
   /** The terminal's height. */
   readonly rows: number;

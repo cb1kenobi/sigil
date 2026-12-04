@@ -700,6 +700,13 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
    * `process.exitCode` -- the global state this module does not touch. The code is
    * `exited`'s to carry.
    *
+   * It is handed this app's own `stderr`, which is what decides whether the report is
+   * colored: asked of nothing, the renderer asks `process.stderr`, and an app on a
+   * terminal of its own -- a test's, a custom stream, a process whose stderr was
+   * redirected while the app draws elsewhere -- would be styled for the wrong stream.
+   * What a crash prints needs no argument: the renderer reads the running `main()`
+   * call's `crashes` for itself, which is the resolved answer.
+   *
    * Through the backend rather than straight to stderr, which is the one thing
    * that differs from `render()`'s default: a full-screen backend holds a line
    * written while it owns the screen and writes it once the main screen is back,
@@ -713,7 +720,7 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
    * With no renderer coming at all, which is a refusal, it goes straight out.
    */
   function reportError(error: unknown): void {
-    const line = `${trimTrailingNewlines(renderError(error))}\n`;
+    const line = `${trimTrailingNewlines(renderError(error, { stderr: terminal.stderr }))}\n`;
     if (view) {
       hold(line, 'stderr');
     } else if (rendering) {

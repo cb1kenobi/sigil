@@ -84,6 +84,33 @@ describe('a crash, from source and built', () => {
 
     expect(ran.stderr).toBe(GENERIC);
   });
+
+  // SIG-821: the answer the build gave was baked into `schema.settings`, which is
+  // the one thing a `settings` that is not an object takes away -- so the crash
+  // that refusing it is printed a stack, to the people a built app spares one
+  it('should print one generic line built when settings could not be read at all', async () => {
+    const ran = await spawnNode(built, app, ['crash'], { BAD_SETTINGS: '1' });
+
+    expect(ran.stderr).toBe(GENERIC);
+    expect(ran.stderr).not.toMatch(STACK);
+    expect(ran.code).toBe(1);
+  });
+
+  it('should print one generic line built when settings.crashes is a value neither answer', async () => {
+    // the merge refuses it, and what was salvaged from the schema was the typo itself
+    const ran = await spawnNode(built, app, ['crash'], { CRASHES: 'messages' });
+
+    expect(ran.stderr).toBe(GENERIC);
+    expect(ran.code).toBe(1);
+  });
+
+  it('should still print the stack from source when settings could not be read at all', async () => {
+    const ran = await spawnNode(source, app, ['crash'], { BAD_SETTINGS: '1' });
+
+    expect(ran.stderr).toMatch(/^TypeError: .*settings/);
+    expect(ran.stderr).toMatch(STACK);
+    expect(ran.code).toBe(1);
+  });
 });
 
 describe('"crashes" in sigil.json', () => {
@@ -99,6 +126,19 @@ describe('"crashes" in sigil.json', () => {
     expect(ran.stderr).toMatch(/^TypeError: Cannot read properties of undefined/);
     expect(ran.stderr).toMatch(STACK);
     expect(ran.code).toBe(1);
+  }, 60_000);
+
+  it('should bake what the file says for an app whose settings cannot be read, too', async () => {
+    const app = linkedFixture(fixture, 'sigil-crashes-stack-bad-');
+    writeFileSync(join(app, 'sigil.json'), JSON.stringify({ crashes: 'stack' }));
+    const out = join(app, 'dist');
+
+    const built = await spawnNode(cli, app, ['build', '--out', out]);
+    expect(built.code, built.stderr).toBe(0);
+    const ran = await spawnNode(join(out, 'crash-app.mjs'), app, ['crash'], { BAD_SETTINGS: '1' });
+
+    expect(ran.stderr).toMatch(/^TypeError: .*settings/);
+    expect(ran.stderr).toMatch(STACK);
   }, 60_000);
 
   it('should still let the schema win over the file', async () => {

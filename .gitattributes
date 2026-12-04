@@ -21,7 +21,6 @@
 *.inc text
 *.pl text
 *.rb text
-*.py text
 *.scm text
 *.sql text
 .htaccess text

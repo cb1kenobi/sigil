@@ -1,3 +1,4 @@
+import { CHILD_ARGS, LONG, PREMISE } from './small-stack.js';
 import { spawnSync } from 'node:child_process';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -9,20 +10,21 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * Both spread their rows into one call -- `Math.min(0, ...values)` for the bar
  * chart's scale, `Math.max(heading, ...cells)` for a column's width, and
  * `box(props, ...rows)` for both -- which puts every row on the call stack as an
- * argument, and past about 125,000 of them a main thread throws `RangeError:
+ * argument, and past about 124,000 of them a main thread throws `RangeError:
  * Maximum call stack size exceeded`. See "A largest or a smallest over data is
  * `maxOf()` or `minOf()`" in `src/components/AGENTS.md`. The other components'
  * `box()` spreads are `box-children.test.ts` (SIG-417).
  *
  * In a child rather than in this file, because this file is not on a main thread:
  * vitest runs it in a worker, whose stack is four times the size and spreads
- * 300,000 arguments without complaint -- so both of these passed in-process
+ * 494,000 arguments without complaint -- so both of these passed in-process
  * against the code that failed them, at the size that fails an app. A cheap path
  * is tested in-process at a million instead, which a worker cannot spread either;
- * these two build seconds of elements at that size. The child imports `dist/`,
- * so it needs a build first, which is what `pnpm test` does.
+ * these two build seconds of elements at that size, so the child's stack is
+ * lowered rather than its list raised (SIG-773): `small-stack.ts` says how, and
+ * why. The child imports `dist/`, so it needs a build first, which is what
+ * `pnpm test` does.
  */
-const LONG = 200_000;
 
 const CASES = {
   barChart: `
@@ -72,6 +74,7 @@ describe("a chart and a table as long as somebody's data, on a main thread", () 
   beforeAll(() => {
     const dist = new URL('../../dist/', import.meta.url).href;
     const source = `
+      ${PREMISE}
       const dist = ${JSON.stringify(dist)};
       const LONG = ${LONG};
       const cases = {
@@ -88,8 +91,9 @@ describe("a chart and a table as long as somebody's data, on a main thread", () 
         }
         process.stdout.write(JSON.stringify({ name, ...outcome }) + '\\n');
       }
+      process.stdout.write(JSON.stringify({ name: 'premise', value: { overflows } }) + '\\n');
     `;
-    const ran = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    const ran = spawnSync(process.execPath, [...CHILD_ARGS, source], {
       encoding: 'utf8',
     });
     expect(ran.stderr).toBe('');
@@ -98,6 +102,10 @@ describe("a chart and a table as long as somebody's data, on a main thread", () 
       outcomes[name] = outcome;
     }
   }, 60_000);
+
+  it('should be on a stack that a spread of that many values overflows', () => {
+    expect(outcomes.premise).toEqual({ value: { overflows: true } });
+  });
 
   it('should build a bar chart of many bars, scaled from the lowest where one is negative', () => {
     // from -6 to 6 over the eleven cells after the label: a -6 is at the bottom
@@ -119,6 +127,6 @@ describe("a chart and a table as long as somebody's data, on a main thread", () 
   });
 
   it('should build a table of many rows', () => {
-    expect(outcomes.tableView).toEqual({ value: { rows: LONG, width: '199999'.length } });
+    expect(outcomes.tableView).toEqual({ value: { rows: LONG, width: String(LONG - 1).length } });
   });
 });

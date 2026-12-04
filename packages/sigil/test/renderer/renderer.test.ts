@@ -400,6 +400,41 @@ describe('the cascade', () => {
     view.dispose();
   });
 
+  it('should restyle the sibling a class change reaches, with a sheet added after the first frame (SIG-817)', () => {
+    // a class change skips its siblings while no rule reads one, and the sheet
+    // that does arrives after a frame was drawn: the answer cannot be the one
+    // the first frame's sheets gave
+    const h = harness();
+    const cascade = new Cascade([parseStylesheet('.on { color: cyan }')]);
+    let first: Element | undefined;
+    let second: Element | undefined;
+    const view = render(
+      () => {
+        first = text('a');
+        second = text('b');
+        return box({}, first, second);
+      },
+      { backend: h.backend, cascade, colorLevel: 3, effects, terminal: h.terminal }
+    );
+
+    first?.addClass('on');
+    view.frame();
+    expect(first?.style.color).toBe(6);
+    expect(second?.style.color).not.toBe(2);
+
+    cascade.add(parseStylesheet('.on + text { color: green }'));
+    view.frame();
+    expect(second?.style.color).toBe(2);
+
+    first?.removeClass('on');
+    view.frame();
+    expect(second?.style.color).not.toBe(2);
+    first?.addClass('on');
+    view.frame();
+    expect(second?.style.color).toBe(2);
+    view.dispose();
+  });
+
   it('should re-match everything when the terminal resized', () => {
     // a rule inside a width media query may now apply or may now not, and which
     // elements those are is exactly what a full re-match answers

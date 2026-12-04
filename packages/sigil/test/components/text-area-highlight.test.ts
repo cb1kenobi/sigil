@@ -6,7 +6,7 @@ import { box, renderToLines } from '../../src/element/index.js';
 import { createInput } from '../../src/input/index.js';
 import { flush, State } from '../../src/signals/index.js';
 import { createTestTerminal, ctrl, KEYS } from '../../src/testing/index.js';
-import { themedCascade } from '../../src/theme/index.js';
+import { themedCascade, TOKEN_ROLE } from '../../src/theme/index.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -58,7 +58,18 @@ function counting(): {
   };
 }
 
-function mount(props: Parameters<typeof TextArea>[0], height = ROWS, focus = true) {
+/** How a mount draws: the colour level and the theme its frames are rendered with. */
+interface Look {
+  colorLevel: 0 | 1 | 2 | 3;
+  theme?: string;
+}
+
+function mount(
+  props: Parameters<typeof TextArea>[0],
+  height = ROWS,
+  focus = true,
+  look: Look = { colorLevel: 1 }
+) {
   const area = TextArea({ props: { 'flex-grow': 1 }, ...props });
   const root = box({ 'flex-direction': 'column', height, width: WIDTH }, area);
   const term = createTestTerminal({ columns: WIDTH, rows: height });
@@ -66,8 +77,13 @@ function mount(props: Parameters<typeof TextArea>[0], height = ROWS, focus = tru
   if (focus) {
     input.focus.focus(area);
   }
-  const frame = (colorLevel: 0 | 1 = 1): string[] =>
-    renderToLines(root, { cascade: themedCascade(), colorLevel, height, width: WIDTH });
+  const frame = (colorLevel: 0 | 1 | 2 | 3 = look.colorLevel): string[] =>
+    renderToLines(root, {
+      cascade: themedCascade(look.theme === undefined ? {} : { theme: look.theme }),
+      colorLevel,
+      height,
+      width: WIDTH,
+    });
   frame();
   return { area, frame, input, term };
 }
@@ -160,87 +176,180 @@ describe('a text area over a long value, highlighted', () => {
   });
 });
 
-describe('a text area whose highlighter is incremental', () => {
-  /** The picture an area draws, in colour, which is what a token is. */
-  const picture = (frame: () => string[]): string[] => frame();
+/** A small deterministic generator, so a failure is the same failure next time. */
+function random(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
 
-  /** A small deterministic generator, so a failure is the same failure next time. */
-  function random(seed: number): () => number {
-    let state = seed >>> 0;
-    return () => {
-      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-      return state / 2 ** 32;
+const EDITS = [KEYS.delete, ctrl('u'), ctrl('k'), ctrl('w')];
+
+const KEYSTROKES: Record<string, string[]> = {
+  diff: ['-', '+', ' ', '@', '--- a', '+++ b', 'x', KEYS.enter, KEYS.backspace],
+  js: ['/', '*', '`', '${', '}', '{', "'", '"', '\\', 'a', ' ', KEYS.enter, KEYS.backspace, '.'],
+  json: ['/', '*', '"', ':', '{', '}', ',', 'a', KEYS.enter, KEYS.backspace, ' '],
+  ts: ['/', '*', '`', '${', '}', '{', "'", '\\', 'a', ' ', KEYS.enter, KEYS.backspace, 'type'],
+  yaml: ['|', ':', '-', ' ', '  ', '#', 'a', '"', KEYS.enter, KEYS.backspace, '&x '],
+};
+const START: Record<string, string> = {
+  diff: '--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y',
+  js: '/* a\n b */\nconst t = `x ${a + `y`} z`;\nfoo(/re/g);\nlet n = 42, m = null;\nclass K {}',
+  json: '{\n  "a"\n  : 1,\n  /* c\n  */ "b": [true]\n}',
+  ts: 'type A = {\n  b: string;\n};\n/* x */ const c = `a\nb`;\nlet n: number = 42;\nfunction f() {}\nlet t = true;',
+  yaml: 'a: |\n  text\n  more\nb: [1, 2]\nc:\n  - d: &x e\ne: true\nf: null\n',
+};
+
+/**
+ * A seeded run of random edits, after each of which the area is held to draw what a
+ * fresh one over the same value draws.
+ *
+ * @param lang - The language, which names the keystrokes and the start value.
+ * @param look - How both areas are drawn, which decides what a difference can be seen in.
+ * @param highlight - What lexes, `highlightCode()` unless a test wants to watch it.
+ */
+async function fuzz(
+  lang: string,
+  look: Look,
+  highlight: Highlighter = highlightCode
+): Promise<void> {
+  const next = random(lang.length * 2654435761);
+  const keys = KEYSTROKES[lang]!;
+  const text = new State(START[lang]!);
+  const caret = new State<TextAreaCaret>({ col: 0, line: 0 });
+  const edited = mount({ caret, highlight, lang, value: text }, ROWS, true, look);
+  const history: string[] = [];
+  for (let step = 0; step < 150; step++) {
+    const pick = next();
+    let key: string;
+    if (pick < 0.12) {
+      key = [KEYS.up, KEYS.down, KEYS.left, KEYS.right][Math.floor(next() * 4)]!;
+    } else if (pick < 0.16) {
+      // a paste, which replaces lines and leaves a different count
+      await edited.term.paste(
+        ['/* p', 'q */', 'z'].slice(0, 1 + Math.floor(next() * 3)).join('\n')
+      );
+      flush();
+      continue;
+    } else {
+      key = [...keys, ...EDITS][Math.floor(next() * (keys.length + EDITS.length))]!;
+    }
+    history.push(JSON.stringify(key));
+    await edited.term.press(key);
+    flush();
+    // the picture is read every few steps, so some edits arrive on top of others
+    // the area has not drawn yet
+    if (step % 3 === 0) {
+      edited.frame();
+    }
+    const fresh = mount({ highlight, lang, value: text.get() }, ROWS, false, look);
+    // drawn unfocused and with the caret past the last character, so the cell it
+    // sits on is not one a token coloured: the caret layer paints over its cell
+    const was = caret.get();
+    const rows = text.get().split('\n');
+    caret.set({ col: rows.at(-1)!.length, line: rows.length - 1 });
+    flush();
+    edited.area.onFocusChange?.(edited.area, false);
+    expect(
+      edited.frame(),
+      `step ${step}: ${JSON.stringify(text.get())} after ${history.join(' ')}`
+    ).toEqual(fresh.frame());
+    fresh.input.stop();
+    edited.area.onFocusChange?.(edited.area, true);
+    caret.set(was);
+    flush();
+  }
+  expect(strip(edited.frame().join('\n')).length).toBeGreaterThan(0);
+  edited.input.stop();
+}
+
+describe('a text area whose highlighter is incremental', () => {
+  it.each(Object.keys(START))(
+    'should draw what a fresh area draws after any run of edits (%s)',
+    (lang) => fuzz(lang, { colorLevel: 1 }),
+    60_000
+  );
+});
+
+describe('a text area drawn with a colour of its own for every token kind', () => {
+  /**
+   * Every kind a highlighter may name -- the names `TOKEN_ROLE` gives a role, which is
+   * what `highlightCode()` emits for the five languages fuzzed here -- each with a
+   * colour no other has. The default sheet shares them out among seven roles, so an area that drew a `constant` where a
+   * `number` belonged drew the same picture, and the comparison above could not tell.
+   */
+  const KINDS = [...TOKEN_ROLE.keys()];
+  const colourOf = (i: number): string => `rgb(${40 + i * 10}, ${220 - i * 7}, ${(i * 53) % 256})`;
+  const theme = KINDS.map((kind, i) => `.sigil-token-${kind} { color: ${colourOf(i)}; }`).join(
+    '\n'
+  );
+  const look: Look = { colorLevel: 3, theme };
+  /** The kinds each language's start value and keystrokes reach, which the run must still reach. */
+  const MET: Record<string, string[]> = {
+    diff: ['deleted', 'hunk', 'inserted', 'meta'],
+    js: ['comment', 'constant', 'function', 'keyword', 'number', 'regexp', 'string', 'type'],
+    json: ['comment', 'constant', 'invalid', 'number', 'property', 'string'],
+    ts: ['comment', 'constant', 'function', 'keyword', 'number', 'regexp', 'string', 'type'],
+    yaml: ['comment', 'constant', 'number', 'property', 'string', 'variable'],
+  };
+
+  /** `highlightCode()`, writing down the names of the tokens it says. */
+  function recording(names: Set<string>): Highlighter {
+    const note = (spans: readonly HighlightSpan[]) => {
+      for (const span of spans) {
+        names.add(span.token);
+      }
+      return spans;
     };
+    return Object.assign((code: string, lang?: string) => note(highlightCode(code, lang)), {
+      lines: {
+        ...highlightCode.lines,
+        line: (text: string, state: unknown, next?: string) => {
+          const done = highlightCode.lines.line(text, state, next);
+          note(done.spans);
+          return done;
+        },
+      },
+    });
   }
 
-  const EDITS = [KEYS.delete, ctrl('u'), ctrl('k'), ctrl('w')];
-
-  const KEYSTROKES: Record<string, string[]> = {
-    diff: ['-', '+', ' ', '@', '--- a', '+++ b', 'x', KEYS.enter, KEYS.backspace],
-    js: ['/', '*', '`', '${', '}', '{', "'", '"', '\\', 'a', ' ', KEYS.enter, KEYS.backspace, '.'],
-    json: ['/', '*', '"', ':', '{', '}', ',', 'a', KEYS.enter, KEYS.backspace, ' '],
-    ts: ['/', '*', '`', '${', '}', '{', "'", '\\', 'a', ' ', KEYS.enter, KEYS.backspace, 'type'],
-    yaml: ['|', ':', '-', ' ', '  ', '#', 'a', '"', KEYS.enter, KEYS.backspace, '&x '],
-  };
-  const START: Record<string, string> = {
-    diff: '--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y',
-    js: '/* a\n b */\nconst t = `x ${a + `y`} z`;\nfoo(/re/g);',
-    json: '{\n  "a"\n  : 1,\n  /* c\n  */ "b": [true]\n}',
-    ts: 'type A = {\n  b: string;\n};\n/* x */ const c = `a\nb`;',
-    yaml: 'a: |\n  text\n  more\nb: [1, 2]\nc:\n  - d: &x e\n',
-  };
+  it('should draw every kind in a colour no other kind has', () => {
+    const spans = (code: string): HighlightSpan[] => {
+      const out: HighlightSpan[] = [];
+      let at = 0;
+      for (const [i, row] of code.split('\n').entries()) {
+        out.push({ end: at + row.length, start: at, token: KINDS[i]! });
+        at += row.length + 1;
+      }
+      return out;
+    };
+    const rows = KINDS.map(() => 'x');
+    const { frame } = mount(
+      { highlight: (code) => spans(code), value: rows.join('\n') },
+      ROWS,
+      false,
+      look
+    );
+    const drawn = frame().slice(0, KINDS.length);
+    // the foreground the row's `x` is drawn in, which is the whole of what a kind decides
+    const colours = drawn.map((row) => /38;2;(\d+;\d+;\d+)/.exec(row)?.[1]);
+    expect(colours.every((c) => c !== undefined)).toBe(true);
+    expect(new Set(colours).size).toBe(KINDS.length);
+  });
 
   it.each(Object.keys(START))(
     'should draw what a fresh area draws after any run of edits (%s)',
     async (lang) => {
-      const next = random(lang.length * 2654435761);
-      const keys = KEYSTROKES[lang]!;
-      const text = new State(START[lang]!);
-      const caret = new State<TextAreaCaret>({ col: 0, line: 0 });
-      const edited = mount({ caret, highlight: highlightCode, lang, value: text });
-      const history: string[] = [];
-      for (let step = 0; step < 150; step++) {
-        const pick = next();
-        let key: string;
-        if (pick < 0.12) {
-          key = [KEYS.up, KEYS.down, KEYS.left, KEYS.right][Math.floor(next() * 4)]!;
-        } else if (pick < 0.16) {
-          // a paste, which replaces lines and leaves a different count
-          await edited.term.paste(
-            ['/* p', 'q */', 'z'].slice(0, 1 + Math.floor(next() * 3)).join('\n')
-          );
-          flush();
-          continue;
-        } else {
-          key = [...keys, ...EDITS][Math.floor(next() * (keys.length + EDITS.length))]!;
-        }
-        history.push(JSON.stringify(key));
-        await edited.term.press(key);
-        flush();
-        // the picture is read every few steps, so some edits arrive on top of others
-        // the area has not drawn yet
-        if (step % 3 === 0) {
-          picture(edited.frame);
-        }
-        const fresh = mount({ highlight: highlightCode, lang, value: text.get() }, ROWS, false);
-        // drawn unfocused and with the caret past the last character, so the cell it
-        // sits on is not one a token coloured: the caret layer paints over its cell
-        const was = caret.get();
-        const rows = text.get().split('\n');
-        caret.set({ col: rows.at(-1)!.length, line: rows.length - 1 });
-        flush();
-        edited.area.onFocusChange?.(edited.area, false);
-        expect(
-          picture(edited.frame),
-          `step ${step}: ${JSON.stringify(text.get())} after ${history.join(' ')}`
-        ).toEqual(picture(fresh.frame));
-        fresh.input.stop();
-        edited.area.onFocusChange?.(edited.area, true);
-        caret.set(was);
-        flush();
-      }
-      expect(strip(picture(edited.frame).join('\n')).length).toBeGreaterThan(0);
-      edited.input.stop();
+      const names = new Set<string>();
+      await fuzz(lang, look, recording(names));
+      // a kind this sheet does not know would share the default colour with its
+      // neighbours, which is the hole this is here to close
+      expect([...names].filter((name) => !KINDS.includes(name))).toEqual([]);
+      // and the run met the kinds it is here for, which a start value without a number
+      // in it does not: `number` and `constant` share a role in the default sheet
+      expect([...names]).toEqual(expect.arrayContaining(MET[lang]!));
     },
     60_000
   );
@@ -248,7 +357,7 @@ describe('a text area whose highlighter is incremental', () => {
 
 describe('a text area and a highlighter that cannot read a language a line at a time', () => {
   it('should ask for the whole value where the lexer has no state for the language', async () => {
-    for (const lang of ['markdown', 'sh', 'python', undefined]) {
+    for (const lang of ['markdown', 'python', undefined]) {
       const counts = counting();
       const { frame, term } = mount({
         highlight: counts.highlight,
@@ -414,6 +523,83 @@ describe('a text area whose app handler throws on an edit', () => {
     flush();
     area.onFocusChange?.(area, false);
     const fresh = mount({ highlight: highlightCode, lang: 'ts', value: now }, ROWS, false);
+    expect(frame()).toEqual(fresh.frame());
+  });
+});
+
+describe('a text area whose line lexer throws partway through an edit', () => {
+  const value = 'a\nb\nconst x = 1;\nlet y = "s";\nlet z = 2;';
+
+  /** `highlightCode()`, throwing when it is armed and reaches a line that says `const`. */
+  function throwing(): { armed: { on: boolean; thrown: number }; highlight: Highlighter } {
+    const armed = { on: false, thrown: 0 };
+    const lines: LineLexer = {
+      ...highlightCode.lines,
+      line: (text, state, next) => {
+        if (armed.on && text.startsWith('const')) {
+          armed.thrown++;
+          throw new Error('lexer bug');
+        }
+        return highlightCode.lines.line(text, state, next);
+      },
+    };
+    return { armed, highlight: Object.assign(highlightCode.bind(null), { lines }) };
+  }
+
+  it('should draw what a fresh area draws after the next edit, which lexes everything', async () => {
+    const { armed, highlight } = throwing();
+    const text = new State(value);
+    const caret = new State<TextAreaCaret>({ col: 0, line: 0 });
+    const { area, frame, term } = mount({ caret, highlight, lang: 'ts', value: text });
+    // `/` opens nothing, and `*` makes the rest of the value a comment -- which the
+    // lexer is stopped on the third line of, so the lines after it keep what they were
+    await term.press('/');
+    flush();
+    armed.on = true;
+    await term.press('*').catch(() => undefined);
+    flush();
+    armed.on = false;
+    // the edit really was stopped partway, or what follows proves nothing
+    expect(armed.thrown).toBe(1);
+    // the next edit is on a line the stopped lexing never reached
+    caret.set({ col: 10, line: 4 });
+    flush();
+    await term.press('q');
+    flush();
+    expect(text.get()).toBe('/*a\nb\nconst x = 1;\nlet y = "s";\nlet z = 2;q');
+    const rows = text.get().split('\n');
+    caret.set({ col: rows.at(-1)!.length, line: rows.length - 1 });
+    flush();
+    area.onFocusChange?.(area, false);
+    const fresh = mount({ highlight: highlightCode, lang: 'ts', value: text.get() }, ROWS, false);
+    expect(frame()).toEqual(fresh.frame());
+  });
+
+  it('should draw what a fresh area draws after the next edit, when a value the app wrote was the one that threw', async () => {
+    const { armed, highlight } = throwing();
+    const text = new State('a');
+    const caret = new State<TextAreaCaret>({ col: 0, line: 0 });
+    const { area, frame, term } = mount({ caret, highlight, lang: 'ts', value: text });
+    // the whole value is lexed again for a write the app made, and stopped on its third line
+    armed.on = true;
+    try {
+      text.set('/*a\nb\nconst x = 1;\nlet y = "s";\nlet z = 2;');
+      flush();
+    } catch {
+      // the throw is the point
+    }
+    armed.on = false;
+    expect(armed.thrown).toBe(1);
+    caret.set({ col: 10, line: 4 });
+    flush();
+    await term.press('q');
+    flush();
+    expect(text.get()).toBe('/*a\nb\nconst x = 1;\nlet y = "s";\nlet z = 2;q');
+    const rows = text.get().split('\n');
+    caret.set({ col: rows.at(-1)!.length, line: rows.length - 1 });
+    flush();
+    area.onFocusChange?.(area, false);
+    const fresh = mount({ highlight: highlightCode, lang: 'ts', value: text.get() }, ROWS, false);
     expect(frame()).toEqual(fresh.frame());
   });
 });

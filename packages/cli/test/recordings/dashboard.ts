@@ -20,6 +20,7 @@ export const dashboard: Script = {
     await rec.hold(1400);
     await rec.press('t');
     await rec.hold(1400);
+    rec.poster();
     // the search narrows the table
     await rec.press('/');
     await rec.type('docs');

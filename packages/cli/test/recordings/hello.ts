@@ -15,5 +15,6 @@ export const hello: Script = {
     await rec.hold(500);
     await rec.press(KEYS.down, KEYS.enter, KEYS.down, KEYS.enter, KEYS.enter);
     await rec.hold(1500);
+    rec.poster();
   },
 };

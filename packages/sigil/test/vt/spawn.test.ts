@@ -1,5 +1,6 @@
 import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
 import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
+import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 
 /**
@@ -205,5 +206,194 @@ describe('spawnInEmulator', () => {
     expect(() => child.write('late')).not.toThrow();
     expect(() => child.resize(10, 10)).not.toThrow();
     expect(() => child.kill()).not.toThrow();
+  });
+});
+
+/** Whether a process is still there. A signal of `0` asks without sending anything. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Waits for a condition, which a process ending is: the kernel answers when it is ready. */
+async function until(what: string, condition: () => boolean, ms = 5000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error(`Never saw ${what}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/**
+ * A script that starts a grandchild, which sleeps in the same process group, and says its pid.
+ *
+ * The grandchild's stdio is `ignore`: it holds no pipe, so nothing but a signal to
+ * its group can reach it, which is the case `kill()` has to answer.
+ */
+const LEADER = `
+  const g = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  process.stdout.write('grandchild ' + g.pid + ';');
+  setInterval(() => {}, 1000);
+`;
+
+/** Reads the grandchild's pid off the screen the leader drew. */
+async function grandchildOf(vt: Emulator): Promise<number> {
+  let pid = 0;
+  await until('the grandchild', () => {
+    pid = Number(/grandchild (\d+);/.exec(vt.text().join(''))?.[1] ?? 0);
+    return pid > 0;
+  });
+  return pid;
+}
+
+describe.skipIf(process.platform === 'win32')(
+  'spawnInEmulator() and a child that started one',
+  () => {
+    it('should end what the child started along with the child', async () => {
+      const vt = createEmulator({ cols: 60, rows: 4 });
+      const child = spawnInEmulator(vt, process.execPath, ['-e', LEADER]);
+      running.push(child);
+      const grandchild = await grandchildOf(vt);
+      try {
+        expect(alive(grandchild)).toBe(true);
+
+        child.kill();
+        expect(await child.exited).toEqual({ code: null, signal: 'SIGHUP' });
+
+        await until('the grandchild to end', () => !alive(grandchild));
+      } finally {
+        if (alive(grandchild)) {
+          process.kill(grandchild, 'SIGKILL');
+        }
+      }
+    });
+
+    it('should still reach what the child started after the child has gone', async () => {
+      // the leader exits and the grandchild holds the pipes, which is what `npm test` leaves
+      const vt = createEmulator({ cols: 60, rows: 4 });
+      const child = spawnInEmulator(vt, process.execPath, [
+        '-e',
+        `const g = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+       process.stdout.write('grandchild ' + g.pid + ';');
+       setTimeout(() => process.exit(0), 50);`,
+      ]);
+      running.push(child);
+      const grandchild = await grandchildOf(vt);
+      try {
+        expect((await child.exited).code).toBe(0);
+        expect(alive(grandchild)).toBe(true);
+
+        child.kill();
+
+        await until('the grandchild to end', () => !alive(grandchild));
+      } finally {
+        if (alive(grandchild)) {
+          process.kill(grandchild, 'SIGKILL');
+        }
+      }
+    });
+
+    it('should leave nothing on the process once its children have gone', async () => {
+      const events = ['exit', 'SIGHUP', 'SIGINT', 'SIGTERM'] as const;
+      const before = events.map((event) => process.listenerCount(event));
+      const vt = createEmulator();
+      const child = spawnInEmulator(vt, process.execPath, ['-e', `setInterval(() => {}, 1000)`]);
+      running.push(child);
+
+      expect(events.map((event) => process.listenerCount(event))).not.toEqual(before);
+      child.kill();
+      await child.exited;
+
+      expect(events.map((event) => process.listenerCount(event))).toEqual(before);
+    });
+  }
+);
+
+/**
+ * A host of its own, which starts a leader through the built `vt` and ends in a way the test picks.
+ *
+ * It is a process because the thing asked is what happens to a child when the host is
+ * gone, which a suite cannot ask of itself.
+ */
+describe.skipIf(process.platform === 'win32')('a host that ends with a child running', () => {
+  const dist = new URL('../../dist/vt.mjs', import.meta.url).href;
+
+  /** Runs a host that is set up as `setup` says and ends as `ending` says, and reports how it ended and whether the grandchild lives. */
+  async function host(
+    setup: string,
+    ending: string,
+    sendSigterm = false
+  ): Promise<{
+    code: number | null;
+    grandchild: number;
+    signal: NodeJS.Signals | null;
+  }> {
+    const source = `
+      const { createEmulator, spawnInEmulator } = await import(${JSON.stringify(dist)});
+      ${setup}
+      const vt = createEmulator({ cols: 60, rows: 4 });
+      spawnInEmulator(vt, process.execPath, ['-e', ${JSON.stringify(LEADER)}]);
+      const timer = setInterval(() => {
+        const m = /grandchild (\\d+);/.exec(vt.text().join(''));
+        if (m) {
+          clearInterval(timer);
+          process.stdout.write('ready ' + m[1] + '\\n');
+          ${ending}
+        }
+      }, 10);
+    `;
+    const proc = spawn(process.execPath, ['--input-type=module', '-e', source], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    let said = '';
+    proc.stdout.on('data', (chunk: Buffer) => (said += chunk.toString()));
+    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      proc.once('close', (code, signal) => resolve({ code, signal }))
+    );
+    await until('the host to be ready', () => /ready \d+\n/.test(said), 10_000);
+    const grandchild = Number(/ready (\d+)/.exec(said)?.[1]);
+    try {
+      if (sendSigterm) {
+        proc.kill('SIGTERM');
+      }
+      const ended = await closed;
+      await until('the grandchild to end', () => !alive(grandchild));
+      return { ...ended, grandchild };
+    } finally {
+      proc.kill('SIGKILL');
+      if (alive(grandchild)) {
+        process.kill(grandchild, 'SIGKILL');
+      }
+    }
+  }
+
+  it('should end what the child started when the host exits', async () => {
+    const ended = await host('', `process.exit(5);`);
+
+    expect(ended.code).toBe(5);
+  });
+
+  it('should end what the child started when the host is sent SIGTERM, and still die of it', async () => {
+    const ended = await host('', `setInterval(() => {}, 1000);`, true);
+
+    expect(ended.signal).toBe('SIGTERM');
+  });
+
+  it('should leave a host that handles SIGTERM to handle it, and not raise it again', async () => {
+    // the host counts what it was sent and ends a moment later, so a signal raised a
+    // second time over a listener of its own is a second call and a different code
+    const ended = await host(
+      `let calls = 0; process.on('SIGTERM', () => { calls++; setTimeout(() => process.exit(70 + calls), 300); });`,
+      `setInterval(() => {}, 1000);`,
+      true
+    );
+
+    expect(ended).toMatchObject({ code: 71, signal: null });
   });
 });

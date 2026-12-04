@@ -1033,11 +1033,11 @@ describe('lineChart() with fill (SIG-464)', () => {
 /**
  * The scale used to be read with `Math.min(...values)` and `Math.max(...values)`,
  * which put every value on the stack as an argument and threw `RangeError:
- * Maximum call stack size exceeded` -- past about 125,000 values on a main
+ * Maximum call stack size exceeded` -- past about 124,000 values on a main
  * thread, which is where an app runs. A vitest worker has four times the stack
- * and survives 300,000, so a million is what fails here; the bar chart and the
- * table, which cost seconds of elements at that size, are run at 200,000 on a
- * real main thread in `data-sized.test.ts`.
+ * and survives 494,000, so a million is what fails here; the bar chart and the
+ * table, which cost seconds of elements at that size, are run on a real main
+ * thread with a small stack in `data-sized.test.ts`.
  */
 describe('a series longer than a call has room for arguments', () => {
   it('should draw a line chart of it, scaled to its least and greatest value', () => {

@@ -1694,5 +1694,23 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     })();
   }
 
+  if (opts.keyboard === true) {
+    void (async () => {
+      try {
+        const flags = await queryKeyboard(router);
+        // a router stopped while the question was out is not going to read the
+        // answer, and a mode pushed after its `stop()` would be nobody's to pop
+        if (flags !== undefined && !stopped) {
+          hadKeyboard = terminal.enableKeyboardProtocol();
+        }
+      } catch {
+        // a write that failed is a stream that is gone, which is the same answer
+        // as a terminal that said nothing: the keys stay as they were. Swallowed
+        // rather than reported for `relocate()`'s reason -- this runs from no
+        // frame, and nobody asked for the report
+      }
+    })();
+  }
+
   return router;
 }

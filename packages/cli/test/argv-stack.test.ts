@@ -39,6 +39,16 @@ const stackSizeMb = 0.5;
  */
 const count = 80_000;
 
+/**
+ * Letters in one short option group, for the path that is not a list of values.
+ * The group's expansion is one entry a letter and is queued ahead of the rest of
+ * argv, so it spreads as many arguments as it has letters: 71,910 is twice the
+ * 35,955 a bare spread overflows at here (35,660 when it was measured again for
+ * this, in a worker that had only filled an array first), as 80,000 is of the
+ * same figure above.
+ */
+const letters = 71_910;
+
 /** What runs in the worker: a parse of `count` values, by the built package's `main()`. */
 const WORKER = `
 const { parentPort, workerData } = require('node:worker_threads');
@@ -56,13 +66,21 @@ const { parentPort, workerData } = require('node:worker_threads');
   let parsed;
   try {
     const run = ({ _, argv }) => ({ extra: _.length, files: argv.files?.length, last: _[_.length - 1] });
-    parsed = workerData.path === 'variadic'
-      ? await main({ argv: values, schema: { args: ['<files...>'], run }, settings: { errorHandler: false } })
-      : await main({
-          argv: ['--', ...values],
-          schema: { run },
-          settings: { allowExtraArguments: true, errorHandler: false },
-        });
+    if (workerData.path === 'variadic') {
+      parsed = await main({ argv: values, schema: { args: ['<files...>'], run }, settings: { errorHandler: false } });
+    } else if (workerData.path === 'terminator') {
+      parsed = await main({
+        argv: ['--', ...values],
+        schema: { run },
+        settings: { allowExtraArguments: true, errorHandler: false },
+      });
+    } else {
+      parsed = await main({
+        argv: ['-' + 'v'.repeat(workerData.count), 'pos'],
+        schema: { args: ['[p]'], options: { '-v': { type: 'count' } }, run: ({ argv }) => argv },
+        settings: { errorHandler: false },
+      });
+    }
   } catch (error) {
     parsed = outcome(error);
   }
@@ -70,8 +88,11 @@ const { parentPort, workerData } = require('node:worker_threads');
 })();
 `;
 
-/** Parses `count` values in a thread with a small stack, down the path named. */
-function parseInSmallStack(path: 'variadic' | 'terminator'): Promise<{
+/** Parses `count` values or letters in a thread with a small stack, down the path named. */
+function parseInSmallStack(
+  path: 'group' | 'terminator' | 'variadic',
+  count: number
+): Promise<{
   bare: string;
   parsed: unknown;
 }> {
@@ -89,15 +110,21 @@ function parseInSmallStack(path: 'variadic' | 'terminator'): Promise<{
 
 describe('argv as long as a small stack', () => {
   it('should take values past what a spread fits for a variadic argument', async () => {
-    const { bare, parsed } = await parseInSmallStack('variadic');
+    const { bare, parsed } = await parseInSmallStack('variadic', count);
     // the premise: this many arguments is more than the thread's stack takes
     expect(bare).toMatch(/^RangeError: Maximum call stack size exceeded/);
     expect(parsed).toEqual({ extra: count, files: count, last: `f${count - 1}` });
   });
 
   it('should take values past what a spread fits after the terminator', async () => {
-    const { bare, parsed } = await parseInSmallStack('terminator');
+    const { bare, parsed } = await parseInSmallStack('terminator', count);
     expect(bare).toMatch(/^RangeError: Maximum call stack size exceeded/);
     expect(parsed).toEqual({ extra: count, last: `f${count - 1}` });
+  });
+
+  it('should expand a short option group past what a spread fits', async () => {
+    const { bare, parsed } = await parseInSmallStack('group', letters);
+    expect(bare).toMatch(/^RangeError: Maximum call stack size exceeded/);
+    expect(parsed).toEqual({ p: 'pos', v: letters });
   });
 });

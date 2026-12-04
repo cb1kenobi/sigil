@@ -1580,6 +1580,35 @@ it is a crash.
   `salvagedSetting()`, because a `settings` getter that throws must not cost the
   error being reported (found by an existing test, `should still render when
   reading the settings is what threw`).
+- **A built app whose settings cannot be read still prints the built answer
+  (SIG-821), and `runApp()`'s report is colored for its own terminal (SIG-822).**
+  The bake into `schema.settings` is the one place a `settings` that is not an
+  object takes away: `main()` refuses it, `crashesSetting()` has no half left to
+  salvage, and the crash that refusal is fell through to `'stack'` -- a built app
+  printing a stack to its users for exactly the app whose settings are broken. A
+  `crashes` that is neither answer (`'messages'`) fails the merge the same way, and
+  what was salvaged was the typo itself, so `crashesSetting()` keeps a salvaged
+  value only if it is one of the two. So
+  `sigil build` writes the same answer a second time, under
+  `Symbol.for('@ttylabs/sigil.builtCrashes')` on the object its `compose()` hands
+  `main()`: a data property of a literal, which reading cannot throw on, and
+  outside `settings` so nothing that fails to merge can lose it. `handleError()`
+  asks it **last** -- after the merged or salvaged settings and the running call's
+  slot -- so every stated answer outranks a build's default, and a nested `main()`
+  still inherits its caller's. The slot is deliberately not filled from it up
+  front, for that same reason. It reaches `main()` as a property of the schema
+  rather than as an `AppOptions` field, so the public options gain nothing; the
+  cost is that a schema an app copies without its symbol keys is unbuilt to this
+  one fallback, which a nested call is answered for by the slot. What an unbuilt app
+  prints is untouched: nothing writes the key. `runApp()` reports a failed frame
+  through `renderError()` with its terminal's `stderr` on the context, so the color
+  decision is `supportsColor({ stream })` of the stream the report goes to and not
+  of `process.stderr`; `crashes` is not passed, because the renderer already reads
+  the running call's, which is the resolved answer. Covered by `a crash, from
+  source and built` in `packages/cli/test/crashes-build.test.ts` and `the color of
+  a crash it reports` in `test/renderer/app.test.ts`. A test app terminal claims
+  to be a TTY, so `app.test.ts` stubs `NO_COLOR` for the rest of its file: the
+  machine running the suite would otherwise decide whether a stack arrives plain.
 - **A serialized crash is built the same way.** `--format json` of a built crash is
   `{ "error": { "message": "<the generic sentence>" } }` with no `name`; from
   source it is the real message and name and never the stack. `code` is there for
@@ -2533,7 +2562,8 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `argv-stack.test.ts` in `packages/cli/test/` (SIG-769). It runs `main()` from
   the built package inside a `node:worker_threads` `Worker` started with
   `resourceLimits: { stackSizeMb: 0.5 }`, once with a variadic argument and once
-  with values after `--`, over 80,000 values each, and asks for the exact result.
+  with values after `--`, over 80,000 values each, and once with one short option
+  group of 71,910 letters (SIG-773), and asks for the exact result.
   It is in the package whose tests need a build because a worker cannot load the
   parser's TypeScript source: Node strips types and does not rewrite the `.js`
   specifiers. The point of it is that the overflow point is a setting of the
@@ -2557,15 +2587,50 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   backstop with `RangeError: Maximum call stack size exceeded` while every
   counted test passes, which is why it exists; `push(...inputs)` on both
   branches fails both backstops and the two counted tests; on the `--` branch
-  alone, only that backstop. The group's `unshift(...expanded)` is not covered
-  by the backstop and is by its count. The million-value tests are gone, and the backstop does what they did for the two paths they covered
-  in a thread that makes the overflow cheap. No limit is raised.
+  alone, only that backstop. The group's expansion has one of its own since
+  SIG-773, at about twice the 0.5 MB figure: `queue.unshift(...expanded)` put back
+  in place of the two `append()`s fails it with `RangeError: Maximum call stack
+  size exceeded`, restored byte-exact. The
+  million-value tests are gone, and the backstop does what they did for the two
+  paths they covered, and for the group's expansion as well, in a thread that
+  makes the overflow cheap. No limit is raised.
 
   Whether the million-string `values` array made the rest of the file slow was
   measured (SIG-769 asked, because it was built once for the whole describe): the
   other 402 tests took 141 to 158 ms with it and 134 to 158 ms without, four
   runs interleaved, and the five tests after the describe 2 to 4 ms either way,
   so the array was not what made a CI runner slow.
+
+  **The other huge tests were audited by the same rule (SIG-773).** A test is
+  converted when its time on a runner 16 times a laptop (SIG-769's ratio) leaves
+  under 3x of the 10 s limit, or of the hook's own limit where it is a hook, and
+  never by raising the limit. Two things changed. The twelve views of
+  `box-children.test.ts` built 200,000 elements per child on a main thread: 8.7 s
+  of a 120 s hook on a laptop, so about 140 s on a runner, which is past it. They
+  and the four cases of `data-sized.test.ts` -- 5x under its 60 s hook, moved to
+  share the one definition -- now run in a child with `--stack-size=200` over
+  50,000 entries, which is 2.8 s and about 44 s for the twelve. The stack is in
+  `test/components/small-stack.ts` and the reasoning in "The size that fails an
+  app does not fail a test" in `src/components/AGENTS.md`. And the 600,000-line paste in `text-area.test.ts`
+  is a count of the widest array call over 20,000 lines with `observeArrays()`,
+  which moved from `regressions.test.ts` to `test/observe-arrays.ts` so that
+  there is one of it, and gives up the real overflow for what the count sees --
+  a spread into `Math.max()` or `box()` on the text area's paste path is not
+  one of them, and has no backstop there: the million-line version took 10,121 ms of 10,000 on the
+  Windows node 22 job (SIG-444), which is a ratio of 41 against a laptop and not
+  16, and 600,000 was 2.1x under the limit at that ratio. Not changed, because a
+  million items cost 0.03 to 0.17 s and keep at least 3.7x at 16x: `maxOf()` and
+  `minOf()` in `extent.test.ts`, the line chart's scale in `chart.test.ts`, a
+  column's width in `display.test.ts` and the diff of a million edits in
+  `config-yaml`'s `write.test.ts`. Their headroom at 41x is 1.4x to 6.8x, so the
+  three heaviest are the first to convert if one of them flakes.
+  Audited and left alone because what they cost is not a spread, and listed here
+  because three are under the same 3x: the million-character control strings of
+  `held-limit.test.ts` (394 ms, 1.6x), the 128,000-bar growth ratio in
+  `chart.test.ts` (339 ms, 1.8x) and the 100,000-link chains of
+  `deep-chain.test.ts` (263 ms, 2.4x), whose own recursion overflows a worker at
+  about 7,900 links. They need their own answer -- a smaller size, or a count --
+  and the signals' sizing is that subsystem's to decide.
 
 ### An environment variable on a negated flag is read through the negation
 
@@ -2942,8 +3007,22 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
   because stdout can be a terminal while stderr is a file, and the terminal passes
   the stream it wrote to, so its listener and `main()`'s agree. The pty
   measurement is kept as `packages/cli/test/hung-up-terminal.test.ts`, which
-  drives a real one through Python's `os.openpty()` and is skipped on Windows and
-  wherever there is no `python3` that can open one. There is no opt-out
+  runs `fixtures/hang-up.mjs` under `bun` -- `Bun.spawn({ terminal })` is the pty,
+  and it replaced a Python `os.openpty()` harness in SIG-858, because the
+  repository holds no Python -- and is skipped on Windows and wherever there is no
+  `bun`. On CI it fails instead of skipping when `bun` is missing (`mustRun`), and
+  `test.yml` and `publish.yml` both install one. The harness closes the pty while the app runs, and
+  Bun's terminal makes the child a session leader with the pty as its controlling
+  terminal, so closing it also sends **SIGHUP**: a program with no handler dies
+  with 129 before it can write, which is how the first attempt failed, and
+  `trap '' HUP` in a wrapper shell does not help because node resets an inherited
+  ignore on startup. So `ticks` in `fixtures/main-output/app.mjs` installs a
+  SIGHUP handler, which is also the program this entry is about: one that outlived
+  the hang-up and writes into it. A pty `terminal` is stdin, stdout and stderr of
+  the child alike, so the harness starts it through `sh -c 'exec "$@" 2>FILE'` to
+  keep stderr, which says how the app ended, off the pty. Confirmed by sabotage:
+  taking the `EIO` clause out of `isStreamGone()` fails the test with
+  `Error: write EIO`. There is no opt-out
   setting: the ticket offered one and the decision was to guard by default, and
   `guardOutput()` being idempotent and rethrowing means there is nothing to opt
   out _of_ for the reader leaving. A setting is a small addition if somebody
