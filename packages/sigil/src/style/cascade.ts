@@ -85,7 +85,7 @@ export interface CascadeResult {
   readonly style: Style;
 }
 
-/** the parent's resolved style to inherit from, and the element's own props. */
+/** What `Cascade.resolve()` takes: the parent's resolved style to inherit from, and the element's own props. */
 export interface ResolveOptions {
   /** The parent element's resolved style, for inheritance. */
   readonly parent?: Style;

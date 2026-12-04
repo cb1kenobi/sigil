@@ -223,6 +223,21 @@ describe('a module page', () => {
     );
   });
 
+  it('should open each description as a sentence, not a fragment cut off mid-phrase', () => {
+    // found in review of PR #816: two comments had lost their opening clause and read
+    // "which modifier makes a drag rectangular, ..." -- not blank, so the test above
+    // passed them, and a table row that never says what it is about
+    const headless = MODULES.flatMap((entry) =>
+      entry.subpaths.flatMap((subpath) =>
+        exportsOf(subpath)
+          .filter((it) => /^\p{Ll}+[\s,]/u.test(it.description))
+          .map((it) => `${subpath}: ${it.name}: ${it.description.slice(0, 40)}`)
+      )
+    );
+
+    assert.deepEqual(headless, [], 'a description that starts in lower case: give it a subject');
+  });
+
   it('should say what a declaration is and not the one the bundler renamed beside it', () => {
     // the chunk declares `HostProps$1` first, and its comment is not `HostProps`'s
     const host = exportsOf('jsx-runtime').find((it) => it.name === 'HostProps');
