@@ -2577,3 +2577,34 @@ with no VHS; the rest is recorded here.
   string it made. Control characters are JSON escapes, so the file holds no raw `ESC`; every
   character `sources.test.ts` refuses -- the format characters, every space but the ordinary
   one, the default-ignorable code points -- is written as an escape too, by `cast.ts`.
+
+### Which of an example's errors are messages and which are crashes (SIG-820)
+
+The rule is the one under "Three kinds of failure" in `packages/sigil/src/parser/AGENTS.md`:
+a message **addressed to the person running the app** is a `CLIError`, and the program being wrong
+is a plain `Error`. An example is what somebody copies, so it follows the rule rather than
+throwing `Error` for everything and leaving the class to the one place it matters.
+
+- **`CLIError`, imported from `@ttylabs/sigil/error-handler`.** The log browser's `environment()`
+  (`Cannot read <file>: ENOENT`) is the one that **reaches the error handler**: it runs in the
+  entry's `run()` before `runApp()`, so as a plain `Error` a source run printed a stack and a built
+  app printed `Something went wrong` with the file name nowhere in it. The editor's workspace
+  (`is a binary file`, `is not UTF-8`, `past the 8 MiB limit`), the file manager's trash and
+  take-back failures, and the git client's `git was not found on the PATH` and git's own stderr
+  are `CLIError`s too, and each of those **is caught** (`open()`'s `status`, `act()`'s toast,
+  the git client's `run()` and `readRepository()`) -- so the class changes nothing a person sees
+  today. It is there because the message is for them and because a copy of the code that lets one
+  escape then prints right. The file manager's `Refused` stays a plain `Error` subclass: it is
+  only ever thrown inside `act()` and is how a warning is told from an error there.
+- **A plain `Error`, on purpose.** Every `The <app> needs keys: run it with runApp() on a
+  terminal`: `useApp().input` is `undefined` only when `runApp()` refused to start, and it
+  refuses **before** the component is called, with a `CLIError` of its own. So the guard is
+  unreachable under `runApp()`; what reaches it is a component run some other way -- one given an `AppContext` with
+  no `input`, as a test or an embedder can -- which is the program being wrong, and a stack is the
+  thing for that. The dashboard's `DataTable() returned an element it has no control for` is an
+  invariant. The two `measure` scripts (`log-browser/scripts/measure.ts`,
+  `system-monitor/stress/measure.js`) are run by hand by the person changing the app.
+- **Pinned by `a file that cannot be read` in `log-browser/test/entry.test.ts`**, which spawns
+  both entries -- the built `bin` and `src/ui.ts` -- with a file that is not there and reads stderr:
+  the message, no stack, no generic line, exit `1`. Both fail when the class is wrong: the built one
+  for the missing message and the generic line, the source one for the stack under it.
