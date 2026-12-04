@@ -2186,9 +2186,30 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   answer replaced that. Covered for both shells in
   `packages/cli/test/completion-live.test.ts`; the bash half asserts a `COMPREPLY` with
   no placeholder in it, and an earlier version of its harness dropped empty lines and
-  could not have failed on one. And `completion --live=...` typed **inside** a host's
-  `commandLine()` writes to the real stdout and ends the host: it is a hidden protocol
-  flag and the process exit is the point of it, so that is not guarded.
+  could not have failed on one.
+
+  **`--live` is refused inside a host's `commandLine()`, with a usage error (SIG-784).**
+  Typed at a `commandRepl()` prompt, or run through `commandLine().run()` by a host
+  with a screen of its own, the query wrote its answer to the real stdout -- past the
+  host's output capture -- and then ended the whole host process from the write's
+  callback. Three fixes were on the ticket: refuse it, answer through the host's output
+  and do not exit, or hide `completion` from the REPL. The first, because the query is
+  a protocol between a script and a process the script spawned, and printing marker
+  lines to a person at a prompt has no meaning there; the second would build a way to
+  run the protocol that nothing asks for, and the third would take `completion --help`
+  and the installer from a REPL that can reasonably run them. It is `unknown-option`,
+  exit `2`, thrown before anything is written and before the source is called: the
+  closed `UsageErrorCode` has no `unavailable` and one code is not worth adding for
+  a flag nobody types. How it tells: `commandLine().run()` hands `main()` a copy of
+  the schema marked by `hosted()` in `command-line.ts`, a `Symbol.for()` key so that
+  two copies of the package agree, and the handler asks `isHosted(state.schema)`.
+  Marked in `run()` rather than by `withReplCommands()`, because that is only applied
+  for a `session` and a host with its own `Repl()` has none. A nested `main()` inside a hosted
+  line is marked only if it was handed `state.schema` itself: a command holding the
+  app's own schema object, which is the usual case, runs it unmarked, and `--live`
+  there still writes and exits. Measured, and left as it was.
+  The test is in `test/components/command-line.test.ts`, and a run that does not come
+  back is how it fails when the guard is removed.
 
   **The query ends the process itself, from the write's own callback.** It calls
   `process.exit()`: a source may have left a handle open --

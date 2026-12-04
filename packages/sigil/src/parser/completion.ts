@@ -84,6 +84,7 @@ import { SHELL_NAMES } from '../completion/shells.js';
 import { __ } from '../i18n/index.js';
 import { writeOut } from '../output.js';
 import { Internal, type InternalCommand, type ParseState, type Schema } from '../types.js';
+import { UsageError } from '../util/usage-error.js';
 import { initCommand } from './command/init-command.js';
 
 /**
@@ -148,6 +149,18 @@ export async function registerCompletion(root: InternalCommand, schema: Schema):
       // a script asking, rather than anybody typing: what was typed is the one
       // value, attached, so it arrives whole and as typed
       if (typeof state.argv.live === 'string') {
+        const { isHosted } = await import('../completion/command-line.js');
+        // a host running lines through `commandLine()` is a process of its own, and
+        // this query writes to the real stdout and ends the process: the host's
+        // output would be skipped and the host ended (SIG-784). Refused before
+        // anything is written; the query is a shell script's, and a script spawns
+        // the app
+        if (isHosted(state.schema)) {
+          throw new UsageError(
+            __`"--live" answers a shell script and is not available here`,
+            'unknown-option'
+          );
+        }
         const { answerLive, liveText } = await import('../completion/live.js');
         const values = await answerLive(state, state.argv.live);
         // the question is the whole of this process's job, and a source may have
