@@ -4534,7 +4534,7 @@ cannot say who wrote it.
 Lines may overlap: the code is saved when the first starts and put back when the last
 finishes, in whichever order they finish, so two lines running at once leave the app's code
 where it was. Each line resolves with **its own** code where its `main()` chose one -- a
-rendered error's, or help's -- however many others are running and in whichever order they
+rendered error's, help's or the completion installer's -- however many others are running and in whichever order they
 finish. What `main()` does not choose is the one limit: a command that writes
 `process.exitCode` itself is writing a value every running line shares, so a code it sets
 that way is read back reliably only when it is the one line running. A line running alone

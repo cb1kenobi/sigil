@@ -19122,15 +19122,19 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   needs nothing from `AppOptions`. The report is a no-op where nothing opened a slot, so an
   app that never asks pays a lookup of `globalThis`.
 
-  `run()` resolves with the reported code **only where another line has touched the shared
-  code since** -- started, reported or finished, each of which writes it, counted in one
-  `tick` stamped at the report. Where none has, the process's code is the later word and
-  is read, as it always was: a command that nested a `main()`, handled its failure and
+  `run()` resolves with the reported code **only where another line is running, or has
+  touched the shared code since** -- started, reported or finished, each of which writes
+  it, counted in one `tick` stamped at the report. A line running alone has the process's
+  code as the later word and reads it, as it always was: a command that nested a `main()`, handled its failure and
   set a code of its own is that code, and a custom handler that calls the exported
   `errorHandler()` and then sets its own is too. Reading the report unconditionally was
   the first version and review round 1 found it wrong for a line running alone, in four
   shapes, because a report is not the last write. A report from work a line left behind
-  after it finished is ignored.
+  after it finished is not the line's: it still writes the shared code, so it is recorded as a
+  foreign report that the lines still running read past, and dropped when the last ends.
+  The rule reads the report whenever another line runs because a command writing
+  `process.exitCode` directly, which no counter sees, would otherwise take the code of a
+  line whose handler was still awaiting (found in review).
 
   **What is not reported is the limit that remains:** a command that writes
   `process.exitCode` itself, a custom `errorHandler` function that does, and a rejection

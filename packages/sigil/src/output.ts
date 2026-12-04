@@ -278,7 +278,7 @@ export function runCrashes(): 'message' | 'stack' | undefined {
  * was (SIG-772).
  *
  * `main()` reports through this wherever it decides a code itself -- the error
- * handler and the help screen -- so a host that ran the call can learn the code
+ * handler, the help screen and the completion installer -- so a host that ran the call can learn the code
  * that call chose without reading `process.exitCode`, which every call running at
  * once shares. The write is the same one it always was; the report is an extra
  * that goes nowhere unless a host opened a slot for it, so a program that never

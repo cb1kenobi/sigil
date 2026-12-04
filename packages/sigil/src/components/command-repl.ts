@@ -113,8 +113,8 @@ export interface CommandLineOutput {
 export interface CommandLineResult {
   /**
    * The exit code the line left: what `process.exitCode` said when `main()` returned, or
-   * where other lines were running and touched it, the one its own `main()` set -- a
-   * rendered error's, or help's (SIG-772).
+   * where other lines were running, the one its own `main()` set -- a rendered error's,
+   * help's or the completion installer's (SIG-772).
    */
   readonly exitCode: number;
   /**
@@ -348,29 +348,28 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
       /** What the schema's `afterRun` hook was handed, for the run this call makes. */
       const ran: { format?: string; value?: unknown } = {};
       const id = ++tick;
-      /** The last code `main()` set for this call -- its error handler's or its help's -- if it set one. */
+      /** The last code `main()` set for this call -- its error handler's, help's or installer's -- if it set one. */
       let reported: number | undefined;
       /** The value of `tick` when it did, so a later touch of the shared code by another line shows. */
       let stamp = 0;
-      /** Set once the line is over, so work it left behind cannot report into it. */
+      /** Set once the line is over, so what work it left behind reports is not taken for its own. */
       let over = false;
       /**
        * The code this line left (SIG-772). Where its own `main()` set one and another line
-       * has touched the shared code since -- started, reported or finished, each of which
-       * writes it -- that one, because the process's no longer says. Where none has, the
-       * process's code is the later word, so a command that nested a `main()`, handled
-       * its failure and set a code of its own is read as it always was. And where
+       * is running, or has started, reported or finished since -- each of which touches the
+       * shared code -- that one, because the process's no longer says. Where this line is
+       * alone, the process's code is the later word, so a command that nested a `main()`,
+       * handled its failure and set a code of its own is read as it always was. And where
        * `main()` set none, the process's, which is not read as this line's when it is what
        * another line's `main()` wrote after this one began; a command that wrote the very
        * value another line reported meanwhile is not told apart from it.
        */
       const left = (): number => {
-        if (reported !== undefined && tick !== stamp) {
+        if (reported !== undefined && (tick !== stamp || running > 1)) {
           return reported;
         }
         const shared = codeOf(process.exitCode);
-        return reported === undefined &&
-          latest !== undefined &&
+        return latest !== undefined &&
           latest.line !== id &&
           latest.at > id &&
           latest.code === shared
@@ -381,9 +380,11 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
       try {
         await withExitReport(
           (code) => {
+            latest = { at: ++tick, code, line: id };
+            // work a line left behind after it finished still writes the shared code, which
+            // is the line's no longer: it is another line's to see, and never this one's
             if (!over) {
               reported = code;
-              latest = { at: ++tick, code, line: id };
               stamp = tick;
             }
           },
@@ -421,6 +422,8 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
         // a session ended while a line ran has a host that has said what the
         // process exits with, and this is the later write than the line's own
         if (--running === 0) {
+          // nothing is left to read a record of what was reported, orphans' included
+          latest = undefined;
           process.exitCode = endings === startedAt ? saved : ended;
         } else {
           // a line still running began with the code cleared, and must not read this

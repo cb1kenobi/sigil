@@ -2,7 +2,7 @@ import { commandLine } from '../../src/components/command-repl.js';
 import { Repl } from '../../src/components/repl.js';
 import { box, renderToLines } from '../../src/element/index.js';
 import { renderHelp } from '../../src/help/index.js';
-import { CLIError, main } from '../../src/index.js';
+import { CLIError, errorHandler, main } from '../../src/index.js';
 import { createInput } from '../../src/input/index.js';
 import { flush } from '../../src/signals/index.js';
 import { createTestTerminal, KEYS } from '../../src/testing/index.js';
@@ -405,6 +405,43 @@ describe('commandLine()', () => {
                 });
               },
             },
+            // waits, then writes the process's code and goes on running until released again
+            keep: {
+              args: ['<name>', '<code>'],
+              async run(state: ParseState): Promise<void> {
+                await new Promise<void>((resolve) => gates.set(String(state.argv.name), resolve));
+                process.exitCode = Number(state.argv.code);
+                await new Promise<void>((resolve) =>
+                  gates.set(`${String(state.argv.name)}!`, resolve)
+                );
+              },
+            },
+            // starts work that outlives the line, and fails a nested main() when released
+            orphan: {
+              args: ['<name>'],
+              run(state: ParseState): void {
+                void new Promise<void>((resolve) =>
+                  gates.set(String(state.argv.name), resolve)
+                ).then(() =>
+                  main({
+                    argv: ['inner'],
+                    schema: {
+                      commands: {
+                        inner: {
+                          run(): void {
+                            throw new CLIError('late failure');
+                          },
+                        },
+                      },
+                      completion: false,
+                      name: 'inner',
+                      schema: false,
+                    },
+                    stderr: sink(),
+                  })
+                );
+              },
+            },
             // waits, then writes the process's code itself and returns
             setcode: {
               args: ['<name>', '<code>'],
@@ -551,6 +588,48 @@ describe('commandLine()', () => {
         release('a');
 
         expect((await slow).exitCode).toBe(1);
+      });
+
+      it("should keep a line's rendered error when another line writes the process's code while it is handled", async () => {
+        const { release, schema } = gated();
+        let handled: () => void = () => undefined;
+        const line = await commandLine({
+          schema,
+          settings: {
+            // the built-in handler reports and writes, then the handler goes on awaiting
+            errorHandler: async (error, context) => {
+              errorHandler(error, { state: context.state });
+              await new Promise<void>((resolve) => (handled = resolve));
+            },
+          },
+        });
+        const failing = line.run('die a 4', { stderr: sink() });
+        const writer = line.run('keep b 5');
+        await settle();
+        release('a');
+        await settle();
+        // the writer writes while the failing line's handler still awaits
+        release('b');
+        await settle();
+        handled();
+
+        expect((await failing).exitCode).toBe(4);
+        release('b!');
+        await writer;
+      });
+
+      it('should not give a line the code work left behind by a finished line reports', async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        await line.run('orphan x');
+        const running = line.run('hold b');
+        await settle();
+        release('x');
+        await settle();
+        await settle();
+        release('b');
+
+        expect((await running).exitCode).toBe(0);
       });
 
       it('should still read a code a command wrote to the process itself, with no other line failing', async () => {
