@@ -508,17 +508,19 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   file a build reads that the hash does not name is a cached success over a
   build that can fail. `packages/cli/turbo.json` names it in `build.inputs` as
   `../sigil/test/bun-pty.ts` -- turbo accepts a path outside the package --
-  measured with `turbo run build --dry-run=json`: `@ttylabs/cli#build` was
-  `0437354fef26840b`, appending a line to the helper moved it to
-  `31aba63392693e1e`, and removing the line moved it back to
-  `0437354fef26840b`. Two guards in `cli.test.ts` hold it: the `reads` row for
+  measured with `turbo run build type-check --dry-run=json` at the tree of
+  the commit that added it (the figures are that change's, and any edit to
+  `cli.test.ts` moves them): `@ttylabs/cli#build` was `4d1c00edb22136a2`,
+  appending a line to the helper moved it to `d21d9dd8d3ef479c`, and removing
+  the line moved it back to `4d1c00edb22136a2`. Two guards in `cli.test.ts` hold it: the `reads` row for
   that build names the file, and `should hash every TypeScript file outside the
-  package that @ttylabs/cli's build compiles` reads the `.ts` import specifiers
-  under `src/` and `test/` for any that leave the package, so the next one cannot
+  package that @ttylabs/cli's build compiles` reads the relative `from`, `import` and `import()`
+  specifiers under `src/` and `test/` (spelled `.ts`, `.js` or bare) for any that
+  resolve to a `.ts` outside the package, one hop and skipping `fixtures/`, so the next one cannot
   be added without an input. Not closed, and recorded rather than hidden:
   `@ttylabs/cli#type-check` compiles the same file and has no override in
   `packages/cli/turbo.json`, so the root's list applies and an edit to the
-  helper left it at `80c175b7c909ae16`. Closing it means a `type-check` override
+  helper left it at `ab507c10a33a1f82`. Closing it means a `type-check` override
   repeating the root's list and a drift guard like the build's. It takes the
   `bun` the caller found rather than looking one up, since the two packages find
   it through different `whichSync()`s. Confirmed by sabotage: `bun` off `PATH`

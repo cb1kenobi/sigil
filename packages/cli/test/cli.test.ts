@@ -1331,7 +1331,10 @@ describe('@ttylabs/cli', () => {
       // reached by `../../sigil/test/x.ts` is read by the build and has to be
       // in its hash like any other (SIG-865). Found by reading the specifiers
       // rather than listing them, so the next one cannot be added without this
-      // failing. A `.mjs` is not compiled and is not asked about
+      // failing. A `.mjs` is not compiled and is not asked about. The limits are
+      // one hop -- what the outside file imports is not followed, and it imports
+      // nothing today -- and a directory named `fixtures`, which is skipped
+      // although `tsconfig.json` compiles some of them; none leaves the package
       const inputs = hashed('@ttylabs/cli#build');
       const found: string[] = [];
       const walk = (dir: string): void => {
@@ -1341,9 +1344,15 @@ describe('@ttylabs/cli', () => {
             walk(path);
           } else if (entry.isFile() && entry.name.endsWith('.ts')) {
             const text = readFileSync(path, 'utf-8');
-            for (const [, spec] of text.matchAll(/\bfrom '(\.\.?\/[^']+\.ts)'/g)) {
-              const file = resolve(dirname(path), spec!);
-              if (relative(root, file).startsWith('..')) {
+            // `from '…'`, a bare `import '…'` and `import('…')`, by the
+            // spelling the specifier has: `.ts`, `.js` (which the bundler
+            // resolution maps to a `.ts` on disk) or none at all
+            for (const [, spec] of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*'(\.\.?\/[^']+)'/g)) {
+              const base = resolve(dirname(path), spec!);
+              const file = [base, base.replace(/\.js$/, '.ts'), `${base}.ts`].find(
+                (candidate) => candidate.endsWith('.ts') && existsSync(candidate)
+              );
+              if (file && relative(root, file).startsWith('..')) {
                 found.push(relative(root, file).replaceAll('\\', '/'));
               }
             }
