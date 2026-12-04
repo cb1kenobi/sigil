@@ -34,11 +34,11 @@
   "views": {
     "narrow": {
       "columns": 40,
-      "output": "\u001b[1;36mbuild\u001b[0m  compiling 3 packages\n\u001b[32m ok \u001b[0m @acme/core\n\u001b[32m ok \u001b[0m @acme/cli\n\u001b[33m .. \u001b[0m @acme/web  [########..] 80%\n> ls\u001b[7m \u001b[0m"
+      "output": "\u001b[1;36mbuild\u001b[0m  compiling 3 packages\n\u001b[32m ok \u001b[0m @acme/core\n\u001b[32m ok \u001b[0m @acme/cli\n\u001b[33m .. \u001b[0m @acme/web  [########..] 80%\n> ls"
     },
     "rendered": {
       "columns": 80,
-      "output": "\u001b[1;36mbuild\u001b[0m  compiling 3 packages\n\u001b[32m ok \u001b[0m @acme/core\n\u001b[32m ok \u001b[0m @acme/cli\n\u001b[33m .. \u001b[0m @acme/web  [########..] 80%\n> ls\u001b[7m \u001b[0m"
+      "output": "\u001b[1;36mbuild\u001b[0m  compiling 3 packages\n\u001b[32m ok \u001b[0m @acme/core\n\u001b[32m ok \u001b[0m @acme/cli\n\u001b[33m .. \u001b[0m @acme/web  [########..] 80%\n> ls"
     }
   }
 }
