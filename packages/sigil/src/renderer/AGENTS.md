@@ -2049,6 +2049,26 @@ it.
 - **Not done:** an `App` handle to a router the caller built, since the host is
   what makes the router exist at build time. Capturing `console.log()` while the
   app owns the screen was on this list until SIG-310 -- see the entry above.
+- **A styled crash report does not stall `runApp()`; a failed assertion over it
+  stalled vitest (SIG-868).** `app.test.ts` hung under `FORCE_COLOR=1` with SIG-822's
+  `beforeEach` stubs removed, burning one core with every timeout silent, and what
+  it looked like was a write that never drains. It was not one. Measured:
+  `renderError()` over a 200,000-newline message takes 4 ms at 20,000 and the whole
+  app 289 ms at 200,000, with 3.2 MB written to the test terminal in 200,001 styled
+  lines -- a test terminal is a TTY, so color forced on styles the report, and
+  `styledStack()` styles each line of the message separately. The stall was in the
+  file's one test that asserted the _plain_ form (SIG-342's), as
+  `expect(term.output).toContain(...)`: styled, the expectation cannot match, the
+  assertion fails, and vitest builds a line diff of two 200,000-line strings, which
+  is quadratic and never yields, so neither `testTimeout` nor `timeout` fires. The
+  other 124 tests pass under `FORCE_COLOR=1` without the stubs. Nothing in
+  `src/` changed. The `beforeEach` stays, because it is what makes the plain
+  expectations true wherever the suite runs; what changed is that the test now says
+  `output.includes(...)` `toBe(true)`, so the same failure is `false` in
+  milliseconds, and a sibling states the styled form on purpose. The rule for a test
+  of anything that produces a large output is that it asserts a boolean, a count or
+  a length, and never hands the output to `toContain()`/`toEqual()`, whose failure
+  path is the expensive one.
 
 ### A full-screen performance budget (SIG-290)
 
