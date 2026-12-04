@@ -234,6 +234,9 @@ export class Recorder {
    * and not to whatever second happened to be written down.
    */
   poster(): void {
+    if (this.#stopped) {
+      throw new Error(`${this.title}: poster() was called after stop()`);
+    }
     if (this.#events.some((event) => event.kind === 'm')) {
       throw new Error(`${this.title}: poster() was called twice`);
     }

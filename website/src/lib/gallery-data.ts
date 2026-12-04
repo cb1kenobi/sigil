@@ -62,12 +62,14 @@ export function readRecording(text: string): Recording {
     throw new Error('The recording has no poster marker: call rec.poster() in its script');
   }
 
-  return {
-    columns: header.width,
-    duration: Number(last[0]) || 0,
-    poster: poster[0],
-    rows: header.height,
-  };
+  const duration = Number(last[0]) || 0;
+  // The player draws a poster from the events strictly *before* its time, and a script marks
+  // the screen at the instant output was written, so the poster is a millisecond on: the
+  // output that landed in the marker's own slice is on the screen it marks. Held inside the
+  // recording, since a marker at its very end has nothing after it to leave out.
+  const posterTime = Math.min(Math.round(poster[0] * 1000) + 1, Math.round(duration * 1000)) / 1000;
+
+  return { columns: header.width, duration, poster: posterTime, rows: header.height };
 }
 
 /**

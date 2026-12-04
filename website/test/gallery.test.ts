@@ -132,7 +132,7 @@ describe('each recording', () => {
     const text =
       '{"version":2,"width":80,"height":24}\n[0.5,"o","a"]\n[1,"m","poster"]\n[2.25,"o",""]\n';
 
-    assert.deepEqual(readRecording(text), { columns: 80, duration: 2.25, poster: 1, rows: 24 });
+    assert.deepEqual(readRecording(text), { columns: 80, duration: 2.25, poster: 1.001, rows: 24 });
   });
 
   it('should have its poster where its script marked it, and no second of its own', () => {
@@ -149,7 +149,51 @@ describe('each recording', () => {
         [POSTER_LABEL],
         entry.slug
       );
-      assert.equal(all.get(entry.slug)?.poster, markers[0]?.[0], entry.slug);
+      // a millisecond on, which is what the player needs to draw the marker's own slice
+      const marked = markers[0]?.[0] ?? 0;
+      const recording = all.get(entry.slug);
+
+      assert.equal(
+        recording?.poster,
+        Math.min(Math.round(marked * 1000) + 1, Math.round((recording?.duration ?? 0) * 1000)) /
+          1000,
+        entry.slug
+      );
+    }
+  });
+
+  it('should show the output written in the same slice as its marker, which the player leaves off a poster at the marker time', () => {
+    const text =
+      '{"version":2,"width":80,"height":24}\n[0.5,"o","a"]\n[0.5,"m","poster"]\n[1,"o",""]\n';
+
+    assert.equal(readRecording(text).poster, 0.501);
+  });
+
+  it('should keep a poster at the very end inside the recording', () => {
+    const text =
+      '{"version":2,"width":80,"height":24}\n[0.5,"o","a"]\n[1,"m","poster"]\n[1,"o",""]\n';
+
+    assert.equal(readRecording(text).poster, 1);
+  });
+
+  it('should have no pause before its poster that the idle limit of the player would shorten', () => {
+    // `idleTimeLimit` in `recording-player.tsx`: the player moves every later event, and the
+    // marker, by what a longer pause is cut to, and the poster time it is given is not moved
+    const IDLE_TIME_LIMIT = 3;
+
+    for (const entry of GALLERY) {
+      const times = readFileSync(join(RECORDINGS_PATH, `${entry.slug}.cast`), 'utf-8')
+        .split('\n')
+        .filter((line) => line !== '')
+        .slice(1)
+        .map((line) => (JSON.parse(line) as [number])[0]);
+      const poster = all.get(entry.slug)?.poster ?? 0;
+      let last = 0;
+
+      for (const at of times.filter((time) => time <= poster)) {
+        assert.ok(at - last <= IDLE_TIME_LIMIT, `${entry.slug} pauses before ${at}`);
+        last = at;
+      }
     }
   });
 

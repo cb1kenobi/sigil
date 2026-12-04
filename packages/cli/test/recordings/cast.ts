@@ -2,7 +2,7 @@
  * The asciicast v2 format, written.
  *
  * A recording is a header line and then one JSON array per event, `[seconds,
- * "o", text]` -- the format `asciinema-player` plays, and a text one, so a
+ * "o", text]` (or `[seconds, "m", label]` for a marker) -- the format `asciinema-player` plays, and a text one, so a
  * reviewer reads a change to a recording in the diff. Nothing here reads a
  * clock: every time in a recording is one the recorder was given, which is the
  * whole of what makes the file the same bytes on every run.

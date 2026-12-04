@@ -2487,12 +2487,17 @@ with no VHS; the rest is recorded here.
   virtual time, once per script (a second call throws), so when a script is re-recorded with
   different timing the poster moves with the screen it was called after. `readRecording()` in
   `website/src/lib/gallery-data.ts` reads it and the page hands it to the player, to the
-  millisecond. A recording with no marker fails `readRecording()`, so the page fails to build
+  millisecond -- one on, because the player draws a poster from the events strictly before its
+  time and an app's output can land in the marker's own slice. The poster is not moved by the
+  player's `idleTimeLimit` of 3 s, so a pause longer than that before a poster would show an
+  earlier screen than the marker names; `gallery.test.ts` holds every script to it. A recording
+  with no marker fails `readRecording()`, so the page fails to build
   and `gallery.test.ts` fails, which is how a new script that forgets one is caught. The calls
   were placed at the end of the step whose screen was the one `floor(poster)` used to show
   (identical, for ten of the twelve; `system-monitor` and `log-browser` had no step ending
   on that screen and took the nearest hold). A marker is not output, so `stop()` still ends the
-  recording on an empty `o` event, and the player shows each marker as a tick on its seek bar.
+  recording on an empty `o` event, and the player shows a marker as a tick on its seek bar, labelled `poster`, except
+  `hello`'s, which is at the very end.
   The label is spelled in two places, `POSTER` in `cast.ts` and `POSTER_LABEL` in
   `gallery-data.ts`, because the website cannot import from a package's tests; `gallery.test.ts`
   reads the committed files for the one and the other.
