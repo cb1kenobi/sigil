@@ -33,6 +33,7 @@ import {
   spellingOf,
   unwrapShallow,
   type Lacks,
+  type Property,
 } from './literals.ts';
 import { type ParsedModule } from './parse-module.ts';
 import { exportedLiterals } from './schema-module.ts';
@@ -41,7 +42,6 @@ import type {
   CallExpression,
   Expression,
   ObjectExpression,
-  ObjectProperty,
   Node,
   VariableDeclarator,
 } from 'oxc-parser';
@@ -620,14 +620,14 @@ function isAccessorOf(member: ObjectExpression['properties'][number], key: strin
  * @param key - The property to look for.
  * @returns The member, in source order, or `undefined` when there is none.
  */
-export function unclaimedAccessor(parsed: ParsedModule, key: string): ObjectProperty | undefined {
-  let found: ObjectProperty | undefined;
+export function unclaimedAccessor(parsed: ParsedModule, key: string): Property | undefined {
+  let found: Property | undefined;
   walk(parsed.program, (node) => {
     if (found) {
       return false;
     }
     if (node.type === 'ObjectExpression') {
-      found = flatten(node).find((member): member is ObjectProperty => isAccessorOf(member, key));
+      found = flatten(node).find((member): member is Property => isAccessorOf(member, key));
     }
     return !found;
   });
@@ -720,7 +720,7 @@ const READ_AS_VALUE: ReadonlySet<string> = new Set([...PLACEHOLDER_KEYS, 'comman
  * refuses it as well. A computed key that is not a string never reaches here,
  * since the member was already refused.
  */
-function holdsReadObject(member: ObjectProperty): boolean {
+function holdsReadObject(member: Property): boolean {
   const key = propertyKey(member);
   if (key === undefined || !READ_AS_VALUE.has(key)) {
     return false;

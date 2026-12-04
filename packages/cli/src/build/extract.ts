@@ -79,10 +79,11 @@ import {
   stringList,
   unspelledCarrier,
   unwrapShallow,
+  type Property,
 } from './literals.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import type { ObjectExpression, ObjectProperty, SpreadElement } from 'oxc-parser';
+import type { ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /** What a command module says about itself, read statically. */
 export interface CommandFacts {
@@ -523,7 +524,7 @@ function unroutable(
   // warning and not the error a placeholder's `name` gets: the built app and the
   // app run from source agree here -- neither routes by it -- so nothing diverges
   // and no build is wrong, only what the author expected may be (SIG-726)
-  const unknown = new Map<SpreadElement | ObjectProperty, Array<'alias' | 'default' | 'name'>>();
+  const unknown = new Map<SpreadElement | Property, Array<'alias' | 'default' | 'name'>>();
   const members = flatten(object, resolver);
   for (const key of ['name', 'alias', 'default'] as const) {
     // whatever comes after the last spelling of the key may set it, and after

@@ -13,7 +13,22 @@
 
 import type { ParsedModule } from './parse-module.ts';
 import { walk } from './walk.ts';
-import type { Expression, Node, ObjectExpression, ObjectProperty, SpreadElement } from 'oxc-parser';
+import type {
+  Expression,
+  Node,
+  ObjectExpression,
+  ObjectMethodProperty,
+  ObjectProperty,
+  SpreadElement,
+} from 'oxc-parser';
+
+/**
+ * A member of an object literal that is not a spread: `key: value`, a shorthand, a method, a
+ * getter or a setter. oxc-parser 0.161 split the last three into `ObjectMethodProperty`, so its
+ * `ObjectProperty` is a plain value only; every pass here reads them all and tells them apart by
+ * `kind` and `method`, so they are named together.
+ */
+export type Property = ObjectProperty | ObjectMethodProperty;
 
 /**
  * Looks through the wrappers that do not change what a value is.
@@ -111,7 +126,7 @@ export function objectLiteral(
  * @param property - The property.
  * @returns The key.
  */
-export function propertyKey(property: ObjectProperty): string | undefined {
+export function propertyKey(property: Property): string | undefined {
   if (property.computed) {
     return undefined;
   }
@@ -141,7 +156,7 @@ export function propertyKey(property: ObjectProperty): string | undefined {
  * @param name - The property to look for.
  * @returns The property, when it is a plain one.
  */
-export function plainProperty(object: ObjectExpression, name: string): ObjectProperty | undefined {
+export function plainProperty(object: ObjectExpression, name: string): Property | undefined {
   for (const property of object.properties) {
     if (property.type === 'SpreadElement') {
       continue;
@@ -415,7 +430,7 @@ export function flatten(
             ...member,
             computed: false,
             key: { ...member.key, raw: JSON.stringify(text), type: 'Literal', value: text },
-          } as ObjectProperty)
+          } as Property)
     );
   }
 
@@ -506,17 +521,17 @@ export function spellingOf(
   computed = false,
   lacks?: Lacks
 ): {
-  carrier: SpreadElement | ObjectProperty | undefined;
-  declared: ObjectProperty | undefined;
+  carrier: SpreadElement | Property | undefined;
+  declared: Property | undefined;
   replaced: boolean;
   replacedBy: Member | undefined;
-  shadowedBy: ObjectProperty | undefined;
+  shadowedBy: Property | undefined;
 } {
   // the members the object evaluates to, which is what the runtime registers:
   // a spread of a literal is what it holds and `['path']` is `path`
   const members = flatten(object, resolve);
-  let found: ObjectProperty | undefined;
-  let plain: ObjectProperty | undefined;
+  let found: Property | undefined;
+  let plain: Property | undefined;
   for (const property of members) {
     if (property.type !== 'SpreadElement' && propertyKey(property) === key) {
       found = property;
@@ -691,7 +706,7 @@ export function unspelledCarrier(
   key: string,
   computed = false,
   lacks?: Lacks
-): SpreadElement | ObjectProperty | undefined {
+): SpreadElement | Property | undefined {
   const members = membersOf(object);
   if (
     members.some((property) => property.type !== 'SpreadElement' && propertyKey(property) === key)
@@ -700,7 +715,7 @@ export function unspelledCarrier(
   }
 
   return members.find(
-    (property): property is SpreadElement | ObjectProperty =>
+    (property): property is SpreadElement | Property =>
       (property.type === 'SpreadElement' || (computed && property.computed)) &&
       mayCarry(property, key, lacks)
   );
@@ -954,9 +969,9 @@ export function lastPlain(
   object: ObjectExpression,
   name: string,
   resolve?: (name: string) => ObjectExpression | undefined
-): ObjectProperty | undefined {
+): Property | undefined {
   return flatten(object, resolve).findLast(
-    (member): member is ObjectProperty =>
+    (member): member is Property =>
       member.type !== 'SpreadElement' &&
       propertyKey(member) === name &&
       member.kind === 'init' &&

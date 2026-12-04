@@ -33,6 +33,7 @@ import {
   stringList,
   unwrapShallow,
   type Member,
+  type Property,
 } from './literals.ts';
 import { locate, parseModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
@@ -46,7 +47,7 @@ import {
   type UpdateChecker,
 } from '@ttylabs/sigil/updates';
 import { readFileSync } from 'node:fs';
-import type { Expression, ObjectExpression, ObjectProperty } from 'oxc-parser';
+import type { Expression, ObjectExpression } from 'oxc-parser';
 
 /** The identifier `check()` reads the baked config out of. */
 export const UPDATE_CHECK_DEFINE = '__SIGIL_UPDATE_CHECK__';
@@ -631,7 +632,7 @@ function fieldOf(members: readonly Member[], key: string): Field {
     return { kind: 'absent' };
   }
 
-  const property = members[spelled] as ObjectProperty;
+  const property = members[spelled] as Property;
   return property.kind === 'init' && !property.method
     ? { kind: 'written', node: property.value as Expression }
     : { kind: 'unknown' };
