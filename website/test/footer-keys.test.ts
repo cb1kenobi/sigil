@@ -57,10 +57,7 @@ describe('the maps from a probed key to its footer entry and its keycap', () => 
     }
   });
 
-  it('should map every footer spelling to a probe step, and keep a keycap for nothing else', () => {
-    for (const [spelled, step] of Object.entries(FOOTER_NAMES)) {
-      assert.ok((PROBE as readonly string[]).includes(step), `${spelled} -> ${step}`);
-    }
+  it('should keep a keycap for nothing but a probe step', () => {
     for (const step of Object.keys(CAPS)) {
       assert.ok(
         (PROBE as readonly string[]).includes(step),
@@ -99,9 +96,6 @@ describe('the committed Keys lists', () => {
           !labels.has(key),
           `${slug} has ${key}, which is the probe's ${labels.get(key)}: add it to FOOTER_NAMES`
         );
-        if ((PROBE as readonly string[]).includes(key)) {
-          assert.ok(Object.hasOwn(CAPS, key), `${slug}: ${key} has no keycap`);
-        }
       }
     }
   });

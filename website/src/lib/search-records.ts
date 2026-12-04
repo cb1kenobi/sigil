@@ -124,12 +124,18 @@ function guideRecords(
   let at = 0;
 
   const flush = () => {
+    const text = squash(section.text.join(' '));
+    // a heading straight into the next one (`Exports` over its first subpath) has
+    // nothing to be found by but its title, so it is not a record
+    if (text === '' && section.url !== href) {
+      return;
+    }
     records.push({
       url: section.url,
       title: section.title,
       kind,
       ...(section.url === href ? {} : { page: guide.title }),
-      body: squash(`${section.title} ${section.text.join(' ')}`),
+      body: squash(`${section.title} ${text}`),
     });
   };
 

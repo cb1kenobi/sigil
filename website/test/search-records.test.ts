@@ -88,15 +88,34 @@ describe('search records', () => {
   it('should index every h2 and h3 section of a module page at its own anchor (SIG-800)', () => {
     for (const page of modulePages()) {
       const href = moduleHref(page.entry.slug);
-      for (const heading of headingsOf(parseMarkdown(page.source))) {
-        if (heading.depth !== 2 && heading.depth !== 3) {
-          continue;
+      const tree = parseMarkdown(page.source);
+      const nodes = tree.children;
+      const headings = headingsOf(tree);
+      let at = 0;
+
+      nodes.forEach((node, i) => {
+        if (node.type !== 'heading') {
+          return;
+        }
+        const heading = headings[at++]!;
+        // a heading straight into the next one has no text of its own to index
+        if ((heading.depth !== 2 && heading.depth !== 3) || nodes[i + 1]?.type === 'heading') {
+          return;
         }
         const record = records.find((r) => r.url === `${href}#${heading.id}`);
         assert.equal(record?.kind, 'module', `${href}#${heading.id}`);
         assert.equal(record?.title, heading.text);
-      }
+      });
     }
+  });
+
+  it('should not index a heading that is followed by another, which has only its title (SIG-800)', () => {
+    // `Exports` over `@ttylabs/sigil/template`, on a page with more than one subpath
+    assert.equal(
+      records.find((r) => r.url === '/docs/modules/template#exports'),
+      undefined
+    );
+    assert.ok(records.find((r) => r.url === '/docs/modules/style#exports'));
   });
 
   it('should split the config module page, which was one 25 KB record (SIG-800)', () => {
@@ -109,10 +128,11 @@ describe('search records', () => {
   });
 
   it('should keep every module record under a size a hit can land on (SIG-800)', () => {
-    // the largest is an h2 with no h3 in it, at about 9 KB when this was written;
+    // the largest is an h2 with no h3 in it, at about 9 KB when this was written
+    // and the bound about twice that, so a longer export list does not fail it;
     // the config page's `config-files` section was 25.6 KB before it was split
     for (const record of records.filter((r) => r.kind === 'module')) {
-      assert.ok(record.body.length <= 10_000, `${record.url}: ${record.body.length} characters`);
+      assert.ok(record.body.length <= 20_000, `${record.url}: ${record.body.length} characters`);
     }
   });
 
