@@ -808,8 +808,10 @@ the entry it belongs to.
   so the clear error was reachable only for trees between 625 and 3,866 levels, and
   a deeper one died in the style walk with the engine's own message.
   Each of the four is now an explicit stack and is measured at 100,000 levels, in order --
-  children pushed last to first so they pop in document order, which is what a
-  child's inherited style reading its parent's resolved one depends on. The last
+  the style walk and the marking of a subtree push children last to first so they
+  pop in document order, which is what a child's inherited style reading its
+  parent's resolved one depends on; the other three only set a field or delete map
+  entries, so their order is nothing. The last
   three are recursive on purpose: each runs on a laid-out tree, a tree that deep
   was refused by layout first (625 cold, 1,241 warm against 4,426 and up), and
   converting them would buy a depth no frame reaches. `arrange()`'s own walk and
@@ -817,8 +819,8 @@ the entry it belongs to.
   before either. What this does **not** cover is outside `src/element` and
   `src/style`: the focus ring's walk in `input/index.ts` and the renderer's, which
   is the owner tree's `disposeOwner()` and the component calls that nest it -- the
-  same shape of limit, reached only through components nested that deep, and
-  measured by nobody.
+  same shape of limit and measured by nobody (the owner tree's is reached only
+  through components nested that deep; the focus ring's walks elements).
 
   **Building one level at a time was quadratic because `insertBefore()` asked
   whether the child contained its new parent, which is a walk to the root.**

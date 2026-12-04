@@ -900,10 +900,10 @@ describe('a tree too deep to recurse over', () => {
   const DEPTH = 300_000;
 
   /** A chain built bottom-up, which has no recursion of its own to run out of. */
-  function chain(): { leaf: Element; top: Element } {
+  function chain(depth = DEPTH): { leaf: Element; top: Element } {
     const leaf = box();
     let top = leaf;
-    for (let level = 1; level < DEPTH; level++) {
+    for (let level = 1; level < depth; level++) {
       top = box({}, top);
     }
     return { leaf, top };
@@ -924,7 +924,7 @@ describe('a tree too deep to recurse over', () => {
   it('should say what is wrong rather than overflow when the tree cannot be laid out', () => {
     // the style walk used to give out first, at about 3,900 levels, with the
     // engine's own message -- before layout, which says what it is, was reached
-    const { top } = chain();
+    const { top } = chain(100_000);
 
     expect(() => renderToString(top, { width: 10 })).toThrow(/nested too deeply to lay out/);
   });
