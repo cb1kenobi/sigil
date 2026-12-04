@@ -502,13 +502,24 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   emits declarations, so its `rootDir` has to stay its own directory; `cli`
   emits nothing, so its `tsconfig.json` says `"rootDir": "../.."`, and its
   build's `tsconfig.build.json` still says `./src`. A test importing a test
-  helper is not a runtime dependency. What
-  that costs is a known turbo hole, left alone: the helper is in no `inputs` of
-  `@ttylabs/cli#build` or its `type-check`, so a type error introduced in its
-  dozen lines would not move those hashes. Turbo does accept
-  `../sigil/test/bun-pty.ts` as an input; it is not added because it would
-  take a second override in `packages/cli/turbo.json` and the guard tests that
-  repeat the root's list, for a file with no logic to get wrong. It takes the
+  helper is not a runtime dependency. It is in the hash, though, which is the
+  rule the root `AGENTS.md` records for `sigil.json` and `test/**`: the build's
+  `tsc` compiles `test/`, so it reads `packages/sigil/test/bun-pty.ts`, and a
+  file a build reads that the hash does not name is a cached success over a
+  build that can fail. `packages/cli/turbo.json` names it in `build.inputs` as
+  `../sigil/test/bun-pty.ts` -- turbo accepts a path outside the package --
+  measured with `turbo run build --dry-run=json`: `@ttylabs/cli#build` was
+  `0437354fef26840b`, appending a line to the helper moved it to
+  `31aba63392693e1e`, and removing the line moved it back to
+  `0437354fef26840b`. Two guards in `cli.test.ts` hold it: the `reads` row for
+  that build names the file, and `should hash every TypeScript file outside the
+  package that @ttylabs/cli's build compiles` reads the `.ts` import specifiers
+  under `src/` and `test/` for any that leave the package, so the next one cannot
+  be added without an input. Not closed, and recorded rather than hidden:
+  `@ttylabs/cli#type-check` compiles the same file and has no override in
+  `packages/cli/turbo.json`, so the root's list applies and an edit to the
+  helper left it at `80c175b7c909ae16`. Closing it means a `type-check` override
+  repeating the root's list and a drift guard like the build's. It takes the
   `bun` the caller found rather than looking one up, since the two packages find
   it through different `whichSync()`s. Confirmed by sabotage: `bun` off `PATH`
   with `CI=1` fails eight tests across both files, the first naming the missing
