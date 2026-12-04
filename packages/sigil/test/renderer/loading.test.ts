@@ -1,5 +1,11 @@
 import { renderToString, text } from '../../src/element/index.js';
-import { createResource, createRoot, Loading, onCleanup } from '../../src/renderer/index.js';
+import {
+  createEffect,
+  createResource,
+  createRoot,
+  Loading,
+  onCleanup,
+} from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';
 import { type ComponentRef, ui } from '../../src/template/index.js';
 import { jsx } from '../../src/template/runtime.js';
@@ -69,7 +75,12 @@ function mount(
     const children = (value: () => string | undefined) => {
       events.push('built');
       onCleanup(() => events.push('gone'));
-      return text(`got ${value() ?? 'nothing'}`);
+      // read in an effect, which is how a branch kept across loads follows its value
+      const el = text('');
+      createEffect(() => {
+        el.setText(`got ${value() ?? 'nothing'}`);
+      });
+      return el;
     };
     const fallback = () => text('loading');
     const error = options.error
@@ -108,7 +119,8 @@ describe.each(['jsx', 'ui'] as const)('Loading, from %s', (syntax) => {
     calls[1]!.answer.resolve('B');
     await settled();
     flush();
-    expect(events, 'the same branch follows the new value').toStrictEqual(['built']);
+    expect(events).toStrictEqual(['built']);
+    expect(draw(view), 'the same branch follows the new value').toBe('got B');
     dispose();
   });
 
@@ -152,6 +164,43 @@ describe.each(['jsx', 'ui'] as const)('Loading, from %s', (syntax) => {
     key.set(2);
     flush();
     expect(draw(view)).toBe('failed no route');
+    calls[1]!.answer.resolve('B');
+    await settled();
+    flush();
+    expect(draw(view)).toBe('got B');
+    dispose();
+  });
+
+  it('should go from the children to the error and back, building only what it draws', async () => {
+    const { calls, dispose, events, key, view } = mount({ error: true, syntax });
+    calls[0]!.answer.resolve('A');
+    await settled();
+    flush();
+    key.set(2);
+    flush();
+    calls[1]!.answer.reject(new Error('gone'));
+    await settled();
+    flush();
+    expect(draw(view)).toBe('failed gone');
+    key.set(3);
+    flush();
+    calls[2]!.answer.resolve('C');
+    await settled();
+    flush();
+    expect(draw(view)).toBe('got C');
+    expect(events).toStrictEqual(['built', 'gone', 'built']);
+    dispose();
+  });
+
+  it('should draw the fallback, not the error, for a retry when it reloads', async () => {
+    const { calls, dispose, key, view } = mount({ error: true, reload: true, syntax });
+    calls[0]!.answer.reject(new Error('no route'));
+    await settled();
+    flush();
+    expect(draw(view)).toBe('failed no route');
+    key.set(2);
+    flush();
+    expect(draw(view)).toBe('loading');
     calls[1]!.answer.resolve('B');
     await settled();
     flush();

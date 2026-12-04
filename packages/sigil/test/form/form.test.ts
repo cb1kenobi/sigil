@@ -2,7 +2,7 @@ import { box, type Element } from '../../src/element/index.js';
 import { createForm, touchOnLeave } from '../../src/form/index.js';
 import { createRoot } from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 describe('createForm', () => {
   const make = () =>
@@ -200,6 +200,14 @@ function edit(
 }
 
 describe('createForm, with an asynchronous check', () => {
+  // a form built outside an owner keeps its effect until it is disposed
+  const built: { dispose(): void }[] = [];
+  afterEach(() => {
+    for (const form of built.splice(0)) {
+      form.dispose();
+    }
+  });
+
   const names = (value: string) => (value.length < 3 ? 'At least 3 characters' : undefined);
 
   /** A form whose `name` check waits for the test to answer it, and records what it was asked. */
@@ -222,6 +230,7 @@ describe('createForm, with an asynchronous check', () => {
         },
       }
     );
+    built.push(form);
     return { asked, form };
   };
 

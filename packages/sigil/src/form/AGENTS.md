@@ -148,6 +148,9 @@ behaviour unchanged and its own tests passing.
   _It needs an effect, so it has an owner or it has `dispose()`._ Built under a
   component the owner disposes it; built outside one, as the login dialog's form
   is, the loads run in the default scope and `form.dispose()` stops them. A form
-  with no asynchronous check makes no effect, and `dispose()` is then nothing.
+  with no asynchronous check makes no effect, and `dispose()` is then nothing. A
+  disposed form is frozen like a disposed resource: what it held stays readable,
+  and a value edited afterwards is pending for good, because nothing starts or
+  settles its load.
   The entry's size grew by `signals/resource.ts`'s and `renderer/resource.ts`'s
   few kilobytes, which `test/dist.test.ts` bounds.

@@ -96,7 +96,8 @@ export interface Form<V extends object> {
   /**
    * Stops the asynchronous checks and aborts the ones in flight. Called for you when the owner
    * that was current in `createForm()` goes; a form built outside one, as a dialog's is, has to be
-   * disposed by whoever built it. The values and what was answered stay readable.
+   * disposed by whoever built it. The values and what was answered stay readable, but a field
+   * whose value changes afterwards is pending for good, since nothing is left to ask.
    */
   dispose(): void;
   /** The fields that have something wrong with them, in the order they were declared. */
