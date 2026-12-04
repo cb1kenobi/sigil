@@ -87,6 +87,15 @@ const MAX = 1000;
 const WHEEL_ROWS = 3;
 
 /**
+ * How long a program may hold a frame back with synchronized output, in milliseconds.
+ *
+ * A program that sets the mode and dies, or never resets it, must not freeze the view:
+ * after this the frame is shown as it stands, which is what the terminals that do this
+ * (kitty, WezTerm, foot) do, at about a second.
+ */
+const SYNC_TIMEOUT = 1000;
+
+/**
  * What the cursor does to the attributes of the cell it is on, by shape.
  *
  * Inverse is flipped and not set, so the cursor stands out of a cell that is already
@@ -188,6 +197,20 @@ export function TerminalView(props: TerminalViewProps): Element {
   let told: TerminalSize | undefined;
   /** How much history there was when `back` was last looked at, to keep a scrolled view still. */
   let history = emulator.scrolled;
+  /** The timer that ends a held frame, while one is held. */
+  let syncTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the hold timed out, which keeps the rest of that frame from being held again. */
+  let syncExpired = false;
+  /** Which frame the hold is for, by the emulator's count of the ones begun. */
+  let syncFrame = emulator.syncFrames;
+
+  const stopSync = (): void => {
+    if (syncTimer !== undefined) {
+      clearTimeout(syncTimer);
+      syncTimer = undefined;
+    }
+  };
+  onCleanup(stopSync);
 
   onCleanup(
     emulator.on('change', () => {
@@ -201,6 +224,33 @@ export function TerminalView(props: TerminalViewProps): Element {
         back.set(Math.min(emulator.scrollbackLength, Math.max(0, offset + (now - history))));
       }
       history = now;
+      // a program in the middle of a frame (synchronized output) has the view
+      // hold the repaint until it says the frame is whole, or until the timeout
+      // says it is not going to
+      if (!emulator.modes.syncOutput) {
+        syncExpired = false;
+        stopSync();
+      } else {
+        // a frame begun since the last change is a new one, and a hold that timed
+        // out for the one before does not carry over to it. A timer already running
+        // is left alone, so a program that ends one frame and begins the next in
+        // every write is still painted once a second rather than never
+        if (emulator.syncFrames !== syncFrame) {
+          syncFrame = emulator.syncFrames;
+          syncExpired = false;
+        }
+        if (syncExpired) {
+          version.set(emulator.version);
+          return;
+        }
+        syncTimer ??= setTimeout(() => {
+          syncTimer = undefined;
+          syncExpired = true;
+          version.set(emulator.version);
+        }, SYNC_TIMEOUT);
+        syncTimer.unref?.();
+        return;
+      }
       version.set(emulator.version);
     })
   );

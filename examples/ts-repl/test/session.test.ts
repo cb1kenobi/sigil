@@ -652,7 +652,7 @@ describe('what can be typed here', () => {
 
   it('should complete a dot command at the start of a line', () => {
     expect(labels('.he')).toEqual(['.help']);
-    expect(labels('.')).toEqual(['.help', '.clear', '.exit']);
+    expect(labels('.')).toEqual(['.help', '.clear', '.load', '.save', '.exit']);
     // past the first word it is a line like any other
     expect(labels('.help x')).toEqual([]);
   });

@@ -683,6 +683,7 @@ describe('the generated executable', () => {
         '    ...schema,',
         '    commands,',
         '    settings: bake(schema.settings),',
+        `    [Symbol.for('@ttylabs/sigil.builtCrashes')]: "message",`,
         '  };',
         '}',
       ].join('\n')
@@ -750,6 +751,7 @@ describe('the generated executable', () => {
         '    ...schema,',
         '    commands,',
         '    settings: bake(schema.settings),',
+        `    [Symbol.for('@ttylabs/sigil.builtCrashes')]: "message",`,
         `    version: typeof schema.version === 'string' ? schema.version : "1.2.3",`,
         '    defaultLocale: schema.defaultLocale ?? "de",',
       ].join('\n')

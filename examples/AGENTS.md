@@ -2240,9 +2240,8 @@ live region, and what a line prints goes into the scrollback above them.
     `run()` resolves with `{ value }`, because a promise returned from an async function is
     adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
     process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
-    `node` prints `Promise { 3 }`. Only an `await` in the line waits, and one that never settles
-    still ends the process the same way, since nothing is left to keep it alive while a line runs
-    (the terminal is given back and stdin is not being read).
+    `node` prints `Promise { 3 }`. Only an `await` in the line waits, and Ctrl-C ends the wait
+    (SIG-811, below).
 
 - **A line is held on brackets, a template literal and a block comment, and nothing else.**
   `isContinued()` is `scan()`'s `open > 0` or `unfinished`: the lexer that colours the line
@@ -2283,9 +2282,9 @@ live region, and what a line prints goes into the scrollback above them.
   the old behavior: the line is held. Pinned by the cases above in `test/session.test.ts`,
   with `foo(1` and `foo(await x,` among those that must still hold.
 
-- **The REPL's own commands are `.help`, `.clear` and `.exit`, and a dot followed by a
-  digit is a number.** `node` has eight; the rest (`.load`, `.save`, `.editor`, `.break`)
-  need a file system dialogue or a second editing mode this does not have. `.5 + 1` is an
+- **The REPL's own commands are `.help`, `.clear`, `.load`, `.save` and `.exit`, and a dot
+  followed by a digit is a number.** `node` has eight; the other two (`.editor`, `.break`)
+  need a second editing mode this does not have, and `.break` is Ctrl-C on a held line. `.5 + 1` is an
   expression, as it is in `node`, so only `.` and a letter is a command and an unknown one
   is `Invalid REPL keyword`. Ctrl-C and Ctrl-D are `repl()`'s, which are `node`'s.
 
@@ -2305,8 +2304,56 @@ live region, and what a line prints goes into the scrollback above them.
   writes one does it with the console already given back, so it lands where it should). The
   popup above the line was done by SIG-746 and is not wanted here: the footer is one row.
 
-- **Not done:** type checking of any kind, so no error until the line runs; `.load` and
-  `.save`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
+- **A line that is waiting is abandoned on Ctrl-C, and the key is a signal (SIG-811).**
+  `repl()` gives the terminal back before `onSubmit` runs, and a terminal that is not in raw
+  mode turns Ctrl-C into `SIGINT` itself, with nothing reading stdin: so nothing in `repl()`
+  can hear it and nothing needed to change there. `startRepl()` listens for `SIGINT` for the
+  life of one line (`interruptible()` in `src/repl.ts`) and races it against what the line came
+  to. Measured on a real pty, with Bun, before the change: a promise that never settled ended
+  the process with Node's exit 13 a moment after the line began, because a signal handler is
+  unref'd and nothing else is left. So **the wait holds the process alive with a timer**, only
+  where somebody is typing: a pipe has stdin to keep it alive, and a script piped in whose
+  `await` never settles should end, as it did, and not hang. The work is **abandoned, not
+  stopped** -- a promise cannot be -- so it is handled where it was dropped: what it rejects
+  with later is nobody's, and an unhandled rejection from it would end the process. The line
+  says `Interrupted: the line is abandoned...` on stderr, which is the second sentence's
+  honesty about the first. **The listener is installed only where somebody is typing**: over a pipe the default
+  `SIGINT` ends the process, as it did, and not one line of a script. A synchronous loop
+  is not this path: `breakOnSigint` in `session.run()` stops one, and what it throws is an
+  error like any other, except that a `.load` stops at it (`ERR_SCRIPT_EXECUTION_INTERRUPTED`).
+  **Its limit is a known regression and is left**: `breakOnSigint` covers only a script's
+  first synchronous part, so `await 1; for (;;) {}` is a loop after the first `await`, which
+  runs on the event loop it blocks -- a listener there never runs, and it has replaced the
+  default that used to end the process, so Ctrl-C does nothing (Ctrl-\, `SIGQUIT`, or
+  `kill` ends it). Taking the listener away would give back a process that dies on a line
+  that is merely waiting, which is the bug; a watchdog thread to tell the two apart is more
+  machinery than an example is worth. Found by review round 1. The source of the signal is a seam
+  (`interrupts`, defaulting to `SIGINT`) because a unit test has no kernel to send one;
+  `test/entry.test.ts` sends a real one to a spawned entry, and `test/interrupt.test.ts`
+  presses Ctrl-C on a **real pty** through `test/pty.mjs`, run under Bun, which is the only
+  thing that can open one from a script. It is skipped on Windows, where Bun has
+  no pty and a child signalled with `SIGINT` is ended, and where there is no `bun`; the claim
+  that Ctrl-C is `SIGINT` on a Windows console is Node's and is not checked here.
+
+- **`.save` writes what the session was given and `.load` runs it through the same path
+  (SIG-812).** `.save <file>` writes every line run in this session -- as typed, types and
+  all, a held line as the several rows it was, failed lines too, none that was abandoned, and no dot command -- each
+  followed by a line break, and replaces the file. That is `node`'s, except that **`.clear`
+  forgets the lines with the bindings**: `node` keeps them, and a file that replays lines from
+  before a reset reproduces a state nobody is in. The history file is not it: that is every
+  session's and every typed line. `.load <file>` reads the file, splits it into lines and
+  joins them with `isContinued()` as Enter would, so a function body over several rows is one
+  entry, and runs each through `run()`, the function typed input goes through -- so
+  top-level `await` and stripping and the printing are the same, an entry is recorded for
+  `.save`, and Ctrl-C abandons the load at the line it was waiting on -- or running, when it is
+  a synchronous loop -- and runs none of the rest. A line that throws is printed and the load goes on, which is `node`'s, though a script
+  whose later lines depend on an earlier failure will print more errors. A name is resolved
+  from the working directory, a directory or a missing file is said rather than thrown, and
+  there is no file name completion. A `.` line in a loaded file is TypeScript like any other
+  (`.help` is a syntax error) since the file is the program's and not the REPL's.
+
+- **Not done:** type checking of any kind, so no error until the line runs; `.editor` and
+  `.break`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
   flag for anything.
 
 ### A chat interface, with message bubbles over a Repl prompt (SIG-715)
@@ -2327,11 +2374,12 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   twins share but the markup, `useChat()` as `useShell()` is the cloud shell's, and
   `src/assistant.ts` is the model, which has no screen.
 - **The prompt is `createRepl()` and not `Repl()`, and it is the same component.** `Repl()`
-  is `createRepl(props).element` and hands back the element alone; the one thing this
-  needs that the element cannot give is the controller, for the new line below. A
-  root places `chat.repl.element`, so the twins no longer carry `Repl`'s props in their
-  markup, which `cloud-shell` does. Not a change to `Repl`: `createRepl` is exported
-  from the same subpath, and `packages/sigil/src/components/repl*.ts` is untouched.
+  is `createRepl(props).element` and hands back the element alone. The controller was
+  needed for `typeAhead()`, which the new line below once used and no longer does (SIG-855);
+  what is left of the reason is that `useChat()` builds the prompt and a root places
+  `chat.repl.element`, so the twins do not carry `Repl`'s props in their markup, which
+  `cloud-shell` does. `Repl()` would do now, and swapping it is a follow-up and not a
+  behaviour. Not a change to `Repl`: `createRepl` is exported from the same subpath.
 - **Alt-Enter is the new line, and Shift-Enter is not, because nothing can hear it.**
   The ticket's premise was that `src/input/capabilities.ts` knows which terminals
   report Shift-Enter. It does not: no module under `src/input/` reads the Kitty
@@ -2339,25 +2387,27 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   scope. Measured with a REPL focused under `runApp()`: Shift-Enter in the legacy
   encoding is the byte Enter is; `CSI 13;2u` and `CSI 27;2;13~`, which a terminal that
   has the protocol sends, are read as nothing at all; a bare line feed is Enter, so
-  there is no Ctrl-J either; and `ESC CR`, which is Alt-Enter, arrives as `alt+enter`
-  at an app's fallback because the line takes no key with that name. So Alt-Enter is the
-  one that works in every terminal, and the README says a terminal that can map a key
-  to bytes can map Shift-Enter to those two. If the decoder ever reads Shift-Enter
-  it is one more `input.fallback()` beside this one.
-- **A new line is an Enter that is told it is not the last.** `Repl`'s multiline is a
-  callback asked on Enter (`isContinued()`), and nothing lets an app put a line break
-  in the line, since a write to the line's `State` has its control characters dropped.
-  So the fallback sets a flag, hands the controller an Enter with `typeAhead()`, and
-  `isContinued()` answers once with the flag and clears it: the line holds what was
-  typed above the next row and the whole text is one history entry and one send. Not
-  on a command, which is one line -- the line is checked before the key is handed
-  over, since an Enter that is told "continue" on `/hel` would hold it and make `p` and
-  Enter a different message. The first row's check is the line's current row, and a
-  `/` on a later row is prose, which is right; a held row above a `/` row is the one
-  case it cannot see. A **pasted** line break is `Repl`'s own and never reaches this: it
-  is a space. A follow-up would be a `newline` key on `ReplProps`, which would make the
-  flag, the controller and the key hand-off a one-line option; it is not made here
-  because `repl*.ts` is another ticket's (SIG-716's) while this one is open.
+  there is no Ctrl-J either; and `ESC CR`, which is Alt-Enter, arrives as `alt+enter`.
+  So Alt-Enter is the one that works in the terminals that send an escape for Option or
+  Alt (Terminal.app and iTerm2 only with that switched on), and the README says a terminal
+  that can map a key to bytes can map Shift-Enter to those two. If the decoder ever reads
+  Shift-Enter it is a change to the one `newline` string.
+- **A new line is `Repl`'s `newline` key, bound to Alt-Enter (SIG-855).** It was an Enter
+  that was told it was not the last: `Repl` had no way to put a line break in the line, so
+  the fallback set a flag, handed the controller an Enter with `typeAhead()`, and
+  `isContinued()` answered once with the flag -- about thirty lines that every app wanting
+  a multiline prompt would have copied, and `newline: 'alt+enter'` is one. The behaviour
+  is the same where it matters: the line holds what was typed above the next row, and the
+  whole text is one history entry and one send. **What changed is a command.** The old
+  fallback checked the line first and did nothing on a `/`, since an Enter told "continue"
+  on `/hel` held it and made `p` and Enter a different message; the key cannot ask that,
+  and `newline` takes no predicate (see "A `newline` key" under "A REPL" in
+  `packages/sigil/src/components/AGENTS.md`). So a command written over several rows is
+  one line to `run()`, whose `split(/\s+/)` reads the break as a space -- `/model`,
+  Alt-Enter, `sigil-mini` and Enter switches the model, which `should read a command
+  written over several rows as words` asserts. A **pasted** line break is `Repl`'s own and
+  is a space. It is still not Shift-Enter, for the reason above, and when SIG-854 and
+  SIG-859 read it, it is a change to the one string.
 - **`onSubmit` returns nothing, and that is why the line stays live while a reply
   arrives.** Returning the promise holds the line: `Repl` queues every key it would
   take while a submit is pending and **Escape is one of them** -- measured, with a

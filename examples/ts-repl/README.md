@@ -52,9 +52,10 @@ greet('node')
   different from `node`: a `var` that is never reached is not declared, a function declared
   in a block is not a global, and a last expression that follows a block's `}` has no value.
 - **A promise a line evaluates to is printed, not waited for**, as in `node`: `Promise.resolve(3)`
-  is `Promise { 3 }`. Only an `await` in the line waits, and an `await` on a promise that never
-  settles ends the process with the warning Node gives for one, since nothing is left to keep it
-  alive while a line runs.
+  is `Promise { 3 }`. Only an `await` in the line waits, and Ctrl-C ends the wait: the line is abandoned and
+  the prompt is back. What it was waiting on is not stopped -- a promise cannot be -- and
+  what it settles with afterwards is not shown. (A synchronous loop that follows an `await` in the same line blocks the event loop the
+  key would be heard on, and is ended with Ctrl-\ or `kill`.)
 - **Completion** is the properties of what is before a `.`, own first and then each
   prototype's, with what each holds beside it; a bare name completes from the context's
   globals, earlier declarations and the keywords; `.` at the start of a line completes the
@@ -85,7 +86,17 @@ greet('node')
 | -------- | -------------------------------------- |
 | `.help`  | Lists them                             |
 | `.clear` | Forgets every binding and starts again |
+| `.load`  | Runs a file, a line at a time          |
+| `.save`  | Writes this session to a file          |
 | `.exit`  | Leaves                                 |
+
+`.save session.ts` writes every line this session was given, as it was typed, types and all,
+failed ones included and an abandoned one not, one after another; `.clear` forgets them with the bindings, so the file
+is what it takes to get back to where you are. `.load session.ts` runs a file through the
+path typed input takes -- a line that leaves a bracket open is held until it closes -- and
+prints what each line came to, so a file `.save` wrote loads as it was entered. A file is
+TypeScript and not a list of REPL commands: a `.help` in it is a syntax error, like any
+other. A line that throws is said and the load goes on, as in `node`.
 
 ## Experimental
 

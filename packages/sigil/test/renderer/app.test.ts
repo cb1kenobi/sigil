@@ -4,13 +4,14 @@ import { Pane, paneControl } from '../../src/components/pane.js';
 import { box, type Element, text } from '../../src/element/index.js';
 import { CLIError } from '../../src/error-handler.js';
 import { type Catalog, loadCatalog } from '../../src/i18n/index.js';
+import { QUERY_TIMEOUT } from '../../src/input/index.js';
 import { type App, AppContext, runApp, useApp } from '../../src/renderer/app.js';
 import { createEffect, onCleanup, onMount, useContext } from '../../src/renderer/index.js';
 import { State } from '../../src/signals/index.js';
 import { Cascade, parseStylesheet } from '../../src/style/index.js';
 import { createTestTerminal, ctrl, KEYS, tick } from '../../src/testing/index.js';
 import { parseTheme } from '../../src/theme/index.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * `runApp()`: the seven steps every interactive program used to write by hand,
@@ -23,6 +24,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  */
 
 const apps: App[] = [];
+
+// a test terminal claims to be a TTY, and the report of a failed frame is colored by the
+// stream it goes to (SIG-822) -- so what the machine running the suite exports
+// (`GITHUB_ACTIONS`, `TERM`) would decide whether a stack arrives as text or as
+// styled lines. The tests that are about color say what they mean themselves
+beforeEach(() => {
+  vi.stubEnv('NO_COLOR', '1');
+  // `FORCE_COLOR` outranks `NO_COLOR`, so one exported outside would color the report anyway
+  vi.stubEnv('FORCE_COLOR', undefined);
+});
 
 /** Runs an app over a test terminal, remembering it so a failed test still ends it. */
 function start(component: () => Element, opts: Parameters<typeof runApp>[1] = {}) {
@@ -38,6 +49,7 @@ afterEach(async () => {
     await app.exited;
   }
   process.exitCode = undefined;
+  vi.unstubAllEnvs();
 });
 
 describe('runApp()', () => {
@@ -449,6 +461,56 @@ describe('runApp()', () => {
     term.stdin.destroy(new Error('stdin broke'));
     expect(await app.exited).toBe(1);
     expect(reports.map(String)).toEqual(['Error: stdin broke']);
+  });
+
+  describe('the keyboard protocol (SIG-854)', () => {
+    const query = '\u001b[?u';
+    const push = '\u001b[>1u';
+    const pop = '\u001b[<u';
+
+    it('should write nothing about the keyboard unless the app asked', async () => {
+      const { app, term } = start(() => text('x'));
+      await tick(5);
+      expect(term.output).not.toContain(query);
+      expect(term.output).not.toContain(push);
+      app.exit();
+      await app.exited;
+      expect(term.output).not.toContain(pop);
+    });
+
+    it('should push once the terminal answers, and pop before leaving the alternate screen', async () => {
+      const { app, term } = start(() => text('x'), { keyboard: true });
+      expect(term.output).toContain(query);
+      expect(term.output).not.toContain(push);
+
+      await term.press('\u001b[?0u');
+      expect(term.output).toContain(push);
+      expect(term.screen.alternate).toBe(true);
+
+      // and Shift-Enter is a key the app can bind from here on
+      const fired: string[] = [];
+      app.input?.bind('shift+enter', () => void fired.push('shift+enter'));
+      await term.press('\u001b[13;2u');
+      expect(fired).toEqual(['shift+enter']);
+
+      app.exit();
+      await app.exited;
+      const out = term.output;
+      expect(out.split(push)).toHaveLength(2);
+      expect(out.split(pop)).toHaveLength(2);
+      // each screen has its own stack: the pop written after the switch back would
+      // leave this one pushed
+      expect(out.indexOf(pop)).toBeLessThan(out.lastIndexOf('\u001b[?1049l'));
+    });
+
+    it('should push nothing for a terminal that never answers', async () => {
+      const { app, term } = start(() => text('x'), { keyboard: true });
+      await tick(QUERY_TIMEOUT + 20);
+      expect(term.output).not.toContain(push);
+      app.exit();
+      await app.exited;
+      expect(term.output).not.toContain(pop);
+    });
   });
 
   describe('a handler of the app that throws (SIG-524)', () => {
@@ -989,6 +1051,31 @@ describe('runApp()', () => {
     const said = term.lines.join('\n');
     expect(said).toContain('re cleanup broke');
     expect(said).toContain('re timer frame broke');
+  });
+
+  // SIG-822: the report was colored by asking `process.stderr`, which is not the
+  // stream an app on a terminal of its own writes to
+  describe('the color of a crash it reports', () => {
+    /** Fails the first frame with a plain `Error`, which is a crash and prints a stack. */
+    const crash = (): Element => {
+      const label = text('x');
+      label.onResize = () => {
+        throw new Error('styled frame broke');
+      };
+      return label;
+    };
+
+    it("should style a crash for the app's terminal, not for process.stderr", async () => {
+      // what makes a TTY colored, said here rather than inherited from the machine
+      vi.stubEnv('NO_COLOR', undefined);
+      vi.stubEnv('FORCE_COLOR', undefined);
+      vi.stubEnv('TERM', 'xterm-256color');
+      expect(process.stderr.isTTY).toBeFalsy();
+      const { app, term } = start(crash);
+
+      expect(await app.exited).toBe(1);
+      expect(term.output).toContain('\u001B[1;31mError: styled frame broke\u001B[22;39m');
+    });
   });
 
   // SIG-342: the default report trimmed with an unanchored `/[\r\n]+$/`, which is

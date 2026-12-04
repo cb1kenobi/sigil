@@ -1,6 +1,6 @@
 import { ctrl, runOnTerminal } from '@ttylabs/sigil/testing';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -69,6 +69,81 @@ describe('the entry over a terminal', () => {
   }, 60_000);
 });
 
+describe('the entry over a terminal, with a line that is waiting', () => {
+  // a signal sent to a child is how a kernel delivers Ctrl-C to one in cooked mode; Windows ends
+  // a child it signals, and what a real terminal does is `interrupt.test.ts`'s
+  it.skipIf(process.platform === 'win32')(
+    'should abandon an await that never settles on SIGINT, and still be a prompt',
+    async () => {
+      const home = mkdtempSync(join(state, 'wait-'));
+      const running = runOnTerminal({
+        columns: 100,
+        cwd: home,
+        env: { XDG_STATE_HOME: home },
+        rows: 30,
+        run: entry,
+        stdin: true,
+      });
+      try {
+        await running.waitFor(/TypeScript on Node v\d+/, { timeout: 20_000 });
+        await running.press(...'const kept = 5', '\r');
+        await running.waitFor(/undefined/, { timeout: 20_000 });
+
+        // nothing else is left to keep the process alive while this runs: it used to end with
+        // Node's unsettled top-level await, exit 13, a moment after it began
+        await running.press(...'await new Promise(() => {})', '\r');
+        await new Promise((done) => setTimeout(done, 1500));
+        running.kill('SIGINT');
+
+        await running.press(...'kept + 1', '\r');
+        await running.waitFor(/^6$/m, { timeout: 20_000 });
+
+        await running.press(ctrl('d'));
+        const ran = await running;
+        expect(ran.code, 'the REPL was still there to be left').toBe(0);
+        expect(ran.err).toMatch(/^Interrupted: the line is abandoned/);
+      } finally {
+        running.kill();
+      }
+    },
+    60_000
+  );
+});
+
+describe('the entry with Ctrl-C reaching a line that is running', () => {
+  it.skipIf(process.platform === 'win32')(
+    'should stop a synchronous loop in a loaded file, and run none of the rest of it',
+    async () => {
+      const home = mkdtempSync(join(state, 'loop-'));
+      writeFileSync(join(home, 'loop.ts'), 'for (;;) {}\nconsole.log("AFTER-LOOP")\n');
+      const running = runOnTerminal({
+        columns: 100,
+        cwd: home,
+        env: { XDG_STATE_HOME: home },
+        rows: 30,
+        run: entry,
+        stdin: true,
+      });
+      try {
+        await running.waitFor(/TypeScript on Node v\d+/, { timeout: 20_000 });
+        await running.press(...'.load loop.ts', '\r');
+        await new Promise((done) => setTimeout(done, 1500));
+        running.kill('SIGINT');
+        await running.press(...'6 * 7', '\r');
+        await running.waitFor(/^42$/m, { timeout: 20_000 });
+
+        await running.press(ctrl('d'));
+        const ran = await running;
+        expect(ran.err).toMatch(/SIGINT/);
+        expect(ran.out).not.toContain('AFTER-LOOP');
+      } finally {
+        running.kill();
+      }
+    },
+    60_000
+  );
+});
+
 describe('the entry over a pipe', () => {
   /** Runs the entry with `input` on stdin and no terminal at either end. */
   function pipe(input: string, args: string[] = []) {
@@ -133,6 +208,31 @@ describe('the entry over a pipe', () => {
     expect(ran.stderr).toMatch(/enum is not supported/);
     expect(ran.status).toBe(0);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    "should be ended by SIGINT, which is not the REPL's to hear without a terminal",
+    async () => {
+      const home = mkdtempSync(join(state, 'pipe-int-'));
+      const child = spawn(process.execPath, [entry], {
+        cwd: home,
+        env: { ...process.env, XDG_STATE_HOME: home },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const ended = new Promise<string | null>((done) =>
+        child.on('exit', (_code, signal) => done(signal))
+      );
+      try {
+        // stdin stays open, so what ends it is the signal and not the end of input
+        child.stdin.write('await new Promise(() => {})\n');
+        await new Promise((done) => setTimeout(done, 1500));
+        child.kill('SIGINT');
+        expect(await ended).toBe('SIGINT');
+      } finally {
+        child.kill('SIGKILL');
+      }
+    },
+    30_000
+  );
 
   it('should print the version of the package for --version', () => {
     const version = (
