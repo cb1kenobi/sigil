@@ -148,11 +148,13 @@ function stagedEach(
     const index = repo.copyIndex();
     const patch = hunkLinesPatch(file!, hunk, pick(hunk, ...signed))!;
     repo.git(['apply', '--cached', '--whitespace=nowarn', '-'], patch, index);
+    let rest: string | undefined;
     return {
       index: repo.git(['show', ':f.txt'], undefined, index),
       patch,
       get rest(): string {
-        return repo.git(['diff'], undefined, index);
+        rest ??= repo.git(['diff'], undefined, index);
+        return rest;
       },
     };
   });

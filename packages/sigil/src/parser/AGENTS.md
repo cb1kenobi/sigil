@@ -2652,13 +2652,15 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `Math.max(heading, ...cells)` in a column, and `push(...editsFor())` in the
   diff, each failing only what it should. The two timeouts on Windows were
   processes and not data: `diff-lines-patch.test.ts` made a repository, and so
-  four `git`s and a `git diff`, for every selection it staged, 21 spawns for the
+  seven `git`s, for every selection it staged, 21 spawns for the
   one test that timed out; it makes one and copies the index file for each
   selection (`GIT_INDEX_FILE`), which costs no process, and reads `rest` only
   where a test asks, so that test is 10. `new-tui.test.ts` made the same
   `sigil new demo --yes` three times -- a node stripping the types off the CLI's
   source, about 0.8 s of CPU, mostly loading modules -- and makes it once, in
-  whichever test reaches it first. What was not done is a compile cache for
+  whichever test reaches it first. That makes the `under --yes alone` row
+  free and leaves the `--lang ts` row, the other that timed out, with the one spawn
+  its flag is about: nothing here shortens that one. What was not done is a compile cache for
   those children: `NODE_COMPILE_CACHE` in a `tempDir()` took a spawn from about
   1.0 s to 0.7 s on a loaded machine, which is less than the dedupe and turns the
   cache on for a process that reads it, against "Disabling was chosen over

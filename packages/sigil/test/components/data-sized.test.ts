@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * them: on a main thread. (The vertical chart is the one that ran out of heap and
  * not of stack, and is here for the size rather than for the spread.)
  *
- * Both spread their rows into one call -- `Math.min(0, ...values)` for the bar
+ * The bar chart and the table spread their rows into one call -- `Math.min(0, ...values)` for the bar
  * chart's scale, `Math.max(heading, ...cells)` for a column's width, and
  * `box(props, ...rows)` for both -- which puts every row on the call stack as an
  * argument, and past about 124,000 of them a main thread throws `RangeError:
@@ -20,7 +20,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * 494,000 arguments without complaint -- so both of these passed in-process
  * against the code that failed them, at the size that fails an app. A cheap path
  * is tested in-process at a million instead, which a worker cannot spread either;
- * these two build seconds of elements at that size, so the child's stack is
+ * the bar chart and the table build seconds of elements at that size, so the child's stack is
  * lowered rather than its list raised (SIG-773): `small-stack.ts` says how, and
  * why. The child imports `dist/`, so it needs a build first, which is what
  * `pnpm test` does.

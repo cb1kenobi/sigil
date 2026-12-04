@@ -462,6 +462,7 @@ describe('barChart()', () => {
       // reads, which is what drawing every one was, and a chart that draws what fits
       // reads the same twenty at both
       const [few, many] = [16_000, 128_000].map((length) => readsOf(length, draw));
+      expect(few).to.be.greaterThan(0);
       expect(many).to.equal(few);
       expect(many).to.be.at.most(40);
     });
@@ -767,6 +768,7 @@ describe('barChart()', () => {
         barChartView(data, { ...plain, width: 40 });
 
       const [few, many] = [16_000, 128_000].map((length) => readsOf(length, draw));
+      expect(few).to.be.greaterThan(0);
       expect(many).to.equal(few);
       // the rows a chart draws when nothing says, which is what fits
       expect(many).to.be.at.most(1000);

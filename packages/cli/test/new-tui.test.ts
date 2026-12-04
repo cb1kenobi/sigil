@@ -503,7 +503,9 @@ function run(dir: string, ...argv: string[]) {
  * asks about it (SIG-861). Each run is a node loading a CLI whose source it has to
  * strip the types from -- about 0.8 s of CPU on a laptop and most of it module
  * loading -- and three tests made the very same one. On a Windows runner under load
- * two of them ran past 10 s in a row, so what is asked of a command line that is
+ * two tests ran past 10 s in a row, and one of them was this one's twin: the `--lang ts`
+ * row below still runs a spawn of its own, which is the flag it is about, so only the
+ * other is made cheaper by this. What is asked of a command line that is
  * the same is asked of one run of it, made by whichever test reaches it first.
  */
 const bare = ((): (() => { dir: string; ran: ReturnType<typeof run> }) => {
