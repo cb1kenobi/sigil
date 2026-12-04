@@ -10,8 +10,6 @@ import {
 import { escapeControls, UsageError } from '../error-handler.js';
 import { __, __n, confirmKeys } from '../i18n/index.js';
 import {
-  type BindingHelp,
-  type BindingInfo,
   canReadKeys,
   createInput,
   hiddenBySheet,
@@ -19,12 +17,9 @@ import {
   type InputRouter,
   type InputStream,
   type Key,
-  type KeyPattern,
-  parseKeys,
 } from '../input/index.js';
 import { isAbort } from '../input/index.js';
 import { handOver } from '../renderer/index.js';
-import { State, untrack } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { TOKEN_ROLE } from '../theme/index.js';
 import {
@@ -37,6 +32,7 @@ import {
 import { envValue } from '../util/env-value.js';
 import { graphemes, stringWidth } from '../width/index.js';
 import { wrap } from '../wrap/index.js';
+import { type AccessibleOptions, promptAsLines as asLines } from './accessible.js';
 import { controlFault, holdsControl } from './control-character.js';
 import {
   boundary,
@@ -61,9 +57,11 @@ import {
 } from './field-layout.js';
 import { keyHelp, type KeyHelpSource, keyLabel } from './key-help.js';
 import { type Mounted, type MountOptions, mountLive } from './mount.js';
+import { PromptBack } from './prompt-back.js';
 import {
   type Choice,
   type ChoiceEntry,
+  listWindow as windowStart,
   PROMPT_SYMBOLS as SYMBOL,
   promptChoice as toChoice,
   promptSameValue as sameValue,
@@ -72,6 +70,7 @@ import {
   type Separator,
 } from './prompt-choice.js';
 import { PromptError } from './prompt-error.js';
+import { promptKeys } from './prompt-keys.js';
 import { type Highlighter, tokenClasses, tokensOf } from './token.js';
 
 export { ESCAPE_TIMEOUT } from '../input/index.js';
@@ -79,6 +78,11 @@ export { ESCAPE_TIMEOUT } from '../input/index.js';
 export { TOKEN_ROLE } from '../theme/index.js';
 // the highlight seam and the error live in modules of their own, so a component that
 // only draws code does not import this one; every name is still published from here
+export { PromptBack } from './prompt-back.js';
+// the switch for line mode and the key table are modules of their own for the same reason
+// (SIG-774): the REPL asks one and builds the other, and runs no prompt
+export { type AccessibleOptions, forcedAccessible, promptAsLines } from './accessible.js';
+export { promptKeys, type PromptKeyHelp, type PromptKeys } from './prompt-keys.js';
 export { PromptError } from './prompt-error.js';
 // the field layout is a module of its own for the same reason (SIG-615): the text
 // area wraps with it and imports nothing else of this file
@@ -98,6 +102,7 @@ export { type Highlighter, type HighlightSpan, tokensOf } from './token.js';
 export {
   type Choice,
   type ChoiceEntry,
+  listWindow,
   type PromptSymbols,
   PROMPT_SYMBOLS,
   promptChoice,
@@ -123,25 +128,6 @@ export {
  */
 export function refusePrompt(message: string, what: string): Promise<never> {
   return Promise.reject(new PromptError(`"${message}" cannot be asked: ${what}`));
-}
-
-/**
- * Thrown when a prompt asked with `back` is left with Escape, to go back a step.
- *
- * Not a {@link PromptError}, because it is neither of the two things that is: the
- * person has not left and the program is not wired wrong. They asked to see the
- * question before this one again, which is a request to whatever is asking the
- * questions -- `group()`, or an app's own loop -- and a `catch` that reads every
- * `PromptError` as "give up" must not read it as that.
- *
- * Only a prompt given `back: true` throws one, so code that never asks for it never
- * sees one.
- */
-export class PromptBack extends Error {
-  constructor(message: string = __`Went back`) {
-    super(message);
-    this.name = 'PromptBack';
-  }
 }
 
 export interface PromptOptions extends MountOptions {
@@ -188,26 +174,6 @@ export interface PromptOptions extends MountOptions {
    * `timeout` option, because the signal is the whole of it.
    */
   signal?: AbortSignal;
-}
-
-/**
- * The one option that turns a prompt into lines, on the prompts that have a line
- * form: `text()`, `password()`, `multiline()`, `confirm()`, `select()` and
- * `multiselect()` here, and every prompt in a module of its own but
- * `commandPalette()` and `editor()`, which are drawn whatever the mode.
- */
-export interface AccessibleOptions {
-  /**
-   * Asks with plain lines in and lines out rather than a region that redraws,
-   * for a screen reader: the question is written once, what is typed is echoed
-   * where it is typed, and nothing already written is ever moved or erased.
-   *
-   * Unset, `SIGIL_ACCESSIBLE` decides, and unset there too it is off. It is never
-   * inferred -- see {@link forcedAccessible} -- and it does not lift the rule that
-   * a prompt needs a terminal at both ends: a line form over a pipe would read
-   * whatever the pipe carries as the answers.
-   */
-  accessible?: boolean;
 }
 
 /**
@@ -1289,102 +1255,6 @@ function note(classes: string): Element {
 function setNote(element: Element, text: string | undefined): void {
   element.setText(text ?? '');
   element.setProps({ display: text ? 'flex' : 'none' });
-}
-
-/** What a footer lists a prompt key as: fixed, or read again whenever the footer is. */
-export type PromptKeyHelp = BindingHelp | (() => BindingHelp | undefined);
-
-/**
- * The keys a prompt answers by name, each with what its footer says about it.
- *
- * The prompt's own key table rather than bindings on the router, and that is the
- * decision SIG-205 records under "The built-in prompts draw the footer": a
- * borrowed router belongs to the app, whose described keys would be a false
- * statement under a prompt that swallows every key, and dispatch stays the one
- * function binding `run()` makes, so Ctrl-C, `claims()` and the one-key queue are
- * what they were. It is a {@link KeyHelpSource}, which is the whole of what the
- * footer asks of a router.
- */
-export interface PromptKeys<R> extends KeyHelpSource {
-  /**
-   * Answers a key, and lists it unless `help` is absent or says nothing.
-   *
-   * A key is matched the way the router matches one -- by its canonical spelling,
-   * modifiers and all -- so `up` is not `shift+up`. The first one registered wins.
-   *
-   * @param keys - One key, as `bind()` spells it, or a pattern for a key built at
-   *   run time.
-   * @param run - What it does.
-   * @param help - What the footer says, or a function asked each time it is read.
-   */
-  on(keys: string | KeyPattern, run: (k: Key) => R, help?: PromptKeyHelp): void;
-  /** The handler a key is bound to, if any. */
-  match(k: Key): ((k: Key) => R) | undefined;
-  /** Asks the footer to read the help again, after a state a help function reads has moved. */
-  refresh(): void;
-}
-
-/**
- * Builds an empty {@link PromptKeys}.
- *
- * @returns The table.
- */
-function promptKeys<R>(): PromptKeys<R> {
-  const entries: { help: PromptKeyHelp | undefined; run: (k: Key) => R; spec: string }[] = [];
-  const revision = new State(0);
-
-  return {
-    bindings(): readonly BindingInfo[] {
-      revision.get();
-      const out: BindingInfo[] = [];
-      for (const entry of entries) {
-        const help = typeof entry.help === 'function' ? entry.help() : entry.help;
-        if (help === undefined || help.description === '') {
-          continue;
-        }
-        out.push(
-          Object.freeze({
-            description: help.description,
-            group: help.group,
-            keys: entry.spec,
-            priority: Number.isFinite(help.priority) ? (help.priority as number) : 0,
-            scope: undefined,
-          })
-        );
-      }
-      return out;
-    },
-
-    match(k: Key): ((k: Key) => R) | undefined {
-      const spec = formatKey(k);
-      return entries.find((entry) => entry.spec === spec)?.run;
-    },
-
-    // untracked, whole: called from inside effects, which a read of the revision
-    // it bumps would subscribe to their own write (SIG-306, `src/signals/AGENTS.md`)
-    on(keys: string | KeyPattern, run: (k: Key) => R, help?: PromptKeyHelp): void {
-      untrack(() => {
-        let pattern: KeyPattern;
-        if (typeof keys === 'string') {
-          const patterns = parseKeys(keys);
-          // a prompt reads one key at a time, so a sequence is a binding that could
-          // never be matched -- refused where it is written, like the router's own
-          if (patterns.length !== 1) {
-            throw new TypeError(`A prompt key is one key, not a sequence: "${keys}"`);
-          }
-          pattern = patterns[0] as KeyPattern;
-        } else {
-          pattern = keys;
-        }
-        entries.push({ help, run, spec: formatKey(pattern) });
-        revision.set(revision.get() + 1);
-      });
-    },
-
-    refresh(): void {
-      untrack(() => revision.set(revision.get() + 1));
-    },
-  };
 }
 
 /**
@@ -2992,39 +2862,6 @@ function describing<T>(items: readonly Item<T>[]): {
 }
 
 /**
- * Which rows are on screen, keeping the active one among them.
- *
- * A canvas is a fixed number of rows and what does not fit is clipped, where the
- * live region wrote every line and let the terminal scroll -- which was broken in
- * its own way, since the repaint then walked the cursor up into the log. So a
- * list longer than the screen shows a window of itself and the window follows the
- * highlight, which is what every prompt library does and what stops an arrow key
- * moving a cursor nobody can see.
- *
- * Kept as the smallest move rather than as stored scroll state: the only thing
- * that has to be true is that `active` is on screen, and recomputing it from
- * `active` alone means nothing to keep in agreement.
- *
- * @param count - How many choices there are.
- * @param active - Which is highlighted.
- * @param room - How many rows the list may take.
- * @param from - Where the window starts now.
- * @returns Where it starts next.
- */
-function windowStart(count: number, active: number, room: number, from: number): number {
-  const visible = Math.max(1, Math.min(room, count));
-  const start = Math.min(Math.max(0, from), Math.max(0, count - visible));
-
-  if (active < start) {
-    return active;
-  }
-  if (active >= start + visible) {
-    return active - visible + 1;
-  }
-  return start;
-}
-
-/**
  * Draws which row is highlighted, which are ticked, and which are on screen.
  *
  * Only the rows on screen are built and painted, which `builtRows()` decides.
@@ -3444,59 +3281,6 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
       view,
     };
   });
-}
-
-/**
- * Whether the person asked for line prompts, or `undefined` where nobody said.
- *
- * `SIGIL_ACCESSIBLE` is the third `SIGIL_` variable and is namespaced for the
- * reason `SIGIL_REDUCED_MOTION` is: there is no cross-tool convention for it,
- * so an unnamespaced name would be claiming a standard that does not exist. It
- * is a variable at all, where quiet deliberately is not one, because quiet is a
- * statement about one invocation and argv is where that goes; this is a
- * statement about the person, true of every invocation of every app they run,
- * which is what a shell profile is for. Nothing guesses it -- there is no
- * reliable way to ask whether a screen reader is listening, and a guess that
- * came out wrong would hand a sighted person a numbered list for every question.
- *
- * It reads the vocabulary a boolean property does, `1`, `on`, `yes`, `true` and
- * their opposites. A value that is neither falls through rather than deciding,
- * and an empty variable is unset, the two rules `forcedMotion()` keeps.
- *
- * ```js
- * import { forcedAccessible } from '@ttylabs/sigil/components/prompt';
- *
- * forcedAccessible(); // true with SIGIL_ACCESSIBLE=1, else undefined
- * ```
- *
- * @param env - The environment. The process's, by default.
- * @returns The preference, or `undefined` where nobody said.
- */
-export function forcedAccessible(
-  env: Record<string, string | undefined> = process.env
-): boolean | undefined {
-  const raw = env.SIGIL_ACCESSIBLE?.trim().toLowerCase();
-  if (!raw) {
-    return undefined;
-  }
-  if (raw === '1' || raw === 'on' || raw === 'yes' || raw === 'true') {
-    return true;
-  }
-  if (raw === '0' || raw === 'off' || raw === 'no' || raw === 'false') {
-    return false;
-  }
-  return undefined;
-}
-
-/**
- * Whether a prompt is asked as lines.
- *
- * The option beats the variable, which is the most-specific-source rule every
- * fold here keeps. Read strictly rather than as truthy, because `'false'` is a
- * string somebody passes and reading it as on is the trap `setQuiet()` records.
- */
-function asLines(opts: AccessibleOptions): boolean {
-  return typeof opts.accessible === 'boolean' ? opts.accessible : (forcedAccessible() ?? false);
 }
 
 /** How a line form asks, and how it reads what comes back. */
@@ -4495,10 +4279,8 @@ export {
   answered as promptAnswered,
   answerFits as promptAnswerFits,
   countComplaint as promptCountComplaint,
-  asLines as promptAsLines,
   answerSlot as promptAnswerSlot,
   promptFooter,
-  promptKeys,
   listRows as promptListRows,
   builtRows as promptBuiltRows,
   rowCap as promptRowCap,
@@ -4512,7 +4294,6 @@ export {
   runLine as runLinePrompt,
   setNote as setPromptNote,
   summaryOf as promptSummary,
-  windowStart as listWindow,
   lineChoice as promptLineChoice,
   lineList as promptLineList,
   numbersIn as promptLineNumbers,

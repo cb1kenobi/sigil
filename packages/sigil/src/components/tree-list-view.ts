@@ -52,7 +52,7 @@ import {
   type TreeChoiceParts,
   treeGlyphs,
   type TreeGuide,
-} from './tree.js';
+} from './tree-choice.js';
 
 /** What a tree list view shows: a list drawn from the margin, or one root node. */
 export type TreeListItems<T = string> = readonly TreeChoiceItem<T>[] | TreeChoice<T>;

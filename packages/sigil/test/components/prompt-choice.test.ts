@@ -15,6 +15,7 @@ function source(name: string): string {
 
 describe('the glyphs and the choice helpers', () => {
   it.each([
+    'listWindow',
     'PROMPT_SYMBOLS',
     'promptChoice',
     'promptSameValue',
