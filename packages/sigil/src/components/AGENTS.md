@@ -18430,9 +18430,21 @@ is where a schema meets it.
   the line in `onSubmit()`. `repl()` and `commandRepl()` take it too, since both spread their options into
   `createRepl()`. **A key the line already answers is never reached**, since the first
   registration wins: `'enter'`, `'tab'`, `'up'` and Ctrl-R are accepted and do nothing.
-  Documented and not refused, the way `promptKeys()` is for every prompt. **Rows above the
-  line are not editable once broken**, as with `isContinued()`: Up, Down and Backspace do not
-  go back into them, and Ctrl-C clears all. Joining rows at Backspace is a follow-up.
+  Documented and not refused, the way `promptKeys()` is for every prompt. **Backspace at the start of the line
+  joins it onto the last held row, and Up does not enter the rows (SIG-866).** The caret lands at
+  the join, and it is one row a press, so a line broken by mistake is mended without Ctrl-C
+  throwing the whole message away. It is a key of `key()` ahead of `editLine()`, which has no
+  row above to join to, and it is plain Backspace at column 0 only: a word-deleting Backspace
+  there still does nothing, as it does in readline. It treats a row `isContinued()` held the same
+  as one `newline` made, because the two leave the same thing behind and the buffer cannot say
+  which it was -- joining the one and not the other would need a flag per row for no reader;
+  Enter asks `isContinued()` again. It is an edit, so `edited()` ends a history walk: a recalled
+  multi-row entry joined at its first row is now what is being typed, which is what a keystroke
+  in it does. **Up and Down still do not move into the held rows**, which is the other half of
+  the ticket's question and is settled as no: a caret that moves between rows is a multi-row
+  editor, which "Not done" below declines with a caller in hand, and with rows held `step()`
+  already refuses to walk the history, so there is no Up left to give. Backspace is the one
+  gesture the mistake needs. Ctrl-C clears all.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw
@@ -18448,7 +18460,15 @@ is where a schema meets it.
   nothing pressed between, leaves. Ctrl-D leaves on an empty line and deletes under
   the caret otherwise. Without `onExit` -- a `Repl()` in a layout -- none of the
   leaving is the component's and the keys go on to the app's own quit -- which under
-  `runApp()`'s defaults takes Ctrl-C and leaves Ctrl-D alone (SIG-749).
+  `runApp()`'s defaults takes Ctrl-C and leaves Ctrl-D alone (SIG-749). **That silence is
+  documented rather than fixed (SIG-761)**: the ticket said to choose a warning or an
+  `app.exit(0)` default only if an app hits it, and none does -- the two examples that place a
+  `Repl` in a full-screen app, `chat` and `cloud-shell`, both pass `onExit`, and `ts-repl` and
+  the REPL demos are inline, where the node default applies. A default would be a decision with no
+  caller to test it against, and one that needs `Repl` to reach for `useApp()` would make a
+  component that works in any element tree depend on being under one, and would take Ctrl-D
+  from an app that bound it. So the `onExit` JSDoc, the README and this entry say it: no `onExit`,
+  no Ctrl-D. A caller that hits it is the reason to revisit.
 - **History is an append-only file of JSON strings, and the append is the whole of
   not losing a line.** `repl-history.ts`. One entry is one line, written with
   `JSON.stringify` so an entry holding a line break cannot be read as two, and one
@@ -18472,7 +18492,8 @@ is where a schema meets it.
   waits as an append does, where a load does not. The mode is `0o600`, because a line is
   sometimes a secret. A reader keeps the offset and the inode it read to and takes
   only what was appended since -- a different inode or a shorter file is a trim by
-  somebody else and is read whole again -- which is how a second REPL hears of a line
+  somebody else and is read whole again (and so are the last bytes it read, when they are not
+  where they were: see SIG-860 below) -- which is how a second REPL hears of a line
   at its next prompt and when the history is walked or searched. **A failure is
   reported once to `onError` and the history carries on in memory**, and what the
   session holds is kept when the file cannot be read: a prompt that forgets what was
@@ -18801,6 +18822,38 @@ is where a schema meets it.
   at the end of exactly what had been read advances its offset and keeps its own line rather
   than reading the file back (a read-back's stat, open, read and close fewer an entry, and the reason a line is not
   read twice is `should not read its own line back as another writer's`).
+- **A reader checks the bytes it read, because the inode is not proof that a file is the one it read (SIG-860).**
+  `should read a whole file again after the other writer trimmed it from under it`
+  failed on the Windows jobs three times in two days, on `main`'s code and on a pull
+  request that did not touch the history, and passed on a rerun each time: `a.entries`
+  was `['2', '3', '4', 'n29']` where `['n26', 'n27', 'n28', 'n29']` was wanted, which is
+  the old reader's four entries with the new file's tail read from the old offset. That
+  can only happen when `sync()` saw the same `dev:ino` and a size not below the offset,
+  so the identity it was handed was the old file's. What is known and what is not: libuv
+  (1.52, the one in node 24) sets `st_ino` to `FILE_STAT_BASIC_INFORMATION.FileId.QuadPart`
+  -- 64 bits of a file's ID, which is all it keeps and is not unique on every Windows file
+  system -- and a file rewritten **in place** keeps its inode on every platform. Nobody
+  here has a Windows machine and the draft pull request's CI was the only loop, so the
+  reuse itself was not observed; what was reproduced is the consequence, by a rewrite in
+  place, which hands `sync()` exactly that pair on any platform. `mtime` and `birthtime`
+  were refused as the fix: NTFS stamps a file from a clock that ticks about every 15 ms,
+  and its file tunneling gives a file renamed over a name that was just replaced the
+  **old** file's creation time, so neither tells two files made a few milliseconds apart.
+  What does is the content. The reader keeps the last 64 bytes it consumed (`tail`) and
+  `sync()` reads from where they start rather than from the offset, so a file that is
+  not holding them there is read whole again exactly as a different inode is. It costs
+  nothing -- the read was happening anyway, 64 bytes earlier -- and an unchanged file is
+  still one `stat`. The limit: a replacement of exactly the same size is not looked at,
+  because there is no read to put the check in; it is noticed when the file next grows.
+  Bytes are the unit throughout now -- `load()` reads a buffer and the offset is its
+  length -- where it was the length of the decoded string re-encoded, which is the same
+  number except for a file that is not valid UTF-8. Pinned by `should read a whole file
+  again when it was replaced and kept the identity the old one had` in
+  `test/components/repl-history.test.ts`, which asserts the inode really is the same
+  before it asserts anything else. The check is a sample and not a proof, for the same reason a
+  size is: a history of one command alternating with another can be rewritten in place with
+  the same last 64 bytes, and is read on from as though it had not been. That needs the
+  inode to collide first, which is the case the check is behind.
 - **`writeAtomicSync()` is imported from `../config/atomic.js`, not the `config`
   entry.** The entry made the config module a chunk of its own under a 656-byte
   stub, which was a fourteenth module on `config.mjs`'s graph for a function that
@@ -18843,7 +18896,8 @@ is where a schema meets it.
   grows downward from where it started, so a popup above would move the line down every
   time it opened.
 - **Not done, and why.** A history search that is incremental in the scrollback,
-  multiline editing inside one line (the held lines are above and cannot be edited), and
+  multiline editing inside one line (the held lines are above and only Backspace at the start of
+  the line joins one -- SIG-866), and
   a `disabled` condition: none was asked for, and each is a decision to make with a
   caller in hand. The rest of what was left out is SIG-743's list, and what is left of
   it after `examples/ts-repl` (SIG-716) took Ctrl-S is editing inside held rows, a

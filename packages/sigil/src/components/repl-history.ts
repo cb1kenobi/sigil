@@ -166,6 +166,19 @@ const LOOK_EVERY = 500;
 /** How long an append is retried when the file is refused, in ms. */
 const APPEND_WAIT = 250;
 
+/**
+ * How many bytes of what a reader has consumed it keeps, to check against the file
+ * before it reads on from there.
+ *
+ * `dev:ino` says whether the file is the one that was read and it is not evidence on
+ * every file system: it is the 64 bits libuv keeps of a Windows file's ID, and a file
+ * rewritten in place keeps its inode everywhere. A shorter file is caught by its size
+ * and a longer one that replaced it was not, so what stands behind the inode is the
+ * last of the bytes read: if they are not where they were, what is there is another
+ * file's (SIG-860).
+ */
+const TAIL = 64;
+
 /** How long an append waits for the lock once it has failed to get it, and after any success it is `LOCK_WAIT` again. */
 const LOCK_RETRY = 250;
 
@@ -699,6 +712,8 @@ export function createHistory(opts: HistoryOptions = {}): History {
   /** How much of the file this has read, and which file that was. */
   let offset = 0;
   let identity: string | undefined;
+  /** The last bytes read, ending at `offset`: what the file must still hold there. */
+  let tail: Buffer = Buffer.alloc(0);
   const reported = new Set<string>();
   /** How long an append waits for the lock, which is nothing once it has not come. */
   let lockWait = LOCK_WAIT;
@@ -725,10 +740,10 @@ export function createHistory(opts: HistoryOptions = {}): History {
     // no file was being read when this started -- not made yet, deleted since, or
     // unreadable -- so what the session holds is not in it and is kept in front of it
     const unread = identity === undefined;
-    let text: string;
+    let raw: Buffer;
     try {
       const at = statSync(file);
-      text = readFileSync(file, 'utf8');
+      raw = readFileSync(file);
       identity = `${at.dev}:${at.ino}`;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -738,19 +753,22 @@ export function createHistory(opts: HistoryOptions = {}): History {
       // no reason to forget what was typed in it
       offset = 0;
       identity = undefined;
+      tail = Buffer.alloc(0);
       return;
     }
     // only whole lines are consumed, so a writer caught half way is read next time
-    const whole = text.lastIndexOf('\n') + 1;
-    offset = Buffer.byteLength(text.slice(0, whole));
-    const found = parse(text.slice(0, whole));
+    const whole = raw.lastIndexOf(0x0a) + 1;
+    offset = whole;
+    tail = Buffer.from(raw.subarray(Math.max(0, whole - TAIL), whole));
+    const text = raw.toString('utf8', 0, whole);
+    const found = parse(text);
     entries = unread ? [...entries] : [];
     for (const line of found) {
       if (entries.at(-1) !== line) {
         entries.push(line);
       }
     }
-    const lines = text.slice(0, whole).split('\n').length - 1;
+    const lines = text.split('\n').length - 1;
     if (lines > max + Math.ceil(max / 4)) {
       trim(0);
     }
@@ -772,10 +790,15 @@ export function createHistory(opts: HistoryOptions = {}): History {
         // read again inside the lock: what was read to decide to trim is stale by
         // however long the lock took to get, and an append lands only outside it
         const kept = parse(readFileSync(file, 'utf8')).slice(-max);
-        writeAtomicSync(file, kept.map((line) => `${JSON.stringify(line)}\n`).join(''));
+        const text = kept.map((line) => `${JSON.stringify(line)}\n`).join('');
+        const written = Buffer.from(text);
+        writeAtomicSync(file, text);
         const at = statSync(file);
         identity = `${at.dev}:${at.ino}`;
-        offset = at.size;
+        // what was written and not what is there: a line an appender that gave up on the
+        // lock put in since is past this and is read as the next one
+        offset = written.length;
+        tail = Buffer.from(written.subarray(Math.max(0, written.length - TAIL)));
         entries = kept;
       });
     } catch (error) {
@@ -823,7 +846,9 @@ export function createHistory(opts: HistoryOptions = {}): History {
             // read plus this line, and reading it back would learn nothing
             if (lead === '' && size === offset && identity !== undefined) {
               direct = true;
-              offset = size + Buffer.byteLength(`${JSON.stringify(line)}\n`);
+              const appended = Buffer.from(`${JSON.stringify(line)}\n`);
+              offset = size + appended.length;
+              tail = Buffer.from(Buffer.concat([tail, appended]).subarray(-TAIL));
             }
           };
           // behind a trim, which is the one thing that rewrites; and after the wait
@@ -904,6 +929,7 @@ export function createHistory(opts: HistoryOptions = {}): History {
           // with what the session holds kept in front of it
           identity = undefined;
           offset = 0;
+          tail = Buffer.alloc(0);
         }
         return;
       }
@@ -916,25 +942,38 @@ export function createHistory(opts: HistoryOptions = {}): History {
       if (at.size === offset) {
         return;
       }
+      let stale = false;
       try {
         const fd = openSync(file, 'r');
         try {
-          const buffer = Buffer.alloc(at.size - offset);
-          const got = readSync(fd, buffer, 0, buffer.length, offset);
-          const text = buffer.toString('utf8', 0, got);
-          const whole = text.lastIndexOf('\n') + 1;
-          offset += Buffer.byteLength(text.slice(0, whole));
-          for (const line of parse(text.slice(0, whole))) {
-            if (entries.at(-1) !== line) {
-              entries.push(line);
+          // from the start of the tail rather than the offset: the inode is not proof
+          // that this is the file that was read, and these bytes are
+          const from = offset - tail.length;
+          const buffer = Buffer.alloc(at.size - from);
+          const got = readSync(fd, buffer, 0, buffer.length, from);
+          if (got < tail.length || !buffer.subarray(0, tail.length).equals(tail)) {
+            // reloaded once the file is closed: a load may trim, which renames over it
+            stale = true;
+          } else {
+            const fresh = buffer.subarray(tail.length, got);
+            const whole = fresh.lastIndexOf(0x0a) + 1;
+            offset += whole;
+            tail = Buffer.from(Buffer.concat([tail, fresh.subarray(0, whole)]).subarray(-TAIL));
+            for (const line of parse(fresh.toString('utf8', 0, whole))) {
+              if (entries.at(-1) !== line) {
+                entries.push(line);
+              }
             }
+            cap();
           }
-          cap();
         } finally {
           closeSync(fd);
         }
       } catch (error) {
         report('read', error);
+      }
+      if (stale) {
+        load();
       }
     },
   };
