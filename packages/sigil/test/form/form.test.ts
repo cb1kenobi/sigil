@@ -175,3 +175,282 @@ describe('touchOnLeave', () => {
     expect(form.fields.a.touched.get()).toBe(false);
   });
 });
+
+interface Asked {
+  answer(message?: string): void;
+  fail(reason?: unknown): void;
+  readonly signal: AbortSignal;
+  readonly value: string;
+}
+
+/** Lets the default microtask scheduler flush and a settled promise's callbacks run. */
+async function settled(): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    await Promise.resolve();
+  }
+}
+
+/** Types into the field and lets the effect that starts the load run, as a frame would. */
+function edit(
+  form: { fields: { name: { value: { set(value: string): void } } } },
+  value: string
+): void {
+  form.fields.name.value.set(value);
+  flush();
+}
+
+describe('createForm, with an asynchronous check', () => {
+  const names = (value: string) => (value.length < 3 ? 'At least 3 characters' : undefined);
+
+  /** A form whose `name` check waits for the test to answer it, and records what it was asked. */
+  const make = (saved = 'ada') => {
+    const asked: Asked[] = [];
+    const form = createForm(
+      { name: saved, note: '' },
+      { name: names },
+      {
+        asyncChecks: {
+          name: (value, signal) =>
+            new Promise<string | undefined>((resolve, reject) => {
+              asked.push({
+                answer: (message) => resolve(message),
+                fail: (reason) => reject(reason),
+                signal,
+                value,
+              });
+            }),
+        },
+      }
+    );
+    return { asked, form };
+  };
+
+  it('should not ask about what was saved', async () => {
+    const { asked, form } = make();
+    await settled();
+    expect(asked).toStrictEqual([]);
+    expect(form.fields.name.pending.get()).toBe(false);
+    expect(form.valid.get()).toBe(true);
+  });
+
+  it('should be pending, and not valid, from the edit until the answer lands', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    expect(asked.map((each) => each.value)).toStrictEqual(['grace']);
+    expect(form.fields.name.pending.get()).toBe(true);
+    expect(form.pending.get()).toBe(true);
+    expect(form.fields.name.error.get(), 'nothing is wrong until something says so').toBe(
+      undefined
+    );
+    expect(form.errors.get()).toStrictEqual([]);
+    expect(form.valid.get(), 'a value nobody has checked is not a valid one').toBe(false);
+
+    asked[0]!.answer();
+    await settled();
+    expect(form.fields.name.pending.get()).toBe(false);
+    expect(form.pending.get()).toBe(false);
+    expect(form.valid.get()).toBe(true);
+  });
+
+  it('should report what the check said, as the field error', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    asked[0]!.answer('That name is taken');
+    await settled();
+    expect(form.fields.name.error.get()).toBe('That name is taken');
+    expect(form.errors.get()).toStrictEqual(['name']);
+    expect(form.valid.get()).toBe(false);
+    expect(form.fields.name.message.get(), 'untouched, so nothing under the field').toBe('');
+    form.touch('name');
+    expect(form.fields.name.message.get()).toBe('That name is taken');
+  });
+
+  it('should say nothing under a touched field while it is being asked', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    asked[0]!.answer('That name is taken');
+    await settled();
+    form.touch();
+    edit(form, 'graces');
+    expect(form.fields.name.message.get(), 'the old answer is for the old value').toBe('');
+  });
+
+  it('should not ask about a value its own check refused, and let that check speak first', async () => {
+    const { asked, form } = make();
+    edit(form, 'ab');
+    await settled();
+    expect(asked).toStrictEqual([]);
+    expect(form.fields.name.pending.get()).toBe(false);
+    expect(form.fields.name.error.get()).toBe('At least 3 characters');
+  });
+
+  it('should not read an answer for the value before as one for the value now', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    asked[0]!.answer('That name is taken');
+    await settled();
+    // before the effect that starts the load for this value has run
+    form.fields.name.value.set('graces');
+    expect(form.fields.name.pending.get()).toBe(true);
+    expect(form.fields.name.error.get()).toBe(undefined);
+    expect(form.valid.get()).toBe(false);
+  });
+
+  it('should abort a check the value has moved past and drop its answer', async () => {
+    const { asked, form } = make();
+    edit(form, 'gra');
+    await settled();
+    edit(form, 'grac');
+    await settled();
+    expect(asked.map((each) => each.value)).toStrictEqual(['gra', 'grac']);
+    expect(asked[0]!.signal.aborted).toBe(true);
+    expect(asked[1]!.signal.aborted).toBe(false);
+
+    asked[0]!.answer('That name is taken');
+    await settled();
+    expect(form.fields.name.error.get(), 'an answer for "gra" says nothing about "grac"').toBe(
+      undefined
+    );
+    expect(form.fields.name.pending.get()).toBe(true);
+
+    asked[1]!.answer();
+    await settled();
+    expect(form.fields.name.pending.get()).toBe(false);
+    expect(form.valid.get()).toBe(true);
+  });
+
+  it('should treat a check that rejects as a failed one, in its own words', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    asked[0]!.fail(new Error('The directory did not answer'));
+    await settled();
+    expect(form.fields.name.error.get()).toBe('The directory did not answer');
+    expect(form.fields.name.pending.get()).toBe(false);
+    expect(form.valid.get(), 'a refused connection is not a pass').toBe(false);
+
+    edit(form, 'graces');
+    asked[1]!.fail(undefined);
+    await settled();
+    expect(form.fields.name.error.get()).toBe('Could not check this value');
+  });
+
+  it('should ask again for a value it has seen before, rather than trust an old answer', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    asked[0]!.answer('That name is taken');
+    await settled();
+    edit(form, 'ab');
+    await settled();
+    edit(form, 'grace');
+    expect(form.fields.name.pending.get()).toBe(true);
+    expect(form.fields.name.error.get(), 'the old answer is held back until the new one').toBe(
+      undefined
+    );
+    await settled();
+    expect(asked.map((each) => each.value)).toStrictEqual(['grace', 'grace']);
+  });
+
+  it('should not take the answer it still holds for a value it is asking about again', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    asked[0]!.answer('That name is taken');
+    await settled();
+    // away and back before the answer for the other value lands: the resource still holds
+    // the old answer for "grace", and a new load for it is in flight
+    edit(form, 'graces');
+    edit(form, 'grace');
+    expect(asked.map((each) => each.value)).toStrictEqual(['grace', 'graces', 'grace']);
+    expect(form.fields.name.pending.get()).toBe(true);
+    expect(form.fields.name.error.get()).toBe(undefined);
+    asked[2]!.answer();
+    await settled();
+    expect(form.valid.get(), 'what it is told now, not what it was told once').toBe(true);
+  });
+
+  it('should stop asking when the value goes back to what was saved', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    await settled();
+    form.revert();
+    await settled();
+    expect(asked[0]!.signal.aborted).toBe(true);
+    expect(form.fields.name.pending.get()).toBe(false);
+    expect(form.valid.get()).toBe(true);
+  });
+
+  it('should leave what a commit saved alone: nothing is asked about it and nothing is wrong', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    asked[0]!.answer('That name is taken');
+    await settled();
+    form.commit();
+    await settled();
+    expect(asked).toHaveLength(1);
+    expect(form.fields.name.error.get()).toBe(undefined);
+    expect(form.valid.get()).toBe(true);
+  });
+
+  it('should commit what it is asked to even while a check is pending, and leave the asking to valid', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    expect(form.valid.get()).toBe(false);
+    expect(form.commit()).toStrictEqual({ name: 'grace', note: '' });
+    flush();
+    expect(asked[0]!.signal.aborted, 'saved, so there is nothing left to ask').toBe(true);
+  });
+
+  it('should not ask about a field with no asynchronous check', async () => {
+    const { asked, form } = make();
+    form.fields.note.value.set('hello');
+    await settled();
+    expect(asked).toStrictEqual([]);
+    expect(form.fields.note.pending.get()).toBe(false);
+  });
+
+  it('should abort what is in flight when it is disposed', async () => {
+    const { asked, form } = make();
+    edit(form, 'grace');
+    expect(asked[0]!.signal.aborted).toBe(false);
+    form.dispose();
+    expect(asked[0]!.signal.aborted).toBe(true);
+    edit(form, 'graces');
+    await settled();
+    expect(asked, 'a disposed form starts nothing').toHaveLength(1);
+  });
+
+  it('should abort what is in flight when the owner it was built under goes', async () => {
+    const asked: AbortSignal[] = [];
+    let dispose = (): void => {};
+    const form = createRoot((end) => {
+      dispose = end;
+      return createForm(
+        { name: 'ada' },
+        {},
+        {
+          asyncChecks: {
+            name: (_value, signal) => {
+              asked.push(signal);
+              return new Promise<undefined>(() => {});
+            },
+          },
+        }
+      );
+    });
+    edit(form, 'grace');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.aborted).toBe(false);
+    dispose();
+    expect(asked[0]!.aborted).toBe(true);
+  });
+
+  it('should take a check that answers at once', async () => {
+    const form = createForm(
+      { name: 'ada' },
+      {},
+      { asyncChecks: { name: (value) => (value === 'ada' ? undefined : 'Not ada') } }
+    );
+    edit(form, 'grace');
+    await settled();
+    expect(form.fields.name.error.get()).toBe('Not ada');
+  });
+});

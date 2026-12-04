@@ -20,7 +20,7 @@
  */
 
 import { box, type Element, type ElementProps } from '../element/index.js';
-import { State, untrack } from '../signals/index.js';
+import { type Resource, State, untrack } from '../signals/index.js';
 import { longestIncreasing } from '../util/longest-increasing.js';
 import { createBranch, createEffect, type Owner, runWithOwner } from './owner.js';
 
@@ -135,6 +135,82 @@ export function Show<T>(props: ShowProps<T>): Element {
   });
 
   return host;
+}
+
+/**
+ * What `Loading` takes: the resource, what to draw while it has no answer, and what to draw
+ * once it has one.
+ */
+export interface LoadingProps<V> {
+  /**
+   * Built once the resource has answered, and kept across later loads, so a view with a
+   * scroll position or a focused control keeps both while the next answer is on its way.
+   *
+   * Handed `resource.latest`, the value held, rather than `get()`: it never throws, so a view
+   * that wants the old answer beside a failure can have it.
+   */
+  children: (value: () => V) => Element;
+  /**
+   * Built while the resource holds an error, in place of `children`. Without it a failed load
+   * ends the loading like any other answer and `children` is drawn, to read `error()` itself.
+   * The error and the fallback share one more wrapper box than `children` does.
+   */
+  error?: (error: () => unknown) => Element;
+  /** Built until the first load lands. */
+  fallback: () => Element;
+  /** The wrapper's own props. */
+  props?: ElementProps;
+  /**
+   * Draw `fallback` again, and drop `children`, whenever a later load is in flight. Off by
+   * default, because the resource holds its last value across a load and a branch that is
+   * torn down and rebuilt for every key a person types loses what it was holding.
+   */
+  reload?: boolean;
+  /** What is loading. Read reactively; `get()` is never called, so an error does not throw. */
+  resource: Pick<Resource<V>, 'error' | 'latest' | 'pending'>;
+}
+
+/**
+ * Draws `fallback` until a resource has its first answer, and `children` from then on.
+ *
+ * It is `Show` over what `pending()` says, with the two decisions a caller would otherwise write
+ * differently each time. **The first answer** is the first time the resource is seen idle, and
+ * a resource starts its first load when it is made, so that is the first load settling -- a value
+ * or an error -- and not `latest() !== undefined`, which a load that answers `undefined` would
+ * never satisfy. **Later loads** leave `children` alone unless `reload` is set. A failed load is
+ * an answer: with `error` it draws that, and without it `children` are drawn and read
+ * `error()` for themselves.
+ *
+ * @param props - The resource, the branches, and the wrapper's props.
+ * @returns The wrapper element.
+ */
+export function Loading<V>(props: LoadingProps<V>): Element {
+  const { resource } = props;
+  /** Whether the resource has been seen idle once. Only ever set, and set where it is read. */
+  let answered = false;
+  const stage = (): 'error' | 'loading' | 'ready' => {
+    const pending = resource.pending();
+    answered ||= !pending;
+    if (!answered || (pending && props.reload === true)) {
+      return 'loading';
+    }
+    return props.error !== undefined && resource.error() !== undefined ? 'error' : 'ready';
+  };
+  const { error, fallback } = props;
+  return Show({
+    children: () => props.children(resource.latest),
+    fallback:
+      error === undefined
+        ? fallback
+        : () =>
+            Show({
+              children: () => error(() => resource.error()),
+              fallback,
+              when: () => stage() === 'error',
+            }),
+    props: props.props,
+    when: () => stage() === 'ready',
+  });
 }
 
 /**

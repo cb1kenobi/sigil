@@ -48,16 +48,31 @@ behaviour unchanged and its own tests passing.
   callers already differ on, and it would put a component, and the renderer behind
   it, in an entry that has neither.
 
-- **Enter and the default action are the dialog's, not the form's.** The login
+- **Enter and the default action are the dialog's, not the form's, and a second
+  look at both callers (SIG-835) did not change that.** The login
   dialog's Sign in `disabled` reads `valid` and its own `busy`, its `onPress`
   validates and stays open on a refusal, and the password field's `onSubmit`
   takes Enter first and calls `touch()` with no key so an invalid Enter says why.
   All three are what `touch()`, `valid` and `commit()` already say, and the part
   that is left is which control Enter belongs to and whether the dialog stays
   open -- which is the dialog's. A published `Form` element that owned them would
-  have to own the focus order, the busy state and the refusal's wording as well,
-  and this app is still the only caller of that half. Left as a follow-up for a
-  second dialog to ask for.
+  have to own the focus order, the busy state and the refusal's wording as well.
+
+  SIG-835 asked again once the settings screen was read beside the login dialog,
+  which is the second caller the decision was waiting for, and the answer is that
+  the two do not share the halves a `Form` would own. **Enter** reaches the
+  settings screen as an Enter no control took, at the root's `onKey`, and reaches
+  the login dialog through the password field's `onSubmit` -- while the user
+  name's `onSubmit` is not a submit at all but a move to the next field. **The
+  default action** is a `Button` in the screen's bar and an entry in `openModal()`'s
+  `actions`, which is outside the body a `Form` would wrap, so the element could
+  not mark it. **Busy** is the login's own `State` over a _sign-in_, which is not a
+  `commit()` -- the dialog never calls one -- and the settings save is synchronous
+  and has no busy at all. What both do share is `if (!form.valid.get()) {
+  form.touch(); return; }`, four lines over two members that already say it. An
+  element over that would be a wrapper with two callers' differences as props,
+  and is not published. Revisit when a caller wants Enter and a default button
+  inside one subtree and asks for exactly the half the others do not.
 
 - **`follow()` is gone, and nothing replaced it here.** A derived `disabled` is a
   function handed to the control (SIG-334): `disabled: () => !form.dirty.get()`.
@@ -75,7 +90,64 @@ behaviour unchanged and its own tests passing.
   one, and there is no deep comparison; nothing in either caller wanted one, and
   adding one is a decision about what equal means for each type.
 
-- **A check is synchronous.** It is read inside a `Computed`, which cannot await.
-  An asynchronous check -- a user name that is taken -- is a `resource()` over the
-  value (SIG-532, in review as this was written) whose result a check reads; it is
-  a follow-up, not a part of this contract.
+- **A check is synchronous, and an asynchronous one is a second kind beside it
+  (SIG-836).** A `check` is read inside a `Computed`, which cannot await, so a
+  check that has to ask something -- a user name that is taken -- goes in
+  `createForm()`'s third argument, `{ asyncChecks }`, and is a `createResource()`
+  over the field. What the ticket left to settle:
+
+  _`valid` is false while a check is pending._ A value nobody has checked is not a
+  value anybody has called good, and the other answer -- valid until told
+  otherwise -- would enable Save and then disable it again when a slow "taken"
+  lands, which is the worse flicker. `errors` does not list a pending field,
+  because nothing is wrong with it yet; `field.pending` and `form.pending` say
+  that something is being asked, and drawing "Checking..." under the field is the
+  app's, like the error line. A sync-only form's `pending` is always `false`, so
+  nothing that reads `valid` changes.
+
+  _`commit()` is as unconditional as it was._ It never looked at `valid`, and it
+  stays a synchronous `V`; the caller's `if (!form.valid.get())` guard is what a
+  pending check now trips, which is why the answer needed no new mechanism. A
+  submit that fires while a check is pending therefore does nothing visible --
+  the form refuses, `touch()` has no message to show -- and **waiting for the
+  check** is not written: it would be a `Promise` over an effect that has to be
+  disposed when the form is, and no caller has asked. Left as a follow-up.
+
+  _An answer is kept for the value it was asked about._ The resource holds its last
+  answer across a load, and for the frame between a key changing and the effect
+  that starts the next load it says it is idle, so `pending` is "the answer in
+  hand is not for the value now", compared with `Object.is`, and not the resource's
+  `pending()` alone. Without the comparison a field was briefly valid with the
+  old value's "free". The same rule ignores a held answer while a load for that
+  value is in flight again -- away and back before the other answer landed.
+
+  _The synchronous check goes first, and the saved value is not asked about._ A
+  value its own check refused is not sent anywhere, so the server is never asked
+  whether an empty user name is taken; and a value equal to what was saved is not
+  asked either, which is what makes a form open without a request for the one
+  value that is certainly the person's own. The cost is that a saved value that
+  has since gone bad is not noticed until it is edited, and a check that needs to
+  run on open is the caller's to run.
+
+  _A check that throws has failed, and says why under the field._ The resource
+  holds an error quietly, which would leave the field pending for ever and the
+  form not valid with nothing said, so the load catches and the message is the
+  check's own: `error.message`, or "Could not check this value" for a bare
+  rejection. A refused connection is therefore not a pass. An `AbortError` from
+  a superseded request is never read, because the resource drops what a
+  superseded load answers whatever it was.
+
+  _The check is handed the value and a signal, and nothing else._ Not the other
+  fields: the answer is kept for one value, so a check that read a second field
+  would be answering for a pair the form does not compare, and would go stale
+  when the other changed. A check that depends on two fields is a synchronous one,
+  or two keys of one. There is no debounce -- the signal aborts a superseded
+  request, and a check that wants to wait first waits and looks at `signal.aborted`
+  -- which is a decision for the app until two of them write the same timer.
+
+  _It needs an effect, so it has an owner or it has `dispose()`._ Built under a
+  component the owner disposes it; built outside one, as the login dialog's form
+  is, the loads run in the default scope and `form.dispose()` stops them. A form
+  with no asynchronous check makes no effect, and `dispose()` is then nothing.
+  The entry's size grew by `signals/resource.ts`'s and `renderer/resource.ts`'s
+  few kilobytes, which `test/dist.test.ts` bounds.
