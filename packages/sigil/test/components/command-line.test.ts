@@ -2,7 +2,7 @@ import { commandLine } from '../../src/components/command-repl.js';
 import { Repl } from '../../src/components/repl.js';
 import { box, renderToLines } from '../../src/element/index.js';
 import { renderHelp } from '../../src/help/index.js';
-import { main } from '../../src/index.js';
+import { CLIError, main } from '../../src/index.js';
 import { createInput } from '../../src/input/index.js';
 import { flush } from '../../src/signals/index.js';
 import { createTestTerminal, KEYS } from '../../src/testing/index.js';
@@ -395,6 +395,16 @@ describe('commandLine()', () => {
                 process.exitCode = 7;
               },
             },
+            // waits, then fails the way an app reports one: an error with a code of its own
+            die: {
+              args: ['<name>', '<code>'],
+              async run(state: ParseState): Promise<void> {
+                await new Promise<void>((resolve) => gates.set(String(state.argv.name), resolve));
+                throw new CLIError(`${String(state.argv.name)} failed`, {
+                  exitCode: Number(state.argv.code),
+                });
+              },
+            },
             hold: {
               args: ['<name>'],
               async run(state: ParseState): Promise<void> {
@@ -447,6 +457,79 @@ describe('commandLine()', () => {
       expect((await slow).exitCode).toBe(0);
       expect(line.lastExitCode).toBe(0);
       expect(process.exitCode).toBeUndefined();
+    });
+
+    describe("a line's own code (SIG-772)", () => {
+      for (const order of [
+        ['a', 'b'],
+        ['b', 'a'],
+      ]) {
+        it(`should resolve each of two failing lines with its own code when ${order[0]} is released first`, async () => {
+          const { release, schema } = gated();
+          const line = await commandLine({ schema });
+          const a = line.run('die a 4', { stderr: sink() });
+          const b = line.run('die b 5', { stderr: sink() });
+          await settle();
+
+          // both in one tick, so the two error handlers write the shared code one after the other
+          // and a line's continuation reads it after the other line has written its own
+          release(order[0]);
+          release(order[1]);
+          const [first, second] = await Promise.all([a, b]);
+
+          expect(first.exitCode).toBe(4);
+          expect(second.exitCode).toBe(5);
+        });
+      }
+
+      it('should keep the code of a line that failed when another finishes just after it', async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        const failing = line.run('die a 4', { stderr: sink() });
+        const ok = line.run('hold b');
+        await settle();
+
+        release('a');
+        release('b');
+        const [bad, good] = await Promise.all([failing, ok]);
+
+        expect(bad.exitCode).toBe(4);
+        // and the line that did not fail is not given the one that did
+        expect(good.exitCode).toBe(0);
+      });
+
+      it('should still read a code a command wrote to the process itself, with no other line failing', async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        const slow = line.run('hold a');
+        await settle();
+
+        expect((await line.run('fail')).exitCode).toBe(7);
+        release('a');
+        expect((await slow).exitCode).toBe(0);
+      });
+
+      it('should report what a line rejected with under errorHandler: false as it always did', async () => {
+        const line = await commandLine({
+          schema: {
+            commands: {
+              bad: {
+                run(): void {
+                  process.exitCode = 3;
+                  throw new Error('x');
+                },
+              },
+            },
+            completion: false,
+            name: 'ops',
+            schema: false,
+          },
+          settings: { errorHandler: false },
+        });
+
+        await expect(line.run('bad')).rejects.toThrow('x');
+        expect(line.lastExitCode).toBe(3);
+      });
     });
 
     it("should write the host's code for a line that starts after end() inside an overlap", async () => {

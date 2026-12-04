@@ -77,6 +77,39 @@ describe('replHistoryEnv()', () => {
     }
   );
 
+  describe('a derived name another program reads (SIG-781)', () => {
+    it.each([
+      ['node-repl', 'NODE_REPL_HISTORY'],
+      ['Node.REPL', 'NODE_REPL_HISTORY'],
+      ['psql', 'PSQL_HISTORY'],
+      ['sqlite', 'SQLITE_HISTORY'],
+      ['python', 'PYTHON_HISTORY'],
+    ])('should refuse %j, which derives %s, and say how to name one', (name, variable) => {
+      expect(() => replHistoryEnv(name)).toThrow(TypeError);
+      expect(() => replHistoryEnv(name)).toThrow(variable);
+      expect(() => replHistoryEnv(name)).toThrow(/\{ env: /);
+      // and so does the function that reads it, before it reads anything
+      expect(() => replHistoryFile(name)).toThrow(TypeError);
+    });
+
+    it('should let the app name that variable itself, or give the switch up', () => {
+      expect(replHistoryEnv('node-repl', 'NODE_REPL_HISTORY')).toBe('NODE_REPL_HISTORY');
+      expect(replHistoryEnv('node-repl', 'NODE_APP_HISTORY')).toBe('NODE_APP_HISTORY');
+      expect(replHistoryEnv('node-repl', false)).toBeUndefined();
+      expect(() => replHistoryFile('node-repl', { env: false })).not.toThrow();
+    });
+
+    it('should leave names that only look like them alone', () => {
+      expect(replHistoryEnv('node')).toBe('NODE_HISTORY');
+      expect(replHistoryEnv('node-repl-2')).toBe('NODE_REPL_2_HISTORY');
+    });
+
+    it('should derive one name for a-b and a_b, which is documented and not caught', () => {
+      expect(replHistoryEnv('a-b')).toBe('A_B_HISTORY');
+      expect(replHistoryEnv('a_b')).toBe('A_B_HISTORY');
+    });
+  });
+
   it('should take the variable the app chose, and none for false', () => {
     expect(replHistoryEnv('mycli', 'MY_TOOL_HISTORY')).toBe('MY_TOOL_HISTORY');
     expect(replHistoryEnv('mycli', false)).toBeUndefined();

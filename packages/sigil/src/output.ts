@@ -274,6 +274,27 @@ export function runCrashes(): 'message' | 'stack' | undefined {
 }
 
 /**
+ * Sets the process's exit code and tells the `main()` call this runs inside what it
+ * was (SIG-772).
+ *
+ * `main()` reports through this wherever it decides a code itself -- the error
+ * handler and the help screen -- so a host that ran the call can learn the code
+ * that call chose without reading `process.exitCode`, which every call running at
+ * once shares. The write is the same one it always was; the report is an extra
+ * that goes nowhere unless a host opened a slot for it, so a program that never
+ * asked sees no difference.
+ *
+ * @param code - The code the process is to exit with.
+ */
+export function setRunExitCode(code: number): void {
+  process.exitCode = code;
+  const lookup = (globalThis as unknown as Record<symbol, unknown>)[RUN_OUTPUT] as
+    | (() => { exit?: (code: number) => void } | undefined)
+    | undefined;
+  lookup?.()?.exit?.(code);
+}
+
+/**
  * Where output goes for the `main()` call this runs inside: the sink its caller
  * handed it, or the process's own stream (SIG-745).
  *

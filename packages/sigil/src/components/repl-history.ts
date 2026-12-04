@@ -198,6 +198,20 @@ export interface ReplHistoryFileOptions {
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
+ * History variables that another program already reads, which a name must not derive
+ * (SIG-781): Node's REPL, `psql`, the `sqlite3` shell and Python's REPL. A person who set
+ * one for that program would move or switch off this app's history too, with nothing
+ * to say why. Only a `_HISTORY` name can be derived, so shell variables such as
+ * `HISTFILE` cannot meet one.
+ */
+const RESERVED_ENV = new Set([
+  'NODE_REPL_HISTORY',
+  'PSQL_HISTORY',
+  'PYTHON_HISTORY',
+  'SQLITE_HISTORY',
+]);
+
+/**
  * The environment variable that moves or turns off an app's history.
  *
  * Derived from the name by the one rule that cannot produce anything a shell refuses:
@@ -209,11 +223,22 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * nothing in it that survives -- `日本語` -- has no derived variable, and the app
  * names one or there is none.
  *
+ * The derivation is not unique: `a-b` and `a_b` both give `A_B_HISTORY`, and an app
+ * that keeps two files under one name shares one variable between them. A process knows
+ * one app's name, so that cannot be caught here; an app that may meet another of the
+ * kind gives its own `env`. One that can be caught is refused: a name that derives a
+ * variable another program reads -- `node-repl` gives Node's own `NODE_REPL_HISTORY`,
+ * and `psql`, `sqlite` and `python` do the same -- throws a `TypeError`, and the
+ * way out is `{ env: 'MY_TOOL_HISTORY' }` or `{ env: false }`. A name the app passes as
+ * `env` is its own decision and is never refused for being one of those.
+ *
  * Handy for an app that wants to say in its own help what the switch is.
  *
  * @param name - The app's name, as passed to `replHistoryFile()`.
  * @param env - What the app chose: a variable name, or `false` for none. Defaults to the derived one.
  * @returns The variable's name, or `undefined` where there is none.
+ * @throws {TypeError} When `env` is not a variable name, or the derived name is one
+ * another program reads.
  */
 export function replHistoryEnv(name: string, env?: string | false): string | undefined {
   if (env === false) {
@@ -233,7 +258,16 @@ export function replHistoryEnv(name: string, env?: string | false): string | und
     .replace(/[^A-Za-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .toUpperCase();
-  return stem === '' ? undefined : `${/^[0-9]/.test(stem) ? '_' : ''}${stem}_HISTORY`;
+  if (stem === '') {
+    return undefined;
+  }
+  const derived = `${/^[0-9]/.test(stem) ? '_' : ''}${stem}_HISTORY`;
+  if (RESERVED_ENV.has(derived)) {
+    throw new TypeError(
+      `The history variable derived from ${JSON.stringify(name)} is ${derived}, which another program reads: pass { env: 'MY_TOOL_HISTORY' } to name one, or { env: false } for none`
+    );
+  }
+  return derived;
 }
 
 /**

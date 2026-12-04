@@ -3242,6 +3242,12 @@ notice ask it.
   terminal before anything is started. A host's object is not, so a captured run
   checks nothing -- the notice is for a person at a terminal, and a host's transcript
   is not that.
+- **The same slot carries the exit code a call sets, for a host that asks (SIG-772).**
+  `withExitReport()` opens a slot that `errorHandler()` and the help screen tell, through
+  `setRunExitCode()` in `output.ts`, which still writes `process.exitCode` first. It is
+  not an option on `main()`, whose contract -- resolves, sets the process's code -- is
+  unchanged for every app; the one caller is `commandLine().run()`, and the reasons and
+  the limit are under SIG-772 in `src/components/AGENTS.md`.
 - **What it did not reach, by audit.** The interactive completion installer writes to
   `process.stderr` and draws its prompts on a terminal there, as a prompt does: it is
   an interaction, not run output, and it needs a terminal a sink is not. `DEBUG` logs
