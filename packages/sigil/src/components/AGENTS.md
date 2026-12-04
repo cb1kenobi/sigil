@@ -9988,11 +9988,74 @@ does.
   old range read as the end, and the reader was carried past it). A trim moves the
   offset **up**, below the old range by construction, so it needs none. A reader who really is at the end afterwards
   stays paused until they scroll to it, which is the cheaper way to be wrong. And a search
-  that stopped at `MAX_MATCHES` is run again when a trim leaves its matches under the cap,
-  where it had stayed `truncated` over a window full of matches and said none. A log that
-  stays over the cap pays that search on every append (6 ms against 2 ms at 50,000 lines),
-  which is the price of a count that is true. Not done: `G` at the true end of a paused pager
-  writes no offset, so it does not resume following; `F` does.
+  that stopped at `MAX_MATCHES` is carried on when a trim leaves its matches under the cap,
+  where it had stayed `truncated` over a window full of matches and said none -- see
+  "A count that is kept" below for how, which is no longer a search from the start.
+
+  **`G`, End and `>` resume following, whether or not the offset moves (SIG-801).** The
+  move is `maxTop() - top()`, which is zero for a reader already on the last line, and a
+  write of nothing is not a write: the box never heard the reader reach the end, so a
+  pager paused there (by `F`, say) stayed paused while the lines arrived below the
+  window. The ticket's two answers were `G` setting `tail` and the box resuming on any
+  request for the end. The first is taken, because it is `F`'s own spelling, it is one
+  line in the pager, and it leaves the box's rule -- a follow is a function of where the
+  offset is -- alone. `G` sets it before the move and not after, so a reader who is not at
+  the end is carried there by the box's own follow rather than racing it. Where there is no
+  `tail` it does nothing, and a document that fits still hands the key on. What does
+  **not** change is the rule above: the pager's own refold, refilter and re-anchor never
+  write the offset while paused. `G` is the reader's, so it is the one move that may.
+
+  **`&!pattern` hides the lines that match (SIG-802).** A leading `!` in what `&` (or
+  `filter()`) is given inverts the match, as in `less`, and the rest is read by
+  `searchPattern()` as ever -- so literal and smart case, or a regular expression where
+  `search` says so. A pattern that really begins with a `!` is written `\!`, which is
+  `less`'s spelling: the backslash is taken off, so in `'regex'` mode `\!` and `!` after it
+  are one thing, and in literal mode it is the only way. A `!` with nothing after it
+  **clears**, like an empty query, and does not hide every line, which is what inverting an
+  empty pattern would say: nobody types `&!` meaning "show me nothing". `filterQuery` and
+  the status line keep the text as typed (`&!health`), because that is what the reader
+  would retype to change it, and a filter that leaves nothing says `Nothing left after
+  !health` where a positive one says `No matches for`, since lines matching is the reason
+  for the first and not the second. The `&` rules stand: line numbers map back to the
+  document, an empty `&` clears, and a bad pattern leaves the filter in force -- the sense
+  with it, so `&!a(` over `&!x` leaves a filter that still hides `x`.
+
+  **Marks: `m` and a letter set one, `'` and a letter go to it (SIG-804).** A mark is a
+  place in the **document** -- the line's number counted from the first line ever added,
+  and an offset into it -- and not a row, so an append, a filter, a refold and a trim that
+  leaves the line all leave it where it was, and a folded line is returned to at the row
+  the reader was on. It is the line the window **starts** on that is saved, which is what
+  `less` saves. Letters are `a`-`z` and `A`-`Z`, and a capital is its own mark; `less`'s
+  special marks (`'` for the previous place, `^`, `$`) are not here. A mark whose line
+  `maxLines` dropped says `Mark a is gone: its line was dropped` on the status line, and one
+  a filter hides says so, and a letter nothing set says so; **each leaves the view where it
+  was**, because jumping somewhere else would claim that place was the mark. The message
+  stays until the next key, search or filter -- not a scroll, since a following pager scrolls
+  on every append and the message would be gone before it was read. A jump is the pager's own move and follows `reveal()`'s rule:
+  a reader who is following is leaving the end on purpose and the box hears it, and one
+  who is paused stays paused. Anything but a letter after `m` or `'` drops the prompt and
+  is **not claimed** (Escape is), so Tab still moves the focus and an app's key still
+  arrives. Marks are not on the `Pager` interface: a reader sets them and an app that
+  wanted one has `search()` and the offset. Neither key is claimed by anything else in the
+  pager, and the log browser binds neither.
+
+  **A count that is kept: a capped search is carried on, not run again (SIG-807).** A search
+  stops at `MAX_MATCHES`, and the lines after the match it stopped at are never read. A trim
+  that drops matches leaves it under the cap with lines unread, and `recollect()` read them
+  all again -- every append, for a log that stays over the cap. `resume()` reads from the
+  last match held instead: the lines after it, up to the cap again or the end, which makes
+  the count exact in the second case and a floor in the first, as it was. The line the cap
+  fell in the middle of is the one place this can go wrong, and `scanLines()` takes the last
+  match as `after` so that what it already collected of that line is read and not added:
+  `aaa` collected as one match is continued with the other two, never with three again
+  and never with none. Where a trim took **every** match there is no last one to go on
+  from, and every line held is read, which is the old cost paid in the one case that needs
+  it. A truncated count is never shown smaller than it is: it is still `N+` until a scan
+  has reached the end. Measured at the pager, with a probe and not the log browser's
+  `measure.ts` (which never appends over a search that has hit the cap), over 50,000 lines and a
+  search for `e` that is over it, 50 lines an append: 9.8 ms before and 3.8 ms after, against 1.0 ms with no search at all. What is left of the gap is the trim's pass
+  over the 100,000 matches it renumbers and the line index it rebuilds, which is a
+  different cost and not the one the ticket named.
 
   **A colour per line is `lineClass(line, index)`, and SGR is still stripped.** The
   ticket's third question, and the entry above had already answered it: keeping the
@@ -10082,9 +10145,8 @@ does.
   test that belongs here.
 
   **Not done:** carrying the input's colour through (a role per line instead);
-  incremental search; `-F` (quit when it fits on one screen); marks; `&!pattern`, which
-  `less` has and a caller can write with `accept()`; an `append()` that takes a half
-  line; `accept` being a `State`, which is one effect; and a horizontal scrollbar for
+  incremental search; `-F` (quit when it fits on one screen); `less`'s special marks;
+  an `append()` that takes a half line; `accept` being a `State`, which is one effect; and a horizontal scrollbar for
   `wrap: false`.
 
 ### A tree: `tree()`, `selectTree()` and `directoryTree()`

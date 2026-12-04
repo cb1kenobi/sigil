@@ -8032,6 +8032,12 @@ status line says `following` or `paused`, and a `State` you pass as `tail` is
 written as the reader scrolls, for a label of your own. `&` shows only the lines
 that match -- read the way `/` reads a query -- and the gutter keeps the lines' own
 numbers; an empty `&` clears it, and Escape clears the search and then the filter.
+`&!pattern` is the other way round and hides the lines that match -- `&!health` drops the
+health checks -- and a pattern that really starts with a `!` is written with a backslash, `&\!`. `m` and a
+letter save the place the window starts on, and `'` and the letter go back to it: a mark
+is a line of the document, so it survives an append and a filter, and where
+`maxLines` dropped its line the status line says so and the view stays put. `G` and
+End resume following even from the last line of a paused pager.
 `accept(line, index)` is a filter of your own beside it, for a level or a source,
 and `pager.accept(test)` changes it. `lineClass(line, index)` names a class for a
 whole line, once, when it arrives -- a role such as `sigil-error`, so a theme
