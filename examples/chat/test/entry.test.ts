@@ -190,6 +190,44 @@ describe('the mouse', () => {
     }
   }
 
+  /**
+   * What a drag over a word of the line copied, as the terminal model read it off the bytes: the
+   * word is typed and not sent, so it is on the screen in a frame of its own, and the drag is
+   * what a terminal sends when the mouse is reported, which is only when `--mouse` asked.
+   */
+  async function dragged(file: string, flags: string[]): Promise<Screen['clipboard']> {
+    const home = mkdtempSync(join(state, 'run-'));
+    const running = runOnTerminal({
+      argv: flags,
+      columns: 100,
+      cwd: home,
+      env: { XDG_STATE_HOME: home },
+      rows: 30,
+      run: file,
+      stdin: true,
+    });
+    try {
+      await running.waitFor(/Enter send/, { timeout: 20_000 });
+      await running.press(...'hello world');
+      await running.waitFor(/hello world/, { timeout: 20_000 });
+      const y = running.screen.viewport.findIndex((row) => row.includes('hello'));
+      const x = (running.screen.viewport[y] ?? '').indexOf('hello');
+      expect(y, 'the word is drawn').toBeGreaterThan(-1);
+      const esc = String.fromCharCode(0x1b);
+      await running.press(
+        `${esc}[<0;${x + 1};${y + 1}M`,
+        `${esc}[<32;${x + 5};${y + 1}M`,
+        `${esc}[<0;${x + 5};${y + 1}m`
+      );
+      // the entry is still alive and answering, which is when the report has been read
+      await running.press(ctrl('c'));
+      await running;
+      return running.screen.clipboard;
+    } finally {
+      running.kill();
+    }
+  }
+
   for (const { file, label } of entries) {
     it.concurrent(`should report the mouse with --mouse and hand it back on quitting: ${label}`, async () => {
       const ran = await started(file, ['--mouse']);
@@ -204,6 +242,11 @@ describe('the mouse', () => {
     it.concurrent(`should leave the terminal selecting text without --mouse: ${label}`, async () => {
       const ran = await started(file, []);
       expect(ran.during, 'no tracking mode and no mouse encoding').toEqual(quiet);
+    }, 60_000);
+
+    it.concurrent(`should copy what a drag selects over OSC 52 with --mouse: ${label}`, async () => {
+      const copied = await dragged(file, ['--mouse']);
+      expect(copied).toEqual([{ selection: 'c', text: 'hello' }]);
     }, 60_000);
   }
 });

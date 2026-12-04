@@ -15,7 +15,7 @@
 // selecting text, and a transcript is text somebody copies out of. `--mouse` turns it on, for the
 // wheel.
 import { App, stylesheet } from './root.tsx';
-import { appOptions } from './shell.ts';
+import { appOptions, selectWithMouse } from './shell.ts';
 import { runApp } from '@ttylabs/sigil/app';
 
 export default {
@@ -23,14 +23,19 @@ export default {
   desc: 'An interactive shell in the shape of gcloud interactive, over a simulated cloud',
 
   options: {
-    '--mouse': 'Scroll the transcript with the wheel, at the cost of the terminal selecting text',
+    '--mouse':
+      'Scroll the transcript with the wheel and copy with a drag over OSC 52, in place of the terminal selecting text',
   },
 
   async run({ argv }: { argv: { mouse: boolean } }): Promise<void> {
-    process.exitCode = await runApp(App, {
+    const app = runApp(App, {
       ...appOptions,
       mouse: argv.mouse,
       sheets: [stylesheet],
-    }).exited;
+    });
+    if (argv.mouse) {
+      selectWithMouse(app);
+    }
+    process.exitCode = await app.exited;
   },
 };

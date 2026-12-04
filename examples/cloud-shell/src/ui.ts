@@ -10,7 +10,7 @@
  */
 
 import { App, stylesheet } from './root.ui.ts';
-import { appOptions } from './shell.ts';
+import { appOptions, selectWithMouse } from './shell.ts';
 import { main } from '@ttylabs/sigil';
 import { runApp } from '@ttylabs/sigil/app';
 import { readFileSync } from 'node:fs';
@@ -23,15 +23,20 @@ await main({
       JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version,
 
     options: {
-      '--mouse': 'Scroll the transcript with the wheel, at the cost of the terminal selecting text',
+      '--mouse':
+        'Scroll the transcript with the wheel and copy with a drag over OSC 52, in place of the terminal selecting text',
     },
 
     async run({ argv }: { argv: { mouse: boolean } }): Promise<void> {
-      process.exitCode = await runApp(App, {
+      const app = runApp(App, {
         ...appOptions,
         mouse: argv.mouse,
         sheets: [stylesheet],
-      }).exited;
+      });
+      if (argv.mouse) {
+        selectWithMouse(app);
+      }
+      process.exitCode = await app.exited;
     },
   },
 });

@@ -1,6 +1,12 @@
 import * as jsx from '../src/root.tsx';
 import * as tag from '../src/root.ui.ts';
-import { appOptions, type Environment, EnvironmentContext, HELP_MAX_WIDTH } from '../src/shell.ts';
+import {
+  appOptions,
+  type Environment,
+  EnvironmentContext,
+  HELP_MAX_WIDTH,
+  selectWithMouse,
+} from '../src/shell.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
 import { createHistory } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
@@ -69,6 +75,10 @@ async function mount(
     sheets: [root.stylesheet],
     terminal: term.terminal,
   });
+  // what `--mouse` does in the entries, which the entry test shows they call
+  if (opts.mouse) {
+    selectWithMouse(app);
+  }
 
   // an effect, the frame it asks for, and an effect that frame wakes are each a
   // turn of their own
@@ -119,9 +129,20 @@ async function mount(
   return it;
 }
 
+const ESC = String.fromCharCode(0x1b);
+
 /** A wheel notch over a cell, as a terminal reports one in SGR mode. */
 function wheel(direction: 'down' | 'up', x: number, y: number): string {
-  return `${String.fromCharCode(0x1b)}[<${direction === 'up' ? 64 : 65};${x};${y}M`;
+  return `${ESC}[<${direction === 'up' ? 64 : 65};${x};${y}M`;
+}
+
+/** A left drag over cells, as a terminal reports one: the press, a move to the end, and the release. */
+function drag(from: { x: number; y: number }, to: { x: number; y: number }): string[] {
+  return [
+    `${ESC}[<0;${from.x + 1};${from.y + 1}M`,
+    `${ESC}[<32;${to.x + 1};${to.y + 1}M`,
+    `${ESC}[<0;${to.x + 1};${to.y + 1}m`,
+  ];
 }
 
 /** The text of the pane under the line: every row after the one the prompt is on. */
@@ -377,6 +398,67 @@ for (const [syntax, root] of [
         await shell.press(wheel('down', 20, 5));
       }
       expect(shell.screen(), 'the end again').toMatch(/acme-assets\s+US/);
+    });
+
+    describe('selecting under --mouse', () => {
+      /** Where a word is on the screen, as the cell its first letter is in. */
+      const find = (shell: Mounted, word: string): { x: number; y: number } => {
+        const y = shell.rows().findIndex((row) => row.includes(word));
+        return { x: (shell.rows()[y] ?? '').indexOf(word), y };
+      };
+
+      it('should copy what a drag selects over OSC 52, and go on scrolling with the wheel', async () => {
+        // the mouse is reported, so the terminal no longer selects: the app does, and
+        // copies when the button is let go (SIG-856)
+        const shell = await mount(root, { mouse: true, rows: 24 });
+        for (let i = 0; i < 4; i++) {
+          await shell.submit('config list');
+        }
+        await shell.submit('storage buckets list');
+        const at = find(shell, 'acme-assets');
+        expect(at.y, 'the bucket is on the screen').toBeGreaterThan(0);
+
+        await shell.press(...drag(at, { x: at.x + 'acme-assets'.length - 1, y: at.y }));
+        expect(shell.term.screen.clipboard).toEqual([{ selection: 'c', text: 'acme-assets' }]);
+
+        const before = shell.rows();
+        await shell.press(wheel('up', 20, 5), wheel('up', 20, 5));
+        expect(shell.rows(), 'the wheel still scrolls after a selection').not.toEqual(before);
+        expect(shell.term.screen.clipboard, 'and a notch copies nothing').toHaveLength(1);
+      });
+
+      it('should copy a rectangle with alt held, and nothing for a click', async () => {
+        const shell = await mount(root, { mouse: true, rows: 24 });
+        await shell.submit('storage buckets list');
+        const at = find(shell, 'acme-assets');
+
+        await shell.press(
+          `${ESC}[<0;${at.x + 1};${at.y + 1}M`,
+          `${ESC}[<0;${at.x + 1};${at.y + 1}m`
+        );
+        expect(shell.term.screen.clipboard, 'a click selects nothing').toEqual([]);
+
+        // alt is bit 8 of the report: the first four columns of the row and the one above it
+        await shell.press(
+          `${ESC}[<8;${at.x + 1};${at.y}M`,
+          `${ESC}[<40;${at.x + 4};${at.y + 1}M`,
+          `${ESC}[<8;${at.x + 4};${at.y + 1}m`
+        );
+        const copied = shell.term.screen.clipboard.at(-1)?.text.split('\n');
+        expect(copied, 'two rows of four columns').toHaveLength(2);
+        expect(copied?.at(-1)).toBe('acme');
+      });
+
+      it('should leave the header and the help pane out of what a drag copies', async () => {
+        const shell = await mount(root, { mouse: true, rows: 24 });
+        await shell.press(...drag({ x: 0, y: 0 }, { x: 30, y: 0 }));
+        expect(shell.rows()[0]).toContain('cloud-shell');
+        // the pane under the line says where to start, and is a hint rather than output
+        const hint = find(shell, 'Type a command');
+        expect(hint.y, 'the pane is drawn').toBeGreaterThan(0);
+        await shell.press(...drag(hint, { x: hint.x + 12, y: hint.y }));
+        expect(shell.term.screen.clipboard, 'chrome copies as nothing').toEqual([]);
+      });
     });
 
     it('should type a `q` into the line, where it is a letter', async () => {

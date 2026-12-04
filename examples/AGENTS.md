@@ -2174,6 +2174,21 @@ layout places as well -- and it held without a change to `Repl`.
   `entry.test.ts`'s two per entry for the line that hands the flag over. See the chat's entry
   for the decision, which is one.
 
+  **A drag selects and copies under it too (SIG-856)**, by `selectWithMouse()`, which is
+  copied into `shell.ts` from the chat's rather than shared, since the two examples are
+  packages of their own and one function is not worth a dependency between them -- the
+  framework is where a third caller would want it, as a `copyOnRelease` option on
+  `enableSelection()`. The decisions are the chat's, and the default is still off and still
+  Chris's to settle once he has tried OSC 52 in his terminals. Two differ. **The help pane
+  under the line is `selectable={false}` as well as the header**: it is the shell's hint rather
+  than output, and a drag from the transcript down to the line would otherwise copy the usage
+  and the keys with it. And what is selected is the transcript's own text, which is where
+  `acme-assets` in the test comes from: `should copy what a drag selects over OSC 52, and go on
+  scrolling with the wheel`, `should copy a rectangle with alt held, and nothing for a click`
+  and `should leave the header and the help pane out of what a drag copies`, with the entry
+  test per entry. The F1 help dialog is not marked, and a drag over it selects its text, which
+  is a thing a reader copies.
+
 - **The F1 help is as wide as the terminal, up to a limit, and is read when it opens
   (SIG-755).** It was a dialog of 74 cells with the help drawn for 68, whatever the screen
   was. A `Modal` is never wider than the screen, so on a terminal of 60 columns the panel
@@ -2705,6 +2720,45 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   the bytes (`?1002h` and `?1006h` with the flag, neither without) -- the line that hands
   `argv.mouse` over is run by nothing else, as `--mouse` is for the other examples that
   have it (SIG-522).
+
+  **And a drag selects and copies under it, which changes what the trade costs but not the
+  default (SIG-856).** The terminal's own selection is gone while the mouse is reported, and
+  the app can give selection back: `enableSelection()`, over `app.view` and `app.input`,
+  which `runApp()` already hands out, so no framework change. The trade is no longer "copy
+  or the wheel" but "the wheel, and a copy that depends on the terminal": the copy is OSC 52,
+  which is off by default in some terminals -- iTerm2 needs "Applications in terminal may
+  access clipboard", tmux needs `set -g set-clipboard on` -- and there is no reply, so the app
+  cannot say whether it arrived. **`--mouse` is still off by default and that is still a
+  pending call for Chris**, to be made after trying it in the terminals he uses: if OSC 52 is
+  on in them, the chat has no reason left to leave the mouse off.
+  `selectWithMouse()` in `chat.ts` is the one place both entries call, with `argv.mouse`,
+  after `runApp()` returns -- the renderer does not exist while the component's body runs,
+  which is why it is not inside it. It does two things. **Copy is on release, not on a key**,
+  because every key is taken: Ctrl-C quits, Ctrl-Shift-C reaches the app as the same byte
+  without the Kitty protocol, and the line editor owns the printable ones and most of the chords, so a key the demo picks (Ctrl-Y)
+  would be an arbitrary one here; a terminal's own "copy on select" is also release, so there is
+  nothing to learn. It copies only a selection that exists, so a click writes nothing.
+  **`keys: false`**, because `enableSelection()` would otherwise bind Shift-arrow and the
+  line editor has the focus. **`selectable={false}` is on the header** and nothing else of the
+  chat's own, because a drag from the transcript up to the line crossed it and a copy of
+  `chat sigil-mini scrolled up: PageDown follows` is clearly wrong; the footer hint under the
+  line is the `Repl`'s and is a string, which cannot be marked from here, and the scrollbar is
+  a `raw`, which is not selectable by default. **A wheel notch does not clear the highlight**:
+  the scroll box stops the event before the router's handlers hear it, so the highlight stays
+  over cells the text has scrolled out from under, until the next click. The copy was made on
+  release, so what is on the clipboard is right and only the picture is stale; clearing it
+  would take a framework hook, which is outside the ticket. "Without `--mouse` nothing is
+  selected" has no test, because it cannot fail: with no reports there is no drag to hear, so
+  `enableSelection()` called unconditionally changes nothing -- measured by making the call
+  unconditional and watching the test stay green -- and what stops it is `--mouse`'s own two
+  tests. Tests: `should copy what a drag selects over OSC 52, and go on scrolling with the
+  wheel`, `should copy a rectangle with alt held, and nothing for a click` and `should leave
+  the header out of what a drag copies` in `test/app.test.ts`; and `entry.test.ts`'s
+  `should copy what a drag selects over OSC 52 with --mouse` per entry, which drags over a
+  typed word in the real process and reads `Screen.clipboard` off the bytes. Sabotaged: the
+  `enableSelection()` call dropped fails the first two in each syntax, the `selectable` props
+  fail the third, and the `selectWithMouse()` line dropped from an entry fails its test.
+
 - **Not done:** a windowed Markdown view, which is SIG-468's; a reply that is rendered as it
   is cut rather than rebuilt; and a `newline` key on `Repl`.
 

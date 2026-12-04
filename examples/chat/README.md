@@ -19,7 +19,13 @@ terminal on both ends, `runApp()` refuses: one line on stderr, and exit 1.
 
 The mouse is off unless you pass `--mouse`. While a terminal reports the mouse to an
 app, it stops doing its own text selection, and copying a reply out of a conversation
-is half of why you keep one.
+is half of why you keep one -- so with `--mouse` the app selects for itself: a drag
+selects, and letting go copies it to the clipboard, and an alt-drag selects a rectangle.
+The copy is an OSC 52 sequence, which the terminal has to accept: iTerm2 asks for
+"Applications in terminal may access clipboard" in Settings, Profiles, Terminal, and tmux
+needs `set -g set-clipboard on`. The header is not selectable. There is no answer to a
+copy, so nothing says whether it arrived. In iTerm2 alt-drag is the terminal's own
+selection, which is what option does there, and it never reaches the app.
 
 ## Try
 
@@ -75,18 +81,19 @@ words in your message and nothing else.
 
 ## Keys
 
-| Key              | Does                                             |
-| ---------------- | ------------------------------------------------ |
-| Enter            | Send the message                                 |
-| Shift-Enter      | Start a new line in it (see below)               |
-| Alt-Enter        | Start a new line in it (see below)               |
-| Up, Down         | Walk the history, or the popup where one is open |
-| Tab              | Complete a command, or a model after `/model`    |
-| Escape           | Stop the reply that is arriving                  |
-| PageUp, PageDown | Scroll the transcript                            |
-| Wheel            | Scroll the transcript, with `--mouse`            |
-| Ctrl-D           | On an empty line, leave                          |
-| Ctrl-C           | Leave, with 130                                  |
+| Key              | Does                                                    |
+| ---------------- | ------------------------------------------------------- |
+| Enter            | Send the message                                        |
+| Shift-Enter      | Start a new line in it (see below)                      |
+| Alt-Enter        | Start a new line in it (see below)                      |
+| Up, Down         | Walk the history, or the popup where one is open        |
+| Tab              | Complete a command, or a model after `/model`           |
+| Escape           | Stop the reply that is arriving                         |
+| PageUp, PageDown | Scroll the transcript                                   |
+| Wheel            | Scroll the transcript, with `--mouse`                   |
+| Drag, Alt-drag   | Select and copy, with `--mouse`: text, then a rectangle |
+| Ctrl-D           | On an empty line, leave                                 |
+| Ctrl-C           | Leave, with 130                                         |
 
 **Shift-Enter is the new line where the terminal can report it**, and the line under the
 prompt says so. The chat asks the terminal for the Kitty keyboard protocol (kitty, Ghostty,

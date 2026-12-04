@@ -1,4 +1,4 @@
-import { appOptions } from './chat.ts';
+import { appOptions, selectWithMouse } from './chat.ts';
 // chat's schema: the JSX twin, which `sigil build` compiles into
 // `dist/chat.mjs`.
 //
@@ -23,14 +23,19 @@ export default {
   desc: 'A chat interface, over a simulated assistant',
 
   options: {
-    '--mouse': 'Scroll the conversation with the wheel, at the cost of the terminal selecting text',
+    '--mouse':
+      'Scroll the conversation with the wheel and copy with a drag over OSC 52, in place of the terminal selecting text',
   },
 
   async run({ argv }: { argv: { mouse: boolean } }): Promise<void> {
-    process.exitCode = await runApp(App, {
+    const app = runApp(App, {
       ...appOptions,
       mouse: argv.mouse,
       sheets: [stylesheet],
-    }).exited;
+    });
+    if (argv.mouse) {
+      selectWithMouse(app);
+    }
+    process.exitCode = await app.exited;
   },
 };
