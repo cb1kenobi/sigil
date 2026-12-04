@@ -795,7 +795,9 @@ export function createHistory(opts: HistoryOptions = {}): History {
         writeAtomicSync(file, text);
         const at = statSync(file);
         identity = `${at.dev}:${at.ino}`;
-        offset = at.size;
+        // what was written and not what is there: a line an appender that gave up on the
+        // lock put in since is past this and is read as the next one
+        offset = written.length;
         tail = Buffer.from(written.subarray(Math.max(0, written.length - TAIL)));
         entries = kept;
       });
@@ -846,7 +848,7 @@ export function createHistory(opts: HistoryOptions = {}): History {
               direct = true;
               const appended = Buffer.from(`${JSON.stringify(line)}\n`);
               offset = size + appended.length;
-              tail = Buffer.concat([tail, appended]).subarray(-TAIL);
+              tail = Buffer.from(Buffer.concat([tail, appended]).subarray(-TAIL));
             }
           };
           // behind a trim, which is the one thing that rewrites; and after the wait
@@ -927,6 +929,7 @@ export function createHistory(opts: HistoryOptions = {}): History {
           // with what the session holds kept in front of it
           identity = undefined;
           offset = 0;
+          tail = Buffer.alloc(0);
         }
         return;
       }
@@ -939,6 +942,7 @@ export function createHistory(opts: HistoryOptions = {}): History {
       if (at.size === offset) {
         return;
       }
+      let stale = false;
       try {
         const fd = openSync(file, 'r');
         try {
@@ -948,24 +952,28 @@ export function createHistory(opts: HistoryOptions = {}): History {
           const buffer = Buffer.alloc(at.size - from);
           const got = readSync(fd, buffer, 0, buffer.length, from);
           if (got < tail.length || !buffer.subarray(0, tail.length).equals(tail)) {
-            load();
-            return;
-          }
-          const fresh = buffer.subarray(tail.length, got);
-          const whole = fresh.lastIndexOf(0x0a) + 1;
-          offset += whole;
-          tail = Buffer.concat([tail, fresh.subarray(0, whole)]).subarray(-TAIL);
-          for (const line of parse(fresh.toString('utf8', 0, whole))) {
-            if (entries.at(-1) !== line) {
-              entries.push(line);
+            // reloaded once the file is closed: a load may trim, which renames over it
+            stale = true;
+          } else {
+            const fresh = buffer.subarray(tail.length, got);
+            const whole = fresh.lastIndexOf(0x0a) + 1;
+            offset += whole;
+            tail = Buffer.from(Buffer.concat([tail, fresh.subarray(0, whole)]).subarray(-TAIL));
+            for (const line of parse(fresh.toString('utf8', 0, whole))) {
+              if (entries.at(-1) !== line) {
+                entries.push(line);
+              }
             }
+            cap();
           }
-          cap();
         } finally {
           closeSync(fd);
         }
       } catch (error) {
         report('read', error);
+      }
+      if (stale) {
+        load();
       }
     },
   };

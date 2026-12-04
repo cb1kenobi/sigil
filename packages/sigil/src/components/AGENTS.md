@@ -18830,8 +18830,10 @@ is where a schema meets it.
   number except for a file that is not valid UTF-8. Pinned by `should read a whole file
   again when it was replaced and kept the identity the old one had` in
   `test/components/repl-history.test.ts`, which asserts the inode really is the same
-  before it asserts anything else.
-
+  before it asserts anything else. The check is a sample and not a proof, for the same reason a
+  size is: a history of one command alternating with another can be rewritten in place with
+  the same last 64 bytes, and is read on from as though it had not been. That needs the
+  inode to collide first, which is the case the check is behind.
 - **`writeAtomicSync()` is imported from `../config/atomic.js`, not the `config`
   entry.** The entry made the config module a chunk of its own under a 656-byte
   stub, which was a fourteenth module on `config.mjs`'s graph for a function that
