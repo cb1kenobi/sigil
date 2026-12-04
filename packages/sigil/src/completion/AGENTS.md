@@ -510,9 +510,10 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   take a second override in `packages/cli/turbo.json` and the guard tests that
   repeat the root's list, for a file with no logic to get wrong. It takes the
   `bun` the caller found rather than looking one up, since the two packages find
-  it through different `whichSync()`s. Confirmed by sabotage: `bun` off `PATH` with `CI=1` fails eight tests across both files, the
-  first naming the missing `bun`, and without `CI` skips them as before. The driver runs with `TERM=dumb` and
-  `INPUTRC=/dev/null`, so no user's readline settings reach it. The `-o default`
+  it through different `whichSync()`s. Confirmed by sabotage: `bun` off `PATH`
+  with `CI=1` fails eight tests across both files, the first naming the missing
+  `bun`, and without `CI` skips them as before. The driver runs with
+  `TERM=dumb` and `INPUTRC=/dev/null`, so no user's readline settings reach it. The `-o default`
   file fallback is in it, because readline quotes a filename itself and must go on
   doing so.
 

@@ -2132,6 +2132,7 @@ describe('a candidate inserted by a real interactive bash', () => {
    *   or `null` where bash asked for more because a quote was left open.
    */
   async function typed(shell: string, lines: string[]): Promise<(string | null)[]> {
+    expect(bun, 'no bun here to open a pty with').toBeDefined();
     dir ??= mkdtempSync(join(tmpdir(), 'sigil-completion-pty-'));
     const box = mkdtempSync(join(dir, 'case-'));
     // a file the `-o default` fallback can find, and something for an
