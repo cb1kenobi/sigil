@@ -150,6 +150,16 @@ the entry it belongs to.
   three are questions about `createTree()` taking an element it does not own,
   not about a move. See `test/element/element.test.ts`.
 
+- **An append costs the same at any depth, and the walks that carry a subtree are
+  loops (SIG-776).** `insertBefore()` asks whether the child contains its new parent,
+  which climbs to the root, so it asks only of a child that has children -- a
+  childless one contains nothing but itself, and building a chain by appending to
+  the previous leaf was quadratic for it. `Element#adopt()` is a loop for the reason
+  the restyler's walks are: a subtree attached to a `Tree` overflowed the stack at
+  about 5,000 levels. The measured limits of every walk a deep tree meets, and why
+  `paint()`, `hitTest()` and `selectableAt()` are left recursive, are under "A tree
+  nested about a thousand deep cannot be laid out" in `src/layout/AGENTS.md`.
+
 - **`focus-within` is carried, not searched for, and it is reported rather than
   set (SIG-372).** An element is in it while it or a descendant holds `focus`,
   which is CSS's rule -- the focused element matches `:focus-within` too. Each
