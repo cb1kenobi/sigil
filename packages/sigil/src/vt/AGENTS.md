@@ -35,12 +35,12 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   and bold, dim, italic, underline, inverse, hidden, strikethrough and overline; the
   alternate screen (47, 1047, 1049); the cursor's visibility and `DECSCUSR` shape;
   application cursor and keypad keys; bracketed paste; focus and mouse reporting
-  (9, 1000, 1002, 1003, 1005, 1006); `OSC 0` and `OSC 2` titles; `OSC 8` links.
+  (9, 1000, 1002, 1003, 1005, 1006); synchronized output (2026); `OSC 0` and `OSC 2`
+  titles; `OSC 8` links.
   What a program sends outside that is parsed to its end and ignored, never printed,
   which is what a terminal does with a sequence it does not know and what keeps a
   half-supported program from scribbling its escape codes across the box. Not done,
-  and each is a follow-up rather than an oversight: synchronized output (2026, which
-  is accepted and has no effect), the Kitty keyboard protocol, Sixel and other
+  and each is a follow-up rather than an oversight: the Kitty keyboard protocol, Sixel and other
   images, `DECCOLM`, double-width lines, `OSC 7` and the colour queries, and the
   alternate-scroll mode that turns a wheel into arrows.
 - **A third reader of SGR, and not a third table.** The root entries record why the
@@ -108,6 +108,19 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   the line being typed stays in view, and what a grow takes back from it; a buffer
   without the cursor is cut and padded at the bottom. A resize resets the scroll
   region and the pending wrap, as xterm does.
+- **A resize on the alternate screen reads the cursor 1049 saved, to decide what the
+  main screen keeps** (SIG-832). The main screen is behind the alternate one and has
+  no live cursor, so `#resizeRows()` is handed a row to read the cut against instead of
+  a flag saying whether the cursor is its own: the live row for the screen being
+  shown, `#saved.y` for the main one behind it. A shrink then drops rows from the top
+  into the history while that saved cursor is below the new bottom, a grow takes rows
+  back, and the saved row moves with them, so quitting `vim` in a pane that was shrunk
+  returns to the prompt rather than to the rows above it. Entered by 47 or
+  1047, which save nothing and share the cursor, there is nothing to keep in view and
+  the main screen is cut and padded at the bottom, as it was -- even when an earlier
+  DECSC or 1049 left something in `#saved`, which is why the emulator remembers that
+  it was 1049 that took the alternate screen rather than asking whether a cursor is
+  there.
 - **The terminal answers what a program asks, and nothing it was not asked.** A cursor
   position report (counted from the region in origin mode), the status report, the
   primary and secondary device attributes and the text-area size come back through the
@@ -165,6 +178,56 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   cannot draw half of itself. It is not the hardware cursor, which the renderer owns
   for the whole app. A child that asked to hear about the focus (`1004`) is sent
   `ESC [ I` and `ESC [ O`.
+
+- **The link table is swept when it grows, and nothing a cell holds is ever moved or
+  reused** (SIG-831). A cell holds an index into one table of the links a program has
+  opened, at most 65,535 of them. It was never trimmed, so a log with a link per line
+  grew it to the limit and then drew every later link unlinked. The ticket asked for
+  a reference count per index; this is a mark and sweep instead, because a count is
+  paid on every cell written, copied and cleared, and the cell write is the path a
+  full-screen program spends its time in, which this leaves exactly as it was. When
+  the table reaches the size its last sweep set (4,096 to begin with, then twice what
+  was live) and the next new link would grow it, `#sweepLinks()` marks every index
+  that a cell of the main screen, the alternate screen or the **history** holds, and
+  the pen and both saved pens, empties the rest and puts them on a free list that the
+  next links take before the table grows. A live index is never renumbered, which is
+  the rule that matters: a cell holding it would read another URL, and an index is
+  something a caller of `link()` is given. Because the scan reads every cell it is
+  proportional to the screen and the history, and the doubling is what pays for it:
+  100,000 new links over a 70-column, 1,000-row history took about 155 ms, parsing
+  included. A table that is nearly all live -- more links held by the history than
+  there are indices -- would sweep to no purpose on every new link, which took about
+  6 s for the same 100,000, so a sweep that leaves fewer than 256 slots of room under the limit has the next 4,096 new links
+  taken without one; the link that finds no room is still drawn unlinked, as before.
+  What a sweep does not do is run before the table is big: entries are held until the
+  first 4,096 are used, which is the memory cost: a few hundred kilobytes for ordinary targets, and at worst 4,096 of the 8 KiB an OSC may be.
+- **Synchronized output is the emulator's flag and the view's wait** (SIG-827).
+  `modes.syncOutput` is DECSET 2026 and the emulator does nothing else with it: output
+  is applied as it arrives, `text()` and `line()` read the frame as it stands, and a
+  caller that is not painting is not slowed. `TerminalView` is what waits -- while the
+  flag is set a `change` still moves the scrolled-back offset along but does not
+  repaint, and the repaint comes when the flag clears. A timer of one second, the time
+  kitty, WezTerm and foot give a frame, ends the hold for a program that never resets
+  it; the rest of that frame is then not held again. A frame is told from the one before it by `emulator.syncFrames`, which counts the
+  times the mode was set while it was not, because the view only sees the flag as each
+  write left it: a write that ends one frame and begins the next leaves it set. The
+  count ends a hold that had timed out for the frame before, and does **not** restart a
+  timer that is already running -- restarting it per frame painted nothing at all for a
+  program that ends and begins a frame in every write, so the bound is one second
+  between paints. What that paints at the second is the frame as it stands, which can
+  be a part of the next one; the frame that ended inside such a write is never shown,
+  and a frame skipped is what a terminal that paints at a rate does too. The timer is `unref()`'d and cleared with
+  the view. What it does not hold is a repaint the view is asked for for another reason
+  -- the focus moving, a scroll -- which reads the emulator as it stands, and a half
+  drawn frame can show then. That is rare and one frame long, and a snapshot of the
+  grid for it is the cost it is not worth.
+- **`CSI ? Ps $ p` (DECRQM) is answered, for the modes the emulator acts on.** A program
+  asks about 2026 to learn whether it may use it, and a terminal that stays silent is
+  one a program waits a timeout on. The reply is `CSI ? Ps ; Pm $ y` with `1` set and
+  `2` reset for the private modes this implements, and `0` -- not recognized -- for
+  every other number, an omitted one included (it reads as `0`), **including a mode that is accepted and ignored**, since a
+  program that sees `2` there would assume what it set took effect. The two ANSI modes
+  it implements, 4 and 20, answer the same way.
 
 ### What a child sees, and what a pty has to match
 
@@ -271,22 +334,11 @@ interface rather than inventing one. They are written for the surface
 
 ### Follow-ups, and what is deliberately not here
 
-- **The link table is not evicted.** A cell holds an index into one table of the links
-  a program has opened, 65,535 of them, and a link past that is dropped (the text is
-  drawn, unlinked) rather than another recycled under cells that still hold the old
-  index. Each can be 8 KiB, so a program that opens that many distinct links holds
-  half a gigabyte; evicting needs a reference count per index, and no program draws
-  that many links on one screen.
-- **A resize while on the alternate screen cuts the main screen at the bottom.**
-  Nothing reads the cursor that 1049 saved, which is what would say which rows to keep;
-  a program that is on the alternate screen redraws it on the way back anyway.
-
 - **The hardware cursor, and a blinking one.** The cell is inverted and does not
   blink; the shape and blink the program asked for are on `emulator.cursor` for a
   caller that wants more.
 - **Selection over a program that tracks the mouse**, beyond Shift handing the events
   back, and copying from the history.
-- **Synchronized output (2026)**, which would hold a frame back while a program draws.
 - **Alternate scroll**, a wheel turned into arrow keys on the alternate screen.
 - **The Kitty keyboard protocol**, which would let a view send keys the legacy
   encoding cannot say at all.

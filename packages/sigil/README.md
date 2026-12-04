@@ -9963,14 +9963,15 @@ stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the
 sixteen, the 256-colour cube and 24-bit, in the semicolon and the colon form --
 with bold, dim, italic, underline, inverse, hidden, strikethrough and overline;
 the alternate screen; the cursor and the keypad modes; bracketed paste; focus
-and mouse reporting; the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
+and mouse reporting; synchronized output (mode 2026, as `vt.modes.syncOutput`, with
+`vt.syncFrames` counting the frames begun); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
 hyperlinks. Anything else is dropped, as a terminal drops what it does not know:
 it is never printed. `OSC 52`, which would let a program write your clipboard, is
 among what is dropped.
 
 **It answers what a program asks it**, which an editor does before it draws: a
-cursor position report, the device attributes and the text area size come back
-on the `reply` event, and `spawnInEmulator()` writes them to the child.
+cursor position report, the device attributes, the text area size and whether a mode
+is set (DECRQM) come back on the `reply` event, and `spawnInEmulator()` writes them to the child.
 
 ```js
 vt.on('reply', (data) => child.write(data));
