@@ -109,28 +109,114 @@ describe('TerminalView', () => {
     expect(m.sizes.at(-1)).toEqual({ cols: 30, rows: 9 });
   });
 
-  it('should draw a cursor only while it has the focus, and only while the program shows it', async () => {
-    const m = await mount({ colorLevel: 1 });
-    await m.write('ab');
-    expect(m.term.output).not.toContain('\x1b[7m');
+  describe('the hardware cursor', () => {
+    /** Where the terminal's own cursor is, and whether it is showing. */
+    const cursorOf = (m: Awaited<ReturnType<typeof mount>>) => ({
+      column: m.term.screen.column,
+      hidden: m.term.screen.cursorHidden,
+      row: m.term.screen.row,
+    });
 
-    const mark = () => m.term.output.length;
-    let from = mark();
-    await m.focus();
-    expect(m.term.output.slice(from)).toContain('\x1b[7m');
+    it("should put the cursor where the child's is while it has the focus, and hand it back when the focus leaves", async () => {
+      const m = await mount({ colorLevel: 1 });
+      await m.write('ab\x1b[2;4H');
+      expect(cursorOf(m).hidden).toBe(true);
 
-    // the program hides it, and the cell goes back to what it is
-    from = mark();
-    await m.write('\x1b[?25l');
-    expect(m.term.output.slice(from)).not.toContain('\x1b[7m');
-    // the cell was drawn again, in its own style
-    expect(m.term.output.slice(from)).not.toBe('');
+      await m.focus();
+      expect(cursorOf(m)).toEqual({ column: 3, hidden: false, row: 1 });
 
-    // and shows it again, as an underline when the program asked for one
-    from = mark();
-    await m.write('\x1b[?25h\x1b[4 q');
-    expect(m.term.output.slice(from)).toContain('\x1b[4m');
-    expect(m.term.output.slice(from)).not.toContain('\x1b[7m');
+      // it follows the child
+      await m.write('\x1b[3;2H');
+      expect(cursorOf(m)).toEqual({ column: 1, hidden: false, row: 2 });
+
+      m.app.input?.focus.focus(undefined);
+      await frame(m.app);
+      expect(cursorOf(m).hidden).toBe(true);
+    });
+
+    it('should not invert the cell under the cursor, which the terminal draws itself now', async () => {
+      const m = await mount({ colorLevel: 1 });
+      await m.write('ab');
+      const from = m.term.output.length;
+      await m.focus();
+
+      expect(m.term.output.slice(from)).not.toContain('\x1b[7m');
+    });
+
+    it('should hide the cursor while the program has hidden it, and show it again when it has not', async () => {
+      const m = await mount();
+      await m.write('ab');
+      await m.focus();
+      expect(cursorOf(m).hidden).toBe(false);
+
+      await m.write('\x1b[?25l');
+      expect(cursorOf(m).hidden).toBe(true);
+
+      await m.write('\x1b[?25h');
+      expect(cursorOf(m).hidden).toBe(false);
+    });
+
+    it('should ask for the shape and the blink the child asked for', async () => {
+      const m = await mount();
+      await m.focus();
+      const sentAfter = async (data: string) => {
+        const from = m.term.output.length;
+        await m.write(data);
+        return m.term.output.slice(from);
+      };
+
+      // a blinking block is what a terminal starts as and what a program that never asked gets
+      expect(m.term.output).toContain('\x1b[1 q');
+      expect(await sentAfter('\x1b[4 q')).toContain('\x1b[4 q');
+      expect(await sentAfter('\x1b[5 q')).toContain('\x1b[5 q');
+      // a steady block
+      expect(await sentAfter('\x1b[2 q')).toContain('\x1b[2 q');
+    });
+
+    it('should say nothing more about a cursor that has not moved', async () => {
+      const m = await mount();
+      await m.write('ab');
+      await m.focus();
+      const from = m.term.output.length;
+      await m.write('');
+      // a frame with nothing new writes nothing, and a repaint with the cursor where it was
+      // writes no move, no shape and no show
+      expect(m.term.output.slice(from)).toBe('');
+    });
+
+    it('should not place a cursor while the history is being read', async () => {
+      const m = await mount({ columns: 10, rows: 3 });
+      await m.write('1\r\n2\r\n3\r\n4\r\n5\r\n6');
+      await m.focus();
+      expect(cursorOf(m).hidden).toBe(false);
+
+      await m.press('\x1b[5;2~');
+      expect(cursorOf(m).hidden).toBe(true);
+
+      await m.press('x');
+      expect(cursorOf(m).hidden).toBe(false);
+    });
+
+    it('should mark the first column of a wide character when the cursor is on its second', async () => {
+      const m = await mount();
+      await m.write(String.fromCodePoint(0x4e2d, 0x6587) + '\x1b[1;2H');
+      await m.focus();
+
+      expect(m.term.viewport[0]).toBe(String.fromCodePoint(0x4e2d, 0x6587));
+      expect(cursorOf(m).column).toBe(0);
+    });
+
+    it('should give the shape back to the terminal, and the cursor to the shell, when the app exits', async () => {
+      const m = await mount();
+      await m.write('\x1b[4 q');
+      await m.focus();
+      const from = m.term.output.length;
+      m.app.exit(0);
+      await m.app.exited;
+
+      expect(m.term.output.slice(from)).toContain('\x1b[0 q');
+      expect(cursorOf(m).hidden).toBe(false);
+    });
   });
 
   it('should draw the colours a program set', async () => {
@@ -242,53 +328,6 @@ describe('TerminalView', () => {
     expect(m.term.viewport).toEqual(before);
   });
 
-  it('should draw a cursor on a wide character without taking the character off the screen', async () => {
-    const m = await mount();
-    await m.write(String.fromCodePoint(0x4e2d, 0x6587) + '\x1b[1;2H');
-    await m.focus();
-
-    expect(m.term.viewport[0]).toBe(String.fromCodePoint(0x4e2d, 0x6587));
-  });
-
-  it('should draw an underline cursor on a cell that is already underlined', async () => {
-    const m = await mount({ colorLevel: 1 });
-    // underlined text, then the underline shape, then the cursor back on the first cell
-    await m.write('\x1b[4mab\x1b[0m\x1b[4 q\x1b[1;1H');
-    const from = m.term.output.length;
-    await m.focus();
-
-    // the underline was there already and adds nothing, so the cell is inverted instead
-    // any SGR that carries a 7, by itself or among others, with the escape taken off
-    expect(m.term.output.slice(from).replaceAll('\x1b', '')).toMatch(
-      /\[(?:[0-9;]*;)?7(?:;[0-9;]*)?m/
-    );
-  });
-
-  it('should still draw a bar cursor on an inverted cell, as the cell without its inverse', async () => {
-    const m = await mount({ colorLevel: 1 });
-    await m.write('\x1b[7mab\x1b[0m\x1b[6 q\x1b[1;2H');
-    const from = m.term.output.length;
-    await m.focus();
-
-    // flipped rather than set: the one cell the cursor is on is drawn plainly among inverted ones
-    const drawn = m.term.output.slice(from);
-    expect(drawn).not.toBe('');
-    expect(drawn).not.toContain('\x1b[7m');
-  });
-
-  it('should stand a cursor out of a screen drawn in reverse video', async () => {
-    const m = await mount({ colorLevel: 1 });
-    await m.write('ab\x1b[?5h');
-    const from = m.term.output.length;
-    await m.focus();
-
-    // the cell the cursor is on is the one thing not inverted: it is drawn again,
-    // plainly, and not as the inverse every other cell is
-    const drawn = m.term.output.slice(from);
-    expect(drawn).not.toBe('');
-    expect(drawn).not.toContain('\x1b[7m');
-  });
-
   it('should let a read-only view scroll its history with the wheel while the child tracks the mouse', async () => {
     const m = await mount({ columns: 10, rows: 3, onInput: undefined });
     await m.write('1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[?1000h\x1b[?1006h');
@@ -314,6 +353,69 @@ describe('TerminalView', () => {
 
     expect(m.term.viewport).toEqual(['1', '2', '3']);
     expect(m.sent).toEqual([]);
+  });
+
+  describe('alternate scroll', () => {
+    it('should turn the wheel into arrow keys on the alternate screen when the child has not taken the mouse', async () => {
+      const m = await mount({ columns: 10, rows: 3 });
+      await m.write('\x1b[?1049h');
+      await m.press('\x1b[<64;1;1M', '\x1b[<65;1;1M');
+
+      expect(m.sent).toEqual(['\x1b[A'.repeat(3), '\x1b[B'.repeat(3)]);
+    });
+
+    it('should send the arrows the way the child asked for them', async () => {
+      const m = await mount({ columns: 10, rows: 3 });
+      await m.write('\x1b[?1049h\x1b[?1h');
+      await m.press('\x1b[<64;1;1M');
+
+      expect(m.sent).toEqual(['\x1bOA'.repeat(3)]);
+    });
+
+    it('should leave the wheel alone once the child turns alternate scroll off', async () => {
+      const m = await mount({ columns: 10, rows: 3 });
+      await m.write('\x1b[?1049h\x1b[?1007l');
+      await m.press('\x1b[<64;1;1M');
+
+      expect(m.sent).toEqual([]);
+
+      await m.write('\x1b[?1007h');
+      await m.press('\x1b[<64;1;1M');
+      expect(m.sent).toEqual(['\x1b[A'.repeat(3)]);
+    });
+
+    it('should leave the wheel to a child that tracks the mouse, which gets it as a report', async () => {
+      const m = await mount({ columns: 10, rows: 3 });
+      await m.write('\x1b[?1049h\x1b[?1000h\x1b[?1006h');
+      await m.press('\x1b[<64;1;1M');
+
+      expect(m.sent).toEqual(['\x1b[<64;1;1M']);
+    });
+
+    it('should leave the wheel to the router when shift takes the mouse back from a child that tracks it', async () => {
+      const m = await mount({ columns: 10, rows: 3 });
+      await m.write('\x1b[?1049h\x1b[?1000h\x1b[?1006h');
+      await m.press('\x1b[<68;1;1M');
+
+      expect(m.sent).toEqual([]);
+    });
+
+    it('should send no arrows from a read-only view, which has no child to send them to', async () => {
+      const m = await mount({ columns: 10, rows: 3, onInput: undefined });
+      await m.write('\x1b[?1049h');
+      await m.press('\x1b[<64;1;1M');
+
+      expect(m.sent).toEqual([]);
+    });
+
+    it('should keep scrolling the history on the main screen, with no arrows sent', async () => {
+      const m = await mount({ columns: 10, rows: 3 });
+      await m.write('1\r\n2\r\n3\r\n4\r\n5\r\n6');
+      await m.press('\x1b[<64;1;1M');
+
+      expect(m.term.viewport).toEqual(['1', '2', '3']);
+      expect(m.sent).toEqual([]);
+    });
   });
 
   it('should hand the mouse to a child that asked for it, in SGR, with cells inside the view', async () => {

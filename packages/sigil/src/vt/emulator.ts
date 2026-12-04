@@ -39,6 +39,13 @@ export type CursorShape = 'bar' | 'block' | 'underline';
 
 /** What the program has switched on, which is what decides how keys and the mouse are sent. */
 export interface EmulatorModes {
+  /**
+   * DECSET 1007, alternate scroll: on the alternate screen, with no mouse tracking
+   * on, the wheel is the Up and Down arrow keys. On unless the program turns it off,
+   * which is how most terminals ship it -- xterm's own default is off, and a pager
+   * never asks, so the wheel would do nothing in `less` there.
+   */
+  alternateScroll: boolean;
   /** DECCKM: arrows are `ESC O A` rather than `ESC [ A`. */
   appCursor: boolean;
   /** DECKPAM: the keypad sends application sequences. */
@@ -273,6 +280,7 @@ export class Emulator {
    * since the emulator is what writes it as the program asks.
    */
   readonly modes: EmulatorModes = {
+    alternateScroll: true,
     appCursor: false,
     appKeypad: false,
     bracketedPaste: false,
@@ -1555,6 +1563,10 @@ export class Emulator {
         this.modes.focusEvents = on;
         break;
       }
+      case 1007: {
+        this.modes.alternateScroll = on;
+        break;
+      }
       case 1005: {
         this.modes.mouseEncoding = on ? 'utf8' : 'x10';
         break;
@@ -1640,6 +1652,10 @@ export class Emulator {
       }
       case 1004: {
         on = modes.focusEvents;
+        break;
+      }
+      case 1007: {
+        on = modes.alternateScroll;
         break;
       }
       case 1005: {
@@ -1733,6 +1749,7 @@ export class Emulator {
 
   /** DECSTR: modes and the pen go back to what they start as, and the screen is left alone. */
   #softReset(): void {
+    this.modes.alternateScroll = true;
     this.modes.appCursor = false;
     this.modes.appKeypad = false;
     this.modes.bracketedPaste = false;

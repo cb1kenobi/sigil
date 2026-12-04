@@ -18,6 +18,24 @@ export interface Clip {
 }
 
 /**
+ * Where the hardware cursor should be, and what it should look like.
+ *
+ * A frame's request, held on the grid it was painted into: `clear()` takes it off,
+ * so a frame that does not ask has no cursor and one that does has exactly one. A
+ * backend reads it after the frame and puts the terminal's own cursor there.
+ */
+export interface CursorPlacement {
+  /** Whether it blinks. */
+  blink: boolean;
+  /** Its shape. */
+  shape: 'bar' | 'block' | 'underline';
+  /** The column, in this grid's cells. */
+  x: number;
+  /** The row, in this grid's cells. */
+  y: number;
+}
+
+/**
  * A grid of cells, addressed by row and column.
  *
  * A cell holds one grapheme cluster and a style index. A cluster two columns
@@ -101,6 +119,8 @@ export class CellBuffer {
   #height: number;
   /** What may be painted, when something has narrowed it. */
   #clip: Clip | undefined;
+  /** Where the hardware cursor was asked to be for this frame, if anything asked. */
+  cursor: CursorPlacement | undefined;
   /**
    * What the style indices on this grid mean, when the grid has been told.
    *
@@ -164,6 +184,7 @@ export class CellBuffer {
     this.#chars.fill(BLANK);
     this.#styles.fill(StyleTable.DEFAULT);
     this.#occupied.fill(0);
+    this.cursor = undefined;
   }
 
   /**
@@ -939,6 +960,30 @@ export class Painter {
       }
       this.#buffer.restyle(column, y, this.#styles.intern(next));
     }
+  }
+
+  /**
+   * Asks for the terminal's own cursor to be at a cell once this frame is on screen.
+   *
+   * One request holds per frame and the last one wins, which is what a focused
+   * element asking is: there is one focus. A cell off the grid or outside the clip
+   * is not asked for, so a view scrolled out of a panel does not leave a cursor
+   * showing through the panel's edge. Nothing is painted, so a frame that asks and
+   * one that does not draw the same cells.
+   *
+   * @param x - The column.
+   * @param y - The row.
+   * @param opts - The shape, a block by default, and whether it blinks, which it does not by default.
+   */
+  cursor(
+    x: number,
+    y: number,
+    opts: { blink?: boolean; shape?: 'bar' | 'block' | 'underline' } = {}
+  ): void {
+    if (!this.#buffer.inside(x, y)) {
+      return;
+    }
+    this.#buffer.cursor = { blink: opts.blink ?? false, shape: opts.shape ?? 'block', x, y };
   }
 
   /**

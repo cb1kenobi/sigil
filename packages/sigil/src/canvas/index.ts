@@ -51,7 +51,15 @@ export {
   type FullscreenCanvasOptions,
   type InlineCanvasOptions,
 } from './backend.js';
-export { BLANK, CellBuffer, cellWidth, type Clip, CONTINUATION, Painter } from './buffer.js';
+export {
+  BLANK,
+  CellBuffer,
+  cellWidth,
+  type Clip,
+  CONTINUATION,
+  type CursorPlacement,
+  Painter,
+} from './buffer.js';
 export { diff, type DiffOptions, type DiffResult } from './diff.js';
 export { composite, compositeAll, type Layer } from './layer.js';
 export {

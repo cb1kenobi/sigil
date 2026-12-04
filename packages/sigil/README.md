@@ -6554,9 +6554,10 @@ const view = TerminalView({
 ```
 
 - **It draws the emulator's grid and nothing else.** A cell the program left in
-  the terminal's own background shows the view's, so a theme shows through. The
-  cursor is drawn while the view has the focus, in the shape the program asked
-  for, and not while the program has hidden it. The text can be selected and
+  the terminal's own background shows the view's, so a theme shows through. While
+  the view has the focus the terminal's own cursor is put where the program's is,
+  with the shape and blink it asked for (so `vim` shows which mode it is in), and
+  it goes back to the app when the focus leaves or the program hides it. The text can be selected and
   copied like any other. It asks for 80 by 24 and takes what the layout gives it,
   down to nothing; `flex-grow: 1` fills a panel.
 - **It sizes the emulator to its box** and calls `onResize` with the new size the
@@ -6576,7 +6577,10 @@ const view = TerminalView({
   and the wheel when the child has not asked for the mouse. Output arriving while
   you read does not move what you are looking at, and the next key you type takes
   the view back to the live screen. The alternate screen has no history, so those
-  keys are the child's there.
+  keys are the child's there, and the wheel is the Up and Down arrow keys instead
+  (alternate scroll, DECSET 1007) for a program that has not taken the mouse --
+  which is what lets the wheel scroll `less` and `man`. It is on unless the
+  program turns it off with `ESC [ ? 1007 l`.
 - **It follows the focus for a program that asked.** A child that turned on focus
   reporting is sent `ESC [ I` and `ESC [ O`.
 

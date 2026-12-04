@@ -2,6 +2,7 @@ import {
   createFullscreenCanvas,
   createInlineCanvas,
   maskThreshold,
+  type Painter,
   wipeMask,
 } from '../../src/canvas/index.js';
 import { createTerminal, type Terminal } from '../../src/terminal/index.js';
@@ -545,6 +546,169 @@ describe('the screen model itself', () => {
 
     it('should leave a colon-form colour alone, which carries no parameters after it', () => {
       expect(after('\u001b[38:2::7:7:7mabc')).to.equal(undefined);
+    });
+  });
+});
+
+describe('the hardware cursor', () => {
+  /** A harness that also keeps every chunk the terminal wrote, to read what a frame said. */
+  function recorded(width = 20, height = 6) {
+    const h = harness(width, height);
+    const writes: string[] = [];
+    const write = h.stream.write.bind(h.stream);
+    h.stream.write = ((chunk: string) => {
+      writes.push(String(chunk));
+      return write(chunk);
+    }) as typeof h.stream.write;
+    return { ...h, writes };
+  }
+
+  /** Paints text and asks for the cursor at a cell, in a shape. */
+  const withCursor =
+    (x: number, y: number, opts?: Parameters<Painter['cursor']>[2], ...rows: string[]) =>
+    (painter: Painter) => {
+      for (const [row, text] of rows.entries()) {
+        painter.text(0, row, text);
+      }
+      painter.cursor(x, y, opts);
+    };
+
+  describe('inline', () => {
+    it('should put the cursor on the cell asked for and show it', () => {
+      const { screen, terminal } = recorded(20, 8);
+      terminal.write('log\r\n');
+      const top = screen.row;
+      const backend = createInlineCanvas({ height: 3, terminal });
+      backend.render(withCursor(2, 1, undefined, 'abc', 'def', 'ghi'));
+
+      expect(screen.written.slice(-3)).toEqual(['abc', 'def', 'ghi']);
+      expect([screen.row, screen.column, screen.cursorHidden]).toEqual([top + 1, 2, false]);
+    });
+
+    it('should keep drawing correctly from where it left the cursor, and hide it for a frame that does not ask', () => {
+      const { screen, terminal } = recorded(20, 8);
+      terminal.write('log\r\n');
+      const top = screen.row;
+      const backend = createInlineCanvas({ height: 3, terminal });
+      backend.render(withCursor(2, 2, undefined, 'abc', 'def', 'ghi'));
+      backend.render(withCursor(0, 0, undefined, 'xbc', 'dEf', 'ghZ'));
+      expect(screen.written.slice(-3)).toEqual(['xbc', 'dEf', 'ghZ']);
+      expect([screen.row, screen.column]).toEqual([top, 0]);
+
+      backend.render(lines('one', 'two', 'three'));
+      expect(screen.written.slice(-3)).toEqual(['one', 'two', 'three']);
+      expect(screen.cursorHidden).toBe(true);
+    });
+
+    it('should write nothing for a frame that changed nothing and asked for the same cursor', () => {
+      const { terminal, writes } = recorded(20, 8);
+      const backend = createInlineCanvas({ height: 2, terminal });
+      backend.render(withCursor(1, 1, undefined, 'ab', 'cd'));
+      const before = writes.length;
+      backend.render(withCursor(1, 1, undefined, 'ab', 'cd'));
+
+      expect(writes.length).toBe(before);
+    });
+
+    it('should move only the cursor for a frame that changed nothing else', () => {
+      const { screen, terminal, writes } = recorded(20, 8);
+      terminal.write('log\r\n');
+      const top = screen.row;
+      const backend = createInlineCanvas({ height: 3, terminal });
+      backend.render(withCursor(1, 2, undefined, 'abc', 'def', 'ghi'));
+      const before = writes.length;
+      backend.render(withCursor(2, 0, undefined, 'abc', 'def', 'ghi'));
+
+      expect(writes.length).toBe(before + 1);
+      expect(writes.at(-1)).not.toContain('abc');
+      expect([screen.row, screen.column]).toEqual([top, 2]);
+      expect(screen.written.slice(-3)).toEqual(['abc', 'def', 'ghi']);
+    });
+
+    it('should leave the cursor below the frame when it is done, wherever it was placed', () => {
+      const { screen, terminal } = recorded(20, 8);
+      terminal.write('log\r\n');
+      const top = screen.row;
+      const backend = createInlineCanvas({ height: 3, terminal });
+      backend.render(withCursor(1, 0, undefined, 'abc', 'def', 'ghi'));
+      backend.done();
+
+      expect(screen.row).toBe(top + 3);
+      expect(screen.cursorHidden).toBe(false);
+    });
+
+    it('should give the shape back when it stops', () => {
+      const { terminal, writes } = recorded(20, 8);
+      const backend = createInlineCanvas({ height: 1, terminal });
+      backend.render(withCursor(0, 0, { shape: 'bar' }, 'a'));
+      expect(writes.join('')).toContain('\x1b[6 q');
+
+      backend.stop();
+      expect(writes.join('')).toContain('\x1b[0 q');
+    });
+  });
+
+  describe('full screen', () => {
+    it('should put the cursor on the cell asked for, absolutely', () => {
+      const { screen, terminal } = recorded(20, 6);
+      const backend = createFullscreenCanvas({ terminal });
+      backend.render(withCursor(4, 3, undefined, 'abc'));
+
+      expect([screen.row, screen.column, screen.cursorHidden]).toEqual([3, 4, false]);
+      backend.stop();
+    });
+
+    it('should ask for the shape and blink, once, and again only when they change', () => {
+      const { terminal, writes } = recorded(20, 6);
+      const backend = createFullscreenCanvas({ terminal });
+      backend.render(withCursor(0, 0, { blink: true, shape: 'bar' }, 'a'));
+      backend.render(withCursor(1, 0, { blink: true, shape: 'bar' }, 'a'));
+      backend.render(withCursor(1, 0, { blink: false, shape: 'underline' }, 'a'));
+
+      const sent = writes.join('');
+      expect(sent.split('\x1b[5 q')).toHaveLength(2);
+      expect(sent.split('\x1b[4 q')).toHaveLength(2);
+      backend.stop();
+    });
+
+    it('should hide the cursor while a frame draws, so it does not run across the cells', () => {
+      const { terminal, writes } = recorded(20, 6);
+      const backend = createFullscreenCanvas({ terminal });
+      backend.render(withCursor(0, 0, undefined, 'a'));
+      writes.length = 0;
+      backend.render(withCursor(0, 0, undefined, 'b'));
+
+      const frame = writes.join('');
+      expect(frame.indexOf('\x1b[?25l')).toBeGreaterThanOrEqual(0);
+      expect(frame.indexOf('\x1b[?25l')).toBeLessThan(frame.indexOf('b'));
+      expect(frame.lastIndexOf('\x1b[?25h')).toBeGreaterThan(frame.indexOf('b'));
+      backend.stop();
+    });
+
+    it('should hide it again for a frame that does not ask, and show it and reset the shape on the way out', () => {
+      const { screen, terminal, writes } = recorded(20, 6);
+      const backend = createFullscreenCanvas({ terminal });
+      backend.render(withCursor(0, 0, { shape: 'bar' }, 'a'));
+      expect(screen.cursorHidden).toBe(false);
+
+      backend.render(lines('a'));
+      expect(screen.cursorHidden).toBe(true);
+
+      backend.render(withCursor(0, 0, { shape: 'bar' }, 'a'));
+      backend.stop();
+      expect(writes.join('')).toContain('\x1b[0 q');
+      expect(screen.cursorHidden).toBe(false);
+    });
+
+    it('should hand a cursor the app hid itself back hidden', () => {
+      const { screen, terminal } = recorded(20, 6);
+      terminal.hideCursor();
+      const backend = createFullscreenCanvas({ terminal });
+      backend.render(withCursor(0, 0, undefined, 'a'));
+      expect(screen.cursorHidden).toBe(false);
+
+      backend.stop();
+      expect(screen.cursorHidden).toBe(true);
     });
   });
 });
