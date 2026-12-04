@@ -1406,7 +1406,8 @@ where the terminal says it can send it. **The key an app binds is `'shift+enter'
 - **A key a `Key` has no field for is `unknown`, and is not the nearest thing.** Super,
   Hyper and Meta (mask bits 8, 16 and 32) are not Alt: reading Cmd-A as Alt-A fires an
   `alt+a` binding on a key nobody pressed, which is worse than a key that fires
-  nothing. The same for the keypad, the media keys and the modifier keys themselves,
+  nothing. The same for the keypad keys this has no name for (KP_BEGIN, the keypad's
+  Insert), the media keys and the modifier keys themselves,
   which live in the private-use block, and for a release (`:3`) -- this never requests
   the flags that send one, so one that arrives is somebody else's leftover state and
   not a second press. The lock bits, 64 and 128, are ignored: a caps lock is not a
@@ -1452,7 +1453,15 @@ where the terminal says it can send it. **The key an app binds is `'shift+enter'
   `ctrl+space` rather than the Ctrl-backtick the NUL byte decodes to -- that is the
   disambiguation working, and a binding written for the legacy name does not fire for
   an app that opted in. The keypad's Enter and navigation keys are named as the keys
-  they are, because the flag is what makes a terminal send them as codes.
+  they are, because the flag is what makes a terminal send them as codes -- and it
+  sends the keypad's digits and operators as codes too, so those decode, with no Ctrl
+  or Alt held, to the character they type as both name **and** sequence. That is the
+  one key whose `sequence` is not the bytes that arrived, and deliberately:
+  `typedText()` inserts only a key whose name is its own sequence, so a digit named `1`
+  over the escape would still type nothing, and the numpad would be dead for exactly
+  the apps that opted in. Held with Ctrl or Alt one keeps its raw sequence and is named
+  as the character, so `ctrl+1` matches it; Shift on a digit is dropped, as the legacy
+  encoding drops it. Found in review of PR #795.
   `src/vt/keys.ts` re-encodes a key from what it _is_ and so hands a child the bytes a
   legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter; the
   child's own Kitty support is the `vt` ticket this one feeds.
