@@ -2290,8 +2290,11 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   selection exists", and probes found that a lone left release, or one whose press had
   shift held, re-copied what an earlier drag left behind -- text the user did not just
   select, read at that moment off cells the text might have scrolled away from. So a
-  `pressed` flag is set by the unshifted left press and read-and-cleared by every left
-  release **before** the shift test, since a shifted release ends the press all the same.
+  `pressed` flag is set by an unshifted left press and read-and-cleared by every left
+  release, both **before** the shift test: a shifted release ends the press all the same, and
+  a shifted press is not one of ours and ends one still standing, which a release the driver
+  never heard (a text area stops it) leaves. A resize clears it with the anchor, so the
+  gesture ends in one place.
   It is not `anchor`, which is left standing after a release so that `extend()` has a mode
   and so cannot say whether a button is down. A click copies nothing for the reason it
   selects nothing: the press clears the selection and the first motion makes one -- and there

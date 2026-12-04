@@ -23,7 +23,7 @@ is half of why you keep one -- so with `--mouse` the app selects for itself: a d
 selects, and letting go copies it to the clipboard, and an alt-drag selects a rectangle.
 The copy is an OSC 52 sequence, which the terminal has to accept: iTerm2 asks for
 "Applications in terminal may access clipboard" in its settings, and tmux
-needs `set -g set-clipboard on`. The header is not selectable. There is no answer to a
+needs `set -g set-clipboard on`. The header and the key hint under the line are not selectable. There is no answer to a
 copy, so nothing says whether it arrived. In iTerm2 alt-drag is the terminal's own
 selection, which is what option does there, and it never reaches the app.
 

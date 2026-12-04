@@ -687,6 +687,35 @@ describe('enableSelection copyOnRelease', () => {
     expect(m.h.out).toEqual([osc('hello')]);
   });
 
+  it('should not copy for the release of a press that was still standing when shift pressed', () => {
+    // the release of a drag never reached the driver (a text area stops it), and the next press
+    // is the terminal's own: the release that ends *that* is not ours to copy on
+    const m = mountedWith({ copyOnRelease: true });
+    m.input.mouse({ kind: 'mousedown', x: 0, y: 0 });
+    m.input.mouse({ kind: 'mousemove', x: 4, y: 0 });
+    m.view.frame();
+    m.input.mouse({ kind: 'mousedown', shift: true, x: 1, y: 1 });
+    m.selection.begin(0, 0);
+    m.selection.extend(4, 0);
+    m.view.frame();
+    m.input.mouse({ kind: 'mouseup', x: 4, y: 0 });
+    expect(m.h.out).toEqual([]);
+  });
+
+  it('should not copy for a release after a resize ended the gesture', () => {
+    const m = mountedWith({ copyOnRelease: true });
+    m.input.mouse({ kind: 'mousedown', x: 0, y: 0 });
+    m.input.mouse({ kind: 'mousemove', x: 4, y: 0 });
+    m.view.frame();
+    // the router's resize alone, as an app handler could run before the renderer's
+    m.input.resized(20, 4);
+    m.selection.begin(0, 0);
+    m.selection.extend(4, 0);
+    m.view.frame();
+    m.input.mouse({ kind: 'mouseup', x: 4, y: 0 });
+    expect(m.h.out).toEqual([]);
+  });
+
   it('should not copy when shift is held at the release of an unshifted press', () => {
     const m = mountedWith({ copyOnRelease: true });
     drag(m, 4, { shift: true });

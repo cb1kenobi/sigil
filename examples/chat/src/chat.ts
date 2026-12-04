@@ -25,7 +25,7 @@ import {
   type ScrollControl,
   scrollControl,
 } from '@ttylabs/sigil/components';
-import { type Element, scrollBy } from '@ttylabs/sigil/element';
+import { type Element, scrollBy, text } from '@ttylabs/sigil/element';
 import { type Context, createContext, onCleanup, useContext } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';
 import { writeFileSync } from 'node:fs';
@@ -431,18 +431,28 @@ export function useChat(): Chat {
 
   // --- the line ---
 
+  // the footer is one element whose text changes rather than a string, which `Repl` would
+  // draw as a text of its own with the very same classes, because an element is the only way
+  // to say `selectable: false`: a drag from the transcript down to the line would otherwise
+  // copy the keys with it (SIG-856)
+  const hint = text('', { class: 'sigil-repl-footer-text sigil-muted', selectable: false });
+  const hintFor = (line: string): string => {
+    if (line.startsWith('/')) {
+      return slashFooter(line);
+    }
+    if (replying.get()) {
+      return REPLYING_HINT;
+    }
+    // read here, in the footer, because the answer arrives after the first frame: the
+    // hint starts as the one that is true everywhere and changes when the terminal says
+    return input.keyboard.get() ? SHIFT_KEYS_HINT : KEYS_HINT;
+  };
+
   const repl = createRepl({
     completer: completeCommand,
     footer: (line) => {
-      if (line.startsWith('/')) {
-        return slashFooter(line);
-      }
-      if (replying.get()) {
-        return REPLYING_HINT;
-      }
-      // read here, in the footer, because the answer arrives after the first frame: the
-      // hint starts as the one that is true everywhere and changes when the terminal says
-      return input.keyboard.get() ? SHIFT_KEYS_HINT : KEYS_HINT;
+      hint.setText(hintFor(line));
+      return hint;
     },
     history,
     // both always, so that a terminal that grants the protocol still has Alt-Enter, and one

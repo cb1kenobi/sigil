@@ -31,7 +31,7 @@ export type BlockModifier = 'alt' | 'ctrl' | 'none';
 
 /**
  * What `enableSelection()` takes: which modifier makes a drag rectangular, whether to bind keys,
- * and the clipboard options.
+ * the clipboard options, and whether letting go of a drag copies it.
  */
 export interface SelectionOptions {
   /**
@@ -171,7 +171,7 @@ function wantsBlock(event: MouseEvent, modifier: BlockModifier): boolean {
  *
  * @param view - The renderer, which holds the selection and paints it.
  * @param input - The router. Mouse tracking has to be on for a drag to arrive.
- * @param opts - The block modifier, the keyboard, and the clipboard options.
+ * @param opts - The block modifier, the keyboard, the clipboard options, and `copyOnRelease`.
  * @returns The handle.
  */
 export function enableSelection(
@@ -241,9 +241,13 @@ export function enableSelection(
   };
 
   const offMouse = input.onMouse((event) => {
-    // read before the shift test below and cleared whatever it says, because a release that
-    // shift was held for ends the press all the same: left set, it would be the next lone
-    // release that copied
+    // both ends of a press are read before the shift test below, whatever it says. A release
+    // that shift was held for ends the press all the same, and a press that shift was held
+    // for is not one of ours and ends whatever press was still standing: left set, either
+    // would make the next lone release copy what an earlier gesture selected
+    if (event.kind === 'mousedown' && event.button === 'left') {
+      pressed = !event.shift;
+    }
     if (event.kind === 'mouseup' && event.button === 'left') {
       const ended = pressed;
       pressed = false;
@@ -272,7 +276,6 @@ export function enableSelection(
         x: event.x,
         y: event.y,
       };
-      pressed = true;
       view.setSelection(undefined);
       return;
     }
@@ -300,6 +303,8 @@ export function enableSelection(
    */
   const offResize = input.onResize(() => {
     anchor = undefined;
+    // the same gesture, ended in the same place
+    pressed = false;
   });
 
   const offKeys =

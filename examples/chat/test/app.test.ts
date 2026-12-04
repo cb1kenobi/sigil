@@ -527,6 +527,23 @@ for (const [syntax, root] of [
         expect(chat.term.screen.clipboard, 'the selection is not copied again').toHaveLength(1);
       });
 
+      it('should leave the key hint under the line out of what a drag copies', async () => {
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        const y = chat.rows().findIndex((row) => row.includes(KEYS_HINT));
+        expect(y, 'the hint is drawn').toBeGreaterThan(0);
+        const x = (chat.rows()[y] ?? '').indexOf(KEYS_HINT);
+        await chat.press(...drag({ x, y }, { x: x + KEYS_HINT.length - 1, y }));
+        expect(chat.term.screen.clipboard, 'the hint copies as nothing').toEqual([]);
+
+        // and the one a slash command draws in its place, which is the same element
+        await chat.type('/model');
+        const slash = chat.rows().findIndex((row) => row.includes('/model [model]'));
+        expect(slash, 'the command usage is drawn').toBeGreaterThan(0);
+        const sx = (chat.rows()[slash] ?? '').indexOf('/model');
+        await chat.press(...drag({ x: sx, y: slash }, { x: sx + 30, y: slash }));
+        expect(chat.term.screen.clipboard).toEqual([]);
+      });
+
       it('should leave the header out of what a drag copies', async () => {
         const chat = await mount(root, { mouse: true, rows: 24 });
         await chat.press(...drag({ x: 0, y: 0 }, { x: 30, y: 0 }));

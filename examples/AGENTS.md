@@ -2746,11 +2746,14 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   and a stray or shift-led release write nothing; the decision is under "Selection and the
   clipboard" in `packages/sigil/src/input/AGENTS.md`.
   **`keys: false`**, because `enableSelection()` would otherwise bind Shift-arrow and the
-  line editor has the focus. **`selectable={false}` is on the header** and nothing else of the
-  chat's own, because a drag from the transcript up to the line crossed it and a copy of
-  `chat sigil-mini scrolled up: PageDown follows` is clearly wrong; the footer hint under the
-  line is the `Repl`'s and is a string, which cannot be marked from here, and the scrollbar is
-  a `raw`, which is not selectable by default. **A wheel notch does not clear the highlight**:
+  line editor has the focus. **`selectable={false}` is on the header and on the key hint
+  under the line** and nothing else of the chat's own, because a drag from the transcript
+  across them would copy `chat sigil-mini scrolled up: PageDown follows` and `Enter send, Alt-Enter new line, ...`, which is clearly wrong. The hint is one `text` element
+  whose text the `footer` callback sets and returns, rather than the string `Repl` would have
+  made one from: a string is drawn as a text with `class: 'sigil-repl-footer-text sigil-muted'`,
+  and an element is the only way to add `selectable: false`, so the classes are repeated here and
+  the footer looks as it did. Returning the same element each time is what `Repl` treats as no
+  change. The scrollbar is a `raw`, which is not selectable by default. **A wheel notch does not clear the highlight**:
   the scroll box stops the event before the router's handlers hear it, so the highlight stays
   over cells the text has scrolled out from under, until the next click. The copy was made on
   release, so what is on the clipboard is right and only the picture is stale; clearing it
