@@ -765,8 +765,8 @@ the entry it belongs to.
   it deeper than layout allows, and its own per-level cost was not measured (it is
   the walk SIG-392 is changing). Building a deep tree bottom-up has no limit at all
   (100,000 levels is fine), and building one top-down by appending to each new
-  leaf is not a stack problem but is quadratic: 5,000 levels took 0.15 s and 20,000
-  took 46 s.
+  leaf was not a stack problem but was quadratic: 5,000 levels took 0.15 s and 20,000
+  took 46 s. Both are settled by SIG-776 below, along with the style walk.
 
   **Converting layout to iteration is refused.** `measure()` and `layoutNode()` are
   mutually recursive through the cache, `wrapIntoLines()`, `resolveFlexible()` and
@@ -780,10 +780,61 @@ the entry it belongs to.
   too deeply to lay out`. Only a `RangeError` whose message names a call stack is
   rewritten; any other goes through as it was. A caller's `measure` callback that
   recurses without end is a stack overflow too and is relabelled, with the original
-  as its `cause` and a sentence in the message that says so. It costs one `try` on the way in and nothing measurable. What it does not
-  cover is the style walk: `renderToString()` of a tree deep enough to overflow
-  `settleStyles()` before layout is reached still throws the bare engine message,
-  and that walk is in `element/paint.ts`, which is not this file's to change.
+  as its `cause` and a sentence in the message that says so. It costs one `try` on the way in and nothing measurable. The style walk it did not
+  cover was the one that gave out first, and SIG-776 made it a loop, so a tree too
+  deep for layout now says so at any depth.
+
+- **A walk that runs before layout is a loop, and the ones after it are not, because
+  layout is the limit that matters (SIG-776).** What a frame does to a deep tree,
+  in order, with where each recursive walk gave out on Node 24.18 at its default
+  stack of 984 KB -- a chain of single-child boxes, one fresh process per
+  measurement, "cold" being the first call and "warm" being after 3,000 calls at
+  depth 200, which is the range the entry above gives for layout because the
+  engine's optimized frames are smaller:
+
+  | walk                                                                  | cold  | warm   | now                     |
+  | --------------------------------------------------------------------- | ----- | ------ | ----------------------- |
+  | `Restyler.update()`, which `settleStyles()` runs first in every frame | 3,866 | 6,161  | a loop                  |
+  | `Element#adopt()`, on attaching or detaching a subtree in a `Tree`    | 5,134 | 12,411 | a loop                  |
+  | `Restyler`'s `touchClasses()` and `touchChildren()`                   | 5,134 | 12,411 | a loop                  |
+  | `Restyler.forget()` and `Animator.forget()`                           | 5,134 | 12,411 | a loop                  |
+  | `layoutTree()`, `measureSubtree()`                                    | 625   | 1,241  | a clear error (SIG-393) |
+  | `paint()`                                                             | 4,768 | 7,723  | recursive, after layout |
+  | `selectableAt()`                                                      | 4,426 | 7,723  | recursive, after layout |
+  | `hitTest()`                                                           | 6,600 | 8,846  | recursive, after layout |
+
+  The first four are the walks a deep tree meets without layout having said
+  anything, and the first mattered most: a frame settles styles before it lays out,
+  so the clear error was reachable only for trees between 625 and 3,866 levels, and
+  a deeper one died in the style walk with the engine's own message.
+  Each of the four is now an explicit stack and is measured at 100,000 levels, in order --
+  children pushed last to first so they pop in document order, which is what a
+  child's inherited style reading its parent's resolved one depends on. The last
+  three are recursive on purpose: each runs on a laid-out tree, a tree that deep
+  was refused by layout first (625 cold, 1,241 warm against 4,426 and up), and
+  converting them would buy a depth no frame reaches. `arrange()`'s own walk and
+  `arrangedExtent()` are the same case and could not be isolated, since layout runs
+  before either. What this does **not** cover is outside `src/element` and
+  `src/style`: the focus ring's walk in `input/index.ts` and the renderer's, which
+  is the owner tree's `disposeOwner()` and the component calls that nest it -- the
+  same shape of limit, reached only through components nested that deep, and
+  measured by nobody.
+
+  **Building one level at a time was quadratic because `insertBefore()` asked
+  whether the child contained its new parent, which is a walk to the root.**
+  `contains()` climbs from the parent through every ancestor, so appending to the
+  previous leaf walked a chain as long as the tree. A childless element contains
+  nothing but itself, so the walk is only made for a child that has children:
+  building a chain went from 48 ms to 3 ms at 5,000 levels and from 1,490 ms to 9 ms
+  at 20,000, and 100,000 take 30 ms, which is linear. The ticket's 46 s at 20,000
+  did not reproduce here; the shape is the same, quadratic in the depth, and it is
+  the only walk in an append that is. What is left is an
+  append of a **subtree** at a deep point, which still climbs: it is asked of each
+  element once per append and is linear in the depth of the parent, not the tree.
+  `should not walk the ancestors to append a childless element` counts calls to
+  `contains()` rather than timing anything, and also counts the one it must still
+  make. See `test/element/element.test.ts`, `test/style/invalidate.test.ts` and
+  `test/style/animate.test.ts`.
 
 ### Out of flow, paint order, and clipping
 

@@ -927,3 +927,50 @@ describe('a focus-within change', () => {
     expect(cascade.reaches('focus')).toBe(false);
   });
 });
+
+describe('a tree too deep to recurse over', () => {
+  // far past where a call per level gives out -- about 3,900 levels for the update walk
+  // in a fresh process and about 12,000 once warm -- so each test fails with a
+  // `RangeError` if its walk recurses, however the engine has warmed (SIG-776)
+  const DEPTH = 30_000;
+
+  /** A chain built bottom-up, which has no recursion of its own to run out of. */
+  function chain(): { leaf: Node; root: Node } {
+    const leaf = el('box.leaf');
+    let root = leaf;
+    for (let level = 1; level < DEPTH; level++) {
+      root = el('box', [root]);
+    }
+    return { leaf, root };
+  }
+
+  it('should resolve every level of it in one update', () => {
+    const { leaf, root } = chain();
+    const restyler = new Restyler(new Cascade([]));
+
+    const update = restyler.update(as(root));
+
+    expect(update.settled.size).toBe(DEPTH);
+    expect(restyler.styleOf(as(leaf))).toBeDefined();
+  });
+
+  it('should mark every level of a subtree a class change reaches', () => {
+    const { root } = chain();
+    const restyler = new Restyler(new Cascade([]), { incremental: true });
+    restyler.update(as(root));
+
+    restyler.touchClasses(as(root));
+
+    expect(restyler.update(as(root)).settled.size).toBe(DEPTH);
+  });
+
+  it('should forget every level of a subtree that was unmounted', () => {
+    const { leaf, root } = chain();
+    const restyler = new Restyler(new Cascade([]));
+    restyler.update(as(root));
+
+    restyler.forget(as(root));
+
+    expect(restyler.styleOf(as(leaf))).toBeUndefined();
+  });
+});
