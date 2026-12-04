@@ -160,7 +160,7 @@ export interface TextAreaProps {
    * instead -- for the languages it says it can read -- so an edit lexes the lines
    * it changed and as many after them as it takes to reach one that ends in the
    * state it ended in before, and not the whole value. `highlightCode()` does for
-   * JavaScript, TypeScript, JSON, YAML and a diff.
+   * JavaScript, TypeScript, JSON, the shell, YAML and a diff.
    */
   highlight?: Highlighter;
   /**

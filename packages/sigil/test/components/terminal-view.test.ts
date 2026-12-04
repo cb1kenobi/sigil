@@ -250,6 +250,32 @@ describe('TerminalView', () => {
     expect(m.term.viewport[0]).toBe(String.fromCodePoint(0x4e2d, 0x6587));
   });
 
+  it('should draw an underline cursor on a cell that is already underlined', async () => {
+    const m = await mount({ colorLevel: 1 });
+    // underlined text, then the underline shape, then the cursor back on the first cell
+    await m.write('\x1b[4mab\x1b[0m\x1b[4 q\x1b[1;1H');
+    const from = m.term.output.length;
+    await m.focus();
+
+    // the underline was there already and adds nothing, so the cell is inverted instead
+    // any SGR that carries a 7, by itself or among others, with the escape taken off
+    expect(m.term.output.slice(from).replaceAll('\x1b', '')).toMatch(
+      /\[(?:[0-9;]*;)?7(?:;[0-9;]*)?m/
+    );
+  });
+
+  it('should still draw a bar cursor on an inverted cell, as the cell without its inverse', async () => {
+    const m = await mount({ colorLevel: 1 });
+    await m.write('\x1b[7mab\x1b[0m\x1b[6 q\x1b[1;2H');
+    const from = m.term.output.length;
+    await m.focus();
+
+    // flipped rather than set: the one cell the cursor is on is drawn plainly among inverted ones
+    const drawn = m.term.output.slice(from);
+    expect(drawn).not.toBe('');
+    expect(drawn).not.toContain('\x1b[7m');
+  });
+
   it('should stand a cursor out of a screen drawn in reverse video', async () => {
     const m = await mount({ colorLevel: 1 });
     await m.write('ab\x1b[?5h');
@@ -313,6 +339,111 @@ describe('TerminalView', () => {
     await m.press('\x1b[<4;5;3M', '\x1b[<4;5;3m');
 
     expect(m.sent).toEqual([]);
+  });
+
+  describe('synchronized output', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should hold the repaint while a program is in the middle of a frame, and draw it whole', async () => {
+      const m = await mount();
+      await m.write('one');
+      expect(m.term.viewport[0]).toBe('one');
+
+      await m.write('\x1b[?2026h\x1b[H\x1b[2Jtw');
+      expect(m.term.viewport[0]).toBe('one');
+      await m.write('o');
+      expect(m.term.viewport[0]).toBe('one');
+      await m.write('\x1b[?2026l');
+      expect(m.term.viewport[0]).toBe('two');
+    });
+
+    it('should draw a frame that was begun and ended in one write', async () => {
+      const m = await mount();
+      await m.write('\x1b[?2026h\x1b[2Jframe\x1b[?2026l');
+
+      expect(m.term.viewport[0]).toBe('frame');
+    });
+
+    it('should draw the frame as it stands after a second, so a program that never ends it cannot freeze the view', async () => {
+      const m = await mount();
+      await m.write('one');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await m.write('\x1b[?2026h\x1b[H\x1b[2Jtwo');
+      vi.advanceTimersByTime(999);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('one');
+
+      vi.advanceTimersByTime(1);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('two');
+
+      // the mode is still set, and the rest of that frame is not held again
+      await m.write('three');
+      expect(m.term.viewport[0]).toBe('twothree');
+
+      // a program that ends the frame and begins another is held again
+      await m.write('\x1b[?2026l');
+      await m.write('\x1b[?2026h\x1b[H\x1b[2Jfour');
+      expect(m.term.viewport[0]).toBe('twothree');
+    });
+
+    it('should still paint once a second when every write ends a frame and begins the next', async () => {
+      const m = await mount();
+      await m.write('one');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await m.write('\x1b[?2026h\x1b[H\x1b[2JF0');
+      const seen = new Set<string>();
+      for (let i = 1; i <= 30; i++) {
+        vi.advanceTimersByTime(100);
+        await m.write(`\x1b[?2026l\x1b[?2026h\x1b[H\x1b[2JF${i}`);
+        seen.add(m.term.viewport[0]);
+      }
+
+      expect(seen.size).toBeGreaterThan(2);
+    });
+
+    it('should paint a frame that began in the write that ended the last one when the second is up', async () => {
+      const m = await mount();
+      await m.write('one');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await m.write('\x1b[?2026h\x1b[H\x1b[2JA');
+      vi.advanceTimersByTime(900);
+      await m.write('\x1b[?2026l\x1b[?2026h\x1b[H\x1b[2JB');
+      expect(m.term.viewport[0]).toBe('one');
+
+      // the second counts from the first frame, and what is shown is the frame as it stands
+      vi.advanceTimersByTime(100);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('B');
+    });
+
+    it('should hold a frame begun after one that timed out, though no write left the mode reset', async () => {
+      const m = await mount();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await m.write('\x1b[?2026h\x1b[H\x1b[2JA');
+      vi.advanceTimersByTime(1000);
+      await frame(m.app);
+      expect(m.term.viewport[0]).toBe('A');
+
+      await m.write('\x1b[?2026l\x1b[?2026h\x1b[H\x1b[2JB');
+      expect(m.term.viewport[0]).toBe('A');
+    });
+
+    it('should not let a timer outlive the view', () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const vt = createEmulator();
+
+      createRoot((dispose) => {
+        TerminalView({ emulator: vt });
+        vt.write('\x1b[?2026hx');
+        expect(vi.getTimerCount()).toBe(1);
+        dispose();
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   it('should refuse a hook of its own in the props, which it would replace', () => {

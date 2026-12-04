@@ -1,7 +1,7 @@
 import { createHistory, replHistoryFile } from '../../src/components/repl-history.js';
 import { tempDir } from '../temp.js';
 import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /** A history file in a directory of its own. */
@@ -324,5 +324,53 @@ describe('createHistory() over a file', () => {
         history.sync();
       }).not.toThrow();
     });
+  });
+});
+
+describe('createHistory() and the files a dead process left', () => {
+  /** A staged token file as `locked()` names one, `age` ms old. */
+  function stray(file: string, token: string, age: number): string {
+    const path = `${file}.${token}.tmp`;
+    writeFileSync(path, token);
+    const then = new Date(Date.now() - age);
+    utimesSync(path, then, then);
+    return path;
+  }
+
+  it('should remove a staged token file from a dead process on load, and leave a fresh one (SIG-780)', () => {
+    const file = fileIn('sigil-history-sweep-');
+    const old = stray(file, '4242.abc123def456', 60_000);
+    const fresh = stray(file, '4243.def456ghi789', 100);
+
+    createHistory({ file });
+
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
+  });
+
+  it('should touch nothing that is not one of its own token files', () => {
+    const file = fileIn('sigil-history-sweep-other-');
+    const other = `${file}.other`;
+    const lookalike = `${file}.4242.abc123def456.bak`;
+    const unrelated = join(dirname(file), 'history2.4242.abc123def456.tmp');
+    const backup = `${file}.2024.backup.tmp`;
+    const named = `${file}.not-a-token.tmp`;
+    for (const path of [other, lookalike, unrelated, named, backup]) {
+      writeFileSync(path, 'x');
+      const then = new Date(Date.now() - 60_000);
+      utimesSync(path, then, then);
+    }
+
+    createHistory({ file });
+
+    for (const path of [other, lookalike, unrelated, named, backup]) {
+      expect(existsSync(path), basename(path)).toBe(true);
+    }
+  });
+
+  it('should load whether or not the directory exists', () => {
+    const file = join(tempDir('sigil-history-sweep-none-'), 'missing', 'history');
+
+    expect(createHistory({ file }).entries).toEqual([]);
   });
 });

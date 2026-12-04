@@ -125,7 +125,7 @@ function repository(): { dir: string; env: Record<string, string | undefined> } 
     writeFileSync(join(dir, path), text);
   };
 
-  git(undefined, 'init', '-q');
+  git(undefined, 'init', '-q', '--object-format=sha1');
   write('README.md', README);
   write('package.json', '{\n  "name": "larkspur",\n  "type": "module"\n}\n');
   git(undefined, 'add', '.');
@@ -190,6 +190,7 @@ export const gitClient: Script = {
     // a file that is not tracked yet
     await rec.press('1', KEYS.down, KEYS.space);
     await rec.hold(1500);
+    rec.poster();
     // the commit message is written in a dialog, and Ctrl-S commits
     await rec.press('c');
     await rec.hold(800);

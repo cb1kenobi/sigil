@@ -1,4 +1,4 @@
-import { readCast, writeCast } from './recordings/cast.ts';
+import { POSTER, readCast, writeCast } from './recordings/cast.ts';
 import { EXAMPLES } from './recordings/examples.ts';
 import { SCRIPTS } from './recordings/index.ts';
 import { record } from './recordings/recorder.ts';
@@ -65,6 +65,18 @@ describe('a cast', () => {
     expect(cast).toContain('\\u200d');
     expect(readCast(cast).events).toEqual([[1.5, 'o', text]]);
   });
+
+  it('should write a marker as an event that writes nothing, and read it back as one', () => {
+    const cast = writeCast({ columns: 10, rows: 2, title: 't' }, [
+      { at: 500, text: 'a' },
+      { at: 500, kind: 'm', text: POSTER },
+    ]);
+
+    expect(readCast(cast).events).toEqual([
+      [0.5, 'o', 'a'],
+      [0.5, 'm', POSTER],
+    ]);
+  });
 });
 
 describe('the recordings of the examples', () => {
@@ -102,10 +114,12 @@ describe('the recordings of the examples', () => {
         expect(events.length).toBeGreaterThan(5);
         let last = 0;
         for (const [at, kind, text] of events) {
-          expect(kind).toBe('o');
+          expect(['m', 'o']).toContain(kind);
           expect(at).toBeGreaterThanOrEqual(last);
           last = at;
-          screen.write(text);
+          if (kind === 'o') {
+            screen.write(text);
+          }
         }
         expect(screen.alternate).toBe(!script.inline);
         expect(screen.viewport.filter((row) => row !== '').length).toBeGreaterThan(5);
@@ -147,6 +161,17 @@ describe('the recordings of the examples', () => {
         expect(text, `${name} holds a path under the temp directory`).not.toMatch(
           /sigil-recording|\/var\/folders|\/private\/tmp|\/tmp\/|AppData/
         );
+      }
+    });
+
+    it('should mark its poster once, which is how the gallery picks the frame it shows first', () => {
+      for (const { name, text } of files) {
+        const markers = readCast(text).events.filter(([, kind]) => kind === 'm');
+
+        expect(
+          markers.map(([, , label]) => label),
+          name
+        ).toEqual([POSTER]);
       }
     });
 

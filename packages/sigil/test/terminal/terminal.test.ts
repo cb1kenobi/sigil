@@ -11,7 +11,11 @@ import {
   ENABLE_MOUSE_BUTTONS,
   ENABLE_MOUSE_MOTION,
   ENABLE_MOUSE_SGR,
+  ENTER_ALT_SCREEN,
   HIDE_CURSOR,
+  LEAVE_ALT_SCREEN,
+  POP_KEYBOARD_FLAGS,
+  PUSH_KEYBOARD_FLAGS,
   SHOW_CURSOR,
 } from '../../src/terminal/sequences.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -671,6 +675,156 @@ describe('createTerminal()', () => {
 
       term.disableMouse();
       expect(proc.listenerCount('exit')).to.equal(0);
+    });
+  });
+
+  describe('the keyboard protocol (SIG-854)', () => {
+    it('should push one flag, and pop it again', () => {
+      const { stdout, term } = setup();
+
+      expect(term.enableKeyboardProtocol()).to.equal(true);
+      expect(term.keyboardProtocol).to.equal(true);
+      expect(stdout.output).to.equal(PUSH_KEYBOARD_FLAGS);
+
+      term.disableKeyboardProtocol();
+      expect(term.keyboardProtocol).to.equal(false);
+      expect(stdout.output).to.equal(PUSH_KEYBOARD_FLAGS + POP_KEYBOARD_FLAGS);
+    });
+
+    it('should report only the call that turned it on', () => {
+      const { stdout, term } = setup();
+
+      expect(term.enableKeyboardProtocol()).to.equal(true);
+      // a second push would need a second pop, and the caller told `true` is the
+      // one that owes it
+      expect(term.enableKeyboardProtocol()).to.equal(false);
+      expect(stdout.output).to.equal(PUSH_KEYBOARD_FLAGS);
+    });
+
+    it('should do nothing when this is not a terminal, and pop nothing nobody pushed', () => {
+      const plain = createTerminal({ env: {}, isTTY: false, stdout: createStream() as never });
+      expect(plain.enableKeyboardProtocol()).to.equal(false);
+
+      // a pop with nothing pushed would take a mode off the stack that somebody
+      // else put there
+      const { stdout, term } = setup();
+      term.disableKeyboardProtocol();
+      expect(stdout.output).to.equal('');
+    });
+
+    it('should pop on restore, which is what a signal and a crash reach', () => {
+      // a shell left with this pushed sends Ctrl-C as `CSI 99 ; 5 u`, and a line
+      // discipline that never sees a `0x03` never raises SIGINT
+      const { proc, stdout, term } = setup();
+
+      term.enableKeyboardProtocol();
+      expect(proc.listenerCount('exit')).to.equal(1);
+
+      term.restore();
+      expect(stdout.output).to.equal(PUSH_KEYBOARD_FLAGS + POP_KEYBOARD_FLAGS);
+      expect(proc.listenerCount('exit')).to.equal(0);
+    });
+
+    it('should pop a mode pushed on the alternate screen before leaving it', () => {
+      // each screen has a stack of its own: a pop written after the switch back
+      // would take an entry off the main screen's stack and leave this one pushed
+      const { stdout, term } = setup();
+
+      term.enterAltScreen();
+      term.enableKeyboardProtocol();
+      term.restore();
+
+      expect(stdout.output).to.equal(
+        ENTER_ALT_SCREEN + PUSH_KEYBOARD_FLAGS + POP_KEYBOARD_FLAGS + LEAVE_ALT_SCREEN
+      );
+    });
+
+    it('should pop a mode pushed on the main screen after leaving the alternate one', () => {
+      const { stdout, term } = setup();
+
+      term.enableKeyboardProtocol();
+      term.enterAltScreen();
+      term.restore();
+
+      // pushed on the alternate screen as well, which has a stack of its own
+      expect(stdout.output).to.equal(
+        PUSH_KEYBOARD_FLAGS +
+          ENTER_ALT_SCREEN +
+          PUSH_KEYBOARD_FLAGS +
+          POP_KEYBOARD_FLAGS +
+          LEAVE_ALT_SCREEN +
+          POP_KEYBOARD_FLAGS
+      );
+    });
+
+    it('should pop a mode when the alternate screen goes, and write nothing for the main one', () => {
+      // each screen has a stack of its own. What was asked for is still asked for, and
+      // taking it back afterwards has nothing left to pop
+      const { stdout, term } = setup();
+
+      term.enterAltScreen();
+      term.enableKeyboardProtocol();
+      term.leaveAltScreen();
+      expect(term.keyboardProtocol).to.equal(true);
+      term.disableKeyboardProtocol();
+
+      expect(stdout.output).to.equal(
+        ENTER_ALT_SCREEN + PUSH_KEYBOARD_FLAGS + POP_KEYBOARD_FLAGS + LEAVE_ALT_SCREEN
+      );
+    });
+
+    // a caller that leaves the alternate screen and enters it again -- a `runApp()`
+    // canvas does not, an evicted one stays on the main screen -- would otherwise find
+    // the new screen's stack empty and Shift-Enter quietly Enter from then on
+    it('should push again on an alternate screen that is entered again', () => {
+      const { stdout, term } = setup();
+
+      term.enterAltScreen();
+      term.enableKeyboardProtocol();
+      term.leaveAltScreen();
+      term.enterAltScreen();
+      term.restore();
+
+      expect(stdout.output).to.equal(
+        ENTER_ALT_SCREEN +
+          PUSH_KEYBOARD_FLAGS +
+          POP_KEYBOARD_FLAGS +
+          LEAVE_ALT_SCREEN +
+          ENTER_ALT_SCREEN +
+          PUSH_KEYBOARD_FLAGS +
+          POP_KEYBOARD_FLAGS +
+          LEAVE_ALT_SCREEN
+      );
+    });
+
+    it('should push onto an alternate screen entered while it is asked for', () => {
+      const { stdout, term } = setup();
+
+      term.enableKeyboardProtocol();
+      term.enterAltScreen();
+
+      expect(stdout.output).to.equal(PUSH_KEYBOARD_FLAGS + ENTER_ALT_SCREEN + PUSH_KEYBOARD_FLAGS);
+    });
+
+    it('should pay a pop it owes the main screen when the alternate one is left', () => {
+      // asked for on the main screen and taken back while the alternate one is up: the
+      // pop cannot be written there, so it waits -- and the leave is where it is paid,
+      // rather than at exit with a child spawned in between
+      const { stdout, term } = setup();
+
+      term.enableKeyboardProtocol();
+      term.enterAltScreen();
+      term.disableKeyboardProtocol();
+      term.leaveAltScreen();
+
+      expect(stdout.output).to.equal(
+        PUSH_KEYBOARD_FLAGS +
+          ENTER_ALT_SCREEN +
+          PUSH_KEYBOARD_FLAGS +
+          POP_KEYBOARD_FLAGS +
+          LEAVE_ALT_SCREEN +
+          POP_KEYBOARD_FLAGS
+      );
     });
   });
 

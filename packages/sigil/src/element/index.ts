@@ -148,7 +148,7 @@ export interface RawOptions {
  * lets either be tested without the other.
  */
 export interface Marks {
-  /** Elements whose class, id or state changed: a re-match of the subtree and its siblings. */
+  /** Elements whose class, id or state changed: a re-match of the subtree, and of its siblings where a sheet has `+` or `~`. */
   classes: Set<Element>;
   /**
    * Elements whose `focus-within` turned on or off because the focus moved into
@@ -678,7 +678,10 @@ export class Element implements LayoutNode {
    * @throws If the child is the root of a tree: a root is not moved into another element.
    */
   insertBefore(child: Element, before: Element | undefined): this {
-    if (child === this || child.contains(this)) {
+    // a childless element contains nothing but itself, so the walk up from
+    // `this` -- one step per ancestor, which made building a tree one level at a
+    // time quadratic (SIG-776) -- is only asked for a child that has children
+    if (child === this || (child.#children.length > 0 && child.contains(this))) {
       throw new Error('An element cannot contain itself');
     }
     if (this.type !== 'box') {
@@ -1386,14 +1389,26 @@ export class Element implements LayoutNode {
     return flipped;
   }
 
-  /** Carries tree membership down a subtree as it is attached or detached. */
+  /**
+   * Carries tree membership down a subtree as it is attached or detached.
+   *
+   * A loop rather than a recursion, so a subtree is as deep as memory allows: it
+   * overflowed the stack at about 5,000 levels, and only once the subtree was
+   * attached to a `Tree` (SIG-776). A subtree already in `tree` is not entered,
+   * which is what stops a re-attach walking what it already did.
+   */
   #adopt(tree: TreeImpl | undefined): void {
     if (this.#tree === tree) {
       return;
     }
-    this.#tree = tree;
-    for (const child of this.#children) {
-      child.#adopt(tree);
+    const stack: Element[] = [this];
+    for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
+      element.#tree = tree;
+      for (const child of element.#children) {
+        if (child.#tree !== tree) {
+          stack.push(child);
+        }
+      }
     }
   }
 

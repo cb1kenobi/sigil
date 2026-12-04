@@ -54,6 +54,7 @@ export const logBrowser: Script = {
     // a line up stops following; End starts again
     await rec.press(KEYS.up, KEYS.up, KEYS.up);
     await rec.hold(1200);
+    rec.poster();
     await rec.press(KEYS.end);
     await rec.hold(800);
     await rec.press('&');

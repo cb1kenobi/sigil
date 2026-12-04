@@ -32,7 +32,7 @@
  * -- so frames coalesce to `frameMs`, thirty a second by default.
  */
 
-import { type ColorLevel, supportsColor } from '../ansi/index.js';
+import type { ColorLevel } from '../ansi/index.js';
 import {
   type CanvasBackend,
   createInlineCanvas,
@@ -41,8 +41,6 @@ import {
   selectionText,
 } from '../canvas/index.js';
 import {
-  arrange,
-  arrangedExtent,
   createTree,
   type Element,
   paint,
@@ -52,36 +50,28 @@ import {
   type Tree,
 } from '../element/index.js';
 import { errorHandler as defaultErrorHandler } from '../error-handler.js';
-// `capabilities.js` rather than `input/index.js`, and the difference is the whole
-// startup argument: that module's only runtime import is the `ESC` byte, while the
-// router would drag the focus ring and the key decoder into every renderer bundle
-import {
-  type Capabilities,
-  detectCapabilities,
-  type DetectOptions,
-  readCapabilities,
-} from '../input/capabilities.js';
+import type { Capabilities, DetectOptions } from '../input/capabilities.js';
 import type { InputRouter } from '../input/index.js';
-import { measureSubtree } from '../layout/index.js';
-import { handOver, reportBoth } from '../signals/effect.js';
+import { handOver } from '../signals/effect.js';
 import { createEffects, type Effects, untrack } from '../signals/index.js';
-import { raise } from '../signals/raise.js';
 import {
   type AnimationFrame,
   Animator,
   Cascade,
   type ColorScheme,
-  forcedScheme,
   type ReducedMotion,
-  resolveMotion,
   Restyler,
   type StyleTarget,
-  schemeFromTerminalEnv,
 } from '../style/index.js';
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
 import { errorMessage } from '../util/error-message.js';
 import { hearTimersOn } from '../util/timed.js';
+import { createFrameStats } from './frame-stats.js';
+import { createFrameTimer } from './frame-timer.js';
+import { createLayoutPass } from './layout-pass.js';
+import { createMedia } from './media.js';
 import { createHeldRoot, disposeOwner, drainMounts, getOwner, type Owner } from './owner.js';
+import { createReporter } from './reporter.js';
 
 export { For, type ForProps, Show, type ShowProps } from './control.js';
 export { timed } from '../util/timed.js';
@@ -655,121 +645,8 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
   const animator = new Animator<Element>(cascade);
   const onError = opts.onError ?? ((error: unknown) => defaultErrorHandler(error));
 
-  /**
-   * What the media queries are asked about: the screen.
-   *
-   * The terminal's size rather than the canvas's, and the difference matters in
-   * exactly one case, which is the one that would otherwise be a loop. An
-   * auto-height canvas is as tall as its content, so resolving
-   * `@media (min-height: 10)` against it would let a style decide a height that
-   * decides that style. A query means "how much screen is there", which has an
-   * answer that nothing in the frame can move.
-   */
-  /**
-   * What a capability reply refined, kept so that a resize does not undo it.
-   *
-   * `readMedia()` rebuilds the whole context from scratch on every resize, so a
-   * level the terminal told us about has to live somewhere that survives that --
-   * otherwise the refinement lasts exactly until the window changes by a column.
-   *
-   * It sits *above* `opts.colorLevel` rather than below it, and that took a
-   * second look. A caller that names a level reads like a caller who has decided,
-   * and `mountLive()` shows why it is not: every built-in passes
-   * `opts.colorLevel ?? ansi.level`, which is the environment's own guess wearing
-   * the caller's clothes -- so treating a named level as final would mean no
-   * spinner, prompt or table could ever be refined. What actually needs
-   * protecting is a level of *zero*, which is what `NO_COLOR` and a pipe produce,
-   * and `refineColorLevel()` protects it by refusing to raise off that floor
-   * rather than by anything here.
-   *
-   * **Which callers' levels are final** is therefore the caller's to say, with
-   * `opts.pinColorLevel`: `runApp()` pins one the app named, because nothing fills
-   * that in on an app's behalf, and `mountLive()` does not, because it does. The
-   * pinned level is still not read here -- `detect()` just never records a
-   * refinement over it, so `refined.colorLevel` stays unset and the chain in
-   * `readMedia()` falls through to `opts.colorLevel`.
-   */
-  let refined: { colorLevel?: ColorLevel; colorScheme?: ColorScheme } = {};
-
-  /**
-   * What the app chose with `setColorScheme()`, above every other source.
-   *
-   * Its own variable rather than a write to `opts.colorScheme`, so that `undefined`
-   * has somewhere to go back to: the option is the app's decision at mount and
-   * this is its decision since, and clearing the second must leave the first.
-   */
-  let chosen: ColorScheme | undefined;
-
-  /**
-   * The scheme, from the most specific source that has an answer.
-   *
-   * A function rather than an expression inside `readMedia()` because `detect()`
-   * has to ask it twice -- before and after recording a reply -- to know whether
-   * the reply changed anything. Two copies of a five-term chain is two chains to
-   * keep in agreement.
-   */
-  function scheme(): ColorScheme {
-    return (
-      chosen ??
-      opts.colorScheme ??
-      forcedScheme() ??
-      refined.colorScheme ??
-      schemeFromTerminalEnv() ??
-      'dark'
-    );
-  }
-
-  /**
-   * Whether anything should move.
-   *
-   * The three-source chain is `resolveMotion()`'s rather than this function's,
-   * because `resolveOutput()` needs the same answer *before* a renderer exists
-   * and two copies of one chain is two chains to keep in agreement. What is
-   * left here is the one term only the renderer knows: `closed` is in it for the
-   * reason `isTTY` is -- a terminal whose stream has gone is no more a screen
-   * than a pipe is.
-   */
-  function motion(): ReducedMotion {
-    return resolveMotion({
-      live: terminal.isTTY && !terminal.closed,
-      reducedMotion: opts.reducedMotion,
-    });
-  }
-
-  const readMedia = (): void => {
-    cascade.media = {
-      colorLevel: refined.colorLevel ?? opts.colorLevel ?? terminal.colorLevel ?? supportsColor(),
-      // and the scheme reads the other way round from the level, which is not an
-      // inconsistency: `opts.colorLevel` is what `mountLive()` fills with the
-      // environment's own guess, so a reply has to be able to beat it, while
-      // nothing fills `opts.colorScheme` except an app that means it.
-      //
-      // Four sources, and the order is "more specific knowledge about the same
-      // question" all the way down. An app that names one may be painting its own
-      // background, so it is stating a fact about its output rather than guessing
-      // at the terminal. `SIGIL_COLOR_SCHEME` is the user correcting the
-      // detection, so it beats the detection and not the app. A reply is the
-      // terminal itself. And `COLORFGBG` is what some terminal put in the
-      // environment once, which under tmux may not even be this one.
-      //
-      // Reading the two variables through one `schemeFromEnv()` put the reply
-      // *above* the user's override for a commit, because the override was inside
-      // the call that sat under `refined`
-      colorScheme: scheme(),
-      height: Math.max(1, terminal.height),
-      reducedMotion: motion(),
-      width: Math.max(1, terminal.width),
-    };
-  };
-  readMedia();
-
   let disposed = false;
   let failed = false;
-  let scheduled = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** When the pending timer is due, so that an earlier request can replace it. */
-  let dueAt = 0;
-  let last = 0;
   /** Whether the next frame lays out and paints whatever the marks said. */
   let full = true;
   let owner: Owner | undefined;
@@ -799,18 +676,6 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
   let repaint = false;
 
   /**
-   * Whether every frame records what it did, and where the last one's record is.
-   *
-   * The record is the *previous* frame's by construction: it is written at the
-   * bottom of `settle()`, so what a frame handler at the top of the next one is
-   * handed is the one before it.
-   */
-  const gatherStats = opts.gatherStats === true;
-  let stats: FrameStats | undefined;
-  let frames = 0;
-  /** The subtrees `stats` leaves out, which is what keeps a pane off its own report. */
-  const excluded = new Set<Element>();
-  /**
    * What is told at the top of each frame.
    *
    * Dispatched over a copy **and** a membership check, which are two rules and
@@ -833,45 +698,48 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     }
   }
 
+  // the pacing and the one timer, which is how a frame is asked for
+  const frameTimer = createFrameTimer({
+    clock,
+    frameMs,
+    live: () => !disposed && !failed,
+    run: runFrame,
+  });
+  const requestFrame = frameTimer.request;
+
+  const media = createMedia({
+    cascade,
+    // what a moved context implies, which is the renderer's to do: a full re-match,
+    // the animator, and a frame
+    changed() {
+      restyler.touchMedia();
+      // and the animator, because `prefers-reduced-motion` is one of the queries
+      // that moved: whether an animation runs is a live answer, and a running one
+      // that the preference now refuses has to stop asking for frames
+      animator.touchMedia(clock());
+      full = true;
+      requestFrame();
+    },
+    live: () => !disposed && !failed,
+    options: opts,
+    terminal,
+  });
+  const { publish: publishMedia, read: readMedia } = media;
+  readMedia();
+
   /**
-   * Asks for a frame, no sooner than the pacing allows and no later than `after`.
+   * What every frame records about itself, and the subtrees it leaves out.
    *
-   * `after` is what the animator's frame skip is spent through: a step animation
-   * whose next step is eighty milliseconds away sets one timer for eighty
-   * milliseconds rather than waking three times to find nothing quantized
-   * differently. A request that wants the frame *sooner* than one already
-   * pending replaces it, which is what keeps a keystroke from waiting out an
-   * animation's deadline -- so the scheduled time is tracked rather than only
-   * the fact of a timer.
-   *
-   * @param after - The earliest the frame may run, in milliseconds from now.
+   * The record is the *previous* frame's by construction: it is written at the
+   * bottom of `settle()`, so what a frame handler at the top of the next one is
+   * handed is the one before it.
    */
-  function requestFrame(after = 0): void {
-    if (disposed || failed) {
-      return;
-    }
-    const at = clock() + Math.max(after, Math.max(0, frameMs - (clock() - last)));
-    if (scheduled && dueAt <= at) {
-      return;
-    }
-    if (timer) {
-      clearTimeout(timer);
-    }
-    scheduled = true;
-    dueAt = at;
-    timer = setTimeout(
-      () => {
-        timer = undefined;
-        scheduled = false;
-        runFrame(true);
-      },
-      Math.max(0, at - clock())
-    );
-    // a frame pending is not a reason for a finished process to stay alive,
-    // which is the rule the spinner's own interval already followed. What keeps
-    // a real app running is stdin, not the loop that draws for it
-    timer.unref?.();
-  }
+  const frameStats = createFrameStats({
+    canvasStats: () => backend.canvas.stats,
+    clock,
+    gather: opts.gatherStats === true,
+    root: () => root,
+  });
 
   /**
    * Unmounts the tree and, for a `dispose()`, finishes the region.
@@ -918,11 +786,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
 
   /** The unmount half of `teardown()`, collecting what the app's code threw. */
   function unmount(thrown: unknown[]): void {
-    if (timer) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-    scheduled = false;
+    frameTimer.cancel();
     // whoever asked to be told, first: the tree is still whole and every owner
     // still mounted, so a handler can take its own part out of it. `disposed` is
     // already set, so a handler subscribed from in here is called at once rather
@@ -951,7 +815,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     // for it to be vacuous for exactly that reason, and it was deleted rather
     // than made to look load bearing
     frameHandlers.clear();
-    excluded.clear();
+    frameStats.clear();
     // the two unsubscribes belong to a terminal and a cascade the caller may
     // have passed, so one that throws is collected like a cleanup rather than
     // leaving the owner tree below undisposed
@@ -995,39 +859,8 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     return thrown;
   }
 
-  /**
-   * Hands each error to `onError`, every one whatever it did with the one before.
-   *
-   * @returns What `onError` threw, which the caller raises: an error handler that
-   *   throws is a bug in the app, and dropping it is the one answer that hides it.
-   */
-  function report(errors: readonly unknown[]): unknown[] {
-    const raised: unknown[] = [];
-    for (const error of errors) {
-      try {
-        onError(error);
-      } catch (thrown) {
-        raised.push(thrown);
-      }
-    }
-    return raised;
-  }
-
-  /** Raises what `onError` threw: itself if it threw once, an aggregate if more. */
-  function raiseThrown(raised: readonly unknown[]): void {
-    raise(raised, 'Errors thrown by onError');
-  }
-
-  /**
-   * What `onError` threw for each error `tell()` handed it this frame, and the error.
-   *
-   * Kept so that the frame it goes on to fail can say both: what was thrown is
-   * all `runFrame()` is handed, and the error it was reporting would be gone. A
-   * list rather than the last one, because several errors in one frame are each
-   * handed to `onError` whatever it did with the one before (SIG-682), and each
-   * throw it made is owed a report.
-   */
-  let told: { error: unknown; thrown: unknown }[] = [];
+  const reporter = createReporter(onError);
+  const { raiseThrown, reportOnTimer, report, tell, thrownBy, failTold } = reporter;
 
   /**
    * Ends the renderer over a failure, and reports it.
@@ -1061,126 +894,13 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     reportOnTimer(error, fromTold);
   }
 
-  /**
-   * Writes a failure from the frame timer by the default report.
-   *
-   * What `onError` threw for a frame handler's or a mount callback's error has
-   * already been through it, so it is said with the error it threw for and not
-   * handed back a second time.
-   *
-   * @param error - What the frame failed with.
-   * @param fromTold - Whether `error` is the first of what `told` holds.
-   */
-  function reportOnTimer(error: unknown, fromTold: boolean): void {
-    if (!fromTold) {
-      handOver(onError, error, 'Error in frame');
-      return;
-    }
-    for (const each of told) {
-      reportBoth('Error in frame', each.error, each.thrown);
-    }
-  }
-
-  /**
-   * What the frame failed with: all of what `onError` threw for this frame's errors
-   * when `error` is the first of them, and `error` alone when it is anything else.
-   *
-   * @param error - What the frame was failed with.
-   * @param fromTold - Whether it is, as `runFrame()` knows: `settle()` ends on the
-   *   first throw `told` holds whenever it holds one. Asked rather than inferred
-   *   from the value, which is `undefined` for a handler that throws nothing and
-   *   can equal an effect's failure when `onError` throws something shared.
-   */
-  function thrownBy(error: unknown, fromTold: boolean): unknown[] {
-    return fromTold ? told.map((each) => each.thrown) : [error];
-  }
-
-  /**
-   * Hands an error to `onError`, and remembers what it threw for it.
-   *
-   * A frame handler's or an `onMount` callback's throw is reported rather than
-   * raised, and what `onError` throws for it goes on to fail the frame -- where
-   * the failure is that throw, and the error it was given would be gone (SIG-674).
-   * It does not throw itself: the caller has more errors to hand over, and one
-   * that ended its loop is how the rest were lost (SIG-682). `failTold()` is what
-   * fails the frame, once they have all been heard.
-   *
-   * @param error - What a frame handler or a mount callback threw.
-   */
-  function tell(error: unknown): void {
-    try {
-      onError(error);
-    } catch (thrown) {
-      told.push({ error, thrown });
-    }
-  }
-
-  /** Fails the frame with what `onError` threw first, if it threw for anything. */
-  function failTold(): void {
-    if (told.length > 0) {
-      throw told[0]!.thrown;
-    }
-  }
-
-  /**
-   * What the last `layoutInto()` gave a size nothing has been told about.
-   *
-   * Lives across frames rather than per call because it is cleared where the
-   * collection begins -- at the top of `layoutInto()`, which is the layout and
-   * lays out twice for an auto-height canvas: clearing between those two would
-   * lose the first one's answer to the second one agreeing with it.
-   */
-  const resized = new Set<Element>();
-
-  function layoutInto(): void {
-    resized.clear();
-    if (!autoHeight && !autoWidth) {
-      arrange(root, { height: backend.height, width: backend.width }, resized);
-      return;
-    }
-
-    // measured rather than laid out and read back, which was the first answer and
-    // was wrong in the way that matters: a root with no declared height fills
-    // whatever it is given, so `box.height` after a pass at the screen's height
-    // is the screen's height -- two rows of content reserved twenty-three rows
-    // of terminal. `measureSubtree()` is what a node would ask for if it could
-    // have whatever it wanted, which is the question being asked here
-    const room = Math.max(1, terminal.height);
-    // a canvas that follows its content is measured at the screen, since that is
-    // the most it may have; one whose width is settled is measured at that
-    const offered = autoWidth ? Math.max(1, terminal.width) : backend.width;
-    const measured = measureSubtree(root, offered);
-    const width = autoWidth ? Math.min(offered, Math.max(1, measured.width)) : backend.width;
-
-    // and the height is asked again at the width the canvas is about to be,
-    // because the two are not independent: content that fits in eighty columns
-    // and is measured there wraps differently at the forty it came out as, and
-    // the height of a wrap that never happens is the wrong number of rows to
-    // reserve. One measure where the width did not move, since then the answer
-    // above already is the answer
-    const content = width === offered ? measured : measureSubtree(root, width);
-    const height = autoHeight ? Math.min(room, Math.max(1, content.height)) : backend.height;
-
-    if (width !== backend.width || height !== backend.height) {
-      backend.resize(width, height);
-    }
-
-    const result = arrange(root, { height: backend.height, width: backend.width }, resized);
-
-    // and laid out again where it reached further than it measured, which is the
-    // same second pass `renderToString()` takes and for the same reason: a row
-    // whose children flex is measured with each child offered the whole content
-    // box and placed with each given a share, so a question that wraps to two
-    // lines in the share it gets was one line in the room it was offered -- and
-    // the canvas reserved one row, with the second line clipped off the bottom
-    if (autoHeight) {
-      const used = Math.min(room, Math.max(1, arrangedExtent(result).height));
-      if (used > backend.height) {
-        backend.resize(backend.width, used);
-        arrange(root, { height: backend.height, width: backend.width }, resized);
-      }
-    }
-  }
+  const { layoutInto, resized } = createLayoutPass({
+    autoHeight,
+    autoWidth,
+    backend,
+    root: () => root,
+    terminal,
+  });
 
   /**
    * Hands what the tree recorded to the restyler and the animator.
@@ -1221,46 +941,6 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
   }
 
   /**
-   * Counts the tree and what moved in it, leaving out the excluded subtrees.
-   *
-   * One walk for both numbers rather than a walk for the count and an ancestor
-   * test for the filter, because that would be two readers of "is this excluded"
-   * and the day they disagree is the day a pane is half in its own report. Here
-   * the question is asked once per element, at the top of the walk, and an
-   * excluded element's descendants are simply never reached -- so the two answers
-   * cannot come apart.
-   *
-   * Allocates nothing per element: the stack is reused rather than a set of
-   * included elements being built, which is the difference between `O(elements)`
-   * of work and `O(elements)` of garbage on a frame of a ten-thousand-row list.
-   *
-   * @param layout - What the settle marked for layout.
-   * @param paint - What it marked for paint.
-   * @returns How many elements the tree holds and how many of them moved.
-   */
-  function countTree(
-    layout: ReadonlySet<StyleTarget>,
-    paint: ReadonlySet<StyleTarget>
-  ): { changed: number; elements: number } {
-    let changed = 0;
-    let elements = 0;
-    const stack: Element[] = [root];
-    for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
-      if (excluded.has(element)) {
-        continue;
-      }
-      elements++;
-      if (paint.has(element) || layout.has(element)) {
-        changed++;
-      }
-      for (const child of element.children) {
-        stack.push(child);
-      }
-    }
-    return { changed, elements };
-  }
-
-  /**
    * Tells whoever is watching that a frame is starting.
    *
    * At the top of the frame, before the flush, so that what a handler writes is
@@ -1277,7 +957,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
         continue;
       }
       try {
-        handler(stats);
+        handler(frameStats.current);
       } catch (error) {
         // reported rather than raised: this is an observer of the frame, and a
         // failing observer must not take the screen down. Raising would reach
@@ -1490,30 +1170,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     // 3a. and what the frame did, if anybody asked. Recorded here rather than
     //     handed to the handlers above, because none of these numbers existed
     //     when they ran: a frame reports on itself to the frame after it
-    frames++;
-    if (gatherStats) {
-      const counted = countTree(update.layout, update.paint);
-      const canvas = backend.canvas.stats;
-      stats = {
-        at: began,
-        // zero for a frame that painted nothing, rather than what the last one
-        // that did cost: the canvas's numbers describe its last `present()`,
-        // which for a frame that found nothing to paint is some earlier frame --
-        // so reading them straight through would report every quiet frame as
-        // having cost whatever the last busy one did
-        bytes: needPaint ? canvas.bytes : 0,
-        cells: needPaint ? canvas.cells : 0,
-        changed: counted.changed,
-        duration: clock() - worked,
-        elements: counted.elements,
-        frame: frames,
-        laidOut: needLayout,
-        painted: needPaint,
-        resolved: update.restyled,
-        styles: canvas.styles,
-        sweeps: canvas.sweeps,
-      };
-    }
+    frameStats.record({ at: began, laidOut: needLayout, painted: needPaint, update, worked });
 
     // 4. and a frame for the animation to carry on in, asked for *here* rather
     //    than by a timer of its own: nothing dirty still means no frame, and an
@@ -1542,17 +1199,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       // draw. The frame already running is the one that finishes this
       return;
     }
-    // whatever was pending is this frame: a frame asked for during mount, or by
-    // an effect between two `frame()` calls, would otherwise fire again with
-    // nothing to do -- and worse, `scheduled` left standing makes the *next*
-    // request a no-op, so a mutation made after this frame's `take()` waits for
-    // a timer that has already been consumed
-    if (timer) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-    scheduled = false;
-    last = clock();
+    frameTimer.begin();
     settling = true;
     try {
       // untracked, whole: `frame()` is called from wherever the caller is, and
@@ -1564,7 +1211,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       untrack(settle);
     } catch (error) {
       // `settle()` ends on the first throw `told` holds, whenever it holds one
-      const fromTold = told.length > 0;
+      const fromTold = reporter.heard();
       if (failed) {
         // what `onError` threw while `fail()` reported, on its way out of the
         // frame: the renderer has already failed, and handing this to `fail()`
@@ -1584,7 +1231,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       fail(error, onTimer, fromTold);
     } finally {
       settling = false;
-      told = [];
+      reporter.clear();
     }
   }
 
@@ -1673,126 +1320,18 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     publishMedia();
   });
 
-  /**
-   * Publishes a media-context change: a full re-match, a layout, a repaint.
-   *
-   * The same three things a resize does, through the same three calls, because a
-   * capability reply and a resize are the same kind of event -- the answer to a
-   * media query moved. Written once rather than twice for the reason this file
-   * already gives about two implementations of one thing: the day they part is
-   * the day a late reply restyles and a resize does not, or the other way round.
-   */
-  function publishMedia(): void {
-    readMedia();
-    restyler.touchMedia();
-    // and the animator, because `prefers-reduced-motion` is one of the queries
-    // that moved: whether an animation runs is a live answer, and a running one
-    // that the preference now refuses has to stop asking for frames
-    animator.touchMedia(clock());
-    full = true;
-    requestFrame();
-  }
-
-  function setColorScheme(next: ColorScheme | undefined): void {
-    if (disposed || failed) {
-      return;
-    }
-    // asked of the whole chain on both sides, for the reason `detect()` asks it
-    // twice: whether this is a *change* is a question about what the media
-    // context resolves to, and a scheme named over the one already in force, or
-    // cleared under one the chain agrees with, repaints nothing
-    const before = scheme();
-    chosen = next;
-    if (scheme() !== before) {
-      publishMedia();
-    }
-  }
-
-  async function detect(input: InputRouter, options: DetectOptions = {}): Promise<Capabilities> {
-    if (disposed || failed) {
-      // a probe against a renderer that has gone would write a query nothing
-      // will read the answer to, and then restyle a tree nobody is painting
-      return readCapabilities([]);
-    }
-
-    const found = await detectCapabilities(input, {
-      ...options,
-      // what the environment said, which is the floor a reply may raise and may
-      // not lower. Read here rather than in the probe, because this is where the
-      // question "what are we resolving at" already has an answer
-      colorLevel: options.colorLevel ?? (cascade.media.colorLevel as ColorLevel),
-    });
-
-    if (disposed || failed) {
-      return found;
-    }
-
-    // asked again against the level that is on screen *now* rather than only
-    // against the one captured before the await, and both halves are the
-    // invariant rather than tidiness. `> 0` because the floor may have moved
-    // while the probe was out -- a resize re-reads `NO_COLOR`, so a level that was
-    // 2 when the query went out can be 0 by the time it comes back, and
-    // `refineColorLevel()` only ever saw the old one. `>` because raise-only is
-    // the rule, and `!==` would let a reply lower a level a resize had raised
-    const level = cascade.media.colorLevel;
-    let moved = false;
-    if (
-      !(opts.pinColorLevel && opts.colorLevel !== undefined) &&
-      found.colorLevel !== undefined &&
-      level > 0 &&
-      found.colorLevel > level
-    ) {
-      refined = { ...refined, colorLevel: found.colorLevel };
-      moved = true;
-    }
-
-    // the scheme is the thing this was really built for, and it has no floor to
-    // protect: there is no "no scheme" the way there is a level of zero, and what
-    // the terminal says about its own background is better evidence than a
-    // possibly-stale `COLORFGBG` by definition.
-    //
-    // **Recorded whatever it says, including when it agrees with what is already on
-    // screen**, and that was the bug: a reply was only stored where it *differed*,
-    // so a terminal answering light while `COLORFGBG` already said light left
-    // nothing behind -- and the next resize, after that variable had gone or
-    // changed, fell through to `COLORFGBG` and then to dark over a terminal that
-    // had told us the answer.
-    //
-    // Whether it is a *change* is then a question about the whole chain rather than
-    // about the reply, which is why `scheme()` is asked twice. A caller who named
-    // one, or a user who forced one, sits above the refinement -- so a reply that
-    // disagrees with either of them is recorded and asks for no frame, where
-    // comparing the reply to the media context would have spent one on every probe.
-    if (found.colorScheme !== undefined) {
-      const before = scheme();
-      refined = { ...refined, colorScheme: found.colorScheme };
-      if (scheme() !== before) {
-        moved = true;
-      }
-    }
-
-    if (moved) {
-      publishMedia();
-    }
-
-    return found;
-  }
-
   const renderer: Renderer = {
     get animating() {
       return animator.active;
     },
     backend,
-    detect,
+    detect: media.detect,
     // what the teardown threw is reported after `backend.done()` has given the
     // region back, and what `onError` throws for it is raised from here
     dispose: () => raiseThrown(report(teardown(true))),
 
     excludeFromStats(element: Element): () => void {
-      excluded.add(element);
-      return () => {
-        excluded.delete(element);
-      };
+      return frameStats.exclude(element);
     },
 
     get failed() {
@@ -1822,7 +1361,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       };
     },
 
-    setColorScheme,
+    setColorScheme: media.setColorScheme,
 
     onFrame(handler: FrameHandler): () => void {
       frameHandlers.add(handler);
@@ -1849,7 +1388,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     },
 
     get stats() {
-      return stats;
+      return frameStats.current;
     },
 
     setSelection(next: Selection | undefined): void {

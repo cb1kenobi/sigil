@@ -295,6 +295,44 @@ describe('resource', () => {
     await settled();
     expect(runs).toBe(2);
   });
+
+  it('should read the held value from latest() while an error is held, where get() throws', async () => {
+    const key = new State('a');
+    const { calls, load } = loader();
+    const res = make(resource(() => key.get(), load, { initial: 'none' }));
+    expect(res.latest()).toBe('none');
+    calls[0]!.answer.resolve('A');
+    await settled();
+    key.set('b');
+    await settled();
+    const boom = new Error('boom');
+    calls[1]!.answer.reject(boom);
+    await settled();
+    expect(() => res.get()).toThrow(boom);
+    expect(res.latest()).toBe('A');
+    expect(res.error()).toBe(boom);
+  });
+
+  it('should track latest(), so a reader hears the value change while an error is held', async () => {
+    const key = new State('a');
+    const { calls, load } = loader();
+    const res = make(resource(() => key.get(), load));
+    const seen: (string | undefined)[] = [];
+    stops.push(effect(() => void seen.push(res.latest())));
+    calls[0]!.answer.resolve('A');
+    await settled();
+    key.set('b');
+    await settled();
+    calls[1]!.answer.reject(new Error('boom'));
+    await settled();
+    // a failed load leaves the value alone, so there is nothing for latest() to announce
+    expect(seen).toEqual([undefined, 'A']);
+    key.set('c');
+    await settled();
+    calls[2]!.answer.resolve('C');
+    await settled();
+    expect(seen).toEqual([undefined, 'A', 'C']);
+  });
 });
 
 describe('createResource', () => {

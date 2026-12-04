@@ -8,7 +8,7 @@
 /**
  * Every message the framework itself can print, keyed on its English.
  *
- * 333 keys, which is what a catalog has to carry to translate sigil's own
+ * 342 keys, which is what a catalog has to carry to translate sigil's own
  * output whole. `sigil check` reads this to say which of them an app's
  * catalogs are missing -- and the other way round, so a reworded English
  * sentence shows up as one missing key and one orphan rather than as silence.
@@ -134,6 +134,9 @@ export const SIGIL_KEYS: readonly string[] = [
   'Leave the REPL',
   'List the lines entered so far',
   'Loading',
+  'Mark {0} is gone: its line was dropped',
+  'Mark {0} is not set',
+  'Mark {0} is on a line the filter hides',
   'Missing required arguments: {0}',
   'Missing required options: {0}',
   'Missing value for option {0}',
@@ -147,6 +150,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'No matches',
   'No matches for {0}',
   'Not a PNG file: the signature does not match',
+  'Nothing left after {0}',
   'Nothing to do.',
   'Nothing to show',
   'OK',
@@ -246,6 +250,8 @@ export const SIGIL_KEYS: readonly string[] = [
   'from {0}',
   'from {0} to {1}',
   'go in',
+  'go to mark',
+  'go to mark:',
   'grab',
   'half page down',
   'half page up',
@@ -261,6 +267,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'last tab',
   'less',
   "macOS lets a program read the Trash only with Full Disk Access, and even then keeps where each item came from in Finder's own records, which are not read here",
+  'mark:',
   'match {0} of {1}',
   'maximum',
   'menu',
@@ -269,6 +276,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'move',
   'much less',
   'much more',
+  'new line',
   'newest',
   'next',
   'next hunk',
@@ -305,6 +313,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'search history',
   'select',
   'select all',
+  'set mark',
   'setting "{0}"',
   'shift-{0}',
   'showing {0} of {1}',
