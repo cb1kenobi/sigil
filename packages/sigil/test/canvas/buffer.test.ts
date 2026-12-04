@@ -553,6 +553,14 @@ describe('Painter', () => {
       expect(buffer.cursor).toMatchObject({ x: 2, y: 0 });
     });
 
+    it('should be gone from a grid that is resized, since the cell may not be there any more', () => {
+      const buffer = new CellBuffer(5, 3);
+      new Painter(buffer, new StyleTable()).cursor(1, 2);
+      buffer.resize(5, 1);
+
+      expect(buffer.cursor).toBeUndefined();
+    });
+
     it('should be gone from a grid that is cleared, which is how a frame that does not ask has none', () => {
       const buffer = new CellBuffer(5, 1);
       new Painter(buffer, new StyleTable()).cursor(0, 0);

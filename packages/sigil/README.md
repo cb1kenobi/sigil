@@ -10151,7 +10151,8 @@ stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the
 sixteen, the 256-colour cube and 24-bit, in the semicolon and the colon form --
 with bold, dim, italic, underline, inverse, hidden, strikethrough and overline;
 the alternate screen; the cursor and the keypad modes; bracketed paste; focus
-and mouse reporting; synchronized output (mode 2026, as `vt.modes.syncOutput`, with
+and mouse reporting; alternate scroll (mode 1007, on until the program turns it off, as
+`vt.modes.alternateScroll`); synchronized output (mode 2026, as `vt.modes.syncOutput`, with
 `vt.syncFrames` counting the frames begun); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
 hyperlinks. Anything else is dropped, as a terminal drops what it does not know:
 it is never printed. `OSC 52`, which would let a program write your clipboard, is

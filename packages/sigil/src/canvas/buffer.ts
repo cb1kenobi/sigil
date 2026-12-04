@@ -170,6 +170,8 @@ export class CellBuffer {
     this.#occupied = next.#occupied;
     this.#width = next.#width;
     this.#height = next.#height;
+    // a cell asked for in the old size may not exist in this one
+    this.cursor = undefined;
   }
 
   /**

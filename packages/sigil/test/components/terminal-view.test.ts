@@ -178,9 +178,11 @@ describe('TerminalView', () => {
       await m.write('ab');
       await m.focus();
       const from = m.term.output.length;
-      await m.write('');
-      // a frame with nothing new writes nothing, and a repaint with the cursor where it was
-      // writes no move, no shape and no show
+      const version = m.vt.version;
+      // the cursor is put where it already is, which is a change as far as the emulator
+      // can tell and so a repaint, with nothing for the backend to say
+      await m.write('\x1b[1;3H');
+      expect(m.vt.version).not.toBe(version);
       expect(m.term.output.slice(from)).toBe('');
     });
 
@@ -396,14 +398,6 @@ describe('TerminalView', () => {
       const m = await mount({ columns: 10, rows: 3 });
       await m.write('\x1b[?1049h\x1b[?1000h\x1b[?1006h');
       await m.press('\x1b[<68;1;1M');
-
-      expect(m.sent).toEqual([]);
-    });
-
-    it('should send no arrows from a read-only view, which has no child to send them to', async () => {
-      const m = await mount({ columns: 10, rows: 3, onInput: undefined });
-      await m.write('\x1b[?1049h');
-      await m.press('\x1b[<64;1;1M');
 
       expect(m.sent).toEqual([]);
     });

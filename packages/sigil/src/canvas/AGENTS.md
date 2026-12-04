@@ -411,7 +411,9 @@ the entry it belongs to.
   through the eviction of the claim, as it does for a signal -- gives back: a shape
   other than the terminal's own is reset with `ESC [ 0 SP q`, and a cursor this left
   showing is hidden again if somebody else had hidden it first, as `hideCursor()`'s
-  return value already says. A shape left behind by a process that dies without
+  return value already says. The cursor is hidden while a frame _draws_, not while something is written above the
+  region: `write()` and a resize erase and write first and the next frame hides it, so it
+  shows at the top-left for that moment. A shape left behind by a process that dies without
   running `restore()` (`SIGKILL`) is the shell's to reset, as the hidden cursor is.
   Not a `Terminal` method: the shape is written by the backend and not tracked by the
   terminal, so a caller using the terminal directly and setting a shape has to put it
