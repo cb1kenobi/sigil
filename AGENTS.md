@@ -1619,7 +1619,7 @@ why rather than what: it is the record of what each round found.
   `╰─openrenamedelete───╯`, and `demos.test.ts` stayed green: a demo that runs
   and exits `0` is not one that draws right. What is pinned is every demo in
   `demos/canvas/`, `demos/element/` and `demos/style/` -- the directories whose
-  subject is the drawing -- and an explicit list of twenty-one component demos
+  subject is the drawing -- and an explicit list of twenty component demos
   that are layouts and overlays (`PINNED_COMPONENTS` in the test), each compared
   to a text file under `packages/cli/test/demos/`, which `pnpm vitest run
   packages/cli/test/demos.test.ts -u` writes again. **What is not pinned is
@@ -1635,8 +1635,8 @@ why rather than what: it is the record of what each round found.
   character is written as a `\uXXXX` escape, which is what `sources.test.ts`
   holds the repository to and which keeps the colour a demo drew in what is
   compared. A component demo is on the list only if it printed the same bytes on
-  every run of eight at once: `39-tree`, `51-toast`, `52-tooltip` and
-  `64-tree-list-view` each differed on some run and are left to their exit
+  every run of forty at once: `39-tree`, `51-toast`, `52-tooltip`,
+  `64-tree-list-view` and `67-treemap` each differed on some run and are left to their exit
   code, because a pin that fails under load is worse than none. Sabotaged with
   SIG-392's own regression -- `Restyler` incremental by default -- which fails
   `02-overlay.js` and nothing else.

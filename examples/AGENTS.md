@@ -2637,6 +2637,9 @@ each, as asciicast v2, played at `/examples` by `asciinema-player`. The scripts 
 again and fails on a recording that is not what it records now, which is what a change
 to an example, a component or a theme does to every screen it draws. `pnpm record` writes
 them again -- it is that test with vitest's `-u`, and it needs a build, as the suite does.
+The repository README's picture is made from six of them (dashboard, git client, editor, file
+manager, chat, system monitor), so re-recording one of those is followed by `pnpm readme`; its
+test fails when it is not (SIG-872, `packages/screenshot/AGENTS.md`).
 Chris settled the format, the player, and that the tooling is the testing terminal alone,
 with no VHS; the rest is recorded here.
 

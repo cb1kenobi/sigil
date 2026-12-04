@@ -285,8 +285,8 @@ export interface Declaration {
   /** Where the keyword ends and what it declares begins. */
   readonly after: number;
   /**
-   * Where the statement ends: its `;`, a line break at the top level, or the end -- and for
-   * a function or a class, the brace that closes its body.
+   * Where the statement ends: its `;`, a line break at the top level unless the line ended in
+   * a `,`, or the end -- and for a function or a class, the brace that closes its body.
    */
   readonly end: number;
   /** Set for a `var` below the top level, which a function does not scope. */

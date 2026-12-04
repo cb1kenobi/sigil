@@ -236,12 +236,20 @@ const EXPECTED: Record<string, { code: number; stderr: RegExp }> = {
  * behaviour is left to its exit code: what it prints is a narrative, and a narrative is
  * not worth a diff on every edit.
  *
- * A component demo is in the list only if it printed the same bytes on every run of eight
- * at once, which four that are about time did not: `39-tree`, `51-toast`, `52-tooltip` and
- * `64-tree-list-view` each differed on some run, and a pin that fails under load is worse than
- * none. `pnpm vitest run packages/cli/test/demos.test.ts -u` writes them again.
+ * A component demo is in the list only if it printed the same bytes on every run of forty
+ * at once, which five that are about time did not: `39-tree`, `51-toast`, `52-tooltip`,
+ * `64-tree-list-view` and `67-treemap` each differed on some run, and a pin that fails under
+ * load is worse than none. `pnpm vitest run packages/cli/test/demos.test.ts -u` writes them again.
  */
 const PINNED_DIRECTORIES = ['demos/canvas/', 'demos/element/', 'demos/style/'];
+
+/**
+ * Pinned directories' demos that print something the checkout decides, and so cannot be pinned.
+ * `03-links.js` links its own file and then prints how many bytes that came to, which is the
+ * length of the checkout's address: 898 in one directory and 975 in another. Replacing the
+ * address in the text leaves the number, so it is the exit code's alone.
+ */
+const UNPINNED = new Set(['demos/canvas/03-links.js']);
 
 const PINNED_COMPONENTS = new Set(
   [
@@ -265,13 +273,15 @@ const PINNED_COMPONENTS = new Set(
     '62-slider',
     '63-data-table',
     '66-diff-view',
-    '67-treemap',
   ].map((name) => `demos/components/${name}.js`)
 );
 
 /** Whether a demo, by its repository path, is one whose drawing is pinned. */
 function isPinned(name: string): boolean {
-  return PINNED_DIRECTORIES.some((dir) => name.startsWith(dir)) || PINNED_COMPONENTS.has(name);
+  return (
+    !UNPINNED.has(name) &&
+    (PINNED_DIRECTORIES.some((dir) => name.startsWith(dir)) || PINNED_COMPONENTS.has(name))
+  );
 }
 
 /** Where a pinned demo's drawing is kept. */
@@ -304,7 +314,7 @@ function pinnedEnvironment(): Record<string, string | undefined> {
       env[name] = undefined;
     }
   }
-  return { ...env, FORCE_COLOR: '0', NO_COLOR: '1', TERM: 'xterm-256color' };
+  return { ...env, COLUMNS: '80', FORCE_COLOR: '0', NO_COLOR: '1', TERM: 'xterm-256color' };
 }
 
 /** Every character a reader cannot see, or a diff cannot show, but a line break and a space. */
