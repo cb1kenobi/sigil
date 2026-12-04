@@ -19,9 +19,9 @@
  * should be flat in n. A `setText()` on one leaf runs the whole flex pass --
  * layout keeps nothing between frames -- and is **not** flat; that is SIG-771's.
  *
- * `--stats` runs the same frames with `gatherStats: true`, which is what the debug
- * overlay turns on: every frame then walks every element once more to count them
- * (SIG-778), so all three columns rise with n.
+ * `--stats` runs the same frames with `gatherStats: true`, which the debug overlay
+ * needs the app to pass: every frame then walks every element once more to count
+ * them (SIG-778), so the first two columns rise with n where they were flat.
  *
  * Imports `dist/` rather than `src/`, for the reason the probe does: what ships
  * is what should be measured. Run it before and after a change, interleaved with

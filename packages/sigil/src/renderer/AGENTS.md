@@ -2357,8 +2357,9 @@ elements touched, which is the form that does not depend on the machine.
   change is one an external double meets at its own type-check and nowhere else.
   Recorded as a type change rather than papered over.
 
-  `countTree()` runs only when something reads `FrameStats` (`gatherStats: true`, which
-  the debug overlay turns on), and it is not made incremental. `elements` would need
+  `countTree()` runs on every frame of an app that passes `gatherStats: true` to
+  `runApp()`, which is what the debug overlay needs and is off by default, and it is
+  not made incremental. `elements` would need
   a count kept by every insertion and removal, on the path `Element#adopt()` made a
   loop for SIG-776, with each excluded subtree's size subtracted and kept current as
   that subtree changed; `changed` is cheap on its own, since it is the marked sets

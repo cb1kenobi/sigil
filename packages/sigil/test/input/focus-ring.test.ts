@@ -357,3 +357,36 @@ describe('the cascade question', () => {
     same(focus.ring(), []);
   });
 });
+
+describe('a tree deeper than the stack', () => {
+  /** A chain `depth` deep with `leaf` at the bottom, and a Tab stop beside the top of it. */
+  function chain(depth: number, leaf: Element): { root: Element; stop: Element } {
+    let at = leaf;
+    for (let level = 0; level < depth; level++) {
+      at = box({}, at);
+    }
+    const stop = box({ focusable: true });
+    return { root: box({}, at, stop), stop };
+  }
+
+  it('should build the ring over a chain a recursive walk would overflow on', () => {
+    // about 5,000 levels cold and 8,900 warm gave out (SIG-863)
+    const leaf = box({ focusable: true });
+    const { root, stop } = chain(100_000, leaf);
+
+    same(build(root).focus.ring(), [leaf, stop]);
+  });
+
+  it('should find the place of a focus that is not a Tab stop in a chain that deep', () => {
+    // layout never enters a `display: none` subtree, so no frame refuses one, and
+    // `documentOrder()` has no hidden subtree to stop at either
+    const edge = box({ tabIndex: -1 });
+    const { root, stop } = chain(100_000, edge);
+    const { focus } = build(root);
+
+    focus.focus(edge);
+    focus.next();
+
+    expect(focus.current.get()).toBe(stop);
+  });
+});

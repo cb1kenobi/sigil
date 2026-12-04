@@ -14992,17 +14992,19 @@ How each question was settled, the probes and the sabotage pass are in
   `width`. A string row and a row with a view in it are built again. The tree list
   view does not pass a hook.
 
-  **The tree list view still passes no hook, because no caller replaces a tree's items
-  live (SIG-816).** The ticket said to wait for one and the examples were read for it
+  **The tree list view still passes no hook, because no caller's tree changes on a
+  timer (SIG-816).** The ticket said to wait for one and the examples were read for it
   on 2026-12-04. `disk-usage` makes a choice once per node and never changes it
-  (`model.ts`), and a scan that lands replaces the whole tree at once, on a key the
-  user pressed, so the rows it would keep are the rows nothing has in common with the
-  new scan. `editor`'s file tree is static. `file-manager` is Miller columns over
-  `ListView`, and `system-monitor` has no tree at all: its process list is a flat
-  table. What would justify it is a tree whose nodes' own values change on a timer --
-  a process tree sampled once a second, a directory tree with sizes that grow under a
-  running scan -- and the hook then writes the label and leaves the guides and twisty
-  alone, answering `false` for a row whose depth, expansion or place in the tree moved.
+  (`model.ts`): a rescan that lands builds a new tree, and a delete rebuilds only along
+  the deleted path and calls `reloadAll()`, which reuses every other row's choice --
+  both on a key the user pressed. `editor`'s file tree reloads on a command, with the
+  old rows on screen until the new read lands, and does not change in between.
+  `file-manager` is Miller columns over `ListView`, and `system-monitor` has no tree
+  at all: its process list is a flat table. What would justify the hook is a tree
+  whose nodes' own values change on a timer -- a process tree sampled once a second,
+  a directory tree with sizes that grow under a running scan -- and the hook then
+  writes the label and leaves the guides and twisty alone, answering `false` for a row
+  whose depth, expansion or place in the tree moved.
 
 **The contract a table and a tree build on.** Either of two layers, and
 `ListView` itself is built on the lower one, which is the evidence it is enough:
