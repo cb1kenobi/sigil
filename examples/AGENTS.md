@@ -2209,8 +2209,10 @@ live region, and what a line prints goes into the scrollback above them.
     the safe direction to be wrong in. A `var` that is never reached is not declared.
   - **A `function` at the top level is hoisted.** Its assignment goes to the front of the
     body, since a declaration is there before the line runs: `r = await f(); function f() {}`
-    printed a `TypeError`. A class is not moved, because it is not there before the line
-    runs in `node` either.
+    printed a `TypeError`. A `;` is left where the function was, because cutting it out
+    joined the statements on either side: `xs = await p` above and `[1, 2].forEach(f)` below
+    became one index expression and threw, where `node` runs two (found in review of PR #802).
+    A class is not moved, because it is not there before the line runs in `node` either.
   - **A `var` in a block, a branch, a loop, a `switch` or the head of a `for`, with no
     function around it, is lifted as a top-level one is.** Which brace is a block is read off
     what stands before it (`opensBlock()` in `src/scan.ts`): `if (x) {`, `else {`, `try {` and a

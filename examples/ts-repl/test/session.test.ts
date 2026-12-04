@@ -223,6 +223,21 @@ describe('running a line', () => {
       expect(await evaluate('got')).toEqual([1, [2]]);
     });
 
+    // the function is cut out of where it was, and a line above with no `;` would run
+    // into a line below that starts with a bracket -- one expression, where node has two
+    it('should keep the statements on either side of it apart', async () => {
+      await evaluate('var seen = []');
+      expect(
+        await evaluate(
+          'const xs = await Promise.resolve([1])\nfunction show(x) { seen.push(x) }\n[1, 2].forEach(show)\nxs'
+        )
+      ).toEqual([1]);
+      expect(await evaluate('seen')).toEqual([1, 2]);
+      expect(
+        await evaluate('const n = await Promise.resolve(2)\nfunction id(x) { return x }\n(n)')
+      ).toBe(2);
+    });
+
     it('should leave a class where it is, which is not there before the line runs', async () => {
       await expect(
         session.run('const made = new K(await Promise.resolve(1)); class K {}')

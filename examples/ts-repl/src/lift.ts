@@ -84,7 +84,9 @@ export function lift(js: string): string {
             end: body.end,
             text: `${name} = ${js.slice(declaration.start, body.end)};`,
           });
-          edits.push({ at: declaration.start, remove: body.end - declaration.start, text: '' });
+          // and a `;` is left where it was: the line above may not have ended, and the one
+          // below may start with a bracket, which would join the two into one expression
+          edits.push({ at: declaration.start, remove: body.end - declaration.start, text: ';' });
           continue;
         }
         edits.push({ at: declaration.start, remove: 0, text: `${name} = ` });
