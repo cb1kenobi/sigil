@@ -153,6 +153,7 @@ function fromDateMatch(m: RegExpMatchArray): Date | undefined {
   return dateInvalid.test(date.toString()) ? undefined : date;
 }
 
+/** Reads a string as the declared data type, throwing where the type cannot represent it. */
 export function transformValue(
   value: string,
   type: DataType | string

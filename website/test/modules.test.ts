@@ -128,6 +128,13 @@ describe('the modules list', () => {
     }
   });
 
+  it('should draw every page from README sections, not leave one to its module comment', () => {
+    // SIG-799: `renderer` had none, so its page was a module comment and a table
+    const bare = MODULES.filter((entry) => entry.readme.length === 0).map((entry) => entry.slug);
+
+    assert.deepEqual(bare, []);
+  });
+
   it('should take each README heading for one page only', () => {
     const headings = MODULES.flatMap((entry) => entry.readme);
 
@@ -195,6 +202,40 @@ describe('a module page', () => {
     assert.match(run?.description ?? '', /^Mounts a component as an app/u);
     // followed through the chunk the bundler moved it to, which names it `i`
     assert.ok(exportsOf('trash').every((it) => it.description !== ''));
+  });
+
+  it('should describe every export in its own documentation, so no row of a table is blank', () => {
+    // SIG-798: 93 exports shipped with no comment, and a blank row tells a reader
+    // nothing here and nothing in their editor's hover. Nothing is excused; a name
+    // that genuinely cannot carry a comment would be listed here with the reason
+    const undescribed = MODULES.flatMap((entry) =>
+      entry.subpaths.flatMap((subpath) =>
+        exportsOf(subpath)
+          .filter((it) => it.description === '')
+          .map((it) => `${subpath}: ${it.name}`)
+      )
+    );
+
+    assert.deepEqual(
+      undescribed,
+      [],
+      'an export with no JSDoc: put a one-sentence comment above its declaration'
+    );
+  });
+
+  it('should open each description as a sentence, not a fragment cut off mid-phrase', () => {
+    // found in review of PR #816: two comments had lost their opening clause and read
+    // "which modifier makes a drag rectangular, ..." -- not blank, so the test above
+    // passed them, and a table row that never says what it is about
+    const headless = MODULES.flatMap((entry) =>
+      entry.subpaths.flatMap((subpath) =>
+        exportsOf(subpath)
+          .filter((it) => /^\p{Ll}+[\s,]/u.test(it.description))
+          .map((it) => `${subpath}: ${it.name}: ${it.description.slice(0, 40)}`)
+      )
+    );
+
+    assert.deepEqual(headless, [], 'a description that starts in lower case: give it a subject');
   });
 
   it('should say what a declaration is and not the one the bundler renamed beside it', () => {

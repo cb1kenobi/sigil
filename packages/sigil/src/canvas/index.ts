@@ -120,6 +120,7 @@ export {
 const SWEEP_MIN = 256;
 const SWEEP_GROWTH = 2;
 
+/** The size of a canvas, in cells. */
 export interface CanvasOptions {
   height: number;
   width: number;
@@ -151,6 +152,7 @@ export interface CanvasStats {
   sweeps: number;
 }
 
+/** A grid of cells that frames are painted into, and diffed against the one before. */
 export interface Canvas {
   /**
    * The grid the last frame was painted into, for reading.

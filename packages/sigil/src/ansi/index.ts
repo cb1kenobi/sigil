@@ -75,6 +75,10 @@ export const ansi: Ansi = decorate(createStyler(getColorLevel) as Ansi, {
   set: setColorLevel,
 });
 
+/**
+ * What `createAnsi()` takes: the detection options, plus a level to render at in place of
+ * detecting one.
+ */
 export interface CreateAnsiOptions extends ColorSupportOptions {
   /**
    * The level to render at, skipping detection. Equivalent to assigning

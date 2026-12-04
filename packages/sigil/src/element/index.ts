@@ -110,6 +110,10 @@ export type LayoutHandler = (element: Element) => boolean;
  */
 export type RawPainter = Painter;
 
+/**
+ * What `raw()` takes besides its props: how it measures and how it paints, and whether the cells
+ * it paints are text, which decides if they can be selected.
+ */
 export interface RawOptions {
   /**
    * Whether the cells this paints are text, which decides what `selectable`
@@ -194,6 +198,7 @@ function emptyMarks(): Marks {
   };
 }
 
+/** An element tree: its root, and the marks of what has changed since a frame last drained them. */
 export interface Tree {
   /** What has changed since the last `take()`. */
   readonly marks: Readonly<Marks>;
@@ -300,6 +305,7 @@ export function isReservedProp(name: string): boolean {
   return RESERVED.has(name);
 }
 
+/** What a style prop or an attribute on an element may be set to. */
 export type PropValue = boolean | number | string | undefined;
 
 /**
@@ -400,6 +406,10 @@ function longestWord(content: string): number {
   return longest;
 }
 
+/**
+ * One node of the element tree: its type, props and children, the style the cascade resolved for
+ * it, and the text it measures and draws.
+ */
 export class Element implements LayoutNode {
   readonly type: ElementType;
 

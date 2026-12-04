@@ -48,6 +48,10 @@ export interface Styler {
   rgb(red: number, green: number, blue: number): Styler;
 }
 
+/**
+ * Every style name as a property that is itself a styler, which is what lets `ansi.bold.red()`
+ * chain.
+ */
 export type Styles = { readonly [K in StyleName]: Styler };
 
 export interface Styler extends Styles {}

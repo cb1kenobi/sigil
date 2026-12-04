@@ -40,6 +40,7 @@ export interface LayoutNode {
   style: Style;
 }
 
+/** How much room a node's content wants: its width and height, and the least it can shrink to. */
 export interface Measurement {
   height: number;
   /** The widest the content can be, wrapping only where it must. */

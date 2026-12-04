@@ -90,6 +90,10 @@ export interface Compound {
   readonly simples: readonly Simple[];
 }
 
+/**
+ * How one compound selector relates to the one on its left: child, descendant, or one of the two
+ * sibling combinators.
+ */
 export type Combinator = 'child' | 'descendant' | 'later-sibling' | 'next-sibling';
 
 /** One compound, and how it relates to the compound on its left. */
@@ -99,6 +103,7 @@ export interface Step {
   readonly compound: Compound;
 }
 
+/** A parsed selector: its steps, its specificity, and the bucket it is filed under. */
 export interface Selector {
   /**
    * The bucket this selector is filed under, taken from its rightmost compound:

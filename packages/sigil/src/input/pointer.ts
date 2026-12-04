@@ -89,6 +89,7 @@ export interface MouseEvent {
   readonly y: number;
 }
 
+/** A function that handles one mouse event. */
 export type MouseHandler = (event: MouseEvent) => void;
 
 /**
@@ -118,6 +119,10 @@ export interface MouseSurface {
   readonly width: number;
 }
 
+/**
+ * What tracking the mouse takes: whether to report the pointer with nothing held, and the surface
+ * to translate a report against.
+ */
 export interface MouseOptions {
   /**
    * Whether to report the pointer with nothing held, which is what `:hover`

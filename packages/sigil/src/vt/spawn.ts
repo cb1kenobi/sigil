@@ -139,6 +139,10 @@ const DRAIN_MS = 250;
 /** The longest a child that has exited is waited for while its pipes keep producing output. */
 const DRAIN_CAP_MS = 2000;
 
+/**
+ * What `spawnInEmulator()` takes: where the child runs, its environment, and whether the command
+ * is a line for the shell.
+ */
 export interface SpawnInEmulatorOptions {
   /**
    * Whether the command is a line for the platform's shell.

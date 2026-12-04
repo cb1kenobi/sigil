@@ -49,6 +49,10 @@ export type ClipboardTarget = 'clipboard' | 'primary';
 /** Why nothing was written. */
 export type ClipboardRefusal = 'empty' | 'too-large';
 
+/**
+ * What a clipboard write takes: the most bytes to send, which selection to write, and whether to
+ * truncate a text that is over.
+ */
 export interface ClipboardOptions {
   /**
    * The most UTF-8 bytes to send. `CLIPBOARD_LIMIT` by default.
@@ -72,6 +76,9 @@ export interface ClipboardOptions {
   truncate?: boolean;
 }
 
+/**
+ * An OSC 52 sequence for the clipboard, with how many bytes it holds and why it is empty if it is.
+ */
 export interface ClipboardSequence {
   /** How many UTF-8 bytes were encoded, after any truncation. */
   readonly bytes: number;
@@ -83,6 +90,10 @@ export interface ClipboardSequence {
   readonly truncated: boolean;
 }
 
+/**
+ * What copying to the clipboard did: the sequence it built, and whether its bytes reached the
+ * output stream.
+ */
 export interface ClipboardCopy extends ClipboardSequence {
   /**
    * Whether the bytes reached the output stream.

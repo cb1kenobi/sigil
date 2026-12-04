@@ -31,6 +31,7 @@ import type { Element } from '../element/index.js';
 import { scrollIntoView } from '../element/scroll.js';
 import { State, untrack } from '../signals/index.js';
 
+/** The focus order of a tree: the focused element as a signal, and the ways to move it. */
 export interface FocusRing {
   /**
    * The focused element, as a signal.

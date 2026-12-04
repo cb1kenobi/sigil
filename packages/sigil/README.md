@@ -3238,6 +3238,44 @@ spellings a row shows, short before long, leaving off the positive spelling a
 negated flag also answers to. The toolchain's markdown reference prints with
 both, so a page and a help screen cannot come to disagree about either.
 
+### `sigil/error-handler`
+
+What `main()` does with a thrown value, as functions to use on their own: render an
+error, pick its exit code, and write it. It also exports the classes the handler
+tells apart, `CLIError` and `UsageError` -- see [`CLIError` and
+`UsageError`](#clierror-and-usageerror) for which failure is which -- and
+`errorHandler`, `renderError`, `errorExitCode` and `errorMessage`, which are
+described [under their own heading](#errorhandler-rendererror-errorexitcode-errormessage).
+
+```js
+import {
+  CLIError,
+  UsageError,
+  errorExitCode,
+  errorHandler,
+  renderError,
+} from '@ttylabs/sigil/error-handler';
+
+const failure = new CLIError('The deploy key has expired', { code: 'key-expired', exitCode: 3 });
+
+renderError(failure); // 'Error: The deploy key has expired'
+errorExitCode(failure); // 3
+errorExitCode(new UsageError('Port 80 is reserved', 'invalid-value')); // 2
+errorExitCode(new Error('boom')); // 1: a crash
+
+errorHandler(failure, { stderr: process.stderr }); // writes the message, sets process.exitCode
+```
+
+It is the one place a thrown value becomes output: it never calls `process.exit()`,
+so buffered stdout still flushes, and it never prints a stack for a `CLIError`.
+`errorMessage()` is the message of anything that can be thrown, a string or
+`null` included, and `escapeControls()` makes the control
+characters in a value you echo -- an argv word, an environment variable -- inert
+before they reach a terminal. Use this subpath from code that reports a failure
+without a `main()` around it, such as a worker, a test or a script that borrows
+sigil's messages. The options are `render`, to replace the default renderer,
+`stderr`, and the `ErrorContext` the renderer is given.
+
 ### `sigil/i18n`
 
 ```js
@@ -3252,6 +3290,32 @@ locale(); // 'de', or undefined for English
 See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
 `normalizeLocale()`, `localeChain()` and `templateKey()`, and
 `SIGIL_KEYS` from `@ttylabs/sigil/i18n-keys`.
+
+### `sigil/i18n-keys`
+
+Every message the framework itself can print, keyed on its English, so a catalog can
+cover it whole. It is a separate subpath from [`sigil/i18n`](#sigili18n) so that it is on
+nobody's runtime path.
+
+```js
+import { SIGIL_KEYS, SIGIL_PLURAL_KEYS } from '@ttylabs/sigil/i18n-keys';
+import { readFileSync } from 'node:fs';
+
+// a catalog is a flat JSON object keyed on the English; `de.json` here is yours
+const catalog = JSON.parse(readFileSync('locales/de.json', 'utf-8'));
+
+const missing = SIGIL_KEYS.filter((key) => !(key in catalog));
+console.log(`${SIGIL_KEYS.length - missing.length} of ${SIGIL_KEYS.length} translated`);
+```
+
+`SIGIL_KEYS` is the list of keys, and `SIGIL_PLURAL_KEYS` is the few of them whose
+entry may be an object of plural categories rather than a string. The lookup does
+not enforce that -- a plain string is taken for a language with one form for every
+count -- so it is what a translator needs to know and not a check. The list is
+**generated** from the source, because a second copy of the English that somebody
+has to remember to edit is one that goes out of date, and `sigil check` reads it to
+say which keys an app's catalogs are missing, and which they carry that no longer
+exist. See [Translating](#translating).
 
 ### `sigil/terminal`
 
@@ -8868,6 +8932,78 @@ command({
 The debug overlay is one line on top, rather than an option, so that an app that
 never opens it does not load it:
 `enableDebugOverlay(app.view, { input: app.input, log: app.logs })`.
+
+### `sigil/renderer`
+
+Components, effects and the frame loop -- what [`runApp()`](#sigilapp) is built on,
+and what to reach for when the thing being drawn is a spinner or one live line and
+not a screen. A component is a function that builds elements. Its body runs
+**once**: there is no re-render, no virtual tree and no diff. The reactive parts of
+what it built are effects that write to nodes in place, so a signal change runs the
+one effect that reads it and touches the one node it wrote.
+
+```js
+import { box, text } from '@ttylabs/sigil/element';
+import { For, Show, createEffect, onCleanup, render } from '@ttylabs/sigil/renderer';
+import { State } from '@ttylabs/sigil/signals';
+
+const steps = new State(['build', 'test']);
+
+function Pipeline() {
+  const seconds = new State(0);
+  const timer = setInterval(() => seconds.set(seconds.get() + 1), 1000);
+  onCleanup(() => clearInterval(timer)); // runs when the component is unmounted
+
+  const heading = text('');
+  // runs now, and again when `steps` or `seconds` changes, and writes this one node
+  createEffect(() => heading.setText(`${steps.get().length} steps, ${seconds.get()}s`));
+
+  return box(
+    { flexDirection: 'column' },
+    heading,
+    Show({ when: () => steps.get().length > 0, children: () => text('Running:') }),
+    For({
+      each: () => steps.get(),
+      props: { flexDirection: 'column' },
+      children: (step) => text(`- ${step}`),
+    })
+  );
+}
+
+const view = render(Pipeline);
+steps.set([...steps.get(), 'ship']); // marks the effect stale, which asks for a frame
+await new Promise((resolve) => setTimeout(resolve, 100));
+view.dispose(); // disposes the owner: the effect, and the interval with it
+```
+
+`render(component, opts)` mounts a component and returns a `Renderer`: `frame()`,
+`invalidate()`, `dispose()`, the `backend` it draws on, and the
+selection. It draws **inline** unless given a `backend`, on a canvas that follows
+its content, so a build log is not taken over; pass `createFullscreenCanvas()` from
+[`sigil/canvas`](#sigilcanvas) for a dashboard, or let `runApp()` do that along with
+the input router and the quit key. **Nothing dirty means no frame, and no frame
+means no timer**: a CLI that prints one line never starts a loop, and frames
+coalesce to `frameMs`, thirty a second by default.
+
+Everything a component creates belongs to an **owner**, which is what lets an
+unmount take the effects with it. `createEffect()` and `onCleanup()` register with
+the owner, `onMount()` runs after the first frame, and `createRoot()` starts an
+owner of your own. Disposing one disposes its children first and then runs its
+cleanups in reverse, the order things were built in, undone. A `Cleanup` is that
+function. An `onCleanup()` inside an effect runs before the effect runs again;
+anywhere else it runs on unmount. A callback that outlives its component -- a
+promise settling, a key handler -- borrows the owner back with `getOwner()` and
+`runWithOwner()`.
+
+`Show` mounts a branch while a value is present and disposes it when it is not, and
+`For` keeps a row per item, so a list that grows builds only the new row. Both are
+handed an accessor and not a value, so what a branch shows follows the signal that
+changed. `createContext()`, `provideContext()` and `useContext()` pass a value down
+the owner tree without threading it through props, and `createResource()` is
+`resource()` from [`sigil/signals`](#sigilsignals) that belongs to a component: its
+load starts in the app's scope, and unmounting aborts the one in flight.
+`enableSelection()` wires a drag over the painted frame to the input router and the
+clipboard.
 
 ### `sigil/style`
 

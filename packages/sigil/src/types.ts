@@ -1478,6 +1478,10 @@ export type ErrorRenderer = (err: unknown, ctx: ErrorContext) => string;
  */
 export type ErrorHandler = (err: unknown, ctx: ErrorContext) => Promise<void> | void;
 
+/**
+ * What `errorHandler()` takes: the context of the failure, a renderer to replace the default, and
+ * the stream to write to.
+ */
 export interface ErrorHandlerOptions extends ErrorContext {
   /** Replaces the default renderer. */
   render?: ErrorRenderer;

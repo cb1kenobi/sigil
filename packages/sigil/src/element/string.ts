@@ -50,6 +50,10 @@ import { arrange, arrangedExtent, paint, settleResized, settleStyles } from './p
  */
 const PAINTS_A_BLANK = ATTR.underline | ATTR.strikethrough | ATTR.overline | ATTR.inverse;
 
+/**
+ * What `renderToString()` takes: the width to lay out in, the stylesheets, the colour depth, and
+ * the colour scheme.
+ */
 export interface RenderStringOptions {
   /**
    * The stylesheets, and what the media queries are asked about.

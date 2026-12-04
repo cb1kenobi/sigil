@@ -14,6 +14,10 @@ export interface RgbaImage {
   data: Uint8Array;
 }
 
+/**
+ * What `assertRgbaImage()` checks beyond an image's shape: who is asking, and the smallest size
+ * allowed.
+ */
 export interface AssertRgbaImageOptions {
   /**
    * Who is asking, which every message opens with: `encodePng()`,

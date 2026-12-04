@@ -204,6 +204,7 @@ export interface KeyEvent {
   readonly target: Element | undefined;
 }
 
+/** A function that handles one key event. */
 export type KeyHandler = (event: KeyEvent) => void;
 
 /**
@@ -222,6 +223,7 @@ export interface PasteEvent {
   readonly text: string;
 }
 
+/** A function that handles one paste. */
 export type PasteHandler = (event: PasteEvent) => void;
 
 /**
@@ -315,6 +317,10 @@ export interface LeaderBindings {
   readonly key: string;
 }
 
+/**
+ * Routes keys through the app's bindings and then to the focused element, and paste and mouse
+ * reports through the tree.
+ */
 export interface InputRouter {
   /**
    * Adds an app-level binding, which sees every key before anything focused.
@@ -578,6 +584,10 @@ export interface InputRouter {
   stop(): void;
 }
 
+/**
+ * What `createInput()` takes: the terminal and its stdin, the root element, and whether to track
+ * the mouse and paste.
+ */
 export interface InputOptions {
   /**
    * Whether to ask the terminal for keys the legacy encoding cannot tell apart, if

@@ -41,6 +41,10 @@ export interface Cell {
  */
 export type SelectionMode = 'block' | 'linear';
 
+/**
+ * A selection over a canvas: where it was anchored, where it has been dragged to, and whether it
+ * runs in lines or as a block.
+ */
 export interface Selection {
   readonly anchor: Cell;
   readonly focus: Cell;

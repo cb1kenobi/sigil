@@ -31,11 +31,13 @@ export function frameHeight(frame: string, columns: number): number {
   return rows;
 }
 
+/** What `createLiveRegion()` takes: the terminal to draw through. */
 export interface LiveRegionOptions {
   /** The terminal to draw through. Defaults to the process's. */
   terminal?: Terminal;
 }
 
+/** A region of the screen that is repainted in place, such as a spinner or a progress bar. */
 export interface LiveRegion {
   /** Whether this region still holds the terminal's live claim. */
   readonly active: boolean;
