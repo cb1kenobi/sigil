@@ -786,32 +786,38 @@ the entry it belongs to.
   size. `flex-shrink: 0.5` on a thirty-wide box reported no minimum and hung five
   cells out of a twenty-wide row; it reports thirty.
 
-  It is a sum, an approximation and not a proof, and review found its edges. **Which
-  factors count is the freeze loop's question, not "has something to give".** An item
-  held at its own `min-width` freezes at the first violation and is not counted. An
-  item with a **basis of nothing** has a weight of nothing, is never violated and
-  never frozen, and keeps its factor in the sum for good: a `flex: 1` spacer beside a
-  `flex-shrink: 0.5` box takes the whole overflow back and the row fits in nothing,
-  where counting only items with something to give reported thirty and pushed a row
-  that fits ten cells out of its parent. **The rule is skipped where a basis is past
-  its own maximum**, because the overflow the fraction is taken of is measured from
-  the bases, which are then larger than the sizes this reports; the row falls back to
-  its floors. Both are pinned. **Two directions of error are left and neither is.**
-  A line whose factors reach one and which then loses items to their floors can be
-  left with factors under one, and the sum of floors under-reports there. And a first
-  pass that hands an item more than it has to give freezes it at its floor, after
-  which the items left are capped by a fraction of the _initial_ overflow, which can
-  be more than they have left to take back -- so a line whose factors sum below one
-  can fit somewhat under its hypothetical size, and the rule over-reports. Exact for
-  every line is a simulation of the placement. Over 20,000 random shrink-only rows
-  (seed 99, one to four boxes with clamps and zero-basis growers) laid out at every
-  width from 0 to 80: the minimum was right in 16,198, too small in 3,716 and too
-  large in 86 -- 38 of those by one cell, the rounding -- against 11,849, 8,151 and 0
-  for the sum of floors it replaces, so the trade is about four thousand more
-  right answers for eighty-six answers that keep a row wider than it needed to be.
-  The first version of this paragraph said "exact", and was wrong about the first
-  two of these. `should agree with what the placement does at the size it reports`
-  lays three cases out at their minimum and one under.
+  It is a sum, an approximation and not a proof, and review found its edges.
+  **Which factors count is the freeze loop's question, not "has something to give".**
+  An item held at its own `min-width` freezes at the first violation and is not
+  counted. An item with a **basis of nothing** has a weight of nothing, is never
+  violated and never frozen, and keeps its factor in the sum for good: a `flex: 1`
+  spacer beside a `flex-shrink: 0.5` box takes the whole overflow back and the row
+  fits in nothing, where counting only items with something to give reported thirty
+  and pushed a row that fits ten cells out of its parent. Pinned. **Two directions of
+  error are left.** A line whose factors reach one and which then loses items to
+  their floors can be left with factors under one, and the sum of floors under-reports
+  there. And a first pass that hands an item more than it has to give freezes it at
+  its floor, after which the items left are capped by a fraction of the _initial_
+  overflow, which can be more than they have left to take back -- so a line whose
+  factors sum below one can fit under its hypothetical size, and the rule
+  over-reports. The commonest way in is a basis past its own `max-width`, whose whole
+  basis counts in that overflow. Skipping the rule for such a line was tried and is
+  worse: it puts back the sum of floors, and `flex-shrink: 0.5` on a thirty-wide box
+  with `max-width: 20` is a row that hangs out of every room under twenty and
+  reported nothing. Exact for every line is a simulation of the placement.
+
+  How far off, by a test that is committed so the figures can be reproduced: 3,000
+  random shrink-only rows (seed 99, one to four boxes with clamps that cross and the
+  odd zero-basis grower) laid out at every width from 0 to 80, "right" being the
+  smallest width from which the row fits at every wider one -- fit is not monotone in
+  width, so the definition matters, and a row can fit at 0, not at 5 and again at 18.
+  The minimum was right in **2,513**, too small in 410 and too large in 77, against
+  1,844, 1,156 and none for the sum of floors it replaces; the test asserts the shape
+  rather than the counts. So the trade is about 670 more right answers, and 746 fewer
+  too-small ones, for 77 that keep a row wider than it needed to be. The first
+  version of this paragraph said "exact", and was wrong about both of the above.
+  `should agree with what the placement does at the size it reports` lays three cases
+  out at their minimum and one under.
 
   `maxContentMain()` is **unchanged, and that is the decision rather than a gap.** A
   grower whose factors sum below one is handed only that fraction, so being given its

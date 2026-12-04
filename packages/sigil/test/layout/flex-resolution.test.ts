@@ -369,21 +369,68 @@ describe('what a row reports it can be squeezed to', () => {
     ]);
   });
 
-  it('should not apply the fraction where a basis is past its own maximum', () => {
-    // the overflow is taken of the bases, 40 here, so 0.9 of it is more than the line
-    // needs: this fits in 15 as [10, 5], below the 20 its hypothetical sizes add up to
-    const tree = (): LayoutNode =>
-      box(
-        { 'flex-direction': 'row' },
-        shrinker('0.5', '30', { 'max-width': '10' }),
-        shrinker('0.4', '10')
-      );
-    const least = measureSubtree(tree(), 100).minWidth as number;
-    const used = layoutTree(tree(), { height: 1, width: 15 })
-      .children.map((c) => c.box.width)
-      .reduce((a, b) => a + b, 0);
-    expect(used).toBeLessThanOrEqual(15);
-    expect(least).toBeLessThanOrEqual(15);
+  it('should report the size a box is held to when its basis is past its maximum', () => {
+    // a box thirty wide held to twenty hangs out of any room under twenty, and a rule
+    // skipped for the sake of its basis would report nothing
+    expect(minimum(shrinker('0.5', '30', { 'max-width': '20' }))).toBe(20);
+  });
+
+  it('should be right more often than the sum of floors it replaces, and over-report rarely', () => {
+    // 3,000 random shrink-only rows: one to four boxes, clamps that cross, and a
+    // zero-basis grower now and again, each laid out at every width from 0 to 80. "Right"
+    // is the smallest width from which the row fits at every wider one. Counted on
+    // seed 99 this was 2,513 right, 410 too small and 77 too large; the sum of floors
+    // it replaces was 1,844 right, 1,156 too small and none too large. The bounds below
+    // are loose on purpose -- it is an approximation, and the entry in AGENTS.md says
+    // where it is not exact -- but they fail if it stops being better than the sum
+    const random = rng(99);
+    const int = (below: number): number => Math.floor(random() * below);
+    const factors = ['0', '0.1', '0.25', '0.4', '0.5', '0.7', '1', '1', '2'];
+    let right = 0;
+    let large = 0;
+    let rows = 0;
+
+    for (let round = 0; round < 3000; round++) {
+      const kids = Array.from({ length: 1 + int(4) }, () => {
+        const declarations: Record<string, string> = {
+          'flex-shrink': factors[int(factors.length)] as string,
+          height: '1',
+          width: String(int(14)),
+        };
+        if (random() < 0.3) {
+          declarations['min-width'] = String(int(10));
+        }
+        if (random() < 0.25) {
+          declarations['max-width'] = String(int(14));
+        }
+        if (random() < 0.15) {
+          declarations['flex-basis'] = '0';
+          declarations['flex-grow'] = '1';
+        }
+        return declarations;
+      });
+      const tree = (): LayoutNode => box({ 'flex-direction': 'row' }, ...kids.map((k) => box(k)));
+      const fits = (width: number): boolean =>
+        layoutTree(tree(), { height: 1, width })
+          .children.map((child) => child.box.width)
+          .reduce((a, b) => a + b, 0) <= width;
+
+      let least = 80;
+      while (least > 0 && fits(least - 1)) {
+        least--;
+      }
+      if (!fits(80)) {
+        continue;
+      }
+
+      const reported = measureSubtree(tree(), 1000).minWidth as number;
+      rows++;
+      right += reported === least ? 1 : 0;
+      large += reported > least ? 1 : 0;
+    }
+
+    expect(right / rows).toBeGreaterThan(0.75);
+    expect(large / rows).toBeLessThan(0.04);
   });
 
   it('should leave what a grower contributes alone, whatever its factor', () => {

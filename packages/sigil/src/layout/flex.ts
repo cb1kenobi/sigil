@@ -1652,10 +1652,13 @@ function minimumMain(item: Item, axis: Axis): number {
  * its factor in the sum for good, which is what lets a `flex: 1` spacer beside a
  * `flex-shrink: 0.5` box take the whole of an overflow back.
  *
- * The rule is skipped where an item's basis is past its own maximum, because the
- * overflow the fraction is taken of is measured from the *bases*, which are then
- * larger than the hypothetical sizes this reports, and the fraction of that is more
- * than the line asks for -- so more fits than the rule says.
+ * An item whose basis is past its own maximum is counted like any other, and that is
+ * a known over-report: the overflow the fraction is taken of is measured from the
+ * *bases*, which are then larger than the hypothetical sizes this reports, so the
+ * fraction of it can be more than the line asks for and more fits than this says.
+ * Skipping the rule for such a line was tried and is worse -- it puts back the
+ * sum of floors, which reports nothing for `flex-shrink: 0.5` on a box with a
+ * `max-width` under its width.
  *
  * Where the factors sum to one or more but items freeze at their floors on the way
  * the factors left can sum to less than one again, and what is hung out then is
@@ -1670,7 +1673,6 @@ function minimumMain(item: Item, axis: Axis): number {
 function minimumTotal(line: Item[], gap: number, axis: Axis): number {
   let squeezable = 0;
   let floor = 0;
-  let overstated = false;
 
   for (const item of line) {
     const least = minimumMain(item, axis);
@@ -1682,16 +1684,13 @@ function minimumTotal(line: Item[], gap: number, axis: Axis): number {
     }
 
     const clamped = clampSize(item.basis, item.minMain, item.maxMain);
-    if (item.basis > clamped) {
-      overstated = true;
-    }
     if (least < clamped + mainMargins(item, axis) || (item.basis === 0 && clamped === 0)) {
       squeezable += item.style.flexShrink;
     }
   }
 
   const gaps = gap * Math.max(0, line.length - 1);
-  if (overstated || squeezable === 0 || squeezable >= 1 - FACTOR_EPSILON) {
+  if (squeezable === 0 || squeezable >= 1 - FACTOR_EPSILON) {
     return floor + gaps;
   }
 
