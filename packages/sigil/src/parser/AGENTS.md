@@ -2942,8 +2942,22 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
   because stdout can be a terminal while stderr is a file, and the terminal passes
   the stream it wrote to, so its listener and `main()`'s agree. The pty
   measurement is kept as `packages/cli/test/hung-up-terminal.test.ts`, which
-  drives a real one through Python's `os.openpty()` and is skipped on Windows and
-  wherever there is no `python3` that can open one. There is no opt-out
+  runs `fixtures/hang-up.mjs` under `bun` -- `Bun.spawn({ terminal })` is the pty,
+  and it replaced a Python `os.openpty()` harness in SIG-858, because the
+  repository holds no Python -- and is skipped on Windows and wherever there is no
+  `bun`. On CI it fails instead of skipping when `bun` is missing (`mustRun`), and
+  the workflow installs one. The harness closes the pty while the app runs, and
+  Bun's terminal makes the child a session leader with the pty as its controlling
+  terminal, so closing it also sends **SIGHUP**: a program with no handler dies
+  with 129 before it can write, which is how the first attempt failed, and
+  `trap '' HUP` in a wrapper shell does not help because node resets an inherited
+  ignore on startup. So `ticks` in `fixtures/main-output/app.mjs` installs a
+  SIGHUP handler, which is also the program this entry is about: one that outlived
+  the hang-up and writes into it. A pty `terminal` is stdin, stdout and stderr of
+  the child alike, so the harness starts it through `sh -c 'exec "$@" 2>FILE'` to
+  keep stderr, which says how the app ended, off the pty. Confirmed by sabotage:
+  taking the `EIO` clause out of `isStreamGone()` fails the test with
+  `Error: write EIO`. There is no opt-out
   setting: the ticket offered one and the decision was to guard by default, and
   `guardOutput()` being idempotent and rethrowing means there is nothing to opt
   out _of_ for the reader leaving. A setting is a small addition if somebody

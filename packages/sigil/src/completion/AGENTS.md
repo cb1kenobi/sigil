@@ -481,16 +481,22 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   `build/`. `compopt` could scope it to the file fallback, but it is bash 4.
 
   Pinned by `a candidate inserted by a real interactive bash`, which runs an
-  interactive bash on a pty -- Python's `pty`, since nothing in node opens one
-  and this package takes no dependency -- with `--rcfile` defining `mycli` as a
+  interactive bash on a pty -- Bun's `Bun.spawn({ terminal })`, since nothing in
+  node opens one and this package takes no dependency, driven by
+  `test/fixtures/bash-pty.mjs` under `bun` (it was Python's `pty` until SIG-858,
+  and the repository holds no Python) -- with `--rcfile` defining `mycli` as a
   function that prints its argv, types each line, presses TAB and Enter in one
   write, and reads the argv back. No sleeps: readline finishes the TAB before it
   reads the Enter behind it, so the only waiting is for output, under a
   deadline that fails rather than paces. It runs every bash the machine has by
   what it resolves to -- `bash` on `PATH` and, on a Mac, `/bin/bash` -- so a Mac
   with a Homebrew bash checks 3.2 and 5 at once, and Linux CI checks 5. It is
-  skipped on Windows, where there is no pty. The `-o default` file fallback is
-  in it, because readline quotes a filename itself and must go on doing so.
+  skipped on Windows, where there is no pty, and wherever there is no `bun` --
+  which on CI is a silent skip, so the workflow installs one and the job logs are
+  where to look for the test's name. The driver runs with `TERM=dumb` and
+  `INPUTRC=/dev/null`, so no user's readline settings reach it. The `-o default`
+  file fallback is in it, because readline quotes a filename itself and must go on
+  doing so.
 
   **Two known limits, recorded rather than fixed (SIG-414 review).**
 
@@ -901,7 +907,7 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   What is **not** changed. `bash -n` stays its own spawn, since a syntax check
   is a different process by definition, and so does `declare -F` in `should
   define the function it tells bash to call`. The interactive-bash describe is
-  one `python3` per call and has its own 60 s timeout. The Windows figures are
+  one `bun` per call and has its own 60 s timeout. The Windows figures are
   CI's and the stand-in is a macOS measurement; nothing here was run on
   Windows, and "a spawn is 35 to 70 ms there" is an average over 25 of them
   rather than one timed.
