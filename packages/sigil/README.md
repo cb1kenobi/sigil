@@ -4378,8 +4378,8 @@ than instead of it. The key must be one the
 line does not already answer: the first binding wins, so `'enter'` or `'up'` here is never reached.
 Backspace at the start of the line joins it back onto the row above, caret at the join, so a
 line broken by mistake is mended in one key -- a row `isContinued` held is joined the same way.
-The rows above are edited by nothing else: Up and Down do not go into them (Up with rows held
-does nothing rather than throw them away for the history), and Ctrl-C clears the whole.
+The rows above are edited by nothing else: Up and Down do not go into them (Up while a line is being written over
+rows does nothing rather than throw them away for the history), and Ctrl-C clears the whole.
 
 **History** is in memory, and `historyFile` keeps it in a file -- `replHistoryFile(name)`
 is where an app's belongs, under the XDG state directory. The file is append-only, one

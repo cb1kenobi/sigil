@@ -1968,6 +1968,17 @@ describe('Repl() in a layout', () => {
       input.stop();
     });
 
+    it('should leave the rows alone for a word-deleting Backspace at the start', async () => {
+      const { input, picture, term } = layout({ newline: 'alt+enter' });
+
+      await term.press(...'ab', KEYS.escape + KEYS.enter, ...'cd', KEYS.home);
+      await term.press(ctrl('w'), ctrl('u'), KEYS.escape + KEYS.backspace);
+      await settle();
+
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab', '... cd']);
+      input.stop();
+    });
+
     it('should not move Up into the rows above, which only Backspace joins', async () => {
       const { input, picture, term } = layout({ newline: 'alt+enter' });
 
