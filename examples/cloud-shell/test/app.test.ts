@@ -301,10 +301,14 @@ for (const [syntax, root] of [
     });
 
     describe('the help behind F1', () => {
-      /** How wide the dialog is, read off its top border: the row above the one that says `help:`. */
+      /**
+       * How wide the dialog is, read off its top border: the row above the one that says
+       * `help:`. The border is ASCII where the platform has no Unicode, which is Windows, so
+       * both spellings are read.
+       */
       const dialogWidth = (rows: readonly string[]): number => {
         const title = rows.findIndex((row) => row.includes('help: compute'));
-        return /╭─*╮/.exec(rows[title - 1] ?? '')?.[0].length ?? 0;
+        return /[╭+][─-]*[╮+]/.exec(rows[title - 1] ?? '')?.[0].length ?? 0;
       };
 
       /** Opens it on `compute instances create`, which has a usage line that is 54 cells long. */
@@ -326,13 +330,13 @@ for (const [syntax, root] of [
           // is wrapped inside it rather than cut at its edge (SIG-755)
           const text = shell
             .rows()
-            .map((row) => row.replaceAll(/[│█╭╮╰╯─]/g, ' ').replaceAll(/\s+/g, ' '))
+            .map((row) => row.replaceAll(/[│|█╭╮╰╯+─]/g, ' ').replaceAll(/\s+/g, ' '))
             .join(' ');
           expect(text).toContain('[options] <name>');
           await shell.press(KEYS.pageDown, KEYS.pageDown, KEYS.pageDown);
           const scrolled = shell
             .screen()
-            .replaceAll(/[│█╭╮╰╯─]/g, ' ')
+            .replaceAll(/[│|█╭╮╰╯+─]/g, ' ')
             .replaceAll(/\s+/g, ' ');
           // a row cut at the edge of a 60 column dialog ends in `(choic`, so the word that
           // follows it is what says the row was wrapped and not cut
