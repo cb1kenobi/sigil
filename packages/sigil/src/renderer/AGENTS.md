@@ -2364,7 +2364,7 @@ elements touched, which is the form that does not depend on the machine.
   loop for SIG-776, with each excluded subtree's size subtracted and kept current as
   that subtree changed; `changed` is cheap on its own, since it is the marked sets
   filtered by an ancestor test. A counter on the hot path of every app, to speed up
-  one that has the overlay open, is the wrong trade, and the cost is small enough to
+  one that has `gatherStats` on, is the wrong trade, and the cost is small enough to
   write down: with `gatherStats` on, an idle frame and a one-prop frame went from
   0.00 ms to about 0.03, 0.12 and 0.72 ms at 1,000, 4,000 and 16,000 rows (three
   elements a row, so about 15 ns an element), and `setText`, which already paid

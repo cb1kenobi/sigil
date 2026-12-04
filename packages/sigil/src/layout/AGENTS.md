@@ -937,9 +937,10 @@ the entry it belongs to.
   625 and 1,241, which is why they were first left alone. Two things took that
   margin away, both found by review and both reproduced. Layout never enters a
   `display: none` subtree, so no frame refuses one, and `documentOrder()` -- which
-  Tab runs from a focus that is not a Tab stop, a pane's edge -- walks it anyway,
-  where `focusables()` stops at it: a column holding a hidden 20,000-deep chain
-  ran its frames and died on the first Tab with the engine's message. And a key is
+  `focus()` runs for an element that is not a Tab stop, a pane's edge -- walks it
+  anyway, where `focusables()` stops at it: a column holding a hidden 20,000-deep
+  chain ran its frames and died on the click that focused the edge, with the
+  engine's message. And a key is
   not always after a frame: a handler that deepens the tree and a Tab in the same
   read reach the ring before layout has said anything. So both are explicit stacks,
   pushing children last to first so the order is the document's, and 100,000 levels

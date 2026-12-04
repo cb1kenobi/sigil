@@ -25,7 +25,7 @@ function chain(depth: number, ran: number[]): () => void {
 
 describe('disposing a deep owner tree', () => {
   it('should dispose a chain far deeper than the stack without overflowing', () => {
-    // a recursive walk gave out at about 4,000 owners cold and 9,000 warm (SIG-863);
+    // a recursive walk gave out at about 4,000 owners cold and 8,000 or more warm (SIG-863);
     // layout refuses the elements of a tree at about 600, so an owner tree is the one
     // that can be deeper than anything a frame draws
     const ran: number[] = [];

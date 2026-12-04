@@ -380,7 +380,7 @@ describe('a tree deeper than the stack', () => {
   it('should find the place of a focus that is not a Tab stop in a chain that deep', () => {
     // layout never enters a `display: none` subtree, so no frame refuses one, and
     // `documentOrder()` has no hidden subtree to stop at either
-    const edge = box({ tabIndex: -1 });
+    const edge = box({ tabindex: -1 });
     const { root, stop } = chain(100_000, edge);
     const { focus } = build(root);
 
