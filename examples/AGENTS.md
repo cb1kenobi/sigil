@@ -705,11 +705,47 @@ commit message in a text area. What it settled:
 - **One git at a time.** Every call goes through one promise chain: two Spaces
   pressed quickly are two `git add`s, and two gits writing one index is one of
   them failing on `index.lock`. An action reads the repository again after it,
-  through the same chain, so the refresh sees what the action wrote. A diff asked
-  for while one is already waiting is the same request -- holding `j` down asks
-  for one diff, of wherever the cursor is when it runs, not one per row -- and
-  quitting aborts the git in flight, so the shell does not get the terminal back
-  under a `git log` still writing.
+  through the same chain, so the refresh sees what the action wrote. Quitting
+  aborts the git in flight, so the shell does not get the terminal back under a
+  `git log` still writing.
+
+- **The diff is a `createResource()` over the selection, and the one-at-a-time
+  chain is still what runs it (SIG-791).** It was hand-written coalescing: a flag
+  said a diff was already waiting, and the one that ran read the cursors at its
+  turn, so holding `j` asked for one diff and could not drop one that had
+  started. The key is the selection of the list the pane is showing, the file as
+  the last status read it, and a `revision` counter that `readRepository()`
+  bumps (and `refresh()` bumps when the read threw, so a failed refresh still
+  reads the diff again) -- the counter because a refresh can leave every file as it was and still
+  change a branch's log or a commit's patch, and `resource()` does not load the
+  same key twice. It is a `rev` field of every loaded key variant and not only a
+  signal the key function reads (found in review of PR #815): the resource
+  compares keys with `Object.is` unless it is given `equals`, so the fresh object
+  the key function returns after a bump already started a load, and removing the
+  bare read fails the test below -- but the dependence was invisible, and the
+  first `equals` anyone added would have silently stopped a refresh reloading
+  the diff. With the counter in the key, a structural comparison still sees it
+  move. `should read the log of the selected branch again when a refresh finds it
+  changed outside the app` pins it, asserting on the diff pane's own line, since
+  the commit list shows the same subject. The loader hands `queue()` its `AbortSignal`, and `queue()`
+  skips a job whose signal has fired by its turn, so a diff somebody moved past
+  is dropped from the line without running a git. A job that has _started_ is
+  left to finish: its answer is dropped when it lands, by the resource, and
+  killing a git in the middle of what may touch the index is a cost for no gain.
+  The pane keeps the last diff until the next one lands, and a failed load is a
+  toast from an effect that reads `error()`. The key is `loading` until the
+  first read has landed, which is also a fix: the first frame used to say `No
+  changes: the working tree is clean` over a list of changed files, the diff
+  having been asked for before there were any. One thing is a frame slower than
+  before, the diff after a refresh, because the load now starts in the resource's
+  effect rather than straight from the promise that finished the refresh; the
+  recording moved by exactly that and by the two false `clean` frames above.
+  Pinned by `should never run two gits at once` (the test's wrapper counts gits in
+  flight, and it fails with the chain taken out) and `should drop a diff that was
+  overtaken` (every git held: the diff of the file passed over is never asked
+  for, and the answer of the one that had started is not shown -- the first fails
+  without the signal given to `queue()`, the second with the loader writing the
+  pane itself).
 
 - **Destructive means it loses work git cannot give back, and that is behind
   `confirmModal()` with `initial: 'no'`.** Discarding a file's unstaged changes

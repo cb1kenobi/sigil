@@ -626,10 +626,11 @@ graph is underneath. The decisions, each of which was a "to settle" on the ticke
   error and whatever `pending()` said, and starts nothing: the owner it belonged
   to is gone, and writing three signals on the way out is work for readers that
   are going too.
-- **Not done:** the git client's diff loads, which are serialised through one
-  `queue()` so that two gits never write one index -- a resource would run beside
-  that queue rather than in it -- and the autocomplete race of SIG-529, which is a
-  component's own `onSearch` rather than a resource's. Both are follow-ups.
+- **Not done:** the autocomplete race of SIG-529, which is a component's own
+  `onSearch` rather than a resource's. The git client's diff loads were the other
+  half, and SIG-791 did them: the loader runs inside its serialising `queue()`
+  rather than beside it, handing the queue its `AbortSignal` so that an overtaken
+  job is dropped before it starts. See "The git client" in `examples/AGENTS.md`.
 
 The acceptance test is `examples/file-manager`: its `opening` token, its
 `reading`/`again` loop and the `disposed` checks after every `await` in the reads
