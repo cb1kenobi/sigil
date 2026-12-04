@@ -43,6 +43,17 @@ function el(spec: string, children: Node[] = []): Node {
 
 const as = (node: Node): StyleTarget => node as unknown as StyleTarget;
 
+/** Every node `update()` re-resolved, read off the cascade it asked. */
+function spy(cascade: Cascade): Set<Node> {
+  const seen = new Set<Node>();
+  const resolve = cascade.resolveSheets.bind(cascade);
+  cascade.resolveSheets = (node, parent) => {
+    seen.add(node as unknown as Node);
+    return resolve(node, parent);
+  };
+  return seen;
+}
+
 describe('the dirty bits', () => {
   it('should be ordered the way a frame settles them', () => {
     expect(DIRTY_ORDER).toEqual(['style', 'layout', 'paint']);
@@ -441,16 +452,6 @@ describe('a class change and the siblings (SIG-817)', () => {
     const c = el('text');
     const parent = el('box', [a, b, c]);
     return { a, b, c, parent };
-  }
-
-  function spy(cascade: Cascade): Set<Node> {
-    const seen = new Set<Node>();
-    const resolve = cascade.resolveSheets.bind(cascade);
-    cascade.resolveSheets = (node, parent) => {
-      seen.add(node as unknown as Node);
-      return resolve(node, parent);
-    };
-    return seen;
   }
 
   it('should leave the siblings alone when no rule reads a sibling', () => {
@@ -942,17 +943,6 @@ describe('a focus-within change', () => {
     for (const node of to) {
       node.states.push('focus-within');
     }
-  }
-
-  /** Every node `update()` re-resolved, read off the cascade it asked. */
-  function spy(cascade: Cascade): Set<Node> {
-    const seen = new Set<Node>();
-    const resolve = cascade.resolveSheets.bind(cascade);
-    cascade.resolveSheets = (node, parent) => {
-      seen.add(node as unknown as Node);
-      return resolve(node, parent);
-    };
-    return seen;
   }
 
   it('should restyle the two chains a focus move flips, not the tree', () => {

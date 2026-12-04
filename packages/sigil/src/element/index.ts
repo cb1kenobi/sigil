@@ -148,7 +148,7 @@ export interface RawOptions {
  * lets either be tested without the other.
  */
 export interface Marks {
-  /** Elements whose class, id or state changed: a re-match of the subtree and its siblings. */
+  /** Elements whose class, id or state changed: a re-match of the subtree, and of its siblings where a sheet has `+` or `~`. */
   classes: Set<Element>;
   /**
    * Elements whose `focus-within` turned on or off because the focus moved into

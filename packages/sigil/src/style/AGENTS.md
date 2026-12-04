@@ -1787,9 +1787,8 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   pseudo-class reads where an element sits and never what its neighbours carry,
   and a class does not move it. So `touchClasses()` marks the siblings only when
   `Cascade.readsSiblings()` says some selector in some sheet has a sibling
-  combinator, and that is the **narrower** test the ticket asked for: it named
-  `:nth-*` as well, and that half is declined because nothing about it can be
-  wrong -- a position changes by an insertion, a removal or a move, each of which
+  combinator, and the ticket asked for a wider test that also named `:nth-*`; that half is
+  declined because nothing about it can be wrong -- a position changes by an insertion, a removal or a move, each of which
   marks the parent. The engine has no `:has()`, no `:nth-child(... of S)` and no
   attribute selectors, which are the three things that would make it otherwise;
   adding one means this flag has to read it.
@@ -1801,7 +1800,7 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   `createStress({ table: false })`, interleaved over five runs each. An app whose
   own sheet has one pays what it paid, and that is a sheet-wide switch rather
   than a per-class one: tracking which classes the sibling rules mention would
-  narrow it further and is not done: the switch is one boolean the cascade
+  narrow it further and is not done -- the switch is one boolean the cascade
   answers in constant time, where the narrow one is a set of left-hand classes,
   types and states per sheet that every sheet change has to rebuild, for an app
   that has chosen to write a sibling rule and has not asked for it to be cheap.
@@ -1822,7 +1821,7 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   ancestor of both ends -- the ones they share included, since the router blurs
   before it focuses and their count passes through nought in between -- so
   handing each of those to `touchClasses()` would restyle each one's subtree and
-  siblings: from the root, the whole tree, on every Tab. The class-change rule is wide because a
+  (where a sheet reads siblings, SIG-817) siblings: from the root, the whole tree, on every Tab. The class-change rule is wide because a
   combinator can carry a change down or sideways; a state that no selector asks
   about left of a combinator can carry it nowhere, so `touchState()` re-matches
   the element alone when `Cascade.reaches(state)` says no rule does, and falls
@@ -1841,7 +1840,7 @@ dependency. Regenerate with `node scripts/generate-utilities.mjs` from inside
   marked element's subtree is taken to be marked too, so its children would keep
   the colour they inherited before the move. So what a move from one pane to
   another costs is the two chains up to the root, each end's own subtree and
-  siblings (its `focus`, which is still a class change), and the children of a
+  siblings where a sheet reads them (its `focus`, which is still a class change), and the children of a
   link whose style changed, which stop there if nothing they resolve to moved --
   the root and the other shared ancestors resolve to what they were, so nothing
   under them is forced. `should restyle the two chains a focus move flips, not the
