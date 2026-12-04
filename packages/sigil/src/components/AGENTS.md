@@ -1776,19 +1776,81 @@ decided once, for all of them. The runs and the sabotage passes are in
   `lineConfirm()` and the rest, so `prompt.mjs` imports the line engine whether it is
   a module of its own or not, and every component that imports `runPrompt()` imports
   `prompt.mjs`. The one component outside the prompts that reads it is `repl.ts`,
-  which asks `promptAsLines()` and also takes `promptKeys()` and `listWindow()`, so
-  moving the line mode alone leaves it where it was. A file of 3,700 lines instead of
+  which asks `promptAsLines()` and also took `promptKeys()` and `listWindow()`, so
+  moving the line mode alone left it where it was (all three moved, SIG-774, below). A file of 3,700 lines instead of
   4,500 is not what the ticket's title is about, and a split of the line engine
   would be a refactor of every prompt's imports taken for the sake of one file's
   size. Left as one decision rather than three: reopen it when a component that is
   not a prompt needs only `forcedAccessible()` and `asLines()`.
 
-  What still pulls the prompt stack into something that does not ask a question,
-  measured the same way and left for their own tickets because each is a different
-  seam: `tree-list-view` (a tree list that draws, through `tree.ts`, which is a
-  prompt, and `path.ts` behind it), `group` (`PromptBack` is written in `prompt.ts`
-  and its default message wants the i18n tag, which `prompt-error` deliberately does
-  not import) and `repl` and `command-repl` (`promptKeys()` and `listWindow()`).
+  **Four were left, and SIG-774 took them, so no component that asks no question
+  loads the prompt stack.** `tree-list-view`, `group`, `repl` and `command-repl`
+  each reached the stack for something that is not a prompt. The REPL was the one
+  the ticket asked to check first, and it does not legitimately need the stack: it
+  mounts its own live region, reads its own keys and has a line form of its own, and
+  what it took from `prompt.ts` was a key table, a list window and the switch that
+  says whether to use the line form -- none of which runs a prompt. Five modules,
+  each holding only names that were already published, for the registry's reason
+  (`registry.test.ts` asks the built subpath for every name an entry imports):
+
+  - `tree-choice` -- `TreeGuide`, `TreeGlyphs`, `treeGlyphs()`, `TREE_FIXED`,
+    `TreeChoice`, `TreeChoiceItem`, `TreeChildren`, `TreeChoiceParts` and
+    `treeChoiceOf()`, which is what a node is and what a tree is drawn with, out of
+    `tree.ts`. Not `path.ts`: `tree-list-view` reached it only through `tree.ts`,
+    so it needed nothing of its own. `tree.ts` re-exports every name.
+  - `prompt-back` -- `PromptBack`, which **has its own module and `prompt-error`
+    did not take it**. The default message is a translated one, the tag with
+    "Went back" in it, and `prompt-error` is 178 B because it imports only the
+    class it extends; putting the i18n tag behind it would give `token`, which
+    throws a `PromptError`, a translation table it never reads. So the cost went
+    to the one class that needs it, 5,281 B over five modules, and `group` imports
+    `PromptError` from `prompt-error` where it had it from the prompt.
+  - `prompt-keys` -- `promptKeys()`, `PromptKeys` and `PromptKeyHelp`, the key
+    table a prompt and the REPL both build. It is 73,331 B over 23 modules, which is
+    the input module's `formatKey()` and `parseKeys()` and the signal graph, and no
+    prompt: a component that answers a key has to have them.
+  - `accessible` -- `AccessibleOptions`, `forcedAccessible()` and `promptAsLines()`,
+    which is **the third seam the paragraph above said to reopen when a component
+    that is not a prompt needs only the switch**, and the REPL is that component. It
+    is the switch alone, 363 B: the line engine, `runLinePrompt()` and the forms, did
+    not move, for the reason given above.
+  - `listWindow()` joined `prompt-choice`, where the walk over a list already was,
+    rather than a module of its own: it is the arithmetic of which rows of a list are
+    on screen, 150 B, and `prompt-choice` was written to hold exactly that kind of
+    thing. It is `windowStart()` in the prompt, imported under the published name.
+
+  `prompt.ts` re-exports every name it moved, so `promptKeys()`, `PromptBack` and
+  the rest are one binding from either path -- an `instanceof PromptBack` in
+  `group()` is true of one a prompt threw. Measured with `staticGraph()` before and
+  after, bytes over modules:
+
+  | subpath                     |          before |           after |  change |
+  | --------------------------- | --------------: | --------------: | ------: |
+  | `components/tree-list-view` | 340,565 over 65 | 245,897 over 45 | -94,668 |
+  | `components/group`          | 285,593 over 54 | 223,724 over 42 | -61,869 |
+  | `components/repl`           | 316,660 over 64 | 287,066 over 62 | -29,594 |
+  | `components/command-repl`   | 324,390 over 68 | 294,796 over 66 | -29,594 |
+  | `components/tree-choice`    |             new |    3,121 over 4 |     new |
+  | `components/prompt-back`    |             new |    5,281 over 5 |     new |
+  | `components/prompt-keys`    |             new |  73,331 over 23 |     new |
+  | `components/accessible`     |             new |      363 over 2 |     new |
+  | `components/prompt-choice`  |      654 over 2 |      804 over 2 |    +150 |
+  | `components/tree`           | 309,464 over 60 | 310,006 over 64 |    +542 |
+  | `components/path`           | 293,094 over 56 | 293,388 over 59 |    +294 |
+  | `components/prompt`         | 285,176 over 53 | 285,568 over 56 |    +392 |
+
+  The last three are what it costs: a prompt now has the modules it re-exports to
+  import, a few hundred bytes of import statements against the sixty to ninety
+  kilobytes freed. The REPL freed least, **29.6 kB and not the 62 kB a switch
+  did**, because most of what it still loads is its own: the input stack, the code
+  view it highlights with and the key-help footer. That is measured rather than
+  assumed, and it is why the ceiling came down to 561 KiB and no further. A
+  `carriers` check for the prompt's own message holds the four in
+  `test/dist.test.ts`, sabotaged with a value call to `refusePrompt()` in each --
+  and a plain re-export through `prompt.ts` does **not** trip it, which
+  `test/components/prompt-stack.test.ts` is for: it asks that none of the four reads
+  `./prompt.js` or `./tree.js`, because an ejected copy's import is rewritten to the
+  prompt subpath and that is the whole stack again.
 
 - **Named after the file, not the export, with no exceptions.**
   `group-multiselect` rather than `groupMultiselect`. A module exports several

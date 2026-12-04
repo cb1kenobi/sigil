@@ -59,6 +59,7 @@ import { State, untrack } from '../signals/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { errorMessage } from '../util/error-message.js';
 import { graphemes, stringWidth } from '../width/index.js';
+import { type AccessibleOptions, promptAsLines } from './accessible.js';
 import type { AutocompleteRangeSource } from './autocomplete.js';
 import { codeRun } from './code-view.js';
 import { captureConsole, createLogRing, type LogEntry } from './console-capture.js';
@@ -71,21 +72,19 @@ import {
   pastedLine,
   typedText,
 } from './editing.js';
+import { promptWindow } from './field-layout.js';
 import { fuzzyMatch, highlightRuns, rankBy } from './fuzzy.js';
 import { keyHelp } from './key-help.js';
 import { type Mounted, type MountOptions, mountLive } from './mount.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
 import {
-  type AccessibleOptions,
   type Choice,
   listWindow,
-  promptAsLines,
   promptChoice,
   PROMPT_SYMBOLS,
-  promptKeys,
   promptValue,
-  promptWindow,
-} from './prompt.js';
+} from './prompt-choice.js';
+import { promptKeys } from './prompt-keys.js';
 import { createHistory, type History } from './repl-history.js';
 import { type Highlighter, tokensOf } from './token.js';
 
