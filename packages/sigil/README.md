@@ -4298,7 +4298,8 @@ command returns, and `signal` rejects with its reason, as it does for a prompt.
 in a column under its own output, focuses it, and owns what happens on `onSubmit`.
 `value` may be a `State<string>` the app also writes, and `onExit` is how Ctrl-D and a
 second Ctrl-C reach the app. Without it neither is the REPL's: the app's own quit still
-takes Ctrl-C, and Ctrl-D, which `runApp()` leaves alone by default, does nothing. `popup: 'above'` opens the completions over the line rather than under
+takes Ctrl-C, and Ctrl-D, which `runApp()` leaves alone by default, does nothing -- silently, so
+a shell-like layout passes `onExit: () => app.exit(0)`, as the `cloud-shell` and `chat` examples do. `popup: 'above'` opens the completions over the line rather than under
 it, for a layout with its own pane below the prompt: the first item is still the one next to
 the word, and the arrows mirror, so Up goes into the popup and Down comes back out. The inline
 `repl()` keeps it below, since its region grows downward.
@@ -4375,8 +4376,10 @@ only where the terminal was asked for the protocol (`runApp(App, { keyboard: tru
 granted it, which `app.input?.keyboard.get()` says, so list it beside `'alt+enter'` rather
 than instead of it. The key must be one the
 line does not already answer: the first binding wins, so `'enter'` or `'up'` here is never reached.
-Once a line is broken, the rows above are not editable: Up, Down and Backspace do not go back
-into them, and Ctrl-C clears the whole.
+Backspace at the start of the line joins it back onto the row above, caret at the join, so a
+line broken by mistake is mended in one key -- a row `isContinued` held is joined the same way.
+The rows above are edited by nothing else: Up and Down do not go into them (Up with rows held
+does nothing rather than throw them away for the history), and Ctrl-C clears the whole.
 
 **History** is in memory, and `historyFile` keeps it in a file -- `replHistoryFile(name)`
 is where an app's belongs, under the XDG state directory. The file is append-only, one

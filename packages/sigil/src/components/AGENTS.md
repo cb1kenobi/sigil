@@ -18430,9 +18430,21 @@ is where a schema meets it.
   the line in `onSubmit()`. `repl()` and `commandRepl()` take it too, since both spread their options into
   `createRepl()`. **A key the line already answers is never reached**, since the first
   registration wins: `'enter'`, `'tab'`, `'up'` and Ctrl-R are accepted and do nothing.
-  Documented and not refused, the way `promptKeys()` is for every prompt. **Rows above the
-  line are not editable once broken**, as with `isContinued()`: Up, Down and Backspace do not
-  go back into them, and Ctrl-C clears all. Joining rows at Backspace is a follow-up.
+  Documented and not refused, the way `promptKeys()` is for every prompt. **Backspace at the start of the line
+  joins it onto the last held row, and Up does not enter the rows (SIG-866).** The caret lands at
+  the join, and it is one row a press, so a line broken by mistake is mended without Ctrl-C
+  throwing the whole message away. It is a key of `key()` ahead of `editLine()`, which has no
+  row above to join to, and it is plain Backspace at column 0 only: a word-deleting Backspace
+  there still does nothing, as it does in readline. It treats a row `isContinued()` held the same
+  as one `newline` made, because the two leave the same thing behind and the buffer cannot say
+  which it was -- joining the one and not the other would need a flag per row for no reader;
+  Enter asks `isContinued()` again. It is an edit, so `edited()` ends a history walk: a recalled
+  multi-row entry joined at its first row is now what is being typed, which is what a keystroke
+  in it does. **Up and Down still do not move into the held rows**, which is the other half of
+  the ticket's question and is settled as no: a caret that moves between rows is a multi-row
+  editor, which "Not done" below declines with a caller in hand, and with rows held `step()`
+  already refuses to walk the history, so there is no Up left to give. Backspace is the one
+  gesture the mistake needs. Ctrl-C clears all.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw
@@ -18448,7 +18460,15 @@ is where a schema meets it.
   nothing pressed between, leaves. Ctrl-D leaves on an empty line and deletes under
   the caret otherwise. Without `onExit` -- a `Repl()` in a layout -- none of the
   leaving is the component's and the keys go on to the app's own quit -- which under
-  `runApp()`'s defaults takes Ctrl-C and leaves Ctrl-D alone (SIG-749).
+  `runApp()`'s defaults takes Ctrl-C and leaves Ctrl-D alone (SIG-749). **That silence is
+  documented rather than fixed (SIG-761)**: the ticket said to choose a warning or an
+  `app.exit(0)` default only if an app hits it, and none does -- the two examples that place a
+  `Repl` in a full-screen app, `chat` and `cloud-shell`, both pass `onExit`, and `ts-repl` and
+  the REPL demos are inline, where the node default applies. A default would be a decision with no
+  caller to test it against, and one that needs `Repl` to reach for `useApp()` would make a
+  component that works in any element tree depend on being under one, and would take Ctrl-D
+  from an app that bound it. So the `onExit` JSDoc, the README and this entry say it: no `onExit`,
+  no Ctrl-D. A caller that hits it is the reason to revisit.
 - **History is an append-only file of JSON strings, and the append is the whole of
   not losing a line.** `repl-history.ts`. One entry is one line, written with
   `JSON.stringify` so an entry holding a line break cannot be read as two, and one
@@ -18843,7 +18863,8 @@ is where a schema meets it.
   grows downward from where it started, so a popup above would move the line down every
   time it opened.
 - **Not done, and why.** A history search that is incremental in the scrollback,
-  multiline editing inside one line (the held lines are above and cannot be edited), and
+  multiline editing inside one line (the held lines are above and only Backspace at the start of
+  the line joins one -- SIG-866), and
   a `disabled` condition: none was asked for, and each is a decision to make with a
   caller in hand. The rest of what was left out is SIG-743's list, and what is left of
   it after `examples/ts-repl` (SIG-716) took Ctrl-S is editing inside held rows, a

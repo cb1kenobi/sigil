@@ -1881,6 +1881,115 @@ describe('Repl() in a layout', () => {
       input.stop();
     });
 
+    it('should join the line back onto the row above with Backspace at its start, caret at the join', async () => {
+      const { input, picture, submitted, term } = layout({ newline: 'alt+enter' });
+
+      await term.press(...'abcd', KEYS.left, KEYS.left, KEYS.escape + KEYS.enter);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab', '... cd']);
+      await term.press(KEYS.backspace);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> abcd']);
+
+      // the caret is between b and c, so what is typed lands there
+      await term.press('X', KEYS.enter);
+      await settle();
+      expect(submitted).toEqual(['abXcd']);
+      input.stop();
+    });
+
+    it('should join one row at a time, and an empty one', async () => {
+      const { input, picture, term } = layout({ newline: 'alt+enter' });
+
+      await term.press(...'a', KEYS.escape + KEYS.enter, KEYS.escape + KEYS.enter, ...'b');
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> a', '...', '... b']);
+      await term.press(KEYS.home, KEYS.backspace);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> a', '... b']);
+      await term.press(KEYS.backspace);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab']);
+      input.stop();
+    });
+
+    it('should delete a character, not join, when the caret is not at the start', async () => {
+      const { input, picture, term } = layout({ newline: 'alt+enter' });
+
+      await term.press(...'ab', KEYS.escape + KEYS.enter, ...'cd', KEYS.backspace);
+      await settle();
+
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab', '... c']);
+      input.stop();
+    });
+
+    it('should ask the completer about the joined text, and keep it one history entry', async () => {
+      const asked: [string, number][] = [];
+      const history = createHistory();
+      const { input, term } = layout({
+        completer: (line, cursor) => {
+          asked.push([line, cursor]);
+          return undefined;
+        },
+        history,
+        newline: 'alt+enter',
+      });
+
+      await term.press(...'abcd', KEYS.left, KEYS.left, KEYS.escape + KEYS.enter);
+      await settle();
+      asked.length = 0;
+      await term.press(KEYS.backspace);
+      await settle();
+
+      expect(asked.at(-1)).toEqual(['abcd', 2]);
+      await term.press(KEYS.enter);
+      await settle();
+      expect(history.entries).toEqual(['abcd']);
+      input.stop();
+    });
+
+    it('should make a recalled entry an edit when a row of it is joined', async () => {
+      const history = createHistory();
+      history.add('one\ntwo');
+      history.add('newest');
+      const { input, picture, term } = layout({ history, newline: 'alt+enter' });
+
+      await term.press(KEYS.up, KEYS.up);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> one', '... two']);
+      await term.press(KEYS.home, KEYS.backspace);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> onetwo']);
+
+      // no longer browsing: Up starts from the newest again rather than walking on
+      await term.press(KEYS.up);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> newest']);
+      input.stop();
+    });
+
+    it('should not move Up into the rows above, which only Backspace joins', async () => {
+      const { input, picture, term } = layout({ newline: 'alt+enter' });
+
+      await term.press(...'ab', KEYS.escape + KEYS.enter, ...'cd', KEYS.up);
+      await settle();
+
+      expect(picture().filter((row) => row !== '')).toEqual(['> ab', '... cd']);
+      input.stop();
+    });
+
+    it('should join a row isContinued() held, since it left the same thing behind', async () => {
+      const { input, picture, term } = layout({ isContinued: (line) => line.endsWith('{') });
+
+      await term.press(...'f {', KEYS.enter);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> f {', '...']);
+      await term.press(KEYS.backspace);
+      await settle();
+      expect(picture().filter((row) => row !== '')).toEqual(['> f {']);
+      input.stop();
+    });
+
     it('should list the key in the footer', () => {
       expect(keysListed({ help: true, newline: 'alt+enter' })).toContain('new line');
       expect(keysListed({ help: true })).not.toContain('new line');

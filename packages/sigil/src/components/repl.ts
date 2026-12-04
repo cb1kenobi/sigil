@@ -192,6 +192,10 @@ export interface ReplProps {
    * keyboard protocol (`runApp({ keyboard: true })`) and granted it, so `'shift+enter'` is
    * not offered by default and is listed beside `'alt+enter'` rather than instead of it.
    * A paste never takes this route -- its line breaks are spaces.
+   *
+   * Backspace at the start of the line joins it back onto the row above, with the caret at
+   * the join (SIG-866); Up and Down do not move into the held rows, which are not edited
+   * any other way.
    */
   newline?: readonly string[] | string;
   /**
@@ -217,7 +221,10 @@ export interface ReplProps {
    * Called when the REPL is told to end -- a second Ctrl-C, or Ctrl-D on an empty
    * line. Without it those keys are not the REPL's and go on to whatever is
    * around it, so a layout's own quit still works for Ctrl-C. `runApp()`'s default quit
-   * leaves Ctrl-D alone.
+   * leaves Ctrl-D alone, so a `Repl()` in a full-screen app with no `onExit` **ignores
+   * Ctrl-D on an empty line, silently**: leaving is the app's business there, and the
+   * component has no way to end it. Pass `onExit` -- `() => app.exit(0)` is what a shell
+   * does at end of input -- when the layout is shell-like (SIG-761).
    */
   onExit?: (reason: ReplExit) => void;
   /**
@@ -1212,6 +1219,22 @@ export function createRepl(props: ReplProps): ReplController {
     return true;
   }
 
+  /**
+   * Backspace at the start of the line, under held rows: the line is joined onto the last
+   * held row, which becomes the line again with the caret at the join.
+   *
+   * It is the inverse of `breakLine()`, and it undoes a row `isContinued()` held in the same
+   * way, since the two leave the same thing behind; Enter asks `isContinued()` again.
+   */
+  function joinUp(): boolean {
+    const row = held.at(-1) as string;
+    held = held.slice(0, -1);
+    heldSignal.set(held);
+    put({ cursor: row.length, value: row + value.get() });
+    edited();
+    return true;
+  }
+
   /** Tab. */
   function complete(): boolean {
     if (popupOpen()) {
@@ -1271,7 +1294,8 @@ export function createRepl(props: ReplProps): ReplController {
   /** One step through the history. */
   function step(by: -1 | 1): boolean {
     // a line being written over several rows is not a place to walk the history
-    // from: Up would throw away everything held, and nothing would say so
+    // from: Up would throw away everything held, and nothing would say so. Nor does
+    // Up move into the rows: Backspace at the start of the line is what joins one (SIG-866)
     if (held.length > 0 && browsing === undefined) {
       return true;
     }
@@ -1556,6 +1580,10 @@ export function createRepl(props: ReplProps): ReplController {
     const bound = keys.match(k);
     if (bound?.(k)) {
       return true;
+    }
+
+    if (k.name === 'backspace' && !k.ctrl && !k.meta && cursor === 0 && held.length > 0) {
+      return joinUp();
     }
 
     const now = value.get();
