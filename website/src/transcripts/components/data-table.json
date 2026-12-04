@@ -61,7 +61,7 @@
         "type": "boolean"
       },
       {
-        "description": "What identifies a row, which the cursor and the selection hold. Defaults to the row itself, which is right for rows that are never replaced; rows fetched again every second -- a process list -- want their own id here, or the cursor loses its row on every update.",
+        "description": "What identifies a row, which the cursor and the selection hold. Defaults to the row itself, which is right for rows that are never replaced; rows fetched again every second -- a process list -- want their own id here, or the cursor loses its row on every update, and the table measures every one of them again.",
         "default": "the row itself",
         "name": "key",
         "optional": true,
@@ -80,7 +80,7 @@
         "type": "(key: K, row: T) => void"
       },
       {
-        "description": "Shows the rows a page at a time, through what `createPaginator()` returned. Every row is sorted and then the paginator's page of them is shown, so page two carries on from page one; the app turns the page with the paginator's `next()` and `previous()`, and `paginatorView(paginator.state)` draws where it is. The table writes the paginator's `total`, as the rows come and go, and an app does not. The selection is by key and outlives a page turn, so a row ticked on one page is still ticked on the next; Ctrl-A ticks the rows on the page shown, and unticks them where they all are, leaving the other pages' ticks alone. Column widths are measured over every row, so a page turn moves no column.",
+        "description": "Shows the rows a page at a time, through what `createPaginator()` returned. Every row is sorted and then the paginator's page of them is shown, so page two carries on from page one; the app turns the page with the paginator's `next()` and `previous()`, and `paginatorView(paginator.state)` draws where it is. The table writes the paginator's `total`, as the rows come and go, and an app does not. The selection is by key and outlives a page turn, so a row ticked on one page is still ticked on the next; Ctrl-A ticks the rows on the page shown, and unticks them where they all are, leaving the other pages' ticks alone. Column widths are measured over every row the table meets, so a page turn moves no column; a row it already holds that is replaced by a wider one is measured once it is drawn, which is at most a flush late.",
         "name": "paginator",
         "optional": true,
         "type": "Paginator"

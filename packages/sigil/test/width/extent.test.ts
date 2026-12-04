@@ -65,8 +65,8 @@ describe('maxOf()', () => {
     }
   });
 
-  // a million rather than the 200,000 a main thread fails at, because a vitest
-  // worker has four times the stack and spreads 300,000 happily
+  // a million rather than the 124,000 a main thread fails at, because a vitest
+  // worker has four times the stack and spreads 494,000 happily
   it('should answer for more values than a call has room for arguments', () => {
     const values = Array.from({ length: 1_000_000 }, (_, i) => (i === 123_456 ? 7 : i % 3));
 

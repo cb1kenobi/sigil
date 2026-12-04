@@ -815,8 +815,10 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
         // the placement's `declared ?? automatic`, so a `min-width: 0` on a long
         // word is a declaration the automatic minimum does not get a say in. It
         // reported the word's own width, and a parent narrower than that placed
-        // the row at the width its child had said it need not keep
-        lineTotal(ordered, minimumMain);
+        // the row at the width its child had said it need not keep. The line's
+        // own sum rather than a per-item one where the factors are fractions,
+        // for the reason `minimumTotal()` gives
+        minimumTotal(ordered, gapMain, axis);
 
     let cross = crossGap * Math.max(0, lines.length - 1);
     let crossMin = crossGap * Math.max(0, lines.length - 1);
@@ -1571,6 +1573,14 @@ function hypotheticalMain(item: Item, axis: Axis): number {
  * packs into and has to be measured by the number that packed it, which is
  * `hypotheticalMain()`.
  *
+ * A factor below one changes nothing here, deliberately. A grower whose factors sum
+ * to less than one is handed only that fraction of the free space, so to be given
+ * its content it would have to ask for the content over the factor -- unbounded as
+ * the factor goes to zero, which is a row that jumps from its basis to the width of
+ * the screen the moment `flex-grow` leaves zero. Every browser sums the contributions
+ * without asking either, and the item is placed at what it was given, with its text
+ * measured again at that width.
+ *
  * @param item - The item.
  * @param axis - Which way the main axis runs.
  * @returns The cells it would use, margins included.
@@ -1596,6 +1606,10 @@ function maxContentMain(item: Item, axis: Axis): number {
  * from zero rather than as `item.minMain ?? 0` because that is what the placement
  * ends with, `min` beating `max` included.
  *
+ * This is the item's floor, and it is a line's only where the line can be squeezed
+ * to it: `minimumTotal()` is the sum, and takes the fraction a factor below one
+ * hands back into account.
+ *
  * Only a nowrap row sums it, and it is what keeps SIG-126 from being half fixed:
  * a minimum that took every item's clamped floor would report zero for a
  * `flex-shrink: 0` child, which squeezes the row back to nothing and draws that
@@ -1610,6 +1624,81 @@ function minimumMain(item: Item, axis: Axis): number {
   return item.style.flexShrink <= 0
     ? hypotheticalMain(item, axis)
     : clampSize(0, item.minMain, item.maxMain) + mainMargins(item, axis);
+}
+
+/**
+ * The smallest main size a line of items can be squeezed to, which is the sum of
+ * `minimumMain()` unless the line cannot give that much up.
+ *
+ * A line whose shrink factors sum to less than one is handed back only that
+ * fraction of what it overflows by (CSS §9.7.4b, and `resolveFlexible()` does the
+ * same), so a squeeze always leaves the rest hanging out: `flex-shrink: 0.5` on a
+ * thirty-wide box in a twenty-wide row is twenty-five. A first pass can take back
+ * only a fraction of the overflow, however far under its sum of floors the items
+ * could go, so the answer for such a line is the size it already asks for, the same
+ * one an item that cannot shrink at all gives. That is the case the sum of floors
+ * had no answer to, and it is an approximation, not a proof: a pass that hands an
+ * item more than it has to give freezes it at its floor, and the items left are then
+ * capped by a fraction of the *initial* overflow, which can be more than they have
+ * left to take back -- so a line can fit somewhat below this, and in whole cells a
+ * share that rounds to nothing can take the last cell back.
+ *
+ * Which factors count is the `resolveFlexible()` question of which items are still
+ * unfrozen. An item that has something to give does. One whose floor is its
+ * hypothetical size is frozen at the first violation and takes no further part, so a
+ * `flex-shrink: 1` item held at its `min-width` does not make a line of it and a
+ * `flex-shrink: 0.5` one squeezable -- except an item with a basis of nothing, whose
+ * weight is zero and which is therefore never violated and never frozen: it keeps
+ * its factor in the sum for good, which is what lets a `flex: 1` spacer beside a
+ * `flex-shrink: 0.5` box take the whole of an overflow back.
+ *
+ * An item whose basis is past its own maximum is counted like any other, and that is
+ * a known over-report: the overflow the fraction is taken of is measured from the
+ * *bases*, which are then larger than the hypothetical sizes this reports, so the
+ * fraction of it can be more than the line asks for and more fits than this says.
+ * Skipping the rule for such a line was tried and is worse -- it puts back the
+ * sum of floors, which reports nothing for `flex-shrink: 0.5` on a box with a
+ * `max-width` under its width.
+ *
+ * Where the factors sum to one or more but items freeze at their floors on the way
+ * the factors left can sum to less than one again, and what is hung out then is
+ * not counted here: a minimum that is exact for every line is a simulation of the
+ * placement, and this one is a sum. It reports less than the placement needs there.
+ *
+ * @param line - The items on one line, in placement order.
+ * @param gap - The gap between them.
+ * @param axis - Which way the main axis runs.
+ * @returns The fewest cells the line can be placed in, margins and gaps included.
+ */
+function minimumTotal(line: Item[], gap: number, axis: Axis): number {
+  let squeezable = 0;
+  let floor = 0;
+
+  for (const item of line) {
+    const least = minimumMain(item, axis);
+    floor += least;
+    // an item that cannot shrink at all is its own floor, and is skipped without
+    // asking what it would ask for
+    if (item.style.flexShrink <= 0) {
+      continue;
+    }
+
+    const clamped = clampSize(item.basis, item.minMain, item.maxMain);
+    if (least < clamped + mainMargins(item, axis) || (item.basis === 0 && clamped === 0)) {
+      squeezable += item.style.flexShrink;
+    }
+  }
+
+  const gaps = gap * Math.max(0, line.length - 1);
+  if (squeezable === 0 || squeezable >= 1 - FACTOR_EPSILON) {
+    return floor + gaps;
+  }
+
+  let hypothetical = 0;
+  for (const item of line) {
+    hypothetical += hypotheticalMain(item, axis);
+  }
+  return hypothetical + gaps;
 }
 
 /** Breaks items into lines that fit, for `flex-wrap`. */
@@ -1644,9 +1733,25 @@ function wrapIntoLines(items: Item[], mainSpace: number, gap: number, axis: Axis
  * The flexible-length resolution: hand out or take back the difference between
  * what the items asked for and what there is.
  *
- * CSS freezes an item when clamping stops it moving and repeats; so does this.
- * The difference is that every hand-out goes through `distributeCells()`, so the
- * parts are whole cells and always add up to the space there was.
+ * CSS Flexbox §9.7, steps 1 to 5, written as it reads. Whether the line grows or
+ * shrinks is decided once, from the items' *hypothetical* sizes -- their bases
+ * clamped to their limits -- so a `min-width` that pushes the total past the room
+ * turns a line that has room to spare by its bases into one that shrinks. An item
+ * that cannot move in that direction is frozen at its hypothetical size. The rest
+ * start at their **bases**, and every pass recomputes from there: the free space
+ * is what the frozen items leave, split by the factors, then clamped, and the
+ * freeze that follows is by the *sign of the total violation* -- a positive total
+ * freezes the items a minimum held up, a negative one the items a maximum held
+ * down, and zero freezes the rest. Nothing carries over from the pass before but
+ * who is frozen and at what, which is the whole of why the result no longer
+ * depends on the order the clamps were met in.
+ *
+ * Whole cells are the engine's, and CSS has none, so the two places a fraction
+ * appears are where it is rounded. The fraction of the initial free space a line
+ * whose factors sum to less than one may hand out (step 4b) is floored; and the
+ * free space is shared (step 4c) through `distributeCells()`, which floors and
+ * carries the remainder forward, so the parts are whole and add up to what was
+ * handed out. The violations are then taken over those whole targets.
  *
  * @param line - The items on one line.
  * @param mainSpace - The space they share.
@@ -1654,110 +1759,127 @@ function wrapIntoLines(items: Item[], mainSpace: number, gap: number, axis: Axis
  * @param axis - Which way the main axis runs.
  */
 function resolveFlexible(line: Item[], mainSpace: number, gap: number, axis: Axis): void {
-  if (line.length === 0) {
+  const count = line.length;
+  if (count === 0) {
     return;
   }
 
-  // CSS resolves this in two halves and both matter. An item that cannot flex --
-  // no factor in the direction there is room to move, or a basis already past the
-  // limit that way -- is *frozen at its hypothetical size*, which is how a
-  // `min-width` is accounted for before the space is handed out. Everything else
-  // flexes from its **basis**, not from its clamped size: growing from the
-  // clamped one pays the minimum twice, so two `flex: 1` columns whose content
-  // minimums differ came out unequal.
-  const total = line.reduce((sum, item) => sum + item.basis, 0);
-  const gaps = gap * (line.length - 1);
-  const marginTotal = line.reduce(
-    (sum, item) =>
-      sum +
-      (axis.column ? item.margin.top + item.margin.bottom : item.margin.left + item.margin.right),
-    0
-  );
-  const growing = mainSpace - (total + gaps + marginTotal) > 0;
+  // what a line spends however the items flex: the gaps and the margins
+  let fixed = gap * (count - 1);
+  let hypotheticalTotal = 0;
+  for (const item of line) {
+    fixed += mainMargins(item, axis);
+    hypotheticalTotal += clampSize(item.basis, item.minMain, item.maxMain);
+  }
 
+  // §9.7.1: grow if the hypothetical sizes leave room, shrink otherwise
+  const growing = mainSpace > hypotheticalTotal + fixed;
+
+  // §9.7.2: freeze an item that cannot move the way the line is going -- no
+  // factor that way, or a basis already clamped *away* from it (a max pulling it
+  // down while growing, a min pushing it up while shrinking) -- at its
+  // hypothetical size. Everything else starts from its basis, not its clamped
+  // size: starting from the clamped one pays the minimum twice, so two `flex: 1`
+  // columns whose content minimums differ came out unequal
+  let unfrozen = 0;
   for (const item of line) {
     const hypothetical = clampSize(item.basis, item.minMain, item.maxMain);
     const factor = growing ? item.style.flexGrow : item.style.flexShrink;
-    // CSS §9.7.1: freeze an item whose basis was clamped *away* from the
-    // direction there is room to move -- a max pulling it down while growing, a
-    // min pushing it up while shrinking. Written the other way round it froze
-    // everything with a minimum at that minimum, so two `flex: 1` columns never
-    // grew at all
     const stuck = growing ? item.basis > hypothetical : item.basis < hypothetical;
 
     item.frozen = factor <= 0 || stuck;
     item.mainSize = item.frozen ? hypothetical : item.basis;
-  }
-
-  // CSS §9.7 step 4c: when the unfrozen factors sum to less than one, only that
-  // fraction of the *initial* free space is handed out -- `flex-grow: 0.5` is half
-  // of what is left, not all of it. Taken at the first pass, which is the one
-  // where every unfrozen item is still at its basis
-  let initialFree = 0;
-
-  for (let pass = 0; pass < line.length + 1; pass++) {
-    const used = line.reduce((sum, item) => sum + item.mainSize, 0) + gaps + marginTotal;
-    const free = mainSpace - used;
-    if (pass === 0) {
-      initialFree = free;
-    }
-
-    const movable = line.filter(
-      (item) => !item.frozen && (free > 0 ? item.style.flexGrow > 0 : item.style.flexShrink > 0)
-    );
-
-    if (free === 0 || movable.length === 0) {
-      break;
-    }
-
-    // shrinking is weighted by the base size, as in CSS: a big item gives up
-    // more than a small one at the same shrink factor, and an item whose basis
-    // is zero has nothing to give
-    const weights = movable.map((item) =>
-      free > 0 ? item.style.flexGrow : item.style.flexShrink * item.basis
-    );
-
-    if (weights.every((weight) => weight <= 0)) {
-      break;
-    }
-
-    // the factors themselves, not the weights: a shrink weight is scaled by the
-    // basis, and CSS asks about the unscaled `flex-shrink`
-    const factorSum = movable.reduce(
-      (sum, item) => sum + (free > 0 ? item.style.flexGrow : item.style.flexShrink),
-      0
-    );
-    let handOut = Math.abs(free);
-    if (factorSum < 1 - FACTOR_EPSILON && Math.sign(initialFree) === Math.sign(free)) {
-      // what the movable items have already moved from their bases is part of
-      // the fraction, so a later pass hands out only the rest of it
-      const moved = movable.reduce((sum, item) => sum + Math.abs(item.mainSize - item.basis), 0);
-      // floored, with room for the float error of a sum like 0.1 + 0.2 + 0.7:
-      // a whole cell is never invented on the strength of a fraction
-      const allowed = Math.floor(Math.abs(initialFree) * factorSum + FACTOR_EPSILON) - moved;
-      handOut = Math.max(0, Math.min(handOut, allowed));
-    }
-
-    const shares = distributeCells(handOut, weights);
-
-    let clampedAny = false;
-    for (const [index, item] of movable.entries()) {
-      const wanted = item.mainSize + (free > 0 ? shares[index] : -shares[index]);
-      const settled = clampSize(wanted, item.minMain, item.maxMain);
-      if (settled !== wanted) {
-        clampedAny = true;
-        item.frozen = true;
-      }
-      item.mainSize = settled;
-    }
-
-    if (!clampedAny) {
-      break;
+    if (!item.frozen) {
+      unfrozen++;
     }
   }
 
+  if (unfrozen === 0) {
+    return;
+  }
+
+  // §9.7.3: the free space as it stands before anything is handed out
+  let spent = fixed;
   for (const item of line) {
-    item.mainSize = clampSize(item.mainSize, item.minMain, item.maxMain);
+    spent += item.mainSize;
+  }
+  const initialFree = mainSpace - spent;
+
+  // one array for every pass, every slot written each time round: a frozen item's
+  // weight is zero, which `distributeCells()` already reads as "gets nothing"
+  const weights: number[] = [];
+
+  // §9.7.4. Each pass freezes at least one item -- a positive total violation has
+  // a minimum behind it and a negative one a maximum, and zero freezes the lot --
+  // so `count` passes are the most there can be, and the bound is what keeps a
+  // size that is not a number from being a loop that does not end
+  for (let pass = 0; pass < count && unfrozen > 0; pass++) {
+    // 4b: what is left once the frozen items are at their targets and the
+    // unfrozen ones at their bases
+    let remaining = mainSpace - fixed;
+    let factorSum = 0;
+    for (let at = 0; at < count; at++) {
+      const item = line[at] as Item;
+      if (item.frozen) {
+        remaining -= item.mainSize;
+        weights[at] = 0;
+        continue;
+      }
+
+      remaining -= item.basis;
+      const factor = growing ? item.style.flexGrow : item.style.flexShrink;
+      factorSum += factor;
+      // shrinking is weighted by the base size, as in CSS: a big item gives up
+      // more than a small one at the same shrink factor, and an item whose basis
+      // is zero has nothing to give
+      weights[at] = growing ? factor : factor * item.basis;
+    }
+
+    // where the unfrozen factors sum to less than one only that fraction of the
+    // *initial* free space is handed out -- `flex-grow: 0.5` is half of what the
+    // line started with, not all of what is left -- if that is less than what is
+    // left. Floored, with room for the float error of a sum like 0.1 + 0.2 + 0.7:
+    // a whole cell is never invented on the strength of a fraction
+    if (factorSum < 1 - FACTOR_EPSILON) {
+      const fraction = Math.floor(Math.abs(initialFree) * factorSum + FACTOR_EPSILON);
+      if (fraction < Math.abs(remaining)) {
+        remaining = initialFree < 0 ? -fraction : fraction;
+      }
+    }
+
+    // 4c: base size plus a share of the remaining free space, and 4d: clamped,
+    // the total violation being how far the clamps moved the whole line
+    const shares = distributeCells(Math.abs(remaining), weights);
+    const direction = remaining < 0 ? -1 : 1;
+    let violation = 0;
+    for (let at = 0; at < count; at++) {
+      const item = line[at] as Item;
+      if (item.frozen) {
+        continue;
+      }
+
+      const wanted = item.basis + direction * (shares[at] as number);
+      item.mainSize = clampSize(wanted, item.minMain, item.maxMain);
+      violation += item.mainSize - wanted;
+    }
+
+    // 4e: freeze by the sign of the total violation
+    let frozenNow = 0;
+    for (let at = 0; at < count; at++) {
+      const item = line[at] as Item;
+      if (item.frozen) {
+        continue;
+      }
+
+      const wanted = item.basis + direction * (shares[at] as number);
+      const moved = item.mainSize - wanted;
+      if (violation === 0 || (violation > 0 ? moved > 0 : moved < 0)) {
+        item.frozen = true;
+        frozenNow++;
+      }
+    }
+
+    unfrozen -= frozenNow;
   }
 }
 

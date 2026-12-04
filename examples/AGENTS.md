@@ -424,7 +424,8 @@ the `ui` tag run by plain `node`.
   every reading. `stress/monitor.js` feeds the same machine to the monitor's own
   `App` through `SystemContext`, so the stand-ins and the components they wait for
   are measured on one input. `stress/measure.js` is the harness and
-  `stress/benchmark.js` the script run by hand. `test/stress.test.js` holds the
+  `stress/benchmark.js` the script run by hand. `--only` names one of its four
+  workloads, `charts` and `table` being the two halves of `stress` (SIG-818). `test/stress.test.js` holds the
   counts to ceilings, and it runs as the example's own project.
 
   `stress/` sits beside `src/` so the contract above is untouched: none of it is
@@ -1134,9 +1135,19 @@ in half blocks from the start.
   64 KB, cut back to the last whole line and then to 1,000 lines; a NUL in the
   first 8,000 bytes is binary (git's test); a PNG is decoded whole under 8 MB. A
   FIFO, a socket or a device is a note without being opened, since a read of a
-  FIFO waits for a writer that may never come. A read is one at a time and a read
-  the cursor overtook is done again for wherever it is when the first ends, so
-  holding `j` reads two files rather than one per row.
+  FIFO waits for a writer that may never come. The preview is a resource, so a
+  read the cursor overtook is told to stop and its answer is dropped (SIG-795):
+  `readPreview()` and `files.read()` take the load's `AbortSignal`, and
+  `files.read()` reads in 64 KB chunks and looks at it between them, so holding
+  `j` over a directory of large files stops each read where it is rather than
+  reading every one to its end. A signal that fires is the one thing
+  `readPreview()` rejects for -- with the signal's reason, not a note about a
+  file that is fine -- where every other failure is still a note. The directory
+  listing is checked before and after `list()` and not inside it, since
+  `readdir` takes no signal; the PNG decode, which cannot stop part way, is
+  skipped if the signal fired during the read before it. The in-memory
+  `Files` the recordings use takes the signal too, and only checks it up
+  front, since its read is synchronous.
 
 - **Text is cut, not folded, and drawn by `codeView()`.** A line is cut at the
   pane's edge behind a gutter of line numbers, the way a pager shows code, and
@@ -1896,6 +1907,35 @@ about where the space went.
   queued, so a check outside the limiter passed it; it aborts while one read is in
   flight and two wait.
 
+- **The scan is a resource, and the rescan that was written by hand is gone**
+  (SIG-792). `rescan()` aborted the scan it replaced, kept a `running` controller
+  and tested `aborted || disposed` after every `await`; that is
+  `createResource()`, so the key is `request`, a `State` that `rescan(again)`
+  sets to a new object each time -- a counter would do, but an object holds `again`
+  as well, which is what the status says once the scan ends, and `Object.is` is
+  what makes `r` start a scan when nothing else changed. The load is the walk with
+  its progress timer, which still stops on the signal; what lands is applied by an
+  effect on `latest()` and what fails by one on `error()`, so a scan that fails
+  leaves the tree it had, and says why on the map or in a toast as before. The
+  scan stays a `State` and is not the resource's own value, because a delete
+  writes it too. Progress is cleared by an effect on `pending()` rather than
+  by the load, so a load that was overtaken cannot clear the counts of the one that
+  replaced it.
+
+  Two things the review of the port found, both pinned. The resource starts its
+  load a frame after the key changes, so what a scan asked for is written by
+  `rescan()` itself (`ask()`: counts, no failure, `Rescanning...`) -- `d` and
+  `t` ask whether a scan is running by `progress`, and with it written by the load
+  a delete could be confirmed, and run, under a scan that had been asked for and
+  not yet begun. And `error()` notifies by `Object.is`, so a disk that fails twice
+  with one error object would be heard once: the load throws a new `Error` of its
+  own each time. A test that an overtaken scan is dropped holds the first scan
+  after its listing, adds a file, replaces it and lets the first go; that scan then
+  ends by finding its signal fired, which is an error, so what the test pins is that
+  the screen says nothing of it -- the walk always looks at the signal, so a scan
+  that answers after being overtaken cannot be made from outside, and the
+  resource's own tests are where that case is.
+
 - **Not done:** renaming and opening files, which the ticket put out of scope; a
   filter by name or kind; the blocks a file holds, as against its length;
   and watching the disk, which `r` stands in for.
@@ -2038,7 +2078,10 @@ layout places as well -- and it held without a change to `Repl`.
   does not require: `describe nope` is still the command's own "was not found", since
   an instance is looked up when the command runs. `create` takes a name that does
   not exist yet and has none. The source is one function in `cloudSchema()` closed
-  over the world, and neither root nor `shell.ts` knows about it. The decisions are
+  over the world, and neither root nor `shell.ts` knows about it. It returns
+  `{ value, description }` with the zone and the status as the description (SIG-782), so
+  the popup shows `us-central1-a RUNNING` beside `web-1` and zsh's menu does the same; bash
+  has nowhere to show one. The decisions are
   under "A completion source" in `packages/sigil/src/completion/AGENTS.md`.
 
 - **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
@@ -2169,9 +2212,8 @@ live region, and what a line prints goes into the scrollback above them.
   `run()` resolves with `{ value }`, because a promise returned from an async function is
   adopted, so `new Promise(() => {})` at the prompt waited for ever and then ended the
   process with Node's unsettled-await exit 13, and `Promise.resolve(3)` printed `3` where
-  `node` prints `Promise { 3 }`. Only an `await` in the line waits, and one that never settles
-  still ends the process the same way, since nothing is left to keep it alive while a line runs
-  (the terminal is given back and stdin is not being read).
+  `node` prints `Promise { 3 }`. Only an `await` in the line waits, and Ctrl-C ends the wait
+  (SIG-811, below).
 
 - **A line is held on brackets, a template literal and a block comment, and nothing else.**
   `isContinued()` is `scan()`'s `open > 0` or `unfinished`: the lexer that colours the line
@@ -2188,9 +2230,9 @@ live region, and what a line prints goes into the scrollback above them.
   `isContinued()`'s second look. Without it that line could not be submitted at all. A line
   that does not compile is held, which is every real open bracket.
 
-- **The REPL's own commands are `.help`, `.clear` and `.exit`, and a dot followed by a
-  digit is a number.** `node` has eight; the rest (`.load`, `.save`, `.editor`, `.break`)
-  need a file system dialogue or a second editing mode this does not have. `.5 + 1` is an
+- **The REPL's own commands are `.help`, `.clear`, `.load`, `.save` and `.exit`, and a dot
+  followed by a digit is a number.** `node` has eight; the other two (`.editor`, `.break`)
+  need a second editing mode this does not have, and `.break` is Ctrl-C on a held line. `.5 + 1` is an
   expression, as it is in `node`, so only `.` and a letter is a command and an unknown one
   is `Invalid REPL keyword`. Ctrl-C and Ctrl-D are `repl()`'s, which are `node`'s.
 
@@ -2210,8 +2252,56 @@ live region, and what a line prints goes into the scrollback above them.
   writes one does it with the console already given back, so it lands where it should). The
   popup above the line was done by SIG-746 and is not wanted here: the footer is one row.
 
-- **Not done:** type checking of any kind, so no error until the line runs; `.load` and
-  `.save`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
+- **A line that is waiting is abandoned on Ctrl-C, and the key is a signal (SIG-811).**
+  `repl()` gives the terminal back before `onSubmit` runs, and a terminal that is not in raw
+  mode turns Ctrl-C into `SIGINT` itself, with nothing reading stdin: so nothing in `repl()`
+  can hear it and nothing needed to change there. `startRepl()` listens for `SIGINT` for the
+  life of one line (`interruptible()` in `src/repl.ts`) and races it against what the line came
+  to. Measured on a real pty, with Bun, before the change: a promise that never settled ended
+  the process with Node's exit 13 a moment after the line began, because a signal handler is
+  unref'd and nothing else is left. So **the wait holds the process alive with a timer**, only
+  where somebody is typing: a pipe has stdin to keep it alive, and a script piped in whose
+  `await` never settles should end, as it did, and not hang. The work is **abandoned, not
+  stopped** -- a promise cannot be -- so it is handled where it was dropped: what it rejects
+  with later is nobody's, and an unhandled rejection from it would end the process. The line
+  says `Interrupted: the line is abandoned...` on stderr, which is the second sentence's
+  honesty about the first. **The listener is installed only where somebody is typing**: over a pipe the default
+  `SIGINT` ends the process, as it did, and not one line of a script. A synchronous loop
+  is not this path: `breakOnSigint` in `session.run()` stops one, and what it throws is an
+  error like any other, except that a `.load` stops at it (`ERR_SCRIPT_EXECUTION_INTERRUPTED`).
+  **Its limit is a known regression and is left**: `breakOnSigint` covers only a script's
+  first synchronous part, so `await 1; for (;;) {}` is a loop after the first `await`, which
+  runs on the event loop it blocks -- a listener there never runs, and it has replaced the
+  default that used to end the process, so Ctrl-C does nothing (Ctrl-\, `SIGQUIT`, or
+  `kill` ends it). Taking the listener away would give back a process that dies on a line
+  that is merely waiting, which is the bug; a watchdog thread to tell the two apart is more
+  machinery than an example is worth. Found by review round 1. The source of the signal is a seam
+  (`interrupts`, defaulting to `SIGINT`) because a unit test has no kernel to send one;
+  `test/entry.test.ts` sends a real one to a spawned entry, and `test/interrupt.test.ts`
+  presses Ctrl-C on a **real pty** through `test/pty.mjs`, run under Bun, which is the only
+  thing that can open one from a script. It is skipped on Windows, where Bun has
+  no pty and a child signalled with `SIGINT` is ended, and where there is no `bun`; the claim
+  that Ctrl-C is `SIGINT` on a Windows console is Node's and is not checked here.
+
+- **`.save` writes what the session was given and `.load` runs it through the same path
+  (SIG-812).** `.save <file>` writes every line run in this session -- as typed, types and
+  all, a held line as the several rows it was, failed lines too, none that was abandoned, and no dot command -- each
+  followed by a line break, and replaces the file. That is `node`'s, except that **`.clear`
+  forgets the lines with the bindings**: `node` keeps them, and a file that replays lines from
+  before a reset reproduces a state nobody is in. The history file is not it: that is every
+  session's and every typed line. `.load <file>` reads the file, splits it into lines and
+  joins them with `isContinued()` as Enter would, so a function body over several rows is one
+  entry, and runs each through `run()`, the function typed input goes through -- so
+  top-level `await` and stripping and the printing are the same, an entry is recorded for
+  `.save`, and Ctrl-C abandons the load at the line it was waiting on -- or running, when it is
+  a synchronous loop -- and runs none of the rest. A line that throws is printed and the load goes on, which is `node`'s, though a script
+  whose later lines depend on an earlier failure will print more errors. A name is resolved
+  from the working directory, a directory or a missing file is said rather than thrown, and
+  there is no file name completion. A `.` line in a loaded file is TypeScript like any other
+  (`.help` is a syntax error) since the file is the program's and not the REPL's.
+
+- **Not done:** type checking of any kind, so no error until the line runs; `.editor` and
+  `.break`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
   flag for anything.
 
 ### A chat interface, with message bubbles over a Repl prompt (SIG-715)
@@ -2489,10 +2579,37 @@ with no VHS; the rest is recorded here.
   could still differ under extreme load -- one run in about 150 differed in review and was not
   reproduced.
 
-- **Known to move with the toolchain.** The file manager's preview says `64x32 PNG, 255 B`, which
-  is the length of what `encodePng()` makes with `node:zlib`, so a zlib that compresses differently
-  is a recording that is out of date, with `pnpm record` as the answer. `git init` will one day
-  default to SHA-256 objects, which changes every hash in the git client's log in the same way.
+- **Nothing in a recording depends on what the toolchain computes at record time (SIG-844, SIG-845).**
+  Two things did, and both are fixed rather than listed. The file manager's preview says
+  `64x32 PNG, 255 B`, which was the length of what `encodePng()` made with `node:zlib` -- so a
+  Node release that compresses the same pixels differently was a recording out of date with
+  nothing changed. The picture is the PNG's own bytes now, a base64 string in
+  `file-manager.ts` and not a committed binary, which `sources.test.ts` would need an entry for;
+  they are what `encodePng()` made, so the recording did not move. And the git client's fixture
+  runs `git init --object-format=sha1`: git means to make SHA-256 the default, which would change
+  every hash in the log. `--object-format` is git 2.29, and every runner image CI uses is past it.
+  What does still move is the example's own output through a component or a theme, which is
+  what the test is for, with `pnpm record` as the answer.
+
+- **The poster is a marker the script writes, not a second written down on the website
+  (SIG-846).** `rec.poster()` puts an asciicast `m` event labelled `poster` at the current
+  virtual time, once per script (a second call throws), so when a script is re-recorded with
+  different timing the poster moves with the screen it was called after. `readRecording()` in
+  `website/src/lib/gallery-data.ts` reads it and the page hands it to the player, to the
+  millisecond -- one on, because the player draws a poster from the events strictly before its
+  time and an app's output can land in the marker's own slice. The poster is not moved by the
+  player's `idleTimeLimit` of 3 s, so a pause longer than that before a poster would show an
+  earlier screen than the marker names; `gallery.test.ts` holds every script to it. A recording
+  with no marker fails `readRecording()`, so the page fails to build
+  and `gallery.test.ts` fails, which is how a new script that forgets one is caught. The calls
+  were placed at the end of the step whose screen was the one `floor(poster)` used to show
+  (identical, for ten of the twelve; `system-monitor` and `log-browser` had no step ending
+  on that screen and took the nearest hold). A marker is not output, so `stop()` still ends the
+  recording on an empty `o` event, and the player shows a marker as a tick on its seek bar, labelled `poster`, except
+  `hello`'s, which is at the very end.
+  The label is spelled in two places, `POSTER` in `cast.ts` and `POSTER_LABEL` in
+  `gallery-data.ts`, because the website cannot import from a package's tests; `gallery.test.ts`
+  reads the committed files for the one and the other.
 
 - **Size.** A recording is a short session at a size a page holds, under 100 kB, and the
   test fails past it. Truecolor is the default and `colorLevel` is a script's to lower: the
@@ -2504,3 +2621,34 @@ with no VHS; the rest is recorded here.
   string it made. Control characters are JSON escapes, so the file holds no raw `ESC`; every
   character `sources.test.ts` refuses -- the format characters, every space but the ordinary
   one, the default-ignorable code points -- is written as an escape too, by `cast.ts`.
+
+### Which of an example's errors are messages and which are crashes (SIG-820)
+
+The rule is the one under "Three kinds of failure" in `packages/sigil/src/parser/AGENTS.md`:
+a message **addressed to the person running the app** is a `CLIError`, and the program being wrong
+is a plain `Error`. An example is what somebody copies, so it follows the rule rather than
+throwing `Error` for everything and leaving the class to the one place it matters.
+
+- **`CLIError`, imported from `@ttylabs/sigil/error-handler`.** The log browser's `environment()`
+  (`Cannot read <file>: ENOENT`) is the one that **reaches the error handler**: it runs in the
+  entry's `run()` before `runApp()`, so as a plain `Error` a source run printed a stack and a built
+  app printed `Something went wrong` with the file name nowhere in it. The editor's workspace
+  (`is a binary file`, `is not UTF-8`, `past the 8 MiB limit`), the file manager's trash and
+  take-back failures, and the git client's `git was not found on the PATH` and git's own stderr
+  are `CLIError`s too, and each of those **is caught** (`open()`'s `status`, `act()`'s toast,
+  the git client's `run()` and `readRepository()`) -- so the class changes nothing a person sees
+  today. It is there because the message is for them and because a copy of the code that lets one
+  escape then prints right. The file manager's `Refused` stays a plain `Error` subclass: it is
+  only ever thrown inside `act()` and is how a warning is told from an error there.
+- **A plain `Error`, on purpose.** Every `The <app> needs keys: run it with runApp() on a
+  terminal`: `useApp().input` is `undefined` only when `runApp()` refused to start, and it
+  refuses **before** the component is called, with a `CLIError` of its own. So the guard is
+  unreachable under `runApp()`; what reaches it is a component run some other way -- one given an `AppContext` with
+  no `input`, as a test or an embedder can -- which is the program being wrong, and a stack is the
+  thing for that. The dashboard's `DataTable() returned an element it has no control for` is an
+  invariant. The two `measure` scripts (`log-browser/scripts/measure.ts`,
+  `system-monitor/stress/measure.js`) are run by hand by the person changing the app.
+- **Pinned by `a file that cannot be read` in `log-browser/test/entry.test.ts`**, which spawns
+  both entries -- the built `bin` and `src/ui.ts` -- with a file that is not there and reads stderr:
+  the message, no stack, no generic line, exit `1`. Both fail when the class is wrong: the built one
+  for the missing message and the generic line, the source one for the stack under it.

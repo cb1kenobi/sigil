@@ -1605,7 +1605,8 @@ answer for `a` lands after the answer for `abc`. `resource()` aborts the load a 
 key supersedes -- the demo's search stops its timer when the `AbortSignal` fires --
 and an answer from a load that was aborted is never shown, even from a loader that
 ignores the signal. The second half is a load that fails: `get()` rethrows, `error()`
-reads it without the throw, and the next load that lands clears it.
+reads it without the throw, `latest()` still answers the last good value for a
+view to show beside it, and the next load that lands clears the error.
 
 ## The renderer
 

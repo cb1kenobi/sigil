@@ -184,10 +184,14 @@ export class Restyler {
    */
   touchClasses(node: StyleTarget): void {
     this.#markSubtree(node);
-    // sideways as well: `:nth-child()` and `+`/`~` mean a sibling's match can
-    // depend on this one. Cheaper than it looks -- a parent's other children,
-    // not the whole tree
-    this.#markSiblings(node);
+    // sideways as well, when a sheet can see it: `+` and `~` mean a sibling's
+    // match can depend on this one's classes. Cheaper than it looks -- a parent's
+    // other children, not the whole tree -- and skipped when no rule reads a
+    // sibling, which is nearly every sheet (SIG-817). `:nth-child()` is not a
+    // reason: it reads where an element sits and not what its neighbours are
+    if (this.#cascade.readsSiblings()) {
+      this.#markSiblings(node);
+    }
   }
 
   /**
@@ -196,8 +200,8 @@ export class Restyler {
    * What the element tree calls for `focus-within`, which moves on every
    * ancestor whose subtree the focus entered or left -- so a focus move from one
    * pane to another flips it on two whole chains, and `touchClasses()` on each
-   * link would restyle each link's subtree and siblings, which near the root is
-   * the tree. That is the price of a selector that reads the state through a
+   * link would restyle each link's subtree and, where a sheet reads siblings, its
+   * siblings, which near the root is the tree. That is the price of a selector that reads the state through a
    * combinator, and only such a selector makes it worth paying. When no rule
    * asks about `state` left of a combinator -- `Cascade.reaches()` -- the state
    * is a question about the element it is on and nothing else, so only that
@@ -280,7 +284,17 @@ export class Restyler {
 
     // document order, because a child's inherited values come from its
     // parent's *resolved* style and the parent has to have been resolved first
-    const walk = (node: StyleTarget, parent: Style | undefined, forced: boolean): void => {
+    //
+    // an explicit stack rather than a call per level, so a tree is as deep as memory
+    // allows. The walk overflowed at about 3,900 levels, past where layout gives
+    // out but ahead of it in a frame, so a tree that deep got the engine's message
+    // and not layout's (SIG-776). Children are pushed last to first so that they
+    // pop in document order
+    const stack: { forced: boolean; node: StyleTarget; parent: Style | undefined }[] = [
+      { forced: false, node: root, parent: undefined },
+    ];
+    for (let frame = stack.pop(); frame !== undefined; frame = stack.pop()) {
+      const { forced, node, parent } = frame;
       const restyle = forced || wanted === undefined || wanted.has(node) || alone.has(node);
       const before = this.#styles.get(node);
       let style = before;
@@ -338,12 +352,12 @@ export class Restyler {
       // tree. A forced node still visits every child, because what a child reads
       // from its parent is not visible from here
       const next = force || route === undefined ? node.children : route.get(node);
-      for (const child of next ?? []) {
-        walk(child, style, force);
+      if (next !== undefined) {
+        for (let i = next.length - 1; i >= 0; i--) {
+          stack.push({ forced: force, node: next[i] as StyleTarget, parent: style });
+        }
       }
-    };
-
-    walk(root, undefined, false);
+    }
 
     this.#style = new Set();
     this.#props = new Set();
@@ -419,13 +433,16 @@ export class Restyler {
    * @param node - The element that was removed.
    */
   forget(node: StyleTarget): void {
-    this.#results.delete(node);
-    this.#styles.delete(node);
-    this.#style.delete(node);
-    this.#props.delete(node);
-    this.#alone.delete(node);
-    for (const child of node.children ?? []) {
-      this.forget(child);
+    const stack = [node];
+    for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+      this.#results.delete(at);
+      this.#styles.delete(at);
+      this.#style.delete(at);
+      this.#props.delete(at);
+      this.#alone.delete(at);
+      for (const child of at.children ?? []) {
+        stack.push(child);
+      }
     }
   }
 
@@ -439,9 +456,14 @@ export class Restyler {
   }
 
   #markSubtree(node: StyleTarget): void {
-    this.#style.add(node);
-    for (const child of node.children ?? []) {
-      this.#markSubtree(child);
+    // a loop, for the reason `update()` is one: a subtree is marked in whole
+    const stack = [node];
+    for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+      this.#style.add(at);
+      const children = at.children ?? [];
+      for (let i = children.length - 1; i >= 0; i--) {
+        stack.push(children[i] as StyleTarget);
+      }
     }
   }
 

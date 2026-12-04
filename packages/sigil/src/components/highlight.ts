@@ -96,43 +96,79 @@ export function codeLanguage(name: string | undefined): CodeLanguage | undefined
 }
 
 /**
- * The languages that are read a line at a time: JavaScript and TypeScript, JSON, a
- * diff and YAML. Each is one `LineLexer` that `highlightCode()` folds over the lines
- * of a value, so the whole answer and the incremental one are the same code and
- * cannot disagree. The shell and Markdown keep their state across lines in more than
- * a few flags -- see "Syntax highlighting" in `src/components/AGENTS.md` -- and are
+ * A language read a line at a time: a `LineLexer`, and the same lexer written to a
+ * sink, which is what `highlightCode()` folds over a whole value.
+ *
+ * `line()` is the protocol, and answers a list of spans of its own for every line,
+ * which is what an implementation outside this module writes and what a text area
+ * keeps. `step()` is the one definition both are made of: it writes the spans of a
+ * line into a `Spans` that already knows where the line is, and answers the state
+ * alone, so reading a value once costs no list, no span copied out of one and no
+ * result object per line (SIG-850). It is internal -- `LineLexer` is the interface an
+ * external implementer writes to, and it stays as simple as it was.
+ */
+interface StepLexer<State = any> extends LineLexer<State> {
+  step(text: string, state: State, next: string | undefined, out: Spans): State;
+}
+
+/** A `StepLexer`, with the `line()` its `step()` makes. */
+function stepLexer<State>(
+  lexer: Pick<LineLexer<State>, 'equal' | 'peeks' | 'start'> & {
+    step(text: string, state: State, next: string | undefined, out: Spans): State;
+  }
+): StepLexer<State> {
+  return {
+    ...lexer,
+    line: (text, state, next) => {
+      const out = new Spans();
+      const done = lexer.step(text, state, next, out);
+      return { spans: out.list, state: done };
+    },
+  };
+}
+
+/**
+ * The languages that are read a line at a time: JavaScript and TypeScript, JSON, the
+ * shell, a diff and YAML. Each is one lexer that `highlightCode()` folds over the
+ * lines of a value, so the whole answer and the incremental one are the same code and
+ * cannot disagree. Markdown embeds the others in a fence and reads across lines in its
+ * inline scans -- see "Syntax highlighting" in `src/components/AGENTS.md` -- and is
  * still one pass over the whole value.
  */
-const LINE_LEXERS: Partial<Record<CodeLanguage, LineLexer>> = {
-  diff: {
-    line: (text, header: boolean, next) => lexDiffLine(text, header, next),
+const LINE_LEXERS: Partial<Record<CodeLanguage, StepLexer>> = {
+  diff: stepLexer({
     peeks: () => true,
     start: () => false,
-  },
-  js: {
+    step: (text, header: boolean, next, out) => lexDiffLine(text, header, next, out),
+  }),
+  js: stepLexer({
     equal: sameScript,
-    line: (text, state: ScriptState) => lexScriptLine(text, state, false),
     start: () => SCRIPT_START,
-  },
-  json: {
-    line: (text, comment: boolean, next) => lexJsonLine(text, comment, next),
+    step: (text, state: ScriptState, _next, out) => lexScriptLine(text, state, false, out),
+  }),
+  json: stepLexer({
     peeks: () => true,
     start: () => false,
-  },
-  ts: {
+    step: (text, comment: boolean, next, out) => lexJsonLine(text, comment, next, out),
+  }),
+  sh: stepLexer({
+    equal: sameShell,
+    start: () => SHELL_START,
+    step: (text, state: ShellState, _next, out) => lexShellLine(text, state, out),
+  }),
+  ts: stepLexer({
     equal: sameScript,
-    line: (text, state: ScriptState) => lexScriptLine(text, state, true),
     start: () => SCRIPT_START,
-  },
-  yaml: {
-    line: (text, block: number) => lexYamlLine(text, block),
+    step: (text, state: ScriptState, _next, out) => lexScriptLine(text, state, true, out),
+  }),
+  yaml: stepLexer({
     start: () => -1,
-  },
+    step: (text, block: number, _next, out) => lexYamlLine(text, block, out),
+  }),
 };
 
 const WHOLE_LEXERS: Partial<Record<CodeLanguage, (code: string) => HighlightSpan[]>> = {
   markdown: lexMarkdown,
-  sh: lexShell,
 };
 
 /** The spans of a whole value in a language this module reads. */
@@ -142,26 +178,25 @@ function lexWhole(language: CodeLanguage, code: string): HighlightSpan[] {
 }
 
 /**
- * A value read a line at a time and put back together: each line's spans moved to
+ * A value read a line at a time and put back together: each line's spans written
  * where the line is, and a span that ran on over a line break joined to the next
  * line's by `Spans`, which merges what touches.
  */
-function lexLines(lexer: LineLexer, code: string): HighlightSpan[] {
-  const out = new Spans();
+function lexLines(lexer: StepLexer, code: string): HighlightSpan[] {
   const n = code.length;
+  // one past a line's end is its break, which on the last line is not there
+  const out = new Spans(n);
+  const peeks = lexer.peeks;
   let state = lexer.start();
   let at = 0;
   let end = lineEnd(code, 0);
   while (at <= n) {
-    const text = code.slice(at, end);
     const next =
-      end < n && lexer.peeks?.(state) ? code.slice(end + 1, lineEnd(code, end + 1)) : undefined;
-    const done = lexer.line(text, state, next);
-    for (const span of done.spans) {
-      // one past the line's end is its break, which on the last line is not there
-      out.add(at + span.start, Math.min(at + span.end, n), span.token);
-    }
-    state = done.state;
+      end < n && peeks !== undefined && peeks(state)
+        ? code.slice(end + 1, lineEnd(code, end + 1))
+        : undefined;
+    out.base = at;
+    state = lexer.step(code.slice(at, end), state, next, out);
     at = end + 1;
     end = lineEnd(code, at);
   }
@@ -238,11 +273,26 @@ export const highlightCode: CodeHighlighter = Object.assign(
 /**
  * The spans of one pass, merging a span into the one before it where they are the
  * same token and touch, so a run of bad characters is one span and not forty.
+ *
+ * It can be told where the line being read is: `base` is added to every offset it is
+ * given and nothing goes past `limit`, so a fold writes each line's spans at their
+ * place in the whole value as the lexer says them, and not into a list of their own
+ * to be copied out of (SIG-850).
  */
 class Spans {
+  /** Added to every offset. */
+  base = 0;
   readonly list: HighlightSpan[] = [];
+  /** The offset no span goes past. */
+  readonly limit: number;
+
+  constructor(limit = Infinity) {
+    this.limit = limit;
+  }
 
   add(start: number, end: number, token: string): void {
+    start += this.base;
+    end = Math.min(end + this.base, this.limit);
     if (end <= start) {
       return;
     }
@@ -550,14 +600,10 @@ function stringEnd(text: string, from: number, quote: string): number {
  * @param text - The line, without its line break.
  * @param from - What the line before it left open.
  * @param ts - Whether TypeScript's words are words.
- * @returns The spans, as offsets into the line, and what the line leaves open.
+ * @param out - Where the spans go, as offsets into the line.
+ * @returns What the line leaves open.
  */
-function lexScriptLine(
-  text: string,
-  from: ScriptState,
-  ts: boolean
-): { spans: HighlightSpan[]; state: ScriptState } {
-  const out = new Spans();
+function lexScriptLine(text: string, from: ScriptState, ts: boolean, out: Spans): ScriptState {
   const n = text.length;
   let { comment, depth, lastKeyword, member, operand, quote } = from;
   let holes = from.holes;
@@ -751,12 +797,9 @@ function lexScriptLine(
     quote === from.quote &&
     template === from.template &&
     sameHoles(holes, from.holes);
-  return {
-    spans: out.list,
-    state: same
-      ? from
-      : { comment, depth, first: false, holes, lastKeyword, member, operand, quote, template },
-  };
+  return same
+    ? from
+    : { comment, depth, first: false, holes, lastKeyword, member, operand, quote, template };
 }
 
 /**
@@ -925,14 +968,15 @@ const JSON_WORD = /[^\s{}[\],:"/]+/y;
  * @param text - The line, without its line break.
  * @param comment - Whether the line before it left a block comment open.
  * @param next - The line after it, if there is one.
- * @returns The spans, as offsets into the line, and whether a block comment is open.
+ * @param out - Where the spans go, as offsets into the line.
+ * @returns Whether a block comment is open.
  */
 function lexJsonLine(
   text: string,
   comment: boolean,
-  next: string | undefined
-): { spans: HighlightSpan[]; state: boolean } {
-  const out = new Spans();
+  next: string | undefined,
+  out: Spans
+): boolean {
   const n = text.length;
   let i = 0;
 
@@ -940,7 +984,7 @@ function lexJsonLine(
     const close = text.indexOf('*/');
     if (close === -1) {
       out.add(0, n + 1, 'comment');
-      return { spans: out.list, state: true };
+      return true;
     }
     out.add(0, close + 2, 'comment');
     i = close + 2;
@@ -965,7 +1009,7 @@ function lexJsonLine(
       const close = text.indexOf('*/', i + 2);
       if (close === -1) {
         out.add(i, n + 1, 'comment');
-        return { spans: out.list, state: true };
+        return true;
       }
       out.add(i, close + 2, 'comment');
       i = close + 2;
@@ -1005,7 +1049,7 @@ function lexJsonLine(
     i = end;
   }
 
-  return { spans: out.list, state: false };
+  return false;
 }
 
 // -- shell ------------------------------------------------------------------------
@@ -1041,8 +1085,190 @@ const SH_ASSIGN = /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/;
 const SH_NAME = /[A-Za-z_]\w*/y;
 const SH_WORD_END = /[\s;&|()<>'"`$]/;
 
+/** What an open parenthesis was. */
+type ShellParen = 'group' | 'string' | 'sub';
+
 /**
- * POSIX shell, and the bash and zsh most of it is written in.
+ * What each open parenthesis was, innermost first. A list that shares its tail, for
+ * the reason `Hole` is one: `(` on every line of a file is a stack as deep as the
+ * file, and a copy per line would be the square of it. The hash says two stacks
+ * that share nothing differ without a walk.
+ */
+interface ParenStack {
+  readonly hash: number;
+  readonly kind: ShellParen;
+  readonly rest: ParenStack | null;
+}
+
+/** A here-document waiting for its body: its delimiter, and whether leading tabs may precede it. */
+interface HereDoc {
+  readonly strip: boolean;
+  readonly word: string;
+}
+
+/**
+ * The here-documents whose bodies are still to come, oldest first: the entries of
+ * `docs` from `from` up to `to`. The array is shared between states and only ever
+ * grows past the `to` of the state that grew it, so a state is never changed by
+ * another's `<<` and a queue that is added to on every line -- `<<a '` closed and
+ * reopened by each -- is not copied for each one.
+ */
+interface HereQueue {
+  readonly docs: HereDoc[];
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * Where a line starts, which is what the line before it left open: inside a `'...'`,
+ * a `"..."` (or one that resumed after a substitution's `)`, which differs in what
+ * follows it), a `$'...'` whose line ended in a backslash, the rest of a word that
+ * did, or nowhere.
+ */
+type ShellMode = 'again' | 'ansi' | 'code' | 'double' | 'single' | 'word';
+
+/**
+ * What a shell line carries to the next: the locals the whole-value lexer had across the
+ * value. `command`, `naming` and `wantIn` start every line afresh -- a line break is
+ * the end of a command -- except where it is inside a string or a word, which is
+ * why they are here at all.
+ */
+interface ShellState {
+  /** How many `case`s are open. */
+  readonly cases: number;
+  /** Whether the next word is a command's name. */
+  readonly command: boolean;
+  /** What the rest of a word that ran over the line break is drawn as. */
+  readonly cont: string;
+  readonly heredocs: HereQueue;
+  readonly mode: ShellMode;
+  /** The keyword the next word is a name for: `for`, `function`. */
+  readonly naming: string;
+  readonly parens: ParenStack | null;
+  /** Whether the next word is a `case` pattern. */
+  readonly pattern: boolean;
+  /** The keyword an `in` here belongs to, after `for x` or `case $x`. */
+  readonly wantIn: string;
+}
+
+const NO_HEREDOCS: HereQueue = { docs: [], from: 0, to: 0 };
+
+const SHELL_START: ShellState = {
+  cases: 0,
+  command: true,
+  cont: '',
+  heredocs: NO_HEREDOCS,
+  mode: 'code',
+  naming: '',
+  parens: null,
+  pattern: false,
+  wantIn: '',
+};
+
+/** Past this many here-documents queued, two queues of different arrays are called different. */
+const SAME_QUEUE_WALK = 16;
+
+/**
+ * Whether two queues are the same. Ones that share an array are told apart by their
+ * bounds. Ones that do not are walked up to a few entries and called different past
+ * that -- which is allowed ("two states differ when they do not" costs lines lexed
+ * and never correctness), and is what keeps an edit to a line that queued thousands
+ * from walking the queue once for each line of their bodies.
+ */
+function sameQueue(a: HereQueue, b: HereQueue): boolean {
+  if (a === b) {
+    return true;
+  }
+  const size = a.to - a.from;
+  if (size !== b.to - b.from) {
+    return false;
+  }
+  if (a.docs === b.docs && a.from === b.from) {
+    return true;
+  }
+  if (size > SAME_QUEUE_WALK) {
+    return false;
+  }
+  for (let k = 0; k < size; k++) {
+    const x = a.docs[a.from + k]!;
+    const y = b.docs[b.from + k]!;
+    if (x.strip !== y.strip || x.word !== y.word) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Whether two stacks of parentheses are the same, without walking what they share. */
+function sameParens(a: ParenStack | null, b: ParenStack | null): boolean {
+  while (a !== b) {
+    if (a === null || b === null || a.kind !== b.kind || a.hash !== b.hash) {
+      return false;
+    }
+    a = a.rest;
+    b = b.rest;
+  }
+  return true;
+}
+
+function sameShell(a: ShellState, b: ShellState): boolean {
+  return (
+    a === b ||
+    (a.cases === b.cases &&
+      a.command === b.command &&
+      a.cont === b.cont &&
+      a.mode === b.mode &&
+      a.naming === b.naming &&
+      a.pattern === b.pattern &&
+      a.wantIn === b.wantIn &&
+      // the queue first: it is bounded, and two stacks that are equal but share no
+      // nodes -- every line of a re-lex pushes its own -- are walked in full
+      sameQueue(a.heredocs, b.heredocs) &&
+      sameParens(a.parens, b.parens))
+  );
+}
+
+function pushParen(rest: ParenStack | null, kind: ShellParen): ParenStack {
+  const code = kind === 'group' ? 1 : kind === 'sub' ? 2 : 3;
+  return { hash: (Math.imul(rest?.hash ?? 0, 31) + code) | 0, kind, rest };
+}
+
+function queued(queue: HereQueue, doc: HereDoc): HereQueue {
+  if (queue.from === queue.to) {
+    return { docs: [doc], from: 0, to: 1 };
+  }
+  if (queue.docs.length === queue.to) {
+    queue.docs.push(doc);
+    return { docs: queue.docs, from: queue.from, to: queue.to + 1 };
+  }
+  return {
+    docs: [...queue.docs.slice(queue.from, queue.to), doc],
+    from: 0,
+    to: queue.to - queue.from + 1,
+  };
+}
+
+/**
+ * Where the `$'...'` that starts at `from` ends on its line: after its closing
+ * quote, at the end of the line where it has none, or one past it where a backslash
+ * ended the line -- which is a string that goes on, as it does in a value read whole.
+ */
+function ansiEnd(text: string, from: number): number {
+  const n = text.length;
+  let j = from;
+  for (; j < n; j++) {
+    const c = text[j];
+    if (c === '\\') {
+      j++;
+    } else if (c === "'") {
+      return j + 1;
+    }
+  }
+  return j > n ? n + 1 : n;
+}
+
+/**
+ * POSIX shell, and the bash and zsh most of it is written in, a line at a time.
  *
  * The first word of a command is a `function` -- what is being run -- or a keyword,
  * or an assignment whose name is a `variable`; `$name`, `${...}` and the special
@@ -1054,31 +1280,30 @@ const SH_WORD_END = /[\s;&|()<>'"`$]/;
  * arithmetic as anything but operators, and the command inside a backquoted
  * substitution, which stays plain.
  *
- * @param code - The script.
- * @returns The spans.
+ * @param text - The line, without its line break.
+ * @param from - What the line before it left.
+ * @param out - Where the spans go, as offsets into the line.
+ * @returns What this line leaves.
  */
-function lexShell(code: string): HighlightSpan[] {
-  const out = new Spans();
-  const n = code.length;
-  const braces = finder(code, '}');
-  const breaks = finder(code, '\n');
-  /** Whether the next word is a command's name. */
-  let command = true;
-  /** The keyword the next word is a name for: `for`, `function`. */
-  let naming = '';
-  /** The keyword an `in` here belongs to, after `for x` or `case $x`. */
-  let wantIn = '';
-  /** Whether the next word is a `case` pattern, and how many `case`s are open. */
-  let pattern = false;
-  let cases = 0;
-  /**
-   * What each open parenthesis was: a group, a `$(`, or a `$(` inside a
-   * double-quoted string, whose `)` goes back to reading the string.
-   */
-  const parens: ('group' | 'string' | 'sub')[] = [];
-  /** Here-documents whose bodies start on the next line. */
-  const heredocs: { strip: boolean; word: string }[] = [];
+function lexShellLine(text: string, from: ShellState, out: Spans): ShellState {
+  const n = text.length;
+  let { cases, command, cont, heredocs, mode, naming, parens, pattern, wantIn } = from;
+  /** The next `}` at or after what was last asked: see `finder()`. */
+  let asked = -1;
+  let found = -1;
   let i = 0;
+
+  if (mode === 'code' && heredocs.from < heredocs.to) {
+    // a here-document's body, which is a string up to a line that is its delimiter
+    const doc = heredocs.docs[heredocs.from]!;
+    const line = text.endsWith('\r') ? text.slice(0, -1) : text;
+    if ((doc.strip ? line.replace(/^\t+/, '') : line) !== doc.word) {
+      out.add(0, n + 1, 'string');
+      return from;
+    }
+    const rest = { docs: heredocs.docs, from: heredocs.from + 1, to: heredocs.to };
+    return { ...from, heredocs: rest.from === rest.to ? NO_HEREDOCS : rest };
+  }
 
   /**
    * Where a `$` expansion ends, or `at` itself where the `$` starts none.
@@ -1087,15 +1312,17 @@ function lexShell(code: string): HighlightSpan[] {
    * @returns The offset after it.
    */
   const expansion = (at: number): number => {
-    const next = code[at + 1];
+    const next = text[at + 1];
     if (next === '{') {
-      const close = braces(at + 2);
-      const stop = breaks(at + 2);
-      return close === -1 || (stop !== -1 && stop < close) ? at + 2 : close + 1;
+      if (!(asked >= 0 && at + 2 >= asked && (found === -1 || found >= at + 2))) {
+        asked = at + 2;
+        found = text.indexOf('}', at + 2);
+      }
+      return found === -1 ? at + 2 : found + 1;
     }
     if (next !== undefined && /[A-Za-z_]/.test(next)) {
       SH_NAME.lastIndex = at + 1;
-      return at + 1 + SH_NAME.exec(code)![0].length;
+      return at + 1 + SH_NAME.exec(text)![0].length;
     }
     if (next !== undefined && /[\d@*#?$!-]/.test(next)) {
       return at + 2;
@@ -1108,94 +1335,81 @@ function lexShell(code: string): HighlightSpan[] {
    * to its close quote or to a `$(` -- whose command is read as a command, quotes
    * and all, before the string carries on after its `)`.
    *
-   * @param from - Where the string's text starts: its quote, or just after a `)`.
+   * @param start - Where the string's text starts: its quote, or just after a `)`.
    * @param at - Where to read from.
-   * @returns Where reading stopped.
+   * @param resumed - Whether it is the string a `)` went back to.
+   * @returns Where reading stopped; past the line where the string goes on.
    */
-  const doubleQuoted = (from: number, at: number): number => {
+  const doubleQuoted = (start: number, at: number, resumed: boolean): number => {
     let j = at;
+    mode = 'code';
     while (j < n) {
-      const c = code[j];
+      const c = text[j];
       if (c === '\\') {
         j += 2;
       } else if (c === '"') {
-        out.add(from, j + 1, 'string');
+        out.add(start, j + 1, 'string');
         return j + 1;
-      } else if (c === '$' && code[j + 1] === '(') {
-        out.add(from, j, 'string');
-        parens.push('string');
-        command = code[j + 2] !== '(';
+      } else if (c === '$' && text[j + 1] === '(') {
+        out.add(start, j, 'string');
+        parens = pushParen(parens, 'string');
+        command = text[j + 2] !== '(';
         return j + 2;
       } else if (c === '$' && expansion(j) > j) {
         const end = expansion(j);
-        out.add(from, j, 'string');
+        out.add(start, j, 'string');
         out.add(j, end, 'variable');
-        from = end;
+        start = end;
         j = end;
       } else {
         j++;
       }
     }
-    out.add(from, n, 'string');
+    out.add(start, n + 1, 'string');
+    mode = resumed ? 'again' : 'double';
     return n;
   };
 
-  /** The bodies of the here-documents opened on the line just ended. */
-  const bodies = (start: number): number => {
-    let at = start;
-    // walked by index and emptied at the end: `shift()` moves every entry after
-    // it, so a line that queued tens of thousands of them cost their square
-    for (let next = 0; next < heredocs.length; next++) {
-      const doc = heredocs[next]!;
-      const from = at;
-      for (;;) {
-        if (at >= n) {
-          out.add(from, n, 'string');
-          heredocs.length = 0;
-          return n;
-        }
-        const end = lineEnd(code, at);
-        let line = code.slice(at, end);
-        if (line.endsWith('\r')) {
-          line = line.slice(0, -1);
-        }
-        if ((doc.strip ? line.replace(/^\t+/, '') : line) === doc.word) {
-          out.add(from, at, 'string');
-          at = Math.min(n, end + 1);
-          break;
-        }
-        at = end + 1;
-      }
+  // where the line before it left off, if it left off inside something
+  if (mode === 'single') {
+    const close = text.indexOf("'");
+    out.add(0, close === -1 ? n + 1 : close + 1, 'string');
+    i = close === -1 ? n : close + 1;
+    mode = close === -1 ? 'single' : 'code';
+  } else if (mode === 'double' || mode === 'again') {
+    i = doubleQuoted(0, 0, mode === 'again');
+    if (from.mode === 'again') {
+      // the call this carries on was a `)`'s, which sets what follows it once it returns
+      command = false;
     }
-    heredocs.length = 0;
-    return at;
-  };
-
-  const ended = (): void => {
-    command = true;
-    naming = '';
-    wantIn = '';
-  };
+  } else if (mode === 'ansi') {
+    const end = ansiEnd(text, 0);
+    out.add(0, end, 'string');
+    i = Math.min(end, n);
+    mode = end > n ? 'ansi' : 'code';
+  } else if (mode === 'word') {
+    let j = 0;
+    while (j < n && !SH_WORD_END.test(text[j]!)) {
+      j += text[j] === '\\' ? 2 : 1;
+    }
+    if (cont !== '') {
+      out.add(0, Math.min(j, n + 1), cont);
+    }
+    i = Math.min(j, n);
+    mode = j > n ? 'word' : 'code';
+    cont = j > n ? cont : '';
+  }
 
   while (i < n) {
-    const c = code[i]!;
+    const c = text[i]!;
 
-    if (c === '\n') {
-      i++;
-      ended();
-      if (heredocs.length > 0) {
-        i = bodies(i);
-      }
-      continue;
-    }
     if (isBlank(c)) {
       i++;
       continue;
     }
     if (c === '#') {
-      const end = lineEnd(code, i);
-      out.add(i, end, 'comment');
-      i = end;
+      out.add(i, n, 'comment');
+      i = n;
       continue;
     }
     if ((c === "'" || c === '"' || c === '$') && naming !== '') {
@@ -1204,29 +1418,30 @@ function lexShell(code: string): HighlightSpan[] {
       naming = '';
     }
     if (c === "'") {
-      const close = code.indexOf("'", i + 1);
-      const end = close === -1 ? n : close + 1;
-      out.add(i, end, 'string');
-      i = end;
+      const close = text.indexOf("'", i + 1);
+      out.add(i, close === -1 ? n + 1 : close + 1, 'string');
+      i = close === -1 ? n : close + 1;
+      mode = close === -1 ? 'single' : 'code';
       command = false;
       continue;
     }
     if (c === '"') {
       command = false;
-      i = doubleQuoted(i, i + 1);
+      i = doubleQuoted(i, i + 1, false);
       continue;
     }
     if (c === '$') {
-      if (code[i + 1] === "'") {
-        const end = scanQuoted(code, i + 1, "'");
+      if (text[i + 1] === "'") {
+        const end = ansiEnd(text, i + 2);
         out.add(i, end, 'string');
-        i = end;
+        i = Math.min(end, n);
+        mode = end > n ? 'ansi' : 'code';
         command = false;
         continue;
       }
-      if (code[i + 1] === '(') {
-        const arithmetic = code[i + 2] === '(';
-        parens.push('sub');
+      if (text[i + 1] === '(') {
+        const arithmetic = text[i + 2] === '(';
+        parens = pushParen(parens, 'sub');
         i += 2;
         command = !arithmetic;
         continue;
@@ -1246,16 +1461,18 @@ function lexShell(code: string): HighlightSpan[] {
       command = true;
       continue;
     }
-    if ((c === ';' || c === '&' || c === '|') && !(c === '&' && code[i + 1] === '>')) {
+    if ((c === ';' || c === '&' || c === '|') && !(c === '&' && text[i + 1] === '>')) {
       // `;;`, `;&` and `;;&` end a `case` branch, and a pattern comes next
-      const branch = c === ';' && (code[i + 1] === ';' || code[i + 1] === '&');
-      i += branch ? (code[i + 2] === '&' ? 3 : 2) : 1;
-      ended();
+      const branch = c === ';' && (text[i + 1] === ';' || text[i + 1] === '&');
+      i += branch ? (text[i + 2] === '&' ? 3 : 2) : 1;
+      command = true;
+      naming = '';
+      wantIn = '';
       pattern = branch && cases > 0;
       continue;
     }
     if (c === '(') {
-      parens.push('group');
+      parens = pushParen(parens, 'group');
       i++;
       command = true;
       continue;
@@ -1263,10 +1480,11 @@ function lexShell(code: string): HighlightSpan[] {
     if (c === ')') {
       // a substitution's close leaves an argument, or the rest of the string it
       // was in; a group's, or a `case` pattern's, leaves a command
-      const opened = parens.pop();
+      const opened = parens?.kind;
+      parens = parens?.rest ?? null;
       i++;
       if (opened === 'string') {
-        i = doubleQuoted(i, i);
+        i = doubleQuoted(i, i, true);
         command = false;
         continue;
       }
@@ -1275,16 +1493,20 @@ function lexShell(code: string): HighlightSpan[] {
       continue;
     }
     if (c === '<' || c === '>' || c === '&') {
-      if (code.startsWith('<<', i) && code[i + 2] !== '<') {
-        i = heredoc(code, i, heredocs);
+      if (text.startsWith('<<', i) && text[i + 2] !== '<') {
+        const read = heredoc(text, i);
+        if (read.doc !== undefined) {
+          heredocs = queued(heredocs, read.doc);
+        }
+        i = read.end;
       } else {
         // `>`, `>>`, `&>`, `>|`, and a `>&2` or `<&-` that names a descriptor
         i++;
-        while (code[i] === '<' || code[i] === '>' || code[i] === '&' || code[i] === '|') {
+        while (text[i] === '<' || text[i] === '>' || text[i] === '&' || text[i] === '|') {
           i++;
         }
-        if (code[i - 1] === '&') {
-          while ((code[i]! >= '0' && code[i]! <= '9') || code[i] === '-') {
+        if (text[i - 1] === '&') {
+          while ((text[i]! >= '0' && text[i]! <= '9') || text[i] === '-') {
             i++;
           }
         }
@@ -1292,23 +1514,27 @@ function lexShell(code: string): HighlightSpan[] {
       command = false;
       continue;
     }
-    if ((c === '{' || c === '}') && (i + 1 >= n || /[\s;]/.test(code[i + 1]!))) {
+    if ((c === '{' || c === '}') && (i + 1 >= n || /[\s;]/.test(text[i + 1]!))) {
       i++;
       command = c === '{';
       continue;
     }
 
     // a word: everything up to a separator, with a backslash escaping the next --
-    // and at least one character, since a space the cases above do not name is one
+    // and at least one character, since a space the cases above do not name is one.
+    // A backslash at the end of the line escapes the break, and the word goes on
     let j = i;
-    while (j < n && !SH_WORD_END.test(code[j]!)) {
-      j += code[j] === '\\' ? 2 : 1;
+    while (j < n && !SH_WORD_END.test(text[j]!)) {
+      j += text[j] === '\\' ? 2 : 1;
     }
-    j = Math.min(Math.max(j, i + 1), n);
-    const word = code.slice(i, j);
+    j = Math.max(j, i + 1);
+    const word = text.slice(i, Math.min(j, n));
+    /** What the rest of the word is drawn as, if it goes on over the break. */
+    let token = '';
 
     if (naming !== '') {
-      out.add(i, j, naming === 'function' ? 'function' : 'variable');
+      token = naming === 'function' ? 'function' : 'variable';
+      out.add(i, j, token);
       wantIn = naming === 'function' ? '' : naming;
       naming = '';
       command = false;
@@ -1334,51 +1560,70 @@ function lexShell(code: string): HighlightSpan[] {
     } else if (command && SH_ASSIGN.test(word)) {
       // `NAME=value` before a command: the name is a variable and a command follows
       SH_NAME.lastIndex = i;
-      out.add(i, i + SH_NAME.exec(code)![0].length, 'variable');
+      out.add(i, i + SH_NAME.exec(text)![0].length, 'variable');
     } else if (command) {
-      out.add(i, j, 'function');
+      token = 'function';
+      out.add(i, j, token);
       command = false;
     } else if (/^\d+$/.test(word)) {
       out.add(i, j, 'number');
     }
-    i = j;
+    if (j > n) {
+      mode = 'word';
+      cont = token;
+    }
+    i = Math.min(j, n);
   }
 
-  return out.list;
+  if (mode === 'code') {
+    // the line break is the end of a command, and queues the bodies that follow it
+    command = true;
+    naming = '';
+    wantIn = '';
+  }
+  const same =
+    cases === from.cases &&
+    command === from.command &&
+    cont === from.cont &&
+    heredocs === from.heredocs &&
+    mode === from.mode &&
+    naming === from.naming &&
+    pattern === from.pattern &&
+    wantIn === from.wantIn &&
+    parens === from.parens;
+  return same ? from : { cases, command, cont, heredocs, mode, naming, parens, pattern, wantIn };
 }
 
 /**
- * Reads a `<<` or `<<-` and the delimiter after it, and queues the body.
+ * Reads a `<<` or `<<-` and the delimiter after it.
  *
- * @param code - The script.
+ * @param text - The line.
  * @param at - The `<<`.
- * @param queue - The here-documents waiting for the next line.
- * @returns The offset after the delimiter.
+ * @returns The offset after the delimiter, and the here-document it queues, if it names one.
  */
-function heredoc(code: string, at: number, queue: { strip: boolean; word: string }[]): number {
+function heredoc(text: string, at: number): { doc: HereDoc | undefined; end: number } {
   let j = at + 2;
-  const strip = code[j] === '-';
+  const strip = text[j] === '-';
   if (strip) {
     j++;
   }
-  while (code[j] === ' ' || code[j] === '\t') {
+  while (text[j] === ' ' || text[j] === '\t') {
     j++;
   }
-  const quote = code[j] === "'" || code[j] === '"' ? code[j] : undefined;
+  const quote = text[j] === "'" || text[j] === '"' ? text[j] : undefined;
   if (quote !== undefined) {
     j++;
   }
   SH_NAME.lastIndex = j;
-  const word = SH_NAME.exec(code)?.[0];
+  const word = SH_NAME.exec(text)?.[0];
   if (word === undefined) {
-    return at + 2;
+    return { doc: undefined, end: at + 2 };
   }
   j += word.length;
-  if (quote !== undefined && code[j] === quote) {
+  if (quote !== undefined && text[j] === quote) {
     j++;
   }
-  queue.push({ strip, word });
-  return j;
+  return { doc: { strip, word }, end: j };
 }
 
 // -- YAML -------------------------------------------------------------------------
@@ -1401,10 +1646,10 @@ const YAML_NUMBER =
  * @param code - The line, without its line break.
  * @param block - The indentation of the line that opened the block scalar this line
  *   may be in, or -1 outside one.
- * @returns The spans, as offsets into the line, and the block scalar left open.
+ * @param out - Where the spans go, as offsets into the line.
+ * @returns The block scalar left open.
  */
-function lexYamlLine(code: string, block: number): { spans: HighlightSpan[]; state: number } {
-  const out = new Spans();
+function lexYamlLine(code: string, block: number, out: Spans): number {
   const end = code.length;
   let i = 0;
   while (code[i] === ' ') {
@@ -1419,7 +1664,7 @@ function lexYamlLine(code: string, block: number): { spans: HighlightSpan[]; sta
   if (block >= 0) {
     if (i >= stop || indent > block) {
       out.add(i, stop, 'string');
-      return { spans: out.list, state: block };
+      return block;
     }
     block = -1;
   }
@@ -1446,7 +1691,7 @@ function lexYamlLine(code: string, block: number): { spans: HighlightSpan[]; sta
 
   if (code[i] === '#') {
     out.add(i, stop, 'comment');
-    return { spans: out.list, state: block };
+    return block;
   }
 
   // a block scalar ends at the first line indented no deeper than the node
@@ -1458,7 +1703,7 @@ function lexYamlLine(code: string, block: number): { spans: HighlightSpan[]; sta
   if (yamlValue(code, i, stop, out)) {
     block = i > keyAt ? keyAt : indent;
   }
-  return { spans: out.list, state: block };
+  return block;
 }
 
 /**
@@ -1918,14 +2163,10 @@ const DIFF_META =
  * @param text - The line, without its line break.
  * @param header - Whether this line is the `+++` of a header whose `---` was the line before.
  * @param next - The line after it, if there is one.
- * @returns The spans, as offsets into the line, and whether the next line is a `+++`.
+ * @param out - Where the spans go, as offsets into the line.
+ * @returns Whether the next line is a `+++`.
  */
-function lexDiffLine(
-  text: string,
-  header: boolean,
-  next: string | undefined
-): { spans: HighlightSpan[]; state: boolean } {
-  const out = new Spans();
+function lexDiffLine(text: string, header: boolean, next: string | undefined, out: Spans): boolean {
   const end = text.length;
   let opens = false;
 
@@ -1947,5 +2188,5 @@ function lexDiffLine(
     out.add(0, end, 'meta');
   }
 
-  return { spans: out.list, state: opens };
+  return opens;
 }

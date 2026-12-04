@@ -180,6 +180,8 @@ for (const [syntax, root] of [
       await shell.type('compute instances describe ba');
       await shell.until((s) => s.includes('batch-1'), 'the menu');
       expect(shell.screen()).not.toContain('web-1');
+      // its zone and status are beside it, which is what a source's description is for
+      expect(shell.screen()).toContain('europe-west1-b TERMINATED');
       await shell.press(KEYS.tab);
 
       const screen = await shell.until(

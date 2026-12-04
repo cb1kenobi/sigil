@@ -1654,8 +1654,20 @@ It is handed `typed`, the value so far with its quoting taken off; `words`, the
 words before it with the program's name left out, so a source can read an option
 already typed; and a `signal` that aborts when the answer is no longer wanted.
 There is no `argv`, because a line being typed has no parse. It returns an array:
-what is not a string is dropped, and so is a value no shell could insert. It need
-not filter by `typed`, since the menu does.
+what is neither a string nor `{ value, description }` is dropped, and so is a value
+no shell could insert. It need not filter by `typed`, since the menu does.
+
+A `description` is shown beside its value, in `commandRepl()`'s popup and in zsh's
+menu, and left off in bash, which has nowhere to show one. It is never inserted.
+A plain string is a value with nothing to say, so a source that returns strings is
+unchanged:
+
+```js
+complete: async () => [
+  'web-1',
+  { value: 'db-1', description: 'us-east1-b  RUNNING' },
+],
+```
 
 It **suggests and never validates**. A value it did not suggest is accepted as
 usual, and a value outside `choices` is refused whatever it said. With both, what
@@ -1665,15 +1677,20 @@ offered as they were before. Like `choices`, it makes an option take a value.
 A source that throws, rejects, returns something that is not an array or takes
 longer than a second offers nothing, and the prompt carries on: the cause is
 logged under `DEBUG=sigil:completion`. The second is for an async source -- one that
-blocks the thread cannot be interrupted, so make it async and let go on `signal`. Both `commandRepl()`'s completer and a
-generated script ask it.
+blocks the thread cannot be interrupted in the REPL, so make it async and let go
+on `signal`. Both `commandRepl()`'s completer and a generated script ask it.
 
 A script is static, so for a slot with a source it runs
 `mycli completion --live=<the line typed so far>`, a hidden query that answers one
 value per line. That is the one place a tab costs a process, and only at a command where a
 positional or an option has a source; every other slot is the baked-in script it was.
 What the app prints before its answer is ignored. If the app cannot
-be run or has nothing to say, the script offers what it carries. A script for an
+be run, or has not answered in three seconds -- its startup is slow, or a source
+blocks the thread -- the script ends it and offers what it carries. An answer with
+nothing in it, or nothing that matches what was typed, is files, as it is for a
+list of `choices` that matches nothing. A source that returns a very large list
+should narrow it by `typed`: bash 3.2 takes about four seconds to filter 200,000
+values. A script for an
 app with no source never runs the app and is unchanged. An app with its own
 `completion` command, or `completion: false`, gives no answer the script can read,
 so its scripts fall back every time.
@@ -2987,7 +3004,7 @@ unicodeVersion; // '17.0.0'
 
 `maxOf(values, floor)` and `minOf(values, ceiling)` are the largest and the
 smallest of a list of numbers, for a list of any length. `Math.max(...values)`
-puts every element on the call stack, so past about 125,000 of them it throws
+puts every element on the call stack, so past about 124,000 of them it throws
 `RangeError: Maximum call stack size exceeded`; these walk the list instead. The
 answer is exactly `Math.max(floor, ...values)` and `Math.min(ceiling, ...values)`,
 `NaN` and an empty list included, and `floor` and `ceiling` default to
@@ -5794,8 +5811,9 @@ A Markdown document in a scrolling pane that **builds only the part in view**.
 building but the layout, which a frame runs again over every element whenever any
 text in the tree changes -- 105 ms a key beside a 51 kB file in the editor example.
 `MarkdownViewer` reads the document, takes it apart into pieces -- a block, or one
-**item of a list**, since a long list is one block and most of a long document -- and
-builds the pieces in view and the two spacers that stand in for the rest. A key in
+**item of a list**, since a long list is one block and most of a long document, and a
+**table** or a **code block** of more than fifty rows or lines is cut into pieces of
+fifty -- and builds the pieces in view and the two spacers that stand in for the rest. A key in
 the editor beside that file is 8 ms, and the preview no longer waits for a pause or
 refuses a large file.
 
@@ -5812,7 +5830,13 @@ only thing that knows, so a piece is held to a guess from its text until it is b
 and to the height the layout gave it from then on: the scrollbar's length is a
 guess for the part of a long document nobody has scrolled through, and settles as it
 is read. Scrolling up into a piece that has not been drawn keeps what is being read
-where it is rather than letting the page slide. The body is `.sigil-markdown-viewer`
+where it is rather than letting the page slide. `End` goes to the end of the document
+and not the end of what has been drawn, and `tail` keeps the view there while the
+document grows, the way `ScrollBox`'s does: `tail: true` follows, scrolling up stops
+it and reaching the end again resumes, and a `State` says whether it is following
+and follows when it is written `true`. A table's pieces share the columns of the
+whole table, and only the first has the heading; a code block is highlighted once
+and each piece takes its stretch of it. The body is `.sigil-markdown-viewer`
 and each piece `.sigil-markdown-unit`, which also carries `.sigil-markdown-list` for an
 item of one. `markdownView()` is unchanged and is
 still the whole document at once: it returns a tree for a width, which `markdown()`
@@ -5875,7 +5899,7 @@ that ends in the state it ended in before, so the cost is the lines changed plus
 however far a state's change reaches -- a `/*` that closes ten lines down is eleven
 lines, however long the file. The function is still there for every other seam and
 for the languages `start()` answers `undefined` for. `highlightCode.lines` reads
-JavaScript, TypeScript, JSON, YAML and a diff this way; the shell and Markdown are
+JavaScript, TypeScript, JSON, the shell, YAML and a diff this way; Markdown is
 read whole.
 
 It is a lexer and not a grammar: one pass that knows what a comment, a string, a
@@ -6963,7 +6987,7 @@ held, up to `maxWidth`, with two columns kept back on a sortable heading for the
 arrow; it grows when a wider cell arrives and does not give the width back when that
 row goes, so a live table does not shift under the reader every tick. `width`
 declares the width instead, which is what a large table or a column of views wants:
-a measured column formats every row it has not seen. When the table is wider than
+a measured column formats every row whose `key` it has not met, and the rows in view. When the table is wider than
 that, the room left over goes to the columns with a `grow`, in proportion; when it
 is narrower, a column with a `minWidth` gives way toward it first, and then columns
 are **hidden** -- the lowest `priority` first, the rightmost among equals -- rather
@@ -7417,7 +7441,7 @@ sheet. `TextArea({ highlight: highlightCode, lang: 'ts' })` is an editor for
 TypeScript; see [Syntax highlighting](#syntax-highlighting). A highlighter that
 carries `lines` is asked a line at a time instead, so an edit lexes the lines it
 changed and not the whole value -- `highlightCode()` does for JavaScript,
-TypeScript, JSON, YAML and a diff, and a keystroke in a 50,000-line file costs the
+TypeScript, JSON, the shell, YAML and a diff, and a keystroke in a 50,000-line file costs the
 same as one with no highlighter.
 
 The keys are the prompt's: Enter is a newline, Left and Right move by a character
@@ -8029,6 +8053,12 @@ status line says `following` or `paused`, and a `State` you pass as `tail` is
 written as the reader scrolls, for a label of your own. `&` shows only the lines
 that match -- read the way `/` reads a query -- and the gutter keeps the lines' own
 numbers; an empty `&` clears it, and Escape clears the search and then the filter.
+`&!pattern` is the other way round and hides the lines that match -- `&!health` drops the
+health checks -- and a pattern that really starts with a `!` is written with a backslash, `&\!`. `m` and a
+letter save the place the window starts on, and `'` and the letter go back to it: a mark
+is a line of the document, so it survives an append and a filter, and where
+`maxLines` dropped its line the status line says so and the view stays put. `G` and
+End resume following even from the last line of a paused pager.
 `accept(line, index)` is a filter of your own beside it, for a level or a source,
 and `pager.accept(test)` changes it. `lineClass(line, index)` names a class for a
 whole line, once, when it arrives -- a role such as `sigil-error`, so a theme
@@ -9345,6 +9375,7 @@ const text = resource(
 text.get(); // undefined, then the file, then the next one when `path` changes
 text.pending(); // true while a read is in flight
 text.error(); // what the last load threw, without the rethrow `get()` does
+text.latest(); // the last value a load produced, even while an error is held
 text.dispose();
 ```
 
@@ -9355,7 +9386,9 @@ no "am I still mounted" check is needed after an `await`. `get()` throws what th
 last load threw, as a `Computed` does, and goes on throwing until a later load
 succeeds and replaces it. `error()` is the way to read a failure without the
 throw; it notifies by `Object.is`, so two failures with one primitive reason do
-not notify twice. Pass `{ initial }` for something other than `undefined` before
+not notify twice. `latest()` is the matching read for the value: it never throws, so a
+view can go on showing the last good answer with the error beside it, and it
+tracks like `get()`. Pass `{ initial }` for something other than `undefined` before
 the first answer. `pending()` turns true when the effect starts the load, which
 under the renderer is the frame after the key changed; an answer for the old key
 that lands before then is dropped all the same.
@@ -9978,14 +10011,15 @@ stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the
 sixteen, the 256-colour cube and 24-bit, in the semicolon and the colon form --
 with bold, dim, italic, underline, inverse, hidden, strikethrough and overline;
 the alternate screen; the cursor and the keypad modes; bracketed paste; focus
-and mouse reporting; the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
+and mouse reporting; synchronized output (mode 2026, as `vt.modes.syncOutput`, with
+`vt.syncFrames` counting the frames begun); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
 hyperlinks. Anything else is dropped, as a terminal drops what it does not know:
 it is never printed. `OSC 52`, which would let a program write your clipboard, is
 among what is dropped.
 
 **It answers what a program asks it**, which an editor does before it draws: a
-cursor position report, the device attributes and the text area size come back
-on the `reply` event, and `spawnInEmulator()` writes them to the child.
+cursor position report, the device attributes, the text area size and whether a mode
+is set (DECRQM) come back on the `reply` event, and `spawnInEmulator()` writes them to the child.
 
 ```js
 vt.on('reply', (data) => child.write(data));
@@ -10018,12 +10052,15 @@ pseudo-terminal. The child sees `isTTY` as false, so a shell, an editor or `top`
 will usually refuse to draw; it suits programs that draw anyway, which is most
 build and test tools given `FORCE_COLOR`, and the environment it sets asks for
 that (`TERM`, `COLORTERM`, `FORCE_COLOR`, `COLUMNS`, `LINES`). `kill()` sends
-`SIGHUP` to the child (and not to what it started), `exited` resolves once its pipes have
+`SIGHUP` to the child's whole process group on a POSIX platform (on Windows it ends the child alone), `exited` resolves once its pipes have
 been quiet for a moment after it exits even if a grandchild still holds them, `shell: true`
 runs a command line through the platform's shell (which is what `npm` needs on Windows),
 and `resize()` can only send `SIGWINCH`: there is no terminal to tell
 the size to. A pty package will give a child a real one and match the same four
-methods.
+methods. On a POSIX platform the child leads a process group and a session of its own, so it's
+not sent the host's Ctrl-C or a hung-up terminal by the kernel and has no controlling terminal;
+instead the host hangs up every child it still holds when it exits or is sent `SIGINT`,
+`SIGTERM` or `SIGHUP`. A host killed with `SIGKILL` leaves them running.
 
 ### `sigil/updates`
 

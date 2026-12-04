@@ -95,6 +95,22 @@ function tracked(): string[] {
     .filter(Boolean);
 }
 
+/**
+ * The tracked files that are Python source or its stubs: `.py`, `.pyw` and `.pyi`.
+ *
+ * The repository holds no Python (SIG-858), and the two places it had any -- the
+ * pty harnesses of two tests, because node cannot open a pty -- are Bun scripts
+ * now. A `.py` file is how it would come back, so it is refused where a reviewer
+ * would otherwise have to notice it. By extension, case-insensitively, because
+ * that is how git and every tool name a file; a script in some other language
+ * that happens to run `python3` is a different thing to look for and a text
+ * search of the source is not a check a test can make without a false positive on
+ * every file that names the language, this one included.
+ */
+function pythonFiles(names: readonly string[]): string[] {
+  return names.filter((name) => /\.(?:py|pyw|pyi)$/iu.test(name));
+}
+
 /** A code point as a reader looks it up: `U+202E`. */
 function codePoint(code: number): string {
   return `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
@@ -442,6 +458,16 @@ describe('committed sources', () => {
       ];
       expect(hiddenInNames(names)).toEqual(names.slice(1).map((name) => JSON.stringify(name)));
     });
+  });
+
+  it('should hold no Python, which the repository stopped using for its pty harnesses', () => {
+    expect(pythonFiles(['a/b.py', 'c.PY', 'd.pyw', 'e.pyi', 'f.js', 'g.pyc.txt', 'py'])).toEqual([
+      'a/b.py',
+      'c.PY',
+      'd.pyw',
+      'e.pyi',
+    ]);
+    expect(pythonFiles(tracked())).toEqual([]);
   });
 
   it('should be text to git, which is what makes a diff readable', () => {

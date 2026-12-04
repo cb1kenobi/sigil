@@ -1,3 +1,4 @@
+import { typedText } from '../../src/components/editing.js';
 import { decodeKeys, isAbort, pendingLength } from '../../src/components/keys.js';
 import { describe, expect, it } from 'vitest';
 
@@ -135,9 +136,36 @@ describe('what is not a key', () => {
   });
 
   it('should read a key with no spelling as unknown rather than as a letter', () => {
-    // CAPS LOCK, KP_0 and the media keys live in the private-use block
+    // CAPS LOCK, KP_BEGIN and the media keys live in the private-use block
     expect(one(`${CSI}57358u`).name).to.equal('unknown');
-    expect(one(`${CSI}57399;1u`).name).to.equal('unknown');
+    expect(one(`${CSI}57427;1u`).name).to.equal('unknown');
+  });
+
+  // the flag makes a terminal send every keypad key as a code, digits included, so a
+  // decoder that read them as unknown -- or named them without making them typeable
+  // -- would make the numpad dead for exactly the apps that opted in
+  it('should type a numpad digit or operator as the character it typed before', () => {
+    const presses = [57400, 57401, 57402, 57409, 57413, 57415, 57416, 57399];
+    const keys = decodeKeys(presses.map((code) => `${CSI}${code}u`).join(''));
+    expect(keys.map((k) => typedText(k))).toEqual(['1', '2', '3', '.', '+', '=', ',', '0']);
+    expect(one(`${CSI}57399;1u`)).toMatchObject({
+      ctrl: false,
+      meta: false,
+      name: '0',
+      sequence: '0',
+    });
+    // Shift on a digit is dropped, as the legacy encoding cannot carry it either
+    expect(one(`${CSI}57410;2u`)).toMatchObject({ name: '/', sequence: '/', shift: false });
+  });
+
+  it('should name a numpad key held with Ctrl or Alt as its character, and type nothing', () => {
+    const ctrl = one(`${CSI}57400;5u`);
+    expect(ctrl).toMatchObject({ ctrl: true, name: '1', sequence: `${CSI}57400;5u` });
+    expect(typedText(ctrl)).toBeUndefined();
+    expect(one(`${CSI}57412;3u`)).toMatchObject({ meta: true, name: '-' });
+    // Super is no modifier a Key can say, so it is unknown as it is on a letter
+    expect(one(`${CSI}57400;9u`).name).to.equal('unknown');
+    expect(one(`${CSI}57400;1:3u`).name).to.equal('unknown');
   });
 
   // the flag turns the keypad's Enter and arrows into codes, so a decoder that read

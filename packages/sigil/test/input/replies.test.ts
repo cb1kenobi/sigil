@@ -215,6 +215,96 @@ describe('a query', () => {
   });
 });
 
+describe('a query whose predicate reaches back into the decoder', () => {
+  // `until` is a callback, so it can settle queries itself -- here every one of
+  // them, the way a probe that gives up on the whole batch would. The reply is
+  // then offered to a query that is no longer outstanding, and pushing it would
+  // hand a settled caller a longer answer than the one it already resolved with
+  it('should not offer a reply to a query an earlier predicate settled', async () => {
+    const { replies } = build();
+    const second = vi.fn(() => false);
+    const first = replies.query({
+      until: () => {
+        replies.settleAll();
+        return false;
+      },
+      write: DA1,
+    });
+    const other = replies.query({ until: second, write: DA1 });
+
+    replies.take(DA1_REPLY);
+
+    expect(second, 'asked about a reply after it was settled').not.toHaveBeenCalled();
+    expect(await first).to.have.length(1);
+    expect(await other, 'a settled answer grew').to.deep.equal([]);
+  });
+
+  // `until` is typed to return a boolean and a caller that returns something
+  // else is not obeyed by accident: only `true` ends a probe early
+  // the twin of the rule below: `cursor` is read as `=== true` too, so a truthy
+  // value does not make a query one whose reply is a cursor report
+  it('should treat only cursor: true as a request for a cursor position', () => {
+    const { replies } = build();
+    void replies.query({ cursor: 1 as unknown as boolean, write: CURSOR_POSITION });
+
+    expect(replies.take(CURSOR_REPLY)).to.equal(false);
+  });
+
+  it('should be satisfied only by a predicate that returns true', async () => {
+    const { replies } = build();
+    void replies.query({ until: () => 1 as unknown as boolean, write: DA1 });
+
+    replies.take(DA1_REPLY);
+    replies.settleSatisfied();
+
+    expect(replies.outstanding, 'a truthy value ended the probe').to.equal(true);
+  });
+});
+
+describe('the deadline a query arms', () => {
+  it('should treat a timeout of zero as zero, not as the default', () => {
+    const { replies } = build();
+    void replies.query({ timeout: 0, write: DA1 });
+
+    vi.advanceTimersByTime(1);
+
+    expect(replies.outstanding, 'a zero timeout was read as unset').to.equal(false);
+  });
+
+  // fake timers read a negative delay as zero themselves, so the clock cannot
+  // tell; what can is the delay that was asked for. Node's own `setTimeout()`
+  // rounds a negative one up to a millisecond and prints a
+  // `TimeoutNegativeWarning` over it, which a caller computing a remaining time
+  // would otherwise see on stderr
+  it('should floor a negative timeout to zero before it reaches setTimeout()', () => {
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const { replies } = build();
+      void replies.query({ timeout: -5, write: DA1 });
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0]?.[1]).to.equal(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  // a probe is something nobody is blocking on, so its deadline must not be what
+  // keeps a CLI whose last frame has been painted from exiting
+  it('should not let its deadline keep the process alive', () => {
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const { replies } = build();
+      void replies.query({ write: DA1 });
+
+      const timer = spy.mock.results[0]?.value as { hasRef(): boolean };
+      expect(timer.hasRef(), 'the deadline holds the event loop open').to.equal(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('how the key decoder should read', () => {
   it('should read a control string as an answer exactly while a query is outstanding', () => {
     const { replies } = build();
@@ -281,3 +371,27 @@ describe('settling everything', () => {
     expect(vi.getTimerCount()).to.equal(0);
   });
 });
+
+// What no test here pins, and why (SIG-789). Of the mutants a pass over
+// `replies.ts` and the router's side of it generated, these were left standing
+// after the tests above were added, each the same behaviour spelled another way
+// rather than a rule the suite is missing:
+//
+// - `satisfied.clear()` in `settleSatisfied()` and in `settleAll()`. `settle()` is
+//   idempotent -- it returns at once for a query no longer in `pending` -- so an
+//   entry left behind is settled a second time to nothing. It is also never
+//   released and is walked again on every chunk, which is a cost and not a
+//   behaviour: nothing a test can read differs.
+// - The `break` in `take()` once a cursor query is found. It stops a scan; the
+//   answer is `wanted` either way.
+// - `it.timer = undefined` after `clearTimeout()` in `settle()`, the `if (it.timer)`
+//   around it, and the same assignment in the timer's own callback.
+//   `clearTimeout()` of `undefined` or of a timer that already fired does nothing,
+//   and nothing reads `timer` after a query has settled.
+// - The `settleSatisfied()` at the end of the router's `expire()`. Its comment says
+//   it is unreachable today: a held tail is a read that did not finish, so it cannot
+//   hold a whole reply for `until` to have fired on.
+//
+// Not generated, and not pinned: the `Math.min` and `Math.max` in the router's
+// `expiryFor()`. Fake timers cannot fire a timer late, so the elapsed time that
+// would make the delay negative cannot be reached from here.

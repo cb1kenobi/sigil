@@ -24,7 +24,7 @@ const NAMES = Object.freeze([
   'mds_stores',
   'WindowServer',
   'containerd-shim-runc-v2',
-  'python3 -m http.server',
+  'node --watch server.mjs',
   'redis-server *:6379',
   'java -Xmx4g -jar app.jar',
   'vim',
