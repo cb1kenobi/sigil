@@ -2050,25 +2050,33 @@ it.
   what makes the router exist at build time. Capturing `console.log()` while the
   app owns the screen was on this list until SIG-310 -- see the entry above.
 - **A styled crash report does not stall `runApp()`; a failed assertion over it
-  stalled vitest (SIG-868).** `app.test.ts` hung under `FORCE_COLOR=1` with SIG-822's
+  stalled vitest (SIG-868).** `app.test.ts` stalled under `FORCE_COLOR=1` with SIG-822's
   `beforeEach` stubs removed, burning one core with every timeout silent, and what
   it looked like was a write that never drains. It was not one. Measured:
-  `renderError()` over a 200,000-newline message takes 4 ms at 20,000 and the whole
-  app 289 ms at 200,000, with 3.2 MB written to the test terminal in 200,001 styled
-  lines -- a test terminal is a TTY, so color forced on styles the report, and
-  `styledStack()` styles each line of the message separately. The stall was in the
+  `renderError()` over a 200,000-newline message takes a few milliseconds at 20,000
+  newlines and tens at 200,000, and the whole app 250 to 560 ms at 200,000, with 3.2 MB
+  written to the test terminal in 200,001 styled lines -- `FORCE_COLOR` outranks the
+  TTY check, so color is on, and `styledStack()` styles each line of the message
+  separately. The stall was in the
   file's one test that asserted the _plain_ form (SIG-342's), as
   `expect(term.output).toContain(...)`: styled, the expectation cannot match, the
   assertion fails, and vitest builds a line diff of two 200,000-line strings, which
-  is quadratic and never yields, so neither `testTimeout` nor `timeout` fires. The
+  is roughly quadratic (3 s at 16,000 newlines, 20 s at 64,000, about 3 minutes at
+  200,000) and runs synchronously after the test function has already thrown, so
+  `testTimeout` has nothing to fire on and an outer `timeout 100` kills it first --
+  it reads as a hang and is a very slow failure. The
   other 124 tests pass under `FORCE_COLOR=1` without the stubs. Nothing in
   `src/` changed. The `beforeEach` stays, because it is what makes the plain
   expectations true wherever the suite runs; what changed is that the test now says
   `output.includes(...)` `toBe(true)`, so the same failure is `false` in
   milliseconds, and a sibling states the styled form on purpose. The rule for a test
   of anything that produces a large output is that it asserts a boolean, a count or
-  a length, and never hands the output to `toContain()`/`toEqual()`, whose failure
-  path is the expensive one.
+  a length, rather than comparing the output with `toBe()`/`toEqual()`/`toContain()`
+  against another large value: the expensive case is both sides large and differing
+  on most lines (4.9 s for `toBe` and `toContain` at 32,000 lines, 6.8 s for `toEqual`
+  over 32,000 elements), and a short needle in a large haystack is cheap. The large
+  `toBe()` comparisons that remain differ near their end if they regress, and fail
+  fast.
 
 ### A full-screen performance budget (SIG-290)
 

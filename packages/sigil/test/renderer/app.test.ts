@@ -1108,13 +1108,13 @@ describe('runApp()', () => {
       return { code: await app.exited, output: term.output };
     }
 
-    // The assertions here are booleans and lengths, never `toContain()` on the
-    // output (SIG-868). A failed `toContain()` hands vitest the 200,000-line string
-    // to diff, and its line diff is quadratic in that: under `FORCE_COLOR=1` the
-    // expectation could not match -- each newline is wrapped in a style -- and the
-    // file stalled in the *reporter*, with sigil done in ~300 ms and every
-    // timeout unable to fire, because the diff never yields. A failure has to
-    // arrive as `false`, not as a hang.
+    // The assertions here are booleans and counts, never `toContain()` of this text on
+    // the output (SIG-868). A failed one hands vitest the 200,000-line string to
+    // diff, which is roughly quadratic: under `FORCE_COLOR=1` the expectation could
+    // not match -- each line is wrapped in a style -- and the file spent minutes in
+    // the *reporter* after the test function had thrown, with sigil done in a few
+    // hundred ms and no timeout able to fire on it. A failure has to arrive as
+    // `false`, not as a hang.
     it('should not stall reporting it', async () => {
       const { code, output } = await report();
 
@@ -1122,7 +1122,7 @@ describe('runApp()', () => {
       expect(output.includes(`Error: frame${gap}broke\n`)).toBe(true);
     });
 
-    it('should not stall reporting it styled, where each line is its own styled line', async () => {
+    it('should style each line of it on its own when color is on', async () => {
       // what makes a TTY colored, said here rather than inherited from the machine
       vi.stubEnv('NO_COLOR', undefined);
       vi.stubEnv('FORCE_COLOR', undefined);
@@ -1133,7 +1133,7 @@ describe('runApp()', () => {
       // one heading style per line of the message: `gap` is 200,000 breaks, so
       // 200,001 lines of it
       const heading = '\u001B[1;31m';
-      expect(output.split(heading).length - 1).toBeGreaterThanOrEqual(200_001);
+      expect(output.split(heading).length - 1).toBe(200_001);
       // and the plain form is not there to be found, which is what stalled the
       // plain test when this was set outside
       expect(output.includes(`Error: frame${gap}broke\n`)).toBe(false);
