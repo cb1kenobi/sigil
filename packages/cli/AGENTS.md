@@ -6101,8 +6101,9 @@ people's software and will move.
   SIG-774 did the same for the key table, `PromptBack`, the line-mode switch and
   the tree's node and glyphs, so the `prompt` and `tree` entries import
   `.../prompt-keys`, `.../prompt-back`, `.../accessible` and `.../tree-choice`
-  too, and `group`, `repl` and `tree-list-view` import them where they had
-  imported the whole `prompt`: an ejected `group` no longer asks for `prompt` at all.
+  too, and `group` and `repl` import them where they had imported the whole `prompt`,
+  and `tree-list-view` where it had imported `tree`: an ejected `group` no longer
+  asks for `prompt` at all.
 - **An entry lists the classes it draws with, so the rule it has to keep is
   checkable.** A component styles itself with classes and never with colour
   props, because a prop beats a sheet per property and a colour written into a

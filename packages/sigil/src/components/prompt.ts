@@ -79,11 +79,11 @@ export { TOKEN_ROLE } from '../theme/index.js';
 // the highlight seam and the error live in modules of their own, so a component that
 // only draws code does not import this one; every name is still published from here
 export { PromptBack } from './prompt-back.js';
+export { PromptError } from './prompt-error.js';
 // the switch for line mode and the key table are modules of their own for the same reason
 // (SIG-774): the REPL asks one and builds the other, and runs no prompt
 export { type AccessibleOptions, forcedAccessible, promptAsLines } from './accessible.js';
 export { promptKeys, type PromptKeyHelp, type PromptKeys } from './prompt-keys.js';
-export { PromptError } from './prompt-error.js';
 // the field layout is a module of its own for the same reason (SIG-615): the text
 // area wraps with it and imports nothing else of this file
 export {

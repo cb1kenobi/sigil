@@ -1799,11 +1799,12 @@ decided once, for all of them. The runs and the sabotage passes are in
     `tree.ts`. Not `path.ts`: `tree-list-view` reached it only through `tree.ts`,
     so it needed nothing of its own. `tree.ts` re-exports every name.
   - `prompt-back` -- `PromptBack`, which **has its own module and `prompt-error`
-    did not take it**. The default message is a translated one, `__\`Went back\``,
-    and `prompt-error`is 178 B because it imports only the class it extends;
-    putting the i18n tag behind it would give`token`, which throws a
-    `PromptError`, a translation table it never reads. So the cost went to the one
-    class that needs it, 5,281 B over five modules, and `group`imports`PromptError`from`prompt-error` where it had it from the prompt.
+    did not take it**. The default message is a translated one, the tag with
+    "Went back" in it, and `prompt-error` is 178 B because it imports only the
+    class it extends; putting the i18n tag behind it would give `token`, which
+    throws a `PromptError`, a translation table it never reads. So the cost went
+    to the one class that needs it, 5,281 B over five modules, and `group` imports
+    `PromptError` from `prompt-error` where it had it from the prompt.
   - `prompt-keys` -- `promptKeys()`, `PromptKeys` and `PromptKeyHelp`, the key
     table a prompt and the REPL both build. It is 73,331 B over 23 modules, which is
     the input module's `formatKey()` and `parseKeys()` and the signal graph, and no
