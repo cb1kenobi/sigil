@@ -45,6 +45,7 @@ import {
   installComment,
   shQuote,
 } from './install.js';
+import { liveQuery } from './query.js';
 import { SAFE_PUNCTUATION } from './quote.js';
 import { asksApp, type CompletionCommand, type CompletionSpec } from './spec.js';
 import { LIVE_MARKER } from './typed.js';
@@ -230,15 +231,19 @@ ${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  e
   return 1
 }
 
-# asks the app what the word under the cursor takes, for a slot whose values
+${liveQuery(pre, q)}# asks the app what the word under the cursor takes, for a slot whose values
 # come from its own data (a \`complete\` source), and adds what it says. The words
 # go as typed and as one line, so the app reads it the way it reads a REPL's.
 # Anything but a clean answer -- the program not found, a source that threw or
 # was slow, a slot with no source at the cursor -- is a non-zero status, and
-# the caller offers what was baked in instead. $1, $2 and $3 are
-# \`_add\`'s. Nothing the app writes to stderr reaches the prompt
+# the caller offers what was baked in instead. A clean answer with nothing in it,
+# or nothing that matches what was typed, is a zero status and an empty
+# \`COMPREPLY\`, which \`-o default\` turns into files: what a baked-in list that
+# matches nothing does too, and the only answer bash 3.2 can give, which has no
+# \`compopt\` to take the default away. $1, $2 and $3 are \`_add\`'s. Nothing the app
+# writes to stderr reaches the prompt
 ${pre}_ask() {
-  local __pre="$1" __cur="$2" __keep="$3" __out __l
+  local __pre="$1" __cur="$2" __keep="$3" __out __l __n=0 __seen=0
   local -a __v
   # one argument, joined by a space, and attached: a word of it that looks like
   # an option is then the app's to read as part of a line and not \`completion\`'s
@@ -246,21 +251,22 @@ ${pre}_ask() {
   # stdin is /dev/null, so a source that runs something which prompts cannot read the
   # user's keys. Only what follows the marker is the answer: a stdout without it
   # is not one, and what a source or a hook printed before it is not part of it
-  __out=$(${q} completion "--live=\${${pre}_w[*]:1:$${pre}_c}" 2>/dev/null </dev/null) || return 1
-  local __seen=0
+  __out=$(${pre}_query "\${${pre}_w[*]:1:$${pre}_c}") || return 1
   __v=()
   while IFS= read -r __l; do
     if [ "$__seen" = 1 ]; then
-      if [ -n "$__l" ]; then __v[\${#__v[@]}]="$__l"; fi
+      # a description follows a tab, and bash has nowhere to show one
+      if [ -n "$__l" ]; then __v[__n]="\${__l%%$'\\t'*}"; __n=$((__n + 1)); fi
     fi
     # the last marker starts the answer, so a source that printed one is not in it
     if [ "$__l" = ${LIVE_MARKER} ]; then
       __seen=1
       __v=()
+      __n=0
     fi
   done <<< "$__out"
   [ "$__seen" = 1 ] || return 1
-  if [ \${#__v[@]} -gt 0 ]; then ${pre}_add "$__pre" "$__cur" "$__keep" "\${__v[@]}"; fi
+  if [ "$__n" -gt 0 ]; then ${pre}_add "$__pre" "$__cur" "$__keep" "\${__v[@]}"; fi
   return 0
 }
 
@@ -300,8 +306,14 @@ ${pre}_add() {
   # Both have had the user's quoting taken off by \`_keep\`, so a candidate is
   # compared as the value it is rather than as somebody spelled it
   local __pre="$1" __cur="$2" __keep="$3" __c __w
+  local -a __all
   shift 3
-  for __c in "$@"; do
+  # the list is moved out of the positional parameters before anything is called:
+  # bash 3.2 copies the caller's \`$@\` for every function call, so \`_put\` below
+  # cost as much as the list was long -- 13 seconds for 10,000 values
+  __all=("$@")
+  set --
+  for __c in "\${__all[@]}"; do
     __w="$__pre$__c"
     case "$__w" in
       "$__cur"*) ${pre}_put "\${__w#"$__keep"}" ;;

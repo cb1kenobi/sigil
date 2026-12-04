@@ -1,6 +1,6 @@
 import { whichSync } from '@ttylabs/sigil/which';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -135,6 +135,19 @@ describe('what a script asks the app', () => {
     expect(ran.stdout.startsWith('sigil-live-answer\nfake\n')).toBe(true);
   });
 
+  it('should write a description after a tab, collapsed to one line', () => {
+    // the value is whole before the tab and the description is everything after it:
+    // a colon and a backslash in either are the shell's to deal with, not the protocol's
+    expect(live('described ').stdout).toBe(
+      `${M}bare\nweb-1\tus-east1-b RUNNING\na:b\\c\thas: colons and \\ a backslash\nmulti\ttwo lines here\nblank\n`
+    );
+  });
+
+  it('should answer a source that succeeds with nothing as an answer with nothing in it', () => {
+    // status 0 and a marker, which is not the status 1 of "this slot has no source"
+    expect(live('empty ')).toEqual({ code: 0, stderr: '', stdout: M });
+  });
+
   it('should not offer the query in a menu, or list it in help', () => {
     expect(app('completion', '--help').stdout).not.toContain('--live');
   });
@@ -199,11 +212,18 @@ describe.skipIf(!bash)('in bash', () => {
       encoding: 'utf8',
       env: ENV,
       stdio: ['ignore', 'pipe', 'pipe'],
+      // a script with no bound of its own would wait on a hung app for as long as it
+      // runs, which here is a failure rather than a worker that never comes back
+      timeout: 60_000,
     });
-    return out
-      .split(`${MARK}\n`)
-      .slice(0, cases.length)
-      .map((piece) => piece.split('\n').filter((line) => line !== ''));
+    return (
+      out
+        .split(`${MARK}\n`)
+        .slice(0, cases.length)
+        // the last piece of a split is what follows the final newline, and an empty candidate
+        // is a line of its own: a placeholder that kept files away must not read as nothing
+        .map((piece) => piece.split('\n').slice(0, -1))
+    );
   }
 
   it('should offer what the app says at a sourced argument, quoted to be typed', () => {
@@ -262,6 +282,63 @@ describe.skipIf(!bash)('in bash', () => {
     expect(tab([['liveapp', 'get', '']], ':')).toEqual([[]]);
   });
 
+  it('should add nothing for an answer with nothing in it, or nothing that matches, which -o default makes files', () => {
+    // an empty COMPREPLY is how bash 3.2 says "offer files": the script registers `-o default`,
+    // and a script that added a placeholder to keep files away would insert it. The same
+    // answer a baked-in list that matches nothing gives
+    expect(
+      tab([
+        ['liveapp', 'empty', ''],
+        ['liveapp', 'get', 'zzz'],
+        ['liveapp', 'narrow', 'zzz'],
+      ])
+    ).toEqual([[], [], []]);
+    expect(readFileSync(script('bash'), 'utf8')).toContain('complete -o default -F');
+  });
+
+  it('should take a description off a value, and offer the value alone', () => {
+    expect(tab([['liveapp', 'described', '']])).toEqual([
+      ['bare', 'web-1', 'a:b\\\\c', 'multi', 'blank'],
+    ]);
+    expect(tab([['liveapp', 'described', 'w']])).toEqual([['web-1']]);
+  });
+
+  it('should give up on a source that blocks the thread, which only the script can bound', () => {
+    const started = performance.now();
+    expect(
+      tab([
+        ['liveapp', 'block', ''],
+        ['liveapp', 'plain', ''],
+      ])
+    ).toEqual([[], ['x', 'y']]);
+    // an upper bound: the source never returns, so only the kill ends it
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 40_000);
+
+  it('should give up on an app that is slow to start, and carry on', () => {
+    // the program is a function that does not answer, and the child it starts is the
+    // thing that has to be ended with it
+    const started = performance.now();
+    expect(tab([['liveapp', 'get', '']], 'liveapp() { sleep 120; }')).toEqual([[]]);
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 40_000);
+
+  it('should end an app that ignores TERM, which is why the kill is not a TERM', () => {
+    const started = performance.now();
+    expect(tab([['liveapp', 'get', '']], "liveapp() { trap '' TERM; sleep 120; }")).toEqual([[]]);
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 40_000);
+
+  it('should take a list of 20,000 in linear time', () => {
+    // each value is one call to the function that quotes it, and bash 3.2 copied the
+    // caller's whole argument list for every one of them: this took 40 seconds
+    const started = performance.now();
+    const [offered] = tab([['liveapp', 'huge', '']]);
+    expect(offered).toHaveLength(20_000);
+    expect(offered!.at(-1)).toBe('value-number-19999');
+    expect(performance.now() - started).toBeLessThan(15_000);
+  }, 40_000);
+
   it('should ignore what a source printed, and take only the answer', () => {
     expect(tab([['liveapp', 'noisy', '']])).toEqual([['real']]);
   });
@@ -302,14 +379,22 @@ describe.skipIf(!zsh)('in zsh', () => {
         program,
         'compdef() { return 0 }',
         'compset() { print -r -- "call:compset $*"; return 0 }',
-        'compadd() { shift; local v; for v in "$@"; do print -r -- "live:$v"; done; return 0 }',
+        // `_describe` is how every candidate reaches the shell, baked in or live, so a
+        // stub that filters by what is typed as zsh's matcher does is what makes "nothing
+        // matches" reachable: it is a failure, and the caller goes on to files
         '_describe() {',
-        '  local name=${@[-1]}',
+        '  local name=${@[-1]} tag=${@[-3]} label=cand',
         '  local -a vals',
         '  eval "vals=(\\"\\${${name}[@]}\\")"',
-        '  local v',
-        '  for v in "${vals[@]}"; do print -r -- "cand:$v"; done',
-        '  return 0',
+        '  local v prefix=${words[CURRENT]#*=} n=0',
+        '  [[ ${words[CURRENT]} == -*=* ]] || prefix=${words[CURRENT]}',
+        '  [[ $tag == values ]] || label="cand[$tag]"',
+        '  for v in "${vals[@]}"; do',
+        '    [[ $v == $prefix* ]] || continue',
+        '    print -r -- "$label:$v"; n=$((n + 1))',
+        '  done',
+        '  (( n )) && return 0',
+        '  return 1',
         '}',
         "_files() { print -r -- 'call:files'; return 0 }",
         `source '${script('zsh').replaceAll("'", "'\\''")}'`,
@@ -318,37 +403,33 @@ describe.skipIf(!zsh)('in zsh', () => {
         '_liveapp || true',
       ].join('\n')
     );
-    return execFileSync(zsh!, ['-f', file], { encoding: 'utf8', env: ENV })
+    return execFileSync(zsh!, ['-f', file], { encoding: 'utf8', env: ENV, timeout: 60_000 })
       .split('\n')
       .filter((line) => line !== '');
   }
 
   it('should offer what the app says at a sourced argument', () => {
     expect(tab(['liveapp', 'get', ''])).toEqual([
-      'live:alpha',
-      'live:beta',
-      'live:gamma',
-      'live:two words',
+      'cand:alpha',
+      'cand:beta',
+      'cand:gamma',
+      'cand:two words',
     ]);
   });
 
   it("should offer an option's source after it, and after its = with the prefix taken off", () => {
-    expect(tab(['liveapp', 'get', '--zone', ''])).toEqual(['live:east', 'live:west']);
-    expect(tab(['liveapp', 'get', '--zone=w'])).toEqual([
-      'call:compset -p 7',
-      'live:east',
-      'live:west',
-    ]);
+    expect(tab(['liveapp', 'get', '--zone', ''])).toEqual(['cand:east', 'cand:west']);
+    expect(tab(['liveapp', 'get', '--zone=w'])).toEqual(['call:compset -p 7', 'cand:west']);
   });
 
   it('should ask the app which positional the cursor is at, and offer the baked-in list where it has no source', () => {
-    expect(tab(['liveapp', 'pair', 'one', ''])).toEqual(['live:s1', 'live:s2']);
+    expect(tab(['liveapp', 'pair', 'one', ''])).toEqual(['cand:s1', 'cand:s2']);
     expect(tab(['liveapp', 'pair', ''])).toEqual(['cand:one', 'cand:two']);
   });
 
   it('should offer a source narrowed to its choices, and the choices where it fails', () => {
-    expect(tab(['liveapp', 'narrow', ''])).toEqual(['live:c', 'live:a']);
-    expect(tab(['liveapp', 'fallback', ''])).toEqual(['live:q', 'live:r']);
+    expect(tab(['liveapp', 'narrow', ''])).toEqual(['cand:c', 'cand:a']);
+    expect(tab(['liveapp', 'fallback', ''])).toEqual(['cand:q', 'cand:r']);
   });
 
   it('should offer nothing from a source that throws, or that never answers, and carry on', () => {
@@ -357,18 +438,68 @@ describe.skipIf(!zsh)('in zsh', () => {
   });
 
   it('should ignore what a source printed, and take only the answer', () => {
-    expect(tab(['liveapp', 'noisy', ''])).toEqual(['live:real']);
+    expect(tab(['liveapp', 'noisy', ''])).toEqual(['cand:real']);
   });
 
   it('should start the answer at the last marker, whatever a source printed', () => {
-    expect(tab(['liveapp', 'marked', ''])).toEqual(['live:x', 'live:after']);
+    expect(tab(['liveapp', 'marked', ''])).toEqual(['cand:x', 'cand:after']);
   });
 
   it('should take a long answer whole', () => {
     const offered = tab(['liveapp', 'huge', '']);
     expect(offered).toHaveLength(20_000);
-    expect(offered.at(-1)).toBe('live:value-number-19999');
+    expect(offered.at(-1)).toBe('cand:value-number-19999');
   });
+
+  it('should send a live value through _describe, so it follows the values tag like a baked-in one', () => {
+    // the stub labels any other tag and defines no `compadd`, so a live value that went
+    // through one would be a command not found
+    expect(tab(['liveapp', 'get', ''])).not.toContainEqual(expect.stringContaining('cand['));
+    const text = readFileSync(script('zsh'), 'utf8');
+    expect(text).toContain('_describe -t values value pairs');
+  });
+
+  it('should offer a description beside its value, with the value escaped as _describe reads it', () => {
+    // `a:b\c` is `a\:b\\c` to _describe, which splits at the first colon that is not
+    // escaped; the description is everything after it, whatever it holds
+    expect(tab(['liveapp', 'described', ''])).toEqual([
+      'cand:bare',
+      'cand:web-1:us-east1-b RUNNING',
+      'cand:a\\:b\\\\c:has: colons and \\ a backslash',
+      'cand:multi:two lines here',
+      'cand:blank',
+    ]);
+  });
+
+  it('should offer files for an answer with nothing in it, or nothing that matches what is typed', () => {
+    // which is what a baked-in list that matches nothing does, and what bash does
+    expect(tab(['liveapp', 'empty', ''])).toEqual(['call:files']);
+    expect(tab(['liveapp', 'get', 'zzz'])).toEqual(['call:files']);
+    expect(tab(['liveapp', 'get', '--zone', 'zzz'])).toEqual(['call:files']);
+    expect(tab(['liveapp', 'get', '--zone=zzz'])).toEqual(['call:compset -p 7', 'call:files']);
+    // and not the baked-in choices, which the app's answer replaced
+    expect(tab(['liveapp', 'narrow', 'zzz'])).toEqual(['call:files']);
+  });
+
+  it('should give up on a source that blocks the thread, which only the script can bound', () => {
+    const started = performance.now();
+    expect(tab(['liveapp', 'block', ''])).toEqual(['call:files']);
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 40_000);
+
+  it('should end an app that ignores TERM', () => {
+    const started = performance.now();
+    expect(tab(['liveapp', 'get', ''], "liveapp() { trap '' TERM; sleep 120; }")).toEqual([
+      'call:files',
+    ]);
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 40_000);
+
+  it('should give up on an app that is slow to start, and carry on', () => {
+    const started = performance.now();
+    expect(tab(['liveapp', 'get', ''], 'liveapp() { sleep 120; }')).toEqual(['call:files']);
+    expect(performance.now() - started).toBeLessThan(30_000);
+  }, 40_000);
 
   it('should take no answer from an app whose own completion command printed something', () => {
     const foreign = 'liveapp() { "$LIVE_NODE" "$LIVE_FOREIGN" "$@"; }';

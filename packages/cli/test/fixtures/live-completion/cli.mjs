@@ -109,6 +109,41 @@ await main({
         ],
         run: done,
       },
+      // a source that succeeds with nothing, and one whose only suggestion is not what a
+      // test types: an answer that leaves nothing to offer
+      empty: { args: [{ name: '<v>', complete: () => [] }], run: done },
+      // a source that blocks the thread, which the app's own timeout cannot interrupt:
+      // only the script's can
+      block: {
+        args: [
+          {
+            name: '<v>',
+            complete: () => {
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+              return ['never'];
+            },
+          },
+        ],
+        run: done,
+      },
+      // a description beside each suggestion (SIG-782): a plain string, a value with one,
+      // one with a colon and a backslash, a description with whitespace to collapse, and one
+      // with nothing to say
+      described: {
+        args: [
+          {
+            name: '<v>',
+            complete: () => [
+              'bare',
+              { description: 'us-east1-b  RUNNING', value: 'web-1' },
+              { description: 'has: colons and \\ a backslash', value: 'a:b\\c' },
+              { description: 'two\nlines\there', value: 'multi' },
+              { description: '', value: 'blank' },
+            ],
+          },
+        ],
+        run: done,
+      },
       // no source anywhere
       plain: { args: [{ name: '[v]', choices: ['x', 'y'] }], run: done },
     },
