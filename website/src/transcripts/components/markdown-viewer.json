@@ -53,6 +53,12 @@
         "name": "scrollbar",
         "optional": true,
         "type": "boolean"
+      },
+      {
+        "description": "Stay on the end of the document, the way `ScrollBox`'s `tail` does.",
+        "name": "tail",
+        "optional": true,
+        "type": "boolean | State<boolean>"
       }
     ],
     "shared": [
