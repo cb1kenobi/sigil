@@ -517,11 +517,18 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   package that @ttylabs/cli's build compiles` reads the relative `from`, `import` and `import()`
   specifiers under `src/` and `test/` (spelled `.ts`, `.js` or bare) for any that
   resolve to a `.ts` outside the package, one hop and skipping `fixtures/`, so the next one cannot
-  be added without an input. Not closed, and recorded rather than hidden:
-  `@ttylabs/cli#type-check` compiles the same file and has no override in
-  `packages/cli/turbo.json`, so the root's list applies and an edit to the
-  helper left it at `ab507c10a33a1f82`. Closing it means a `type-check` override
-  repeating the root's list and a drift guard like the build's. It takes the
+  be added without an input. `@ttylabs/cli#type-check` compiles the
+  same file and has no override, so an edit to the helper leaves it at
+  `b87251ac1be003da` -- and that needs no input, because the helper is also in
+  `packages/sigil/test`, which `packages/sigil/tsconfig.json` includes, so
+  `@ttylabs/sigil#type-check` compiles it under the same strict settings and
+  that hash does move (`c57ffed72be4a57e` to `b5aade63f19b1c12`). A type error in
+  the helper fails `turbo run type-check` and `pnpm check` there even when the
+  cli's is a cache hit, and nothing caches a pass over a broken helper -- unlike
+  the build, where the cached success was the only gate. What would reopen it:
+  the helper leaving `packages/sigil/test`, or that tsconfig no longer
+  including `./test`. Then `@ttylabs/cli#type-check` needs a `type-check`
+  override repeating the root's list and a drift guard like the build's. It takes the
   `bun` the caller found rather than looking one up, since the two packages find
   it through different `whichSync()`s. Confirmed by sabotage: `bun` off `PATH`
   with `CI=1` fails eight tests across both files, the first naming the missing
