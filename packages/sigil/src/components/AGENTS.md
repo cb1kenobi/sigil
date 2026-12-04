@@ -16309,7 +16309,7 @@ was reached, the measurements and the sabotage pass are in
   `tokensOf()` itself. Over 50,000 lines with a regex highlighter a keystroke costs
   **about 20ms**, half of it the hook: a whole-value hook is O(value) by
   definition. A highlighter that carries `lines` -- `highlightCode()` does, for
-  JavaScript, TypeScript, JSON, YAML and a diff -- is driven a line at a time
+  JavaScript, TypeScript, JSON, the shell, YAML and a diff -- is driven a line at a time
   instead: the area keeps the state each line starts in and the spans of each line
   as offsets into the line, and an edit lexes the lines it changed and as many
   after as it takes to reach one that ends in the state it ended in before
@@ -16468,8 +16468,8 @@ was reached, the measurements and the sabotage pass are in
   claimed, the prompt's own case. Three more on `pastedBlock()`'s pattern -- a tab
   dropped, a line break dropped, nothing dropped -- each fail the prompt's tests.
 - **Not done:** undo; soft wrap; `charLimit`; select-all, a double-click word and
-  a scroll bar; indenting a selection with Tab; an incremental highlight for the
-  shell and Markdown (SIG-382 did the rest); and `multiline()` onto the element.
+  a scroll bar; indenting a selection with Tab; an incremental highlight for
+  Markdown (SIG-382 and SIG-848 did the rest); and `multiline()` onto the element.
 
 ### Syntax highlighting: a lexer per language, and one seam for four components (SIG-289)
 
@@ -16618,9 +16618,9 @@ measurements, the review findings and the sabotage pass are in
   - **`start(lang)` answers `undefined` for a language it cannot read a line at a
     time**, and the area then asks the whole function, as it always did. That is
     what lets one highlighter be incremental for some languages and whole for
-    the rest, which `highlightCode()` is today: JavaScript, TypeScript, JSON, YAML
-    and a diff are read a line at a time and the shell and Markdown are one pass
-    over the value, below.
+    the rest, which `highlightCode()` is today: JavaScript, TypeScript, JSON, the
+    shell (SIG-848), YAML and a diff are read a line at a time and Markdown is one
+    pass over the value, below.
   - **A line's spans are offsets into the line, and one past its end is its line
     break.** Line-relative is the point: an edit above a line moves nothing the
     area has filed for it, where a span into the whole value shifts every offset
@@ -16631,7 +16631,7 @@ measurements, the review findings and the sabotage pass are in
     `highlightCode(code)` is byte for byte what it was. That is the contract an
     external highlighter writes to, and it is the whole of it.
   - **The whole-value answer is the line answer folded, so they cannot disagree.**
-    `highlightCode()` for those five languages is `lexLines()` over their
+    `highlightCode()` for those six languages is `lexLines()` over their
     `LineLexer`, the one definition: there is no second lexer to drift from the
     first, which is the failure `scanQuoted` and `calledAt` being shared already
     avoid. Checked against the old whole-document lexers kept in a scratch copy:
@@ -16673,15 +16673,39 @@ measurements, the review findings and the sabotage pass are in
     in a backslash before a line break no longer continues onto the next line, since
     JSON has no such string. Both are the fuzz's two exclusions, and a string in
     JavaScript still continues over a backslash and a break.
-  - **Whole-value reading is about 30% slower for the five languages and nothing
-    is slower for the others.** 5.7 MB of this repository's TypeScript, 146,686
-    lines, took **50.6 ms to 51.9 ms** before and takes **66.5 ms to 68.4 ms**
-    after, three runs each on an otherwise loaded machine: an object for the line's
-    answer, one for its spans and one for its state, per line. It is what a
-    per-line protocol costs and it is paid by the seams that read a value once, in
-    tens of microseconds for anything a screen shows. Not chased: the incremental
-    path is what makes the number matter less, and an allocation-free line protocol
-    would be a worse interface for an external implementer to write to.
+  - **Whole-value reading was about 30% slower for the five languages SIG-382 moved and nothing
+    is slower for the others, and SIG-850 took about half of that back.** 5.7 MB of
+    this repository's TypeScript, 146,686 lines, took **50.6 ms to 51.9 ms** before
+    and takes **66.5 ms to 68.4 ms** after, three runs each on an otherwise loaded
+    machine: an object for the line's answer, one for its spans and one for its
+    state, per line. It is what a per-line protocol costs and it is paid by the
+    seams that read a value once, in tens of microseconds for anything a screen
+    shows.
+  - **The fold is the cheaper way into the same lexers, and the protocol is
+    unchanged (SIG-850).** The ticket said "keep the protocol; optimize only the
+    internal fold", and the cost it was after was never the protocol's arity: a
+    line's lexer built a `Spans` and a list of its own, `lexLines()` then copied
+    every span out of it into a second `Spans` shifted to the line's place, and a
+    result object carried the two. So each language is a `StepLexer`, a
+    `LineLexer` that also has `step(text, state, next, out)`: the lexer's one
+    definition, which writes a line's spans into the `Spans` it is handed and
+    answers the state alone. `line()` is derived from it -- a fresh `Spans`, the
+    list and the state -- and is what the text area and an app reads, so no lexer
+    exists twice and `LineLexer` is the interface it was. `Spans` is told where the
+    line is (`base`, set per line) and where the value ends (`limit`), so the fold
+    writes each span once, at its place in the whole value, and the clamp of a span
+    over the last line's break to the end of the value is the sink's rather than a
+    loop's. A `step()` that outlives its call would be the one way to get this
+    wrong, which is why it is not exported and `line()` never shares a list:
+    `should hand a line its own spans` in `highlight-shell.test.ts` is that.
+    Measured on the same 5.8 MB (150,726 lines) with the builds alternating,
+    four runs each, minimum of fifteen reads, on node 24.18 under load: before
+    SIG-382 **50.4 to 51.8 ms**, the fold of SIG-382 **65.7 to 67.4 ms**, this one
+    **58.6 to 60.9 ms**. The rest is the per-line cost of a lexer that starts from
+    a state (the profile is 60% `lexScriptLine`, 14% the identifier regular
+    expression, and 1.4% the collector), which is what an incremental lexer is for
+    and not something a faster fold reaches. The shell, read as the same text,
+    went from **29.9 ms** as one pass to **38.3 ms** as a fold.
   - **The area lexes before it tells the app, and a lexer that throws makes the
     next edit lex everything.** `changed()` used to call `onChange` first, so a
     handler that threw on an edit that changed the line count left `begun` and
@@ -16720,16 +16744,83 @@ measurements, the review findings and the sabotage pass are in
     and breaks no lexer written to this seam, and it was not added here because
     nothing could exercise it. What it cannot be is asynchronous, for the reason
     the first entry above gives.
-  - **Not done: the shell and Markdown.** `start()` answers `undefined` for them
-    and a text area over either is read whole, as before. The shell keeps a stack
-    of what each open parenthesis was, a queue of here-document delimiters that
-    has become the next line's body, whether it is inside a single or a
-    double-quoted string and the `${`/`finder()` memos that keep it linear --
-    several times what the script lexer carries, in a lexer that is itself 350
-    lines of locals closing over `code`. Markdown embeds the other lexers in a
-    fence, so its state is a fence and the _inner_ lexer's state, which only
-    exists once the shell has one; and its HTML comment and inline scans read
-    across lines. They are the next two tickets, in that order, and each is a
+  - **The shell, a line at a time (SIG-848), and what it carries.** The state is
+    what the whole-value lexer's locals held across a line break, and nothing is
+    guessed: `cases` and `pattern` (a `case` pattern is next), `command`, `naming`
+    and `wantIn` (which are reset at every break the lexer sees and so only cross
+    one inside a string or a word), the `parens` stack, the queue of here-documents,
+    and a `mode` -- inside a `'...'`, inside a `"..."` (and one that resumed after
+    the `)` of a substitution it held, which differs below), a `$'...'` that a
+    backslash carried over, or the rest of a word that did. A line starts a
+    here-document's body when it begins in no mode with a queue, a line break
+    inside a string is not the end of a command and queues nothing, and a
+    delimiter is a line that is nothing at all. What each of them is, and why:
+    - **`parens` is a list that shares its tail, with a hash**, for the reason the
+      script lexer's holes are: `(` on every line is a stack as deep as the file, and
+      a copy per line is its square. `equal()` stops at the first node two stacks
+      share and tells two that share none and differ apart by hash before any walk,
+      because it is asked once per line an edit reads on through. Two that are
+      equal and share nothing -- every line of a re-lex pushes its own nodes -- are
+      walked in full, so `sameShell()` asks the bounded queue first and the stacks
+      only once everything else is the same.
+    - **The queue is an array that is shared and grown in place by one state, and a
+      range of it.** `<<a '` closed and reopened on every line adds one entry to a
+      queue that is already there on every line, and a copy per line is the square
+      again (the `<<a '` shape in `highlight-shell.test.ts` is the test). A state owns the array only
+      past its own `to`: `push` when `docs.length === to`, a copy when another state
+      already grew it. Two queues are the same when they share the array and the
+      bounds, or when they are no more than sixteen long and equal entry by entry;
+      **longer ones that do not share an array are called different.** That is
+      allowed -- "two states differ when they do not" costs lines lexed and never
+      correctness -- and it is what stops an edit to a line that queued thousands
+      from walking the queue once per line of their bodies. What it costs is that
+      editing such a line lexes the bodies, which are as long as the queue.
+    - **A single-quoted string unclosed runs to the end of the value, as it did.**
+      Each line reads the `'` it is looking for within itself and the state stays
+      put, so the cost is one search per line and the stop rule ends nowhere before
+      the end. A quote typed ten lines above the one that closes it lexes eleven
+      lines (`should read on only as far as a quote or a here-document stays open`).
+    - **A word a backslash carries over the break is drawn as what it was when it
+      began**, and that is a deliberate difference. `FOO=1 \\<newline>run` is one
+      word, `run` the command, and the rest of it is drawn on the next line as
+      `cont`. What cannot be known on the first line is what the later ones say, so
+      `a[x\\<newline>]=1`, an assignment whose subscript runs over a line
+      continuation, is a command to a lexer that has seen one line of it and was a
+      variable when the whole value was read. It is the one difference the
+      differential found and it is pinned (`should read a subscript across a line
+      continuation as a command`).
+    - **A quirk of the whole-value lexer is kept, because the port is meant to
+      change nothing else.** After a `)` hands a string back to its text, the call
+      that reads it sets `command = false` on return -- so a second `$(` in the
+      same string leaves its first word an argument: `"$(a) $(b)"` marks `a`
+      and not `b`. A line break in that string does not change it, which is why
+      `mode` has `'again'` beside `'double'` and is the only reason it does. Whether
+      `b` should be a command is another ticket; the test pins it so the answer is
+      changed on purpose.
+
+    Checked against the whole-value lexer it replaced, kept in a scratch copy and
+    run over every shell file and fenced shell block in the repository (499), every
+    other text file read as shell, and 1.7 million random programs of up to 150
+    pieces built from the lexer's own punctuation (quotes, `$(`, `$((`,
+    here-documents with and without `-`, backslashes and breaks, `case`, `;;`,
+    `\r`): **no difference** but the one above. That copy is not kept -- there is one
+    definition of the shell now -- so what stands in its place is
+    `test/components/highlight-shell.test.ts`: the carried state pinned a field at
+    a time, an edit read from its first changed line and compared with a fresh
+    read for 1,500 random programs of six edits each (which is what `equal()` has
+    to be right about), the text area's own keystroke fuzz, the per-key line
+    counts, and the growth of `equal()` over deep stacks and long queues.
+    Sabotaged: `equal()` ignoring the mode, the queue, the stack or the hash, a
+    queue copied per line, the brace memo, the queue cap, the `'again'` override,
+    a continued word not drawn or not continued, a `$'` that a backslash does not
+    carry, and a body line that ignores a string: all caught. The `a[x\\<newline>]`
+    case needed its own pin, and `pattern` left out of the state's identity
+    survived until a line that changes only it was written.
+
+  - **Not done: Markdown.** `start()` answers `undefined` for it and a text area
+    over one is read whole, as before. It embeds the other lexers in a fence, so its
+    state is a fence and the _inner_ lexer's state, which the shell now has; and
+    its HTML comment and inline scans read across lines. It is the next ticket, a
     port of one function to the same protocol with the same differential check.
   - **Measured, as of this change, on node 26.10 on arm64 macOS, under load.** A
     keystroke in the middle of the editor example's 50,000-line TypeScript file:
