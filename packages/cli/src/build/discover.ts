@@ -70,6 +70,7 @@ import {
   replacerPhrase,
   stringList,
   unwrapShallow,
+  type Property,
 } from './literals.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
@@ -89,7 +90,7 @@ import {
 } from '@ttylabs/sigil/internal/routes';
 import { readFileSync, statSync } from 'node:fs';
 import nodePath, { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import type { Expression, ObjectExpression, ObjectProperty, SpreadElement } from 'oxc-parser';
+import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /**
  * What makes a directory an app this can check.
@@ -1065,8 +1066,8 @@ function placeholderSpelling(
   parsed: ParsedModule,
   computed = false
 ): {
-  carrier: SpreadElement | ObjectProperty | undefined;
-  declared: ObjectProperty | undefined;
+  carrier: SpreadElement | Property | undefined;
+  declared: Property | undefined;
   replaced: boolean;
 } {
   return spellingIn(parsed, object, key, computed);
@@ -1110,7 +1111,7 @@ function readSpelled(
     parsed: ParsedModule;
     severity: Diagnostic['severity'];
   }
-): ObjectProperty | undefined {
+): Property | undefined {
   const { consequence, diagnostics, keepReplaced, name, parsed, severity } = report;
   const { carrier, declared, replaced } = placeholderSpelling(object, key, parsed);
   if (
@@ -1211,7 +1212,7 @@ function commandName(nameString: string): { hidden: boolean; name: string } {
  * @param property - The `desc` property.
  * @returns What to point the error at, or `undefined` when it is not refused.
  */
-function refusedThunk(property: ObjectProperty): { start: number } | undefined {
+function refusedThunk(property: Property): { start: number } | undefined {
   if (property.kind !== 'init') {
     return undefined;
   }
@@ -1359,7 +1360,7 @@ function placeholderRouting(
     });
   // an accessor's value is whatever it returns when the runtime reads it, which
   // is not in the source; a method is a function, which neither key takes
-  const value = (property: ObjectProperty) =>
+  const value = (property: Property) =>
     property.kind === 'init' && !property.method ? property.value : undefined;
 
   const alias = unknown('alias', 'the built app will not answer to the alias the app runs with');
@@ -1588,7 +1589,7 @@ function placeholderIdentity(
  * @returns The name string to register it under.
  */
 function readName(
-  declared: ObjectProperty,
+  declared: Property,
   key: string,
   error: (at: { start: number }, message: string) => void
 ): string {

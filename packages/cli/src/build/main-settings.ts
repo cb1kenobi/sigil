@@ -55,14 +55,20 @@ import { calleeName, importBindings, reachable, unwrap, type ImportBindings } fr
 import type { Diagnostic } from './diagnostic.ts';
 import { EXTENSIONS, isFile, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { defaultObject } from './extract.ts';
-import { isUndefined, plainProperty, propertyKey, unwrapShallow } from './literals.ts';
+import {
+  isUndefined,
+  plainProperty,
+  propertyKey,
+  unwrapShallow,
+  type Property,
+} from './literals.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
 import { walk } from './walk.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ObjectExpression, ObjectProperty, SpreadElement } from 'oxc-parser';
+import type { ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /** Where a `main()` call passes settings. */
 export interface MainSettingsCall {
@@ -148,7 +154,7 @@ export function mainSettingsIn(parsed: ParsedModule): readonly MainSettingsCall[
  * @param property - The property.
  * @returns Whether it is the prototype setter.
  */
-function isProtoSetter(property: ObjectProperty | SpreadElement): boolean {
+function isProtoSetter(property: Property | SpreadElement): boolean {
   return (
     property.type !== 'SpreadElement' &&
     property.kind === 'init' &&
