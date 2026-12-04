@@ -912,6 +912,9 @@ the entry it belongs to.
   | `paint()`                                                             | 4,768 | 7,723  | recursive, after layout |
   | `selectableAt()`                                                      | 4,426 | 7,723  | recursive, after layout |
   | `hitTest()`                                                           | 6,600 | 8,846  | recursive, after layout |
+  | the focus ring's `focusables()`                                       | 4,954 | 8,864  | recursive, after layout |
+  | the focus ring's `documentOrder()`                                    | 5,167 | 8,870  | recursive, after layout |
+  | `disposeOwner()`, over a chain of owners                              | 3,966 | 8,870  | a loop (SIG-863)        |
 
   The first four are the walks a deep tree meets without layout having said
   anything, and the first mattered most: a frame settles styles before it lays out,
@@ -926,11 +929,29 @@ the entry it belongs to.
   was refused by layout first (625 cold, 1,241 warm against 4,426 and up), and
   converting them would buy a depth no frame reaches. `arrange()`'s own walk and
   `arrangedExtent()` are the same case and could not be isolated, since layout runs
-  before either. What this does **not** cover is outside `src/element` and
-  `src/style`: the focus ring's walk in `input/index.ts` and the renderer's, which
-  is the owner tree's `disposeOwner()` and the component calls that nest it -- the
-  same shape of limit and measured by nobody (the owner tree's is reached only
-  through components nested that deep; the focus ring's walks elements).
+  before either.
+
+  **The focus ring's two walks are the same case, and `disposeOwner()` is not (SIG-863).**
+  `focusables()` and `documentOrder()` in `src/input/focus-ring.ts` run on a key, which
+  is after a frame, and a frame laid the tree out -- so a tree they would overflow on
+  (about 5,000 levels cold, 8,900 warm) was refused by layout at 625 and 1,241, eight
+  times sooner. They stay recursive for the reason the three above do, and the
+  margin is the measurement rather than a hope. `documentOrder()` is private and could
+  not be reached alone, so its figure is a verbatim copy of the function over the same
+  chain; the ring's is the real one through `ring()`. `disposeOwner()` is the one walk
+  here whose depth layout does not bound, because an owner is not an element: a `Show`,
+  a `For` row and a `provideContext()` each open one, so a tree of 600 levels that layout
+  accepts can hold a chain several times that, and a chain grown one level per effect
+  run is as deep as its author keeps going, on a shallow stack the whole way. It gave out
+  at 3,966 owners cold and 8,870 warm with the engine's own message, so it is a loop now:
+  an explicit stack of each owner and its `Set` iterator, which is the live iterator the
+  recursion used, so a cleanup that disposes a sibling not yet reached still skips it, and
+  cleanups still run descendants first. 100,000 levels dispose. The call stack that
+  _builds_ nested components is a different limit and is the layout one; this changes only
+  what a deep tree costs to take down. The figures are one machine under load, from the
+  source run with Node's type stripping rather than the minified `dist/`, bisected to
+  within a few levels: read the ratios, not the digits. See
+  `test/renderer/owner-depth.test.ts`.
 
   **Building one level at a time was quadratic because `insertBefore()` asked
   whether the child contained its new parent, which is a walk to the root.**

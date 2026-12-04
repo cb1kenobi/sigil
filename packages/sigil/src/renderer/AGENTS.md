@@ -2340,3 +2340,34 @@ elements touched, which is the form that does not depend on the machine.
 
   The two columns went flat. The third column, `setText`, did not move and is
   not meant to.
+
+- **`Update.settled` stays required, and `countTree()` stays a walk (SIG-778).**
+  Two leftovers of the entry above, both settled by leaving the code alone and saying
+  why.
+
+  `settled` is a required field on the exported `Update`, so a restyler or a test
+  double that builds one by hand stops type-checking. That is the intent. Optional
+  with "every element" for an absent field is the full walk the field exists to
+  avoid, and it would make a restyler that forgot to report what it touched look
+  exactly like one that touched everything: correct, and O(tree) on every frame with
+  nothing to say so. A required field makes that restyler fail where it is written.
+  Nothing in the repository builds an `Update` apart from `Restyler#update()`, and
+  `resolveStyles()` callers never read it: `paint.ts` reads `settled` only for a
+  restyler built `{ incremental: true }`, and walks the root for any other. So the
+  change is one an external double meets at its own type-check and nowhere else.
+  Recorded as a type change rather than papered over.
+
+  `countTree()` runs only when something reads `FrameStats` (`gatherStats: true`, which
+  the debug overlay turns on), and it is not made incremental. `elements` would need
+  a count kept by every insertion and removal, on the path `Element#adopt()` made a
+  loop for SIG-776, with each excluded subtree's size subtracted and kept current as
+  that subtree changed; `changed` is cheap on its own, since it is the marked sets
+  filtered by an ancestor test. A counter on the hot path of every app, to speed up
+  one that has the overlay open, is the wrong trade, and the cost is small enough to
+  write down: with `gatherStats` on, an idle frame and a one-prop frame went from
+  0.00 ms to about 0.03, 0.12 and 0.72 ms at 1,000, 4,000 and 16,000 rows (three
+  elements a row, so about 15 ns an element), and `setText`, which already paid
+  layout, did not move beyond noise. `node packages/sigil/scripts/benchmark-frame.mjs
+  --stats` reproduces it. Medians of seven frames over three rounds on a machine
+  other builders were loading: read the shape, which is linear in the tree, and not
+  the digits.

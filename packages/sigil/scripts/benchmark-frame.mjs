@@ -3,6 +3,7 @@
  *
  *   pnpm build && node packages/sigil/scripts/benchmark-frame.mjs
  *   pnpm build && node packages/sigil/scripts/benchmark-frame.mjs 1000 4000 16000
+ *   pnpm build && node packages/sigil/scripts/benchmark-frame.mjs --stats
  *
  * Run by hand, like `benchmark-paint-cull.mjs`, and committed for the reason that
  * one is: a number in a pull request is a claim the next reader has to trust, and
@@ -18,6 +19,10 @@
  * should be flat in n. A `setText()` on one leaf runs the whole flex pass --
  * layout keeps nothing between frames -- and is **not** flat; that is SIG-771's.
  *
+ * `--stats` runs the same frames with `gatherStats: true`, which is what the debug
+ * overlay turns on: every frame then walks every element once more to count them
+ * (SIG-778), so all three columns rise with n.
+ *
  * Imports `dist/` rather than `src/`, for the reason the probe does: what ships
  * is what should be measured. Run it before and after a change, interleaved with
  * nothing else on the machine, and compare ranges rather than single numbers.
@@ -26,7 +31,9 @@ import { runApp } from '../dist/app.mjs';
 import { box, text } from '../dist/element.mjs';
 import { createTestTerminal } from '../dist/testing.mjs';
 
-const SIZES = process.argv.length > 2 ? process.argv.slice(2).map(Number) : [1000, 4000, 16000];
+const STATS = process.argv.includes('--stats');
+const SIZE_ARGS = process.argv.slice(2).filter((arg) => arg !== '--stats');
+const SIZES = SIZE_ARGS.length > 0 ? SIZE_ARGS.map(Number) : [1000, 4000, 16000];
 const SAMPLES = 7;
 const ROUNDS = 3;
 
@@ -57,7 +64,7 @@ async function measure(rows) {
       }
       return box({ 'flex-direction': 'column' }, ...list);
     },
-    { detect: false, terminal: term.terminal }
+    { detect: false, gatherStats: STATS, terminal: term.terminal }
   );
   const frame = () => app.view.frame();
 
@@ -105,7 +112,9 @@ for (let round = 0; round < ROUNDS; round++) {
 const range = (values) =>
   `${median(values).toFixed(2)} (${Math.min(...values).toFixed(2)}-${Math.max(...values).toFixed(2)})`;
 
-console.log(`median of ${SAMPLES} frames, ${ROUNDS} rounds: ms, then (min-max across rounds)`);
+console.log(
+  `${STATS ? 'with gatherStats: ' : ''}median of ${SAMPLES} frames, ${ROUNDS} rounds: ms, then (min-max across rounds)`
+);
 console.log('rows'.padEnd(8) + 'idle frame'.padEnd(26) + 'setProp color'.padEnd(26) + 'setText');
 for (const [rows, got] of table) {
   console.log(

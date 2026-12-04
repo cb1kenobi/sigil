@@ -547,25 +547,45 @@ function runAll(cleanups: readonly Cleanup[]): unknown[] {
  * @returns What the cleanups threw, if anything.
  */
 export function disposeOwner(owner: Owner, thrown: boolean): unknown[] {
-  const node = owner as OwnerNode;
-  if (node.disposed) {
+  const top = owner as OwnerNode;
+  if (top.disposed) {
     return [];
   }
-  node.disposed = true;
-  node.parent?.children.delete(node);
 
+  // an explicit stack, because a chain of owners is as deep as the components nested
+  // in it and a recursive walk gave out at about 4,000 of them (SIG-863), where layout
+  // refuses the elements of that tree at about 600. A node is entered when the walk
+  // first meets it and left when its children are done, and its cleanups run on the
+  // way out, which is the order the recursion had: descendants first, siblings in the
+  // order they were added
   const errors: unknown[] = [];
-  // no copy: disposing a child deletes it from this set, and a `Set` iterator
-  // handles both shapes of that -- the entry it is on, and a sibling a cleanup
-  // disposed before the walk reached it, which is one that should be skipped
-  // because it has already been disposed
-  for (const child of node.children) {
-    errors.push(...disposeOwner(child, false));
+  const nodes: OwnerNode[] = [];
+  const iterators: Iterator<OwnerNode>[] = [];
+  const enter = (node: OwnerNode): void => {
+    node.disposed = true;
+    node.parent?.children.delete(node);
+    nodes.push(node);
+    // no copy: disposing a child deletes it from this set, and a `Set` iterator
+    // handles both shapes of that -- the entry it is on, and a sibling a cleanup
+    // disposed before the walk reached it, which is one that should be skipped
+    // because it has already been disposed
+    iterators.push(node.children.values());
+  };
+  enter(top);
+  while (nodes.length > 0) {
+    const next = iterators[iterators.length - 1]!.next();
+    if (!next.done) {
+      if (!next.value.disposed) {
+        enter(next.value);
+      }
+      continue;
+    }
+    iterators.pop();
+    const node = nodes.pop()!;
+    node.children.clear();
+    errors.push(...runAll(node.cleanups));
+    node.cleanups.length = 0;
   }
-  node.children.clear();
-
-  errors.push(...runAll(node.cleanups));
-  node.cleanups.length = 0;
 
   if (thrown) {
     raise(errors, 'Errors while disposing a component');
