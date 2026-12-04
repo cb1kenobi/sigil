@@ -1141,3 +1141,118 @@ describe('what it tells its listeners', () => {
     expect(vt.version).toBe(before);
   });
 });
+
+describe('the Kitty keyboard protocol', () => {
+  /** An emulator that collects what it says back. */
+  function ask(): { replies: string[]; vt: Emulator } {
+    const vt = make();
+    const replies: string[] = [];
+    vt.on('reply', (data) => replies.push(data));
+    return { replies, vt };
+  }
+
+  it('should answer the query with the flags in effect, none to begin with', () => {
+    const { replies, vt } = ask();
+    vt.write('\x1b[?u');
+    vt.write('\x1b[>1u\x1b[?u');
+
+    expect(replies).toEqual(['\x1b[?0u', '\x1b[?1u']);
+    expect(vt.modes.keyboard).toBe(1);
+  });
+
+  it('should go back to what a push replaced when it is popped', () => {
+    const { vt } = ask();
+    vt.write('\x1b[>1u\x1b[>9u');
+    expect(vt.modes.keyboard).toBe(9);
+
+    vt.write('\x1b[<u');
+    expect(vt.modes.keyboard).toBe(1);
+    vt.write('\x1b[<u');
+    expect(vt.modes.keyboard).toBe(0);
+  });
+
+  it('should pop several at once, and reset when a pop asks for more than it holds', () => {
+    const { vt } = ask();
+    vt.write('\x1b[>1u\x1b[>8u\x1b[>9u\x1b[<2u');
+    expect(vt.modes.keyboard).toBe(1);
+
+    vt.write('\x1b[<99u');
+    expect(vt.modes.keyboard).toBe(0);
+    vt.write('\x1b[<u');
+    expect(vt.modes.keyboard).toBe(0);
+  });
+
+  it('should set, add and remove flags without a push, which a pop then undoes nothing of', () => {
+    const { vt } = ask();
+    vt.write('\x1b[=1u');
+    expect(vt.modes.keyboard).toBe(1);
+    vt.write('\x1b[=8;2u');
+    expect(vt.modes.keyboard).toBe(9);
+    vt.write('\x1b[=1;3u');
+    expect(vt.modes.keyboard).toBe(8);
+    vt.write('\x1b[=1;1u');
+    expect(vt.modes.keyboard).toBe(1);
+    // a mode that is not one is ignored
+    vt.write('\x1b[=8;9u');
+    expect(vt.modes.keyboard).toBe(1);
+
+    vt.write('\x1b[<u');
+    expect(vt.modes.keyboard).toBe(0);
+  });
+
+  it('should keep only the flags it can write, and answer with those', () => {
+    const { replies, vt } = ask();
+    // 2 is event types and 4 alternate keys, neither of which a decoded key can carry
+    vt.write('\x1b[>31u\x1b[?u');
+
+    expect(replies).toEqual(['\x1b[?25u']);
+  });
+
+  it('should give the alternate screen a stack of its own, empty on the way in and out', () => {
+    const { vt } = ask();
+    vt.write('\x1b[>1u\x1b[?1049h');
+    expect(vt.modes.keyboard).toBe(0);
+
+    vt.write('\x1b[>8u');
+    expect(vt.modes.keyboard).toBe(8);
+    vt.write('\x1b[?1049l');
+    expect(vt.modes.keyboard).toBe(1);
+
+    // a program that died in the alternate screen leaves nothing behind
+    vt.write('\x1b[?1049h');
+    expect(vt.modes.keyboard).toBe(0);
+  });
+
+  it('should not grow its stack without limit, and drop the oldest push', () => {
+    const { vt } = ask();
+    vt.write('\x1b[>8u');
+    for (let i = 0; i < 200; i++) {
+      vt.write('\x1b[>1u');
+    }
+    vt.write('\x1b[<100u');
+
+    // the 8 was pushed out, so the 101st pop has nothing to restore
+    expect(vt.modes.keyboard).toBe(1);
+    vt.write('\x1b[<u');
+    expect(vt.modes.keyboard).toBe(0);
+  });
+
+  it('should drop it on a soft and a hard reset', () => {
+    const { vt } = ask();
+    vt.write('\x1b[>1u\x1b[!p');
+    expect(vt.modes.keyboard).toBe(0);
+
+    vt.write('\x1b[>1u');
+    vt.reset();
+    expect(vt.modes.keyboard).toBe(0);
+    vt.write('\x1b[<u');
+    expect(vt.modes.keyboard).toBe(0);
+  });
+
+  it('should print nothing for any of it', () => {
+    const { vt } = ask();
+    vt.write('\x1b[?u\x1b[>1u\x1b[=1;2u\x1b[<u');
+
+    expect(rows(vt)).toEqual(['', '', '', '']);
+  });
+});

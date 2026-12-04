@@ -10148,7 +10148,8 @@ sixteen, the 256-colour cube and 24-bit, in the semicolon and the colon form --
 with bold, dim, italic, underline, inverse, hidden, strikethrough and overline;
 the alternate screen; the cursor and the keypad modes; bracketed paste; focus
 and mouse reporting; synchronized output (mode 2026, as `vt.modes.syncOutput`, with
-`vt.syncFrames` counting the frames begun); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
+`vt.syncFrames` counting the frames begun); the Kitty keyboard protocol's query, push, pop
+and set (as `vt.modes.keyboard`); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
 hyperlinks. Anything else is dropped, as a terminal drops what it does not know:
 it is never printed. `OSC 52`, which would let a program write your clipboard, is
 among what is dropped.
@@ -10181,7 +10182,10 @@ screen are not history.
 **What to write to the program** is the other half: `encodeKey(key, vt.modes)`,
 `encodePaste(text, vt.modes)`, `encodeMouse(report, vt.modes)` and
 `encodeFocus(focused)` return the bytes a terminal would send, for the cursor,
-keypad, bracketed-paste and mouse modes the program has switched on.
+keypad, bracketed-paste and mouse modes the program has switched on. A program that pushed
+Kitty keyboard flags is sent Shift-Enter, Escape and Ctrl or Alt over a character as
+`CSI code ; modifiers u`; one that did not is sent the legacy bytes, and a key in a protocol
+it never asked for -- Super-A, a key release, the keypad's Insert -- is sent nothing.
 
 **`spawnInEmulator()` runs the program over pipes**, because Node has no
 pseudo-terminal. The child sees `isTTY` as false, so a shell, an editor or `top`
