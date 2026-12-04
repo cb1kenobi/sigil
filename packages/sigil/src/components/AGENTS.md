@@ -17062,7 +17062,7 @@ was never read. No error, and a derivation that did nothing at all.
 
 - **A min or a max over a list as long as the caller's data goes through
   `maxOf()` or `minOf()`, never through a spread.** `Math.max(...values)` puts
-  every element on the call stack as an argument, and past about 125,000 of them
+  every element on the call stack as an argument, and past about 124,000 of them
   a main thread throws `RangeError: Maximum call stack size exceeded` -- which is
   the line chart of a long series, the bar chart of many bars and the table of
   many rows that SIG-363 reported, with `tableView()` throwing at 100,000 one-cell
@@ -17097,13 +17097,13 @@ was never read. No error, and a derivation that did nothing at all.
   lists have no case of their own, so a revert of one of those is caught by review
   and not by the suite.
 - **What is left is a spread over one line's worth, and is a limit rather than a
-  fix.** One log line that wraps to more than about 125,000 rows is not data in
+  fix.** One log line that wraps to more than about 124,000 rows is not data in
   the sense above, and Chris decided on 2026-11-24 that it is recorded and not
   fixed: `log-stream.ts` pushes the rows of one wrapped line
   (`out.push(...finish(line))`). The same reading holds for the other places that
   spread the pieces of a single line -- `diff.ts`'s runs of one source line, a
   menu item's label parts, the pager's cells for one line -- which were left on
-  that reading and not separately decided: a source line of more than 125,000
+  that reading and not separately decided: a source line of more than 124,000
   tokens still throws `RangeError` on a main thread. The children of a component
   that are the **caller's own arguments** -- `panel(props, ...children)`,
   `button(...buttons)` and the like -- are left too: a caller that spread more
@@ -17120,11 +17120,24 @@ was never read. No error, and a derivation that did nothing at all.
   `the scale of an unusual series`, which passed before the change and after it.
 - **The size that fails an app does not fail a test, so the tests are bigger or
   are not on the test's own thread.** vitest runs a file in a worker, whose stack
-  is four times a main thread's: a worker spreads 300,000 arguments and fails at
-  500,000. So a regression test written at 200,000 passed against the code it was
-  written for. The cheap ones run in-process at a million; the bar chart and the
-  table, which cost seconds of elements at that size, run at 200,000 in a spawned
-  node in `test/components/data-sized.test.ts`, which is where an app runs them.
+  is four times a main thread's: a worker spreads about 494,000 arguments and
+  fails just past it. So a regression test written at 200,000 passed against the
+  code it was written for. The cheap ones run in-process at a million; the bar
+  chart and the table, which cost seconds of elements at that size, run in a
+  spawned node in `test/components/data-sized.test.ts`, which is where an app
+  runs them, and so do the twelve views of `box-children.test.ts`. Those children
+  run on a **small stack** and not at a bigger size (SIG-773): `node
+  --stack-size=200` overflows a bare spread at about 24,000 arguments where the
+  default does at about 124,000, so 50,000 entries cross it, and building 200,000
+  elements for each of twelve views was nine seconds of hook on a laptop and, at
+  the 16 times a CI runner costs, 140 s of a 120 s hook. `test/components/small-stack.ts`
+  is the one definition of the stack, the size and the premise each child checks
+  of itself -- that a bare spread of that many values threw there -- so a node
+  whose limit moved fails on that rather than passing a test that no longer
+  overflows anything. The stack is lowered rather than raised because lowering
+  is the one direction that is safe on every platform: 100 KB starts and 50 KB
+  does not, so 200 is the least that leaves room for node, the `import()` and
+  the components on a node this was not run on.
 - **`tableView([])` is an empty table, which is what `table([])` already drew.**
   The columns were read off the first row, so no rows and no `columns` reached
   `Object.keys(undefined)`. A missing first row is no columns now: the element is

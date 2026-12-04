@@ -655,7 +655,7 @@ describe('tableView()', () => {
 
   // a column's width was `Math.max(heading, ...cells)`, which puts every row on
   // the stack as an argument and threw `RangeError: Maximum call stack size
-  // exceeded` past about 125,000 rows on a main thread. A million, because a
+  // exceeded` past about 124,000 rows on a main thread. A million, because a
   // vitest worker has four times that stack; the whole of `tableView()` is run at
   // 200,000 on a real main thread in `data-sized.test.ts`
   it('should measure a column over more rows than a call has room for arguments', () => {

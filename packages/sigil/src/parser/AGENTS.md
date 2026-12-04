@@ -2533,7 +2533,8 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `argv-stack.test.ts` in `packages/cli/test/` (SIG-769). It runs `main()` from
   the built package inside a `node:worker_threads` `Worker` started with
   `resourceLimits: { stackSizeMb: 0.5 }`, once with a variadic argument and once
-  with values after `--`, over 80,000 values each, and asks for the exact result.
+  with values after `--`, over 80,000 values each, and once with one short option
+  group of 71,910 letters (SIG-773), and asks for the exact result.
   It is in the package whose tests need a build because a worker cannot load the
   parser's TypeScript source: Node strips types and does not rewrite the `.js`
   specifiers. The point of it is that the overflow point is a setting of the
@@ -2557,15 +2558,47 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   backstop with `RangeError: Maximum call stack size exceeded` while every
   counted test passes, which is why it exists; `push(...inputs)` on both
   branches fails both backstops and the two counted tests; on the `--` branch
-  alone, only that backstop. The group's `unshift(...expanded)` is not covered
-  by the backstop and is by its count. The million-value tests are gone, and the backstop does what they did for the two paths they covered
-  in a thread that makes the overflow cheap. No limit is raised.
+  alone, only that backstop. The group's expansion has one of its own since
+  SIG-773, at about twice the 0.5 MB figure: `queue.unshift(...expanded)` put back
+  in place of the two `append()`s fails it with `RangeError: Maximum call stack
+  size exceeded`, restored byte-exact. The
+  million-value tests are gone, and the backstop does what they did for the three
+  paths they covered in a thread that makes the overflow cheap. No limit is raised.
 
   Whether the million-string `values` array made the rest of the file slow was
   measured (SIG-769 asked, because it was built once for the whole describe): the
   other 402 tests took 141 to 158 ms with it and 134 to 158 ms without, four
   runs interleaved, and the five tests after the describe 2 to 4 ms either way,
   so the array was not what made a CI runner slow.
+
+  **The other huge tests were audited by the same rule (SIG-773).** A test is
+  converted when its time on a runner 16 times a laptop (SIG-769's ratio) leaves
+  under 3x of the 10 s limit, or of the hook's own limit where it is a hook, and
+  never by raising the limit. Two things changed. The twelve views of
+  `box-children.test.ts` built 200,000 elements per child on a main thread: 8.7 s
+  of a 120 s hook on a laptop, so about 140 s on a runner, which is past it. They
+  and the four cases of `data-sized.test.ts` -- 5x under its 60 s hook, moved to
+  share the one definition -- now run in a child with `--stack-size=200` over
+  50,000 entries, which is 2.8 s and about 44 s for the twelve. The stack is in
+  `test/components/small-stack.ts` and the reasoning in "The size that fails an
+  app does not fail a test" in `src/components/AGENTS.md`. And the 600,000-line paste in `text-area.test.ts`
+  is a count of the widest array call over 20,000 lines with `observeArrays()`,
+  which moved from `regressions.test.ts` to `test/observe-arrays.ts` so that
+  there is one of it: the million-line version took 10,121 ms of 10,000 on the
+  Windows node 22 job (SIG-444), which is a ratio of 41 against a laptop and not
+  16, and 600,000 was 2.1x under the limit at that ratio. Not changed, because a
+  million items cost 0.03 to 0.17 s and keep at least 3.7x at 16x: `maxOf()` and
+  `minOf()` in `extent.test.ts`, the line chart's scale in `chart.test.ts`, a
+  column's width in `display.test.ts` and the diff of a million edits in
+  `config-yaml`'s `write.test.ts`. Their headroom at 41x is 1.4x to 6.8x, so the
+  three heaviest are the first to convert if one of them flakes.
+  Audited and left alone because what they cost is not a spread, and listed here
+  because three are under the same 3x: the million-character control strings of
+  `held-limit.test.ts` (394 ms, 1.6x), the 128,000-bar growth ratio in
+  `chart.test.ts` (339 ms, 1.8x) and the 100,000-link chains of
+  `deep-chain.test.ts` (263 ms, 2.4x), whose own recursion overflows a worker at
+  about 7,900 links. They need their own answer -- a smaller size, or a count --
+  and the signals' sizing is that subsystem's to decide.
 
 ### An environment variable on a negated flag is read through the negation
 
