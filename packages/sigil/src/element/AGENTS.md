@@ -165,7 +165,7 @@ the entry it belongs to.
   a written one would disagree with the count the first time the focus moved.
 
   Each element a change turned on or off is recorded under `within`, and **not**
-  under `classes`: `touchClasses()` restyles an element's subtree and siblings,
+  under `classes`: `touchClasses()` restyles an element's subtree and, where a sheet has a sibling combinator, its siblings,
   and on every link of two chains reaching up to the root that is the whole
   screen per focus move. What `within` implies is the restyler's `touchState()`,
   under "Style invalidation" in `src/style`. The end of a move that changed

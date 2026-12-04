@@ -184,10 +184,14 @@ export class Restyler {
    */
   touchClasses(node: StyleTarget): void {
     this.#markSubtree(node);
-    // sideways as well: `:nth-child()` and `+`/`~` mean a sibling's match can
-    // depend on this one. Cheaper than it looks -- a parent's other children,
-    // not the whole tree
-    this.#markSiblings(node);
+    // sideways as well, when a sheet can see it: `+` and `~` mean a sibling's
+    // match can depend on this one's classes. Cheaper than it looks -- a parent's
+    // other children, not the whole tree -- and skipped when no rule reads a
+    // sibling, which is nearly every sheet (SIG-817). `:nth-child()` is not a
+    // reason: it reads where an element sits and not what its neighbours are
+    if (this.#cascade.readsSiblings()) {
+      this.#markSiblings(node);
+    }
   }
 
   /**
@@ -196,8 +200,8 @@ export class Restyler {
    * What the element tree calls for `focus-within`, which moves on every
    * ancestor whose subtree the focus entered or left -- so a focus move from one
    * pane to another flips it on two whole chains, and `touchClasses()` on each
-   * link would restyle each link's subtree and siblings, which near the root is
-   * the tree. That is the price of a selector that reads the state through a
+   * link would restyle each link's subtree and, where a sheet reads siblings, its
+   * siblings, which near the root is the tree. That is the price of a selector that reads the state through a
    * combinator, and only such a selector makes it worth paying. When no rule
    * asks about `state` left of a combinator -- `Cascade.reaches()` -- the state
    * is a question about the element it is on and nothing else, so only that

@@ -8003,13 +8003,14 @@ questions were settled as below. The sabotage runs are in
   that walk, for a colour model the sheet cannot reach.
 
   **What a rewrite costs a class that moved, and why it is left.** A class write
-  on a text marks the text's siblings for restyling, because a sibling combinator
+  on a text marks the text's siblings for restyling where a sibling combinator
   can see it, so a bar that crosses from empty to filled restyles its row. It is
   the cost of `touchClasses()` and not of the rewrite: the same flip was a removal
   and an insertion, which `touchChildren()` marks over the whole row. Narrowing it
-  is a change to style invalidation for every element, which this is not the
-  ticket for. Keeping a blank run's old class to skip the write was refused: a
-  theme may paint a background on `.sigil-chart-series-N`, and a blank cell that
+  is a change to style invalidation for every element, which this was not the
+  ticket for; SIG-817 did it, and a sheet with no sibling combinator -- every
+  built-in one -- no longer restyles the row at all. Keeping a blank run's old class to skip the
+  write was refused: a theme may paint a background on `.sigil-chart-series-N`, and a blank cell that
   kept it would draw one.
 
   **Selection, hit testing and `excludeFromStats` are unchanged, which is what
