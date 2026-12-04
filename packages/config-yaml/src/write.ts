@@ -284,7 +284,7 @@ export function editsFor(current: unknown, target: unknown, at: readonly string[
  * level.
  *
  * A level that returned its own list and had its parent `push(...)` it put every
- * edit under it on the call stack as an argument, and past about 125,000 of them
+ * edit under it on the call stack as an argument, and past about 124,000 of them
  * -- a list that long, changed element by element -- a main thread throws
  * `RangeError: Maximum call stack size exceeded`. One list handed down is what
  * makes that impossible rather than merely rarer, and it copies each edit once

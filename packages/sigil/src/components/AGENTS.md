@@ -8076,8 +8076,9 @@ and not the stack overflow that one fixed: no spread was involved.
   `width * height` whatever the number of bars; `should cost the same to draw
   128,000 bars as 16,000` reads that as growth over a span, bound 4 where linear is
   8, and `should build no more elements than the width has room for` counts
-  them. `data-sized.test.ts` draws 200,000 in a spawned node, which is where the
-  heap ran out. Before the change the fitting tests failed, the 128,000-bar
+  them. `data-sized.test.ts` drew 200,000 in a spawned node, which is where the
+  heap ran out, and draws 50,000 now (SIG-773), which is a smaller test of the heap
+  and is pinned by what it draws rather than by running out. Before the change the fitting tests failed, the 128,000-bar
   growth read took 50 s, and the 200,000-bar cases ended the worker with an out of
   memory exit.
 - **The live chart's first drawing is made at the size it asks for, so what it
@@ -17332,7 +17333,7 @@ was never read. No error, and a derivation that did nothing at all.
 
 - **A min or a max over a list as long as the caller's data goes through
   `maxOf()` or `minOf()`, never through a spread.** `Math.max(...values)` puts
-  every element on the call stack as an argument, and past about 125,000 of them
+  every element on the call stack as an argument, and past about 124,000 of them
   a main thread throws `RangeError: Maximum call stack size exceeded` -- which is
   the line chart of a long series, the bar chart of many bars and the table of
   many rows that SIG-363 reported, with `tableView()` throwing at 100,000 one-cell
@@ -17360,20 +17361,20 @@ was never read. No error, and a derivation that did nothing at all.
   titles, a tab list's labels, and a failed task's subtree in `tasks.ts`. Each is a `for` loop over `append()`, which is what
   SIG-363 did and what was decided over the alternative: `box()` takes no array,
   and the element factories gained no API for it. `test/components/box-children.test.ts`
-  is the regression test, at 200,000 entries in a spawned node for the reason the
-  bullet below gives, and every case there failed with `RangeError` before the
+  is the regression test, at 50,000 entries in a spawned node on a small stack for
+  the reason the bullet below gives, and every case there failed with `RangeError` before the
   change. It covers the representative sites and not every one: a menu, a
   palette, a radio set, the key-select prompt, a group, a task failure and help's
   lists have no case of their own, so a revert of one of those is caught by review
   and not by the suite.
 - **What is left is a spread over one line's worth, and is a limit rather than a
-  fix.** One log line that wraps to more than about 125,000 rows is not data in
+  fix.** One log line that wraps to more than about 124,000 rows is not data in
   the sense above, and Chris decided on 2026-11-24 that it is recorded and not
   fixed: `log-stream.ts` pushes the rows of one wrapped line
   (`out.push(...finish(line))`). The same reading holds for the other places that
   spread the pieces of a single line -- `diff.ts`'s runs of one source line, a
   menu item's label parts, the pager's cells for one line -- which were left on
-  that reading and not separately decided: a source line of more than 125,000
+  that reading and not separately decided: a source line of more than 124,000
   tokens still throws `RangeError` on a main thread. The children of a component
   that are the **caller's own arguments** -- `panel(props, ...children)`,
   `button(...buttons)` and the like -- are left too: a caller that spread more
@@ -17390,11 +17391,24 @@ was never read. No error, and a derivation that did nothing at all.
   `the scale of an unusual series`, which passed before the change and after it.
 - **The size that fails an app does not fail a test, so the tests are bigger or
   are not on the test's own thread.** vitest runs a file in a worker, whose stack
-  is four times a main thread's: a worker spreads 300,000 arguments and fails at
-  500,000. So a regression test written at 200,000 passed against the code it was
-  written for. The cheap ones run in-process at a million; the bar chart and the
-  table, which cost seconds of elements at that size, run at 200,000 in a spawned
-  node in `test/components/data-sized.test.ts`, which is where an app runs them.
+  is four times a main thread's: a worker spreads about 494,000 arguments and
+  fails just past it. So a regression test written at 200,000 passed against the
+  code it was written for. The cheap ones run in-process at a million; the bar
+  chart and the table, which cost seconds of elements at that size, run in a
+  spawned node in `test/components/data-sized.test.ts`, which is where an app
+  runs them, and so do the twelve views of `box-children.test.ts`. Those children
+  run on a **small stack** and not at a bigger size (SIG-773): `node
+  --stack-size=200` overflows a bare spread at about 24,000 arguments where the
+  default does at about 124,000, so 50,000 entries cross it, and building 200,000
+  elements for each of twelve views was nine seconds of hook on a laptop and, at
+  the 16 times a CI runner costs, 140 s of a 120 s hook. `test/components/small-stack.ts`
+  is the one definition of the stack, the size and the premise each child checks
+  of itself -- that a bare spread of that many values threw there -- so a node
+  whose limit moved fails on that rather than passing a test that no longer
+  overflows anything. The stack is lowered rather than raised because lowering
+  is the one direction that is safe on every platform: 100 KB starts and 50 KB
+  does not, so 200 is twice the least, which leaves room for node, the `import()`
+  and the components on a node and a platform this was not run on.
 - **`tableView([])` is an empty table, which is what `table([])` already drew.**
   The columns were read off the first row, so no rows and no `columns` reached
   `Object.keys(undefined)`. A missing first row is no columns now: the element is

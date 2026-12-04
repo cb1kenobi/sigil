@@ -3004,7 +3004,7 @@ unicodeVersion; // '17.0.0'
 
 `maxOf(values, floor)` and `minOf(values, ceiling)` are the largest and the
 smallest of a list of numbers, for a list of any length. `Math.max(...values)`
-puts every element on the call stack, so past about 125,000 of them it throws
+puts every element on the call stack, so past about 124,000 of them it throws
 `RangeError: Maximum call stack size exceeded`; these walk the list instead. The
 answer is exactly `Math.max(floor, ...values)` and `Math.min(ceiling, ...values)`,
 `NaN` and an empty list included, and `floor` and `ceiling` default to
