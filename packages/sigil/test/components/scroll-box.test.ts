@@ -575,6 +575,19 @@ describe('a scroll box holding a word wider than itself (SIG-853)', () => {
     ]);
   });
 
+  it('should keep a camelCase minWidth the child declared itself', () => {
+    const host = lay(
+      ScrollBox({
+        children: () => transcript({ minWidth: 20 }),
+        props: { height: 5, width: 12 },
+      }),
+      12,
+      5
+    );
+
+    expect(scrollRange(viewportIn(host)).x).toBe(9);
+  });
+
   it('should keep a min-width the child declared itself', () => {
     const host = lay(
       ScrollBox({
@@ -589,7 +602,7 @@ describe('a scroll box holding a word wider than itself (SIG-853)', () => {
     expect(scrollRange(viewportIn(host)).x).toBe(9);
   });
 
-  it('should let a box that scrolls sideways take the width of the word', () => {
+  it('should still let a box that scrolls sideways reach the whole word', () => {
     // a vertical bar takes a column of the twelve, and a horizontal one does not
     for (const [axis, left] of [
       ['horizontal', 12],
@@ -602,22 +615,6 @@ describe('a scroll box holding a word wider than itself (SIG-853)', () => {
       );
       expect(scrollRange(viewportIn(host)).x, axis).toBe(30 - left);
     }
-  });
-
-  it('should leave the width of a child that fits exactly where it was', () => {
-    const host = lay(
-      ScrollBox({
-        children: () =>
-          box({ 'border-style': 'single', 'flex-direction': 'column' }, text('x'), text('y')),
-        props: { height: 4, width: 12 },
-      })
-    );
-    expect(picture(host)).toStrictEqual([
-      '┌─┐        █',
-      '│x│        █',
-      '│y│        █',
-      '└─┘        █',
-    ]);
   });
 });
 

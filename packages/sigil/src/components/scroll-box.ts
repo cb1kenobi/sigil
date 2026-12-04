@@ -273,10 +273,12 @@ export interface ScrollBoxProps {
   /**
    * The content. Built once, like any component's children.
    *
-   * Unless the box scrolls sideways its one element is given `min-width: 0`, so a word
-   * longer than the viewport is broken or clipped rather than making the element wider
-   * than the box and pushing everything it right-aligns off the screen. Write a
-   * `min-width` prop on the element to keep a floor.
+   * Its one element is given `min-width: 0`, so a word longer than the viewport is
+   * broken or clipped rather than making the element wider than the box and pushing
+   * everything it right-aligns off the screen. Only that element: a wrapper around the
+   * column that holds the long word needs the `min-width: 0` itself. To keep a floor,
+   * write a `min-width` prop on the element -- a stylesheet's does not survive it,
+   * since a prop beats a sheet.
    */
   children?: () => Element;
   /**
@@ -732,12 +734,14 @@ export function ScrollBox(props: ScrollBoxProps): Element {
     // least its longest word unless it says it may be narrower -- which is how one
     // URL in a transcript made the column wider than the viewport and pushed every
     // right-aligned bubble off the edge of the screen (SIG-853). CSS has no such
-    // trap because a scroll container's content is block flow, so the default is
-    // the one it has: the viewport's width, and a word too long for it breaks or
-    // is clipped. Only where the box does not scroll sideways; a box that does is
-    // one that wants the word's width. A `min-width` the child writes itself is
-    // kept, and one a stylesheet writes is not (props beat a sheet)
-    if (!horizontal && child.props['min-width'] === undefined) {
+    // trap in block flow, which is what a scroll container's content usually is,
+    // so the default is the one it has: the viewport's width, and a word too long
+    // for it breaks or is clipped. A box that scrolls sideways has a content
+    // wrapper that is already as wide as its child wants, so this changes nothing
+    // there and is not conditional on the axis. A `min-width` the child writes
+    // itself is kept, in either spelling, and one a stylesheet writes is not
+    // (props beat a sheet)
+    if (child.props['min-width'] === undefined && child.props.minWidth === undefined) {
       child.setProp('min-width', 0);
     }
     content.append(child);

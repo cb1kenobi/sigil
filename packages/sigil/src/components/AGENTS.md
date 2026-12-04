@@ -1146,8 +1146,8 @@ not building it addresses the 72ms." This is not building it.
   `scrollTo(0, 0)` calls in the file manager and the editor preview reset to the top and
   are not this.
 
-- **A `children` box's one child may be as narrow as the viewport, unless the box
-  scrolls sideways (SIG-853).** The content wrapper is a row, so the child the app
+- **A `children` box's one child may be as narrow as the viewport
+  (SIG-853).** The content wrapper is a row, so the child the app
   built is a flex item, and a flex item is as wide as its longest word unless it says
   it may be narrower. One unbroken word -- a pasted URL, a path in an error message --
   made the child wider than the viewport, and everything the child right-aligned or
@@ -1160,7 +1160,8 @@ not building it addresses the 72ms." This is not building it.
   the comparison with CSS is what decided it.** CSS does _not_ do this by sizing the
   scroll container's content as a flex item with a zero minimum -- a scroll container
   has an automatic minimum of zero for _itself_, and its content's items keep theirs.
-  What CSS has instead is that the content of a scroll container is block flow, where a
+  What CSS has instead, for the usual block scroll container (a flex one has the
+  trap too), is that the content is block flow, where a
   child is the container's width and a word too long for it overflows or breaks and
   never widens the child. The row wrapper is how this engine spells that, so the child
   needs the zero minimum the block would have given it. Making the wrapper a column,
@@ -1168,17 +1169,24 @@ not building it addresses the 72ms." This is not building it.
   `should leave a children-built box sized the way it already was` pins against, since
   a bordered box then fills the viewport instead of keeping its own width.
 
-  **Only where the box does not scroll sideways, and a `min-width` the child declared
-  as a prop is kept.** A horizontal or `both` box wants the word's width -- the word is
-  what it scrolls to -- so those are untouched. A `min-width` that arrives from a
+  **A `min-width` the child declared as a prop is kept, in either spelling.** It is not
+  conditional on the axis: a horizontal or `both` box has a content wrapper that is
+  `align-self: flex-start` and so already as wide as its child wants, and removing the
+  condition changed nothing in the suite or in a probe, so there is none. A `min-width` that arrives from a
   _stylesheet_ is not kept: props beat a sheet, so the zero written here wins over
   `.x { min-width: 40 }` on the child. The sheet supplies defaults and a prop is the
   override, so the way to keep a floor is to write it as a prop on the child, which is
   where every built-in writes one. It is a prop rather than a rule in the framework
-  sheet because that sheet holds roles and colours and no layout, and a layout default
+  sheet because that sheet is roles and colours with one layout rule for a panel, and a layout default
   that vanished under `renderToString()` or a bare `arrange()` would be a different
   answer in each place. `rows` is not touched: its wrapper is a column, whose cross
-  axis has no automatic minimum. The layout engine did not change, so the fuzzer and
+  axis has no automatic minimum. It reaches **one level**: the element `children`
+  returns, so a `Show()` or a plain wrapper box around the column holding the word still
+  has the trap, and the wrapper needs its own `min-width: 0`. Two consequences are worth
+  knowing: a vertical box whose rows are `white-space: nowrap` and wider than the
+  viewport used to have a horizontal range and no longer does -- the overflow is clipped
+  (`text-overflow: ellipsis` now draws) and `scrollTo(x, 0)` is clamped back -- and a
+  stylesheet `min-width` on the child is zeroed even when nothing overflows. The layout engine did not change, so the fuzzer and
   `layout-stress` are not involved.
 
 - **`keepInRange()` is not offered to other boxes, because nothing needs it (SIG-764).**
@@ -1189,7 +1197,8 @@ not building it addresses the 72ms." This is not building it.
   offset is the scroll box's. The boxes that scroll without one are `TextField` and the
   `Repl` line, which pass the end on purpose, `TerminalView`, which owns a scrollback
   of its own, and `Menu`, which clamps in `reveal()` over a row count that cannot
-  change while it is open. In the examples, the chat and the cloud shell move a
+  change while it is open. In the demos, `element/02-overlay.js` and `element/06-panes.js` scroll a box of a fixed
+  height over a constant row count. In the examples, the chat and the cloud shell move a
   `ScrollBox`'s viewport with `scrollBy()`, the system monitor clamps its own
   `scrollTop()`, and the file manager and the editor preview scroll to the top.
   When an app does have a box of its own that scrolls to the end, the shape is the one
