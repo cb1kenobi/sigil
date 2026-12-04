@@ -102,26 +102,30 @@ export interface LogFeed {
   readonly name: string;
   /** Where it is read from, for the header. */
   readonly path: string;
-  /** The lines that arrived since the last call, oldest first. */
-  read(): LogLine[];
+  /**
+   * The text that arrived since the last call, as the pager's `write()` takes it: it
+   * may end in the middle of a line, which the pager draws as far as it got.
+   */
+  read(): string;
 }
 
 /**
  * A feed over a file on disk: everything in it on the first read, and whatever
  * was appended on each read after, which is `tail -f`.
  *
- * A line is handed over once its newline has arrived, so a writer caught half
- * way through a line is read whole on the next call. A file that got shorter was
- * truncated or replaced, and is read again from the top -- which is what a
- * rotated log looks like from here. Bytes are decoded as a stream, so a
- * character cut between two reads arrives whole.
+ * It hands over text and not lines. A writer caught half way through a line is
+ * handed over as far as it got, and the pager draws the part and completes it on
+ * the next read -- which is what the feed used to hold the half line back for.
+ * A file that got shorter was truncated or replaced, and is read again from the
+ * top, which is what a rotated log looks like from here: a line that was still
+ * open is ended first, so the new file's first line does not continue it. Bytes
+ * are decoded as a stream, so a character cut between two reads arrives whole.
  *
  * @param path - The file.
- * @param nextId - Hands out the lines' ids.
  */
-export function fileFeed(path: string, nextId: () => number): LogFeed {
+export function fileFeed(path: string): LogFeed {
   let offset = 0;
-  let held = '';
+  let open = false;
   let decoder = new TextDecoder();
   const chunk = Buffer.alloc(64 * 1024);
 
@@ -132,12 +136,13 @@ export function fileFeed(path: string, nextId: () => number): LogFeed {
       const fd = openSync(path, 'r');
       try {
         const size = fstatSync(fd).size;
+        let text = '';
         if (size < offset) {
           offset = 0;
-          held = '';
           decoder = new TextDecoder();
+          text = open ? '\n' : '';
+          open = false;
         }
-        let text = held;
         while (offset < size) {
           const n = readSync(fd, chunk, 0, chunk.length, offset);
           if (n === 0) {
@@ -146,14 +151,10 @@ export function fileFeed(path: string, nextId: () => number): LogFeed {
           offset += n;
           text += decoder.decode(chunk.subarray(0, n), { stream: true });
         }
-        const parts = text.split(/\r?\n/);
-        held = parts.pop() ?? '';
-        return parts.map((line) => ({
-          id: nextId(),
-          level: levelOf(line),
-          source: '',
-          text: line,
-        }));
+        if (text !== '') {
+          open = !text.endsWith('\n');
+        }
+        return text;
       } finally {
         closeSync(fd);
       }

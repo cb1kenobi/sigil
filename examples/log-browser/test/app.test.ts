@@ -542,10 +542,12 @@ describe('a log file', () => {
     expect(it.screen()).toMatch(/logs · .*app\.log · 3 lines/);
     expect(screenLines(it)).toContain('could not reach db');
 
-    // half a line is held until its newline arrives
+    // half a line is drawn as far as it got, and is that one line when the rest comes
     appendFileSync(file, '2026-11-10T09:00:03Z INFO recon');
     await it.tick();
-    expect(it.screen()).toMatch(/3 lines/);
+    expect(it.screen()).toMatch(/4 lines/);
+    expect(screenLines(it)).toContain('INFO recon');
+    expect(screenLines(it)).not.toContain('reconnected');
     appendFileSync(file, 'nected\n');
     await it.tick();
     expect(it.screen()).toMatch(/4 lines/);

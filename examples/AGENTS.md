@@ -973,8 +973,8 @@ screen of code.
   `Date.now()` or `Math.random()`. That is what lets the contract test compare
   the twins' first screens under the real environment, 50,000 lines included,
   and what lets a test know which pod crashes first. A file is the other feed:
-  `fileFeed()` reads it whole, then what was appended, holds half a line until
-  its newline, decodes as a stream, and starts again from the top when the file
+  `fileFeed()` reads it whole, then what was appended, hands over half a line
+  as far as it got for the pager's `write()` to draw and complete (SIG-805), decodes as a stream, and starts again from the top when the file
   gets shorter.
 
 - **The figures are a script's, and the test asserts only what does not
