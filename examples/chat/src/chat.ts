@@ -58,9 +58,11 @@ export const EnvironmentContext: Context<Environment> = createContext<Environmen
  * What the entries hand `runApp()`, and what the tests that run the app hand it too.
  *
  * `quitKey: false` because the line editor owns every printable key and `q` is a
- * letter in a message.
+ * letter in a message. `keyboard: true` so that a terminal that can tell Shift-Enter
+ * from Enter is asked to, which is what makes it a new line there (SIG-859).
  */
-export const appOptions: { quitKey: false } = {
+export const appOptions: { keyboard: true; quitKey: false } = {
+  keyboard: true,
   quitKey: false,
 };
 
@@ -115,8 +117,16 @@ export interface Chat {
   readonly repl: ReplController;
 }
 
-/** The text the line shows, and the keys under it, as one string each for both syntaxes. */
+/**
+ * The text the line shows, and the keys under it, as one string each for both syntaxes.
+ *
+ * The one that is true until the terminal says otherwise: Alt-Enter is an escape and a return,
+ * which every terminal can send, though some only with Option set to act as Meta.
+ */
 export const KEYS_HINT = 'Enter send, Alt-Enter new line, Up recall, / commands';
+
+/** What it says once the terminal has granted the keyboard protocol, which is when Shift-Enter is heard. */
+export const SHIFT_KEYS_HINT = 'Enter send, Shift-Enter new line, Up recall, / commands';
 
 /** What it says while a reply is arriving, in its place. */
 export const REPLYING_HINT = 'Replying. Esc stops it, PageUp reads back.';
@@ -427,10 +437,17 @@ export function useChat(): Chat {
       if (line.startsWith('/')) {
         return slashFooter(line);
       }
-      return replying.get() ? REPLYING_HINT : KEYS_HINT;
+      if (replying.get()) {
+        return REPLYING_HINT;
+      }
+      // read here, in the footer, because the answer arrives after the first frame: the
+      // hint starts as the one that is true everywhere and changes when the terminal says
+      return input.keyboard.get() ? SHIFT_KEYS_HINT : KEYS_HINT;
     },
     history,
-    newline: 'alt+enter',
+    // both always, so that a terminal that grants the protocol still has Alt-Enter, and one
+    // that does not has nothing bound to a key it cannot send
+    newline: ['shift+enter', 'alt+enter'],
     onExit: () => app.exit(0),
     onSubmit: (line) => {
       // what you send, and what a command answers, is what you came to see. A reply that

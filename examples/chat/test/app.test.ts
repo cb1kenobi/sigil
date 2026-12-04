@@ -8,6 +8,7 @@ import {
   KEYS_HINT,
   REPLYING_HINT,
   SAVE_FILE,
+  SHIFT_KEYS_HINT,
   slashFooter,
 } from '../src/chat.ts';
 import * as jsx from '../src/root.tsx';
@@ -563,6 +564,65 @@ for (const [syntax, root] of [
         await chat.press(KEYS.up);
         expect(chat.rows()[promptRow(chat.rows())]).toContain('> first line');
         expect(chat.rows()[promptRow(chat.rows()) + 1]).toContain('... second line');
+      });
+
+      describe('Shift-Enter (SIG-859)', () => {
+        /** What a terminal that speaks the Kitty keyboard protocol answers the query with. */
+        const GRANTED = `${ESC}[?0u`;
+        /** And what it sends for Shift-Enter once it has been asked. */
+        const SHIFT_ENTER = `${ESC}[13;2u`;
+
+        it('should ask the terminal for the protocol, and say Alt-Enter until it answers', async () => {
+          const chat = await mount(root);
+
+          expect(chat.term.output).toContain(`${ESC}[?u`);
+          expect(chat.screen()).toContain(KEYS_HINT);
+          expect(chat.screen()).not.toContain(SHIFT_KEYS_HINT);
+        });
+
+        it('should say Shift-Enter once the terminal has granted the protocol, and start a new line on it', async () => {
+          const chat = await mount(root);
+          await chat.press(GRANTED);
+          await chat.until((s) => s.includes(SHIFT_KEYS_HINT), 'the footer to name Shift-Enter');
+          expect(chat.screen()).not.toContain(KEYS_HINT);
+
+          await chat.type('first line');
+          await chat.press(SHIFT_ENTER);
+          await chat.type('second line');
+          const before = chat.rows();
+          expect(before[promptRow(before)]).toContain('> first line');
+          expect(before[promptRow(before) + 1]).toContain('... second line');
+
+          await chat.press(KEYS.enter);
+          await chat.until(() => bubbles(chat.rows()).length >= 2, 'the reply to start');
+          expect(bubbles(chat.rows())[0]?.lines).toEqual(['first line', 'second line']);
+        });
+
+        // legacy Alt-Enter, and what a terminal that granted the protocol sends for it
+        it.each([
+          ['an escape and a return', KEYS.escape + KEYS.enter],
+          ['CSI 13;3u', `${ESC}[13;3u`],
+        ])(
+          'should keep Alt-Enter working where Shift-Enter is heard, as %s',
+          async (_name, altEnter) => {
+            const chat = await mount(root);
+            await chat.press(GRANTED);
+            await chat.until((s) => s.includes(SHIFT_KEYS_HINT), 'the footer to name Shift-Enter');
+
+            await chat.type('first line');
+            await chat.press(altEnter);
+            await chat.type('second line');
+            const rows = chat.rows();
+            expect(rows[promptRow(rows) + 1]).toContain('... second line');
+          }
+        );
+
+        it('should send on a plain Enter in a terminal that never answers, as it always did', async () => {
+          const chat = await mount(root);
+          await chat.say('hello');
+          expect(bubbles(chat.rows())[0]?.lines).toEqual(['hello']);
+          expect(chat.screen()).toContain(KEYS_HINT);
+        });
       });
 
       it('should not send a trailing blank line, and not send nothing', async () => {

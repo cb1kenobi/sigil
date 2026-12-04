@@ -482,9 +482,12 @@ describe('runApp()', () => {
       const { app, term } = start(() => text('x'), { keyboard: true });
       expect(term.output).toContain(query);
       expect(term.output).not.toContain(push);
+      // not granted yet, so an app saying which key to press says the one that always works
+      expect(app.input?.keyboard.get()).toBe(false);
 
       await term.press('\u001b[?0u');
       expect(term.output).toContain(push);
+      expect(app.input?.keyboard.get()).toBe(true);
       expect(term.screen.alternate).toBe(true);
 
       // and Shift-Enter is a key the app can bind from here on
@@ -493,8 +496,10 @@ describe('runApp()', () => {
       await term.press('\u001b[13;2u');
       expect(fired).toEqual(['shift+enter']);
 
+      const input = app.input;
       app.exit();
       await app.exited;
+      expect(input?.keyboard.get()).toBe(false);
       const out = term.output;
       expect(out.split(push)).toHaveLength(2);
       expect(out.split(pop)).toHaveLength(2);
@@ -507,6 +512,7 @@ describe('runApp()', () => {
       const { app, term } = start(() => text('x'), { keyboard: true });
       await tick(QUERY_TIMEOUT + 20);
       expect(term.output).not.toContain(push);
+      expect(app.input?.keyboard.get()).toBe(false);
       app.exit();
       await app.exited;
       expect(term.output).not.toContain(pop);

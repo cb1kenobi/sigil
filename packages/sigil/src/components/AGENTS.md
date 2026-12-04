@@ -18350,9 +18350,18 @@ is where a schema meets it.
   start. The whole text is still one history entry and one `onSubmit()`, and the completer
   and the highlighter see the joined text, as they do for a held row. **There is no default
   key**, because the one that is natural, Shift-Enter, arrives as Enter in a terminal
-  without the Kitty protocol and sigil does not read that protocol yet (SIG-854); Alt-Enter,
+  that was not asked for the Kitty protocol or did not grant it (SIG-854); Alt-Enter,
   an escape and a return, is what a terminal can send for it (Terminal.app and iTerm2 only
-  with Option as Meta). **There is no predicate**: the
+  with Option as Meta). **It takes a list too (SIG-859)**, `['shift+enter', 'alt+enter']`:
+  one string was the first shape and nothing else was wanted, and the second key is the one
+  thing an app that reads Shift-Enter cannot do without, since a terminal that does not send
+  it still has Alt-Enter. A list rather than a rule that adds Alt-Enter to every Shift-Enter,
+  because which keys work is the app's to say and a key bound to nothing the terminal can
+  send is harmless and unlisted nowhere. Each is a line of the key table of its own with the
+  same description, which the footer prints as one entry, `shift-enter/alt-enter new line`.
+  It is not made to follow `InputRouter.keyboard`: the table is built once, and a binding
+  that cannot fire costs nothing, so the app that wants the footer to name only the key that
+  works writes its own `footer`, as the chat does. **There is no predicate**: the
   chat example used to refuse the key on a command, since a command is one line, and gave
   that up with the workaround -- a command written over several rows is read as words, which
   is what `line.split(/\s+/)` does with a line break, and an app that wants otherwise judges

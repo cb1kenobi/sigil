@@ -2428,7 +2428,8 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   `chat.repl.element`, so the twins do not carry `Repl`'s props in their markup, which
   `cloud-shell` does. `Repl()` would do now, and swapping it is a follow-up and not a
   behaviour. Not a change to `Repl`: `createRepl` is exported from the same subpath.
-- **Alt-Enter is the new line, and Shift-Enter is not, because nothing can hear it.**
+- **Alt-Enter is the new line, and Shift-Enter is not, because nothing can hear it.** (True
+  when this was written; SIG-854 reads it and SIG-859 binds it, in the entry below.)
   The ticket's premise was that `src/input/capabilities.ts` knows which terminals
   report Shift-Enter. It does not: no module under `src/input/` reads the Kitty
   keyboard protocol or `modifyOtherKeys`, which "Input and focus" records as out of
@@ -2440,6 +2441,21 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   Alt (Terminal.app and iTerm2 only with that switched on), and the README says a terminal
   that can map a key to bytes can map Shift-Enter to those two. If the decoder ever reads
   Shift-Enter it is a change to the one `newline` string.
+- **Shift-Enter is a new line where the terminal grants it, and the footer says which key
+  (SIG-859).** `appOptions` carries `keyboard: true`, so the entries and the tests ask the
+  terminal for the Kitty keyboard protocol (SIG-854), and `newline` is
+  `['shift+enter', 'alt+enter']`: both always bound, because a binding for a key the
+  terminal cannot send costs nothing and one list needs no second code path. What differs
+  is only what the footer `KEYS_HINT` says. It starts as `Alt-Enter new line`, which is
+  true everywhere, and becomes `SHIFT_KEYS_HINT` when `app.input.keyboard` turns `true`
+  -- the answer arrives after the first frame, so the footer reads a signal rather than a
+  value taken at start. It names one key in each case and not both, because a footer that
+  said `Shift-Enter or Alt-Enter` would say what is true in no terminal. `KEYS_HINT` is
+  still the string the suite waits for, since the test terminal answers nothing until a test
+  presses the reply, which is what makes the first-frame case and the granted case two
+  tests. **Not covered:** xterm and anything that speaks `modifyOtherKeys` only, which is
+  decoded and not requested (SIG-854), so those are Alt-Enter terminals here; and Terminal.app,
+  which has neither and with Option not acting as Meta has no new line key at all.
 - **A new line is `Repl`'s `newline` key, bound to Alt-Enter (SIG-855).** It was an Enter
   that was told it was not the last: `Repl` had no way to put a line break in the line, so
   the fallback set a flag, handed the controller an Enter with `typeAhead()`, and
@@ -2454,8 +2470,8 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   one line to `run()`, whose `split(/\s+/)` reads the break as a space -- `/model`,
   Alt-Enter, `sigil-mini` and Enter switches the model, which `should read a command
   written over several rows as words` asserts. A **pasted** line break is `Repl`'s own and
-  is a space. It is still not Shift-Enter, for the reason above, and when SIG-854 and
-  SIG-859 read it, it is a change to the one string.
+  is a space. It was not Shift-Enter, for the reason above; SIG-859 made `newline` a list
+  that holds both (the entry above).
 - **`onSubmit` returns nothing, and that is why the line stays live while a reply
   arrives.** Returning the promise holds the line: `Repl` queues every key it would
   take while a submit is pending and **Escape is one of them** -- measured, with a
