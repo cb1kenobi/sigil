@@ -11,6 +11,10 @@ import { appOptions } from './chat.ts';
 //
 // `appOptions` is `quitKey: false`: `q` is a letter in a message, and leaving is
 // `/exit`, or Ctrl-D on an empty line.
+//
+// The mouse is off, as the log browser's is: a terminal that reports the mouse stops
+// selecting text, and a conversation is text somebody copies out of. `--mouse` turns it on, for the
+// wheel.
 import { App, stylesheet } from './root.tsx';
 import { runApp } from '@ttylabs/sigil/app';
 
@@ -18,7 +22,15 @@ export default {
   name: 'chat',
   desc: 'A chat interface, over a simulated assistant',
 
-  async run(): Promise<void> {
-    process.exitCode = await runApp(App, { ...appOptions, sheets: [stylesheet] }).exited;
+  options: {
+    '--mouse': 'Scroll the conversation with the wheel, at the cost of the terminal selecting text',
+  },
+
+  async run({ argv }: { argv: { mouse: boolean } }): Promise<void> {
+    process.exitCode = await runApp(App, {
+      ...appOptions,
+      mouse: argv.mouse,
+      sheets: [stylesheet],
+    }).exited;
   },
 };

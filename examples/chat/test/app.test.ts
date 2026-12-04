@@ -75,6 +75,8 @@ interface MountOptions extends Partial<Environment> {
   colorLevel?: 0 | 1 | 2 | 3;
   colorScheme?: 'dark' | 'light';
   columns?: number;
+  /** Whether the app reports the mouse, which is what `--mouse` hands `runApp()`. */
+  mouse?: boolean;
   rows?: number;
 }
 
@@ -97,6 +99,7 @@ async function mount(
     ...appOptions,
     colorScheme: opts.colorScheme,
     detect: false,
+    mouse: opts.mouse ?? false,
     sheets: [root.stylesheet],
     terminal: term.terminal,
   });
@@ -158,6 +161,11 @@ async function mount(
   mounted.push(it);
   await it.until((s) => s.includes(KEYS_HINT), 'the first frame');
   return it;
+}
+
+/** A wheel notch over a cell, as a terminal reports one in SGR mode. */
+function wheel(direction: 'down' | 'up', x: number, y: number): string {
+  return `${ESC}[<${direction === 'up' ? 64 : 65};${x};${y}M`;
 }
 
 /** A bubble as the screen shows it: where its border is, and what is inside. */
@@ -395,6 +403,43 @@ for (const [syntax, root] of [
         await chat.type('table');
         await chat.press(KEYS.enter);
         await chat.press(KEYS.pageUp);
+        const paused = chat.rows();
+        expect(paused[0]).toContain('scrolled up');
+        await chat.idle();
+
+        expect(chat.rows()[0]).toContain('scrolled up');
+        expect(chat.rows().slice(1, 6).map(said)).toEqual(paused.slice(1, 6).map(said));
+      });
+
+      it('should stop following when the wheel scrolls up over the transcript, and follow again at the end', async () => {
+        // the wheel is the box's own (`wireWheel()`), and what the chat owes it is the
+        // mouse, which `--mouse` turns on: the reader who scrolls with the wheel by
+        // habit pauses the follow the way PageUp does (SIG-856)
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        await chat.say('write me some code');
+        expect(chat.rows()[0]).not.toContain('scrolled up');
+        const end = chat.rows().slice(1, 6).map(said);
+
+        await chat.press(wheel('up', 20, 10));
+        expect(chat.rows()[0]).toContain('scrolled up: PageDown follows');
+        expect(chat.rows().slice(1, 6).map(said), 'the notch moved the transcript').not.toEqual(
+          end
+        );
+
+        for (let i = 0; i < 20 && chat.rows()[0]?.includes('scrolled up'); i++) {
+          await chat.press(wheel('down', 20, 10));
+        }
+        expect(chat.rows()[0]).not.toContain('scrolled up');
+        expect(chat.rows().slice(1, 6).map(said)).toEqual(end);
+      });
+
+      it('should stay where the wheel left it while a reply arrives', async () => {
+        const chat = await mount(root, { mouse: true, pace: 15, rows: 24 });
+        await chat.say('write me some code');
+        await chat.type('hello');
+        await chat.press(KEYS.enter);
+        await chat.until((s) => s.includes('canned'), 'the first words');
+        await chat.press(wheel('up', 20, 10));
         const paused = chat.rows();
         expect(paused[0]).toContain('scrolled up');
         await chat.idle();

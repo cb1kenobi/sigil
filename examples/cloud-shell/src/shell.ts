@@ -133,6 +133,29 @@ export const START_HINT =
   'Type a command: compute, storage, iam or config. Tab completes, help lists them.';
 export const KEYS_HINT = 'F1 full help   PageUp/PageDown scroll   Tab complete   Ctrl-D exit';
 
+/** The widest the full help is drawn: past it a line of help is long to read, and the screen is wide. */
+export const HELP_MAX_WIDTH = 100;
+
+/**
+ * What the help dialog takes beside the help itself: the panel's border and its padding on
+ * both sides, and the scroll box's scrollbar column with a space before it.
+ */
+const HELP_CHROME = 6;
+
+/**
+ * How wide the full help's dialog is, and the width the help is drawn for inside it.
+ *
+ * The terminal's own width as it is now, up to `HELP_MAX_WIDTH`: a dialog is never wider than
+ * the screen, so a help drawn for a fixed width was cut at the edge of a narrow one (SIG-755).
+ *
+ * @param columns - The terminal's width.
+ * @returns The dialog's width, and the help's.
+ */
+function helpWidths(columns: number): { body: number; dialog: number } {
+  const dialog = Math.max(HELP_CHROME + 1, Math.min(HELP_MAX_WIDTH, columns));
+  return { body: dialog - HELP_CHROME, dialog };
+}
+
 /** The text a column is headed with: `machineType` is `MACHINE TYPE`. */
 export function headerOf(key: string): string {
   return key.replaceAll(/([a-z])([A-Z])/g, '$1 $2').toUpperCase();
@@ -287,17 +310,20 @@ export function useShell(): Shell {
       .reverse()
       .slice(1)
       .map((c) => c.name);
+    // read when the dialog opens: a terminal resized under an open one leaves it as it was
+    const width = helpWidths(app.terminal.width);
     openModal(app.view, {
       actions: [{ default: true, label: 'Close' }],
       body: () =>
         ScrollBox({
-          children: () => helpView({ contexts: [...place.contexts] }, { name: 'cloud', width: 68 }),
+          children: () =>
+            helpView({ contexts: [...place.contexts] }, { name: 'cloud', width: width.body }),
           props: { height: 12 },
         }),
       initial: 'body',
       input,
       title: names.length > 0 ? `help: ${names.join(' ')}` : 'help',
-      width: 74,
+      width: width.dialog,
     });
   };
 

@@ -10,6 +10,10 @@
 //
 // `appOptions` is `quitKey: false`: `q` is a letter in a command, and leaving is
 // `exit`, or Ctrl-D on an empty line.
+//
+// The mouse is off, as the log browser's is: a terminal that reports the mouse stops
+// selecting text, and a transcript is text somebody copies out of. `--mouse` turns it on, for the
+// wheel.
 import { App, stylesheet } from './root.tsx';
 import { appOptions } from './shell.ts';
 import { runApp } from '@ttylabs/sigil/app';
@@ -18,7 +22,15 @@ export default {
   name: 'cloud-shell',
   desc: 'An interactive shell in the shape of gcloud interactive, over a simulated cloud',
 
-  async run(): Promise<void> {
-    process.exitCode = await runApp(App, { ...appOptions, sheets: [stylesheet] }).exited;
+  options: {
+    '--mouse': 'Scroll the transcript with the wheel, at the cost of the terminal selecting text',
+  },
+
+  async run({ argv }: { argv: { mouse: boolean } }): Promise<void> {
+    process.exitCode = await runApp(App, {
+      ...appOptions,
+      mouse: argv.mouse,
+      sheets: [stylesheet],
+    }).exited;
   },
 };

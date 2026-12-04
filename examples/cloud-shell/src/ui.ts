@@ -22,8 +22,16 @@ await main({
     version: (): string =>
       JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version,
 
-    async run(): Promise<void> {
-      process.exitCode = await runApp(App, { ...appOptions, sheets: [stylesheet] }).exited;
+    options: {
+      '--mouse': 'Scroll the transcript with the wheel, at the cost of the terminal selecting text',
+    },
+
+    async run({ argv }: { argv: { mouse: boolean } }): Promise<void> {
+      process.exitCode = await runApp(App, {
+        ...appOptions,
+        mouse: argv.mouse,
+        sheets: [stylesheet],
+      }).exited;
     },
   },
 });

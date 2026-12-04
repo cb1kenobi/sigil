@@ -49,6 +49,37 @@ the `ui` tag run by plain `node`.
   and the contract test fails if one comes back. `examples/system-monitor`
   (SIG-291) follows this contract too, as every example does.
 
+- **An example where `q` is a letter says so in two places, and the contract has no
+  third (SIG-755).** The contract above says every example quits on `q`, and an
+  example whose line editor has the focus from the first frame has no `q` to press.
+  It is held to the contract in two halves, each in a different file, and both are
+  needed:
+
+  - **`appOptions`**, an export of the module its two roots share (`chat.ts`,
+    `shell.ts`), is what the example hands `runApp()` besides its sheet:
+    `quitKey: false`, and `keyboard: true` where the line wants Shift-Enter. It is
+    spread by `src/index.ts`, by `src/ui.ts` and by `mount()` in the example's own
+    `test/app.test.ts`, so the two entries and the tests that run the app cannot
+    disagree about it, and a new option is one edit. What it deliberately leaves out
+    is whatever an entry reads from argv: `mouse` is `--mouse`'s, passed beside it.
+    It is typed as the literal it is (`{ quitKey: false }`), so a test or an entry
+    that spreads it keeps `false` rather than `boolean`.
+  - **`QUIT`**, a table in `packages/cli/test/examples.test.ts`, keyed by example name
+    and holding the keys that end it, for the contract's own tests. The default is
+    `['q']`, and a row replaces it: `chat` is `/exit` and Enter, `cloud-shell` is
+    `exit` and Enter. A row is a **command the line runs**, not a key it binds, because
+    the contract's other half -- `useApp().exit()` ending the app with `0` -- is what
+    the row proves. Ctrl-C needs no row since it is `runApp()`'s in every example,
+    and Ctrl-D is not in the contract: `runApp()`'s default `quit` leaves it to the
+    editor (SIG-749), so the example's own `entry.test.ts` covers it. The harness
+    mounts the root without `appOptions`, which it cannot know, so the table is what
+    stands in for them; an example added with a line editor and no row fails its own
+    quit test by typing `q` into the line.
+
+  The two are written separately on purpose and have one cause: `appOptions` is what
+  the app does, `QUIT` is how a generic harness is told. An example that needs the one
+  needs the other.
+
 - **The root module is `root`, never `app`, `main`, `cli` or `index`.** All four
   are names `sigil build` looks for an entry under (`ENTRY_NAMES` in
   `packages/cli/src/build/discover.ts`), and a second entry candidate beside the
@@ -2134,8 +2165,36 @@ layout places as well -- and it held without a change to `Repl`.
   has nowhere to show one. The decisions are
   under "A completion source" in `packages/sigil/src/completion/AGENTS.md`.
 
-- **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
-  output formats are `--json` alone, since `yaml` and `csv` are the app's to register.
+- **The wheel scrolls the transcript under `--mouse`, for the chat's reason (SIG-755).**
+  `--mouse` is on both entries and is `runApp()`'s `mouse`, off by default: a terminal that
+  reports the mouse stops selecting text, and a shell's transcript is text somebody
+  copies a command's output out of. `ScrollBox` read the wheel already, and a notch up
+  pauses `tail` as PageUp does, so the example's change is the flag and its test --
+  `should scroll the transcript with the wheel under --mouse, and pause following`, and
+  `entry.test.ts`'s two per entry for the line that hands the flag over. See the chat's entry
+  for the decision, which is one.
+
+- **The F1 help is as wide as the terminal, up to a limit, and is read when it opens
+  (SIG-755).** It was a dialog of 74 cells with the help drawn for 68, whatever the screen
+  was. A `Modal` is never wider than the screen, so on a terminal of 60 columns the panel
+  shrank and the help inside it did not: its lines ran to the dialog's edge and were cut
+  there rather than wrapped. `helpWidths()` takes the terminal's width at the moment of F1
+  and returns the dialog's width and the help's, which is six less -- the border and the
+  padding on both sides, and the scrollbar's column with the space before it -- and
+  `helpView()` wraps what it says to that. The limit is `HELP_MAX_WIDTH`, 100, because a
+  line of help is something to read and a terminal of 200 columns is not a reason to make
+  one 200 cells long; on a 160-column terminal the dialog is 100 and centered. It is read
+  once and not followed: the `Modal` takes a number, so a terminal resized under an open
+  dialog leaves it at the width it opened with (and the panel's `max-width: 100%` clips
+  it, as it clips any dialog), and closing and opening it again is the way to a new one.
+  The height is still 12 rows and is **not** the screen's: it was not asked for. Tests
+  are under `the help behind F1` in `test/app.test.ts`: the dialog's width read off its
+  border at 44, 60 and 80 columns, text that is cut at 44 with the old fixed width, and
+  the limit at 160.
+
+- **Not done:** the transcript is not selectable as text beyond the terminal's own (which is
+  what `--mouse` costs); and the output formats are `--json` alone, since `yaml` and `csv`
+  are the app's to register.
 
 ### A TypeScript REPL, inline in a gallery of full-screen apps (SIG-716)
 
@@ -2623,9 +2682,28 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   pace the environment sets (`REAL.pace`, 25 ms; the tests' is 0 or a few). The models
   differ in pace and in whether they say the first paragraph or all of it, which is what
   `/model` changes.
-- **Not done:** the mouse (and so the wheel; the keys scroll); a windowed Markdown view,
-  which is SIG-468's; a reply that is rendered as it is cut rather than rebuilt; and a
-  `newline` key on `Repl`.
+- **The wheel scrolls the transcript under `--mouse`, and the mouse is off without it
+  (SIG-856).** `ScrollBox` already read the wheel -- `wireWheel()`, with its acceleration,
+  and a notch up is a scroll up, which `tail` pauses on like any other -- so the fix is
+  not in the box and not in the chat: the transcript heard nothing because `runApp()` was
+  never asked to report the mouse. Nothing in the example moved. It is the log browser's
+  trade and its flag: a terminal that reports the mouse stops selecting text, and a
+  conversation is text somebody copies a reply out of, so `--mouse` turns it on and the
+  default leaves the terminal's own selection. The decision was weighed the other way, since
+  a chat is scrolled by wheel by habit, and the deciding fact is that **the wheel is the
+  only thing it buys**: the transcript has no click that does anything, so a reader who
+  wants the wheel pays the selection for it knowingly and a reader who does not keeps the
+  rest. The keys are the same either way (PageUp pauses, PageDown follows) and the
+  header's `scrolled up` is read from the same `State` for both. `mouse` is not in
+  `appOptions`, because it is argv's and not the app's. Two tests: `should stop following
+  when the wheel scrolls up over the transcript, and follow again at the end` and `should
+  stay where the wheel left it while a reply arrives` in `test/app.test.ts`, run with
+  `mouse: true`, and `test/entry.test.ts`'s two per entry, which read `Screen.mouse` off
+  the bytes (`?1002h` and `?1006h` with the flag, neither without) -- the line that hands
+  `argv.mouse` over is run by nothing else, as `--mouse` is for the other examples that
+  have it (SIG-522).
+- **Not done:** a windowed Markdown view, which is SIG-468's; a reply that is rendered as it
+  is cut rather than rebuilt; and a `newline` key on `Repl`.
 
 ### Recordings of the examples, for the website gallery (SIG-298)
 

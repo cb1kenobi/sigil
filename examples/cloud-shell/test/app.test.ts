@@ -1,6 +1,6 @@
 import * as jsx from '../src/root.tsx';
 import * as tag from '../src/root.ui.ts';
-import { appOptions, type Environment, EnvironmentContext } from '../src/shell.ts';
+import { appOptions, type Environment, EnvironmentContext, HELP_MAX_WIDTH } from '../src/shell.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
 import { createHistory } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
@@ -54,7 +54,7 @@ function scratch(): string {
 
 async function mount(
   root: { App: () => Element; stylesheet: string },
-  opts: Partial<Environment> & { columns?: number; rows?: number } = {}
+  opts: Partial<Environment> & { columns?: number; mouse?: boolean; rows?: number } = {}
 ): Promise<Mounted> {
   const term = createTestTerminal({
     colorLevel: 0,
@@ -65,6 +65,7 @@ async function mount(
   const app = runApp(() => provideContext(EnvironmentContext, env, root.App), {
     ...appOptions,
     detect: false,
+    mouse: opts.mouse ?? false,
     sheets: [root.stylesheet],
     terminal: term.terminal,
   });
@@ -116,6 +117,11 @@ async function mount(
   mounted.push(it);
   await it.until((s) => s.includes('cloud>'), 'the first frame');
   return it;
+}
+
+/** A wheel notch over a cell, as a terminal reports one in SGR mode. */
+function wheel(direction: 'down' | 'up', x: number, y: number): string {
+  return `${String.fromCharCode(0x1b)}[<${direction === 'up' ? 64 : 65};${x};${y}M`;
 }
 
 /** The text of the pane under the line: every row after the one the prompt is on. */
@@ -292,6 +298,79 @@ for (const [syntax, root] of [
       // the line has the keys again, with what was typed still in it
       await shell.type('list');
       expect(shell.screen()).toContain('cloud> compute instances list');
+    });
+
+    describe('the help behind F1', () => {
+      /** How wide the dialog is, read off its top border: the row above the one that says `help:`. */
+      const dialogWidth = (rows: readonly string[]): number => {
+        const title = rows.findIndex((row) => row.includes('help: compute'));
+        return /╭─*╮/.exec(rows[title - 1] ?? '')?.[0].length ?? 0;
+      };
+
+      /** Opens it on `compute instances create`, which has a usage line that is 54 cells long. */
+      const open = async (columns: number): Promise<Mounted> => {
+        const shell = await mount(root, { columns, rows: 30 });
+        await shell.type('compute instances create ');
+        await shell.until((s) => pane(s.split('\n')).includes('compute instances'), 'the pane');
+        await shell.press('\u001bOP');
+        await shell.until((s) => s.includes('help: compute instances create'), 'help');
+        return shell;
+      };
+
+      for (const columns of [44, 60, 80]) {
+        it(`should be as wide as a terminal of ${columns} columns, and wrap what it says to fit`, async () => {
+          const shell = await open(columns);
+
+          expect(dialogWidth(shell.rows())).toBe(columns);
+          // the usage and the zone's choices, each of which is longer than a narrow dialog and
+          // is wrapped inside it rather than cut at its edge (SIG-755)
+          const text = shell
+            .rows()
+            .map((row) => row.replaceAll(/[│█╭╮╰╯─]/g, ' ').replaceAll(/\s+/g, ' '))
+            .join(' ');
+          expect(text).toContain('[options] <name>');
+          await shell.press(KEYS.pageDown, KEYS.pageDown, KEYS.pageDown);
+          expect(
+            shell
+              .screen()
+              .replaceAll(/[│█╭╮╰╯─]/g, ' ')
+              .replaceAll(/\s+/g, ' ')
+          ).toContain('asia-east1-a)');
+        });
+      }
+
+      it('should stop growing at the widest it is drawn, on a wide terminal', async () => {
+        const shell = await open(HELP_MAX_WIDTH + 60);
+
+        expect(dialogWidth(shell.rows())).toBe(HELP_MAX_WIDTH);
+      });
+    });
+
+    it('should scroll the transcript with the wheel under --mouse, and pause following', async () => {
+      const shell = await mount(root, { mouse: true, rows: 24 });
+      for (let i = 0; i < 4; i++) {
+        await shell.submit('config list');
+      }
+      await shell.submit('storage buckets list');
+      const end = shell.rows().slice(1, 6);
+      expect(shell.screen()).toMatch(/acme-assets\s+US/);
+
+      await shell.press(wheel('up', 20, 5), wheel('up', 20, 5));
+      const read = shell.rows().slice(1, 6);
+      expect(read, 'the notches moved the transcript').not.toEqual(end);
+      // paused, so output arriving while the reader is up does not pull them down
+      await shell.submit('config list');
+      expect(
+        shell
+          .rows()
+          .slice(1, 6)
+          .map((row) => row.slice(0, -1))
+      ).toEqual(read.map((row) => row.slice(0, -1)));
+
+      for (let i = 0; i < 20 && !/acme-assets\s+US/.test(shell.screen()); i++) {
+        await shell.press(wheel('down', 20, 5));
+      }
+      expect(shell.screen(), 'the end again').toMatch(/acme-assets\s+US/);
     });
 
     it('should type a `q` into the line, where it is a letter', async () => {

@@ -10,11 +10,16 @@ bubble grows on screen as it is written.
 $ pnpm build
 $ pnpm start        # the JSX twin, built by sigil build
 $ pnpm start:ui     # the ui-tag twin, run by plain node
+$ pnpm start --mouse   # the wheel scrolls the transcript
 ```
 
 Run these from this directory. Leave with `/exit`, or Ctrl-D on an empty line, which
 end with 0, or with Ctrl-C, which ends with 130. `q` is a letter here. Without a
 terminal on both ends, `runApp()` refuses: one line on stderr, and exit 1.
+
+The mouse is off unless you pass `--mouse`. While a terminal reports the mouse to an
+app, it stops doing its own text selection, and copying a reply out of a conversation
+is half of why you keep one.
 
 ## Try
 
@@ -46,7 +51,8 @@ words in your message and nothing else.
 - **The transcript follows the end** while you are at the bottom. PageUp reads back
   and it stops following, so what you are reading stays where it is while the reply
   fills in below it, and the header says `scrolled up`. PageDown to the end follows
-  again, and so does sending a message.
+  again, and so does sending a message. With `--mouse`, the wheel over the transcript
+  does the same: a notch up stops it following and a notch down to the end resumes.
 - **A message sent while a reply is arriving** is shown at once and answered when that
   reply has finished. **Escape** stops the reply that is arriving, and the next
   message waiting is answered.
@@ -78,6 +84,7 @@ words in your message and nothing else.
 | Tab              | Complete a command, or a model after `/model`    |
 | Escape           | Stop the reply that is arriving                  |
 | PageUp, PageDown | Scroll the transcript                            |
+| Wheel            | Scroll the transcript, with `--mouse`            |
 | Ctrl-D           | On an empty line, leave                          |
 | Ctrl-C           | Leave, with 130                                  |
 
