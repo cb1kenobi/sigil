@@ -599,11 +599,16 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
   const noteWidths = (columns: readonly Spec<T>[], cells: readonly TableCell[]): void => {
     for (const [n, spec] of columns.entries()) {
       const at = layout.shown[n] as number;
-      if (
-        spec.column.width === undefined &&
-        (cells[n] as TableCell).width > (widest[at] as number)
-      ) {
-        widest[at] = (cells[n] as TableCell).width;
+      if (spec.column.width !== undefined) {
+        continue;
+      }
+      // held capped, as `measure()` holds it: a cell past `maxWidth` changes nothing,
+      // and writing for it would lay out again for no width at all
+      const { maxWidth } = spec.column;
+      const width = (cells[n] as TableCell).width;
+      const held = maxWidth !== undefined && maxWidth > 0 ? Math.min(width, maxWidth) : width;
+      if (held > (widest[at] as number)) {
+        widest[at] = held;
         untrack(() => grew.set(grew.get() + 1));
       }
     }

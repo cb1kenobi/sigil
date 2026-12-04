@@ -15767,7 +15767,16 @@ the probes and the sabotage pass are in
     writes a signal and an effect lays out at the next flush: a row drawn wider than
     its column is clipped for one flush and then the column grows. That is the
     answer for a wheel scroll, a taller terminal, a `reveal()`, and a reading that
-    arrives before the first layout, where there is no view to measure.
+    arrives before the first layout, where there is no view to measure. **A one-shot
+    render has no next flush**: `renderToString()` of a table whose rows were
+    replaced by wider ones before it was ever laid out keeps the ellipsis, where the
+    identity `WeakSet` measured every replaced object. A printed table is built from
+    its rows and not replaced under itself, so that is the cost of the rule. The write
+    is a State's, so it is also refused inside a `Computed`, as `relayout()`'s
+    `digits` write already was on a narrow table; `noteWidths()` holds the width
+    capped by `maxWidth`, so a capped column neither writes for a cell past its cap
+    nor adds to that. The call in `updateRow` is belt and braces: it fires only when
+    two changes land with no layout between them, and no test of its own reaches it.
   - **What `measure()` reads as the view can be the wrong one, and that is why the
     net is there.** It runs in an effect before the list reacts to the same change,
     so the scroll offset it reads is the one from before a re-sort or a page turn
