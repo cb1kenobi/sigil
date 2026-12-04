@@ -112,9 +112,9 @@ export interface CommandLineOutput {
 /** What a line came to: the exit code, and what the command that ran returned. */
 export interface CommandLineResult {
   /**
-   * The exit code the line left: the one its own `main()` set -- a rendered error's, or
-   * help's -- and otherwise what `process.exitCode` said when `main()` returned, which
-   * is where a command that wrote it itself shows up (SIG-772).
+   * The exit code the line left: what `process.exitCode` said when `main()` returned, or
+   * where other lines were running and touched it, the one its own `main()` set -- a
+   * rendered error's, or help's (SIG-772).
    */
   readonly exitCode: number;
   /**
@@ -202,9 +202,9 @@ export interface CommandLine {
    * ended the app while the command went on stays the process's exit whatever the
    * command did. A code a host sets while a line runs and the session goes on is not
    * told apart from the line's own, and is put back over. The code it resolves with is
-   * the line's own beside what the command returned (SIG-751): the one its `main()` set
-   * for it, so a line that fails while others run keeps its code (SIG-772), and where
-   * `main()` set none, what `process.exitCode` said when it returned. Rejects only where `main()` does, which is where
+   * the line's own beside what the command returned (SIG-751): what `process.exitCode`
+   * said when `main()` returned, except that where other lines ran meanwhile it is the one
+   * its `main()` set for it, so a line that fails while others run keeps its code (SIG-772). Rejects only where `main()` does, which is where
    * `errorHandler` is `false` or a handler of the app's throws.
    *
    * @param line - The line.
@@ -350,19 +350,27 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
       const id = ++tick;
       /** The last code `main()` set for this call -- its error handler's or its help's -- if it set one. */
       let reported: number | undefined;
+      /** The value of `tick` when it did, so a later touch of the shared code by another line shows. */
+      let stamp = 0;
+      /** Set once the line is over, so work it left behind cannot report into it. */
+      let over = false;
       /**
-       * The code this line left. What its own `main()` set where it set one; otherwise the
-       * process's, which is the shared one, so it is not read as this line's when it is
-       * what another line's `main()` wrote after this one began (SIG-772). A command
-       * that wrote the process's code itself is read as its own, except for writing the
-       * very value another line reported meanwhile, which is not told apart from it.
+       * The code this line left (SIG-772). Where its own `main()` set one and another line
+       * has touched the shared code since -- started, reported or finished, each of which
+       * writes it -- that one, because the process's no longer says. Where none has, the
+       * process's code is the later word, so a command that nested a `main()`, handled
+       * its failure and set a code of its own is read as it always was. And where
+       * `main()` set none, the process's, which is not read as this line's when it is what
+       * another line's `main()` wrote after this one began; a command that wrote the very
+       * value another line reported meanwhile is not told apart from it.
        */
       const left = (): number => {
-        if (reported !== undefined) {
+        if (reported !== undefined && tick !== stamp) {
           return reported;
         }
         const shared = codeOf(process.exitCode);
-        return latest !== undefined &&
+        return reported === undefined &&
+          latest !== undefined &&
           latest.line !== id &&
           latest.at > id &&
           latest.code === shared
@@ -373,8 +381,11 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
       try {
         await withExitReport(
           (code) => {
-            reported = code;
-            latest = { at: ++tick, code, line: id };
+            if (!over) {
+              reported = code;
+              latest = { at: ++tick, code, line: id };
+              stamp = tick;
+            }
           },
           () =>
             main({
@@ -400,6 +411,13 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
         last = left();
         throw error;
       } finally {
+        over = true;
+        // this line's write to the shared code is over, and what is there afterwards, equal
+        // or not, is somebody else's
+        tick++;
+        if (latest?.line === id) {
+          latest = undefined;
+        }
         // a session ended while a line ran has a host that has said what the
         // process exits with, and this is the later write than the line's own
         if (--running === 0) {

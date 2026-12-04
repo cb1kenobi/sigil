@@ -19108,8 +19108,8 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   after `main()` returned, and every line shares it: two failing lines released in one
   tick each wrote their code before either read, so the first resolved with the second's,
   and a line finishing just after a failure cleared it first. `main()` still resolves with
-  `undefined` and still sets `process.exitCode`; what changed is that the two places it
-  chooses a code itself -- `errorHandler()` and the help screen -- write it through
+  `undefined` and still sets `process.exitCode`; what changed is that the places it
+  chooses a code itself -- `errorHandler()`, the help screen and the completion installer -- write it through
   `setRunExitCode()` in `src/output.ts`, which sets the process's code as ever and then
   tells whoever opened a slot for it. `run()` opens one with `withExitReport()` from
   `src/run-output.ts` around its `main()`, which is the same `AsyncLocalStorage` slot as
@@ -19122,19 +19122,34 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   needs nothing from `AppOptions`. The report is a no-op where nothing opened a slot, so an
   app that never asks pays a lookup of `globalThis`.
 
-  `run()` resolves with the reported code where there is one, and otherwise falls back to
-  the process's, as it did. **What is not reported is the limit that remains:** a
-  command that writes `process.exitCode` itself, a custom `errorHandler` function that
-  does, and a rejection under `errorHandler: false` are the process's code and not the
-  line's, so they are read back reliably only for a line running alone. The fallback is
+  `run()` resolves with the reported code **only where another line has touched the shared
+  code since** -- started, reported or finished, each of which writes it, counted in one
+  `tick` stamped at the report. Where none has, the process's code is the later word and
+  is read, as it always was: a command that nested a `main()`, handled its failure and
+  set a code of its own is that code, and a custom handler that calls the exported
+  `errorHandler()` and then sets its own is too. Reading the report unconditionally was
+  the first version and review round 1 found it wrong for a line running alone, in four
+  shapes, because a report is not the last write. A report from work a line left behind
+  after it finished is ignored.
+
+  **What is not reported is the limit that remains:** a command that writes
+  `process.exitCode` itself, a custom `errorHandler` function that does, and a rejection
+  under `errorHandler: false` are the process's code and not the line's, so they are read
+  back reliably only for a line running alone -- and `main()` reports the codes it chooses
+  itself (the error handler's, help's, and the completion installer's). The fallback is
   not read as a line's own when another line's `main()` reported after this one began and
   the process still holds exactly that value, so a line that succeeds does not inherit the
-  failure of one finishing beside it; a command that wrote the very same value itself
-  in that window is not told apart from it and reads as `0`. `lastExitCode` is still the
-  code of whichever line finished last. Sabotaged: reports dropped fails the two ordering
-  tests and the keep-the-failure one, and the attribution of a foreign report removed fails
-  the keep-the-failure one alone. The root `AGENTS.md`'s "`main()` handles errors instead of rejecting" is
-  untouched, which is the point of the channel.
+  failure of one finishing beside it. The reporting line drops that record when it
+  finishes, because its `finally` has cleared the shared code and an equal value after it
+  is somebody else's -- without that a long command that set `1` itself read as success
+  after any unrelated failure during it. A command that wrote the very same value another
+  line reported inside that window is not told apart from it and reads as `0`.
+  `lastExitCode` is still the code of whichever line finished last. Sabotaged: reports
+  dropped fails the two ordering tests and the keep-the-failure one; the attribution of a
+  foreign report removed fails the keep-the-failure one alone; reading the report
+  unconditionally fails the nested-`main()` one; keeping the record after the line ends
+  fails the success-after-a-failure one. The root `AGENTS.md`'s "`main()` handles errors
+  instead of rejecting" is untouched, which is the point of the channel.
 
 - **`run()` resolves with `{ exitCode, format, value }`, and the value is what the
   command's `run()` returned (SIG-751).** A host that wants to draw what a command

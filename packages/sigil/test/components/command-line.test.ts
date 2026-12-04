@@ -405,6 +405,37 @@ describe('commandLine()', () => {
                 });
               },
             },
+            // waits, then writes the process's code itself and returns
+            setcode: {
+              args: ['<name>', '<code>'],
+              async run(state: ParseState): Promise<void> {
+                await new Promise<void>((resolve) => gates.set(String(state.argv.name), resolve));
+                process.exitCode = Number(state.argv.code);
+              },
+            },
+            // runs a nested main() that fails, handles it, then sets a code of its own
+            nested: {
+              args: ['<code>'],
+              async run(state: ParseState): Promise<void> {
+                await main({
+                  argv: ['inner'],
+                  schema: {
+                    commands: {
+                      inner: {
+                        run(): void {
+                          throw new CLIError('inner failed');
+                        },
+                      },
+                    },
+                    completion: false,
+                    name: 'inner',
+                    schema: false,
+                  },
+                  stderr: sink(),
+                });
+                process.exitCode = Number(state.argv.code);
+              },
+            },
             hold: {
               args: ['<name>'],
               async run(state: ParseState): Promise<void> {
@@ -496,6 +527,30 @@ describe('commandLine()', () => {
         expect(bad.exitCode).toBe(4);
         // and the line that did not fail is not given the one that did
         expect(good.exitCode).toBe(0);
+      });
+
+      it('should read a code a command wrote after a nested main() failed, for a line running alone', async () => {
+        const { schema } = gated();
+        const line = await commandLine({ schema });
+
+        expect((await line.run('nested 9')).exitCode).toBe(9);
+        // and one that recovered to success
+        expect((await line.run('nested 0')).exitCode).toBe(0);
+      });
+
+      it("should not read a failure that finished during a line as the line's own success", async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        const slow = line.run('setcode a 1');
+        await settle();
+        const failing = line.run('die b 1', { stderr: sink() });
+        await settle();
+        release('b');
+        expect((await failing).exitCode).toBe(1);
+        // the failure is over and cleared the shared code, so a 1 now is the slow line's own
+        release('a');
+
+        expect((await slow).exitCode).toBe(1);
       });
 
       it('should still read a code a command wrote to the process itself, with no other line failing', async () => {

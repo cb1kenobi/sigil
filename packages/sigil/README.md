@@ -4537,7 +4537,8 @@ where it was. Each line resolves with **its own** code where its `main()` chose 
 rendered error's, or help's -- however many others are running and in whichever order they
 finish. What `main()` does not choose is the one limit: a command that writes
 `process.exitCode` itself is writing a value every running line shares, so a code it sets
-that way is read back reliably only when it is the one line running. `end(code)` throws a
+that way is read back reliably only when it is the one line running. A line running alone
+reads the process's code as ever. `end(code)` throws a
 `TypeError` for a code that is not an integer, and so does `app.exit(code)`, so
 `app.exited.then((code) => line.end(code))` never hands `end()` a code it refuses.
 
