@@ -256,6 +256,29 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   every other number, an omitted one included (it reads as `0`), **including a mode that is accepted and ignored**, since a
   program that sees `2` there would assume what it set took effect. The two ANSI modes
   it implements, 4 and 20, answer the same way.
+- **A selection over a terminal view is dropped when the view moves, which `TerminalView`
+  says through `scrollTo()` (SIG-883).** The view is a `raw` that draws rows of the
+  emulator, so nothing about it scrolls and a wheel notch into history left the highlight
+  on cells that held other rows -- as did output that scrolled the live screen. The
+  renderer clears a selection on the mark `Element.scrollTo()` records, so the view hands
+  it its **place in the stream**: `emulator.scrolled - min(back, scrollbackLength)`, the
+  index of the row at the top of the view counted from the oldest row ever scrolled off.
+  One number covers every way the view moves, and the case that must not clear falls out
+  of it -- a view held back on old rows has `back` grown by exactly what scrolled off, so its
+  place does not change and a selection over it stands. It is told wherever `back` is written -- the wheel, a page key, typing, a paste -- and
+  on every emulator change, and once at construction so that the first real value is not
+  a move from `undefined`.
+
+  **What it does not hear, deliberately.** `scrolled` counts rows that went into
+  history, which is the main screen with a scrollback and a region starting at the top.
+  A program that scrolls inside a region, or on the alternate screen, or with the
+  scrollback off, is _redrawing_, and the view cannot tell that from a program writing
+  new text in place; the highlight stays over the cells and the text beneath it is
+  whatever the program drew, which is the rule for any text that changes in place. A
+  full-screen program's output is not a scroll the view performed. A follower that
+  appends clears a selection over it on every line, as the renderer's rule already
+  says of a log that follows its tail. See `a selection over a terminal view` in
+  `test/components/selection-under-movement.test.ts`.
 
 ### The Kitty keyboard protocol, as the child's side of it (SIG-829, SIG-867)
 

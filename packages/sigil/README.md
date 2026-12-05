@@ -8813,8 +8813,9 @@ Five things about it that are decisions rather than gaps:
   a key or a dragged thumb that moves the text under them would leave the highlight
   marking text nobody dragged over. A box that scrolls and overlaps the selection
   drops it, which is what many terminals do when their own screen scrolls; a box that
-  does not overlap it leaves it alone. A log that follows its tail therefore clears a
-  selection over it on every append. `copyOnRelease` copies what is selected at the
+  does not overlap it leaves it alone. A terminal view and a text area draw their own
+  window rather than scrolling a box, and say the same when it moves. A log that follows
+  its tail therefore clears a selection over it on every append. `copyOnRelease` copies what is selected at the
   release, so a drag released just after an append, with no motion in between, copies
   nothing.
 

@@ -16742,6 +16742,46 @@ was reached, the measurements and the sabotage pass are in
   a scroll bar; indenting a selection with Tab; an incremental highlight for
   Markdown (SIG-382 and SIG-848 did the rest); and `multiline()` onto the element.
 
+- **A selection over a component that moves its own content (SIG-883).** The renderer drops
+  a selection when a box under it scrolls, and hears it through `Element.scrollTo()`'s mark
+  (SIG-875, under "A scroll under a selection clears it" in `src/input/AGENTS.md`). A
+  component that draws a window of something longer without a scroll box never calls it,
+  so each was probed -- select, move the content, ask whether the highlight stood over
+  other text -- and the answer is per component:
+  - **`TextArea` says it**, because it keeps `top` and `left` itself and its `raw` layers
+    draw them. `redraw()` is the one place every change to the caret, the text and the
+    view comes through, so it works out the frame there -- memoized on the version it just
+    bumped, so the paint reuses it -- and calls `textLayer.scrollTo(left, top)` if either
+    moved: a wheel notch, a page key, and the caret walking off an edge all arrive. It
+    does not call it before the first layout (nothing has been painted, so nothing is
+    selected) and not when the pair is unchanged, so typing within the window clears
+    nothing. An insertion that pushes the lines below it down is an edit rather than a
+    scroll and stays out, which is the rule for any text that changes in place.
+  - **`TerminalView`** is recorded in `src/vt/AGENTS.md`.
+  - **`Pager`, `ListView`, `DiffView`, `MarkdownViewer`, the `Repl` field and `Menu`** are
+    a `ScrollBox` underneath, and every one of their moves is a `viewport.scrollTo()`:
+    probed with a key past the window and with an appended line on a following pager, both
+    clear. Pinned in `test/components/selection-under-movement.test.ts` so that one
+    mark stays the whole answer, with no second one beside it.
+  - **A list that swaps its rows in place does not clear**, and that is the rule rather than a
+    gap: `ListView` over a `State` of items whose text is replaced, and a pager whose
+    `filter()` hides lines, change the text under the cells the way a clock or a spinner
+    does. The renderer answers a scroll and only a scroll -- answering every update would
+    clear a selection on each tick of anything on screen -- and the cells a selection
+    stands on are the ones the user dragged over, whatever they now say. Pinned by
+    `should be kept when a list swaps its items in place`.
+  - **The prompts and pickers that slide a `listWindow()`** -- `select`, `multiselect`,
+    `autocomplete`, `path`, `file-picker`, `palette`, `sort`, `tree`, `group-multiselect`,
+    the `Repl` completion list and `select-row` -- are left alone, and so are `TextField`'s
+    and the number prompt's sideways offsets. Each of them rebuilds its whole row set from a
+    key the person just pressed to _answer_ it: a palette re-ranks and an autocomplete
+    re-filters on every keystroke, so the text under a highlight changes with every key
+    and not only when the window slides, and a mark on the slide would fix one of several
+    ways the same highlight goes stale. They are also a handful of rows long, owned by a
+    prompt that is removed when it is answered. Not probed one by one, on that reading;
+    the case that would change it is a picker an app keeps on screen while the person
+    reads, and `ListView` is the component for that and says it.
+
 ### Syntax highlighting: a lexer per language, and one seam for four components (SIG-289)
 
 `src/components/highlight.ts`, published as `@ttylabs/sigil/components/highlight`:

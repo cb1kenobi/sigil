@@ -1008,6 +1008,18 @@ export function TextArea(props: TextAreaProps = {}): Element {
     for (const layer of tokenLayers.values()) {
       layer.invalidatePaint();
     }
+    // where the text now starts on screen, said before the frame rather than found in it: a
+    // selection the renderer holds hears a scroll through the element that scrolled, and
+    // this draws its own rows, so nothing else would tell it the text under it moved. Not
+    // before a layout -- nothing has been painted, so nothing is under a selection --
+    // and `frame()` is memoized on the version this just bumped, so the paint reuses it
+    if (textLayer.box) {
+      frame();
+      const was = textLayer.scroll ?? { x: 0, y: 0 };
+      if (was.x !== left || was.y !== top) {
+        textLayer.scrollTo(left, top);
+      }
+    }
     // every change to the caret comes through here -- a key, an edit, the mouse, a
     // write the app made -- so this is the one place it is said
     publish();

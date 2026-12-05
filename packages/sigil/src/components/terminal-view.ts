@@ -218,6 +218,7 @@ export function TerminalView(props: TerminalViewProps): Element {
         back.set(Math.min(emulator.scrollbackLength, Math.max(0, offset + (now - history))));
       }
       history = now;
+      moved();
       // a program in the middle of a frame (synchronized output) has the view
       // hold the repaint until it says the frame is whole, or until the timeout
       // says it is not going to
@@ -326,9 +327,37 @@ export function TerminalView(props: TerminalViewProps): Element {
     return false;
   };
 
+  /**
+   * Tells the element where the view is in the stream, which is what a selection over it hears.
+   *
+   * The element is a `raw` and draws its own rows, so nothing about it ever scrolls and
+   * nothing would say that the text under a selection moved. `scrollTo()` is the one
+   * writer of the mark the renderer clears a selection on, so the view's place goes
+   * through it: the rows that have gone into history, less how far back it is looking.
+   * Reading history moves it, and so does output reaching a view that follows the live
+   * screen -- while a view held back on old rows has its offset grown by exactly what
+   * arrived, which leaves the place where it was and the selection with it.
+   */
+  function moved(): void {
+    const looking = Math.min(
+      untrack(() => back.get()),
+      emulator.scrollbackLength
+    );
+    element.scrollTo(0, emulator.scrolled - looking);
+  }
+
+  /** Looks `rows` back from the live screen, and says so. */
+  function look(rows: number): void {
+    back.set(rows);
+    moved();
+  }
+
+  // the place it starts at is not a move: the element is not in a tree yet, so this records nothing
+  moved();
+
   /** Scrolls the history by rows, clamped to what there is. */
   const scrollBy = (rows: number): void => {
-    back.set(Math.min(emulator.scrollbackLength, Math.max(0, untrack(() => back.get()) + rows)));
+    look(Math.min(emulator.scrollbackLength, Math.max(0, untrack(() => back.get()) + rows)));
   };
 
   const input = props.onInput;
@@ -355,7 +384,7 @@ export function TerminalView(props: TerminalViewProps): Element {
     event.stop();
     // typing takes the view back to the live screen, which is where it is going
     if (untrack(() => back.get()) !== 0) {
-      back.set(0);
+      look(0);
     }
     if (data !== '') {
       input(data);
@@ -367,7 +396,7 @@ export function TerminalView(props: TerminalViewProps): Element {
       return;
     }
     event.stop();
-    back.set(0);
+    look(0);
     input(encodePaste(event.text, emulator.modes));
   };
 
