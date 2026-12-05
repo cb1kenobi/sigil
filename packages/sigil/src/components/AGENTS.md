@@ -13989,9 +13989,17 @@ there is the bars, which are drawn on every line.
   `markdown.test.ts`, `highlight.test.ts` (3 times the factor), `input.test.ts`,
   `invalidate.test.ts`, `chart.test.ts` (4) and `choice-window.test.ts` (16). The
   seven-stalled-runs control is `on a runner that stalls the large side in every one
-  of seven runs` in `growth.test.ts`: the stall is thirty milliseconds on the
-  clock being read, in the first seven runs and not after, so the call without a
-  `limit` reads it as growth and the call with one reads past it.
+  of seven runs` in `growth.test.ts`: the stall is thirty milliseconds, in the
+  first seven runs and not after, so the call without a `limit` reads it as growth
+  and the call with one reads past it. It is a stall on a fake clock that a read
+  advances by what it costs, and it was a spin on the real one until SIG-874: under
+  a parallel run the small side was slow as well, so the ratio came out at 11.9 and
+  12.2 against 24 with the stall in place, on two CI jobs and on most of a batch of
+  local runs. No ratio asserted there depends on how fast the machine is
+  now. What is left of real time is `EXTRA_MS`, which is counted on the wall clock
+  and which the two `limit` tests have to finish their eighth run inside: they take
+  a millisecond or two against two seconds of budget. The quadratic read with a
+  `limit`, beside them, is 64 against 24 on a clock that cannot make it smaller.
 
 - **The read count is sized after a warm-up read and sized again by a batch that
   does not fill the span, because one cold read decided it (SIG-727).**
