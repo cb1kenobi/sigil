@@ -719,18 +719,25 @@ grep for `new Error`.
   and now holds the code of as well. The sites in `packages/cli/src/template/emit.ts`
   that restate a runtime refusal (an unknown element, `ref`, a handler, a `raw`
   without its callbacks) take the runtime's code for the same reason. The error the
-  build throws is a report to the person running it and has a `code` of its own
-  or none, so it gets none: a `SIGIL_` code is on the failure's **message**, where
-  `[CODE] sentence` and the guide's line are what the build prints.
-- **The build prints the guide's line, and escapes the rest.** `failureAt()` escaped
-  a whole message (SIG-412), which wrote the newline `diagnostic()` puts before the
-  guide as `\x0A` -- the guide drawn as part of the sentence. `escapeMessage()`
-  sets that last line aside by its shape (`\nSee <path>#<anchor>`, a character
-  class that holds nothing a terminal runs) and escapes everything before it, so a
-  value a template echoes is still escaped and the line the helper wrote is a line.
-  It asks only of an error that has a string `code`. Pinned by `should keep a
-  refusal's code and guide line` in `test/build/compile-templates.test.ts`, which
-  fails when the message is escaped whole.
+  build throws is a report to the person running it, and a `CLIError` never carries
+  a `SIGIL_` code, so it has none: the code is in the failure's **message**, as
+  `[CODE] sentence`.
+- **The build prints the code and not the guide's line, because a diagnostic is one
+  line.** `failureAt()` escaped a whole message (SIG-412), which wrote the newline
+  `diagnostic()` puts before the guide as `\x0A` -- the guide drawn as part of the
+  sentence -- and keeping that newline raw would have made every coded diagnostic
+  two printed lines, the second with no position, which is what `diagnostic-escape.test.ts`
+  holds a diagnostic from being (`file:line:column: severity: message` is what an
+  editor and a CI matcher read). So `escapeMessage()` sets the last line aside by
+  its shape (`\nSee <path>#<anchor>`, a character class that holds nothing a terminal
+  runs), drops it, and escapes the rest; `[CODE] sentence` is what the build
+  prints, and the code is what to look up in `docs/errors.md`. It asks only of an
+  error that has a string `code`, and nothing a template echoes can be at the end
+  of the message: the helper wrote that. Pinned by `should keep a refusal's code on
+  one line` in `test/build/compile-templates.test.ts`, which fails when the message
+  is escaped whole. The first version kept the line and was caught by the escape
+  test above.
+
 - **A test about a sentence asks for the sentence.** Seven test files compared a
   converted message exactly, or anchored a pattern at its end. `test/sentence.ts`
   strips the code in front and the guide line behind, so those tests do not change

@@ -296,10 +296,10 @@ export const view = () => ui\`<text><box /></text>\`;
       expect((thrown as TemplateCompileError).message).toContain('/app/bad.ts:3:');
     });
 
-    it("should keep a refusal's code and guide line, escape what it echoes, and carry no code of its own", () => {
+    it("should keep a refusal's code on one line, escape what it echoes, and carry no code of its own", () => {
       // a coded runtime refusal is what the build says too, so `sigil build` and an
-      // unbuilt app give one answer. The newline before the guide is the helper's
-      // own and survives, where every other control character is written out
+      // unbuilt app give one answer. A diagnostic is one line, so the guide's line
+      // is left off and the code stays in front of the sentence
       const ESC = String.fromCharCode(0x1b);
       const source = `import { ui } from '@ttylabs/sigil/template';
 
@@ -316,7 +316,8 @@ export const view = () => ui\`<box ${ESC} />\`;
       expect(failure?.message.startsWith('[SIGIL_TEMPLATE_SYNTAX] ')).toBe(true);
       expect(failure?.message).toContain('Unexpected "\\x1B"');
       expect(failure?.message).not.toContain(ESC);
-      expect(failure?.message).toMatch(/\nSee \S+#sigil_template_syntax$/);
+      expect(failure?.message).not.toContain('\n');
+      expect(failure?.message).not.toContain('See ');
       // the toolchain's own error is a report to the person running it: no code
       expect(thrown).toBeInstanceOf(CLIError);
       expect((thrown as { code?: unknown }).code).toBeUndefined();

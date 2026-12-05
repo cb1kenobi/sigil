@@ -323,25 +323,23 @@ function failureAt(file: string, template: FoundTemplate, error: Error): Templat
 const GUIDE_LINE = /\nSee [\w@./-]+#[a-z_]+$/u;
 
 /**
- * An error's message as a diagnostic carries it: escaped, except for the one
- * newline a coded error puts in front of its guide.
+ * An error's message as a diagnostic carries it: escaped, and without the guide's
+ * line a coded error ends in.
  *
- * A template's refusal can echo the author's own text, so the whole message is
- * escaped (SIG-412) -- and that makes the newline `diagnostic()` writes into a
- * coded error `\x0A`, a guide line drawn as part of the sentence. The line is the
- * one thing it wrote itself, last, so it is set aside by its shape before the rest
- * is escaped and put back after it. Nothing a template echoes can be at the end of
- * the message: the helper wrote that.
+ * A diagnostic is one line, `file:line:column: severity: message`, which is what
+ * an editor and a CI matcher read, and the line `diagnostic()` writes before its
+ * guide would be a second one with no position -- the shape SIG-412's tests hold
+ * a diagnostic from having. So the code stays, in front of the sentence, and the
+ * guide's line is set aside by its shape and dropped; the code is what to look up
+ * in `docs/errors.md`. It asks only of an error that has a string `code`.
  *
  * @param error - What reading or compiling a template threw.
- * @returns The message, safe to print.
+ * @returns The message, safe to print, on one line.
  */
 function escapeMessage(error: Error): string {
-  const guide =
-    typeof (error as { code?: unknown }).code === 'string' ? GUIDE_LINE.exec(error.message) : null;
-  return guide
-    ? escapeControls(error.message.slice(0, guide.index)) + guide[0]
-    : escapeControls(error.message);
+  const coded = typeof (error as { code?: unknown }).code === 'string';
+  const guide = coded ? GUIDE_LINE.exec(error.message) : null;
+  return escapeControls(guide ? error.message.slice(0, guide.index) : error.message);
 }
 
 /**
