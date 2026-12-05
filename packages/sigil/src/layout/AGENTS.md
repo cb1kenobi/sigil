@@ -361,6 +361,31 @@ the entry it belongs to.
   condition names. `should keep the automatic minimum where the child declared none,
   even under a max-height` pins the decision so that it is one somebody makes.
 
+  **`ScrollBox` is a box that reports no minimum whatever its props say, and that is the
+  component's own doing.** Its host is an auto column whose one item, the row, declares
+  `min-height: 0`, so the host's minimum is nothing with or without one on the host: a
+  `max-height` alone caps it in a column, which the cloud shell's help and the modal test
+  both pass with `min-height: 0` beside it. It is written there anyway, because it is what
+  the ticket names and what reads as the contract for a plain box, and it is not load
+  bearing for this component. What is: every `ScrollBox` in an auto-height column changed,
+  capped or not, since it can now be squeezed to the room where it overflowed before. And
+  its **content wrapper is `flex-shrink: 0` now**. The comment there said one was written
+  and deleted for changing nothing, which was true while a column reported its children's
+  content as its least: that over-report is what held the wrapper at the content's height.
+  A column of boxes that declare `min-height: 0` -- every `Panel`, a scroll box inside the
+  box -- reports nothing, and a scroll box over three panels drew each as one row with
+  `scrollRange` at zero. Found by review, not by the suite, since no scroll box in the
+  repository holds one. `should clip content made of boxes that may shrink` is the guard
+  and fails with the declaration gone.
+
+  **A wrapping column is the one place the new minimum trades one overflow for another.**
+  `flex-wrap: wrap` on an auto-height column is measured as never wrapping (a column's
+  main axis is its height, which the measure is never told), so its minimum is the sum
+  and a parent shorter than the content squeezes it to that sum, which the placement then
+  wraps into a second line outside the box. It used to stay at its content's height and
+  overflow its parent vertically. Neither is right and the cause is the measure's, which
+  has no height to wrap against; it is left alone.
+
   What moves is measured against the engine on `main` over the fuzzer's trees: 200
   seeds, 100 trees and the seven sizes, 140,000 layouts. **12,152 of them differ in
   some box**, which is a lot and is the honest size of "every column's minimum": 3,820

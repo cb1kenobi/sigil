@@ -2119,3 +2119,27 @@ describe('a scroll box past the end of its content (SIG-750)', () => {
     });
   });
 });
+
+describe('a scroll box whose content says min-height: 0 (SIG-891)', () => {
+  it('should clip content made of boxes that may shrink, rather than squeezing it to the viewport', () => {
+    // a `Panel` -- and a scroll box inside one -- declares `min-height: 0`, which a
+    // column's minimum now honours. The content wrapper used to be held at the
+    // height of what is inside it by that column's over-reported minimum, so
+    // with it gone every section was squeezed to one row and nothing scrolled
+    const section = (name: string): Element =>
+      box(
+        { 'flex-direction': 'column', 'min-height': 0 },
+        ...Array.from({ length: 4 }, (_, i) => text(`${name}${i}`, { 'white-space': 'nowrap' }))
+      );
+    const view = ScrollBox({
+      children: () => box({ 'flex-direction': 'column' }, section('a'), section('b'), section('c')),
+      props: { height: 6, width: 12 },
+    });
+    lay(view, 12, 6);
+
+    expect(scrollRange(viewportIn(view))).toEqual({ x: 0, y: 6 });
+    expect(
+      strip(renderToLines(view, { colorLevel: 0, height: 6, width: 12 }).join('\n'))
+    ).toContain('a3');
+  });
+});

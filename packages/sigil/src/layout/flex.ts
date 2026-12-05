@@ -1618,7 +1618,7 @@ function maxContentMain(item: Item, axis: Axis): number {
  * to it: `minimumTotal()` is the sum, and takes the fraction a factor below one
  * hands back into account.
  *
- * Only a nowrap row sums it, and it is what keeps SIG-126 from being half fixed:
+ * A nowrap row sums it, and so does a column (SIG-891), and it is what keeps SIG-126 from being half fixed:
  * a minimum that took every item's clamped floor would report zero for a
  * `flex-shrink: 0` child, which squeezes the row back to nothing and draws that
  * child outside it -- the defect the width fix is for, arriving through the

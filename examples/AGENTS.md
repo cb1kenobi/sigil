@@ -2229,8 +2229,8 @@ layout places as well -- and it held without a change to `Repl`.
   child declared `min-height: 0` and a `max-height` (measured: a panel of 22 rows around a
   scroll box capped at 8) -- the engine's, which SIG-891 corrected, so the count of the
   help's rows and the second drawing of the tree it needed are gone. Followed on a
-  resize like the width. Below 9 rows the dialog is
-  taller than the screen, which is the minimum's doing and not a measure of anything. Tests are under `the help behind F1` in
+  resize like the width. Below 9 rows the cap is
+  held at `HELP_MIN_HEIGHT`, and what the dialog does on a screen shorter than that is not measured. Tests are under `the help behind F1` in
   `test/app.test.ts`: the dialog's width read off its border at 44, 60 and 80 columns, text
   that is cut at 44 with the old fixed width, the limit at 160, the height read off the
   same border at 16, 20, 22, 34 and 74 rows, a short help (`compute`) as tall as itself at 24

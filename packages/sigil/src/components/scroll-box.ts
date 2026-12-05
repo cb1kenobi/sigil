@@ -709,15 +709,15 @@ export function ScrollBox(props: ScrollBoxProps): Element {
 
   const content = box({
     class: 'sigil-scroll-content',
-    // no `flex-shrink: 0`, and one was written here and deleted for failing its
-    // sabotage. It reads as the declaration that makes the content overflow --
-    // `flex-shrink` defaults to 1, so the wrapper really is squeezed to the room
-    // there is -- and it changes nothing, because what bounds the scroll is the
-    // *extent* of what is inside the wrapper rather than the wrapper's own box.
-    // A squeezed wrapper is one its children overflow, and they are drawn,
-    // scrolled and counted exactly as before: measured, the demo's output is
-    // byte for byte the same with it and without
-    //
+    // held at the height of what is inside it, so that a viewport shorter than the
+    // content clips it rather than squeezing it. It was left to shrink for as long as
+    // a column reported its children's content as the least it could be, which kept
+    // what was inside from going under it; a column of boxes that say
+    // `min-height: 0` (every `Panel`, a scroll box inside this one) reports nothing now,
+    // and the wrapper and then the column were crushed to the viewport -- nothing
+    // scrolled and every panel was one row (SIG-891). The scroll is bounded by the
+    // extent of what is inside, which this leaves exactly as it was
+    'flex-shrink': 0,
     // its cross size is its own only where the cross axis scrolls too: stretched
     // is what rows want, so that a highlight fills the width
     ...(horizontal ? { 'align-self': 'flex-start' } : {}),
