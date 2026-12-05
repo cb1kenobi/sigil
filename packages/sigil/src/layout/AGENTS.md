@@ -394,13 +394,101 @@ the entry it belongs to.
   its title over its neighbour (old for a direct child, reachable through any auto-height
   wrapper now).
 
-  **A wrapping column is the one place the new minimum trades one overflow for another.**
-  `flex-wrap: wrap` on an auto-height column is measured as never wrapping (a column's
-  main axis is its height, which the measure is never told), so its minimum is the sum
-  and a parent shorter than the content squeezes it to that sum, which the placement then
-  wraps into a second line outside the box. It used to stay at its content's height and
-  overflow its parent vertically. Neither is right and the cause is the measure's, which
-  has no height to wrap against; it is left alone.
+  **A wrapping column's measure is told a height, where there is one to tell it
+  (SIG-895).** This paragraph used to say that `flex-wrap: wrap` on an auto-height
+  column was measured as never wrapping, because a column's main axis is its height
+  and the measure was never handed one, so its minimum was the sum and a parent shorter
+  than the content squeezed it to that sum and the placement wrapped it into lines the
+  measure had not asked for. That was the cause and it is closed. `MeasureAt.height` is
+  the containing block's content height where that is settled, and a column that wraps
+  breaks its items into lines against it with `wrapIntoLines()`, the function the
+  placement breaks them with.
+
+  The rule is a deliberate departure from CSS, and the more useful answer: a browser
+  resolves a flex item's main size before its cross size, so a column that wraps is not
+  widened to its lines in a row, and its content-based minimum in a column is the
+  unwrapped sum, so it overflows where this one wraps. The height a wrapping column
+  wraps against is its own where it
+  has one -- a declaration, a percentage of a settled parent, `min-height` and
+  `max-height` over either -- and otherwise **the room its parent's content box
+  offers it**, less its own margins. It is **not** a height an auto-height ancestor
+  would have: a box sized around its content has no height for that content to wrap
+  against, so `Block.availableHeight` is a declared height and nothing else in a
+  measure, and a placement's content height once the box is placed. Where there is no
+  height at all -- `layoutTree()` with none, `measureSubtree()` -- the column is one
+  line, which is overflow. A column that fits its room as one line keeps
+  what it had, the sum and the SIG-891 minimum, and that is a choice: it is what CSS
+  gives, and what holds a `flex-basis: 0` column open. Lowering the minimum to the
+  wrapping one for every column with a height (the second review tried it, and it fits a
+  five-row column beside a four-row sibling in six rows) squeezes the column and wraps
+  it into lines nothing measured -- a basis-0 column with rows to spare came out one row
+  with its second line outside its box, and a column beside a neighbour in a row drew
+  its extra lines under the neighbour -- 428 of the fuzzer's layouts worse, by a count of cells outside the parent, for 1,438
+  better, and the worse ones are the kind nobody can read. So a column that fits and
+  has a sibling needing its room overflows its parent, as on `main`, and seven rows of
+  the same column wrap and fit; `should hold a column that fits open at its sum` pins
+  the half that is kept. An out-of-flow column wraps against the height its `top` and
+  `bottom` stretch it to, where both are given and it declares no height, and against
+  the containing block's otherwise, which is the base a percentage `height` on it
+  resolves against. One inset alone leaves a room this does not take off: `top: 2` in a
+  five-row block wraps against five rows and is placed from the third, which is
+  `should wrap an out-of-flow column against the whole block where one inset is given`.
+
+  With more than one line the measure answers as the row's does, with the axes swapped:
+  the height is the longest line, the width is the lines side by side, and the minimum
+  is what the least squeezable single item can be squeezed to -- `minimumMain()`, and
+  **not** the hypothetical size the row's widest item is read at. A line of one item
+  taller than the room is held to the room, no lower than its own floor, since flexing
+  takes it back that far; reading it at the size it asked for held a column at the 26
+  rows a shrinkable item wanted in a screen of 24, and was the one regression the
+  fuzzer's shrinker found in the first version. The row's minimum is left at its widest
+  item's hypothetical size, which has the same over-statement and which nothing has
+  asked about.
+
+  What is left is the following, recorded rather than closed. **The sibling** above.
+  **A declared height that then flexes:** a `height: 3` with `flex-grow` is wrapped
+  against its three rows, measured two lines wide and placed ten tall, which is blank
+  space and not overflow. **The out-of-flow corners**, all small and none a regression
+  from `main`: with `top` and `bottom` both given and no height, a percentage
+  `min-height` or `max-height` on the box resolves against the stretched height in the
+  measure and against the block in the placement, so it is measured for more lines than
+  it is placed in and comes out wider than its content; its margins come off the room
+  in the measure and the placement ignores them, which is blank width; and a stretched
+  out-of-flow box that is not itself the wrapping column does not tell its children the
+  height, so an absolute `top: 0; bottom: 0` row around a wrapping column is measured
+  around the unwrapped column (a `height` on the row says it). **The auto-height
+  chain,** and it is recorded rather than closed. A box
+  with no height between a definite parent and the column means the measure sized the
+  box around a column it did not tell the height, and the placement then wraps the
+  column against the height the box was given: the box is as wide as one line and the
+  column is as wide as its lines. It is overflow on the cross axis, CSS has the same
+  circularity, and of the layouts the fuzzer's strict check newly reports, shrunk and
+  read by hand, the ones that were not a declared `width` too narrow for two lines
+  were exactly this. A `height` on the box in between is the way to say it, which
+  `should wrap against the height a box in between declared` pins. `Block` carries it
+  as `availableHeight` rather than reusing `height`, because `height` is also what a
+  percentage resolves against and the measure has always left that `undefined`: a
+  declared height on a box being measured gives its column a room without changing
+  the size a `50%` inside it is reported at, though a percentage `height` or limit on a
+  box is now also read against the settled height, for what it offers its own column.
+
+  The cache keys on the height only for a node that reads one, which is a wrapping
+  column and anything declaring a percentage height or a limit on one --
+  `readsHeight()`. Every other node is asked without it, so a node is not measured once
+  per height its ancestors tried.
+
+  Measured against `main` over the same trees as the SIG-891 sweep below: 200 seeds, 100
+  trees, the seven sizes, 140,000 layouts. **40,092 differ in some box, every one of
+  them in a tree holding a wrapping column** -- 82,866 of the 140,000 do, counting a
+  column with two children or more, and **none of the 57,134 without one differ**. The invariants with overflow allowed hold on all of them, 0
+  failures before and after; the strict count went from **135,442 to 135,400**, 42
+  fewer layouts reporting a box outside its parent. The layouts alone took 22.2s on `main` and 23.3s with
+  this, and 22.2s and 23.2s on a second run -- about 5 to 6%, for a second set of lines in
+  the wrapping columns that have any. Pinned by the
+  twenty-two tests under `a wrapping column wraps against the height it has`, eighteen
+  of which fail on `main` and each of which fails under a sabotage of the line it is
+  there for; the four that pass there guard what stays, which is the overflow with no
+  height, a column that fits, that column held open at its sum, and a single inset.
 
   What moves is measured against the engine on `main` over the fuzzer's trees: 200
   seeds, 100 trees and the seven sizes, 140,000 layouts. **12,152 of them differ in
@@ -566,9 +654,9 @@ the entry it belongs to.
   property that parses and does nothing is: every auto-sized wrapping box came out
   one line deep with its other lines drawn outside it, and a paragraph -- a
   wrapping row of one-word items, which is how inline styling is expressed here --
-  was the case that found it. A _row_ only: the main axis of a wrapping column is
-  its height and this function is never told one, so there is no room to pack
-  against. The smallest such a container can be on its main axis is its widest
+  was the case that found it. A _row_ here: a wrapping column packs against a height,
+  which is only sometimes known, and has its own paragraph under SIG-891 (SIG-895).
+  The smallest such a container can be on its main axis is its widest
   single item rather than the sum of them, because everything else can be pushed
   onto a line of its own.
 

@@ -2285,3 +2285,297 @@ describe("a column's automatic minimum is what the placement can squeeze its ite
     expect(measureSubtree(box({ 'flex-direction': 'column' }, capped), 20).minHeight).toBe(0);
   });
 });
+
+describe('a wrapping column wraps against the height it has (SIG-895)', () => {
+  const wrapping = { 'flex-direction': 'column', 'flex-wrap': 'wrap' } as const;
+
+  /** Five one-row, two-column texts: three to a line in a three-row room. */
+  const words = (): LayoutNode[] => Array.from({ length: 5 }, (_, i) => text(`w${i}`));
+
+  it('should be as wide as the lines it wraps into, in a row of a definite height', () => {
+    // the measure was never told the three rows its parent has, so it reported the
+    // width of one line -- two -- and the second line was drawn over the sibling
+    const tree = box({ 'flex-direction': 'row' }, box(wrapping, ...words()), box({ width: '3' }));
+    const result = layoutTree(tree, { height: 3, width: 12 });
+    const [column, sibling] = result.children;
+
+    expect(column?.box).toMatchObject({ height: 3, width: 4, x: 0 });
+    expect(sibling?.box.x).toBe(4);
+  });
+
+  it('should be as tall as the room in a column, not as tall as the sum of its items', () => {
+    // each text's automatic minimum is its one row, so a measure that took the
+    // sum held the column at five rows in a screen of three
+    const tree = box({ 'flex-direction': 'column' }, box(wrapping, ...words()));
+    const result = layoutTree(tree, { height: 3, width: 12 });
+
+    expect(result.children[0]?.box.height).toBe(3);
+    expect(result.children[0]?.children.map((child) => [child.box.x, child.box.y])).toEqual([
+      [0, 0],
+      [0, 1],
+      [0, 2],
+      [6, 0],
+      [6, 1],
+    ]);
+  });
+
+  it('should wrap against a height of its own, and report the width that makes', () => {
+    const tree = box(
+      { 'flex-direction': 'row' },
+      box({ ...wrapping, height: '3' }, ...words()),
+      box({ width: '3' })
+    );
+    const result = layoutTree(tree, { height: 8, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4 });
+    expect(result.children[1]?.box.x).toBe(4);
+  });
+
+  it('should wrap against a percentage of the parent, as it does against a cell count', () => {
+    const tree = box(
+      { 'flex-direction': 'row' },
+      box({ ...wrapping, height: '50%' }, ...words()),
+      box({ width: '3' })
+    );
+    const result = layoutTree(tree, { height: 6, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should settle the height of a wrapping column that a row does not stretch', () => {
+    // the row measures its items again at the width flexing gave them, and that
+    // second question has the height in it too: asked without one, the column
+    // came back five rows tall in a row that is three
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'row' },
+      box(wrapping, ...words())
+    );
+    const result = layoutTree(tree, { height: 3, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should wrap against the height a box in between declared', () => {
+    // an auto-height box is no height for its content to wrap against, so what
+    // reaches the column is the nearest declaration
+    const tree = box(
+      { 'flex-direction': 'row' },
+      box({ height: '3' }, box(wrapping, ...words())),
+      box({ width: '3' })
+    );
+    const result = layoutTree(tree, { height: 8, width: 12 });
+
+    expect(result.children[0]?.box.width).toBe(4);
+    expect(result.children[1]?.box.x).toBe(4);
+  });
+
+  it('should be measured again at the height it is placed at, not at the one it was first asked about', () => {
+    // the box around it is auto-height, so it is measured with no height to wrap
+    // against while the box sizes itself, and again with three once the box is
+    // placed. One answer for both is the column drawn two wide around four. The
+    // box is still two wide, which is the overflow there is no height to avoid:
+    // nothing told the box what its content would wrap to
+    const tree = box({ 'flex-direction': 'row' }, box({}, box(wrapping, ...words())));
+    const result = layoutTree(tree, { height: 3, width: 12 });
+
+    expect(result.children[0]?.children[0]?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should report the minimum that wrapping gives it to a row that declares a height', () => {
+    // squeezed to two rows, a declared three-row box may go as short as its column
+    // can wrap to: one row. The minimum it reported was the column's sum, five, held
+    // to the three it declares
+    const tree = box(
+      { 'flex-direction': 'column' },
+      box({ 'flex-direction': 'row', height: '3' }, box(wrapping, ...words()))
+    );
+    const result = layoutTree(tree, { height: 2, width: 12 });
+
+    expect(result.children[0]?.box.height).toBe(2);
+  });
+
+  it('should wrap against the room its own margins leave', () => {
+    const tree = box(
+      { 'flex-direction': 'row' },
+      box({ ...wrapping, 'margin-bottom': '1', 'margin-top': '1' }, ...words())
+    );
+    const result = layoutTree(tree, { height: 5, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4, y: 1 });
+  });
+
+  it('should respect its own max-height as the height it wraps at', () => {
+    const tree = box(
+      { 'flex-direction': 'row' },
+      box({ ...wrapping, 'max-height': '2' }, ...words()),
+      box({ width: '3' })
+    );
+    const result = layoutTree(tree, { height: 8, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 2, width: 6 });
+  });
+
+  it('should overflow where nothing is settled, which is what CSS does', () => {
+    // no height handed to `layoutTree()`, and none declared: there is nothing to
+    // wrap against, so it is one line of five, and the width is one line's
+    const tree = box({ 'flex-direction': 'row' }, box(wrapping, ...words()));
+    const result = layoutTree(tree, { width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2 });
+    expect(measureSubtree(box(wrapping, ...words()), 12)).toMatchObject({ height: 5, width: 2 });
+  });
+
+  it('should be squeezable to its tallest item, where a single item can shrink to the room', () => {
+    // the item asks for 26 rows and can give up to 13 of them, so it is a line of
+    // its own that the placement squeezes to the room. Reporting the 26 held the
+    // column past the 24 it had
+    const tall = box(
+      { 'flex-direction': 'column' },
+      box({ height: '13' }),
+      box({ 'min-height': '13' })
+    );
+    const tree = box({ 'flex-direction': 'column' }, box(wrapping, box({}), tall));
+    const result = layoutTree(tree, { height: 24, width: 20 });
+
+    expect(result.children[0]?.box.height).toBe(24);
+    // and in a row that does not stretch it, the height it reports is the 24 it can
+    // be given rather than the 26 it asked for, no lower than the 13 it cannot be
+    // squeezed past
+    const aside = layoutTree(
+      box({ 'align-items': 'flex-start', 'flex-direction': 'row' }, box(wrapping, box({}), tall)),
+      { height: 24, width: 20 }
+    );
+    expect(aside.children[0]?.box.height).toBe(24);
+  });
+
+  it('should hold a column that fits open at its sum, which is what a basis of nothing is held by', () => {
+    // squeezed to one row it would wrap into lines the column's width never counted,
+    // and its second line would be drawn outside it: a column that fits has no reason
+    // to give up the minimum SIG-891 gave it
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'column' },
+      box({ ...wrapping, 'flex-basis': '0' }, text('one'), text('two')),
+      text('below')
+    );
+    const result = layoutTree(tree, { height: 8, width: 20 });
+    const [column] = result.children;
+
+    expect(column?.box).toMatchObject({ height: 2, width: 3 });
+  });
+
+  it('should wrap an out-of-flow column against the height its top and bottom stretch it to', () => {
+    const tree = box(
+      { height: '5', position: 'relative', width: '30' },
+      box({ ...wrapping, bottom: '1', left: '0', position: 'absolute', top: '1' }, ...words())
+    );
+    const result = layoutTree(tree, { height: 5, width: 30 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4, y: 1 });
+  });
+
+  it('should wrap an out-of-flow column against the whole block where one inset is given', () => {
+    // the room `top` leaves is not taken off, so the box is wrapped against all five
+    // rows and runs past the block from the third: the limit the entry records
+    const tree = box(
+      { height: '5', position: 'relative', width: '30' },
+      box({ ...wrapping, left: '0', position: 'absolute', top: '2' }, ...words())
+    );
+    const result = layoutTree(tree, { height: 5, width: 30 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2, y: 2 });
+  });
+
+  it('should hold a line at its floor when the room is less than that', () => {
+    // a box that cannot shrink is five rows in a three-row room, and the column
+    // that holds it is five rows, not the three it was offered
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'row' },
+      box(wrapping, box({ 'flex-shrink': '0', height: '5' }), box({ height: '1' }))
+    );
+    const result = layoutTree(tree, { height: 3, width: 12 });
+
+    expect(result.children[0]?.box.height).toBe(5);
+  });
+
+  it('should wrap against a percentage height on the box around it', () => {
+    const tree = box(
+      { 'flex-direction': 'row' },
+      box({ height: '50%' }, box(wrapping, ...words())),
+      box({ width: '3' })
+    );
+    const result = layoutTree(tree, { height: 6, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should pack lines in the order it places them in', () => {
+    // by source, the lines are the first item and then the other two, and the
+    // widths 2 and 5; by `order`, the narrow one goes first and joins the first
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'row' },
+      box(
+        wrapping,
+        box({ height: '2', width: '2' }),
+        box({ height: '2', width: '5' }),
+        box({ height: '1', order: '-1', width: '3' })
+      )
+    );
+    const result = layoutTree(tree, { height: 3, width: 20 });
+
+    expect(result.children[0]?.box.width).toBe(8);
+  });
+
+  it('should count the gaps between its lines and between the items on one', () => {
+    const across = box(
+      { 'flex-direction': 'row' },
+      box({ ...wrapping, 'column-gap': '1' }, ...words()),
+      box({ width: '3' })
+    );
+    expect(layoutTree(across, { height: 3, width: 12 }).children[0]?.box.width).toBe(5);
+
+    // three rows with a gap between them: two items to a line, and the line is three
+    const down = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'row' },
+      // boxes that can shrink to nothing, so that the gap is not hidden by a floor
+      box(
+        { ...wrapping, 'row-gap': '1' },
+        ...Array.from({ length: 5 }, () => box({ height: '1', width: '2' }))
+      )
+    );
+    expect(layoutTree(down, { height: 3, width: 12 }).children[0]?.box.height).toBe(3);
+  });
+
+  it('should leave room for its own padding, and for the padding of the box that declared the height', () => {
+    const padded = { 'padding-bottom': '1', 'padding-top': '1' } as const;
+    const own = box({ 'flex-direction': 'row' }, box({ ...wrapping, ...padded }, ...words()));
+    expect(layoutTree(own, { height: 5, width: 12 }).children[0]?.box).toMatchObject({
+      height: 5,
+      width: 4,
+    });
+
+    const around = box(
+      { 'flex-direction': 'row' },
+      box({ ...padded, height: '5' }, box(wrapping, ...words()))
+    );
+    expect(layoutTree(around, { height: 8, width: 12 }).children[0]?.box.width).toBe(4);
+  });
+
+  it('should wrap against a declared height that its own min-height raises', () => {
+    const tree = box(
+      { 'flex-direction': 'row' },
+      box({ ...wrapping, height: '2', 'min-height': '3' }, ...words())
+    );
+    const result = layoutTree(tree, { height: 8, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should leave a column that fits as the sum of its items', () => {
+    // one line is what the measure always answered, and a column that fits has no
+    // reason to answer differently
+    const tree = box({ 'flex-direction': 'row' }, box(wrapping, ...words().slice(0, 3)));
+    const result = layoutTree(tree, { height: 3, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 2 });
+  });
+});
