@@ -1717,7 +1717,32 @@ const INITIAL_STYLE: Style = Object.freeze(declare());
 const CONTROL = /\p{Cc}/gu;
 
 /**
- * Text with every control character in it drawn as `�` (U+FFFD), one for one.
+ * The invisible format characters `printable()` marks, written as an explicit list.
+ *
+ * Not `\p{Cf}`: that class holds U+200D, the joiner inside every family emoji,
+ * and U+200C, which Persian spells words with, and the variation selectors are
+ * not in it but are as much a part of an emoji. What is listed is what a name
+ * can hold with nothing to show for it and no script that needs it:
+ *
+ * - the bidi controls U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069;
+ * - the zero-width space and the no-break marks U+200B, U+2060 and U+FEFF;
+ * - the invisible operators U+2061 to U+2064, which only mathematics uses.
+ *
+ * U+180E, the Mongolian vowel separator, is left out: it is a format character
+ * with no width, and traditional Mongolian still spells final vowels with it.
+ * Every one is a single BMP code unit, so marking one keeps the one-for-one
+ * replacement `printable()` promises. The class is built from escapes so that no
+ * format character sits in this source, which `test/sources.test.ts` refuses.
+ */
+const INVISIBLE =
+  '\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF';
+
+/** Every character `printable()` marks: a control character, or one of {@link INVISIBLE}. */
+const MARKED = new RegExp(`[\\p{Cc}${INVISIBLE}]`, 'gu');
+
+/**
+ * Text with every control character, and a narrow set of invisible format
+ * characters, drawn as `�` (U+FFFD), one for one.
  *
  * A `text` element drops a control character before it is painted, so none
  * reaches the terminal either way -- but dropped, a file named
@@ -1726,20 +1751,25 @@ const CONTROL = /\p{Cc}/gu;
  * unit is replaced by one, so an offset into the result is the same offset into
  * the original, which is what a highlighter or a match position reads.
  *
- * The set is the one a text decides about: C0, `DEL` and C1, every one of which
- * a text drops but the newline it splits on and the tab it draws as a space --
- * which is what `keep` is for. A lone surrogate is not in
- * it and already reaches the terminal as `�`, which is what encoding it as UTF-8
- * writes; a format character -- a bidi control, a zero-width joiner -- is not in
- * it either, since a joiner is part of an emoji and a mark is part of a script.
+ * The control set is the one a text decides about: C0, `DEL` and C1, every one
+ * of which a text drops but the newline it splits on and the tab it draws as a
+ * space -- which is what `keep` is for. The invisible format characters are the
+ * bidi controls (U+202E among them), the zero-width space and the no-break marks
+ * (U+200B, U+2060, U+FEFF) and the invisible operators (U+2061 to U+2064): none
+ * is drawn, so two names differing only by one look identical, and marking one
+ * is what tells them apart. The joiners U+200D and U+200C, which emoji sequences
+ * and Persian words need, and the variation selectors, are left alone. A lone
+ * surrogate is not marked and already reaches the terminal as `�`, which is what
+ * encoding it as UTF-8 writes.
  *
  * @param text - The text, typically a file name.
- * @param keep - Control characters to leave as they are: `'\n\t'` for a file's
- * contents, which a text lays out in lines and draws a tab of as a space.
+ * @param keep - Characters to leave as they are: `'\n\t'` for a file's contents,
+ * which a text lays out in lines and draws a tab of as a space, or `'\uFEFF'` to
+ * let a byte order mark through.
  * @returns The text, with what is not kept marked.
  */
 export function printable(text: string, keep = ''): string {
-  return text.replace(CONTROL, (char) => (keep.includes(char) ? char : '\uFFFD'));
+  return text.replace(MARKED, (char) => (keep.includes(char) ? char : '\uFFFD'));
 }
 
 /**

@@ -264,14 +264,58 @@ the entry it belongs to.
   than assumed. **`DEL` and C1** are in it, which is what the test pins. **A lone
   surrogate** is not, and needs nothing: `stringWidth()` gives it one column and
   encoding it as UTF-8 writes `EF BF BD`, so it already reaches the terminal as a
-  one-column `�`. **A format character** is not either. A bidi control such as
-  U+202E is zero width and does not reach the terminal at all -- a text holding
-  one renders without it, measured -- so it cannot reorder a line. It is lost from
-  a drawn name the way a zero-width space is, and widening the set to `\p{Cf}` to
-  show it would also mark U+200D, the joiner inside every family emoji, and the
-  ZWNJ Persian spells words with; a list of the bidi controls alone would be a
-  second definition of what this layer hides, which is the thing the ticket asked
-  for one of.
+  one-column `�`. **A format character** was not in it, and SIG-484 added a narrow
+  list beside it, recorded in the next entry.
+
+- **`printable()` also marks a narrow, explicit list of invisible format
+  characters (SIG-484, Chris's decision of 2026-12-05).** SIG-475 left every
+  format character alone, which was right for a joiner and wrong for a name: a
+  file name holding U+200B or U+202E is drawn without it, so two files whose
+  names differ only by one look identical in the file manager and the disk usage
+  example while differing on disk. Worth being exact about what this is **not**:
+  it is not a defence against the `gpj<U+202E>exe.jpg` spoof reading as
+  `exe.jpg`, because that cannot happen -- the grid stores no cell for a
+  zero-width cluster, so a text holding U+202E renders without it and in the true
+  order (`should show a name as it is even though the grid never reorders a line` in
+  `test/element/printable.test.ts` measures it). What
+  it fixes is names that look the same, and it keeps the name honest if the grid
+  ever starts reaching the terminal with one.
+
+  The set is a list in `INVISIBLE`, written as escapes, and **never `\p{Cf}`**:
+  that class holds U+200D, the joiner inside every family emoji, and U+200C,
+  which Persian spells words with. What is marked, each as one `�` for one code
+  unit:
+
+  | characters             | what they are                                                                        |
+  | ---------------------- | ------------------------------------------------------------------------------------ |
+  | U+061C, U+200E, U+200F | the Arabic letter mark, LRM and RLM                                                  |
+  | U+202A to U+202E       | the embeddings and overrides, RLO included                                           |
+  | U+2066 to U+2069       | the isolates                                                                         |
+  | U+200B                 | the zero-width space                                                                 |
+  | U+2060, U+FEFF         | the word joiner and the zero-width no-break space, which is also the byte order mark |
+  | U+2061 to U+2064       | the invisible operators                                                              |
+
+  Left alone: U+200D and U+200C (emoji sequences, Persian), the variation
+  selectors (U+FE00 to U+FE0F, so an emoji presentation is intact) and the
+  Mongolian ones. **The invisible operators are in**, because they are zero width
+  and drawn as nothing, only mathematics uses them, and a file name has no reason to
+  hold one -- so what it gains from showing them is a name that can be told
+  from another and what it loses is nothing. **U+180E is out:** it is a format
+  character with no width since Unicode 6.3, but traditional Mongolian still
+  spells final vowels with it, and a joiner is the shape of the case the list
+  exists to protect. Also not marked, and not asked for: U+00AD (a soft hyphen
+  shows at a line end), U+034F, the Hangul fillers and the tag characters (which
+  an emoji flag sequence of England or Scotland ends with); a name holding one
+  is a follow-up rather than a part of this list.
+
+  `keep` takes any of them as well as the control characters, so a caller that
+  wants a byte order mark through can say so. The two file examples already
+  drew every name through `printable()`; nothing in either changed, and a
+  file's contents are decoded by `TextDecoder`, which removes a leading byte
+  order mark, so the preview marks only one inside the file.
+  `the one set of control characters` now asserts the difference between
+  `printable()` and a text is exactly this list, for every code point, so a
+  character joins it by an edit to the test too.
 
 - **A `nowrap` text's minimum is its widest line, not its whole string.**
   `stringWidth()` reads a newline as nothing, so a label broken over two lines

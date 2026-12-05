@@ -1945,7 +1945,9 @@ about where the space went.
   helper has one definition, while an example is a unit somebody copies, so
   neither could import the other's. SIG-475 published it from
   `@ttylabs/sigil/element`, beside the text element whose set of control
-  characters it shares, and both examples import it.
+  characters it shares, and both examples import it. SIG-484 widened it to mark the
+  bidi controls and zero-width spaces too, so two names that differ only by one are
+  told apart; both examples already drew every name through it and needed no change.
 
 - **Sabotage: ten, two survived, and one of those has a test now.** A delete
   confirm starting on Yes, a device check that enters every directory, an edge

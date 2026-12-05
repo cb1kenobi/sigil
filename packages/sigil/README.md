@@ -3072,15 +3072,22 @@ terminal either way -- but dropped, a file named `bad<ESC>[31mname` is drawn as
 `bad[31mname`, which is not the name on disk. Each character is replaced by one,
 so an offset into the result is the same offset into the original, which is what
 a highlighter reads. The set is the one a `text` decides about: C0, `DEL` and
-C1, all of which it drops but the newline and the tab. `keep` names control
-characters to leave alone, such as `'\n\t'` for a file's contents, which a
-`text` lays out in lines and draws a tab of as a space.
+C1, all of which it drops but the newline and the tab. It also marks a short list
+of invisible format characters, which a `text` draws as nothing, so two names
+that differ only by one would look identical: the bidi controls (U+061C, U+200E,
+U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-break
+marks (U+200B, U+2060, U+FEFF) and the invisible operators (U+2061 to U+2064).
+The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
+variation selectors and U+180E are left alone, so an emoji or a Persian word
+passes unchanged. `keep` names characters to leave alone, such as `'\n\t'` for a
+file's contents, which a `text` lays out in lines and draws a tab of as a space.
 
 ```js
 import { printable, text } from '@ttylabs/sigil/element';
 
 printable('bad\u001b[31mname'); // 'bad�[31mname'
 printable('one\ntwo\tthree', '\n'); // 'one\ntwo�three'
+printable('file\u200B.txt'); // 'file�.txt', not the same name as 'file.txt'
 text(printable(entry.name)); // a name, as it is on disk
 ```
 
