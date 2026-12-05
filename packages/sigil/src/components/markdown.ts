@@ -739,6 +739,12 @@ function quote(blocks: readonly MarkdownBlock[], ctx: Context): Element {
  * At least a row tall, which the row was by way of the marker: an empty item is
  * still its marker, and an empty quote still its bar.
  *
+ * That floor is a `min-height` only where there is no body to hold the box up. A
+ * declared minimum is the box's whole minimum -- the layout does not read it as
+ * a floor the content may exceed -- so on a box with a body it let a column squeeze
+ * a three-row item to the one row it declared, and the rows drew over each other
+ * (SIG-891).
+ *
  * @param classes - What the box carries.
  * @param inset - The columns what hangs takes, the gap after it included.
  * @param aside - What hangs, each placed with `hung()`.
@@ -755,7 +761,7 @@ function hanging(
     {
       ...(classes === undefined ? {} : { class: classes }),
       'flex-direction': 'column',
-      'min-height': 1,
+      ...(body === undefined || body.children.length === 0 ? { 'min-height': 1 } : {}),
       'padding-left': inset,
       position: 'relative',
     },

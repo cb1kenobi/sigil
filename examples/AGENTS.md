@@ -2221,16 +2221,16 @@ layout places as well -- and it held without a change to `Repl`.
   rows and stops at 35 on a taller one, because help is read and not scanned. **That is a
   ceiling and not the height (SIG-878):** the scroll box is as tall as the help is, up to it,
   so a short help is a short dialog and not a screen of blank rows over the transcript -- at
-  24 rows `compute` used to cover the whole screen and is 15 now. The help's height is
-  asked of `renderHelp()`, which draws the same tree as text at the same width, rather than
-  of a `max-height` on the `ScrollBox`: the box honours one given `min-height: 0`, but a column measures a
-  child's automatic minimum as its content even when the child declares `min-height: 0`
-  and a `max-height`, so the `Modal`'s panel came out as tall as the uncapped help and ran
-  off the screen (measured: a panel of 22 rows around a scroll box capped at 8, with
-  `min-height: 0` on the box). That is the engine's, the same automatic minimum the layout
-  file records as its own ticket, and a `height` computed here sidesteps it. Followed on a
-  resize like the width. Below 9 rows the dialog is
-  taller than the screen, which is the minimum's doing and not a measure of anything. Tests are under `the help behind F1` in
+  24 rows `compute` used to cover the whole screen and is 15 now. The ceiling is
+  a `max-height` on the `ScrollBox` with `min-height: 0`, and nothing else: the box is as
+  tall as its help up to the cap, and the `Modal`'s panel is as tall as the box. It was
+  asked of `renderHelp()` instead, which draws the same tree as text at the same width, for
+  as long as a column measured a child's automatic minimum as its content even when the
+  child declared `min-height: 0` and a `max-height` (measured: a panel of 22 rows around a
+  scroll box capped at 8) -- the engine's, which SIG-891 corrected, so the count of the
+  help's rows and the second drawing of the tree it needed are gone. Followed on a
+  resize like the width. Below 9 rows the cap is
+  held at `HELP_MIN_HEIGHT`, and what the dialog does on a screen shorter than that is not measured. Tests are under `the help behind F1` in
   `test/app.test.ts`: the dialog's width read off its border at 44, 60 and 80 columns, text
   that is cut at 44 with the old fixed width, the limit at 160, the height read off the
   same border at 16, 20, 22, 34 and 74 rows, a short help (`compute`) as tall as itself at 24

@@ -313,7 +313,7 @@ the entry it belongs to.
   declared height 3 holding 18 rows of unshrinkable children now reports a minimum of 3
   and not 2). That is the right answer and a change to every column's minimum for a
   ticket about a basis, which is the refusal the toolchain's type-check narrowing and the
-  `beforeError` bug already record. It is its own ticket.
+  `beforeError` bug already record. It is its own ticket, and it was SIG-891 (below).
 
   What moves is measured against the engine on `main`, laid out over the fuzzer's trees at
   its seven sizes. With neither `flex-basis` nor `max-height` declared, **42,000 layouts
@@ -330,6 +330,104 @@ the entry it belongs to.
   the item carrying the basis has the default `flex-shrink: 1`, so it is not a frozen item
   that causes it. That is overflow as CSS produces it, and the old engine hid it by
   measuring the column short, so that the content was shrunk to nothing to fit.
+
+- **An auto-height column's minimum is the placement's, which is what keeps a capped
+  scroll box from taking the screen with it (SIG-891).** The loop that sums a column's
+  children read each one's minimum as `max(its content's minimum, its declared
+  `min-height`)` -- the old width rule, which the row dropped in SIG-126 -- so two
+  things the placement says were not said to the column around it. A child's declared
+  `min-height: 0` is a declaration the automatic minimum does not get a say in, and the
+  loop kept the content's: a `ScrollBox` with `max-height: 5` and `min-height: 0`
+  reported its thirty rows as the least it could be, so the column around it was
+  thirty rows tall in a screen of twenty and a `Modal`'s panel ran off the bottom of
+  the terminal. And a `flex-shrink: 0` box with nothing in it reported the nothing its
+  content is, where the placement freezes it at its size -- the under-report the
+  SIG-277 entry above leaves for its own ticket. A column's minimum is now
+  `minimumTotal()`, the function a nowrap row's already is, so the three agree by
+  being one sum: the item's `declared ?? automatic` clamped to its limits, or its
+  hypothetical size where it cannot shrink. The cloud shell's F1 help is the caller
+  that asked, and it is a `max-height` and a `min-height: 0` on its scroll box now
+  where it counted the help's rows with `renderHelp()`.
+
+  **The content-based minimum is _not_ capped by `max-height`, which the ticket asked
+  for and is refused.** CSS caps the automatic minimum at the specified maximum, and
+  `min` wins over `max` above is the recorded rule here for exactly that case: a
+  `max-height: 1` over a three-row text is held at three, which
+  `should not re-clamp a size against an automatic minimum it cannot see` pins, and
+  capping it turned that test's three rows into one with the neighbour drawn over the
+  other two. Reversing a decision that a test is written around is not a part of a
+  ticket about a column's minimum, and `min-height: 0` is the way a box says it may
+  shrink -- which is what every caller of a cap wants, and what the ticket's own done
+  condition names. `should keep the automatic minimum where the child declared none,
+  even under a max-height` pins the decision so that it is one somebody makes.
+
+  **`ScrollBox` is a box that reports no minimum whatever its props say, and that is the
+  component's own doing.** Its host is an auto column whose row declares
+  `min-height: 0` (and, on a horizontal axis, a bar that is an empty box), so the host's
+  minimum is nothing with or without one on the host: a
+  `max-height` alone caps it in a column, which the cloud shell's help and the modal test
+  both pass with `min-height: 0` beside it. It is written there anyway, because it is what
+  the ticket names and what reads as the contract for a plain box, and it is not load
+  bearing for this component. What is: every `ScrollBox` in an auto-height column changed,
+  capped or not, since it can now be squeezed to the room where it overflowed before. And
+  its **content wrapper is `flex-shrink: 0` now**. The comment there said one was written
+  and deleted for changing nothing, which was true while a column reported its children's
+  content as its least: that over-report is what held the wrapper at the content's height.
+  A column of boxes that declare `min-height: 0` -- every `Panel`, a scroll box inside the
+  box -- reports nothing, and a scroll box over three panels drew each as its two borders, with
+  `scrollRange` at zero. Found by review, not by the suite, since no scroll box in the
+  repository holds one. `should clip content made of boxes that may shrink` is the guard
+  and fails with the declaration gone.
+
+  **What the declaration costs, found by the second review round:** a windowed scroller
+  (`ListView`, `DataTable`, `DiffView`, the pager -- a `ScrollBox` in `rows` mode, basis
+  zero and grow one) put inside a `ScrollBox`'s `children` is laid out at its full height
+  now, where the wrapper used to be squeezed to the viewport and the list took what was
+  left: a 5,000-row list under a heading was 25,021 elements and 248ms against 61 and 6ms,
+  and the outer box scrolled instead of the list. That is the CSS answer for a scroller
+  with no height of its own in a scroll container, nothing in the repository nests one,
+  and the fix is the caller's -- a `height` on the inner box. It is recorded here because
+  it is a cliff rather than a drawing. Two things the same squeeze exposes are left for
+  a ticket each: a horizontal or both-axis `ScrollBox` in an overfull column collapses to
+  zero rows and its bar is painted over the sibling below (the overdraw is old, and was
+  reached only with `min-height: 0` on the host), and a `Panel` squeezed to zero rows paints
+  its title over its neighbour (old for a direct child, reachable through any auto-height
+  wrapper now).
+
+  **A wrapping column is the one place the new minimum trades one overflow for another.**
+  `flex-wrap: wrap` on an auto-height column is measured as never wrapping (a column's
+  main axis is its height, which the measure is never told), so its minimum is the sum
+  and a parent shorter than the content squeezes it to that sum, which the placement then
+  wraps into a second line outside the box. It used to stay at its content's height and
+  overflow its parent vertically. Neither is right and the cause is the measure's, which
+  has no height to wrap against; it is left alone.
+
+  What moves is measured against the engine on `main` over the fuzzer's trees: 200
+  seeds, 100 trees and the seven sizes, 140,000 layouts. **12,152 of them differ in
+  some box**, which is a lot and is the honest size of "every column's minimum": 3,820
+  from the `flex-shrink: 0` half alone, and 9,158 more from honouring a declared
+  `min-height` below the content's -- the fuzzer declares one on one node in five, and
+  its heights are small enough that either is often the binding constraint. The
+  invariants with overflow allowed hold on all of them, 0 failures before and after;
+  the strict count, with overflow not allowed, went from **135,463 to 135,442**, 21
+  fewer layouts reporting a box outside its parent and none more. The same sweep with
+  the engine on either side took 19.7s and 19.8s: one sum replaced another.
+
+  **What it moved, in the suite:** two `scrollIntoView` results in `scroll.test.ts`,
+  the pair the SIG-277 entry predicted -- the inner and the outer clipping level were
+  squeezed to one row, under the two and three they declare, and are now their
+  declared sizes, so `[6, 8, 2]` is `[5, 7, 4]` -- and three `MarkdownViewer` tests,
+  which were a defect of the **component** and not of this. `hanging()` declared
+  `min-height: 1` so that an empty item or quote is still a row tall, and the
+  column's minimum used to ignore a declaration under the content's, so a list item of
+  three rows could not be squeezed to one by anything. It can now, as it can in CSS, and
+  the viewer's scroll content shrinks to its minimum: items drew over each other
+  (`• threeoom it is given`). A floor is `min-height` only where there is no content to
+  be the minimum, which is the empty body; a body with blocks is as tall as they are.
+  Reading `min-height: 1` as a floor that the content may exceed is not something this
+  engine can say, and it is the only declared minimum above `0` in `src/`. The examples
+  declare a few as floors on a flexible panel (`dashboard`, `git-client`); their suites
+  and their recordings are the same before and after.
 
 - **The flexed cross size _replaces_ what the per-child loop found rather than
   being a floor over it.** `Math.max` of the two was the first spelling and it is

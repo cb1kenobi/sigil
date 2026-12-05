@@ -715,7 +715,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       : Math.max(measured.minHeight ?? measured.height, declaredMinH) + extraV;
 
     // the main pair is read here for both axes. A row replaces both below, and a column
-    // replaces the total (not the minimum), out of the same items the placement will
+    // replaces both as well (SIG-891), out of the same items the placement will
     // flex, for the reason the cross pair is replaced:
     // this reads each child at the room it was *offered* rather than at what it
     // asked for, and on the main axis that misses a `flex-basis` entirely. They
@@ -881,6 +881,13 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     mainTotal =
       items.reduce((sum, item) => sum + maxContentMain(item, axis), 0) +
       gapMain * Math.max(0, items.length - 1);
+    // and its minimum is the placement's, through the function a nowrap row's is: the
+    // loop's `max(automatic, declared)` reads a child's declared `min-height: 0` as no
+    // say at all, so a scroll box under a `max-height` reported the whole of its
+    // content and the column around it ran off the screen, and it reads a
+    // `flex-shrink: 0` box with nothing in it as zero rows where the placement
+    // keeps it at its size (SIG-891)
+    minMainTotal = minimumTotal(items, gapMain, axis);
   }
 
   const width = axis.column ? crossMax + inset.cross : mainTotal + inset.main;
@@ -1611,7 +1618,7 @@ function maxContentMain(item: Item, axis: Axis): number {
  * to it: `minimumTotal()` is the sum, and takes the fraction a factor below one
  * hands back into account.
  *
- * Only a nowrap row sums it, and it is what keeps SIG-126 from being half fixed:
+ * A nowrap row sums it, and so does a column (SIG-891), and it is what keeps SIG-126 from being half fixed:
  * a minimum that took every item's clamped floor would report zero for a
  * `flex-shrink: 0` child, which squeezes the row back to nothing and draws that
  * child outside it -- the defect the width fix is for, arriving through the

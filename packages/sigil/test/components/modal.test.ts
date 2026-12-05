@@ -1,6 +1,7 @@
 import { strip } from '../../src/ansi/index.js';
 import { CellBuffer, DEFAULT_COLOR, Painter, palette, StyleTable } from '../../src/canvas/index.js';
 import { confirmModal, type ModalOptions, openModal } from '../../src/components/modal.js';
+import { ScrollBox } from '../../src/components/scroll-box.js';
 import { TextArea } from '../../src/components/text-area.js';
 import { TextField } from '../../src/components/text-field.js';
 import {
@@ -2052,5 +2053,56 @@ describe('an effect that opens a modal', () => {
     s.input.focus.focus(s.one);
     const handle = modalOn(s);
     expect(sourcesOf(() => handle.close())).toBe(0);
+  });
+});
+
+describe('a dialog around a capped scroll box (SIG-891)', () => {
+  /** Opens a dialog whose body is `count` rows in a scroll box with the given props. */
+  async function withBox(count: number, props: Record<string, number | string>) {
+    const s = scene();
+    modalOn(s, {
+      body: () =>
+        ScrollBox({
+          children: () =>
+            box(
+              { 'flex-direction': 'column' },
+              ...Array.from({ length: count }, (_, i) =>
+                text(`line ${i}`, { 'white-space': 'nowrap' })
+              )
+            ),
+          props,
+        }),
+      title: 'T',
+      width: 20,
+    });
+    await settle();
+    return picture(s.root);
+  }
+
+  /** The rows the panel takes, from its top border to its bottom one. */
+  function panel(lines: string[]): number {
+    const top = lines.findIndex((line) => /[╭+]/.test(line) && /[─-]/.test(line));
+    const bottom = lines.findLastIndex((line) => /[╰+]/.test(line) && /[─-]/.test(line));
+    return top === -1 || bottom === -1 ? 0 : bottom - top + 1;
+  }
+
+  it('should be as tall as the box is capped at, plus its own rows, not as tall as the content', async () => {
+    // the cloud shell's F1 help: thirty rows in a box capped at four, in a dialog
+    // on a terminal of twelve. The column around the box asked for the thirty
+    // rows as its least, so the panel was taller than the screen and its buttons
+    // were off the bottom of it
+    const lines = await withBox(30, { 'max-height': 4, 'min-height': 0 });
+
+    expect(lines.join('\n')).to.include('[ OK ]');
+    expect(lines.join('\n')).to.include('line 0');
+    expect(lines.join('\n')).to.not.include('line 4');
+    // the box's four, and the border, title, gap and buttons the dialog adds
+    expect(panel(lines)).to.equal(4 + 5);
+  });
+
+  it('should be as tall as the content where that is under the cap', async () => {
+    const lines = await withBox(2, { 'max-height': 4, 'min-height': 0 });
+
+    expect(panel(lines)).to.equal(2 + 5);
   });
 });

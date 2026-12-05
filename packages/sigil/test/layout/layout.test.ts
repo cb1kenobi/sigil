@@ -2211,3 +2211,77 @@ describe('an auto-height column is as tall as the basis its children flex from',
     expect(measureSubtree(tree, 10).height).toBe(9);
   });
 });
+
+describe("a column's automatic minimum is what the placement can squeeze its items to (SIG-891)", () => {
+  /** Thirty one-row texts, which is far more than any room these trees have. */
+  const rows = (): LayoutNode[] => Array.from({ length: 30 }, (_, i) => text(`row ${i}`));
+
+  /** A column with no height of its own around `child`, in a column twenty rows tall. */
+  const around = (child: LayoutNode): LayoutNode =>
+    box(
+      { 'flex-direction': 'column', height: '20', width: '20' },
+      box({ 'flex-direction': 'column' }, child)
+    );
+
+  it('should honour a child min-height: 0 under a max-height, so the column is no taller than the cap', () => {
+    // the cloud shell's F1 help: a scroll box capped at `max-height` and told it
+    // may shrink. The loop read its content minimum, thirty rows, past both
+    // declarations, so the column around it was thirty rows tall in a screen of
+    // twenty and ran off the bottom of it
+    const capped = box(
+      { 'flex-direction': 'column', 'max-height': '5', 'min-height': '0', overflow: 'scroll' },
+      ...rows()
+    );
+    const result = layoutTree(around(capped), { height: 20, width: 20 });
+    const [column] = result.children;
+
+    expect(column?.box.height).toBe(5);
+    expect(column?.children[0]?.box.height).toBe(5);
+  });
+
+  it('should honour a child min-height: 0 where nothing caps it, so the column fits the room', () => {
+    const shrinkable = box({ 'flex-direction': 'column', 'min-height': '0' }, ...rows());
+    const result = layoutTree(around(shrinkable), { height: 20, width: 20 });
+
+    expect(result.children[0]?.box.height).toBe(20);
+  });
+
+  it('should keep the automatic minimum where the child declared none, even under a max-height', () => {
+    // `min` wins over `max`, and the automatic minimum is the one this file's
+    // other entry says beats a cap: a box that was not told it may shrink does
+    // not, so the column still holds all of it. `min-height: 0` is how a box says
+    // so, and the first test is the one that says it
+    const capped = box({ 'flex-direction': 'column', 'max-height': '5' }, ...rows());
+    const result = layoutTree(around(capped), { height: 20, width: 20 });
+
+    expect(result.children[0]?.box.height).toBe(30);
+  });
+
+  it('should hold the column at the size of a flex-shrink: 0 box with nothing in it', () => {
+    // the placement freezes such a box at its height, so the column cannot be
+    // squeezed below it -- and the loop reported the empty box's own minimum,
+    // which is nothing. The column was drawn four rows tall around eight
+    const tree = box(
+      { 'flex-direction': 'column', height: '5', width: '10' },
+      box(
+        { 'flex-direction': 'column' },
+        box({ 'flex-shrink': '0', height: '4' }),
+        box({ 'flex-shrink': '0', height: '4' })
+      )
+    );
+    const result = layoutTree(tree, { height: 5, width: 10 });
+    const [column] = result.children;
+
+    expect(column?.box.height).toBe(8);
+    expect(column?.children.map((child) => child.box.y)).toEqual([0, 4]);
+  });
+
+  it('should report the smaller minimum to a parent that measures around it', () => {
+    const capped = box(
+      { 'flex-direction': 'column', 'max-height': '5', 'min-height': '0', overflow: 'scroll' },
+      ...rows()
+    );
+
+    expect(measureSubtree(box({ 'flex-direction': 'column' }, capped), 20).minHeight).toBe(0);
+  });
+});
