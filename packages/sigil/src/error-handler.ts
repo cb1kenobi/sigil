@@ -9,6 +9,7 @@ import { isCLIError } from './util/cli-error.js';
 import { errorMessage, readString } from './util/error-message.js';
 import { escapeControls } from './util/escape-controls.js';
 import { safeLog as safeLogTo } from './util/safe-log.js';
+import { isSystemError } from './util/system-error.js';
 import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
 
 export type { ErrorContext, ErrorHandler, ErrorHandlerOptions, ErrorRenderer } from './types.js';
@@ -23,6 +24,9 @@ export { escapeControls } from './util/escape-controls.js';
 // `beforeError` hook asks `instanceof` of
 export { CLIError, type CLIErrorOptions } from './util/cli-error.js';
 export { UsageError, type UsageErrorCode } from './util/usage-error.js';
+// and the question that decides whether a failure is a report without being a
+// `CLIError`, which `@ttylabs/cli` asks of what a bundle failed with
+export { isSystemError } from './util/system-error.js';
 
 const { log } = debug('sigil:error');
 
@@ -53,6 +57,23 @@ function safeLog(value: unknown): void {
  */
 function errorLine(err: unknown): string {
   return __`Error: ${errorMessage(err)}`;
+}
+
+/**
+ * What a system error says, as one line.
+ *
+ * Node's message quotes the path the person gave -- `ENOENT: no such file or
+ * directory, open 'x.json'` -- and a path is the file system's and theirs, never
+ * the program's, so it is escaped whole with `escapeControls()`: a directory named
+ * with a retitle sequence in it must not put one on this terminal, and a newline
+ * in a name belongs to the name. A `CLIError`'s message is the author's text and
+ * keeps its styling; this one is not.
+ *
+ * @param err - The system error.
+ * @returns The text to write to stderr.
+ */
+function systemErrorLine(err: Error): string {
+  return __`Error: ${escapeControls(errorMessage(err))}`;
 }
 
 /**
@@ -167,9 +188,11 @@ function styledStack(err: unknown, ctx: ErrorContext | undefined): string {
  * failure part.
  *
  * A `CLIError` is a failure somebody reported on purpose, so its message is the
- * whole of what is printed. Anything else is a crash and is printed by how the
- * program runs: its stack from source, a generic line when built. A thrown
- * string or object has no stack to show and is the plain line from source.
+ * whole of what is printed. So is a Node system error -- `ENOENT`, `EACCES` --
+ * which is the environment refusing what the person asked for, with the message
+ * escaped because it quotes their path. Anything else is a crash and is printed
+ * by how the program runs: its stack from source, a generic line when built. A
+ * thrown string or object has no stack to show and is the plain line from source.
  *
  * @param err - The thrown value.
  * @param ctx - What the error path knows.
@@ -178,6 +201,10 @@ function styledStack(err: unknown, ctx: ErrorContext | undefined): string {
 function humanText(err: unknown, ctx: ErrorContext | undefined): string {
   if (isCLIError(err)) {
     return errorLine(err);
+  }
+
+  if (isSystemError(err)) {
+    return systemErrorLine(err);
   }
 
   if (crashMode(ctx) === 'message') {
@@ -212,17 +239,20 @@ function humanText(err: unknown, ctx: ErrorContext | undefined): string {
  * @returns The payload.
  */
 function errorPayload(err: unknown, ctx?: ErrorContext): SerializedError {
+  const system = isSystemError(err);
+
   // a crash that may not say what it was says nothing a script could key on, either
-  if (!isCLIError(err) && crashMode(ctx) === 'message') {
+  if (!isCLIError(err) && !system && crashMode(ctx) === 'message') {
     return { error: { message: genericCrashMessage() } };
   }
 
   const name = err !== null && typeof err === 'object' ? readString(err, 'name') : undefined;
-  const code = isCLIError(err) ? readString(err, 'code') : undefined;
+  // a system error's `code` is the one a script can key on, as a `CLIError`'s is
+  const code = isCLIError(err) || isSystemError(err) ? readString(err, 'code') : undefined;
 
   return {
     error: {
-      message: errorMessage(err),
+      message: system ? escapeControls(errorMessage(err)) : errorMessage(err),
       ...(name && { name }),
       ...(code && { code }),
     },
@@ -234,7 +264,11 @@ function errorPayload(err: unknown, ctx?: ErrorContext): SerializedError {
  * format argv selected.
  *
  * A `CLIError` is a failure somebody reported on purpose, and its message is the
- * user-facing text: printed alone, with no stack. Anything else is a **crash**,
+ * user-facing text: printed alone, with no stack. A Node system error -- a string
+ * `code` and a string `syscall`, `ENOENT` and `EACCES` -- is printed the same way,
+ * its message escaped because it quotes the person's path: it is the file system
+ * refusing what they asked for, which is not the author's bug to hide. Anything
+ * else is a **crash**,
  * and what a crash prints depends on how the program runs (`Settings.crashes`): a
  * styled stack from source, one generic line when built. The whole error, stack
  * and all, is logged through the debug logger either way, so `DEBUG=sigil:error`

@@ -617,3 +617,136 @@ describe('a crash, which is anything that is not a CLIError', () => {
     ).toEqual({ error: { code: 'no-such-project', message: 'no such project', name: 'CLIError' } });
   });
 });
+
+/**
+ * A Node system error is a report and not a crash (SIG-819): `ENOENT` out of a
+ * `readFile()` on a path the user typed is the file system answering what they
+ * asked, and a built app used to print only the generic line over it.
+ */
+describe('a system error, which is a report by default', () => {
+  const GENERIC = /Something went wrong/;
+
+  let exitCode: typeof process.exitCode;
+
+  beforeEach(() => {
+    exitCode = process.exitCode;
+    vi.stubEnv('FORCE_COLOR', '0');
+  });
+
+  afterEach(() => {
+    process.exitCode = exitCode;
+    vi.unstubAllEnvs();
+  });
+
+  /** What Node throws where a read of `path` finds nothing. */
+  function missing(path: string): NodeJS.ErrnoException {
+    return Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), {
+      code: 'ENOENT',
+      errno: -2,
+      path,
+      syscall: 'open',
+    });
+  }
+
+  it.each(['message', 'stack'] as const)(
+    'should print the message alone, with no stack, when crashes is %s',
+    (crashes) => {
+      const out = sink();
+      errorHandler(missing('x.json'), { crashes, stderr: out.stream });
+
+      expect(out.text).toBe("Error: ENOENT: no such file or directory, open 'x.json'\n");
+      expect(process.exitCode).toBe(1);
+    }
+  );
+
+  it('should keep the exit code the error names', () => {
+    const out = sink();
+    errorHandler(Object.assign(missing('x.json'), { exitCode: 4 }), {
+      crashes: 'message',
+      stderr: out.stream,
+    });
+
+    expect(process.exitCode).toBe(4);
+  });
+
+  it('should escape the path the message quotes, which is the user’s', () => {
+    for (const crashes of ['message', 'stack'] as const) {
+      const out = sink();
+      errorHandler(missing('/a\u001B]0;owned\u0007\nforged'), { crashes, stderr: out.stream });
+
+      expect(out.text).toBe(
+        "Error: ENOENT: no such file or directory, open '/a\\x1B]0;owned\\x07\\x0Aforged'\n"
+      );
+      expect(out.text).not.toContain('\u001B');
+    }
+  });
+
+  it('should leave a code with no syscall a crash, since npm and rolldown set one too', () => {
+    const out = sink();
+    errorHandler(Object.assign(new Error('x'), { code: 'PARSE_ERROR' }), {
+      crashes: 'message',
+      stderr: out.stream,
+    });
+
+    expect(out.text).toMatch(GENERIC);
+  });
+
+  it('should leave a syscall that is not a string, and a code that is not, a crash', () => {
+    for (const fields of [
+      { code: 'ENOENT', syscall: 2 },
+      { code: 2, syscall: 'open' },
+      { syscall: 'open' },
+    ]) {
+      const out = sink();
+      errorHandler(Object.assign(new Error('x'), fields), {
+        crashes: 'message',
+        stderr: out.stream,
+      });
+
+      expect(out.text).toMatch(GENERIC);
+    }
+  });
+
+  it('should leave an Error that wraps a system error a crash, and a thrown look-alike', () => {
+    const wrapped = new Error('Could not load the config', { cause: missing('x.json') });
+    const out = sink();
+    errorHandler(wrapped, { crashes: 'message', stderr: out.stream });
+    errorHandler(
+      { code: 'ENOENT', syscall: 'open', message: 'not an Error' },
+      {
+        crashes: 'message',
+        stderr: out.stream,
+      }
+    );
+
+    expect(out.text.split('\n').filter(Boolean)).toEqual([
+      expect.stringMatching(GENERIC),
+      expect.stringMatching(GENERIC),
+    ]);
+  });
+
+  it('should not throw from a code that is a getter of somebody’s own', () => {
+    const hostile = new Error('x');
+    Object.defineProperty(hostile, 'code', {
+      get() {
+        throw new Error('no');
+      },
+    });
+    const out = sink();
+
+    expect(() => errorHandler(hostile, { crashes: 'message', stderr: out.stream })).not.toThrow();
+    expect(out.text).toMatch(GENERIC);
+  });
+
+  it('should put the system code and an escaped message in the serialized form', () => {
+    const state = { format: 'json', schema: {}, settings: {} } as unknown as ParseState;
+
+    expect(JSON.parse(renderError(missing("a\u001B'"), { crashes: 'message', state }))).toEqual({
+      error: {
+        code: 'ENOENT',
+        message: "ENOENT: no such file or directory, open 'a\\x1B''",
+        name: 'Error',
+      },
+    });
+  });
+});

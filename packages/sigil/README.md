@@ -36,7 +36,8 @@ cjs src/index.ts [ 'a', 'b' ] true
 `main()` reads `process.argv`, matches a command, validates, and runs it — or
 runs a `run` on the schema itself, where the app has no subcommands. A failure
 you report on purpose becomes a message on stderr and a non-zero exit code,
-never a stack trace, because the caller is a bin script. A crash is printed by
+never a stack trace, because the caller is a bin script, and so is a file system
+error such as `ENOENT`. A crash is printed by
 how the app runs: [the three kinds of failure](#clierror-and-usageerror) are
 below.
 
@@ -265,8 +266,8 @@ for non-zero is unaffected.
 
 #### A crash
 
-Anything that is not a `CLIError` is a crash: a `TypeError` out of `run()`, an
-invalid schema, a plain `throw new Error()`. What it prints depends on how the
+Anything that is not a `CLIError` or a Node system error is a crash: a `TypeError`
+out of `run()`, an invalid schema, a plain `throw new Error()`. What it prints depends on how the
 app runs, and `settings.crashes` is the knob:
 
 - **From source** (unset, or `'stack'`), the real error with its real name and
@@ -289,8 +290,13 @@ threw, and a serialized error (`--json`) carries the generic message and no
 `name` in the built form.
 
 A Node system error that escapes a `run()` -- `EACCES` on a path the user named,
-`ENOENT` -- is a crash as well: catch it where you know what the user was doing,
-and rethrow it as a `CLIError` that says so.
+`ENOENT` -- is **not** a crash: it is what the file system refused, so it is printed
+as its message alone, with no stack, from source and built, and exits 1. The message
+is escaped, since it quotes the user's path. A system error is an `Error` with a
+string `code` **and** a string `syscall`: an error that has only a `code`, or
+that wraps one as its `cause`, is still a crash. Catch it where you know what the
+user was doing and rethrow a `CLIError` that says so, when that sentence is better
+than Node's.
 
 Two copies of `@ttylabs/sigil` in one app each have a `CLIError` class, and an
 error from one is not an `instanceof` the other. The error handler asks the
@@ -3288,7 +3294,10 @@ so buffered stdout still flushes, and it never prints a stack for a `CLIError`.
 characters in a value you echo -- an argv word, an environment variable -- inert
 before they reach a terminal. Use this subpath from code that reports a failure
 without a `main()` around it, such as a worker, a test or a script that borrows
-sigil's messages. The options are `render`, to replace the default renderer,
+sigil's messages. `isSystemError()` is the question the handler asks of what it
+is about to call a crash: an `Error` with a string `code` and a string `syscall`,
+which is how Node's file system errors are told from every other error that has a
+`code`. The options are `render`, to replace the default renderer,
 `stderr`, and the `ErrorContext` the renderer is given.
 
 ### `sigil/i18n`

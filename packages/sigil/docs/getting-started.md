@@ -339,8 +339,8 @@ Two things to notice:
   with no stack, and sets the exit code. The exit code is 1 unless the error was
   given an `exitCode`, as this one is, so `my-cli db migrate --to 0` exits with 2.
   A mistake in how the program was run, such as a missing argument, is a
-  `UsageError`, a `CLIError` of its own, and exits with 2 too. Anything else that
-  is thrown is a crash: from source `main()` prints its stack, and a built app
+  `UsageError`, a `CLIError` of its own, and exits with 2 too. A Node system error such as `ENOENT` is printed the
+  same way. Anything else that is thrown is a crash: from source `main()` prints its stack, and a built app
   prints one generic line (`sigil build` bakes that in), so throw a `CLIError`
   for what you want a user to read.
 
