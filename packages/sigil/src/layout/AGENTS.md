@@ -429,9 +429,10 @@ the entry it belongs to.
   the same column wrap and fit; `should hold a column that fits open at its sum` pins
   the half that is kept. An out-of-flow column wraps against the height its `top` and
   `bottom` stretch it to, where both are given and it declares no height, and against
-  the containing block's otherwise, which is the same number for a percentage on it to
-  resolve against. One inset alone leaves a room this does not take off: `top: 2` in a
-  five-row block wraps against five rows and is placed from the second.
+  the containing block's otherwise, which is the base a percentage `height` on it
+  resolves against. One inset alone leaves a room this does not take off: `top: 2` in a
+  five-row block wraps against five rows and is placed from the third, which is
+  `should wrap an out-of-flow column against the whole block where one inset is given`.
 
   With more than one line the measure answers as the row's does, with the axes swapped:
   the height is the longest line, the width is the lines side by side, and the minimum
@@ -444,9 +445,19 @@ the entry it belongs to.
   item's hypothetical size, which has the same over-statement and which nothing has
   asked about.
 
-  What is left is three things. One is the sibling above. Another is a declared height that then flexes: a `height: 3`
-  with `flex-grow` is wrapped against its three rows, measured two lines wide and placed
-  ten tall, which is blank space and not overflow. The other is the auto-height chain, and it is recorded rather than closed. A box
+  What is left is the following, recorded rather than closed. **The sibling** above.
+  **A declared height that then flexes:** a `height: 3` with `flex-grow` is wrapped
+  against its three rows, measured two lines wide and placed ten tall, which is blank
+  space and not overflow. **The out-of-flow corners**, all small and none a regression
+  from `main`: with `top` and `bottom` both given and no height, a percentage
+  `min-height` or `max-height` on the box resolves against the stretched height in the
+  measure and against the block in the placement, so it is measured for more lines than
+  it is placed in and comes out wider than its content; its margins come off the room
+  in the measure and the placement ignores them, which is blank width; and a stretched
+  out-of-flow box that is not itself the wrapping column does not tell its children the
+  height, so an absolute `top: 0; bottom: 0` row around a wrapping column is measured
+  around the unwrapped column (a `height` on the row says it). **The auto-height
+  chain,** and it is recorded rather than closed. A box
   with no height between a definite parent and the column means the measure sized the
   box around a column it did not tell the height, and the placement then wraps the
   column against the height the box was given: the box is as wide as one line and the
@@ -472,12 +483,12 @@ the entry it belongs to.
   column with two children or more, and **none of the 57,134 without one differ**. The invariants with overflow allowed hold on all of them, 0
   failures before and after; the strict count went from **135,442 to 135,400**, 42
   fewer layouts reporting a box outside its parent. The layouts alone took 22.2s on `main` and 23.3s with
-  this, and 22.2s and 23.2s on a second run -- about 5%, for a second set of lines in
+  this, and 22.2s and 23.2s on a second run -- about 5 to 6%, for a second set of lines in
   the wrapping columns that have any. Pinned by the
-  twenty-one tests under `a wrapping column wraps against the height it has`, eighteen
+  twenty-two tests under `a wrapping column wraps against the height it has`, eighteen
   of which fail on `main` and each of which fails under a sabotage of the line it is
-  there for; the three that pass there guard what stays, which is the overflow with no
-  height, a column that fits, and that column held open at its sum.
+  there for; the four that pass there guard what stays, which is the overflow with no
+  height, a column that fits, that column held open at its sum, and a single inset.
 
   What moves is measured against the engine on `main` over the fuzzer's trees: 200
   seeds, 100 trees and the seven sizes, 140,000 layouts. **12,152 of them differ in

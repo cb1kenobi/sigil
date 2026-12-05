@@ -512,7 +512,9 @@ interface MeasureAt {
   /** Whether the width is the container's cross axis, which does not flex. */
   crossWidth: boolean;
   /**
-   * The containing block's content height where it is settled, or `undefined`
+   * The containing block's content height where it is settled -- from an
+   * out-of-flow box, its positioned ancestor's padding box, or the height `top`
+   * and `bottom` stretch it to -- or `undefined`
    * where it is not -- the height a wrapping column with none of its own wraps
    * against (SIG-895). The twin of `containing`, and the same kind of answer:
    * `undefined` is "not known yet", which is overflow rather than a guess.
@@ -1124,12 +1126,13 @@ function layoutOutOfFlow(
       containing: block.width,
       crossWidth: true,
       definite: true,
-      // what a wrapping column wraps against, and the base a percentage on it
-      // resolves against, which are the same number here: the containing block's.
-      // Where `top` and `bottom` both say, the box is placed at the stretched
-      // height, so that is the room -- unless it declares a height, which wins over
-      // the stretch and has the block for its percentage. One inset alone leaves a
-      // room this does not take off (see AGENTS.md)
+      // what a wrapping column wraps against, which is also the base a percentage
+      // on it resolves against in the measure, and is not in the placement, which
+      // uses the block. The two are the same number except where `top` and `bottom`
+      // both say and no height is declared: the box is placed at the stretched
+      // height, so that is the room, and a percentage `min-height` or `max-height`
+      // on it is read against that here and against the block there (see AGENTS.md).
+      // One inset alone leaves a room this does not take off
       height: declaredHeight === undefined ? (stretchedHeight ?? block.height) : block.height,
     },
     cache

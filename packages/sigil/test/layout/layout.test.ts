@@ -2473,6 +2473,18 @@ describe('a wrapping column wraps against the height it has (SIG-895)', () => {
     expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4, y: 1 });
   });
 
+  it('should wrap an out-of-flow column against the whole block where one inset is given', () => {
+    // the room `top` leaves is not taken off, so the box is wrapped against all five
+    // rows and runs past the block from the third: the limit the entry records
+    const tree = box(
+      { height: '5', position: 'relative', width: '30' },
+      box({ ...wrapping, left: '0', position: 'absolute', top: '2' }, ...words())
+    );
+    const result = layoutTree(tree, { height: 5, width: 30 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2, y: 2 });
+  });
+
   it('should hold a line at its floor when the room is less than that', () => {
     // a box that cannot shrink is five rows in a three-row room, and the column
     // that holds it is five rows, not the three it was offered
