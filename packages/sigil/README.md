@@ -8784,7 +8784,7 @@ of a drag copies what it selected, through the same `copy()`. Only the release t
 a drag the driver began does -- an unshifted left press, the left release, a selection
 standing -- so a click copies nothing and neither does a stray release.
 
-Four things about it that are decisions rather than gaps:
+Five things about it that are decisions rather than gaps:
 
 - **The selection is over the painted grid, not over the element tree.** The grid
   is what the user is pointing at, it handles wide characters because the cell
@@ -8809,6 +8809,12 @@ Four things about it that are decisions rather than gaps:
   highlight is reverse video, and at level 0 every attribute is dropped — so a
   piped or `NO_COLOR` run shows no highlight while `copy()` returns the same
   text. The gesture is not the drawing.
+- **A scroll under a selection clears it.** The selection is two cells, so a wheel notch,
+  a key or a dragged thumb that moves the text under them would leave the highlight
+  marking text nobody dragged over. A box that scrolls and overlaps the selection
+  drops it, which is what a terminal does when its own screen scrolls; a box that does
+  not overlap it leaves it alone. A log that follows its tail therefore clears a
+  selection over it on every append, which is what `copyOnRelease` is for.
 
 ### `sigil/app`
 

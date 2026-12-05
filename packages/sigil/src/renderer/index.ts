@@ -38,11 +38,13 @@ import {
   createInlineCanvas,
   paintSelection,
   type Selection,
+  selectionRuns,
   selectionText,
 } from '../canvas/index.js';
 import {
   createTree,
   type Element,
+  overlaps,
   paint,
   selectableAt,
   settleResized,
@@ -942,7 +944,39 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
         animator.forget(element);
       }
     }
+    // a selection is two cells of the grid, and a scroll moves the text under them while
+    // the cells stay put -- so the highlight would mark text the user never dragged over.
+    // Dropped rather than moved, which is the same answer a resize gets: moving it needs
+    // an anchor in content coordinates, and that is the tree reference the model refuses
+    if (selected && marks.scrolled.size > 0 && scrolledUnderSelection(marks.scrolled, selected)) {
+      selected = undefined;
+      repaint = true;
+    }
     return marks;
+  }
+
+  /**
+   * Whether any box that scrolled overlaps a row the selection covers.
+   *
+   * Asked of the selection's own runs, which is the one reading of what it covers, and of
+   * the viewport's box as the last frame laid it out -- which is the one the highlight was
+   * painted over. A viewport with no box has never been laid out, so nothing was ever
+   * painted under it.
+   */
+  function scrolledUnderSelection(scrolled: ReadonlySet<Element>, sel: Selection): boolean {
+    const runs = selectionRuns(sel, backend.width, backend.height);
+    for (const element of scrolled) {
+      const box = element.box;
+      if (!box) {
+        continue;
+      }
+      for (const run of runs) {
+        if (overlaps(box, { height: 1, width: run.length, x: run.x, y: run.y })) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**

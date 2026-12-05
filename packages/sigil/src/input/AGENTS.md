@@ -2421,6 +2421,43 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   all, and a deletion-based pass can see neither -- it asks whether the code that is
   there is load bearing, and all four were about code that agreed with itself.
 
+- **A scroll under a selection clears it, and the highlight is never moved with the text
+  (SIG-875).** `enableSelection()` was on in the chat and cloud shell examples, and a wheel
+  notch over their `ScrollBox` moved the text and left the highlight on the same screen
+  cells -- which then marked text the user never dragged over. What was copied stayed right,
+  because it was read when the drag ended; only the paint was wrong. The choice was between
+  clearing and anchoring the selection in content coordinates, and the second is the tree
+  reference the grid decision above refuses: it would need an element identity, an answer
+  for a box that scrolls differently from the one beside it, and one for a box that
+  unmounts. Clearing is also what a terminal does when its own screen scrolls under a
+  selection, so it costs nobody a habit.
+
+  **The renderer hears it from the tree, not from the router.** The scroll box stops the
+  wheel before the router's own handlers run, so the driver never sees it -- and a driver
+  that did would still miss `scrollBy()`, a dragged thumb, a key, `scrollIntoView()` and a
+  `scrollTo()` an app writes by hand. `Element.scrollTo()` is the only writer of `scroll`, so
+  it records the element under a new `scrolled` mark, which is kept apart from `layout`
+  (a scroll marks both) because `layout` cannot say _why_: an edited text lands there too,
+  and only a scroll moves what is under a cell pair. `drainMarks()` reads it and drops the
+  selection and asks for a repaint. The renderer's own `selected` is the thing cleared,
+  with no second clear in the driver, for the reason the resize entry above gives.
+
+  **Only a box that overlaps the selection clears it.** The test is the viewport's `box`
+  against the rows `selectionRuns()` says the selection covers, so a log scrolling in one
+  pane leaves a selection in another alone -- and the box is the one the last frame laid out,
+  which is the one the highlight was painted over. A viewport with no box has never been
+  laid out and nothing was painted under it.
+
+  **What it costs, said plainly.** A box that scrolls on its own -- a log that follows its
+  tail, a chat that appends -- clears a selection over it on every append, so text cannot be
+  held selected in a stream. That is the terminal's own behaviour too, and
+  `copyOnRelease` is what an app wants there, since the copy happens at the release. The
+  driver's `anchor` is left standing, as a resize does not and a wheel in the middle of a drag
+  does: the next motion report of that drag selects again from the old anchor cell, over
+  whatever is there now. Left alone because a held button and a turning wheel is a user
+  doing two things, and what they get is the terminal's behaviour of the same two. See
+  `a selection under a scroll box that scrolls` in `test/renderer/selection.test.ts`.
+
 - **Trailing blanks go per line, and a cell nothing may copy comes out as a
   blank.** The first is the reason `renderToString()` already gives: a region padded
   out to the pane's width is one nobody can paste anywhere useful. The second is the
