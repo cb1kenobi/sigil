@@ -1180,8 +1180,8 @@ export function createPager(opts: PagerOptions): Pager {
     const height = view();
     return height > 0 ? Math.max(0, rows.length - height) : 0;
   };
-  const goTo = (y: number): void => {
-    viewport.scrollTo(0, Math.max(0, Math.min(maxTop(), Math.trunc(y))));
+  const goTo = (y: number, carried = false): void => {
+    viewport.scrollTo(0, Math.max(0, Math.min(maxTop(), Math.trunc(y))), { carried });
   };
 
   /** The row the window starts on, as a line and an offset into it. */
@@ -1299,7 +1299,11 @@ export function createPager(opts: PagerOptions): Pager {
       const from = stringWidth(line.slice(0, match.start));
       const to = from + Math.max(1, stringWidth(line.slice(match.start, match.end)));
       if (from < column || to > column + textWidth) {
-        column = Math.max(0, from - Math.floor(textWidth / 2));
+        const next = Math.max(0, from - Math.floor(textWidth / 2));
+        if (next !== column) {
+          column = next;
+          viewport.moved();
+        }
       }
     }
   };
@@ -1505,9 +1509,24 @@ export function createPager(opts: PagerOptions): Pager {
       // says it stopped must have, so it goes on from where it did
       resume();
     }
-    if (!following() && cut > 0) {
-      // below the old range by construction, so the box can never hear it as the end
-      goTo(top() - cut);
+    if (cut > 0) {
+      if (following()) {
+        // dropped from the top as much as was appended to the bottom, so the offset may
+        // not move at all and every row has: the box hears a following pager's scroll only
+        // where the offset changed
+        viewport.moved();
+      } else {
+        // below the old range by construction, so the box can never hear it as the end. The
+        // rows went from above the window as the offset goes up by as many, so the text in
+        // view is the text that was, and the move is carried -- unless the reader's own rows
+        // were among those dropped, which moves the text whether or not the offset can
+        if (top() >= cut) {
+          goTo(top() - cut, true);
+        } else {
+          goTo(0);
+          viewport.moved();
+        }
+      }
     }
   };
 
@@ -1887,6 +1906,8 @@ export function createPager(opts: PagerOptions): Pager {
         if (next !== column) {
           column = next;
           refresh();
+          // every row is drawn from another column, with no offset to say so
+          viewport.moved();
         }
         event.stop();
         return;

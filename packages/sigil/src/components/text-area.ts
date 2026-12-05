@@ -402,10 +402,11 @@ export function TextArea(props: TextAreaProps = {}): Element {
    * rather than an offset.
    */
   let goal: number | undefined;
-  /** Whether `redraw()` is working out the frame, which reports a move with a mark rather than silently. */
-  let telling = false;
-  /** How many lines the last redraw saw, which is how an edit that added or removed one is told from a move. */
-  let counted = -1;
+  /**
+   * Where the last paint put the view, which is what a move is measured from. Nothing before
+   * the first paint, which has nothing under it for a move to be one over.
+   */
+  let settled: { left: number; top: number } | undefined;
   /** The first line on screen. */
   let top = 0;
   /** How many columns of every line are scrolled off the left. */
@@ -600,6 +601,38 @@ export function TextArea(props: TextAreaProps = {}): Element {
    * and the first to ask pays.
    */
   function frame(): Frame {
+    const result = work();
+    if (textLayer.box) {
+      land();
+    }
+    return result;
+  }
+
+  /**
+   * Takes what a paint settled on as where the view is, and says so where it moved.
+   *
+   * A paint is the one place the view is known for certain: the room is the layout's, so a
+   * caret that a sibling's growth or a pane opening put off the edge is brought back into view
+   * here and nowhere earlier. A move found now is told to the element with `moved()`, which
+   * the renderer hears before it lays the selection over the cells (SIG-888). Not the first
+   * paint, which has nothing under it. An area that grows with its lines is not a move
+   * either, and needs no rule of its own: nothing here works the view out against the box it
+   * had, so a paint that gets the taller box finds the view where the last one left it.
+   */
+  function land(): void {
+    const now = { left, top };
+    if (settled !== undefined && (settled.left !== left || settled.top !== top)) {
+      textLayer.moved();
+    }
+    settled = now;
+    // what is on screen, for whoever reads the element: written silently, because the
+    // mark is `moved()`'s and this is on a `raw` with no children and no `onScroll`
+    if (textLayer.scroll?.x !== left || textLayer.scroll?.y !== top) {
+      textLayer.scroll = { x: left, y: top };
+    }
+  }
+
+  function work(): Frame {
     const area = textLayer.content ?? textLayer.box;
     const width = Math.max(1, area?.width ?? room.width);
     const height = Math.max(1, area?.height ?? room.height);
@@ -621,17 +654,6 @@ export function TextArea(props: TextAreaProps = {}): Element {
     }
     top = Math.max(0, Math.min(top, shown.length - height));
     left = Math.max(0, left);
-    // what a paint settled on is what is on the screen, so the element is told without a mark: a
-    // move found here -- a caret that began far down, a new size -- is not one a selection can
-    // have been over, and `redraw()` compares against this rather than against a stale pair
-    if (
-      !telling &&
-      textLayer.box &&
-      (textLayer.scroll?.x !== left || textLayer.scroll?.y !== top)
-    ) {
-      textLayer.scroll = { x: left, y: top };
-    }
-
     const [from, to] = range() ?? [undefined, undefined];
     const result: Frame = {
       active: undefined,
@@ -1021,28 +1043,6 @@ export function TextArea(props: TextAreaProps = {}): Element {
     }
     for (const layer of tokenLayers.values()) {
       layer.invalidatePaint();
-    }
-    // where the text now starts on screen, said before the frame rather than found in it: a
-    // selection the renderer holds hears a scroll through the element that scrolled, and
-    // this draws its own rows, so nothing else would tell it the text under it moved. Not
-    // before a layout -- nothing has been painted, so nothing is under a selection --
-    // and `frame()` is memoized on the version this just bumped, so the paint reuses it
-    // A line added or removed is an edit, and it is not said: an area that grows with its lines is
-    // worked out here against the box it had, and the paint -- which gets the taller one -- puts
-    // the view back, so a move found now would clear a selection over text that never moved
-    const edited = lines.length !== counted;
-    counted = lines.length;
-    if (textLayer.box) {
-      telling = !edited;
-      try {
-        frame();
-      } finally {
-        telling = false;
-      }
-      const was = textLayer.scroll ?? { x: 0, y: 0 };
-      if (!edited && (was.x !== left || was.y !== top)) {
-        textLayer.scrollTo(left, top);
-      }
     }
     // every change to the caret comes through here -- a key, an edit, the mouse, a
     // write the app made -- so this is the one place it is said

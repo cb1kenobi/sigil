@@ -172,11 +172,12 @@ export interface Marks {
   /** Elements whose style props were written, which skips selector matching. */
   props: Set<Element>;
   /**
-   * Elements whose scroll offset moved, which is what a selection over them has to hear.
+   * Elements whose content moved, which is what a selection over them has to hear.
    *
-   * Kept apart from `layout`, which a scroll marks as well, because `layout` cannot say
-   * why: a text edited and a viewport scrolled both land there, and only the second one
-   * moves what is painted under a cell pair the user dragged.
+   * Written by `scrollTo()` when the offset changes and by `moved()` when the content
+   * did without one. Kept apart from `layout`, which a scroll marks as well, because
+   * `layout` cannot say why: a text edited and a viewport scrolled both land there, and
+   * only the second one moves what is painted under a cell pair the user dragged.
    */
   scrolled: Set<Element>;
   /**
@@ -1040,17 +1041,28 @@ export class Element implements LayoutNode {
    * *different* viewport still reaches that one's handler, which is what a
    * nested list needs.
    *
+   * `carried` is the other half of `moved()`: an offset that changes **with** its content
+   * leaves the text under every cell where it was, and a selection over it has nothing to
+   * hear. A list that drops its first `n` rows and scrolls up by `n` is the case. The offset
+   * is still written, laid out and handed to `onScroll` -- only the mark is left out, so it
+   * is for the caller who knows the content moved by exactly as much as the offset did. A
+   * `scrollTo()` of the same frame that is not carried still marks.
+   *
    * @param x - Cells scrolled right.
    * @param y - Cells scrolled down.
+   * @param options - `carried`: the content moved by exactly what the offset did, so the
+   *   text on screen is the text that was.
    * @returns This element.
    */
-  scrollTo(x: number, y: number): this {
+  scrollTo(x: number, y: number, options?: { carried?: boolean }): this {
     const next = { x: Math.max(0, Math.trunc(x)), y: Math.max(0, Math.trunc(y)) };
     if (this.scroll?.x === next.x && this.scroll?.y === next.y) {
       return this;
     }
     this.scroll = next;
-    this.#tree?.record('scrolled', this);
+    if (!options?.carried) {
+      this.#tree?.record('scrolled', this);
+    }
     this.#mark('layout');
 
     if (this.onScroll && !this.#scrolling) {
@@ -1063,6 +1075,34 @@ export class Element implements LayoutNode {
         this.#scrolling = false;
       }
     }
+    return this;
+  }
+
+  /**
+   * Says this element's content moved, where its scroll offset did not change.
+   *
+   * What `scrollTo()` says by writing an offset, said without one: a component that draws
+   * its own window of something longer -- a terminal's history, a text area's lines, a pager
+   * whose oldest rows are dropped as it appends -- moves the text under a cell without
+   * anything scrolling, and the renderer drops a selection over it on this mark just as it
+   * does on a scroll. It is for **movement**, and not for a text that changes in place: a
+   * clock ticking under a selection moves nothing, and answering every update would clear a
+   * selection on each tick of anything on screen.
+   *
+   * Marks paint and not layout, which is why it exists: the boxes did not move, so there is
+   * nothing to lay out again, and `scrollTo()` on an element whose offset layout ignores
+   * cost a layout pass for every frame that moved. The paint mark is what asks for a frame,
+   * so it is the caller's whole job -- a component that has already invalidated its paint
+   * for the same change pays nothing more. It runs no `onScroll`: nothing scrolled.
+   *
+   * Said from inside a paint, it reaches the selection in that same frame: the renderer
+   * looks again after the tree has drawn and before the selection is laid over it.
+   *
+   * @returns This element.
+   */
+  moved(): this {
+    this.#tree?.record('scrolled', this);
+    this.#mark('paint');
     return this;
   }
 

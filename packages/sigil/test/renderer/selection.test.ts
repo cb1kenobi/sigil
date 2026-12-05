@@ -928,6 +928,79 @@ describe('a selection under a scroll box that scrolls', () => {
       });
     });
 
+    it('should keep the block mode of the selection the drop took when extend() begins again', () => {
+      const m = scrolling();
+      m.input.mouse({ kind: 'mousedown', meta: true, x: 0, y: 1 });
+      m.input.mouse({ kind: 'mousemove', meta: true, x: 4, y: 2 });
+      m.view.frame();
+      expect(m.view.selection?.mode).toBe('block');
+      m.turn();
+      expect(m.view.selection).toBeUndefined();
+
+      m.selection.extend(2, 3);
+      m.selection.extend(5, 3);
+
+      expect(m.view.selection?.mode, 'a block, as the dropped one was').toBe('block');
+    });
+
+    it('should begin in linear mode when extend() follows a drop of a linear selection', () => {
+      const m = scrolling();
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+
+      m.selection.extend(2, 3);
+
+      expect(m.view.selection?.mode).toBe('linear');
+    });
+
+    it('should keep the block mode when a resize is what dropped the selection', () => {
+      const m = scrolling();
+      m.input.mouse({ kind: 'mousedown', meta: true, x: 0, y: 1 });
+      m.input.mouse({ kind: 'mousemove', meta: true, x: 4, y: 2 });
+      m.view.frame();
+      expect(m.view.selection?.mode).toBe('block');
+      m.h.resize(30, 10);
+      m.input.resized(30, 10);
+      m.view.frame();
+      expect(m.view.selection).toBeUndefined();
+
+      m.selection.extend(2, 3);
+
+      expect(m.view.selection?.mode).toBe('block');
+    });
+
+    it('should not carry a dropped block into the extend() after clear()', () => {
+      const m = scrolling();
+      m.input.mouse({ kind: 'mousedown', meta: true, x: 0, y: 1 });
+      m.input.mouse({ kind: 'mousemove', meta: true, x: 4, y: 2 });
+      m.view.frame();
+      m.turn();
+      m.input.mouse({ kind: 'mouseup', meta: true, x: 4, y: 2 });
+      m.selection.clear();
+
+      m.selection.extend(8, 0);
+
+      expect(m.view.selection?.mode).toBe('linear');
+    });
+
+    it('should not carry a dropped block into the extend() after a plain click', () => {
+      const m = scrolling();
+      m.input.mouse({ kind: 'mousedown', meta: true, x: 0, y: 1 });
+      m.input.mouse({ kind: 'mousemove', meta: true, x: 4, y: 2 });
+      m.view.frame();
+      m.turn();
+      // noticed here, and then the person clicks: a linear gesture of their own, which began
+      m.input.mouse({ kind: 'mouseup', meta: true, x: 4, y: 2 });
+      m.input.mouse({ kind: 'mousedown', x: 0, y: 0 });
+      m.input.mouse({ kind: 'mouseup', x: 0, y: 0 });
+      m.h.resize(30, 10);
+      m.input.resized(30, 10);
+
+      m.selection.extend(8, 0);
+
+      expect(m.view.selection?.mode).toBe('linear');
+    });
+
     it('should still extend a selection that was not dropped', () => {
       const m = scrolling();
       drag(m, [0, 0], [4, 0]);
@@ -1021,6 +1094,29 @@ describe('a selection under a scroll box that scrolls', () => {
       m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
 
       expect(m.h.out).toHaveLength(1);
+    });
+
+    it('should copy nothing for a lone release once motion with nothing held says the button is up', () => {
+      // the release never reached the driver, and the pointer has moved since with no button down
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+
+      m.input.mouse({ button: undefined, kind: 'mousemove', x: 6, y: 3 });
+      m.input.mouse({ kind: 'mouseup', x: 6, y: 3 });
+
+      expect(m.h.out).toEqual([]);
+    });
+
+    it('should still copy for a release that follows motion the held button made', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+      m.input.mouse({ kind: 'mousemove', x: 6, y: 3 });
+
+      m.input.mouse({ kind: 'mouseup', x: 6, y: 3 });
+
+      expect(m.h.out).toEqual([osc('row 0\nrow 1')]);
     });
 
     it('should not carry the text of one drag into the next press, which only clicked', () => {

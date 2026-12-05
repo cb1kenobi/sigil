@@ -956,6 +956,25 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
   }
 
   /**
+   * Judges the moves a paint recorded, and takes them, so the next frame does not hear them twice.
+   *
+   * Emptying the set is safe because nothing else reads it: the selection check is its one
+   * reader and it has just been given every element in it. A second reader would have to
+   * look before this runs, or this would have to stop clearing.
+   *
+   * @param scrolled - The tree's own set, which this empties.
+   */
+  function lateMoves(scrolled: Set<Element>): void {
+    if (scrolled.size === 0) {
+      return;
+    }
+    if (selected && scrolledUnderSelection(scrolled, selected)) {
+      selected = undefined;
+    }
+    scrolled.clear();
+  }
+
+  /**
    * Whether any box that scrolled overlaps a row the selection covers.
    *
    * Asked of the selection's own runs, which is the one reading of what it covers, and of
@@ -1178,6 +1197,14 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     if (needPaint) {
       backend.render((painter, canvas) => {
         paint(root, painter);
+
+        // a component that works out where its window is *at paint* -- a text area whose
+        // caret is brought back into view when a sibling grew -- says so from inside it,
+        // and the drain at the top of the frame is behind us. Looked at here, before the
+        // highlight goes on, so the selection over text that just moved is not painted
+        // for one more frame. Only this mark is taken: the rest of what a paint recorded
+        // is the next frame's to hear
+        lateMoves(tree.marks.scrolled);
 
         // the selection last, so it is over everything the tree drew -- and
         // recomputed from `selected` every time rather than written into the

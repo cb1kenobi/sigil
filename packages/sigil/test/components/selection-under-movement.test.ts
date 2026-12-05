@@ -1,4 +1,5 @@
 import { createCanvas, createSelection } from '../../src/canvas/index.js';
+import { DiffView } from '../../src/components/diff-view.js';
 import { ListView } from '../../src/components/list-view.js';
 import { createPager } from '../../src/components/pager.js';
 import { TerminalView } from '../../src/components/terminal-view.js';
@@ -15,9 +16,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
  * A selection over a component that moves its content without a scroll box.
  *
  * The renderer drops a selection when a box under it scrolls, and hears that through
- * the element's `scrollTo()`. A component that draws its own window of something longer
- * -- a terminal's history, a text area's lines -- never calls it unless it says so, so
- * the highlight stayed on cells that now held other text. The ones built on a scroll box
+ * the element's `scrollTo()` or its `moved()`. A component that draws its own window of
+ * something longer -- a terminal's history, a text area's lines -- says neither unless it
+ * is written to, so the highlight stayed on cells that now held other text. The ones built on a scroll box
  * already said it, and are pinned here so that the answer is one rule for all of them.
  */
 
@@ -271,8 +272,7 @@ describe('a selection over a text area', () => {
   });
 
   it('should keep a selection when Enter grows an area that sizes itself to its lines', () => {
-    // the area is as tall as its lines: the redraw works the view out against the box it had, and
-    // the paint gives it the taller one, so nothing moved
+    // the area is as tall as its lines, and the paint gives it the taller box: nothing moved
     let area!: Element;
     const m = mount(() =>
       box(
@@ -345,5 +345,326 @@ describe('a selection over what a scroll box holds', () => {
     m.view.frame();
 
     expect(m.selected).toContain('othe');
+  });
+});
+
+describe('a selection over a terminal view, by page key', () => {
+  const vt = () => {
+    const made = createEmulator({ cols: 10, rows: 4 });
+    made.write(lines(8, 'line').join('\r\n'));
+    return made;
+  };
+  const over = (emulator: ReturnType<typeof vt>) =>
+    mount(() => TerminalView({ emulator, props: { height: 4, width: 10 } }));
+  const shiftKey = (el: Element, name: string) => {
+    el.onKey?.({
+      current: el,
+      key: { ctrl: false, meta: false, name, sequence: '', shift: true },
+      paste: false,
+      stop() {},
+      stopped: false,
+      target: el,
+    } as KeyEvent);
+    flush();
+  };
+
+  it('should drop the selection when a page key moves the view into history', () => {
+    const m = over(vt());
+    m.select([0, 1], [4, 2]);
+    expect(m.selected).toBe('line5\nline6');
+
+    shiftKey(m.host, 'pageup');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when a page key moves the view back out of history', () => {
+    const m = over(vt());
+    shiftKey(m.host, 'pageup');
+    m.view.frame();
+    m.select([0, 1], [4, 2]);
+    expect(m.selected).toContain('line');
+
+    shiftKey(m.host, 'pagedown');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+});
+
+describe('a selection over a text area scrolled sideways', () => {
+  const long = Array.from({ length: 6 }, (_, i) => `${i}`.repeat(60)).join('\n');
+  const over = () =>
+    mount(() =>
+      TextArea({ caret: { col: 0, line: 0 }, props: { height: 5, width: 20 }, value: long })
+    );
+
+  it('should drop the selection when the caret walks off the right edge and the view follows', () => {
+    const m = over();
+    m.select([0, 1], [4, 1]);
+    expect(m.selected).toBe('11111');
+
+    press(m.host, 'end');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should keep the selection while the caret moves inside the columns on screen', () => {
+    const m = over();
+    m.select([0, 1], [4, 1]);
+
+    press(m.host, 'right');
+    press(m.host, 'right');
+    m.view.frame();
+
+    expect(m.selected).toBe('11111');
+  });
+});
+
+describe('a selection over a text area whose view is moved at paint', () => {
+  const value = lines(10, 'row ').join('\n');
+  /** An area as tall as the room its sibling leaves, with the caret on the last line. */
+  function beside(line = 9) {
+    let sibling!: Element;
+    const m = mount(
+      () =>
+        box(
+          { 'flex-direction': 'column', height: 6 },
+          TextArea({
+            caret: { col: 0, line },
+            props: { 'flex-grow': 1, 'min-height': 0 },
+            value,
+          }),
+          (sibling = box({ height: 0 }))
+        ),
+      20,
+      6
+    );
+    return { m, sibling };
+  }
+
+  it('should drop the selection when a sibling grows and the caret is brought back into view', () => {
+    const { m, sibling } = beside();
+    m.select([0, 4], [4, 5]);
+    const held = m.selected;
+    expect(held).toBe('row 8\nrow 9');
+
+    // the area is three rows shorter, and the paint is what finds the caret off the bottom
+    sibling.setProp('height', 3);
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should keep the selection when the sibling grows and the caret is still in view', () => {
+    const { m, sibling } = beside(0);
+    m.select([0, 0], [4, 1]);
+    expect(m.selected).toBe('row 0\nrow 1');
+
+    // the area is shorter and the caret is on its first row either way: the text is where it was
+    sibling.setProp('height', 3);
+    m.view.frame();
+
+    expect(m.selected).toBe('row 0\nrow 1');
+  });
+});
+
+describe('a selection over a pager scrolled sideways', () => {
+  const wide = Array.from({ length: 8 }, (_, i) => `${i}`.repeat(60));
+  const over = () => {
+    const pager = createPager({ content: wide, props: { height: 5, width: 20 }, wrap: false });
+    const m = mount(() => pager.element);
+    return { m, pager };
+  };
+
+  it('should drop the selection when a key scrolls the columns under it', () => {
+    const { m, pager } = over();
+    m.select([0, 1], [4, 1]);
+    expect(m.selected).toBe('11111');
+
+    press(pager.element, 'right');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should keep the selection when the key has nowhere to scroll', () => {
+    const { m, pager } = over();
+    m.select([0, 1], [4, 1]);
+
+    press(pager.element, 'left');
+    m.view.frame();
+
+    expect(m.selected).toBe('11111');
+  });
+});
+
+describe('a selection over a diff view scrolled sideways', () => {
+  const content = {
+    new: `${'alpha beta gamma delta epsilon zeta eta theta '.repeat(2)}\n`,
+    old: 'a\n',
+  };
+  const over = () => {
+    const host = DiffView({
+      ascii: false,
+      content,
+      lineNumbers: false,
+      props: { height: 5, width: 20 },
+      scrollbar: false,
+      wrap: false,
+    });
+    return mount(() => host);
+  };
+
+  it('should drop the selection when a key scrolls the columns under it', () => {
+    const m = over();
+    m.select([0, 2], [4, 2]);
+    expect(m.selected).toBeDefined();
+
+    press(m.host, 'right');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should keep the selection when the key has nowhere to scroll', () => {
+    const m = over();
+    m.select([0, 2], [4, 2]);
+    const held = m.selected;
+
+    press(m.host, 'left');
+    m.view.frame();
+
+    expect(m.selected).toBe(held);
+  });
+});
+
+describe('a selection over a pager at maxLines', () => {
+  const log = (tail: boolean) => {
+    const pager = createPager({
+      content: lines(10, 'log '),
+      maxLines: 10,
+      props: { height: 5, width: 20 },
+      tail,
+      wrap: false,
+    });
+    const m = mount(() => pager.element);
+    return { m, pager };
+  };
+
+  it('should drop the selection when a following pager drops as many rows as it appends', () => {
+    const { m, pager } = log(true);
+    m.select([0, 1], [4, 2]);
+    expect(m.selected).toBe('log 7\nlog 8');
+
+    // the offset is the same number after: ten rows held, at the end both times
+    pager.append('log 10');
+    flush();
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should keep the selection when a paused pager keeps the reader on the same text', () => {
+    const { m, pager } = log(false);
+    // scrolled back to the top: the rows dropped go off above the window
+    press(pager.element, 'g');
+    press(pager.element, 'j');
+    press(pager.element, 'j');
+    m.view.frame();
+    m.select([0, 0], [4, 1]);
+    const held = m.selected;
+    expect(held).toBe('log 2\nlog 3');
+
+    pager.append('log 10');
+    flush();
+    m.view.frame();
+
+    expect(m.selected).toBe(held);
+  });
+
+  it('should drop the selection when the rows dropped were the ones the reader was on', () => {
+    const { m, pager } = log(false);
+    press(pager.element, 'g');
+    m.view.frame();
+    m.select([0, 0], [4, 1]);
+    expect(m.selected).toBe('log 0\nlog 1');
+
+    pager.append('log 10');
+    flush();
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+});
+
+describe('a selection over the other ways a view moves sideways or by an edit', () => {
+  it('should drop the selection when a pager search scrolls the columns to a match', () => {
+    const content = [`${'a'.repeat(50)}NEEDLE`, 'b'.repeat(56), 'c'.repeat(56)];
+    const pager = createPager({ content, props: { height: 5, width: 20 }, wrap: false });
+    const m = mount(() => pager.element);
+    m.select([0, 1], [4, 1]);
+    expect(m.selected).toBe('bbbbb');
+
+    pager.search('NEEDLE');
+    flush();
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when Home takes a scrolled diff view back to its first column', () => {
+    const content = {
+      new: `${'alpha beta gamma delta epsilon zeta eta theta '.repeat(2)}\n`,
+      old: 'a\n',
+    };
+    const host = DiffView({
+      ascii: false,
+      content,
+      lineNumbers: false,
+      props: { height: 5, width: 20 },
+      scrollbar: false,
+      wrap: false,
+    });
+    const m = mount(() => host);
+    press(host, 'right');
+    m.view.frame();
+    m.select([0, 2], [4, 2]);
+    expect(m.selected).toBeDefined();
+
+    press(host, 'home');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when Enter on the bottom row of a fixed-height area scrolls it', () => {
+    const value = lines(30, 'row ').join('\n');
+    const m = mount(() =>
+      TextArea({ caret: { col: 0, line: 4 }, props: { height: 5, width: 20 }, value })
+    );
+    m.select([0, 1], [4, 2]);
+    expect(m.selected).toBe('row 1\nrow 2');
+
+    press(m.host, 'enter', '\r');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when an edit and a page key share one paint', () => {
+    const value = lines(30, 'row ').join('\n');
+    const m = mount(() =>
+      TextArea({ caret: { col: 0, line: 2 }, props: { height: 5, width: 20 }, value })
+    );
+    m.select([0, 0], [4, 1]);
+
+    press(m.host, 'enter', '\r');
+    press(m.host, 'pagedown');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
   });
 });
