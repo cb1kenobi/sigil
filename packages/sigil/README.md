@@ -214,8 +214,8 @@ Three things go wrong and they are not the same. The user ran the program
 wrongly. The program refuses to do something, on purpose, and says why. Or the
 program is broken. The error handler tells them apart by asking one question of
 what was thrown: **is it a `CLIError`?** If it is, the message is for the person
-running the program and is printed alone, with no stack. If it is not, it is a
-crash.
+running the program and is printed alone, with no stack. A Node system error
+(`ENOENT`, `EACCES`) is printed the same way. If it is neither, it is a crash.
 
 ```js
 import { CLIError } from '@ttylabs/sigil';
@@ -290,7 +290,7 @@ threw, and a serialized error (`--json`) carries the generic message and no
 `name` in the built form.
 
 A Node system error that escapes a `run()` -- `EACCES` on a path the user named,
-`ENOENT` -- is **not** a crash: it is what the file system refused, so it is printed
+`ENOENT` -- is **not** a crash: it is what the environment refused (a file, a spawn, a connection), so it is printed
 as its message alone, with no stack, from source and built, and exits 1. The message
 is escaped, since it quotes the user's path. A system error is an `Error` with a
 string `code` **and** a string `syscall`: an error that has only a `code`, or

@@ -70,7 +70,11 @@ describe('a crash, from source and built', () => {
   ])('should print what the file system refused by its message alone, %s', async (_kind, file) => {
     const ran = await spawnNode(file, app, ['missing']);
 
-    expect(ran.stderr).toBe("Error: ENOENT: no such file or directory, open 'no-such-file.json'\n");
+    // Windows quotes the path resolved against the working directory, so the end of
+    // the line is what is asserted and not the whole of it
+    expect(ran.stderr).toMatch(
+      /^Error: ENOENT: no such file or directory, open '.*no-such-file\.json'\n$/
+    );
     expect(ran.stderr).not.toMatch(STACK);
     expect(ran.stdout).toBe('');
     expect(ran.code).toBe(1);

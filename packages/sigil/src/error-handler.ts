@@ -248,7 +248,7 @@ function errorPayload(err: unknown, ctx?: ErrorContext): SerializedError {
 
   const name = err !== null && typeof err === 'object' ? readString(err, 'name') : undefined;
   // a system error's `code` is the one a script can key on, as a `CLIError`'s is
-  const code = isCLIError(err) || isSystemError(err) ? readString(err, 'code') : undefined;
+  const code = isCLIError(err) || system ? readString(err, 'code') : undefined;
 
   return {
     error: {

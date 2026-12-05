@@ -1638,16 +1638,26 @@ reported without being one.
   string `syscall` is still a crash**: npm sets a `code`, rolldown's `PARSE_ERROR`
   is one, and an app's own errors may carry one, and none of them is the file system
   answering a request. Node sets a `syscall` on every system error, so `syscall` is
-  what says which; an `ERR_*` error Node raises from JavaScript (`ERR_INVALID_ARG_TYPE`
-  for a bad argument) has none and is a crash, which it is: the program called the
-  API wrong. **An `Error` wrapping a system error as its `cause` is a crash**, because
+  what says which. Most `ERR_*` errors Node raises from JavaScript have none and
+  are crashes (`ERR_INVALID_ARG_TYPE` for a bad argument: the program called the API
+  wrong), while the few built on Node's internal `SystemError` (`ERR_FS_EISDIR`) carry
+  both and are reports, which they are. **The rule is wider than the file system**:
+  a failed `spawn` (`spawn git ENOENT`), a refused connection (`ECONNREFUSED`) and a
+  `kill ESRCH` carry a `syscall` too and are reported as their message. That is the
+  environment answering in each of the first two, and the trade in the rest, where a
+  program's own bug (`EBADF`) loses its stack from source: the same one recorded
+  for `PromptError` misuse, taken for one predicate that is Node's own marker. **An `Error` wrapping a system error as its `cause` is a crash**, because
   whether it is the app's report or its bug is the app's to say, and a
   `CLIError` is how it says so. And **a thrown plain object with the two fields is
   not one**: it must be an `Error`, as the toolchain's hook asked.
 
   The hook is gone, since the framework does everything it did: it made a `CLIError`
-  of the same message with the same `code` and exit `1`. The one difference is the
-  serialized `name`, `Error` where it was `CLIError`. `completion/interactive.ts` had a
+  of the same message with the same `code` and exit `1`. The differences are
+  the serialized `name`, `Error` where it was `CLIError`, and that a custom
+  `Settings.errorHandler`, a `render` or `errorHandler: false` is handed the raw Node
+  error where the hook (and the completion installer's copy) handed a `CLIError`
+  with it as the `cause`, so an `instanceof CLIError` there no longer matches and
+  the message is escaped only by the renderer. `completion/interactive.ts` had a
   third copy of the conversion and lost it for the same reason, and `escaped()` in
   `packages/cli/src/commands/_inspect.ts` asks the one `isSystemError()` instead of a
   private twin. `escaped()` still wraps **everything** a bundle failed with, rolldown's

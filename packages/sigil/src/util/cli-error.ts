@@ -35,10 +35,10 @@ export interface CLIErrorOptions {
  * asking one question of what was thrown: is it a `CLIError`? If it is, the
  * message was written for the person running the program and it is printed
  * alone, with no stack, and the process exits with the error's `exitCode`. If it
- * is not -- and is not a Node system error, which is reported the same way with
- * its message escaped -- a `TypeError` out of `run()`, an invalid schema, anything somebody
- * threw without meaning it to reach a user -- it is a crash, and is printed as
- * one (see `Settings.crashes`).
+ * is not, it is a crash -- a `TypeError` out of `run()`, an invalid schema,
+ * anything somebody threw without meaning it to reach a user -- and is printed as
+ * one (see `Settings.crashes`). The exception is a Node system error, which is
+ * reported the same way with its message escaped.
  *
  * `UsageError` is the subclass for what the person typed. An app subclasses this
  * for the failures of its own that it means to report, so that `catch` and

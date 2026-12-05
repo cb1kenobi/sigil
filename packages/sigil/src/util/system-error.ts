@@ -12,8 +12,9 @@
  *
  * Both, because `code` alone is set by npm, by rolldown (`PARSE_ERROR`) and by an
  * app's own errors, none of which is the file system answering a request. Node
- * sets `syscall` on every system error and nothing else does, which is what tells
- * them apart. The error is tested itself and not through its `cause`: an `Error`
+ * sets `syscall` on every system error and nothing else commonly does, which is
+ * what tells them apart. That takes in a failed `spawn` and a refused connection
+ * as well as a file the file system refused. The error is tested itself and not through its `cause`: an `Error`
  * an app wrapped one in is the app's own report or its own bug, and which of the
  * two is the app's to say.
  *
