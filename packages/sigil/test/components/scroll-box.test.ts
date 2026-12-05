@@ -1,5 +1,6 @@
 import { strip } from '../../src/ansi/index.js';
 import type { Key } from '../../src/components/keys.js';
+import { ListView } from '../../src/components/list-view.js';
 import {
   rowWindow,
   ScrollBox,
@@ -2142,5 +2143,66 @@ describe('a scroll box whose content says min-height: 0 (SIG-891)', () => {
     expect(
       strip(renderToLines(view, { colorLevel: 0, height: 6, width: 12 }).join('\n'))
     ).toContain('a3');
+  });
+});
+
+describe('a scroll box squeezed to no rows (SIG-893)', () => {
+  /**
+   * A column one row tall, a scroll box that may shrink, and the row below it that may
+   * not: the scroll box gets nothing, and the row is the only thing there is to draw.
+   */
+  function squeezed(axis: 'both' | 'horizontal' | 'vertical'): { below: Element; root: Element } {
+    const below = text('below', { 'flex-shrink': 0 });
+    const view = ScrollBox({
+      axis,
+      children: () => box({ height: 5, width: 40 }, text('x'.repeat(40))),
+      props: { 'min-height': 0, width: 12 },
+    });
+    return { below, root: box({ 'flex-direction': 'column', width: 12 }, view, below) };
+  }
+
+  it.each(['both', 'horizontal', 'vertical'] as const)(
+    'should draw nothing over the row below, on axis %s',
+    (axis) => {
+      const { below, root } = squeezed(axis);
+      const lines = renderToLines(root, {
+        cascade: themedCascade(),
+        colorLevel: 0,
+        height: 1,
+        width: 12,
+      });
+
+      expect(below.box?.y).toBe(0);
+      expect(lines.map((line) => strip(line).trimEnd())).toEqual(['below']);
+    }
+  );
+});
+
+describe('a windowed list nested in a scroll box (SIG-894)', () => {
+  const items = Array.from({ length: 600 }, (_, i) => `row ${i}`);
+
+  /** Every element under one, itself included: what a frame has to lay out and paint. */
+  const size = (at: Element): number => 1 + at.children.reduce((n, child) => n + size(child), 0);
+
+  function nested(props: Record<string, number | string>): Element {
+    const view = ScrollBox({
+      children: () => ListView({ items, props }),
+      props: { height: 10, width: 20 },
+    });
+    renderToLines(view, { cascade: themedCascade(), colorLevel: 0, height: 10, width: 20 });
+    return view;
+  }
+
+  it('should build every row when the list is given no height of its own, which is documented', () => {
+    // the content wrapper is as tall as what is in it, so a list with no height has
+    // the whole of itself for a viewport and builds all of it: the outer box scrolls
+    // and the list does not window. The answer is the one CSS gives -- a height on the
+    // inner box -- and it is written where a reader would nest one
+    expect(size(nested({}))).toBeGreaterThan(items.length);
+    expect(size(nested({ 'flex-grow': 1, 'min-height': 0 }))).toBeGreaterThan(items.length);
+  });
+
+  it('should window the list when it is given a height of its own', () => {
+    expect(size(nested({ height: 10 }))).toBeLessThan(100);
   });
 });

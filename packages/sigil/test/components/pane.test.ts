@@ -354,6 +354,23 @@ describe('Pane', () => {
       expect(picture(root, 30)[1]).toBe('│ f        │');
     });
 
+    it('should draw nothing when the row it stands in is squeezed to no rows (SIG-893)', () => {
+      const files = pane('files', { size: 12 });
+      const squeezed = box(
+        { 'flex-direction': 'row', 'min-height': 0 },
+        files,
+        box({ 'flex-grow': 1 })
+      );
+      const root = column(squeezed, text('below', { 'flex-shrink': 0 }));
+      picture(root, 30, 1);
+
+      edgeOf(files).onMouse?.(mouse('mouseenter', 11, 0, undefined));
+
+      expect(edgeOf(files).classes).toContain('sigil-accent');
+      expect(squeezed.box?.height).toBe(0);
+      expect(picture(root, 30, 1)).toEqual(['below']);
+    });
+
     it('should light up in the accent while it is hot, so a theme can restyle it', () => {
       const files = pane('files', { size: 12 });
       const root = row(files, main());

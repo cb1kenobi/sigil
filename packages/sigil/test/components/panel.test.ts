@@ -311,6 +311,43 @@ describe('Panel', () => {
   });
 });
 
+describe('a panel squeezed below its border rows (SIG-893)', () => {
+  /** A column holding a panel that may shrink and the row below it, which may not. */
+  function column(): Element {
+    const host = Panel({ ascii: false, ...FULL, props: { 'min-height': 0 } }, text('pid   name'));
+    return box(
+      { 'flex-direction': 'column', width: 44 },
+      host,
+      text('below', { 'flex-shrink': 0 })
+    );
+  }
+
+  it('should draw no label over the row below a panel with no rows', () => {
+    expect(picture(column(), 44, 1)).toEqual(['below']);
+  });
+
+  it('should draw no footer below a panel with one row, which has no row for it', () => {
+    // the footer used to be set into a row the box does not have, which is the row
+    // below. The one row there is takes the title, as a pane of one row shows its own
+    expect(picture(column(), 44, 2)).toEqual([
+      '╰─ processes · 12 of 340 ────── sort: cpu ─╯',
+      'below',
+    ]);
+  });
+
+  it('should set the labels back when the panel has its border rows again', () => {
+    const root = column();
+
+    expect(picture(root, 44, 1)).toEqual(['below']);
+    expect(picture(root, 44, 4)).toEqual([
+      '╭─ processes · 12 of 340 ────── sort: cpu ─╮',
+      '│ pid   name                               │',
+      '╰─ ↑↓ select · s sort ──────── 1–4 of 340 ─╯',
+      'below',
+    ]);
+  });
+});
+
 describe('fitBorder()', () => {
   it('should lay out nothing when there is nothing to lay out', () => {
     expect(fitBorder(40, '', '', 'left')).toMatchObject({ end: { text: '' }, start: { text: '' } });

@@ -279,6 +279,12 @@ export interface ScrollBoxProps {
    * column that holds the long word needs the `min-width: 0` itself. To keep a floor,
    * write a `min-width` prop on the element -- a stylesheet's does not survive it,
    * since a prop beats a sheet.
+   *
+   * What is in it is as tall as it wants to be, and the box scrolls. So a windowed list
+   * -- `ListView`, `DataTable`, `DiffView`, `Pager` -- put in here has the whole of
+   * itself for a viewport and builds every row, where a 5,000-row list is 25,000
+   * elements and a few hundred milliseconds a frame. Give the list a `height` of its
+   * own, as you would in CSS, or use `rows` for the box's own window (SIG-894).
    */
   children?: () => Element;
   /**
@@ -717,7 +723,7 @@ export function ScrollBox(props: ScrollBoxProps): Element {
     // and the wrapper and then the column were crushed to the viewport -- nothing
     // scrolled and every panel was one row (SIG-891). The scroll is bounded by the
     // extent of what is inside, which this leaves as it was -- a windowed scroller put in
-    // `children` is the exception, and takes its full height (layout/AGENTS.md)
+    // `children` is the exception, and takes its full height (SIG-894, components/AGENTS.md)
     'flex-shrink': 0,
     // its cross size is its own only where the cross axis scrolls too: stretched
     // is what rows want, so that a highlight fills the width
@@ -1353,6 +1359,12 @@ function scrollbar(axis: 'horizontal' | 'vertical', viewport: Element, corner: b
     );
 
   const track = cells('sigil-scroll-track', (painter, area, element) => {
+    // a bar squeezed to nothing has no cell to draw in, and the run below is its other
+    // side's length: a horizontal track at no rows drew a full row of itself over
+    // whatever the layout put at that row (SIG-893)
+    if (area.height <= 0 || area.width <= 0) {
+      return;
+    }
     const style = cellStyle(element.style);
     const glyph = down ? TRACK_CELL : TRACK_CELL_H;
     const run = down ? area.height : area.width;
@@ -1362,6 +1374,9 @@ function scrollbar(axis: 'horizontal' | 'vertical', viewport: Element, corner: b
   });
 
   const thumb = cells('sigil-scroll-thumb sigil-accent', (painter, area, element) => {
+    if (area.height <= 0 || area.width <= 0) {
+      return;
+    }
     const style = cellStyle(element.style);
     const { size, start } = geometry(area);
     for (let i = 0; i < size; i++) {

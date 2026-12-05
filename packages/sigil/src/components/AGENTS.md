@@ -1212,6 +1212,48 @@ not building it addresses the 72ms." This is not building it.
   offset and range on two layouts in a row before it corrects, keep a `display: none`
   box's offset, and read a non-finite offset as the end or the start.
 
+- **A box squeezed to no rows draws no bar (SIG-893).** The track and the thumb are
+  `position: absolute` with all four insets, so each is exactly the bar's own box -- and
+  a box with no rows is still handed to its paint callback, which then ran a loop over
+  the _other_ side's length. A horizontal bar squeezed to zero rows drew a whole row of
+  track at the row it was squeezed onto, over whatever the layout put there; both-axis
+  was the same through its horizontal half. The vertical bar was safe by accident,
+  since its run is its own height and that was zero. Both callbacks now return before
+  drawing when the area has no cell, which is the whole fix and the whole rule: **a
+  zero-row `ScrollBox` draws nothing**, on any axis, and neither does a zero-column
+  one. Reachable on `main` through a `min-height: 0` host; SIG-891 made it reachable
+  through any auto-height wrapper, because a scroll box reports no automatic minimum.
+  `should draw nothing over the row below` in `scroll-box.test.ts` is the regression,
+  per axis, and it fails on `main` for `horizontal` and `both`.
+
+- **A windowed list nested in a `ScrollBox`'s `children` is laid out at its full height,
+  and that is documented rather than guarded (SIG-894).** The content wrapper is
+  `flex-shrink: 0` again (SIG-891), so what is in it is as tall as it wants to be, and
+  a `ListView`, `DataTable`, `DiffView` or `Pager` there has the whole of itself for a
+  viewport: it builds every row and the outer box scrolls instead. Re-measured on this
+  branch with a 5,000-row `ListView` in a 10-row box, drawn once: **61 elements and
+  about 1 ms** on its own or given `height: 10`, **25,018 elements and 290 to 450 ms**
+  with no height of its own -- and also with `flex-grow: 1; min-height: 0`, which is the
+  spelling that reads as the cure and is not one, since the wrapper does not shrink
+  and the list has nothing to grow into. (The earlier review's figures, 61 to 25,021
+  elements and 6 to 248 ms, are the same shape on a faster or quieter machine.) What
+  works is the answer CSS gives: **a `height` on the inner box.** It is written where a
+  reader nests one -- the `children` option's own comment, the README's "Building on a
+  scroll box", the full-screen guide's list paragraph, and the skill's bullet on the
+  shipped views -- and `a windowed list nested in a scroll box` in `scroll-box.test.ts`
+  pins both halves.
+
+  **A guard was weighed and not built.** Nothing in this repository nests one this way
+  (every list, table, diff and pager is a scroll box's `rows`, or is the box itself),
+  so a guard would be written for a caller that does not exist. A warning has to find
+  the nesting, and the only place that can is the component being nested, which does
+  not know its ancestor's wrapper; the other shape, giving the inner box the viewport's
+  height, means the content wrapper stops being content-sized -- the one thing SIG-891
+  put back so that a scroll box over three `Panel`s scrolls. Either is a mechanism for a
+  mistake that a height fixes in one line and that the docs now name. If an app does
+  nest one and wants it to just work, the shape is `ScrollBox` taking a `rows` list of
+  its own rather than a guard around `children`.
+
 ### A debug overlay: captured console output and frame stats
 
 Debugging a full-screen app means not being able to print anything. The
@@ -6058,6 +6100,46 @@ border, which is what every dashboard, file manager and log viewer is made of.
 - **Not done:** a variant that takes a state role's colour (`variant: 'error'`), which
   is `note()`'s and one `class` away; a title on a side border; a tool that lists the
   panel's keys, since it has none.
+
+- **A panel draws a label only into a border row it has (SIG-893).** The four labels are
+  `position: absolute` text whose insets resolve against the panel's box, so a title
+  at `top: -1` and a footer at `bottom: -1` land on the border rows -- which a box
+  squeezed to one row has one of, and to none has none. They were drawn anyway: the
+  footer onto the row below a one-row panel, and the title onto whatever the layout put
+  at the row of a zero-row one. The rule is **the title and its annotation need one row
+  and the footer and its annotation need two**: at one row the engine draws a single
+  border row and the title goes on it, which a pane of one row relies on (`should grow
+  a pane beside a pane in an auto-height column` shows `╰─ two ────╯`), and at none
+  there is nothing. `place()` fits against an empty label for the one that has no
+  row, so the texts go and the border is plain, and it is the same `onLayout` that
+  brings them back when the layout gives the rows again (`should set the labels
+  back`).
+  The width side was already right: `fitBorder()` returns nothing below its minimum run,
+  and `place()` returns before drawing at a width of zero.
+
+- **What else draws chrome, checked for the same overdraw (SIG-893).** The ticket named
+  `Modal`, `Tabs`, `Pane` and `DataTable`, and the sweep is what to read before adding
+  a sixth: only a **raw painter or an out-of-flow label** can draw outside its box, because
+  everything in flow is placed by the layout and an overflowing flow child is the engine's
+  ordinary overflow, which every column has.
+  - `Pane`'s edge paints a run of its own box's length, so a zero-row row paints
+    nothing; pinned by `should draw nothing when the row it stands in is squeezed`,
+    which passes on `main` and fails if the run is floored at one. A _collapsed_ pane
+    draws its edge on purpose where the pane is, over a neighbour, because that is how a
+    collapsed pane is found -- not an overdraw.
+  - `Modal`'s panel is `flex-shrink: 0` and `position: fixed` under a backdrop, so no
+    column squeezes it, and its fill paints the padding box it has.
+  - `Note` is `flex-shrink: 0` too, so no column gives it fewer rows than it has, and
+    its title is never set into a border that is not there.
+  - `Tabs` and `DataTable` draw their row and heading **in flow** and say no
+    `min-height: 0`, so a column that is out of room pushes what is below down instead of
+    squeezing them under their own row -- which is exactly why neither can be squeezed to
+    nothing by an auto-height wrapper, and why SIG-891 did not reach them. A host
+    with `overflow: hidden` added was measured and is no different (3 rows in a 1-row
+    column either way), so there is no clip to add by default: a table or tabs an app
+    squeezes by writing its own `height` overflows its box as any column's content does,
+    and `overflow: hidden` in the app's own `props` is how to clip it. Pinned by one
+    test each, which fails the moment either host says `min-height: 0`.
 
 ### A pane: a size in cells, and an edge that resizes it (SIG-277)
 

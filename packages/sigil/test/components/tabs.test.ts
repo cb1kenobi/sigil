@@ -1069,3 +1069,24 @@ describe('tabs under a real router', () => {
     input.stop();
   });
 });
+
+describe('tabs in a column too short for them (SIG-893)', () => {
+  it('should keep the room its row and rule take, rather than draw them over what is below', () => {
+    // the host says no `min-height: 0`, so a column that is out of room pushes what
+    // is below down instead of squeezing the tabs under their own row: there is
+    // never a box with no rows for the row to be drawn over the next sibling from
+    const host = tabs();
+    const below = text('below', { 'flex-shrink': 0 });
+    const root = box({ 'flex-direction': 'column', width: 40 }, host, below);
+    const lines = renderToLines(root, {
+      cascade: themedCascade(),
+      colorLevel: 0,
+      height: 1,
+      width: 40,
+    });
+
+    expect(host.box?.height).toBeGreaterThanOrEqual(3);
+    expect(below.box?.y).toBe(host.box?.height);
+    expect(strip(lines[0] ?? '')).toContain('Logs');
+  });
+});
