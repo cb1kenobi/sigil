@@ -95,13 +95,12 @@ describe('the owner path on a coded error', () => {
       return box();
     };
     Object.defineProperty(Evil, 'name', {
-      value: 'A\u001b]0;pwned\u0007\nSee elsewhere ‮',
+      value: `A\u001b]0;pwned\u0007\nSee elsewhere ${String.fromCharCode(0x202e)}`,
     });
 
     const error = thrown(() => createRoot(() => ui`<${Evil} />`));
 
-    // eslint-disable-next-line no-control-regex
-    expect(error.message).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f‮]/u);
+    expect(error.message.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
     expect(pathOf(error)).toBe('in <A\\x1B]0;pwned\\x07\\x0ASee elsewhere \\u{202E}>');
     // one line of its own: the name's newline did not start another
     expect(error.message.split('\n')).toHaveLength(3);
