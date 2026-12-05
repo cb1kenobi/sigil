@@ -2759,7 +2759,13 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   hears the drag as well as the selection, which is what a router handler is. Covered by
   `should let a drag that began in the panel reach the router` and its neighbours in
   `test/components/modal.test.ts`, and `stopping the tree and not the router` in
-  `test/input/mouse-router.test.ts`.
+  `test/input/mouse-router.test.ts`. Three limits, recorded rather than closed: the target
+  is the capture's, so it names the panel only for a press the router saw -- a left-held
+  move whose press was off the canvas or predates tracking is the same one a drag outside a
+  modal already is; a drag that ends on the backdrop still ends in a click on the backdrop,
+  so a `closeOnClickOutside` modal closes after the router has heard the release (the click
+  rule is unchanged); and `stop({ router: true })` on a `mousedown` still suppresses
+  click-to-focus, and the first stop in a handler wins.
 
 ### Describing a binding
 

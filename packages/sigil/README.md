@@ -8691,6 +8691,10 @@ input.onMouse((event) => {
 });
 ```
 
+`event.stop({ router: true })` ends the walk of the tree and still runs these handlers, for an element that
+keeps the event from everything above it but not from a handler that reads the gesture, such as a
+selection. A stopped `mousedown` still suppresses click-to-focus.
+
 `surface` is the canvas backend, because translating a report is the backend's
 job: a report is absolute and a canvas is relative to its own top-left. Full
 screen is free — the alternate buffer starts at the origin — while an inline

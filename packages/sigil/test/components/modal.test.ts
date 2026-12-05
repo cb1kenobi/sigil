@@ -820,14 +820,15 @@ describe('the mouse, and a selection', () => {
     expect(o.root).toEqual([]);
   });
 
-  it('should still focus a button by pressing it', async () => {
+  it('should still focus a button by pressing it, which is what a press that bubbles is for', async () => {
     const o = await opened();
     const lines = picture(o.s.root);
     const y = lines.findIndex((line) => line.includes('[ OK ]'));
     const x = lines[y]?.indexOf('[ OK ]') ?? -1;
     o.s.input.focus.focus(undefined);
-    await o.s.term.press(press(x + 2, y), release(x + 2, y));
-    expect(o.handle.open, 'a click on the button answered it').toBe(false);
+    // the press alone: a click is not gated on it, so only the focus says whether it bubbled
+    await o.s.term.press(press(x + 2, y));
+    expect(o.s.input.focus.current.get(), 'the press focused the button').toBeDefined();
   });
 });
 

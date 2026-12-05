@@ -613,7 +613,7 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
     // except that the drag and the release of a press that began in the panel are
     // still the router's to hear, because that is where a selection reads them. A
     // press captures the pointer, so a move or a release whose target is not the
-    // backdrop is one that began inside the panel; one that began on the backdrop
+    // backdrop is, in the ordinary case, one that began inside the panel; one that began on the backdrop
     // has the backdrop as its target and is stopped outright
     if (
       !onBackdrop &&
