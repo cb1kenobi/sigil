@@ -265,9 +265,15 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   index of the row at the top of the view counted from the oldest row ever scrolled off.
   One number covers every way the view moves, and the case that must not clear falls out
   of it -- a view held back on old rows has `back` grown by exactly what scrolled off, so its
-  place does not change and a selection over it stands. It is told wherever `back` is written -- the wheel, a page key, typing, a paste -- and
-  on every emulator change, and once at construction so that the first real value is not
-  a move from `undefined`.
+  place does not change and a selection over it stands. It is told wherever `back` is
+  written -- the wheel, a page key, typing, a paste -- and when a frame is shown
+  (`show()`), once at construction so that the first real value is not a move from
+  `undefined`. It is not told by the change itself: a frame held by synchronized output
+  has moved nothing yet, and telling the element earlier asks for a layout whose paint
+  reads the emulator as it stands, which is the half frame the hold keeps off the
+  screen. What it costs is a layout mark for every frame that scrolls, which
+  `scrollTo()` records and a paint-only repaint did not: measured at about 0.9 ms a
+  frame over a tree of six hundred elements, against 0.15 ms.
 
   **What it does not hear, deliberately.** `scrolled` counts rows that went into
   history, which is the main screen with a scrollback and a region starting at the top.

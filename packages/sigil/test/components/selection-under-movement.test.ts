@@ -103,6 +103,8 @@ const press = (el: Element, name: string, sequence = '') => {
   flush();
 };
 
+const CSI = `${String.fromCharCode(0x1b)}[`;
+
 const lines = (count: number, label: string) =>
   Array.from({ length: count }, (_, i) => `${label}${i}`);
 
@@ -167,6 +169,21 @@ describe('a selection over a terminal view', () => {
     expect(m.selected).toBe(held);
   });
 
+  it('should hold a selection through a synchronized frame, and drop it when the frame is shown', () => {
+    const vt = filled();
+    const m = over(vt);
+    m.select([0, 1], [4, 2]);
+
+    // the program begins a frame and scrolls the screen inside it: nothing is shown yet
+    vt.write(`${CSI}?2026h\r\nheld1\r\nheld2`);
+    m.view.frame();
+    expect(m.selected, 'while the frame is held').toBe('line5\nline6');
+
+    vt.write(`${CSI}?2026l`);
+    m.view.frame();
+    expect(m.selected, 'once it is shown').toBeUndefined();
+  });
+
   it('should drop the selection when typing takes the view back to the live screen', () => {
     const vt = filled();
     const m = mount(() =>
@@ -220,6 +237,22 @@ describe('a selection over a text area', () => {
     m.view.frame();
 
     expect(m.selected).toBeUndefined();
+  });
+
+  it('should keep a selection when the view began scrolled, and typing did not move it', () => {
+    // a caret that starts far down is revealed by the first paint, which moves the view without a
+    // redraw: the element must already know where it is, or the first key reads as a scroll
+    const m = mount(() =>
+      TextArea({ caret: { col: 0, line: 20 }, props: { height: 5, width: 20 }, value })
+    );
+    m.select([0, 1], [4, 2]);
+    const held = m.selected;
+    expect(held).toBe('row 17\nrow 1');
+
+    press(m.host, 'x', 'x');
+    m.view.frame();
+
+    expect(m.selected).toBe(held);
   });
 
   it('should keep a selection over a view that typing did not move', () => {

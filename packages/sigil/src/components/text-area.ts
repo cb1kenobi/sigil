@@ -402,6 +402,8 @@ export function TextArea(props: TextAreaProps = {}): Element {
    * rather than an offset.
    */
   let goal: number | undefined;
+  /** Whether `redraw()` is working out the frame, which reports a move with a mark rather than silently. */
+  let telling = false;
   /** The first line on screen. */
   let top = 0;
   /** How many columns of every line are scrolled off the left. */
@@ -617,6 +619,16 @@ export function TextArea(props: TextAreaProps = {}): Element {
     }
     top = Math.max(0, Math.min(top, shown.length - height));
     left = Math.max(0, left);
+    // what a paint settled on is what is on the screen, so the element is told without a mark: a
+    // move found here -- a caret that began far down, a new size -- is not one a selection can
+    // have been over, and `redraw()` compares against this rather than against a stale pair
+    if (
+      !telling &&
+      textLayer.box &&
+      (textLayer.scroll?.x !== left || textLayer.scroll?.y !== top)
+    ) {
+      textLayer.scroll = { x: left, y: top };
+    }
 
     const [from, to] = range() ?? [undefined, undefined];
     const result: Frame = {
@@ -1014,7 +1026,12 @@ export function TextArea(props: TextAreaProps = {}): Element {
     // before a layout -- nothing has been painted, so nothing is under a selection --
     // and `frame()` is memoized on the version this just bumped, so the paint reuses it
     if (textLayer.box) {
-      frame();
+      telling = true;
+      try {
+        frame();
+      } finally {
+        telling = false;
+      }
       const was = textLayer.scroll ?? { x: 0, y: 0 };
       if (was.x !== left || was.y !== top) {
         textLayer.scrollTo(left, top);

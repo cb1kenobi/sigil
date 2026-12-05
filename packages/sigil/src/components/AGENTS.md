@@ -16755,14 +16755,21 @@ was reached, the measurements and the sabotage pass are in
     moved: a wheel notch, a page key, and the caret walking off an edge all arrive. It
     does not call it before the first layout (nothing has been painted, so nothing is
     selected) and not when the pair is unchanged, so typing within the window clears
-    nothing. An insertion that pushes the lines below it down is an edit rather than a
+    nothing. "Unchanged" is against what the last paint settled on, which `frame()` writes
+    to the element silently (no mark): a caret that begins far down is revealed by the
+    first paint, and comparing against a pair nobody had told it would read the first key
+    as a scroll. A move found at paint -- that, or a new size -- is not reported, since
+    a resize already clears and a first paint has nothing under it. The cost is one layout
+    mark per move. An insertion that pushes the lines below it down is an edit rather than a
     scroll and stays out, which is the rule for any text that changes in place.
   - **`TerminalView`** is recorded in `src/vt/AGENTS.md`.
-  - **`Pager`, `ListView`, `DiffView`, `MarkdownViewer`, the `Repl` field and `Menu`** are
-    a `ScrollBox` underneath, and every one of their moves is a `viewport.scrollTo()`:
-    probed with a key past the window and with an appended line on a following pager, both
-    clear. Pinned in `test/components/selection-under-movement.test.ts` so that one
-    mark stays the whole answer, with no second one beside it.
+  - **`Pager`, `ListView`, `DiffView` and `MarkdownViewer`** are a `ScrollBox` underneath, and
+    the `Repl` field and `Menu` are `overflow: hidden` boxes their component scrolls by hand,
+    so every one of their moves is a `scrollTo()` on an element: probed with a key past the
+    window, and with an appended line on a following pager, both clear. `Pager` and
+    `ListView` are pinned in `test/components/selection-under-movement.test.ts` so that one
+    mark stays the whole answer, with no second one beside it; the others were read, not
+    pinned.
   - **A list that swaps its rows in place does not clear**, and that is the rule rather than a
     gap: `ListView` over a `State` of items whose text is replaced, and a pager whose
     `filter()` hides lines, change the text under the cells the way a clock or a spinner
@@ -16772,7 +16779,7 @@ was reached, the measurements and the sabotage pass are in
     `should be kept when a list swaps its items in place`.
   - **The prompts and pickers that slide a `listWindow()`** -- `select`, `multiselect`,
     `autocomplete`, `path`, `file-picker`, `palette`, `sort`, `tree`, `group-multiselect`,
-    the `Repl` completion list and `select-row` -- are left alone, and so are `TextField`'s
+    the `Repl` completion list, `select-row` and `Tabs`, whose strip slides to the selected tab -- are left alone, and so are `TextField`'s
     and the number prompt's sideways offsets. Each of them rebuilds its whole row set from a
     key the person just pressed to _answer_ it: a palette re-ranks and an autocomplete
     re-filters on every keystroke, so the text under a highlight changes with every key

@@ -206,6 +206,19 @@ export function TerminalView(props: TerminalViewProps): Element {
   };
   onCleanup(stopSync);
 
+  /**
+   * Paints what the emulator holds now, and says where that puts the view.
+   *
+   * Together, because the place is what moves a selection and a frame that is held back
+   * (synchronized output) has moved nothing yet: telling the element earlier asks for a
+   * layout, and the frame that comes paints the emulator as it stands -- the half frame
+   * the hold exists to keep off the screen.
+   */
+  function show(): void {
+    moved();
+    version.set(emulator.version);
+  }
+
   onCleanup(
     emulator.on('change', () => {
       // output that arrives while the person is reading history must not drag
@@ -218,7 +231,6 @@ export function TerminalView(props: TerminalViewProps): Element {
         back.set(Math.min(emulator.scrollbackLength, Math.max(0, offset + (now - history))));
       }
       history = now;
-      moved();
       // a program in the middle of a frame (synchronized output) has the view
       // hold the repaint until it says the frame is whole, or until the timeout
       // says it is not going to
@@ -235,18 +247,18 @@ export function TerminalView(props: TerminalViewProps): Element {
           syncExpired = false;
         }
         if (syncExpired) {
-          version.set(emulator.version);
+          show();
           return;
         }
         syncTimer ??= setTimeout(() => {
           syncTimer = undefined;
           syncExpired = true;
-          version.set(emulator.version);
+          show();
         }, SYNC_TIMEOUT);
         syncTimer.unref?.();
         return;
       }
-      version.set(emulator.version);
+      show();
     })
   );
 
