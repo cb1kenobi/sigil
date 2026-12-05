@@ -38,55 +38,107 @@ describe('growthOf()', () => {
     expect(growthOf(quadratic, text(512), text(4096), 8, 'quadratic')).toBeGreaterThan(24);
   });
 
+  const STEP = 50;
+
+  // The module reads its clock at import to decide whether it is fine enough, so the
+  // fake moves on every call until it is imported and by hand after. `cost(call,
+  // input)` is the microseconds a read takes; `call` counts from zero
+  const fakeClock = async (
+    cost: (call: number, input: string) => number
+  ): Promise<{
+    growthOf: typeof growthOf;
+    growthOfAsync: typeof growthOfAsync;
+    read: (input: string) => number;
+    reads: () => number;
+  }> => {
+    let us = 0;
+    let ticking = true;
+    let calls = 0;
+    vi.spyOn(process, 'threadCpuUsage').mockImplementation(() => {
+      if (ticking) {
+        us += STEP;
+      }
+      return { system: 0, user: Math.floor(us / STEP) * STEP };
+    });
+    vi.resetModules();
+    const fake = await import('./growth.js');
+    ticking = false;
+    return {
+      growthOf: fake.growthOf,
+      growthOfAsync: fake.growthOfAsync,
+      read: (input) => {
+        us += cost(calls++, input);
+        return input.length;
+      },
+      reads: () => calls,
+    };
+  };
+
   // `]` and `(` repeated read 25.07 against 24 on an Ubuntu job (SIG-681) that took
   // 11.9 s over a file that takes 0.7 s idle: the wall clock was what that runner
   // had, and a long read is cut by the scheduler where a short one is not. The
-  // stall is made here by hand and not waited for: the first read of the large side
-  // in each of the first seven runs waits thirty milliseconds, which is what being
-  // descheduled costs a sample that long, and the runs after those are clean. It
-  // waits on the clock being measured, so that it is time on it whatever the
-  // machine is doing
+  // stall is made here by hand, and not waited for (SIG-874): the first read of the
+  // large side in each of the first seven runs costs thirty milliseconds, which is
+  // what being descheduled costs a sample that long, and the runs after those are
+  // clean. It is a fake clock a read advances by what it costs, so that the ratio
+  // is the count of reads and the stall and not how fast the machine is: the spin it
+  // replaced was thirty milliseconds on the clock being measured, and under a
+  // parallel run the small side's own reads were slow too, so the ratio between
+  // them came out at 11.9 and 12.2 against 24 with the stall in place
   describe('on a runner that stalls the large side in every one of seven runs', () => {
-    const STALL = 30;
-    const stalling = (small: string): ((source: string) => number) => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.resetModules();
+    });
+
+    const STALL = 30_000;
+    // a linear read: ten microseconds for the small side and eighty for the large
+    const walk = (source: string): number => (source.length / 4096) * 10;
+    // what a read costs, in microseconds: the walk, and the stall on the first
+    // large read of each of the first seven turns of the large side
+    const stalling = (small: string): ((call: number, source: string) => number) => {
       let turns = 0;
       let last = '';
-      return (source) => {
+      return (_call, source) => {
         const side = source === small ? 'small' : 'large';
-        if (side === 'large' && last !== 'large' && ++turns <= 7) {
-          for (const end = now() + STALL; now() < end;) {
-            // spin
-          }
-        }
+        const stall = side === 'large' && last !== 'large' && ++turns <= 7 ? STALL : 0;
         last = side;
-        return linear(source);
+        return walk(source) + stall;
       };
     };
+    const small = text(4096);
+    const large = text(32768);
 
-    it('should read the stall as growth when it has seven runs to say so with', () => {
-      // the control: without it, the next test passes for want of a stall
-      const small = text(4096);
-      expect(growthOf(stalling(small), small, text(32768), 8, 'stalled')).toBeGreaterThan(24);
-    });
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read the stall as growth when it has seven runs to say so with',
+      async () => {
+        // the control: without it, the next test passes for want of a stall
+        const clock = await fakeClock(stalling(small));
+        expect(clock.growthOf(clock.read, small, large, 8, 'stalled')).toBeGreaterThan(24);
+      }
+    );
 
-    it('should read past the stall once it is asked for a ratio and not given it', () => {
-      const small = text(4096);
-      expect(growthOf(stalling(small), small, text(32768), 8, 'stalled', SPAN, 24)).toBeLessThan(
-        24
-      );
-    });
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read past the stall once it is asked for a ratio and not given it',
+      async () => {
+        const clock = await fakeClock(stalling(small));
+        expect(clock.growthOf(clock.read, small, large, 8, 'stalled', SPAN, 24)).toBeLessThan(24);
+      }
+    );
 
-    it('should read past the stall of an awaited read the same way', async () => {
-      const small = text(4096);
-      const read = stalling(small);
-      const awaited = async (source: string): Promise<number> => {
-        await Promise.resolve();
-        return read(source);
-      };
-      expect(await growthOfAsync(awaited, small, text(32768), 8, 'stalled', SPAN, 24)).toBeLessThan(
-        24
-      );
-    });
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read past the stall of an awaited read the same way',
+      async () => {
+        const clock = await fakeClock(stalling(small));
+        const awaited = async (source: string): Promise<number> => {
+          await Promise.resolve();
+          return clock.read(source);
+        };
+        expect(
+          await clock.growthOfAsync(awaited, small, large, 8, 'stalled', SPAN, 24)
+        ).toBeLessThan(24);
+      }
+    );
 
     it('should still read a quadratic walk as growth however long it samples', () => {
       expect(growthOf(quadratic, text(512), text(4096), 8, 'quadratic', SPAN, 24)).toBeGreaterThan(
@@ -170,42 +222,8 @@ describe('growthOf()', () => {
       vi.resetModules();
     });
 
-    const STEP = 50;
     const COLD = 5000;
 
-    // The module reads its clock at import to decide whether it is fine enough, so the
-    // fake moves on every call until it is imported and by hand after. `cost(call,
-    // input)` is the microseconds a read takes; `call` counts from zero
-    const fakeClock = async (
-      cost: (call: number, input: string) => number
-    ): Promise<{
-      growthOf: typeof growthOf;
-      growthOfAsync: typeof growthOfAsync;
-      read: (input: string) => number;
-      reads: () => number;
-    }> => {
-      let us = 0;
-      let ticking = true;
-      let calls = 0;
-      vi.spyOn(process, 'threadCpuUsage').mockImplementation(() => {
-        if (ticking) {
-          us += STEP;
-        }
-        return { system: 0, user: Math.floor(us / STEP) * STEP };
-      });
-      vi.resetModules();
-      const fake = await import('./growth.js');
-      ticking = false;
-      return {
-        growthOf: fake.growthOf,
-        growthOfAsync: fake.growthOfAsync,
-        read: (input) => {
-          us += cost(calls++, input);
-          return input.length;
-        },
-        reads: () => calls,
-      };
-    };
     // a large read costs eight times a small one, so that the ratio is eight
     const sized = (call: number, input: string, cold: number, warm: number): number =>
       call < cold ? COLD : warm * (input.length === 8 ? 8 : 1);

@@ -1,7 +1,5 @@
-import { schema } from '../src/index.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { run as spawnNode, STACK } from './spawned.ts';
-import { CLIError } from '@ttylabs/sigil/error-handler';
 import { existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +60,35 @@ describe('a crash, from source and built', () => {
 
     expect(ran.stderr).toBe('Error: No project called "demo"\n');
     expect(ran.code).toBe(3);
+  });
+
+  // SIG-819: a system error out of a `run()` is the file system answering what the
+  // person asked, and the built app printed only the generic line over it
+  it.each([
+    ['source', source],
+    ['built', built],
+  ])('should print what the file system refused by its message alone, %s', async (_kind, file) => {
+    const ran = await spawnNode(file, app, ['missing']);
+
+    // Windows quotes the path resolved against the working directory, so the end of
+    // the line is what is asserted and not the whole of it
+    expect(ran.stderr).toMatch(
+      /^Error: ENOENT: no such file or directory, open '.*no-such-file\.json'\n$/
+    );
+    expect(ran.stderr).not.toMatch(STACK);
+    expect(ran.stdout).toBe('');
+    expect(ran.code).toBe(1);
+  });
+
+  it('should escape the path a system error quotes, built', async () => {
+    const ran = await spawnNode(built, app, ['missing'], {
+      MISSING_PATH: 'a\u001B]0;owned\u0007.json',
+    });
+
+    expect(ran.stderr).toContain('\\x1B]0;owned\\x07.json');
+    expect(ran.stderr).not.toContain('\u001B');
+    expect(ran.stderr).not.toContain('\u0007');
+    expect(ran.code).toBe(1);
   });
 
   it('should leave a command that works alone, built', async () => {
@@ -165,41 +192,7 @@ describe('"crashes" in sigil.json', () => {
   }, 60_000);
 });
 
-describe('what the toolchain reports and what it crashes on', () => {
-  const beforeError = schema().hooks!.beforeError as (err: unknown) => unknown;
-
-  it('should report what the file system refused, keeping it as the cause', () => {
-    const system = Object.assign(new Error("EACCES: permission denied, mkdir '/root/x'"), {
-      code: 'EACCES',
-      syscall: 'mkdir',
-    });
-
-    const reported = beforeError(system);
-
-    expect(reported).toBeInstanceOf(CLIError);
-    expect((reported as CLIError).message).toBe("EACCES: permission denied, mkdir '/root/x'");
-    expect((reported as CLIError).code).toBe('EACCES');
-    expect((reported as CLIError).cause).toBe(system);
-  });
-
-  it('should escape the path a system error quotes', () => {
-    const system = Object.assign(new Error("ENOENT: no such file, open '/a\u001B]0;owned\u0007'"), {
-      code: 'ENOENT',
-      syscall: 'open',
-    });
-
-    expect((beforeError(system) as CLIError).message).toBe(
-      "ENOENT: no such file, open '/a\\x1B]0;owned\\x07'"
-    );
-  });
-
-  it('should leave a bug in the toolchain a crash', () => {
-    expect(beforeError(new TypeError('x is not a function'))).toBeUndefined();
-    // a `code` alone is not a system error: rolldown and npm set one too
-    expect(beforeError(Object.assign(new Error('x'), { code: 'PARSE_ERROR' }))).toBeUndefined();
-    expect(beforeError(new CLIError('already one'))).toBeUndefined();
-  });
-
+describe('what the toolchain reports', () => {
   it('should say why `sigil reference` could not read an app whose declaration is invalid', async () => {
     const app = linkedFixture(fixture, 'sigil-crashes-reference-');
     writeFileSync(join(app, 'commands', 'bad.js'), "export default { run: 'nope' };\n");

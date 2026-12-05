@@ -49,8 +49,8 @@ which provides the `sigil` command.
   (`new CLIError(message, { exitCode: 3 })`). The parser's own complaints about
   argv are `UsageError`s, a subclass, and exit with 2; throw one yourself
   (`new UsageError(message, 'invalid-value')`) for a bad invocation your own code
-  finds. Anything else thrown is a crash: a stack from source, one generic line
-  once built.
+  finds. A Node system error (`ENOENT`, `EACCES`) is printed the same way. Anything else
+  thrown is a crash: a stack from source, one generic line once built.
 - For output a script can read, return data from `run()` and set
   `format: true` on the command; `--json` then prints it. Don't add a `--json`
   option by hand.

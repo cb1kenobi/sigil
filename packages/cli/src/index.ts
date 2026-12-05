@@ -1,5 +1,5 @@
 import { main, type ParseState, type Schema } from '@ttylabs/sigil';
-import { CLIError, errorHandler, escapeControls } from '@ttylabs/sigil/error-handler';
+import { errorHandler } from '@ttylabs/sigil/error-handler';
 import { guardOutput, writeOut } from '@ttylabs/sigil/output';
 import { readFileSync } from 'node:fs';
 
@@ -19,34 +19,6 @@ import { readFileSync } from 'node:fs';
 export function version(): string {
   const manifest = new URL('../package.json', import.meta.url);
   return JSON.parse(readFileSync(manifest, 'utf-8')).version as string;
-}
-
-/**
- * Reports what the operating system refused as the failure it is.
- *
- * `EACCES`, `ENOENT` and `EEXIST` out of a command that was writing where it was
- * told to are the environment saying no, and the sentence is the whole of what
- * the person running `sigil` needs -- where the same error out of a bug would be
- * a crash, which a built toolchain prints as one generic line. Node tags every
- * system error with a string `code` and a string `syscall`, and nothing else
- * does, which is what tells them apart. Anything else is left alone, so a
- * `TypeError` in the toolchain is still a crash.
- *
- * The message is escaped whole, as `escaped()` escapes a bundle's: it quotes
- * a path, and the path is the user's.
- *
- * @param err - What was thrown.
- * @returns A `CLIError` for a system error, otherwise nothing.
- */
-function reportSystemError(err: unknown): CLIError | undefined {
-  if (!(err instanceof Error) || err instanceof CLIError) {
-    return undefined;
-  }
-
-  const { code, syscall } = err as { code?: unknown; syscall?: unknown };
-  return typeof code === 'string' && typeof syscall === 'string'
-    ? new CLIError(escapeControls(err.message), { cause: err, code })
-    : undefined;
 }
 
 /**
@@ -86,10 +58,6 @@ export function schema(): Schema {
     // No command here reads an option it did not declare, which was checked rather
     // than assumed: see "The toolchain refuses unknown options" in AGENTS.md
     settings: { allowUnknownOptions: false },
-
-    // what the file system refused is reported rather than crashed on, for every
-    // command at once (SIG-602)
-    hooks: { beforeError: reportSystemError },
   };
 }
 

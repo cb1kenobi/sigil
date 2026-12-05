@@ -483,6 +483,23 @@ interface rather than inventing one. They are written for the surface
   bidi characters in `emulator.test.ts` are built from code points with
   `String.fromCodePoint()`, for the rule `sources.test.ts` holds the tree to: a format
   character in source is invisible in an editor and a diff.
+- **A spawn test waits for `close`, and `exited` is not it** (SIG-886). `spawnInEmulator()`
+  holds a child's group, and the hooks it puts on the process (`exit`, `SIGHUP`,
+  `SIGINT`, `SIGTERM`), until the child's `close`. `exited` is reported earlier when a
+  grandchild held the pipes: on a grace after the child has gone. So a test that kills
+  the grandchild and ends on `exited`, or on the grandchild being gone, can finish
+  between the pipe closing and `close` being emitted, and the next test then starts with
+  the hooks still there. `should leave nothing on the process once its children have
+  gone` read that as a child that added none -- `expected [ 2, 1, 1, 1 ] to not deeply
+  equal [ 2, 1, 1, 1 ]`, once, on macOS node 24. It was the test and not the code: the
+  hooks were released a tick later, as designed, and a probe that starts the next
+  child at that moment reproduces the exact message. `afterEach` in `spawn.test.ts` now
+  awaits every tracked child's `close`, so a test starts with nothing held by an earlier
+  one, and `should keep its hooks on the process until the pipes have closed` pins the
+  rule itself with no timing in it: still held after `exited`, gone after `close`.
+  Ruled out: a leak in `hold()`/`release()` (every group is released on `close`, and
+  the second test fails if that moves to `exit`), and load (eight busy loops did not
+  produce it; the race is a few microtasks wide).
 
 ### Follow-ups, and what is deliberately not here
 
