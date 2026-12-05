@@ -2206,10 +2206,19 @@ layout places as well -- and it held without a change to `Repl`.
   and closing and opening it again is the way to a new one. Below about 30 columns
   `helpView()` cuts a line rather than wrapping it, which is its behaviour at a width that
   small and not this example's.
-  The height is still 12 rows and is **not** the screen's: it was not asked for. Tests
-  are under `the help behind F1` in `test/app.test.ts`: the dialog's width read off its
-  border at 44, 60 and 80 columns, text that is cut at 44 with the old fixed width, and
-  the limit at 160.
+  **The height is read the same way (SIG-877).** It was a scroll box of 12 rows whatever the
+  screen was, so the dialog did not fit a terminal of 16 rows and left most of a tall one
+  unused. `helpHeight()` takes `app.terminal.height` when F1 is pressed and returns the rows
+  the dialog leaves once its own five are taken -- the two borders, the title, the blank row
+  above the buttons and the buttons, measured off the drawn dialog -- between
+  `HELP_MIN_HEIGHT` (4) and `HELP_MAX_HEIGHT` (30), so the dialog fills a terminal of 9 to 35
+  rows and stops at 35 on a taller one, because help is read and not scanned. Read once and
+  not followed, like the width: a terminal resized under an open dialog leaves it as it was,
+  and closing and opening it again is the way to a new one. Below 9 rows the dialog is
+  taller than the screen, which is the minimum's doing and not a measure of anything. Tests are under `the help behind F1` in
+  `test/app.test.ts`: the dialog's width read off its border at 44, 60 and 80 columns, text
+  that is cut at 44 with the old fixed width, the limit at 160, and the height read off the
+  same border at 16, 24, 34 and 74 rows.
 
 - **Not done:** the transcript is not selectable as text beyond the terminal's own (which is
   what `--mouse` costs); and the output formats are `--json` alone, since `yaml` and `csv`

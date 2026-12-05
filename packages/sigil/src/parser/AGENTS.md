@@ -1469,7 +1469,8 @@ The finding was that "usage or crash" is two cases and the code has three.
 a base class every deliberate report extends, `UsageError` a subclass of it that
 keeps its closed `code` union and exit `2`, a plain `CLIError` exiting `1`, and
 **one question in the handler: is it a `CLIError`?** Yes, the message alone. No,
-it is a crash.
+it is a crash -- unless it is a Node system error (SIG-819, below), which is
+reported without being one.
 
 - **The check is a brand, and `instanceof` is still how an app's own `catch`
   asks.** Two copies of `@ttylabs/sigil` in one app (the app's and a plugin's, a
@@ -1613,16 +1614,61 @@ it is a crash.
   `{ "error": { "message": "<the generic sentence>" } }` with no `name`; from
   source it is the real message and name and never the stack. `code` is there for
   any `CLIError` that has one.
-- **The toolchain reports what the file system refused.** A plain `EACCES` out of
-  a command was message-only before and would be a crash now, which a built
-  `sigil` prints as one generic line over a failed `mkdir`. The schema carries a
-  `beforeError` hook (`reportSystemError()` in `packages/cli/src/index.ts`) that
-  replaces an error with both a string `code` and a string `syscall` -- Node's
-  system errors, and nothing else sets both -- with a `CLIError` that keeps it as
-  its `cause`, for every command at once. `escaped()` does the same for what a
-  bundle failed with, rolldown's own report included, since the build failing is the
-  command's answer. And `sigil reference` wraps what loading the app threw, because
-  the app's own invalid declaration is what the person ran it to find out.
+- **A Node system error is a report by default, and the handler is where that is
+  decided (SIG-819).** A plain `EACCES` out of a command was message-only before
+  SIG-602 and was a crash after it, so a built app printed one generic line over
+  `readFile()` on a path the user typed -- the one piece of information they could
+  act on. SIG-602 fixed that for the toolchain alone, with a `beforeError` hook; the
+  question was whether the framework should do it for every app or ship the hook to
+  opt into, and Chris settled it as the framework, **a deliberate change to what the
+  error handler promises every app**. `isSystemError()` (`src/util/system-error.ts`,
+  published from `@ttylabs/sigil/error-handler`) is an `Error` with a string `code`
+  **and** a string `syscall`, and `humanText()` prints it as `Error: <message>` with no
+  stack, from source and built, and exits with the error's own `exitCode` or 1. The
+  serialized form carries the escaped message and the system `code` (`ENOENT`), which
+  is what a script keys on; `name` is the error's own, `Error`.
+
+  Settled beside it, each a place the rule could have been wider. **The message is
+  escaped whole with `escapeControls()`**, as a frame is: Node quotes the path the
+  person gave, a directory named with a retitle sequence must not put one on their
+  terminal, and a newline in it belongs to the name. That is the concern the ticket
+  raised about `crashes: 'message'` keeping a path off the screen, and it is settled
+  the other way on purpose -- the path in the message is **the user's own**, not the
+  author's machine, which is what the generic line exists to hide. **A `code` with no
+  string `syscall` is still a crash**: npm sets a `code`, rolldown's `PARSE_ERROR`
+  is one, and an app's own errors may carry one, and none of them is the file system
+  answering a request. Node sets a `syscall` on every system error, so `syscall` is
+  what says which. Most `ERR_*` errors Node raises from JavaScript have none and
+  are crashes (`ERR_INVALID_ARG_TYPE` for a bad argument: the program called the API
+  wrong), while the few built on Node's internal `SystemError` (`ERR_FS_EISDIR`) carry
+  both and are reports, which they are. **The rule is wider than the file system**:
+  a failed `spawn` (`spawn git ENOENT`), a refused connection (`ECONNREFUSED`) and a
+  `kill ESRCH` carry a `syscall` too and are reported as their message. That is the
+  environment answering in each of the first two, and the trade in the rest, where a
+  program's own bug (`EBADF`) loses its stack from source: the same one recorded
+  for `PromptError` misuse, taken for one predicate that is Node's own marker. **An `Error` wrapping a system error as its `cause` is a crash**, because
+  whether it is the app's report or its bug is the app's to say, and a
+  `CLIError` is how it says so. And **a thrown plain object with the two fields is
+  not one**: it must be an `Error`, as the toolchain's hook asked.
+
+  The hook is gone, since the framework does everything it did: it made a `CLIError`
+  of the same message with the same `code` and exit `1`. The differences are
+  the serialized `name`, `Error` where it was `CLIError`, and that a custom
+  `Settings.errorHandler`, a `render` or `errorHandler: false` is handed the raw Node
+  error where the hook (and the completion installer's copy) handed a `CLIError`
+  with it as the `cause`, so an `instanceof CLIError` there no longer matches and
+  the message is escaped only by the renderer. `completion/interactive.ts` had a
+  third copy of the conversion and lost it for the same reason, and `escaped()` in
+  `packages/cli/src/commands/_inspect.ts` asks the one `isSystemError()` instead of a
+  private twin. `escaped()` still wraps **everything** a bundle failed with, rolldown's
+  own report included, since the build failing is the command's answer; and `sigil
+  reference` wraps what loading the app threw, because the app's own invalid
+  declaration is what the person ran it to find out. A custom `Settings.errorHandler`
+  or `render` is handed the error untouched and decides for itself, as it always has.
+  Covered by `a system error, which is a report by default` in `test/error-handler.test.ts`
+  and, in a built app, by `should print what the file system refused by its message
+  alone` in `packages/cli/test/crashes-build.test.ts`.
+
 - **What this changes for every app, deliberately.** A plain `throw new Error()`
   from a `run()` that used to print `Error: message` prints a stack from source and
   one generic line built. That is the point of the ticket and the one change an

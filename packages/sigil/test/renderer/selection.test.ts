@@ -1,6 +1,7 @@
 import { ESC } from '../../src/ansi/index.js';
 import { createCanvas, createSelection } from '../../src/canvas/index.js';
-import { box, raw, text } from '../../src/element/index.js';
+import { ScrollBox } from '../../src/components/scroll-box.js';
+import { box, type Element, raw, text } from '../../src/element/index.js';
 import type { InputRouter, MouseHandler, MouseEvent, KeyHandler } from '../../src/input/index.js';
 import { enableSelection, render } from '../../src/renderer/index.js';
 import { createEffects } from '../../src/signals/index.js';
@@ -748,5 +749,134 @@ describe('enableSelection copyOnRelease', () => {
     m.selection.stop();
     drag(m);
     expect(m.h.out).toEqual([]);
+  });
+});
+
+describe('a selection under a scroll box that scrolls', () => {
+  /** A line of text above a scroll box over twenty rows, on a canvas four rows high. */
+  function scrolling() {
+    const h = harness(20, 4);
+    let host: Element | undefined;
+    const view = render(
+      () =>
+        box(
+          { 'flex-direction': 'column' },
+          text('hello world'),
+          (host = ScrollBox({
+            children: () =>
+              box(
+                { 'flex-direction': 'column' },
+                ...Array.from({ length: 20 }, (_, i) => text(`row ${i}`))
+              ),
+            props: { height: 3, width: 20 },
+          }))
+        ),
+      { backend: h.backend, colorLevel: 3, effects, terminal: h.terminal }
+    );
+    const input = router();
+    const selection = enableSelection(view, input as unknown as InputRouter);
+
+    return {
+      h,
+      input,
+      selection,
+      /** A wheel notch over the box, as the router would hand it to the box's own handler. */
+      turn() {
+        host?.onMouse?.({
+          button: undefined,
+          ctrl: false,
+          current: host,
+          kind: 'wheel',
+          meta: false,
+          shift: false,
+          stop() {},
+          stopped: false,
+          target: host,
+          wheel: 'down',
+          x: 1,
+          y: 2,
+        } as MouseEvent);
+        view.frame();
+      },
+      view,
+    };
+  }
+
+  /** A left drag from one cell to another, and the frame a real app paints after it. */
+  function drag(m: ReturnType<typeof scrolling>, from: [number, number], to: [number, number]) {
+    m.input.mouse({ kind: 'mousedown', x: from[0], y: from[1] });
+    m.input.mouse({ kind: 'mousemove', x: to[0], y: to[1] });
+    m.view.frame();
+  }
+
+  const highlighted = (m: ReturnType<typeof scrolling>) =>
+    m.h.sgr().some((params) => params.includes('7'));
+
+  it('should leave no highlight on cells the text has scrolled out from under', () => {
+    const m = scrolling();
+    drag(m, [0, 1], [4, 2]);
+    expect(m.selection.text()).toBe('row 0\nrow 1');
+    expect(highlighted(m), 'the drag drew its highlight').toBe(true);
+
+    m.turn();
+
+    expect(m.view.selection).toBeUndefined();
+    expect(m.selection.text()).toBe('');
+    expect(highlighted(m), 'and the scroll took it off').toBe(false);
+  });
+
+  it('should keep a selection the scrolled box does not overlap', () => {
+    const m = scrolling();
+    drag(m, [0, 0], [4, 0]);
+    expect(m.selection.text()).toBe('hello');
+
+    m.turn();
+
+    expect(m.selection.text()).toBe('hello');
+    expect(highlighted(m)).toBe(true);
+  });
+
+  it('should keep a selection under a viewport that another one has scrolled out of sight', () => {
+    // the inner viewport's box is at row 4, below the outer one's three rows, where a footer is, but
+    // nothing of it is painted there: its clip is empty. Scrolling it moved no cell on screen
+    const h = harness(20, 6);
+    let inner: Element | undefined;
+    const view = render(
+      () =>
+        box(
+          { 'flex-direction': 'column' },
+          ScrollBox({
+            children: () =>
+              box(
+                { 'flex-direction': 'column' },
+                ...Array.from({ length: 4 }, (_, i) => text(`top ${i}`)),
+                (inner = ScrollBox({
+                  children: () =>
+                    box(
+                      { 'flex-direction': 'column' },
+                      ...Array.from({ length: 20 }, (_, i) => text(`in ${i}`))
+                    ),
+                  props: { height: 3, width: 20 },
+                }))
+              ),
+            props: { height: 3, width: 20 },
+          }),
+          text('footer one'),
+          text('footer two')
+        ),
+      { backend: h.backend, colorLevel: 3, effects, terminal: h.terminal }
+    );
+    view.setSelection(createSelection({ x: 0, y: 4 }, { x: 5, y: 4 }));
+    view.frame();
+    expect(view.selectionText()).toBe('footer');
+
+    const viewportOf = (e: Element): Element | undefined =>
+      e.scrollable ? e : e.children.map(viewportOf).find((c) => c);
+    const viewport = inner && viewportOf(inner);
+    expect(viewport, 'the inner viewport is found').toBeDefined();
+    viewport?.scrollTo(0, 2);
+    view.frame();
+
+    expect(view.selectionText()).toBe('footer');
   });
 });
