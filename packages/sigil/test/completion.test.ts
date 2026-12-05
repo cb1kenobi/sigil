@@ -7,6 +7,7 @@ import { resolveHelp } from '../src/help/index.js';
 import { parse } from '../src/parser/parse.js';
 import { Internal, type ParseState, type Schema } from '../src/types.js';
 import { whichSync } from '../src/which.js';
+import { bunPty } from './bun-pty.js';
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -2054,12 +2055,14 @@ describe('a candidate inserted by a real interactive bash', () => {
   //
   // Bun's `terminal` is the pty because nothing in node opens one and this
   // package takes no dependency to get one: `fixtures/bash-pty.mjs` is the
-  // driver, run under `bun`, and the suite skips where there is none. No sleeps:
+  // driver, run under `bun`, and the suite skips where there is none -- except on CI,
+  // where a missing `bun` fails it (SIG-865), by the rule `bunPty()` shares with
+  // `hung-up-terminal.test.ts`. No sleeps:
   // readline handles the TAB completely before it reads the Enter behind it, so
   // the keys go in one write and the only waiting is for output, under a
   // deadline that fails rather than one that paces.
   const bash = whichSync('bash');
-  const bun = whichSync('bun');
+  const { available, bun, mustRun, skip: noBun } = bunPty(whichSync('bun'));
   // every bash this machine has, by what it resolves to: on a Mac `/bin/bash`
   // is 3.2 and a `bash` on `PATH` may be a 5 from Homebrew, and both are
   // somebody's shell
@@ -2070,7 +2073,8 @@ describe('a candidate inserted by a real interactive bash', () => {
         .map((it) => realpathSync(it))
     ),
   ];
-  const skip = process.platform === 'win32' || !bun || bashes.length === 0;
+  // a bash is as much a prerequisite as a bun, and both are skipped only off CI
+  const skip = noBun || (bashes.length === 0 && !mustRun);
 
   const driver = join(here, 'fixtures', 'bash-pty.mjs');
 
@@ -2128,6 +2132,7 @@ describe('a candidate inserted by a real interactive bash', () => {
    *   or `null` where bash asked for more because a quote was left open.
    */
   async function typed(shell: string, lines: string[]): Promise<(string | null)[]> {
+    expect(bun, 'no bun here to open a pty with').toBeDefined();
     dir ??= mkdtempSync(join(tmpdir(), 'sigil-completion-pty-'));
     const box = mkdtempSync(join(dir, 'case-'));
     // a file the `-o default` fallback can find, and something for an
@@ -2155,6 +2160,13 @@ describe('a candidate inserted by a real interactive bash', () => {
     });
     return JSON.parse(out) as (string | null)[];
   }
+
+  it.skipIf(skip)('should have a bun and a bash that can drive a pty', () => {
+    expect(available, 'no bun here, so a pty cannot be opened and bash cannot be driven').toBe(
+      true
+    );
+    expect(bashes, 'no bash here to drive').not.toHaveLength(0);
+  });
 
   // `.each()` over nothing is an error rather than a skip
   describe.skipIf(skip).each(bashes.length > 0 ? bashes : ['bash'])('%s', (shell) => {

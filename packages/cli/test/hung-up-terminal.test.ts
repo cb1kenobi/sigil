@@ -1,3 +1,4 @@
+import { bunPty } from '../../sigil/test/bun-pty.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -33,8 +34,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'main-output', 'app.mjs');
 const harness = join(here, 'fixtures', 'hang-up.mjs');
 
-/** The `bun` the harness runs under, if there is one and a pty can exist here at all. */
-const bun = process.platform === 'win32' ? undefined : whichSync('bun');
+/**
+ * The `bun` the harness runs under, if there is one and a pty can exist here at
+ * all, and whether the test runs. Windows has no pty of this kind and is skipped.
+ * Anywhere else a machine with no `bun` is skipped too -- except on CI, where the
+ * only end-to-end proof of this going quiet is a test that fails rather than one
+ * that is not there. The rule is `bunPty()`'s, shared with
+ * `packages/sigil/test/completion.test.ts` (SIG-865).
+ */
+const { available, bun, skip } = bunPty(whichSync('bun'));
 
 /**
  * Runs the harness and resolves with the app's exit code and what it wrote to
@@ -69,16 +77,7 @@ function hangUp(args: string[]): Promise<{ code: number; stderr: string }> {
   });
 }
 
-/**
- * Whether the test runs. Windows has no pty of this kind and is skipped. Anywhere
- * else a machine with no `bun` is skipped too -- except on CI, where the only
- * end-to-end proof of this going quiet is a test that fails rather than one that
- * is not there.
- */
-const available = bun !== undefined;
-const mustRun = process.platform !== 'win32' && process.env.CI !== undefined;
-
-describe.skipIf(!available && !mustRun)('an app whose terminal hung up under it', () => {
+describe.skipIf(skip)('an app whose terminal hung up under it', () => {
   it('should have a bun that can open a pty', () => {
     expect(
       available,

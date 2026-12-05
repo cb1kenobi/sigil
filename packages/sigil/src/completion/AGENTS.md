@@ -491,10 +491,49 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   deadline that fails rather than paces. It runs every bash the machine has by
   what it resolves to -- `bash` on `PATH` and, on a Mac, `/bin/bash` -- so a Mac
   with a Homebrew bash checks 3.2 and 5 at once, and Linux CI checks 5. It is
-  skipped on Windows, where there is no pty, and wherever there is no `bun` --
-  which on CI is a silent skip, so the workflow installs one and the job logs are
-  where to look for the test's name. The driver runs with `TERM=dumb` and
-  `INPUTRC=/dev/null`, so no user's readline settings reach it. The `-o default`
+  skipped on Windows, where there is no pty, and off CI wherever there is no
+  `bun` or no bash. **On CI it fails instead** (SIG-865): a missing `bun` used to
+  be a silent skip that reported green, with the workflow installing one and the
+  job logs the only place to notice. The rule is `bunPty()` in
+  `packages/sigil/test/bun-pty.ts`, one definition shared with
+  `packages/cli/test/hung-up-terminal.test.ts` rather than copied. It lives in
+  `packages/sigil` and `@ttylabs/cli` imports it by relative path. A file outside a
+  package's `rootDir` is TS6059 even under `noEmit`, and `packages/sigil`
+  emits declarations, so its `rootDir` has to stay its own directory; `cli`
+  emits nothing, so its `tsconfig.json` says `"rootDir": "../.."`, and its
+  build's `tsconfig.build.json` still says `./src`. A test importing a test
+  helper is not a runtime dependency. It is in the hash, though, which is the
+  rule the root `AGENTS.md` records for `sigil.json` and `test/**`: the build's
+  `tsc` compiles `test/`, so it reads `packages/sigil/test/bun-pty.ts`, and a
+  file a build reads that the hash does not name is a cached success over a
+  build that can fail. `packages/cli/turbo.json` names it in `build.inputs` as
+  `../sigil/test/bun-pty.ts` -- turbo accepts a path outside the package --
+  measured with `turbo run build type-check --dry-run=json` at the tree of
+  the commit that added it (the figures are that change's, and any edit to
+  `cli.test.ts` moves them): `@ttylabs/cli#build` was `4d1c00edb22136a2`,
+  appending a line to the helper moved it to `d21d9dd8d3ef479c`, and removing
+  the line moved it back to `4d1c00edb22136a2`. Two guards in `cli.test.ts` hold it: the `reads` row for
+  that build names the file, and `should hash every TypeScript file outside the
+  package that @ttylabs/cli's build compiles` reads the relative `from`, `import` and `import()`
+  specifiers under `src/` and `test/` (spelled `.ts`, `.js` or bare) for any that
+  resolve to a `.ts` outside the package, one hop and skipping `fixtures/`, so the next one cannot
+  be added without an input. `@ttylabs/cli#type-check` compiles the
+  same file and has no override, so an edit to the helper leaves it at
+  `b87251ac1be003da` -- and that needs no input, because the helper is also in
+  `packages/sigil/test`, which `packages/sigil/tsconfig.json` includes, so
+  `@ttylabs/sigil#type-check` compiles it under the same strict settings and
+  that hash does move (`c57ffed72be4a57e` to `b5aade63f19b1c12`). A type error in
+  the helper fails `turbo run type-check` and `pnpm check` there even when the
+  cli's is a cache hit, and nothing caches a pass over a broken helper -- unlike
+  the build, where the cached success was the only gate. What would reopen it:
+  the helper leaving `packages/sigil/test`, or that tsconfig no longer
+  including `./test`. Then `@ttylabs/cli#type-check` needs a `type-check`
+  override repeating the root's list and a drift guard like the build's. It takes the
+  `bun` the caller found rather than looking one up, since the two packages find
+  it through different `whichSync()`s. Confirmed by sabotage: `bun` off `PATH`
+  with `CI=1` fails eight tests across both files, the first naming the missing
+  `bun`, and without `CI` skips them as before. The driver runs with
+  `TERM=dumb` and `INPUTRC=/dev/null`, so no user's readline settings reach it. The `-o default`
   file fallback is in it, because readline quotes a filename itself and must go on
   doing so.
 
