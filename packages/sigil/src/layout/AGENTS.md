@@ -366,7 +366,7 @@ the entry it belongs to.
   box opts in to shrinking. The reason is the terminal's: CSS lets an item overflow
   its cap, which a browser draws as a box spilling over, while here the cap would
   draw three rows of text in one row with the next item over the other two -- which is
-  worse than the overflow it avoids. Nothing moved, so there was nothing to measure
+  worse than CSS's overflow. Nothing moved, so there was nothing to measure
   over the fuzzer's trees.
 
   **`ScrollBox` is a box that reports no minimum whatever its props say, and that is the
