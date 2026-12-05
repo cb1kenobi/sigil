@@ -100,7 +100,8 @@ const screen = (root: Element): string => picture(root).join('\n');
 /** A click or a press as the router builds one, with a record of whether it was stopped. */
 function mouseEvent(
   kind: MouseEvent['kind'],
-  target: Element | undefined
+  target: Element | undefined,
+  origin?: Element
 ): MouseEvent & { claimed: () => boolean } {
   let stopped = false;
   return {
@@ -110,6 +111,7 @@ function mouseEvent(
     current: undefined,
     kind,
     meta: false,
+    origin,
     shift: false,
     stop(): void {
       stopped = true;
@@ -768,10 +770,11 @@ describe('the mouse', () => {
     // a click inside the panel is not outside it
     goes.element.onMouse?.(mouseEvent('click', panel));
     expect(goes.open).to.equal(true);
-    // and one on the backdrop is a press there and its release
-    goes.element.onMouse?.(mouseEvent('mousedown', goes.element));
-    goes.element.onMouse?.(mouseEvent('mouseup', goes.element));
-    goes.element.onMouse?.(mouseEvent('click', goes.element));
+    // nor is a click on the backdrop whose press began in the panel
+    goes.element.onMouse?.(mouseEvent('click', goes.element, panel));
+    expect(goes.open).to.equal(true);
+    // and one whose press began on the backdrop is
+    goes.element.onMouse?.(mouseEvent('click', goes.element, goes.element));
     expect(goes.open).to.equal(false);
   });
 });
@@ -835,12 +838,20 @@ describe('the mouse, and a selection', () => {
     expect(o.handle.open).toBe(false);
   });
 
-  it('should not read a press from an earlier click as the one that began a drag', async () => {
-    const o = await opened({ closeOnClickOutside: true });
-    // a press on the backdrop that is released off the canvas is no click, and leaves no claim
+  it('should leave the modal open for a drag that began on a child that stops the press and the release', async () => {
+    const stops = text('copy this text', { class: 'row' });
+    stops.onMouse = (event) => {
+      if (event.kind === 'mousedown' || event.kind === 'mouseup') {
+        event.stop();
+      }
+    };
+    const o = await opened({ body: stops, closeOnClickOutside: true });
+    // a backdrop press released off the canvas is no click and, before the click carried
+    // its press, left a claim for the next one -- which a child that hears neither the
+    // press nor the release could not take back
     await o.s.term.press(press(0, 0), release(WIDTH + 5, HEIGHT + 5));
     expect(o.handle.open).toBe(true);
-    await o.s.term.press(press(o.x, o.y), release(0, 0));
+    await o.s.term.press(press(o.x, o.y), drag(0, 0), release(0, 0));
     expect(o.handle.open).toBe(true);
   });
 

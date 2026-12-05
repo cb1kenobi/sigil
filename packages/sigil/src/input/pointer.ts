@@ -81,6 +81,13 @@ export interface MouseEvent {
   stop(options?: { router?: boolean }): void;
   readonly stopped: boolean;
   /**
+   * For a `click`, the element the press landed on, which is not the target: a click
+   * goes to the nearest box holding the press and the release, so a drag from one
+   * element to another is a click on whatever contains both. `undefined` for every
+   * other kind, and for a click whose press this router never saw.
+   */
+  readonly origin?: Element | undefined;
+  /**
    * The element the event was dispatched to, which does not change.
    *
    * `undefined` for a report that landed on no element -- inside the canvas but
@@ -265,6 +272,7 @@ export function createPointer(context: PointerContext): Pointer {
     button: MouseButton | undefined;
     ctrl: boolean;
     meta: boolean;
+    origin?: Element | undefined;
     shift: boolean;
     wheel: WheelDirection | undefined;
     x: number;
@@ -307,6 +315,7 @@ export function createPointer(context: PointerContext): Pointer {
       },
       kind,
       meta: detail.meta,
+      origin: detail.origin,
       shift: detail.shift,
       stop(options): void {
         if (current === undefined) {
@@ -636,7 +645,7 @@ export function createPointer(context: PointerContext): Pointer {
         if (ours) {
           const it = common(from, under);
           if (it) {
-            bubble('click', it, detail);
+            bubble('click', it, { ...detail, origin: from });
           }
         }
         return;

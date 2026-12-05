@@ -2768,14 +2768,18 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   **A drag that ends on the backdrop is not a click outside** (SIG-880). The release is
   still a click on the backdrop, because a click goes to the nearest box holding the press
   and the release, and a `closeOnClickOutside` modal used to close on it: someone
-  selecting text who overshot the edge lost the dialog. The backdrop now closes only when
-  the press began on it, read from a left `mousedown` or `mouseup` -- the release
-  carries the capture's target, which is where the press landed -- and consumed by the
-  click. Press and release both on the backdrop still close. The limit: a press that began
-  on the backdrop and is released on the panel is still a click on the backdrop and still
-  closes, since the click names no release. Covered by `should leave the modal open when a
-  drag that began in the panel is released on the backdrop` and its neighbours in
-  `test/components/modal.test.ts`.
+  selecting text who overshot the edge lost the dialog. A click now carries
+  `MouseEvent.origin`, the element the press landed on (the capture's target, set only
+  on a `click`), and the backdrop closes only when it is the backdrop itself. A first
+  attempt had the backdrop remember the last press it heard; it was dropped because a
+  child that stops the press and the release -- a scrollbar thumb -- hides both from the
+  backdrop, so a stale claim from an aborted backdrop press closed the modal on a later
+  drag out of the panel. Reading it off the click needs no state to go stale. The limit: a
+  press that began on the backdrop and is released on the panel is still a click on the
+  backdrop and still closes, since the click names no release. Covered by `should leave
+  the modal open when a drag that began in the panel is released on the backdrop`, its
+  neighbours in `test/components/modal.test.ts` and `should say where the press
+  landed` in `test/input/mouse-router.test.ts`.
 
 ### Describing a binding
 
