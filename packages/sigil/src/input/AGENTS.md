@@ -2457,20 +2457,61 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
 
   **What it costs, said plainly.** A box that scrolls on its own -- a log that follows its
   tail, a chat that appends -- clears a selection over it on every append, so text cannot be
-  held selected in a stream. `copyOnRelease` is the answer there, with one limit: it
-  copies what is selected **at the release**, so a drag released after a scroll cleared the
-  selection and before any later motion report copies nothing -- where it used to copy
-  whatever now sat under the cells, which is text nobody dragged over. In a stream that
-  appends between the last motion and the release, that is a drag that silently copies
-  nothing. Recorded rather than guarded: the guard is a copy taken at every motion, and the
-  alternative of not clearing while a press is down brings the stale highlight back for the
-  length of the drag. The driver's `anchor` is left standing, as a resize does not and a
-  wheel in the middle of a drag does: the next motion report of that drag selects again from
-  the old anchor cell, over whatever is there now, and so does a later `extend()` an app
-  calls directly, which reads the anchor before the selection. The shift-arrow path does not,
-  since it starts from the selection's focus and begins afresh when there is none. Left alone because a held button and a turning wheel is a user
-  doing two things, and what they get is the terminal's behaviour of the same two. See
-  `a selection under a scroll box that scrolls` in `test/renderer/selection.test.ts`.
+  held selected in a stream. `copyOnRelease` is the answer there, and it copies what the
+  drag **last showed** rather than what is selected at the release (SIG-881). Both of the
+  limits SIG-875 first recorded here are gone, and two pieces of driver state did it.
+
+  **The driver learns the selection went by looking at it, not by being told.** It keeps the
+  `Selection` it last handed the renderer, `shown`, and compares it by identity with
+  `view.selection` at the top of every mouse event and in `extend()`. A selection that is
+  no longer the renderer's was dropped -- by a scroll, or by anything else that cleared it --
+  and the driver ends the gesture it belonged to by dropping its `anchor`, which is the
+  part of the resize rule that is the driver's own. No new member on `Renderer`, no
+  callback, and no `setSelection(undefined)` in the driver: the renderer's `selected` is
+  still cleared in one place. A notification would have had to say who cleared and why, for
+  a drop the driver can already see by comparing two references. Only a selection the driver
+  showed can be found gone, so a press and a scroll before the first motion leave the
+  anchor alone -- nothing was cleared, so there is no selection that went out from under
+  the drag.
+
+  **A drag the scroll cut off stays cut off.** The next motion report does not select, and
+  neither does the one after: further motion has no anchor to select from, which is the
+  rule a resize already gives, rather than a re-anchor at the cell under the pointer. A
+  re-anchor would make a drag over a log that appends a series of fragments, each cleared
+  by the next append, and would put the anchor where the person did not press. The next
+  press begins a drag of its own. A direct `extend()` after a drop begins afresh at the cell it
+  is given, in linear mode as it does after a resize, instead of reading the old anchor; one
+  after a selection that was **not** dropped is unchanged. Shift-arrow starts from
+  the selection's focus and begins afresh when there is none, so it is unaffected.
+
+  **What the release copies.** With `copyOnRelease` the driver reads `selectionText()` in an
+  `onFrame()` handler, which runs at the top of a frame **before** `drainMarks()` drops the
+  selection: the cells are the last frame's, which is what the person was looking at, so it is
+  the text they saw under the selection. It is read on **every** frame while a press is down
+  and the selection is the driver's, and not once per selection: text that changes in place
+  under a held selection (a reply streaming into a line the pointer rests on) is then
+  followed up to the frame that drops it. That is a read per frame rather than per motion
+  report, and an app without `copyOnRelease` registers nothing and pays nothing. A selection
+  set since the last frame is read over that frame's cells, before it was ever painted. At
+  the release, when the renderer has **no** selection and a text was kept, the kept text is
+  copied -- once, for the press that made it, and whatever the pointer did in between; a
+  selection standing, the driver's or one the app put up itself, is read live, as before. `kept` is reset by the next left press and by
+  `clear()`, so a click after a lost release copies nothing and an app that cleared the
+  selection on purpose is not overridden by text from before. A release the driver never
+  heard leaves `pressed` standing, as it always did, and the frame handler goes on reading:
+  a later lone release then copies what a drop took, where it used to copy nothing. Recorded
+  rather than guarded, since the next press resets it and the release that is lost is the
+  text area's own. A resize ends the gesture and
+  copies nothing, as it did: the grid the text was read from is gone. `handle.copy()` is
+  unchanged and still reads what is selected now, so after a drop it copies nothing --
+  `kept` belongs to the release.
+
+  What is still the cost: a selection over a stream is still cleared on every append, so it
+  cannot be held; and an app that clears the renderer's selection itself with
+  `view.setSelection(undefined)` during a drag is read as a drop, because the two cannot be
+  told apart by the reference. Its drag ends and its release copies the text kept from the
+  last frame. `handle.clear()` is the way to say it meant to. See `a selection under a scroll
+  box that scrolls` in `test/renderer/selection.test.ts`.
 
 - **Trailing blanks go per line, and a cell nothing may copy comes out as a
   blank.** The first is the reason `renderToString()` already gives: a region padded

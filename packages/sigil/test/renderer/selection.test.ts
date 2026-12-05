@@ -7,7 +7,7 @@ import { enableSelection, render } from '../../src/renderer/index.js';
 import { createEffects } from '../../src/signals/index.js';
 import { State } from '../../src/signals/index.js';
 import type { Terminal } from '../../src/terminal/index.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Selection through the renderer: the overlay a frame draws, the text it reads
@@ -754,9 +754,10 @@ describe('enableSelection copyOnRelease', () => {
 
 describe('a selection under a scroll box that scrolls', () => {
   /** A line of text above a scroll box over twenty rows, on a canvas four rows high. */
-  function scrolling() {
+  function scrolling(opts?: Parameters<typeof enableSelection>[2]) {
     const h = harness(20, 4);
     let host: Element | undefined;
+    const rows: Element[] = [];
     const view = render(
       () =>
         box(
@@ -766,7 +767,11 @@ describe('a selection under a scroll box that scrolls', () => {
             children: () =>
               box(
                 { 'flex-direction': 'column' },
-                ...Array.from({ length: 20 }, (_, i) => text(`row ${i}`))
+                ...Array.from({ length: 20 }, (_, i) => {
+                  const row = text(`row ${i}`);
+                  rows.push(row);
+                  return row;
+                })
               ),
             props: { height: 3, width: 20 },
           }))
@@ -774,11 +779,12 @@ describe('a selection under a scroll box that scrolls', () => {
       { backend: h.backend, colorLevel: 3, effects, terminal: h.terminal }
     );
     const input = router();
-    const selection = enableSelection(view, input as unknown as InputRouter);
+    const selection = enableSelection(view, input as unknown as InputRouter, opts);
 
     return {
       h,
       input,
+      rows,
       selection,
       /** A wheel notch over the box, as the router would hand it to the box's own handler. */
       turn() {
@@ -878,5 +884,177 @@ describe('a selection under a scroll box that scrolls', () => {
     view.frame();
 
     expect(view.selectionText()).toBe('footer');
+  });
+
+  describe('and the driver is told it went', () => {
+    const osc = (text: string) => `${ESC}]52;c;${Buffer.from(text).toString('base64')}${ESC}\\`;
+
+    it('should not select again from the old anchor on the next motion of the drag', () => {
+      const m = scrolling();
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+      expect(m.view.selection).toBeUndefined();
+
+      m.input.mouse({ kind: 'mousemove', x: 4, y: 3 });
+      m.view.frame();
+
+      expect(m.view.selection, 'the drag ended with the selection it had').toBeUndefined();
+      expect(m.selection.text()).toBe('');
+      expect(highlighted(m)).toBe(false);
+    });
+
+    it('should let the next press begin a drag of its own', () => {
+      const m = scrolling();
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+      m.input.mouse({ kind: 'mousemove', x: 4, y: 3 });
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 3 });
+
+      drag(m, [0, 0], [4, 0]);
+
+      expect(m.selection.text()).toBe('hello');
+    });
+
+    it('should begin a selection afresh when extend() is called after the drop', () => {
+      const m = scrolling();
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+
+      m.selection.extend(2, 3);
+
+      expect(m.view.selection?.anchor, 'not the cell the dropped drag began on').toEqual({
+        x: 2,
+        y: 3,
+      });
+    });
+
+    it('should still extend a selection that was not dropped', () => {
+      const m = scrolling();
+      drag(m, [0, 0], [4, 0]);
+      m.turn();
+      expect(m.selection.text()).toBe('hello');
+
+      m.selection.extend(6, 0);
+
+      expect(m.view.selection?.anchor).toEqual({ x: 0, y: 0 });
+      expect(m.selection.text()).toBe('hello w');
+    });
+
+    it('should copy what was highlighted when the release comes after the drop', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+      expect(m.selection.text(), 'the scroll left nothing to read').toBe('');
+
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+
+      expect(m.h.out).toEqual([osc('row 0\nrow 1')]);
+    });
+
+    it('should copy it for a drop in the very frame after the last motion', () => {
+      // no frame between the motion and the scroll: the selection was set and never painted, and
+      // the frame that drops it is the one that has to have read it first
+      const m = scrolling({ copyOnRelease: true });
+      m.input.mouse({ kind: 'mousedown', x: 0, y: 1 });
+      m.input.mouse({ kind: 'mousemove', x: 4, y: 2 });
+      m.turn();
+      expect(m.view.selection).toBeUndefined();
+
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+
+      expect(m.h.out).toEqual([osc('row 0\nrow 1')]);
+    });
+
+    it('should copy it when the drag went on moving after the drop', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+      m.input.mouse({ kind: 'mousemove', x: 4, y: 3 });
+      m.view.frame();
+
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 3 });
+
+      expect(m.h.out).toEqual([osc('row 0\nrow 1')]);
+    });
+
+    it('should copy the text as the last frame showed it when it changed under the held selection', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.rows[1]?.setText('XYZ 1');
+      m.view.frame();
+      expect(m.selection.text()).toBe('row 0\nXYZ 1');
+      m.turn();
+
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+
+      expect(m.h.out).toEqual([osc('row 0\nXYZ 1')]);
+    });
+
+    it('should copy a selection the app put up itself, not the text kept from the drag', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.view.setSelection(createSelection({ x: 0, y: 0 }, { x: 4, y: 0 }));
+      m.view.frame();
+
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+
+      expect(m.h.out).toEqual([osc('hello')]);
+    });
+
+    it('should read nothing on a frame once it has stopped', () => {
+      const m = scrolling({ copyOnRelease: true });
+      m.input.mouse({ kind: 'mousedown', x: 0, y: 1 });
+      m.input.mouse({ kind: 'mousemove', x: 4, y: 2 });
+      m.selection.stop();
+      const read = vi.spyOn(m.view, 'selectionText');
+
+      m.view.frame();
+
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('should copy it once, and not for the lone release after', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+
+      expect(m.h.out).toHaveLength(1);
+    });
+
+    it('should not carry the text of one drag into the next press, which only clicked', () => {
+      // the release of the first drag never reached the driver, as when a text area stops it
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+
+      m.input.mouse({ kind: 'mousedown', x: 0, y: 0 });
+      m.input.mouse({ kind: 'mouseup', x: 0, y: 0 });
+
+      expect(m.h.out).toEqual([]);
+    });
+
+    it('should copy nothing when clear() ended the drag before the release', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.selection.clear();
+      m.view.frame();
+
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+
+      expect(m.h.out).toEqual([]);
+    });
+
+    it("should copy the standing selection, not an earlier frame's, when nothing dropped it", () => {
+      const m = scrolling({ copyOnRelease: true });
+      m.input.mouse({ kind: 'mousedown', x: 0, y: 0 });
+      m.input.mouse({ kind: 'mousemove', x: 4, y: 0 });
+      m.view.frame();
+      m.input.mouse({ kind: 'mousemove', x: 10, y: 0 });
+      m.input.mouse({ kind: 'mouseup', x: 10, y: 0 });
+
+      expect(m.h.out, 'the motion after the last frame is in it').toEqual([osc('hello world')]);
+    });
   });
 });

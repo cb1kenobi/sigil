@@ -8796,8 +8796,7 @@ one is not, so a sparkline's block characters stay out of the clipboard — the
 
 An app that would rather not claim a key passes `{ copyOnRelease: true }`: letting go
 of a drag copies what it selected, through the same `copy()`. Only the release that ends
-a drag the driver began does -- an unshifted left press, the left release, a selection
-standing -- so a click copies nothing and neither does a stray release.
+a drag the driver began does -- an unshifted left press, then the left release -- so a click copies nothing and neither does a stray release.
 
 Five things about it that are decisions rather than gaps:
 
@@ -8829,9 +8828,9 @@ Five things about it that are decisions rather than gaps:
   marking text nobody dragged over. A box that scrolls and overlaps the selection
   drops it, which is what many terminals do when their own screen scrolls; a box that
   does not overlap it leaves it alone. A log that follows its tail therefore clears a
-  selection over it on every append. `copyOnRelease` copies what is selected at the
-  release, so a drag released just after an append, with no motion in between, copies
-  nothing.
+  selection over it on every append. `copyOnRelease` copies what the drag last showed, so
+  a drag that an append cut short still copies the text that was highlighted before it,
+  and further motion of that drag selects nothing: the next press begins a new one.
 
 ### `sigil/app`
 
