@@ -220,6 +220,16 @@ export function enableSelection(
   let kept: string | undefined;
 
   /**
+   * The mode of the selection the renderer dropped, until the next gesture begins.
+   *
+   * A drop takes the anchor and the selection with it, and `extend()` after one begins afresh:
+   * it is a keyboard or an app asking to grow what was selected, so what it grows into is a
+   * block where the dropped one was a block. Read once, by the `extend()` that begins the
+   * new selection, and cleared by anything that puts an anchor down.
+   */
+  let dropped: SelectionMode | undefined;
+
+  /**
    * Notices that the renderer dropped what this driver showed, and ends the gesture if so.
    *
    * The anchor is a cell of a screen whose text has since moved, so a drag that went on from it
@@ -230,6 +240,7 @@ export function enableSelection(
    */
   function reconcile(): void {
     if (shown && view.selection !== shown) {
+      dropped = shown.mode;
       shown = undefined;
       anchor = undefined;
     }
@@ -248,12 +259,14 @@ export function enableSelection(
 
   const handle: SelectionHandle = {
     begin(x, y, mode = 'linear'): void {
+      dropped = undefined;
       anchor = { mode, x, y };
       show(createSelection({ x, y }, { x, y }, mode));
     },
 
     clear(): void {
       anchor = undefined;
+      dropped = undefined;
       kept = undefined;
       show(undefined);
     },
@@ -270,7 +283,7 @@ export function enableSelection(
       // an anchor the renderer's drop left behind is not a place to extend from
       reconcile();
       const from = anchor ?? view.selection?.anchor;
-      const mode = anchor?.mode ?? view.selection?.mode ?? 'linear';
+      const mode = anchor?.mode ?? view.selection?.mode ?? dropped ?? 'linear';
       if (!from) {
         handle.begin(x, y, mode);
         return;
@@ -303,6 +316,15 @@ export function enableSelection(
     // would make the next lone release copy what an earlier gesture selected
     if (event.kind === 'mousedown' && event.button === 'left') {
       pressed = !event.shift;
+      kept = undefined;
+      dropped = undefined;
+    }
+    // motion with nothing held is the terminal saying the button is up: a release that never
+    // reached the driver, which would otherwise leave `pressed` standing for a later lone
+    // release to copy what a drop took long before. Only where motion is reported without a
+    // button (`MouseOptions.motion`), which is not the default
+    if (event.kind === 'mousemove' && event.button === undefined && pressed) {
+      pressed = false;
       kept = undefined;
     }
     if (event.kind === 'mouseup' && event.button === 'left') {
