@@ -12,6 +12,7 @@
  */
 
 import { Expr, type IRNode, parse, ui } from '../../src/template/index.js';
+import { sentence } from '../sentence.js';
 import { describe, expect, it } from 'vitest';
 
 /** What a template's parse throws, or `undefined` if it parses. */
@@ -19,7 +20,7 @@ function parseError(strings: readonly string[], values: readonly unknown[] = [])
   try {
     parse(strings, values);
   } catch (e: unknown) {
-    return (e as Error).message;
+    return sentence((e as Error).message);
   }
   return undefined;
 }

@@ -19,13 +19,14 @@
  * say where in the cascade it sits and when it applies.
  */
 
+import type { DiagnosticCode } from '../util/diagnostic-codes.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { type Setting, readSettings } from './declaration.js';
 import type { ReducedMotion } from './motion.js';
 import type { PropertyName } from './properties.js';
 import type { ColorScheme } from './scheme.js';
 import { type Selector, parseSelectorList } from './selector.js';
-import { StyleError } from './value.js';
+import { StyleError, styleDiagnostic } from './value.js';
 
 /**
  * Where a rule came from.
@@ -735,7 +736,10 @@ class Parser {
       return read();
     } catch (err) {
       if (err instanceof StyleError) {
-        throw this.#fail(err.message, at);
+        // the inner error's own code, not this sheet's: a bad colour in a rule is
+        // still a bad colour, and its sentence is what goes after the line
+        const code = (err as { code?: DiagnosticCode }).code;
+        throw this.#fail(err.sentence, at, code);
       }
       throw err;
     }
@@ -744,8 +748,13 @@ class Parser {
   // the index is carried around rather than the line, and counted only when
   // something actually fails: counting per rule makes parsing quadratic in the
   // length of a sheet that has nothing wrong with it
-  #fail(why: string, at = this.#at): StyleError {
-    return new StyleError(`Invalid stylesheet (line ${countLines(this.#text, at)}): ${why}`);
+  #fail(why: string, at = this.#at, code?: DiagnosticCode): StyleError {
+    const sentence = `Invalid stylesheet (line ${countLines(this.#text, at)}): ${why}`;
+    // what a parser inside the sheet found carries its own code through; a fault
+    // in the sheet's own structure is this one's
+    return code === undefined
+      ? styleDiagnostic('SIGIL_STYLESHEET_SYNTAX', sentence)
+      : styleDiagnostic(code, sentence);
   }
 }
 
@@ -812,6 +821,11 @@ function strip(text: string): string {
 
 const CONDITION = /^(min-|max-)?([-a-z]+)(?:\s*:\s*(.+))?$/i;
 
+/** The error for a media query that does not parse, which is the stylesheet's to say. */
+function mediaError(sentence: string): StyleError {
+  return styleDiagnostic('SIGIL_STYLESHEET_SYNTAX', sentence);
+}
+
 /**
  * Reads a media query list: comma-separated alternatives, each a set of
  * parenthesised feature tests joined by `and`.
@@ -829,7 +843,7 @@ export function parseMediaQueryList(source: string): MediaQueryList {
     .filter((query) => query.length > 0);
 
   if (list.length === 0) {
-    throw new StyleError(`Invalid media query "${escapeControls(source.trim())}": it asks nothing`);
+    throw mediaError(`Invalid media query "${escapeControls(source.trim())}": it asks nothing`);
   }
   return Object.freeze(list);
 }
@@ -851,14 +865,14 @@ function parseMediaQuery(source: string): MediaQuery {
       break;
     }
     if (text[at] !== '(') {
-      throw new StyleError(
+      throw mediaError(
         `Invalid media query "${escapeControls(text)}": expected a parenthesised feature test at "${escapeControls(text.slice(at, at + 12))}"`
       );
     }
 
     const end = text.indexOf(')', at);
     if (end === -1) {
-      throw new StyleError(`Invalid media query "${escapeControls(text)}": unclosed feature test`);
+      throw mediaError(`Invalid media query "${escapeControls(text)}": unclosed feature test`);
     }
     conditions.push(parseCondition(text.slice(at + 1, end), text));
     at = end + 1;
@@ -870,7 +884,7 @@ function parseMediaQuery(source: string): MediaQuery {
       break;
     }
     if (!/^and\b/i.test(text.slice(at))) {
-      throw new StyleError(
+      throw mediaError(
         `Invalid media query "${escapeControls(text)}": expected "and" at "${escapeControls(text.slice(at, at + 12))}"`
       );
     }
@@ -883,7 +897,7 @@ function parseMediaQuery(source: string): MediaQuery {
 function parseCondition(source: string, whole: string): MediaCondition {
   const match = CONDITION.exec(source.trim());
   if (!match) {
-    throw new StyleError(
+    throw mediaError(
       `Invalid media feature "${escapeControls(source.trim())}" in "${escapeControls(whole)}"`
     );
   }
@@ -893,14 +907,14 @@ function parseCondition(source: string, whole: string): MediaCondition {
   const raw = match[3];
 
   if (!(FEATURES as readonly string[]).includes(feature)) {
-    throw new StyleError(
+    throw mediaError(
       `Unknown media feature "${escapeControls(feature)}" in "${escapeControls(whole)}": there is ${FEATURES.join(', ')}`
     );
   }
 
   if (raw === undefined) {
     if (prefix) {
-      throw new StyleError(
+      throw mediaError(
         `Media feature "${escapeControls(prefix)}${escapeControls(feature)}" in "${escapeControls(whole)}" needs a value`
       );
     }
@@ -909,7 +923,7 @@ function parseCondition(source: string, whole: string): MediaCondition {
       // question. A keyword feature always has one of its values, so the bare
       // form would be a query that is always true -- and a rule inside one reads
       // as conditional while being unconditional, which is worse than an error
-      throw new StyleError(
+      throw mediaError(
         `Media feature "${escapeControls(feature)}" in "${escapeControls(whole)}" needs a value: it is always set, so asking whether it is would say nothing`
       );
     }
@@ -918,14 +932,14 @@ function parseCondition(source: string, whole: string): MediaCondition {
 
   if (Object.hasOwn(KEYWORD_FEATURES, feature)) {
     if (prefix) {
-      throw new StyleError(
+      throw mediaError(
         `Media feature "${escapeControls(prefix)}${escapeControls(feature)}" in "${escapeControls(whole)}" takes no range: "${escapeControls(feature)}" has values rather than an order`
       );
     }
     const allowed = KEYWORD_FEATURES[feature].values;
     const keyword = raw.trim().toLowerCase();
     if (!allowed.includes(keyword)) {
-      throw new StyleError(
+      throw mediaError(
         `Invalid value "${escapeControls(raw.trim())}" for media feature "${escapeControls(feature)}": expected ${allowed.join(' or ')}`
       );
     }
@@ -937,7 +951,7 @@ function parseCondition(source: string, whole: string): MediaCondition {
 
   const value = Number(raw.trim());
   if (!/^\d+$/.test(raw.trim()) || !Number.isSafeInteger(value)) {
-    throw new StyleError(
+    throw mediaError(
       `Invalid value "${escapeControls(raw.trim())}" for media feature "${escapeControls(feature)}": expected a whole number of 0 or more`
     );
   }

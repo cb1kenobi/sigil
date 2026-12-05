@@ -2739,3 +2739,44 @@ own colours so none of them has to know.
   stops that blend through the xterm defaults, for the reason above. Not registered
   for `sigil add`: the registry lists component files an app edits, and this is a
   runtime helper with nothing to eject.
+
+### A coded `StyleError`, and what a stylesheet makes of one (SIG-904)
+
+The codes and the rules are in "Coded diagnostics for templates, elements and
+styles" in `src/template/AGENTS.md`; this is what is particular to the style
+parsers, which are the one place an error is **wrapped** by a second parser.
+
+- **A `StyleError` is still a `StyleError`, and it now has a `sentence`.** The
+  helper `styleDiagnostic()` builds `diagnostic(StyleError, ...)` and records what
+  the error said without the code in front and the guide line behind. A stylesheet
+  says the line a fault was on by catching a value parser's error and building a
+  new one -- `Invalid stylesheet (line 3): <what the parser said>` -- and with a
+  coded message that would have put `[CODE]` and a guide link in the middle of
+  another sentence, which is why the sentence is kept apart from the message
+  instead of being cut back out of it. `#guard()` rebuilds from `err.sentence` and
+  under `err.code`, so a bad colour inside a rule is `SIGIL_STYLE_VALUE` with the
+  line in its sentence, and a fault in the sheet's own structure is
+  `SIGIL_STYLESHEET_SYNTAX`. Cutting the sentence out of the message by its shape
+  was refused, since the layout of that message is `diagnostic()`'s and SIG-902
+  changes it. An error an app throws itself has no code, and its `sentence` is its
+  message. Pinned by `test/style/diagnostics.test.ts`, which fails when the wrap
+  uses the message.
+- **Four helpers and not fifty literals.** `valueError()` and
+  `unknownPropertyError()` in `value.ts`, `selectorError()` in `selector.ts`,
+  `mediaError()` in `stylesheet.ts`, and `#fail()` for the structure of a sheet.
+  Each holds its code's literal once, which is what the agreement test reads, and
+  a bundle holds it once rather than at each of sixty sites. `valueError()` is also
+  what `shorthand.ts`, `easing.ts`, `properties.ts` and the cascade-keyword refusal
+  in `index.ts` call: the same mistake and the same sentence shape.
+- **A media query is the stylesheet's.** `parseMediaQueryList()` is exported, and it
+  has no code of its own: a query that cannot be read is `SIGIL_STYLESHEET_SYNTAX`
+  whoever called it, because the guide for "a stylesheet did not parse" is the one
+  that says which at-rules sigil reads.
+- **The escape rule is untouched.** Every value is still escaped at the line that
+  holds it, and `StyleError` and `#fail()` still escape nothing -- the sentence is
+  escaped before it is given to either, as SIG-572 says. What changed is the test
+  that reads a message for a control character, which now reads the sentence: the
+  newline in front of a guide is one. The demo `demos/style/01-cascade.js` prints
+  the first line of each refusal, the code and its sentence.
+- **`gradient.ts` and `output.ts` stay plain `TypeError`s.** They are functions
+  checking their own arguments, which is SIG-534's line.

@@ -77,6 +77,7 @@ import {
   refuseUnknownProps,
   type SourceLocation,
   splitRefs,
+  templateDiagnostic,
   templateError,
   textPart,
   trackedFlag,
@@ -342,7 +343,8 @@ class Printer {
       case 'text':
         return this.#text(node);
       default:
-        throw templateError(
+        throw templateDiagnostic(
+          'SIGIL_TEMPLATE_UNKNOWN_ELEMENT',
           `Unknown element <${node.type}>. The host types are <box>, <text> and <raw>; ` +
             'a component is interpolated rather than named.',
           node.loc
@@ -456,7 +458,8 @@ class Printer {
       ['paint', paint],
     ] as const) {
       if (!(value instanceof Expr)) {
-        throw templateError(
+        throw templateDiagnostic(
+          'SIGIL_PROP_VALUE',
           `<raw> needs a measure and a paint, and its ${what} is ${
             value === undefined ? 'missing' : 'a value rather than an expression'
           }`,
@@ -560,7 +563,8 @@ class Printer {
       if (!(ref.value instanceof Expr)) {
         // decidable now, so a build that fails beats an app that throws when
         // the screen is first built
-        throw templateError(
+        throw templateDiagnostic(
+          'SIGIL_PROP_VALUE',
           '`ref` takes a function, and was given a value rather than an expression',
           at
         );
@@ -597,7 +601,8 @@ class Printer {
       // `refuseUnknownProps()`'s, which the caller has already asked
       refuseHandlerName(prop.name, undefined, at);
       if (isHandlerProp(prop.name) && !(prop.value instanceof Expr) && prop.value !== undefined) {
-        throw templateError(
+        throw templateDiagnostic(
+          'SIGIL_PROP_VALUE',
           `\`${prop.name}\` takes a function, and was given a value rather than an expression`,
           at
         );

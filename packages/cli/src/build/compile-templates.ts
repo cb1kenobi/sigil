@@ -310,8 +310,38 @@ function failureAt(file: string, template: FoundTemplate, error: Error): Templat
     column: template.column,
     file,
     line: template.line,
-    message: escapeControls(error.message),
+    message: escapeMessage(error),
   };
+}
+
+/**
+ * The line `diagnostic()` puts at the end of a coded error: where its guide is.
+ *
+ * Matched by its shape and not by the path it spells, which is the runtime's to
+ * say. A character class with nothing in it that could reach a terminal.
+ */
+const GUIDE_LINE = /\nSee [\w@./-]+#[a-z_]+$/u;
+
+/**
+ * An error's message as a diagnostic carries it: escaped, except for the one
+ * newline a coded error puts in front of its guide.
+ *
+ * A template's refusal can echo the author's own text, so the whole message is
+ * escaped (SIG-412) -- and that makes the newline `diagnostic()` writes into a
+ * coded error `\x0A`, a guide line drawn as part of the sentence. The line is the
+ * one thing it wrote itself, last, so it is set aside by its shape before the rest
+ * is escaped and put back after it. Nothing a template echoes can be at the end of
+ * the message: the helper wrote that.
+ *
+ * @param error - What reading or compiling a template threw.
+ * @returns The message, safe to print.
+ */
+function escapeMessage(error: Error): string {
+  const guide =
+    typeof (error as { code?: unknown }).code === 'string' ? GUIDE_LINE.exec(error.message) : null;
+  return guide
+    ? escapeControls(error.message.slice(0, guide.index)) + guide[0]
+    : escapeControls(error.message);
 }
 
 /**

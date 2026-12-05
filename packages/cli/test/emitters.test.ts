@@ -599,8 +599,12 @@ describe('a name that is a near miss for a handler', () => {
         compiledMessage = (error as Error).message;
       }
 
-      expect(interpreted).toBe(entry.message);
-      expect(compiledMessage).toBe(entry.message);
+      // the same sentence under the same code, which is read off the error's own
+      // spelling: `[CODE] ` in front and the guide's line behind
+      for (const message of [interpreted, compiledMessage]) {
+        expect(message?.startsWith(`[${entry.code}] `), message).toBe(true);
+        expect(message?.replace(/^\[\w+\] /u, '').replace(/\nSee \S+$/u, '')).toBe(entry.message);
+      }
     }
   );
 

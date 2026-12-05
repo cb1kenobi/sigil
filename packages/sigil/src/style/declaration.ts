@@ -7,7 +7,6 @@
  * reading".
  */
 
-import { escapeControls } from '../util/escape-controls.js';
 import {
   INHERITED,
   parseDeclaration,
@@ -17,7 +16,7 @@ import {
   type Style,
 } from './properties.js';
 import { expandShorthand, isShorthand, shorthandLonghands } from './shorthand.js';
-import { StyleError } from './value.js';
+import { unknownPropertyError } from './value.js';
 
 /**
  * The keywords that mean something to the cascade and nothing to a value parser.
@@ -67,7 +66,7 @@ export function wideKeyword(value: string): WideKeyword | undefined {
 export function longhandsFor(name: string): readonly PropertyName[] {
   const longhands = shorthandLonghands(name) ?? propertyLonghands(name);
   if (!longhands) {
-    throw new StyleError(`Unknown property "${escapeControls(name)}"`);
+    throw unknownPropertyError(name);
   }
   return longhands;
 }

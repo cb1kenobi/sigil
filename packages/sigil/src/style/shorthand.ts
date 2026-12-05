@@ -1,6 +1,6 @@
 import { escapeControls } from '../util/escape-controls.js';
 import { kebab, type PropertyName, PROPERTIES, registerShorthandLookup } from './properties.js';
-import { parts, StyleError } from './value.js';
+import { parts, type StyleError, valueError } from './value.js';
 
 /**
  * Shorthands, expanded into longhands before anything else looks at them.
@@ -62,7 +62,7 @@ function edges(values: string[], edgeNames: Edges, name: string): [PropertyName,
         [left, values[3]],
       ];
     default:
-      throw new StyleError(`Invalid ${escapeControls(name)}: expected one to four values`);
+      throw valueError(`Invalid ${escapeControls(name)}: expected one to four values`);
   }
 }
 
@@ -154,7 +154,7 @@ const SHORTHANDS = {
         ['columnGap', v[1]],
       ];
     }
-    throw new StyleError('Invalid gap: expected one or two values');
+    throw valueError('Invalid gap: expected one or two values');
   }),
 
   /**
@@ -167,7 +167,7 @@ const SHORTHANDS = {
   // spell "no colour". Style wins, because the first position is the style's
   border: shorthand(BORDER, (v) => {
     if (v.length === 0 || v.length > 2) {
-      throw new StyleError('Invalid border: expected a style, a colour, or both');
+      throw valueError('Invalid border: expected a style, a colour, or both');
     }
 
     const out: [PropertyName, string][] = [];
@@ -190,7 +190,7 @@ const SHORTHANDS = {
       }
 
       if (sawColor) {
-        throw new StyleError(`Invalid border "${escapeControls(v.join(' '))}": two colours`);
+        throw valueError(`Invalid border "${escapeControls(v.join(' '))}": two colours`);
       }
       // left for the colour parser to reject, so the message names the colour
       // rather than the shorthand
@@ -223,7 +223,7 @@ const SHORTHANDS = {
    */
   flex: shorthand(FLEX, (v) => {
     if (v.length === 0 || v.length > 3) {
-      throw new StyleError('Invalid flex: expected one to three values');
+      throw valueError('Invalid flex: expected one to three values');
     }
 
     if (v.length === 1) {
@@ -260,7 +260,7 @@ const SHORTHANDS = {
         basis = part;
         continue;
       }
-      throw new StyleError(`Invalid flex "${escapeControls(v.join(' '))}"`);
+      throw valueError(`Invalid flex "${escapeControls(v.join(' '))}"`);
     }
 
     return [
@@ -281,7 +281,7 @@ const SHORTHANDS = {
    */
   'flex-flow': shorthand(FLEX_FLOW, (v) => {
     if (v.length === 0 || v.length > 2) {
-      throw new StyleError('Invalid flex-flow: expected a direction, a wrap, or both');
+      throw valueError('Invalid flex-flow: expected a direction, a wrap, or both');
     }
 
     let direction: string | undefined;
@@ -296,7 +296,7 @@ const SHORTHANDS = {
         wrap = part;
         continue;
       }
-      throw new StyleError(`Invalid flex-flow "${escapeControls(v.join(' '))}"`);
+      throw valueError(`Invalid flex-flow "${escapeControls(v.join(' '))}"`);
     }
 
     // the omitted half is reset rather than left alone, for the same reason
@@ -332,7 +332,7 @@ const SHORTHANDS = {
         } else if (delay === undefined) {
           delay = part;
         } else {
-          throw new StyleError(
+          throw valueError(
             `Invalid transition "${escapeControls(v.join(' '))}": a transition has a duration and a delay, and no third time`
           );
         }
@@ -386,7 +386,7 @@ const SHORTHANDS = {
         } else if (delay === undefined) {
           delay = part;
         } else {
-          throw new StyleError(
+          throw valueError(
             `Invalid animation "${escapeControls(v.join(' '))}": an animation has a duration and a delay, and no third time`
           );
         }
@@ -444,11 +444,11 @@ function bareTime(part: string, prefix: string): StyleError {
   // hand; escaping it again here would turn the `\x1B` that wrote into `\\x1B`
   const shown = escapeControls(part);
   if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(part)) {
-    return new StyleError(
+    return valueError(
       `${prefix}: "${shown}" needs a unit here -- write ${shown}ms or ${shown}s, because a bare number in a shorthand is an iteration count`
     );
   }
-  return new StyleError(`${prefix}: "${shown}" is not part of it`);
+  return valueError(`${prefix}: "${shown}" is not part of it`);
 }
 
 /**
@@ -475,7 +475,7 @@ function noList(values: readonly string[], name: string): void {
       } else if (ch === ')') {
         depth--;
       } else if (ch === ',' && depth === 0) {
-        throw new StyleError(
+        throw valueError(
           `Invalid ${escapeControls(name)} "${escapeControls(values.join(' '))}": one ${escapeControls(name)} at a time -- a comma-separated list is not read here, and several properties at one duration is "${escapeControls(name)}-property: a, b"`
         );
       }
@@ -544,7 +544,7 @@ export const SHORTHAND_NAMES: readonly ShorthandName[] = Object.keys(SHORTHANDS)
 export function expandShorthand(name: string, value: string): [PropertyName, string][] {
   const entry = shorthandFor(name);
   if (!entry) {
-    throw new StyleError(`"${escapeControls(name)}" is not a shorthand`);
+    throw valueError(`"${escapeControls(name)}" is not a shorthand`);
   }
   return entry.expand(parts(value));
 }
