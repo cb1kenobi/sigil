@@ -789,6 +789,15 @@ export function refuseUnknownProps(node: IRElement): void {
 function refuseHostProp(type: string, name: string, loc?: SourceLocation): void {
   // a near miss for a handler has a better sentence than this one can write
   refuseHandlerName(name, undefined, loc);
+  // a link covers the cells a text's own words draw, so on a box or a raw it
+  // would be a prop nothing reads, which is what this function is for. `href`
+  // is reserved for the text's sake (SIG-633) and the type says the same
+  if (name === 'href' && type !== 'text') {
+    throw templateError(
+      `<${type}> has no prop \`href\`: a link goes on a <text>, the words it covers`,
+      loc
+    );
+  }
   const options: readonly string[] = type === 'raw' ? RAW_OPTIONS : [];
   if (options.includes(name) || name === 'ref' || isReservedProp(name) || isKnownProperty(name)) {
     return;

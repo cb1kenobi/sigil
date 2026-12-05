@@ -213,19 +213,73 @@ the entry it belongs to.
   says nothing about a name -- no style property starts with `on`, so a string
   under `onClick` was only ever an unknown property found late. `only` and `once`
   have no such shape and get the ordinary sentence. A component's props are the
-  component's and are not asked. **`href` is refused, and that is a behavior
-  change on one path.** On the interpreted path it already was: `#apply()` reads
-  `href` but `RESERVED` does not name it, so `setProp('href')` stores a style
-  property the cascade rejects. On the **compiled** path a static
-  `<text href="...">` is lifted into the constructor, which does go through
-  `#apply()`, so it built and drew an OSC 8 link -- and is now a build error. It
-  was never typed (`ReservedProps` does not offer `href`) and the interpreted run of
-  the same template threw, so no app could run both ways; the fix that makes it a
-  feature is adding `href` to `RESERVED` and `ReservedProps`, which is a decision
-  about `text` and not about this check, and is left for its own ticket. Pinned by `test/template/unknown-prop.test.ts` for the tag and
-  JSX, by four entries in `REFUSALS` for the compiled path, and by `should refuse an
-  unknown prop on a box and a text before the app runs` in `packages/cli/test/build-command.test.ts` for `check`
-  and `build`.
+  component's and are not asked. Pinned by `test/template/unknown-prop.test.ts`
+  for the tag and JSX, by four entries in `REFUSALS` for the compiled path, and
+  by `should refuse an unknown prop on a box and a text before the app runs` in
+  `packages/cli/test/build-command.test.ts` for `check` and `build`. What was
+  recorded here as `href` being refused is superseded by the entry below.
+
+- **`href` is a `<text>` prop, and a box or a raw refuses it (SIG-633).** SIG-614
+  found that a static `<text href="...">` drew an OSC 8 link when built -- lifted
+  into the constructor, which reads `href` in `#apply()` -- and threw when
+  interpreted, because `RESERVED` did not name it and `setProp('href')` stored a
+  style property the cascade rejects. It was never typed, so no app could have
+  relied on either half, and it was refused as a stopgap. Chris decided it is a
+  feature, and the repair is the one name: `href` is in `RESERVED` and in
+  `ReservedProps`, so the constructor, `setProp()` and `setProps()` are one
+  `#apply()` and one check -- a control character is refused there, in the same
+  words, however the URL arrived -- and `applyProp()` needs no branch, because a
+  reserved name is already what it hands to `setProp()`.
+  - **Reactive like `id`, not like a handler.** A function under `href` is a
+    thunk, so `href=${() => url.get()}` follows a signal through an effect and a
+    function that returns `undefined`, `false`, `null` or `''` takes the link off.
+    It is `Reactive<false | string | null | undefined>` in `ReservedProps`, so
+    `href={cond && url}` type-checks. That is decided once, in `#apply()`'s `href`
+    branch, so the constructor, `setProp()`, `setProps()` and both emitters agree:
+    `String(false)` was a link to the word `false`. `Element`'s own `href` is typed
+    `false | string` and not `null`, because a named property has to fit the
+    index signature of `ElementProps` and `null` is not in it; `null` is read
+    all the same. A URL a function returns that holds a control character
+    throws: from the template build when it is the effect's first run, and, when
+    a signal moves it later, inside the effect, which is **reported rather than
+    raised** like any other effect's throw, with the link the element had kept.
+    Any other value is `String()`ed, as `id` is -- `true` and `5` link to `true`
+    and `5` -- which the JSX type refuses and the untyped `ui` tag cannot.
+    Refusing them in `#apply()` would be one check, and is left until an app
+    trips on it.
+  - **A static control character is a run-time error, not a build error.** It is
+    decidable from the IR, and a build that fails beats an app that throws, but a
+    second place that knows what a URL may hold is the copy of a decision this
+    repository refuses: `#apply()` is the one check, so a literal one throws when
+    the element is built, in the constructor on the compiled path and from
+    `setProp()` on the interpreted one, with the same message and no position.
+    Moving it into the compiler is possible and would need the two to share the
+    function, the way `refuseUnknownProps()` shares `isReservedProp()`.
+  - **A `<box>` and a `<raw>` refuse it, in the type and in `refuseHostProp()`.**
+    A link covers the cells a text's own words draw and `Element` does not
+    inherit it, so on either it would be a prop nothing reads -- the failure
+    SIG-614 exists for. The type is `HostProps & { href?: undefined }` for both
+    (`NoLink` in `runtime.ts`), and the sentence is
+    ``<box> has no prop `href`: a link goes on a <text>, the words it covers``,
+    from both emitters, so `sigil check` and `sigil build` say it too. This is
+    the **template's** rule and not the element's: `box({ href })` is still
+    accepted and still draws no link, because `Element` is also what a component
+    builds by hand and `test/element/href.test.ts` pins that a box's `href` is
+    not inherited. A prop given `undefined` is not refused when it is a written
+    value (JSX, `jsx()`), as for every prop; an interpolation `href=${undefined}`
+    on a box is refused by the compiler, which cannot know the value, and not by
+    the interpreter -- SIG-614's existing asymmetry for any unknown prop, not one
+    this adds.
+  - **Pinned both ways.** `test/template/href.test.ts` is the interpreted half
+    for the tag and JSX, static and reactive. `test/element/href.test.ts` pins
+    `setProp()`. The corpus in `packages/cli/test/template-corpus.ts` holds the
+    compiled half to the interpreted one -- four `CORPUS` entries compare a
+    static, a reactive, a clearing and a by-value `href` through `renderToString()`
+    at colour level 3, so the OSC 8 bytes are in what is compared -- and four
+    `REFUSALS` entries pin the control character (static and interpolated), the
+    box and the raw to the same sentence on both paths. `jsx-types.tsx` pins the
+    type, and `reservedIsExactlyThose` there and `props.test.ts` pin that
+    `ReservedProps`, `RESERVED` and `setProp()` agree on `href` by name.
 
 - **The IR is not serializable, and that is the expression decision rather than
   a second one.** An expression is opaque JavaScript, so `${() => count()}` is a

@@ -54,6 +54,16 @@ export type HostProps = StyleHostProps & {
 };
 
 /**
+ * What a `<box>` and a `<raw>` take of `href`, which is nothing.
+ *
+ * `ReservedProps` names `href` for a `<text>`, whose words a link covers. The
+ * other two host types intersect it with `undefined`, so `<box href="...">` is a
+ * type error where it would otherwise be a prop nothing reads -- the failure
+ * `refuseUnknownProps()` exists for, which refuses it at run time as well.
+ */
+type NoLink = { href?: undefined };
+
+/**
  * Builds one element from what the JSX transform passed.
  *
  * @param type - A host name, or the component itself.
@@ -177,16 +187,17 @@ export declare namespace JSX {
 
   /** The host types, and nothing else -- a typo is an error rather than a guess. */
   interface IntrinsicElements {
-    box: HostProps;
-    raw: HostProps & {
-      measure: (availableWidth: number) => Measurement;
-      paint: (...args: never[]) => void;
-      /**
-       * Builds it with `trackedRaw()`, so a signal its paint or its measure read repaints
-       * or relays it out. Read once, when the element is built.
-       */
-      tracked?: boolean;
-    };
+    box: HostProps & NoLink;
+    raw: HostProps &
+      NoLink & {
+        measure: (availableWidth: number) => Measurement;
+        paint: (...args: never[]) => void;
+        /**
+         * Builds it with `trackedRaw()`, so a signal its paint or its measure read repaints
+         * or relays it out. Read once, when the element is built.
+         */
+        tracked?: boolean;
+      };
     text: HostProps;
   }
 }

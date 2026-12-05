@@ -1877,6 +1877,8 @@ describe('a template that cannot be compiled', () => {
         '  run() {',
         '    process.stdout.write(renderToString(ui`<box padddding="1">x</box>`));',
         '    process.stdout.write(renderToString(ui`<text colour="red">y</text>`));',
+        '    process.stdout.write(renderToString(ui`<text href="https://a.example">z</text>`));',
+        '    process.stdout.write(renderToString(ui`<box href="https://a.example">w</box>`));',
         '  },',
         '});',
         '',
@@ -1895,6 +1897,10 @@ describe('a template that cannot be compiled', () => {
 
       expect(err, argv[0]).toContain(`${file}:8:41: error: <box> has no prop \`padddding\``);
       expect(err, argv[0]).toContain(`${file}:9:41: error: <text> has no prop \`colour\``);
+      // a link goes on a text (SIG-633): the one on the text is taken, and the one on
+      // a box is refused with the same position as any other prop nothing reads
+      expect(err, argv[0]).toContain(`${file}:11:41: error: <box> has no prop \`href\``);
+      expect(err, argv[0]).not.toContain(`${file}:10:`);
       expect(err, argv[0]).not.toMatch(FRAME);
       expect(out, argv[0]).not.toMatch(FRAME);
       expect(process.exitCode, argv[0]).toBe(1);

@@ -3124,8 +3124,8 @@ them the same way. `HANDLER_PROPS` is the list, `isHandlerProp(name)` asks it,
 `HandlerProp` is the name of one, `HandlerProps` is the object of them typed by
 the fields they set, and `HandlerValue` is what any one may be (a function, or
 `undefined` to clear it). `isReservedProp(name)` asks whether a name is one an
-element takes that is not a style property: `class`, `id`, `key`, the focus props and
-the hooks. `ElementPropsWithout<'onKey'>` is `ElementProps` with
+element takes that is not a style property: `class`, `href`, `id`, `key`, the focus
+props and the hooks. `ElementPropsWithout<'onKey'>` is `ElementProps` with
 some hooks pinned to `undefined`, which is the type of a built-in component's
 `props` where the component sets that hook itself: a component refuses a handler
 for a hook it owns, at run time as well as in the type, rather than replace it
@@ -3176,6 +3176,24 @@ let list;
 <box onKey={(event) => event.key.name === 'q' && app.exit()} ref={(el) => (list = el)}>
   <text>press q</text>
 </box>;
+```
+
+A `<text>` takes `href`, a link over the words it draws, written as an OSC 8
+hyperlink -- in JSX, in the tag and in what `sigil build` compiles, and in
+`text('docs', { href })` and `setProp('href', url)` on the element. A function
+under it is reactive like `id`, and `undefined`, `false`, `null` and `''` take
+the link off, so `href={cond && url}` toggles one. Any other value is written as
+a string, as `id` is. It is the
+`<text>`'s own and is not inherited, so a `<box>` or a `<raw>` refuses it, in the
+type and when the template is built. A URL holding a control character is
+refused with a `TypeError`, because it would end the sequence early and let the
+rest reach the terminal as commands. Whether the terminal draws a link is
+`supportsHyperlinks()`'s question, and a string rendered at colour level 0
+leaves the link out with the colour.
+
+```jsx
+const url = new State('https://example.com/docs');
+<text href={() => url.get()}>documentation</text>;
 ```
 
 A `<raw>` takes `measure` and `paint` as props, and builds a plain `raw()`: a

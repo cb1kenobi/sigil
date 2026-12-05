@@ -114,7 +114,15 @@ const hookNames: readonly HandlerProp[] = HANDLER_PROPS;
 // interface cannot be enumerated at run time, and checked against `RESERVED` by
 // `props.test.ts`, which routes each of them through `setProp()`. Mutual
 // assignability, so a name added to either side fails here
-type ReservedNames = 'class' | 'focusable' | 'id' | 'key' | 'selectable' | 'tabindex' | HandlerProp;
+type ReservedNames =
+  | 'class'
+  | 'focusable'
+  | 'href'
+  | 'id'
+  | 'key'
+  | 'selectable'
+  | 'tabindex'
+  | HandlerProp;
 type ReservedIsExactlyThose = [keyof ReservedProps] extends [ReservedNames]
   ? [ReservedNames] extends [keyof ReservedProps]
     ? true
@@ -143,6 +151,26 @@ const wrongResizeReturn = <box onResize={() => 'changed'} />;
 
 // @ts-expect-error -- a static value could only ever be a mistake
 const staticHandler = <box onKey="x" />;
+
+// --- a link is on a text, and may follow a signal (SIG-633) ---
+
+const linkSignal = new State('https://example.com');
+const linkStatic = <text href="https://example.com">docs</text>;
+const linkReactive = <text href={() => linkSignal.get()}>docs</text>;
+const linkCleared = <text href={undefined}>docs</text>;
+const linkCondition = <text href={linkSignal.get() && 'https://a'}>docs</text>;
+const linkNull = <text href={() => (linkSignal.get() ? 'https://a' : null)}>docs</text>;
+
+// @ts-expect-error -- a URL is a string, not a number
+const linkNumber = <text href={1}>docs</text>;
+
+// @ts-expect-error -- a box draws no words of its own for a link to cover
+const linkOnBox = <box href="https://example.com" />;
+
+const linkMeasure = () => ({ height: 1, width: 1 });
+const linkPaint = () => {};
+// @ts-expect-error -- nor does a raw, which paints its own cells
+const linkOnRaw = <raw href="https://a" measure={linkMeasure} paint={linkPaint} />;
 
 // --- a ref is a callback and nothing else ---
 
@@ -189,6 +217,14 @@ export type Checked = typeof unknownElement &
   typeof wrongKeySignature &
   typeof wrongResizeReturn &
   typeof staticHandler &
+  typeof linkStatic &
+  typeof linkReactive &
+  typeof linkCleared &
+  typeof linkCondition &
+  typeof linkNull &
+  typeof linkNumber &
+  typeof linkOnBox &
+  typeof linkOnRaw &
   typeof refCallback &
   typeof refToState &
   typeof refState &

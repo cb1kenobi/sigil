@@ -130,9 +130,8 @@ type ShorthandProps = {
  *
  * The names `Element`'s `RESERVED` set holds, which `setProp()` routes to
  * `#apply()` instead of the cascade -- the same list rather than one more of
- * them, and `test/template/props.test.ts` asserts it name by name. One thing
- * `#apply()` branches on is not here: `href`, a `text`'s link, which `RESERVED`
- * does not name and this interface does not offer. The seven hooks are on it, typed as the `Element` fields they set
+ * them, and `test/template/props.test.ts` asserts it name by name. The seven
+ * hooks are on it, typed as the `Element` fields they set
  * (`Element['onKey']`) rather than listed by hand, so a handler with the wrong
  * signature is a type error and a hook the class gains is one line here. Not
  * `Reactive<>`: a handler is assigned once, and a function under one of these
@@ -146,6 +145,15 @@ export interface ReservedProps {
    * implies it; a negative one keeps it focusable and out of the ring.
    */
   focusable?: Reactive<boolean>;
+  /**
+   * Where a `<text>` links to, as an OSC 8 hyperlink over the cells it draws. A
+   * function is reactive, and `undefined`, `false`, `null` and `''` take the link off, so
+   * `href={cond && url}` toggles one. Not inherited,
+   * and refused on a `<box>` and a `<raw>` -- the type says so there, and the
+   * template says so when it is built -- because they draw no words of their
+   * own for a link to cover. A URL holding a control character throws.
+   */
+  href?: Reactive<false | string | null | undefined>;
   id?: Reactive<string>;
   /** Identity across renders, which is what a keyed list diff matches on. */
   key?: number | string;
