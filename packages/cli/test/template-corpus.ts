@@ -153,6 +153,26 @@ export const CORPUS: readonly CorpusEntry[] = [
     template: `<box><raw tracked=\${2} measure=\${0} paint=\${1} /></box>`,
   },
   {
+    exprs: [],
+    name: 'a static href on a text, which is lifted into the constructor when built (SIG-633)',
+    template: `<box><text href="https://example.com" color="cyan">docs</text></box>`,
+  },
+  {
+    exprs: ['() => (scope.count.get() > 2 ? "https://b.example" : "https://a.example")'],
+    name: 'a reactive href, which follows a signal through setProp()',
+    template: `<box><text href=\${0}>docs</text></box>`,
+  },
+  {
+    exprs: ['() => (scope.count.get() > 2 ? undefined : "https://a.example")'],
+    name: 'a reactive href that becomes nothing, which takes the link off',
+    template: `<box><text href=\${0}>docs</text></box>`,
+  },
+  {
+    exprs: ['"https://value.example"'],
+    name: 'an href interpolated as a value rather than a function',
+    template: `<box><text href=\${0}>docs</text></box>`,
+  },
+  {
     exprs: ['() => scope.count.get()', '() => scope.items.get().length'],
     name: 'a text built from several pieces, as the root',
     template: `<text>\${0} of \${1}</text>`,
@@ -428,5 +448,29 @@ export const REFUSALS: readonly RefusalEntry[] = [
       '<text> has no prop `__proto__`. It takes `ref`, and what any element takes: a style property, `class`, `id`, `key`, the focus props and the handlers (at line 1)',
     name: 'a prop named __proto__, which the prop store swallowed without a word',
     template: `<box><text __proto__="x">x</text></box>`,
+  },
+  {
+    exprs: [],
+    message: 'Invalid href: control characters would end the link early',
+    name: 'a static href holding a control character, which would end the link early',
+    template: `<box><text href="https://a.example\u0007">x</text></box>`,
+  },
+  {
+    exprs: ['"https://a.example\\u001b]2;pwned"'],
+    message: 'Invalid href: control characters would end the link early',
+    name: 'an interpolated href holding a control character',
+    template: `<box><text href=\${0}>x</text></box>`,
+  },
+  {
+    exprs: [],
+    message: '<box> has no prop `href`: a link goes on a <text>, the words it covers (at line 1)',
+    name: 'an href on a box, which draws no words of its own for a link to cover',
+    template: `<box href="https://a.example" />`,
+  },
+  {
+    exprs: ['() => ({ height: 1, width: 3 })', '() => {}'],
+    message: '<raw> has no prop `href`: a link goes on a <text>, the words it covers (at line 1)',
+    name: 'an href on a raw',
+    template: `<raw href="https://a.example" measure=\${0} paint=\${1} />`,
   },
 ];

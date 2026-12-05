@@ -21,6 +21,7 @@ describe('the host prop types', () => {
     const values: Record<string, unknown> = {
       class: 'a',
       focusable: true,
+      href: 'https://example.com',
       id: 'x',
       key: 'k',
       selectable: true,

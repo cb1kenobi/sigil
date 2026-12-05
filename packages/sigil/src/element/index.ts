@@ -290,10 +290,14 @@ export function isHandlerProp(name: string): name is HandlerProp {
  * value nothing reads. The seven hooks are on it for the same reason from the
  * other side: the input router and the frame read them off every element, and
  * `box({ onKey })` and a template's `onKey=${fn}` are one path through here.
+ * `href` is on it because a URL is content, not style: without it
+ * `setProp('href')` stored a style property the cascade refuses while the
+ * constructor, which reads it in `#apply()`, drew a link (SIG-633).
  */
 const RESERVED = new Set([
   'class',
   'focusable',
+  'href',
   'id',
   'key',
   'selectable',
@@ -309,7 +313,7 @@ const RESERVED = new Set([
  * `RESERVED` and nowhere else. Case sensitive, as `setProp()` is.
  *
  * @param name - The prop.
- * @returns True for `class`, `id`, `key`, the three focus props and the seven hooks.
+ * @returns True for `class`, `href`, `id`, `key`, the focus props, `selectable` and the seven hooks.
  */
 export function isReservedProp(name: string): boolean {
   return RESERVED.has(name);
@@ -348,7 +352,9 @@ export interface ElementProps extends HandlerProps {
    * all is the caller's question, `supportsHyperlinks()` answers it, and a string
    * rendered at colour level 0 leaves the sequence out with the colour. A URL
    * holding a control character is refused here, where it was given, rather than
-   * at paint, where the canvas would refuse it a frame later and far away.
+   * at paint, where the canvas would refuse it a frame later and far away -- by
+   * the constructor, `setProp()` and `setProps()` alike, which are one `#apply()`.
+   * A template takes it on a `<text>` and refuses it on a `<box>` or a `<raw>`.
    */
   href?: string;
   id?: string;
@@ -848,7 +854,8 @@ export class Element implements LayoutNode {
   /**
    * Writes a prop.
    *
-   * `class`, `id` and `key` are reserved and route to the things they name;
+   * `class`, `href`, `id`, `key` and the rest of `RESERVED` route to the things
+   * they name;
    * everything else is a style property and takes the fast path through the
    * cascade, because a prop cannot change what any element *matches*.
    *

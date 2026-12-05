@@ -412,6 +412,11 @@ the entry it belongs to.
   Whether the terminal draws OSC 8 at all is the caller's question --
   `supportsHyperlinks()` answers it -- and the live renderer writes whatever it is
   given, as it always has. See `test/element/href.test.ts`.
+  `RESERVED` names `href` (SIG-633), which it did not for a long while: the
+  constructor and `setProps()` read it in `#apply()` and `setProp()` did not
+  route to it, so one name had two answers. Now they are one path and one check.
+  Whether a `<box>` may be given one is the template's question and is recorded
+  under "`href` is a `<text>` prop" in `src/template`.
 - **A focus handler is told after the move has committed, and is never re-entered
   (SIG-278).** `onFocusChange` used to run inside `setState()`, between the
   router's two state writes and before `current.set()`, so a handler that moved

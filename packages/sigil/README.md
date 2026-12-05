@@ -3170,6 +3170,22 @@ let list;
 </box>;
 ```
 
+A `<text>` takes `href`, a link over the words it draws, written as an OSC 8
+hyperlink -- in JSX, in the tag and in what `sigil build` compiles, and in
+`text('docs', { href })` and `setProp('href', url)` on the element. A function
+under it is reactive like `id`, and `undefined` takes the link off. It is the
+`<text>`'s own and is not inherited, so a `<box>` or a `<raw>` refuses it, in the
+type and when the template is built. A URL holding a control character is
+refused with a `TypeError`, because it would end the sequence early and let the
+rest reach the terminal as commands. Whether the terminal draws a link is
+`supportsHyperlinks()`'s question, and a string rendered at colour level 0
+leaves the link out with the colour.
+
+```jsx
+const url = new State('https://example.com/docs');
+<text href={() => url.get()}>documentation</text>;
+```
+
 A `<raw>` takes `measure` and `paint` as props, and builds a plain `raw()`: a
 signal its paint reads is not a reason to paint again. Write `tracked` on it to
 build it with `trackedRaw()` instead, so the element repaints when a signal its
