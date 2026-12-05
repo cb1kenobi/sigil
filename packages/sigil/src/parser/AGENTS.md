@@ -1665,6 +1665,21 @@ reported without being one.
   reference` wraps what loading the app threw, because the app's own invalid
   declaration is what the person ran it to find out. A custom `Settings.errorHandler`
   or `render` is handed the error untouched and decides for itself, as it always has.
+
+  **That is a decision, not a gap (SIG-885).** A custom handler, a custom `render`
+  and a `catch` under `errorHandler: false` get the raw Node error, with its message
+  unescaped and no `CLIError` around it, because a handler that replaces the
+  built-in one owns its output: it is the rule every crash already follows, where a
+  `TypeError` quoting user input reaches it unescaped too. Two alternatives were
+  refused. Wrapping a system error in a `CLIError` before any handler or
+  `beforeError` hook sees it would hide `syscall`, `path` and `errno` behind a
+  `cause` and break "a crash is whatever was thrown"; rewriting `err.message` in
+  place would edit an object the app owns, and the `stack` has the old message
+  baked into it anyway. A handler that prints the message asks `isSystemError()` and
+  `escapeControls()`, both published from `@ttylabs/sigil/error-handler`, which is
+  the recipe the README gives. Passing a handler the kind of failure as a field of
+  its own is the addition to make if one turns out to need it.
+
   Covered by `a system error, which is a report by default` in `test/error-handler.test.ts`
   and, in a built app, by `should print what the file system refused by its message
   alone` in `packages/cli/test/crashes-build.test.ts`.
