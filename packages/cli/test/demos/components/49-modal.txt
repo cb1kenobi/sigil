@@ -1,0 +1,106 @@
+-- as built: nothing is focused
+Files
+parser.ts
+canvas.ts
+layout.ts
+d deletes the row you are on
+focus: nothing
+
+-- Tab Tab: the second row has the focus
+Files
+parser.ts
+canvas.ts
+layout.ts
+d deletes the row you are on
+focus: "canvas.ts"
+
+-- d: the confirm opens over the list, on No, and the focus moves into it
+Files
+parse╭────────────────────────────────╮
+canva│ Delete it?                     │
+layou│ canvas.ts will be gone for     │
+d del│ good.                          │
+     │                                │
+     │                   Yes   [ No ] │
+     ╰────────────────────────────────╯
+focus: ""
+
+-- Tab x3: the focus cycles through Yes and No, and never reaches a row
+Files
+parse╭────────────────────────────────╮
+canva│ Delete it?                     │
+layou│ canvas.ts will be gone for     │
+d del│ good.                          │
+     │                                │
+     │                 [ Yes ]   No   │
+     ╰────────────────────────────────╯
+focus: ""
+
+-- keys typed at the dialog go to its button and no further
+Files
+parse╭────────────────────────────────╮
+canva│ Delete it?                     │
+layou│ canvas.ts will be gone for     │
+d del│ good.                          │
+     │                                │
+     │                 [ Yes ]   No   │
+     ╰────────────────────────────────╯
+focus: ""
+
+-- Enter on Yes: it answers, and the focus returns to the row
+Files
+parser.ts
+canvas.ts
+layout.ts
+deleted canvas.ts
+focus: "canvas.ts"
+
+-- d, Escape: dismissed, which is a No, and the focus is back on the row
+Files
+parser.ts
+canvas.ts
+layout.ts
+kept canvas.ts
+focus: "canvas.ts"
+
+-- d, then a second dialog opened over the first: the topmost has the focus
+Files
+parse╭────────────────────────────────╮
+canva│ ╭────────────────────────────╮ │
+layou│ │ Stacked                    │ │
+kept │ │ A dialog over a dialog.    │ │
+     │ │                            │ │
+     │ │                     [ OK ] │ │
+     ╰─╰────────────────────────────╯─╯
+focus: ""
+
+-- Tab Tab: it cycles in the top dialog alone
+Files
+parse╭────────────────────────────────╮
+canva│ ╭────────────────────────────╮ │
+layou│ │ Stacked                    │ │
+kept │ │ A dialog over a dialog.    │ │
+     │ │                            │ │
+     │ │                     [ OK ] │ │
+     ╰─╰────────────────────────────╯─╯
+focus: ""
+
+-- Escape: only the top dialog closes, and the confirm below has the keys again
+Files
+parse╭────────────────────────────────╮
+canva│ Delete it?                     │
+layou│ canvas.ts will be gone for     │
+kept │ good.                          │
+     │                                │
+     │                   Yes   [ No ] │
+     ╰────────────────────────────────╯
+focus: ""
+
+-- Escape: the confirm closes, and the row has the focus back
+Files
+parser.ts
+canvas.ts
+layout.ts
+kept canvas.ts
+focus: "canvas.ts"
+

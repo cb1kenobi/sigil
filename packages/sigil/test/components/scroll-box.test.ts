@@ -544,6 +544,80 @@ describe('a scroll box bar', () => {
   });
 });
 
+describe('a scroll box holding a word wider than itself (SIG-853)', () => {
+  const word = 'x'.repeat(30);
+
+  /** A column that pushes `hi` to the right edge, over one unbroken word. */
+  function transcript(extra: Record<string, number | string> = {}): Element {
+    return box(
+      { 'align-items': 'flex-end', 'flex-direction': 'column', 'flex-grow': 1, ...extra },
+      text('hi'),
+      text(word)
+    );
+  }
+
+  it('should keep its content as wide as the viewport, so a right-aligned child stays on screen', () => {
+    const host = lay(
+      ScrollBox({ children: () => transcript(), props: { height: 5, width: 12 } }),
+      12,
+      5
+    );
+    const view = viewportIn(host);
+
+    expect(scrollRange(view).x).toBe(0);
+    // the word is broken at the edge of the viewport, and `hi` is against it
+    expect(picture(host, 12, 5)).toStrictEqual([
+      '         hi█',
+      'xxxxxxxxxxx█',
+      'xxxxxxxxxxx█',
+      'xxxxxxxx   █',
+      '           █',
+    ]);
+  });
+
+  it('should keep a camelCase minWidth the child declared itself', () => {
+    const host = lay(
+      ScrollBox({
+        children: () => transcript({ minWidth: 20 }),
+        props: { height: 5, width: 12 },
+      }),
+      12,
+      5
+    );
+
+    expect(scrollRange(viewportIn(host)).x).toBe(9);
+  });
+
+  it('should keep a min-width the child declared itself', () => {
+    const host = lay(
+      ScrollBox({
+        children: () => transcript({ 'min-width': 20 }),
+        props: { height: 5, width: 12 },
+      }),
+      12,
+      5
+    );
+
+    // the child asked for twenty, so it is twenty, and the box can scroll to the rest
+    expect(scrollRange(viewportIn(host)).x).toBe(9);
+  });
+
+  it('should still let a box that scrolls sideways reach the whole word', () => {
+    // a vertical bar takes a column of the twelve, and a horizontal one does not
+    for (const [axis, left] of [
+      ['horizontal', 12],
+      ['both', 11],
+    ] as const) {
+      const host = lay(
+        ScrollBox({ axis, children: () => transcript(), props: { height: 5, width: 12 } }),
+        12,
+        5
+      );
+      expect(scrollRange(viewportIn(host)).x, axis).toBe(30 - left);
+    }
+  });
+});
+
 describe('a horizontal scroll box', () => {
   it('should scroll sideways with the arrows and leave the vertical keys alone', () => {
     const host = lay(

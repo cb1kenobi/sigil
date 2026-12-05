@@ -1,0 +1,74 @@
+a sparkline fits a trend on a line; a dropped sample is a gap:
+
+  p50 ▁▁▁▂▃▃▂▄▇▆▄ ▃▂▂▂▃▅▇█▆▄▃▂  18ms
+  p99 ▂▁▁▁▃▄▇█▆▄▂▂  (latest 12 only)
+
+
+the same bounds make two sparklines mean the same height:
+
+  idle ▁▁▁▁
+  busy ▅▇█▆
+
+
+bars, horizontal and in eighths of a cell:
+
+build █████████████████████████████████████ 12.4
+test  █████████████████████▌                 7.2
+lint  ██████▎                                2.1
+docs  ▏                                     0.05
+
+
+vertical, with the labels under the columns:
+
+            ███
+    ▄▄▄     ███
+    ███     ███ ▄▄▄
+    ███ ███ ███ ███
+███ ███ ███ ███ ███
+███ ███ ███ ███ ███
+4h  9h  6h  12h 7h
+Mon Tue Wed Thu Fri
+
+
+a line chart is braille: two dots across and four down a cell:
+
+52 ┤                                  ⡠⠒⠱⡀
+   │              ⢠⠢⣀                ⡰⠁  ⠘⡄
+   │             ⢠⠃  ⠑⡄             ⡰⠁    ⠘⡄
+   │            ⢠⠃    ⠈⠂           ⡜       ⠘⢄
+   │      ⡠⠊⠑⠒⠤⣠⠃         ⠠⣀     ⢠⠊          ⠑⢄⡀
+12 ┤⣀⠤⠤⠤⠔⠊                  ⠉⠑⠒⠒⠒⠁             ⠈
+   └────────────────────────────────────────────
+    00:00                                  00:23
+
+
+fill shades under each line -- an area chart -- and the line stays on top:
+
+52 ┤                                 ⢀⠔⠎⠕⡄
+   │              ⡔⠕⠦⢄              ⢠⠎⠅⠅⠅⠍⢦
+   │            ⢀⠎⠅⠅⠅⠅⠕⠄           ⡰⠅⠅⠅⠅⠅⠅⠅⠧⡀
+   │     ⢀⠔⠎⠕⠖⠤⣀⠎⢀⠤⠦⢄⡀⠅⠅  ⠠⢄⣀⡀   ⡠⠎⠅⢀⠤⠖⠍⠕⠦⢄⡀⠍⠕⠤⣀
+   │⠤⠖⠖⠖⠎⣁⠤⠖⠦⠤⢄⣀⠔⠅⠅⠅⠅⠍⠕⠆  ⠠⢄⣀⡈⠍⢉⣉⡠⠤⠖⠅⠅⠅⠅⠅⠅⠅⠍⠖⠤⢄⣀
+ 0 ┤⠍⠍⠍⠍⠍⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅   ⠅⠅⠍⠍⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅⠅
+   └────────────────────────────────────────────
+    ⣿ p99  ⣿ p50
+
+
+a gauge is a reading against a range, and changes role as it gets worse:
+
+Disk ████████░░░░░░░░░░░░░░░░ 35%
+Disk █████████████████░░░░░░░ 72%
+Disk ██████████████████████░░ 93%
+Memory ━━━━━━━━━━━━──────────── 512 MiB / 1 GiB
+
+
+ASCII where the terminal cannot draw blocks or braille:
+
+  ___.::.-*+- :...:=*#+-:.
+a #######          3
+b ################ 7
+6 +              ****
+  |    ***     ***::***
+  |  ***:*******:::::::*
+1 +**::::::::*::::::::::
+  +---------------------

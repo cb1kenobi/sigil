@@ -7,7 +7,7 @@ import {
   parsePatch,
 } from '../../src/components/diff.js';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -28,10 +28,20 @@ afterAll(() => {
   }
 });
 
-/** A repository holding `f.txt` as `committed`, and the git that runs in it. */
+/**
+ * A repository holding `f.txt` as `committed`, and the git that runs in it.
+ *
+ * Every git is a process, and a process is most of what a test here costs: about
+ * half a second each on a Windows runner, where twenty-one of them were a replacement
+ * staged three ways in three repositories and timed out at 10 s (SIG-861). So a test
+ * that stages several selections of one edit makes one repository and gives each
+ * selection an index of its own, which is a file copied and costs no process.
+ */
 interface Repo {
-  /** Runs git in the repository and hands back what it printed. */
-  git(args: string[], input?: string): string;
+  /** A copy of the index as it is now, for `git()` to be run against. */
+  copyIndex(): string;
+  /** Runs git in the repository, against `index` where one is given, and hands back what it printed. */
+  git(args: string[], input?: string, index?: string): string;
   /** Writes `f.txt` of the working tree, byte for byte. */
   write(content: string): void;
 }
@@ -67,7 +77,13 @@ function repository(committed: string): Repo {
     GIT_CONFIG_GLOBAL: config,
     GIT_CONFIG_NOSYSTEM: '1',
   });
-  const git = (args: string[], input?: string): string =>
+  let copies = 0;
+  const copyIndex = (): string => {
+    const copy = join(home, `index-${copies++}`);
+    copyFileSync(join(dir, '.git', 'index'), copy);
+    return copy;
+  };
+  const git = (args: string[], input?: string, index?: string): string =>
     execFileSync(
       'git',
       [
@@ -79,14 +95,20 @@ function repository(committed: string): Repo {
         'color.ui=false',
         ...args,
       ],
-      { cwd: dir, encoding: 'utf8', env, input, stdio: 'pipe' }
+      {
+        cwd: dir,
+        encoding: 'utf8',
+        env: index === undefined ? env : { ...env, GIT_INDEX_FILE: index },
+        input,
+        stdio: 'pipe',
+      }
     );
   execFileSync('git', ['init', '-q', dir], { env, stdio: 'pipe' });
   const write = (content: string): void => writeFileSync(join(dir, 'f.txt'), content);
   write(committed);
   git(['add', 'f.txt']);
   git(['commit', '-q', '-m', 'first']);
-  return { git, write };
+  return { copyIndex, git, write };
 }
 
 /** Which of `hunk`'s lines are changes, by their text with a sign: `+x` or `-x`. */
@@ -103,26 +125,48 @@ function pick(hunk: DiffHunk, ...signed: string[]): number[] {
 }
 
 /**
- * Stages some lines of the one hunk `committed` to `edited` makes, with git, and
- * hands back what the index then holds.
+ * Stages some lines of the one hunk `committed` to `edited` makes, with git, once
+ * for each selection and each against the index it started from, and hands back
+ * what the index then holds.
  *
  * @param committed - What is in HEAD and the index.
  * @param edited - What the working tree holds.
- * @param signed - The lines to stage, as `+text` and `-text`.
- * @returns The index's `f.txt`, and what is still unstaged.
+ * @param selections - The lines to stage, as `+text` and `-text`, one list each.
+ * @returns For each: the index's `f.txt`, the patch, and what is still unstaged,
+ *   which is a process of its own and is run only if it is read.
  */
+function stagedEach(
+  committed: string,
+  edited: string,
+  selections: string[][]
+): { index: string; patch: string; rest: string }[] {
+  const repo = repository(committed);
+  repo.write(edited);
+  const [file] = parsePatch(repo.git(['diff']));
+  const hunk = file!.hunks[0]!;
+  return selections.map((signed) => {
+    const index = repo.copyIndex();
+    const patch = hunkLinesPatch(file!, hunk, pick(hunk, ...signed))!;
+    repo.git(['apply', '--cached', '--whitespace=nowarn', '-'], patch, index);
+    let rest: string | undefined;
+    return {
+      index: repo.git(['show', ':f.txt'], undefined, index),
+      patch,
+      get rest(): string {
+        rest ??= repo.git(['diff'], undefined, index);
+        return rest;
+      },
+    };
+  });
+}
+
+/** {@link stagedEach} for one selection. */
 function staged(
   committed: string,
   edited: string,
   ...signed: string[]
 ): { index: string; patch: string; rest: string } {
-  const repo = repository(committed);
-  repo.write(edited);
-  const [file] = parsePatch(repo.git(['diff']));
-  const hunk = file!.hunks[0]!;
-  const patch = hunkLinesPatch(file!, hunk, pick(hunk, ...signed))!;
-  repo.git(['apply', '--cached', '--whitespace=nowarn', '-'], patch);
-  return { index: repo.git(['show', ':f.txt']), patch, rest: repo.git(['diff']) };
+  return stagedEach(committed, edited, [signed])[0]!;
 }
 
 describe('hunkLinesPatch()', () => {
@@ -148,13 +192,13 @@ describe('hunkLinesPatch()', () => {
     });
 
     it('should stage half of a replacement, whichever half', () => {
-      expect(staged('one\ntwo\nthree\n', 'one\n2\nthree\n', '+2').index).to.equal(
-        'one\ntwo\n2\nthree\n'
-      );
-      expect(staged('one\ntwo\nthree\n', 'one\n2\nthree\n', '-two').index).to.equal('one\nthree\n');
-      expect(staged('one\ntwo\nthree\n', 'one\n2\nthree\n', '-two', '+2').index).to.equal(
-        'one\n2\nthree\n'
-      );
+      const indexes = stagedEach('one\ntwo\nthree\n', 'one\n2\nthree\n', [
+        ['+2'],
+        ['-two'],
+        ['-two', '+2'],
+      ]).map((got) => got.index);
+
+      expect(indexes).to.deep.equal(['one\ntwo\n2\nthree\n', 'one\nthree\n', 'one\n2\nthree\n']);
     });
 
     it('should count a hunk of only additions and one of only removals', () => {
@@ -226,8 +270,12 @@ describe('hunkLinesPatch()', () => {
     });
 
     it('should stage a line that gains its newline, with the line it replaces', () => {
-      expect(staged('a\nb', 'a\nb\nc\n', '-b', '+b').index).to.equal('a\nb\n');
-      expect(staged('a\nb', 'a\nb\nc\n', '-b', '+b', '+c').index).to.equal('a\nb\nc\n');
+      expect(
+        stagedEach('a\nb', 'a\nb\nc\n', [
+          ['-b', '+b'],
+          ['-b', '+b', '+c'],
+        ]).map((got) => got.index)
+      ).to.deep.equal(['a\nb\n', 'a\nb\nc\n']);
     });
 
     it('should stage some of the lines of a new file under the header that creates it', () => {
@@ -247,30 +295,35 @@ describe('hunkLinesPatch()', () => {
   });
 
   describe('unstaged with git', () => {
-    /** Stages the whole edit, then unstages some lines of it. */
-    function unstaged(committed: string, edited: string, ...signed: string[]): string {
+    /** Stages the whole edit, then unstages some lines of it, for each selection from there. */
+    function unstagedEach(committed: string, edited: string, selections: string[][]): string[] {
       const repo = repository(committed);
       repo.write(edited);
       repo.git(['add', 'f.txt']);
       const [file] = parsePatch(repo.git(['diff', '--cached']));
       const hunk = file!.hunks[0]!;
-      const patch = hunkLinesPatch(file!, hunk, pick(hunk, ...signed), { reverse: true })!;
-      repo.git(['apply', '--cached', '--reverse', '--whitespace=nowarn', '-'], patch);
-      return repo.git(['show', ':f.txt']);
+      return selections.map((signed) => {
+        const index = repo.copyIndex();
+        const patch = hunkLinesPatch(file!, hunk, pick(hunk, ...signed), { reverse: true })!;
+        repo.git(['apply', '--cached', '--reverse', '--whitespace=nowarn', '-'], patch, index);
+        return repo.git(['show', ':f.txt'], undefined, index);
+      });
     }
 
     it('should unstage the lines it was given and leave the rest staged', () => {
       const before = 'a\nb\nc\nd\ne\n';
       const after = 'a\nB\nc\nD\ne\n';
 
-      expect(unstaged(before, after, '-b', '+B')).to.equal('a\nb\nc\nD\ne\n');
       // an added line left out stays: it is context to what is applied to
-      expect(unstaged(before, after, '-b')).to.equal('a\nb\nB\nc\nD\ne\n');
-      expect(unstaged(before, after, '+B')).to.equal('a\nc\nD\ne\n');
+      expect(unstagedEach(before, after, [['-b', '+B'], ['-b'], ['+B']])).to.deep.equal([
+        'a\nb\nc\nD\ne\n',
+        'a\nb\nB\nc\nD\ne\n',
+        'a\nc\nD\ne\n',
+      ]);
     });
 
     it('should unstage added lines of a hunk with nothing removed', () => {
-      expect(unstaged('a\nb\n', 'a\nX\nY\nb\n', '+Y')).to.equal('a\nX\nb\n');
+      expect(unstagedEach('a\nb\n', 'a\nX\nY\nb\n', [['+Y']])).to.deep.equal(['a\nX\nb\n']);
     });
   });
 

@@ -15,7 +15,7 @@ import * as jsx from '../src/root.tsx';
 import * as tag from '../src/root.ui.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
 import type { Element } from '@ttylabs/sigil/element';
-import { provideContext } from '@ttylabs/sigil/renderer';
+import { enableSelection, provideContext } from '@ttylabs/sigil/renderer';
 import { createTestTerminal, ctrl, frame, KEYS, type TestTerminal } from '@ttylabs/sigil/testing';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -75,6 +75,8 @@ interface MountOptions extends Partial<Environment> {
   colorLevel?: 0 | 1 | 2 | 3;
   colorScheme?: 'dark' | 'light';
   columns?: number;
+  /** Whether the app reports the mouse, which is what `--mouse` hands `runApp()`. */
+  mouse?: boolean;
   rows?: number;
 }
 
@@ -97,9 +99,14 @@ async function mount(
     ...appOptions,
     colorScheme: opts.colorScheme,
     detect: false,
+    mouse: opts.mouse ?? false,
     sheets: [root.stylesheet],
     terminal: term.terminal,
   });
+  // what `--mouse` does in the entries, which the entry test shows they call
+  if (opts.mouse && app.input !== undefined) {
+    enableSelection(app.view, app.input, { copyOnRelease: true, keys: false });
+  }
 
   // an effect, the frame it asks for, and an effect that frame wakes are each a
   // turn of their own
@@ -158,6 +165,20 @@ async function mount(
   mounted.push(it);
   await it.until((s) => s.includes(KEYS_HINT), 'the first frame');
   return it;
+}
+
+/** A wheel notch over a cell, as a terminal reports one in SGR mode. */
+function wheel(direction: 'down' | 'up', x: number, y: number): string {
+  return `${ESC}[<${direction === 'up' ? 64 : 65};${x};${y}M`;
+}
+
+/** A left drag over cells, as a terminal reports one: the press, a move to the end, and the release. */
+function drag(from: { x: number; y: number }, to: { x: number; y: number }): string[] {
+  return [
+    `${ESC}[<0;${from.x + 1};${from.y + 1}M`,
+    `${ESC}[<32;${to.x + 1};${to.y + 1}M`,
+    `${ESC}[<0;${to.x + 1};${to.y + 1}m`,
+  ];
 }
 
 /** A bubble as the screen shows it: where its border is, and what is inside. */
@@ -401,6 +422,135 @@ for (const [syntax, root] of [
 
         expect(chat.rows()[0]).toContain('scrolled up');
         expect(chat.rows().slice(1, 6).map(said)).toEqual(paused.slice(1, 6).map(said));
+      });
+
+      it('should stop following when the wheel scrolls up over the transcript, and follow again at the end', async () => {
+        // the wheel is the box's own (`wireWheel()`), and what the chat owes it is the
+        // mouse, which `--mouse` turns on: the reader who scrolls with the wheel by
+        // habit pauses the follow the way PageUp does (SIG-856)
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        await chat.say('write me some code');
+        expect(chat.rows()[0]).not.toContain('scrolled up');
+        const end = chat.rows().slice(1, 6).map(said);
+
+        await chat.press(wheel('up', 20, 10));
+        expect(chat.rows()[0]).toContain('scrolled up: PageDown follows');
+        expect(chat.rows().slice(1, 6).map(said), 'the notch moved the transcript').not.toEqual(
+          end
+        );
+
+        for (let i = 0; i < 20 && chat.rows()[0]?.includes('scrolled up'); i++) {
+          await chat.press(wheel('down', 20, 10));
+        }
+        expect(chat.rows()[0]).not.toContain('scrolled up');
+        expect(chat.rows().slice(1, 6).map(said)).toEqual(end);
+      });
+
+      it('should stay where the wheel left it while a reply arrives', async () => {
+        const chat = await mount(root, { mouse: true, pace: 15, rows: 24 });
+        await chat.say('write me some code');
+        await chat.type('hello');
+        await chat.press(KEYS.enter);
+        await chat.until((s) => s.includes('canned'), 'the first words');
+        await chat.press(wheel('up', 20, 10));
+        const paused = chat.rows();
+        expect(paused[0]).toContain('scrolled up');
+        await chat.idle();
+
+        expect(chat.rows()[0]).toContain('scrolled up');
+        expect(chat.rows().slice(1, 6).map(said)).toEqual(paused.slice(1, 6).map(said));
+      });
+
+      it('should copy what a drag selects over OSC 52, and go on scrolling with the wheel', async () => {
+        // the mouse is reported, so the terminal no longer selects: the app does, and
+        // copies when the button is let go. The wheel is the same session's (SIG-856)
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        await chat.say('write me some code');
+        // back to the message, which a reply this long has scrolled out of sight
+        const where = (): number =>
+          chat.rows().findIndex((row) => row.includes('write me some code'));
+        for (let i = 0; i < 20 && where() < 0; i++) {
+          await chat.press(wheel('up', 20, 10));
+        }
+        const y = where();
+        expect(y, 'the wheel brought the message back').toBeGreaterThan(0);
+        const x = (chat.rows()[y] ?? '').indexOf('write me some code');
+
+        await chat.press(...drag({ x, y }, { x: x + 'write me some code'.length - 1, y }));
+        expect(chat.term.screen.clipboard).toEqual([
+          { selection: 'c', text: 'write me some code' },
+        ]);
+
+        const before = chat.rows();
+        await chat.press(wheel('down', 20, 10));
+        expect(chat.rows(), 'the wheel still scrolls after a selection').not.toEqual(before);
+        expect(chat.term.screen.clipboard, 'and a notch copies nothing').toHaveLength(1);
+      });
+
+      it('should copy a rectangle with alt held, and nothing for a click', async () => {
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        await chat.say('write me some code');
+        for (let i = 0; i < 20 && !chat.rows().some((r) => r.includes('write me some code')); i++) {
+          await chat.press(wheel('up', 20, 10));
+        }
+        const y = chat.rows().findIndex((row) => row.includes('write me some code'));
+        const x = (chat.rows()[y] ?? '').indexOf('write me some code');
+
+        await chat.press(`${ESC}[<0;${x + 1};${y + 1}M`, `${ESC}[<0;${x + 1};${y + 1}m`);
+        expect(chat.term.screen.clipboard, 'a click selects nothing').toEqual([]);
+
+        // alt is bit 8 of the report: a block of the first four columns over three rows
+        await chat.press(
+          `${ESC}[<8;${x + 1};${y}M`,
+          `${ESC}[<40;${x + 4};${y + 2}M`,
+          `${ESC}[<8;${x + 4};${y + 2}m`
+        );
+        const copied = chat.term.screen.clipboard.at(-1)?.text ?? '';
+        expect(copied.split('\n'), 'one column range from every row').toHaveLength(3);
+        expect(copied.split('\n')[1]).toBe('writ');
+      });
+
+      it('should copy only for the release that ends a drag', async () => {
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        await chat.say('write me some code');
+        for (let i = 0; i < 20 && !chat.rows().some((r) => r.includes('write me some code')); i++) {
+          await chat.press(wheel('up', 20, 10));
+        }
+        const y = chat.rows().findIndex((row) => row.includes('write me some code'));
+        const x = (chat.rows()[y] ?? '').indexOf('write me some code');
+        await chat.press(...drag({ x, y }, { x: x + 4, y }));
+        expect(chat.term.screen.clipboard).toHaveLength(1);
+
+        // a release no press of ours began, and one whose press had shift held
+        await chat.press(`${ESC}[<0;${x + 1};${y + 1}m`);
+        await chat.press(`${ESC}[<4;${x + 1};${y + 1}M`, `${ESC}[<0;${x + 1};${y + 1}m`);
+        expect(chat.term.screen.clipboard, 'the selection is not copied again').toHaveLength(1);
+      });
+
+      it('should leave the key hint under the line out of what a drag copies', async () => {
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        const y = chat.rows().findIndex((row) => row.includes(KEYS_HINT));
+        expect(y, 'the hint is drawn').toBeGreaterThan(0);
+        const x = (chat.rows()[y] ?? '').indexOf(KEYS_HINT);
+        await chat.press(...drag({ x, y }, { x: x + KEYS_HINT.length - 1, y }));
+        expect(chat.term.screen.clipboard, 'the hint copies as nothing').toEqual([]);
+
+        // and the one a slash command draws in its place, which is the same element
+        await chat.type('/model');
+        const slash = chat.rows().findIndex((row) => row.includes('/model [model]'));
+        expect(slash, 'the command usage is drawn').toBeGreaterThan(0);
+        const sx = (chat.rows()[slash] ?? '').indexOf('/model');
+        await chat.press(...drag({ x: sx, y: slash }, { x: sx + 30, y: slash }));
+        expect(chat.term.screen.clipboard).toEqual([]);
+      });
+
+      it('should leave the header out of what a drag copies', async () => {
+        const chat = await mount(root, { mouse: true, rows: 24 });
+        await chat.press(...drag({ x: 0, y: 0 }, { x: 30, y: 0 }));
+        expect(chat.rows()[0]).toContain('chat');
+        expect(chat.term.screen.clipboard, 'the header is chrome, so it copies as nothing').toEqual(
+          []
+        );
       });
 
       it('should follow the end again when you send a message', async () => {

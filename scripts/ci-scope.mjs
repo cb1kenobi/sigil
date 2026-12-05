@@ -25,6 +25,10 @@ import { fileURLToPath } from 'node:url';
 export const PACKAGE_READS = [
   // `command-surface.test.ts` checks the generated reference pages.
   'website/src/reference/',
+  // `recordings.test.ts` replays the casts, and `readme.test.ts` draws the README's picture from them.
+  'website/public/recordings/',
+  // `readme.test.ts` checks that the README's logos are there.
+  'website/public/brand/',
   // `cli.test.ts` checks that every manifest pins its dependencies.
   'website/package.json',
   // `cli.test.ts` checks the build hash through turbo's dry run.

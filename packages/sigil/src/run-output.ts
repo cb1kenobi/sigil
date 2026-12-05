@@ -58,6 +58,11 @@ export interface RunOutput {
    * prints it the way `main()` would.
    */
   crashes?: 'message' | 'stack';
+  /**
+   * Told each exit code the call sets, which is how a host learns the code of its own
+   * call while others run (SIG-772). Not a `main()` option: see {@link withExitReport}.
+   */
+  exit?: (code: number) => void;
   stderr?: OutputSink;
   stdout?: OutputSink;
 }
@@ -81,7 +86,33 @@ shared[LOOKUP] ??= (): RunOutput | undefined => slots.getStore();
  */
 export function withOutput<T>(body: () => Promise<T>): Promise<T> {
   const outer = slots.getStore();
-  return slots.run({ crashes: outer?.crashes, stderr: outer?.stderr, stdout: outer?.stdout }, body);
+  return slots.run(
+    { crashes: outer?.crashes, exit: outer?.exit, stderr: outer?.stderr, stdout: outer?.stdout },
+    body
+  );
+}
+
+/**
+ * Runs a call that is to say what exit code it set, to `report` (SIG-772).
+ *
+ * The slot a `main()` call opens inherits it, so everything inside -- the error
+ * handler, the help screen, a nested call -- reports to it, as they all write one
+ * `process.exitCode`. It is a channel beside `main()` and not an option on it: a
+ * public `main({ onExitCode })` or a different return value would be a promise to
+ * every app, where the one host that asks is `commandLine()`.
+ *
+ * Only the codes `main()` chooses itself arrive here; a command that writes
+ * `process.exitCode` on its own is writing the process's, and does not.
+ *
+ * @param report - Told each code the call sets, in order.
+ * @param body - The call.
+ * @returns What it resolved with.
+ */
+export function withExitReport<T>(
+  report: (code: number) => void,
+  body: () => Promise<T>
+): Promise<T> {
+  return slots.run({ ...slots.getStore(), exit: report }, body);
 }
 
 /**

@@ -111,6 +111,21 @@ describe('running a line', () => {
     });
   });
 
+  describe('a declaration that ends a line in a comma', () => {
+    // SIG-871: it ended at the line break, so `b` was a bare read and a ReferenceError
+    it('should go on to the declarators on the next line, as node does', async () => {
+      await evaluate('var ta = 1,\n tb\nawait null');
+      expect(await evaluate('[ta, typeof tb, "tb" in globalThis]')).toEqual([1, 'undefined', true]);
+
+      await evaluate('let tc = 1, // one\n  td = await Promise.resolve(2)\ntc + td');
+      expect(await evaluate('[tc, td]')).toEqual([1, 2]);
+
+      // a comma inside a bracket was never the end of anything
+      await evaluate('const te = [1,\n 2], tf = await Promise.resolve(3)');
+      expect(await evaluate('[te, tf]')).toEqual([[1, 2], 3]);
+    });
+  });
+
   describe('the value of a line that has an await', () => {
     it('should print the last expression after a declaration, as node does', async () => {
       expect(await evaluate('const one = await Promise.resolve(1); one + 1')).toBe(2);
@@ -268,6 +283,19 @@ describe('running a line', () => {
     // and a pattern is wrapped in parentheses, which a `//` after it would have commented out
     it('should keep a comment after a pattern out of the parentheses it is wrapped in', async () => {
       expect(await evaluate('const { q } = await Promise.resolve({ q: 1 }) // c\nq')).toBe(1);
+    });
+
+    // SIG-871: the line ended at the first line break, so `b` was a bare read on the next row
+    it('should declare the declarators a trailing comma leaves for the next line', async () => {
+      await evaluate('if (true) { var nb1 = 1,\n nb2\n await null }');
+      expect(await evaluate('[nb1, typeof nb2, "nb2" in globalThis]')).toEqual([
+        1,
+        'undefined',
+        true,
+      ]);
+
+      await evaluate('if (true) { var nb3 = 1, // one\n nb4 = await Promise.resolve(4) }');
+      expect(await evaluate('[nb3, nb4]')).toEqual([1, 4]);
     });
 
     it.each([

@@ -1,0 +1,65 @@
+
+specificity beats source order
+  app/components       .button                  color
+  app/components       #go                      color
+  -> color is red   an id outranks a class, wherever it was written
+
+source order breaks a tie
+  app/components       .button                  color
+  app/components       .p-2                     color
+  -> color is blue   both are (0,1,0), so the later one wins
+
+origin is asked before specificity
+  framework/components #go.button               color
+  app/components       box                      color
+  -> color is blue   the app beats the framework, id or not
+
+layer is asked before origin
+  app/components       .button                  paddingTop paddingRight paddingBottom paddingLeft
+  app/utilities        .p-2                     paddingTop paddingRight paddingBottom paddingLeft
+  -> paddingTop is 2   your components lose to your utilities, deliberately
+
+...but only within one origin
+  framework/utilities  .p-2                     paddingTop paddingRight paddingBottom paddingLeft
+  app/base             .button                  paddingTop paddingRight paddingBottom paddingLeft
+  -> paddingTop is 2   the framework's utilities do not beat the app's base
+
+props beat every normal declaration
+  app/components       #go                      color
+  props                {"color":"blue"}
+  -> color is blue   where style="" sits in a browser
+
+!important beats props
+  app/components       .button                  color!
+  props                {"color":"blue"}
+  -> color is red   the escape hatch for a component that baked a value in
+
+!important inverts origin
+  framework/components .button                  color!
+  app/components       .button                  color!
+  -> color is red   so an app sheet can reach past a component it did not write
+
+the prop fast path
+  locked by !important: width
+  {}                   -> padding 1, width {"type":"cells","value":4}
+  {"padding":"3"}      -> padding 3, width {"type":"cells","value":4}
+  {"width":"9"}        -> padding 1, width {"type":"cells","value":4}
+  one match, three answers: a prop write cannot restyle anything else
+
+media queries
+  120 columns -> padding 1 2
+   40 columns -> padding 0 1
+   20 columns -> padding 0 1
+
+what it refuses, and what it says
+  .button { colour: red }
+    Invalid stylesheet (line 1): Unknown property "colour"
+  .button { padding: 1 nonsense }
+    Invalid stylesheet (line 1): Invalid padding-right "nonsense": expected a whole number of 0 or more
+  box[disabled] { color: red }
+    Invalid stylesheet (line 1): Invalid selector "box[disabled]": attribute selectors are deliberately out -- a rule that can match on a prop makes a prop write restyle other elements; use a class or a state pseudo-class at "[disabled] "
+  @layer mine { .a { color: red } }
+    Invalid stylesheet (line 1): unknown layer "mine": the layers are fixed, and they are base, components, utilities
+  @media (orientation: landscape) { .a { color: red } }
+    Invalid stylesheet (line 1): Unknown media feature "orientation" in "(orientation: landscape)": there is color-level, height, prefers-color-scheme, prefers-reduced-motion, width
+

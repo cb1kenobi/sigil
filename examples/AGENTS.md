@@ -49,6 +49,37 @@ the `ui` tag run by plain `node`.
   and the contract test fails if one comes back. `examples/system-monitor`
   (SIG-291) follows this contract too, as every example does.
 
+- **An example where `q` is a letter says so in two places, and the contract has no
+  third (SIG-755).** The contract above says every example quits on `q`, and an
+  example whose line editor has the focus from the first frame has no `q` to press.
+  It is held to the contract in two halves, each in a different file, and both are
+  needed:
+
+  - **`appOptions`**, an export of the module its two roots share (`chat.ts`,
+    `shell.ts`), is what the example hands `runApp()` besides its sheet:
+    `quitKey: false`, and `keyboard: true` where the line wants Shift-Enter. It is
+    spread by `src/index.ts`, by `src/ui.ts` and by `mount()` in the example's own
+    `test/app.test.ts`, so the two entries and the tests that run the app cannot
+    disagree about it, and a new option is one edit. What it deliberately leaves out
+    is whatever an entry reads from argv: `mouse` is `--mouse`'s, passed beside it.
+    It is typed as the literal it is (`{ quitKey: false }`), so a test or an entry
+    that spreads it keeps `false` rather than `boolean`.
+  - **`QUIT`**, a table in `packages/cli/test/examples.test.ts`, keyed by example name
+    and holding the keys that end it, for the contract's own tests. The default is
+    `['q']`, and a row replaces it: `chat` is `/exit` and Enter, `cloud-shell` is
+    `exit` and Enter. A row is a **command the line runs**, not a key it binds, because
+    the contract's other half -- `useApp().exit()` ending the app with `0` -- is what
+    the row proves. Ctrl-C needs no row since it is `runApp()`'s in every example,
+    and Ctrl-D is not in the contract: `runApp()`'s default `quit` leaves it to the
+    editor (SIG-749), so the example's own `entry.test.ts` covers it. The harness
+    mounts the root without `appOptions`, which it cannot know, so the table is what
+    stands in for them; an example added with a line editor and no row fails its own
+    quit test by typing `q` into the line.
+
+  The two are written separately on purpose and have one cause: `appOptions` is what
+  the app does, `QUIT` is how a generic harness is told. An example that needs the one
+  needs the other.
+
 - **The root module is `root`, never `app`, `main`, `cli` or `index`.** All four
   are names `sigil build` looks for an entry under (`ENTRY_NAMES` in
   `packages/cli/src/build/discover.ts`), and a second entry candidate beside the
@@ -944,9 +975,10 @@ screen of code.
   level (`sourceOf()` in `src/logs.ts`). The pattern is **the cluster's exact format**,
   clock and padded level included: a file's `2026-11-10T09:00:00Z INFO starting` also
   has a word after its level, and it is not a pod, so a file line has no source and
-  `l` over a file shows nothing, as it did. `LogLine.source` and `id` are still what a
-  feed makes and a test reads; nothing reads them in the view. Changing the feeds to
-  return strings was refused as churn in `cluster.ts` for no reader.
+  `l` over a file shows nothing, as it did. `LogLine.source` and `id` are still what the
+  cluster makes and a test reads; nothing reads them in the view. The file feed returns
+  text since SIG-805, because the pager draws a half line and a `LogLine` is a whole one;
+  the cluster's stayed, for no reader.
 - **Following is the pager's `tail`, on one `State`.** The log holds `following` as a
   `State` and hands it over as `tail`. The pager writes it as the reader scrolls and
   hears it when the app writes `true`; `F` is the pager's. That was a `ListView` `tail`
@@ -973,8 +1005,8 @@ screen of code.
   `Date.now()` or `Math.random()`. That is what lets the contract test compare
   the twins' first screens under the real environment, 50,000 lines included,
   and what lets a test know which pod crashes first. A file is the other feed:
-  `fileFeed()` reads it whole, then what was appended, holds half a line until
-  its newline, decodes as a stream, and starts again from the top when the file
+  `fileFeed()` reads it whole, then what was appended, hands over half a line
+  as far as it got for the pager's `write()` to draw and complete (SIG-805), decodes as a stream, and starts again from the top when the file
   gets shorter.
 
 - **The figures are a script's, and the test asserts only what does not
@@ -2134,8 +2166,58 @@ layout places as well -- and it held without a change to `Repl`.
   has nowhere to show one. The decisions are
   under "A completion source" in `packages/sigil/src/completion/AGENTS.md`.
 
-- **Not done:** mouse; the transcript is not selectable as text beyond the terminal's own; and the
-  output formats are `--json` alone, since `yaml` and `csv` are the app's to register.
+- **The wheel scrolls the transcript under `--mouse`, for the chat's reason (SIG-755).**
+  `--mouse` is on both entries and is `runApp()`'s `mouse`, off by default: a terminal that
+  reports the mouse stops selecting text, and a shell's transcript is text somebody
+  copies a command's output out of. `ScrollBox` read the wheel already, and a notch up
+  pauses `tail` as PageUp does, so the example's change is the flag and its test --
+  `should scroll the transcript with the wheel under --mouse, and pause following`, and
+  `entry.test.ts`'s two per entry for the line that hands the flag over. See the chat's entry
+  for the decision, which is one.
+
+  **A drag selects and copies under it too (SIG-856)**, by the same call as the chat's, `enableSelection(app.view, app.input, { copyOnRelease: true,
+  keys: false })`: the copy-on-release handler was first written in each example and is the
+  framework's now, as `copyOnRelease`, so nothing is copied between the two. The decisions are the chat's, and the default is still off and still
+  Chris's to settle once he has tried OSC 52 in his terminals. Two differ. **The help pane
+  under the line is `selectable={false}` as well as the header**: it is the shell's hint rather
+  than output, and a drag from the transcript down to the line would otherwise copy the usage
+  and the keys with it. And what is selected is the transcript's own text, which is where
+  `acme-assets` in the test comes from: `should copy what a drag selects over OSC 52, and go on
+  scrolling with the wheel`, `should copy a rectangle with alt held, and nothing for a click`
+  and `should leave the header and the help pane out of what a drag copies`, with the entry
+  test per entry. The F1 help dialog is the one place a drag does nothing: `Modal`'s
+  backdrop stops every mouse event but a press inside the panel, so the router's handlers never
+  hear the move or the release (probed: the selection stays unset and nothing is copied), and a
+  reader cannot copy the help under `--mouse`. That is the modal's rule and a framework change to
+  lift, so it is recorded here as a limit. The pane's `selectable={false}` is about its text: its
+  border is a box's and is copied with a drag that crosses it, which the framework does on
+  purpose. A release only copies when an unshifted press began it, so a stray release does not
+  put an older selection on the clipboard again.
+
+- **The F1 help is as wide as the terminal, up to a limit, and is read when it opens
+  (SIG-755).** It was a dialog of 74 cells with the help drawn for 68, whatever the screen
+  was. A `Modal` is never wider than the screen, so on a terminal of 60 columns the panel
+  shrank and the help inside it did not: its lines ran to the dialog's edge and were cut
+  there rather than wrapped. `helpWidths()` takes the terminal's width at the moment of F1
+  and returns the dialog's width and the help's, which is six less -- the border and the
+  padding on both sides, and the scrollbar's column, plus one cell of gutter of our own so that the help does not
+  touch the scrollbar (measured: five would draw, and look worse) -- and
+  `helpView()` wraps what it says to that. The limit is `HELP_MAX_WIDTH`, 100, because a
+  line of help is something to read and a terminal of 200 columns is not a reason to make
+  one 200 cells long; on a 160-column terminal the dialog is 100 and centered. It is read
+  once and not followed: the `Modal` takes a number, so a terminal resized under an open
+  dialog leaves it at the width it opened with (the panel itself never exceeds the screen),
+  and closing and opening it again is the way to a new one. Below about 30 columns
+  `helpView()` cuts a line rather than wrapping it, which is its behaviour at a width that
+  small and not this example's.
+  The height is still 12 rows and is **not** the screen's: it was not asked for. Tests
+  are under `the help behind F1` in `test/app.test.ts`: the dialog's width read off its
+  border at 44, 60 and 80 columns, text that is cut at 44 with the old fixed width, and
+  the limit at 160.
+
+- **Not done:** the transcript is not selectable as text beyond the terminal's own (which is
+  what `--mouse` costs); and the output formats are `--json` alone, since `yaml` and `csv`
+  are the app's to register.
 
 ### A TypeScript REPL, inline in a gallery of full-screen apps (SIG-716)
 
@@ -2623,9 +2705,73 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   pace the environment sets (`REAL.pace`, 25 ms; the tests' is 0 or a few). The models
   differ in pace and in whether they say the first paragraph or all of it, which is what
   `/model` changes.
-- **Not done:** the mouse (and so the wheel; the keys scroll); a windowed Markdown view,
-  which is SIG-468's; a reply that is rendered as it is cut rather than rebuilt; and a
-  `newline` key on `Repl`.
+- **The wheel scrolls the transcript under `--mouse`, and the mouse is off without it
+  (SIG-856).** `ScrollBox` already read the wheel -- `wireWheel()`, with its acceleration,
+  and a notch up is a scroll up, which `tail` pauses on like any other -- so the fix is
+  not in the box and not in the chat: the transcript heard nothing because `runApp()` was
+  never asked to report the mouse. Nothing in the example moved. It is the log browser's
+  trade and its flag: a terminal that reports the mouse stops selecting text, and a
+  conversation is text somebody copies a reply out of, so `--mouse` turns it on and the
+  default leaves the terminal's own selection. The decision was weighed the other way, since
+  a chat is scrolled by wheel by habit, and the deciding fact is that **the wheel is the
+  only thing it buys**: the transcript has no click that does anything, so a reader who
+  wants the wheel pays the selection for it knowingly and a reader who does not keeps the
+  rest. The keys are the same either way (PageUp pauses, PageDown follows) and the
+  header's `scrolled up` is read from the same `State` for both. `mouse` is not in
+  `appOptions`, because it is argv's and not the app's. Two tests: `should stop following
+  when the wheel scrolls up over the transcript, and follow again at the end` and `should
+  stay where the wheel left it while a reply arrives` in `test/app.test.ts`, run with
+  `mouse: true`, and `test/entry.test.ts`'s two per entry, which read `Screen.mouse` off
+  the bytes (`?1002h` and `?1006h` with the flag, neither without) -- the line that hands
+  `argv.mouse` over is run by nothing else, as `--mouse` is for the other examples that
+  have it (SIG-522).
+
+  **And a drag selects and copies under it, which changes what the trade costs but not the
+  default (SIG-856).** The terminal's own selection is gone while the mouse is reported, and
+  the app can give selection back: `enableSelection()`, over `app.view` and `app.input`,
+  which `runApp()` already hands out, so no framework change. The trade is no longer "copy
+  or the wheel" but "the wheel, and a copy that depends on the terminal": the copy is OSC 52,
+  which is off by default in some terminals -- iTerm2 needs "Applications in terminal may
+  access clipboard", tmux needs `set -g set-clipboard on` -- and there is no reply, so the app
+  cannot say whether it arrived. **`--mouse` is still off by default and that is still a
+  pending call for Chris**, to be made after trying it in the terminals he uses: if OSC 52 is
+  on in them, the chat has no reason left to leave the mouse off.
+  Each entry calls `enableSelection(app.view, app.input, { copyOnRelease: true, keys: false })`
+  when `argv.mouse` is set and `app.input` exists (a refusal to start has none), after `runApp()`
+  returns -- the renderer does not exist while the component's body runs, which is why it is
+  not inside it. **Copy is on release, not on a key**,
+  because every key is taken: Ctrl-C quits, Ctrl-Shift-C reaches the app as the same byte
+  without the Kitty protocol, and the line editor owns the printable ones and most of the chords, so a key the demo picks (Ctrl-Y)
+  would be an arbitrary one here; a terminal's own "copy on select" is also release, so there is
+  nothing to learn. `copyOnRelease` copies only for the release that ends a drag the driver began, so a click
+  and a stray or shift-led release write nothing; the decision is under "Selection and the
+  clipboard" in `packages/sigil/src/input/AGENTS.md`.
+  **`keys: false`**, because `enableSelection()` would otherwise bind Shift-arrow and the
+  line editor has the focus. **`selectable={false}` is on the header and on the key hint
+  under the line** and nothing else of the chat's own, because a drag from the transcript
+  across them would copy `chat sigil-mini scrolled up: PageDown follows` and `Enter send, Alt-Enter new line, ...`, which is clearly wrong. The hint is one `text` element
+  whose text the `footer` callback sets and returns, rather than the string `Repl` would have
+  made one from: a string is drawn as a text with `class: 'sigil-repl-footer-text sigil-muted'`,
+  and an element is the only way to add `selectable: false`, so the classes are repeated here and
+  the footer looks as it did. Returning the same element each time is what `Repl` treats as no
+  change. The scrollbar is a `raw`, which is not selectable by default. **A wheel notch does not clear the highlight**:
+  the scroll box stops the event before the router's handlers hear it, so the highlight stays
+  over cells the text has scrolled out from under, until the next click. The copy was made on
+  release, so what is on the clipboard is right and only the picture is stale; clearing it
+  would take a framework hook, which is outside the ticket. "Without `--mouse` nothing is
+  selected" has no test, because it cannot fail: with no reports there is no drag to hear, so
+  `enableSelection()` called unconditionally changes nothing -- measured by making the call
+  unconditional and watching the test stay green -- and what stops it is `--mouse`'s own two
+  tests. Tests: `should copy what a drag selects over OSC 52, and go on scrolling with the
+  wheel`, `should copy a rectangle with alt held, and nothing for a click` and `should leave
+  the header out of what a drag copies` in `test/app.test.ts`; and `entry.test.ts`'s
+  `should copy what a drag selects over OSC 52 with --mouse` per entry, which drags over a
+  typed word in the real process and reads `Screen.clipboard` off the bytes. Sabotaged: the
+  `enableSelection()` call dropped fails the first two in each syntax, the `selectable` props
+  fail the third, and the `enableSelection()` line dropped from an entry fails its test.
+
+- **Not done:** a windowed Markdown view, which is SIG-468's; a reply that is rendered as it
+  is cut rather than rebuilt; and a `newline` key on `Repl`.
 
 ### Recordings of the examples, for the website gallery (SIG-298)
 
@@ -2637,6 +2783,9 @@ each, as asciicast v2, played at `/examples` by `asciinema-player`. The scripts 
 again and fails on a recording that is not what it records now, which is what a change
 to an example, a component or a theme does to every screen it draws. `pnpm record` writes
 them again -- it is that test with vitest's `-u`, and it needs a build, as the suite does.
+The repository README's picture is made from six of them (dashboard, git client, editor, file
+manager, chat, system monitor), so re-recording one of those is followed by `pnpm readme`; its
+test fails when it is not (SIG-872, `packages/screenshot/AGENTS.md`).
 Chris settled the format, the player, and that the tooling is the testing terminal alone,
 with no VHS; the rest is recorded here.
 

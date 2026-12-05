@@ -1,0 +1,112 @@
+-- as built: three panes in 72 columns
+╭─ files · 20 co… ─╮╭─ main.js ──────── ln 12 ─╮╭─ log ───────── tail ─╮
+│ src/             ││ import { Pane, Panel }   ││ 12:01 build ok       │
+│   main.js        ││ from                     ││ 12:02 watching       │
+│   panel.js       ││ "@ttylabs/sigil/componen ││ 12:04 changed        │
+│ README.md        ││ ts";                     ││                      │
+│                  ││                          ││                      │
+│                  ││ Pane({ size: 20, min:    ││                      │
+│                  ││ 14, collapsible: true }, ││                      │
+│                  ││ ...);                    ││                      │
+│                  ││                          ││                      │
+│                  ││                          ││                      │
+╰─ 3 files ────────╯╰─ utf-8 · lf ─────────────╯╰─ 24 cols ────────────╯
+
+-- the same at 60 columns: the main region has 16 left, and its annotation goes first
+╭─ files · 20 co… ─╮╭─ main.js ────╮╭─ log ───────── tail ─╮
+│ src/             ││ import {     ││ 12:01 build ok       │
+│   main.js        ││ Pane, Panel  ││ 12:02 watching       │
+│   panel.js       ││ } from       ││ 12:04 changed        │
+│ README.md        ││ "@ttylabs/si ││                      │
+│                  ││ gil/componen ││                      │
+│                  ││ ts";         ││                      │
+│                  ││              ││                      │
+│                  ││ Pane({ size: ││                      │
+│                  ││ 20, min: 14, ││                      │
+│                  ││ collapsible: ││                      │
+╰─ 3 files ────────╯╰─ utf-8 · lf ─╯╰─ 24 cols ────────────╯
+
+-- the sidebar edge focused, Right twice: two cells wider, and the edge lit
+╭─ files · 22 cols ──┃╭─ main.js ────── ln 12 ─╮╭─ log ───────── tail ─╮
+│ src/               ┃│ import { Pane, Panel } ││ 12:01 build ok       │
+│   main.js          ┃│ from                   ││ 12:02 watching       │
+│   panel.js         ┃│ "@ttylabs/sigil/compon ││ 12:04 changed        │
+│ README.md          ┃│ ents";                 ││                      │
+│                    ┃│                        ││                      │
+│                    ┃│ Pane({ size: 20, min:  ││                      │
+│                    ┃│ 14, collapsible: true  ││                      │
+│                    ┃│ }, ...);               ││                      │
+│                    ┃│                        ││                      │
+│                    ┃│                        ││                      │
+╰─ 3 files ──────────┃╰─ utf-8 · lf ───────────╯╰─ 24 cols ────────────╯
+
+-- Shift+Right: five more, and the main region gives them up
+╭─ files · 27 cols ───────┃╭─ main.js ─ ln 12 ─╮╭─ log ───────── tail ─╮
+│ src/                    ┃│ import { Pane,    ││ 12:01 build ok       │
+│   main.js               ┃│ Panel } from      ││ 12:02 watching       │
+│   panel.js              ┃│ "@ttylabs/sigil/c ││ 12:04 changed        │
+│ README.md               ┃│ omponents";       ││                      │
+│                         ┃│                   ││                      │
+│                         ┃│ Pane({ size: 20,  ││                      │
+│                         ┃│ min: 14,          ││                      │
+│                         ┃│ collapsible: true ││                      │
+│                         ┃│ }, ...);          ││                      │
+│                         ┃│                   ││                      │
+╰─ 3 files ───────────────┃╰─ utf-8 · lf ──────╯╰─ 24 cols ────────────╯
+
+-- resize(60), which is what a drag asks for: stopped at the pane’s max of 36
+╭─ files · 36 cols ────────────────┃╭─ main.… ─╮╭─ log ───────── tail ─╮
+│ src/                             ┃│ import { ││ 12:01 build ok       │
+│   main.js                        ┃│ Pane,    ││ 12:02 watching       │
+│   panel.js                       ┃│ Panel }  ││ 12:04 changed        │
+│ README.md                        ┃│ from     ││                      │
+│                                  ┃│ "@ttylab ││                      │
+│                                  ┃│ s/sigil/ ││                      │
+│                                  ┃│ componen ││                      │
+│                                  ┃│ ts";     ││                      │
+│                                  ┃│          ││                      │
+│                                  ┃│ Pane({   ││                      │
+╰─ 3 files ────────────────────────┃╰─ utf-8… ─╯╰─ 24 cols ────────────╯
+
+-- Enter on the edge: the sidebar collapses, and its edge stays so it can be found
+┃─ main.js ──────────────────────────── ln 12 ─╮╭─ log ───────── tail ─╮
+┃ import { Pane, Panel } from                  ││ 12:01 build ok       │
+┃ "@ttylabs/sigil/components";                 ││ 12:02 watching       │
+┃                                              ││ 12:04 changed        │
+┃ Pane({ size: 20, min: 14, collapsible: true  ││                      │
+┃ }, ...);                                     ││                      │
+┃                                              ││                      │
+┃                                              ││                      │
+┃                                              ││                      │
+┃                                              ││                      │
+┃                                              ││                      │
+┃─ utf-8 · lf ──────────────────── javascript ─╯╰─ 24 cols ────────────╯
+
+-- the log pane dragged down to its minimum of 12
+┃─ main.js ──────────────────────────────────────── ln 12 ─╮╭─ log ────╮
+┃ import { Pane, Panel } from "@ttylabs/sigil/components"; ││ 12:01    │
+┃                                                          ││ build ok │
+┃ Pane({ size: 20, min: 14, collapsible: true }, ...);     ││ 12:02    │
+┃                                                          ││ watching │
+┃                                                          ││ 12:04    │
+┃                                                          ││ changed  │
+┃                                                          ││          │
+┃                                                          ││          │
+┃                                                          ││          │
+┃                                                          ││          │
+┃─ utf-8 · lf ──────────────────────────────── javascript ─╯╰─ 12 co… ─╯
+
+-- Right on the collapsed edge: the sidebar opens, to the size it had
+╭─ files · 36 cols ────────────────┃╭─ main.js ──── ln 12 ─╮╭─ log ────╮
+│ src/                             ┃│ import { Pane, Panel ││ 12:01    │
+│   main.js                        ┃│ } from               ││ build ok │
+│   panel.js                       ┃│ "@ttylabs/sigil/comp ││ 12:02    │
+│ README.md                        ┃│ onents";             ││ watching │
+│                                  ┃│                      ││ 12:04    │
+│                                  ┃│ Pane({ size: 20,     ││ changed  │
+│                                  ┃│ min: 14,             ││          │
+│                                  ┃│ collapsible: true }, ││          │
+│                                  ┃│ ...);                ││          │
+│                                  ┃│                      ││          │
+╰─ 3 files ────────────────────────┃╰─ utf-8 · lf ─────────╯╰─ 12 co… ─╯
+

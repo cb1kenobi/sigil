@@ -1,0 +1,24 @@
+
+Tags: an initial list, edited, with the empties dropped
+  (start)           ? Tags cli, node
+  type , ,ts,       ? Tags cli, node, ,ts,
+  enter             ? Tags cli, node, ts
+
+Hosts: commas and spaces both separate
+  (start)           ? Hosts
+  type a.example.com b.example.com,c.example.com ? Hosts a.example.com b.example.com,c.example.com
+  enter             ? Hosts a.example.com, b.example.com, c.example.com
+
+Owners: a rule about how many
+  (start)           ? Owners
+  type ada,         ? Owners ada,
+  enter             ? Owners ada, |   Name at least two owners
+  type  grace       ? Owners ada, grace
+  enter             ? Owners ada, grace
+
+---
+{
+  hosts: [ 'a.example.com', 'b.example.com', 'c.example.com' ],
+  owners: [ 'ada', 'grace' ],
+  tags: [ 'cli', 'node', 'ts' ]
+}

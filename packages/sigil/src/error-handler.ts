@@ -3,7 +3,7 @@ import { supportsColor } from './ansi/color-support.js';
 import debug from './debug/index.js';
 import { assertSerialized, formatFor, type SerializedError } from './format.js';
 import { __ } from './i18n/index.js';
-import { isStreamGone, runCrashes, runStream, writeTo } from './output.js';
+import { isStreamGone, runCrashes, runStream, setRunExitCode, writeTo } from './output.js';
 import type { ErrorContext, ErrorHandlerOptions } from './types.js';
 import { isCLIError } from './util/cli-error.js';
 import { errorMessage, readString } from './util/error-message.js';
@@ -409,7 +409,7 @@ export function errorHandler(err: unknown, opts: ErrorHandlerOptions = {}): void
     }
   }
 
-  process.exitCode = code;
+  setRunExitCode(code);
 }
 
 /**

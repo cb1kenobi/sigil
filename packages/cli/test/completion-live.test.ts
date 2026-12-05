@@ -1,10 +1,18 @@
 import { whichSync } from '@ttylabs/sigil/which';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 /**
  * A `complete` source, asked by a generated shell script (SIG-753).
@@ -180,12 +188,45 @@ function script(shell: 'bash' | 'zsh'): string {
 
 /** `liveapp` as a function that runs the fixture, so the script's call to it reaches the app. */
 const PROGRAM = 'liveapp() { "$LIVE_NODE" "$LIVE_CLI" "$@"; }';
+const GRANDCHILD = join(dir, 'grandchild.pid');
 const ENV = {
   ...process.env,
+  LIVE_GRANDCHILD: GRANDCHILD,
   LIVE_CLI: cli,
   LIVE_FOREIGN: resolve(here, 'fixtures/live-completion/foreign.mjs'),
   LIVE_NODE: process.execPath,
 };
+
+/**
+ * A program that is a shell function running a wrapper that does not `exec`: the
+ * app's grandchild is the `sleep`, and it is what holds the output for forty seconds.
+ * Its pid is written down so that the test can end it, which the script's kill does
+ * not reach.
+ */
+const WRAPPED =
+  'liveapp() { sh -c \'sleep 40 & echo $! > "$LIVE_GRANDCHILD"; wait; echo hi\'; echo tail; }';
+
+/**
+ * `PROGRAM` with a temporary directory of its own, so that a test can say what a
+ * tab left in it: the query writes the answer to a file there (SIG-864).
+ */
+function withTemp(name: string): { program: string; temp: string } {
+  const temp = join(dir, name);
+  mkdirSync(temp);
+  return { program: `export TMPDIR='${temp}'; ${PROGRAM}`, temp };
+}
+
+/** Ends the grandchild a test left running, and the pid file with it. */
+afterEach(() => {
+  if (existsSync(GRANDCHILD)) {
+    try {
+      process.kill(Number(readFileSync(GRANDCHILD, 'utf8')), 'SIGKILL');
+    } catch {
+      // already gone, which is the other way this ends
+    }
+    rmSync(GRANDCHILD, { force: true });
+  }
+});
 
 describe.skipIf(!bash)('in bash', () => {
   const MARK = '@@end@@';
@@ -322,6 +363,43 @@ describe.skipIf(!bash)('in bash', () => {
     expect(tab([['liveapp', 'get', '']], 'liveapp() { sleep 120; }')).toEqual([[]]);
     expect(performance.now() - started).toBeLessThan(30_000);
   }, 40_000);
+
+  it.skipIf(process.platform === 'win32')(
+    'should not wait for a descendant that holds the output past the kill (SIG-864)',
+    () => {
+      // the tab used to last as long as the `sleep` did, because it held the pipe
+      // `$(...)` was reading: forty seconds here
+      const started = performance.now();
+      expect(tab([['liveapp', 'get', '']], WRAPPED)).toEqual([[]]);
+      expect(performance.now() - started).toBeLessThan(20_000);
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should ask the app under noclobber and over aliases of cat, rm and mktemp',
+    () => {
+      // the file exists before the app writes to it, which noclobber refuses to redirect onto,
+      // and an alias is expanded where the function is defined, which is when the script is sourced
+      const program =
+        "shopt -s expand_aliases; set -o noclobber; alias cat='cat -n' rm='rm -i' mktemp='mktemp -q'; " +
+        PROGRAM;
+      expect(tab([['liveapp', 'get', '']], program)).toEqual([
+        ['alpha', 'beta', 'gamma', 'two\\ words'],
+      ]);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should leave no file behind, for an answer or for a kill',
+    () => {
+      const { program, temp } = withTemp('bash-temp');
+      expect(tab([['liveapp', 'get', '']], program)[0]).toHaveLength(4);
+      expect(tab([['liveapp', 'hang', '']], program)).toEqual([[]]);
+      expect(readdirSync(temp)).toEqual([]);
+    },
+    60_000
+  );
 
   it('should end an app that ignores TERM, which is why the kill is not a TERM', () => {
     const started = performance.now();
@@ -486,6 +564,36 @@ describe.skipIf(!zsh)('in zsh', () => {
     expect(tab(['liveapp', 'block', ''])).toEqual(['call:files']);
     expect(performance.now() - started).toBeLessThan(30_000);
   }, 40_000);
+
+  it.skipIf(process.platform === 'win32')(
+    'should not wait for a descendant that holds the output past the kill (SIG-864)',
+    () => {
+      const started = performance.now();
+      expect(tab(['liveapp', 'get', ''], WRAPPED)).toEqual(['call:files']);
+      expect(performance.now() - started).toBeLessThan(20_000);
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should ask the app under noclobber and over aliases of cat, rm and mktemp',
+    () => {
+      const program =
+        "setopt noclobber; alias cat='cat -n' rm='rm -i' mktemp='mktemp -q'; " + PROGRAM;
+      expect(tab(['liveapp', 'get', ''], program)).toHaveLength(4);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should leave no file behind, for an answer or for a kill',
+    () => {
+      const { program, temp } = withTemp('zsh-temp');
+      expect(tab(['liveapp', 'get', ''], program)).toHaveLength(4);
+      expect(tab(['liveapp', 'hang', ''], program)).toEqual(['call:files']);
+      expect(readdirSync(temp)).toEqual([]);
+    },
+    60_000
+  );
 
   it('should end an app that ignores TERM', () => {
     const started = performance.now();

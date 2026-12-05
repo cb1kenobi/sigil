@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1124,7 +1124,15 @@ describe('@ttylabs/cli', () => {
      * are: adding one is then an edit somebody makes on purpose.
      */
     const reads: Record<string, string[]> = {
-      '@ttylabs/cli#build': ['package.json', 'sigil.json', 'tsconfig.json', 'vitest.config.ts'],
+      // `../sigil/test/bun-pty.ts` is a file outside the package: the build's
+      // `tsc` compiles `test/`, and `hung-up-terminal.test.ts` imports it (SIG-865)
+      '@ttylabs/cli#build': [
+        '../sigil/test/bun-pty.ts',
+        'package.json',
+        'sigil.json',
+        'tsconfig.json',
+        'vitest.config.ts',
+      ],
       // `tsdown` over `tsconfig.build.json`, and nothing else: no generator, no
       // registry, and no test read -- which is `@ttylabs/sigil`'s shape with
       // the generator taken out rather than `@ttylabs/cli`'s
@@ -1315,6 +1323,48 @@ describe('@ttylabs/cli', () => {
         for (const file of files) {
           expect(inputs, `${taskId} does not hash ${file}, which its build reads`).toContain(file);
         }
+      }
+    });
+
+    it("should hash every TypeScript file outside the package that @ttylabs/cli's build compiles", () => {
+      // the build's `tsc` follows an import out of the package, so a file
+      // reached by `../../sigil/test/x.ts` is read by the build and has to be
+      // in its hash like any other (SIG-865). Found by reading the specifiers
+      // rather than listing them, so the next one cannot be added without this
+      // failing. A `.mjs` is not compiled and is not asked about. The limits are
+      // one hop -- what the outside file imports is not followed, and it imports
+      // nothing today -- and a directory named `fixtures`, which is skipped
+      // although `tsconfig.json` compiles some of them; none leaves the package
+      const inputs = hashed('@ttylabs/cli#build');
+      const found: string[] = [];
+      const walk = (dir: string): void => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const path = join(dir, entry.name);
+          if (entry.isDirectory() && entry.name !== 'fixtures' && entry.name !== 'node_modules') {
+            walk(path);
+          } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+            const text = readFileSync(path, 'utf-8');
+            // `from '…'`, a bare `import '…'` and `import('…')`, by the
+            // spelling the specifier has: `.ts`, `.js` (which the bundler
+            // resolution maps to a `.ts` on disk) or none at all
+            for (const [, spec] of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*'(\.\.?\/[^']+)'/g)) {
+              const base = resolve(dirname(path), spec!);
+              const file = [base, base.replace(/\.js$/, '.ts'), `${base}.ts`].find(
+                (candidate) => candidate.endsWith('.ts') && existsSync(candidate)
+              );
+              if (file && relative(root, file).startsWith('..')) {
+                found.push(relative(root, file).replaceAll('\\', '/'));
+              }
+            }
+          }
+        }
+      };
+      walk(resolve(root, 'src'));
+      walk(resolve(root, 'test'));
+
+      expect(found, 'no outside import found, so this checks nothing').not.toStrictEqual([]);
+      for (const file of found) {
+        expect(inputs, `@ttylabs/cli#build compiles ${file} and does not hash it`).toContain(file);
       }
     });
 

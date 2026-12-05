@@ -3,11 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 /**
- * A bar chart and a table as long as somebody's data, built where an app builds
+ * A bar chart, a line chart and a table as long as somebody's data, built where an app builds
  * them: on a main thread. (The vertical chart is the one that ran out of heap and
  * not of stack, and is here for the size rather than for the spread.)
  *
- * Both spread their rows into one call -- `Math.min(0, ...values)` for the bar
+ * The bar chart and the table spread their rows into one call -- `Math.min(0, ...values)` for the bar
  * chart's scale, `Math.max(heading, ...cells)` for a column's width, and
  * `box(props, ...rows)` for both -- which puts every row on the call stack as an
  * argument, and past about 124,000 of them a main thread throws `RangeError:
@@ -20,7 +20,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * 494,000 arguments without complaint -- so both of these passed in-process
  * against the code that failed them, at the size that fails an app. A cheap path
  * is tested in-process at a million instead, which a worker cannot spread either;
- * these two build seconds of elements at that size, so the child's stack is
+ * the bar chart and the table build seconds of elements at that size, so the child's stack is
  * lowered rather than its list raised (SIG-773): `small-stack.ts` says how, and
  * why. The child imports `dist/`, so it needs a build first, which is what
  * `pnpm test` does.
@@ -58,6 +58,24 @@ const CASES = {
     });
     const row = (i) => element.children[i].children.map((child) => child.text).join('');
     return { labels: row(2), rows: element.children.length, width };
+  `,
+  // SIG-861: a scale read with `Math.min(...values)`, which these used to pass at a
+  // million in-process and cost 576 ms of a 10 s test doing it
+  lineChart: `
+    const { lineChart } = await import(dist + 'components/chart.mjs');
+    const values = Array.from({ length: LONG }, (_, i) => (i === LONG - 1 ? 10 : i % 7));
+    const rows = lineChart(values, {
+      colorLevel: 0, env: {}, height: 4, platform: 'linux', width: 20,
+    }).split('\\n');
+    return { high: rows[0].slice(0, 4), low: rows[3].slice(0, 4) };
+  `,
+  // a column's width was `Math.max(heading, ...cells)`, and the widest cell is in the
+  // middle of the rows rather than at either end
+  tableColumn: `
+    const { tableView } = await import(dist + 'components/table.mjs');
+    const rows = Array.from({ length: LONG }, (_, i) => [i === 12_345 ? 'nine cells' : 'a']);
+    const { width } = tableView(rows, { head: true });
+    return { width };
   `,
   tableView: `
     const { tableView } = await import(dist + 'components/table.mjs');
@@ -124,6 +142,14 @@ describe("a chart and a table as long as somebody's data, on a main thread", () 
     expect(outcomes.verticalBarChart).toEqual({
       value: { labels: '5 6 7 8 9', rows: 3, width: 9 },
     });
+  });
+
+  it('should scale a line chart of many values to its least and greatest', () => {
+    expect(outcomes.lineChart).toEqual({ value: { high: '10 ┤', low: ' 0 ┤' } });
+  });
+
+  it('should measure a table column over many rows, wherever the widest cell is', () => {
+    expect(outcomes.tableColumn).toEqual({ value: { width: 'nine cells'.length } });
   });
 
   it('should build a table of many rows', () => {

@@ -16,7 +16,6 @@ import {
   sparklineView,
 } from '../../src/components/chart.js';
 import { stringWidth } from '../../src/width/index.js';
-import { growthOf } from '../growth.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -27,6 +26,30 @@ import { describe, expect, it } from 'vitest';
  * none so the lines are plain unless a test asks for colour.
  */
 const plain = { colorLevel: 0 as const, env: {}, platform: 'linux' };
+
+/**
+ * How many bars a chart reads out of `length` of them, which is the work of drawing
+ * them and the thing a clock only stands in for (SIG-861): a count does not move with
+ * the load on the machine.
+ */
+function readsOf(
+  length: number,
+  draw: (data: { label: string; value: number }[]) => unknown
+): number {
+  const data = Array.from({ length }, (_, i) => ({ label: 'x', value: i % 7 }));
+  let reads = 0;
+  draw(
+    new Proxy(data, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) {
+          reads++;
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    })
+  );
+  return reads;
+}
 
 function spark(values: number[], opts: SparklineOptions = {}): string {
   return sparkline(values, { ...plain, ...opts });
@@ -431,17 +454,17 @@ describe('barChart()', () => {
       }
     });
 
-    it('should cost the same to draw 128,000 bars as 16,000, which is what fitting is', () => {
-      const make = (length: number) =>
-        Array.from({ length }, (_, i) => ({ label: 'x', value: i % 7 }));
-      const draw = (data: ReturnType<typeof make>): unknown =>
+    it('should read the same bars of 128,000 as of 16,000, which is what fitting is', () => {
+      const draw = (data: { label: string; value: number }[]): unknown =>
         barChartView(data, { ...plain, direction: 'vertical', width: 40 });
 
-      // linear in the number of bars is 8, which is what drawing every one was; a
-      // chart that draws what fits reads the same at both, and 4 is half of linear
-      expect(
-        growthOf(draw, make(16_000), make(128_000), 8, 'vertical barChart', 1, 4)
-      ).to.be.lessThan(4);
+      // counted and not timed (SIG-861): linear in the number of bars is 8 times the
+      // reads, which is what drawing every one was, and a chart that draws what fits
+      // reads the same twenty at both
+      const [few, many] = [16_000, 128_000].map((length) => readsOf(length, draw));
+      expect(few).to.be.greaterThan(0);
+      expect(many).to.equal(few);
+      expect(many).to.be.at.most(40);
     });
   });
 
@@ -740,15 +763,15 @@ describe('barChart()', () => {
       expect(calls).to.equal(3);
     });
 
-    it('should cost the same to draw 128,000 bars as 16,000, which is what fitting is', () => {
-      const make = (length: number) =>
-        Array.from({ length }, (_, i) => ({ label: 'x', value: i % 7 }));
-      const draw = (data: ReturnType<typeof make>): unknown =>
+    it('should read the same bars of 128,000 as of 16,000, which is what fitting is', () => {
+      const draw = (data: { label: string; value: number }[]): unknown =>
         barChartView(data, { ...plain, width: 40 });
 
-      expect(
-        growthOf(draw, make(16_000), make(128_000), 8, 'horizontal barChart', 1, 4)
-      ).to.be.lessThan(4);
+      const [few, many] = [16_000, 128_000].map((length) => readsOf(length, draw));
+      expect(few).to.be.greaterThan(0);
+      expect(many).to.equal(few);
+      // the rows a chart draws when nothing says, which is what fits
+      expect(many).to.be.at.most(1000);
     });
   });
 
@@ -1033,23 +1056,11 @@ describe('lineChart() with fill (SIG-464)', () => {
 /**
  * The scale used to be read with `Math.min(...values)` and `Math.max(...values)`,
  * which put every value on the stack as an argument and threw `RangeError:
- * Maximum call stack size exceeded` -- past about 124,000 values on a main
- * thread, which is where an app runs. A vitest worker has four times the stack
- * and survives 494,000, so a million is what fails here; the bar chart and the
- * table, which cost seconds of elements at that size, are run on a real main
- * thread with a small stack in `data-sized.test.ts`.
+ * Maximum call stack size exceeded` past about 124,000 values on a main thread.
+ * Its test is `data-sized.test.ts`, in a child on a main thread with a small stack
+ * (SIG-861): a vitest worker has four times a main thread's, so it took a million
+ * values in-process to overflow it, which was 576 ms of a 10 s test.
  */
-describe('a series longer than a call has room for arguments', () => {
-  it('should draw a line chart of it, scaled to its least and greatest value', () => {
-    const LONG = 1_000_000;
-    const values = Array.from({ length: LONG }, (_, i) => (i === LONG - 1 ? 10 : i % 7));
-
-    const rows = line(values);
-
-    expect(rows[0]).to.match(/^10 ┤/);
-    expect(rows[3]).to.match(/^ 0 ┤/);
-  });
-});
 
 /**
  * What the scale reads off a series that is not an ordinary one. Written down

@@ -1,0 +1,625 @@
+-- as built: sorted by name, the focus on the first file
+ File  Edit  View
+
+Sort  name     ▾
+
+Name ▲               Size  Modified
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+package.json       1.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- F10: the File menu, its title bracketed, the focus still on the file
+[File] Edit  View
+╭──────────────────╮
+│❯ New      ctrl+n │
+│  Open...  ctrl+o │
+│  Open Recent   ▸ │ Size  Modified
+│──────────────────│.2 KB  2026-09-21
+│  Quit            │.1 KB  2026-01-15
+╰──────────────────╯.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- Up twice and Right: Open Recent opens its submenu beside its row
+[File] Edit  View
+╭──────────────────╮
+│  New      ctrl+n │
+│  Open...  ctrl+o │╭───────────╮
+│❯ Open Recent   ▸ ││❯ notes.md │ed
+│──────────────────││  todo.md  │9-21
+│  Quit            │╰───────────╯1-15
+╰──────────────────╯.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- Left closes the submenu, and Left again moves to the last title
+ File  Edit [View]
+            ╭─────────────────╮
+Sort  name  │❯   Hidden files │
+            │    Refresh      │
+Name ▲      │    Sort by    ▸ │fied
+docs/guide.m╰─────────────────╯-09-21
+LICENSE            1.1 KB  2026-01-15
+package.json       1.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- Left to Edit, Down: past the disabled Undo, which says why
+ File [Edit] View
+      ╭────────────────────────╮
+Sort  │  Undo  Nothing to undo │
+      │❯ Copy           ctrl+y │
+Name ▲╰────────────────────────╯ied
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+package.json       1.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- q, with a menu open: the menu has the keys, so nothing quits
+ File [Edit] View
+      ╭────────────────────────╮
+Sort  │  Undo  Nothing to undo │
+      │❯ Copy           ctrl+y │
+Name ▲╰────────────────────────╯ied
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+package.json       1.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- Escape: closed, and the focus is where it was
+ File  Edit  View
+
+Sort  name     ▾
+
+Name ▲               Size  Modified
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+package.json       1.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- Alt-V, then r: View > Refresh chosen by its mnemonic
+ File  Edit  View
+
+Sort  name     ▾
+
+Name ▲               Size  Modified
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+package.json       1.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+View > Refresh
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- Ctrl-O with no menu open: the shortcut Open shows, which the app bound
+ File  Edit  View
+
+Sort  name     ▾
+
+Name ▲               Size  Modified
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+package.json       1.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+File > Open
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- A press on File: open, with nothing highlighted until it is pointed at
+[File] Edit  View
+╭──────────────────╮
+│  New      ctrl+n │
+│  Open...  ctrl+o │
+│  Open Recent   ▸ │ Size  Modified
+│──────────────────│.2 KB  2026-09-21
+│  Quit            │.1 KB  2026-01-15
+╰──────────────────╯.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+File > Open
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- Dragged onto New and released: chosen
+ File  Edit  View
+
+Sort  name     ▾
+
+Name ▲               Size  Modified
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+package.json       1.4 KB  2026-11-08
+README.md          2.1 KB  2026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+File > New
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for docs/guide.md
+
+-- Tab to the dropdown and Enter: the list under it, the value highlighted
+ File  Edit  View
+
+Sort [name     ▾]
+     ╭─────────────────────╮
+Name │❯ name               │odified
+docs/│  size               │026-09-21
+LICEN│  modified           │026-01-15
+packa│  owner  Not tracked │026-11-08
+READM╰─────────────────────╯026-10-02
+src/index.ts      12.5 KB  2026-11-09
+src/menu.ts       30.3 KB  2026-11-07
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+File > New
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the dropdown
+
+-- Down and Enter: sorted by size, largest first, the arrow on Size
+ File  Edit  View
+
+Sort [size     ▾]
+
+Name               Size ▼  Modified
+src/menu.ts       30.3 KB  2026-11-07
+src/index.ts      12.5 KB  2026-11-09
+docs/guide.md      8.2 KB  2026-09-21
+README.md          2.1 KB  2026-10-02
+package.json       1.4 KB  2026-11-08
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Sorted by size
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the dropdown
+
+-- m, closed: the next choice starting with m -- sorted by modified, newest first
+ File  Edit  View
+
+Sort [modified ▾]
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Sorted by modified
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the dropdown
+
+-- Alt-V, then s: View > Sort by marks modified and opens on it, the sort in use
+ File  Edit [View]
+            ╭─────────────────╮
+Sort [modifi│    Hidden files │
+            │    Refresh      │╭─────────────╮
+Name        │❯   Sort by    ▸ ││    name     │
+src/index.ts╰─────────────────╯│    size     │
+package.json       1.4 KB  2026│❯ ● modified │
+src/menu.ts       30.3 KB  2026╰─────────────╯
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Sorted by modified
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the dropdown
+
+-- Escape, then h: Hidden files chosen, and ticked the next time View opens
+ File  Edit  View
+
+Sort [modified ▾]
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Hidden files shown
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the dropdown
+
+-- Alt-V: the tick beside Hidden files
+ File  Edit [View]
+            ╭─────────────────╮
+Sort [modifi│❯ ✔ Hidden files │
+            │    Refresh      │
+Name        │    Sort by    ▸ │fied ▼
+src/index.ts╰─────────────────╯-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Hidden files shown
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the dropdown
+
+-- Shift-F10 on src/index.ts: a context menu under the row
+ File  Edit  View
+
+Sort  modified ▾
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+╭────────────╮     1.4 KB  2026-11-08
+│❯ Open      │    30.3 KB  2026-11-07
+│  Rename... │     2.1 KB  2026-10-02
+│────────────│     8.2 KB  2026-09-21
+│  Delete    │     1.1 KB  2026-01-15
+╰────────────╯
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Hidden files shown
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for src/index.ts
+
+-- r: Rename chosen by its mnemonic
+ File  Edit  View
+
+Sort  modified ▾
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Rename src/index.ts
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for src/index.ts
+
+-- A right click on README.md: at the pointer, and Delete is kept
+ File  Edit  View
+
+Sort  modified ▾
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+RE╭───────────────╮2.1 KB  2026-10-02
+do│❯ Open         │8.2 KB  2026-09-21
+LI│  Rename...    │1.1 KB  2026-01-15
+  │───────────────│
+F1│  Delete  Kept │ight click a file · ctrl+n/o/y
+Re╰───────────────╯
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for README.md
+
+-- A click outside: dismissed, and it reached nothing under it
+ File  Edit  View
+
+Sort  modified ▾
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Rename src/index.ts
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for README.md
+
+-- A press on the styled Tools: its menu wears menuClass, blue on a terminal
+ File  Edit  View
+
+Sort  modified ▾
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Rename src/index.ts
+
+Styled: menuClass and props.class
+[Tools] Help
+╭───────────────────╮
+│  Terminal  ctrl+t │
+│  Settings...      │
+╰───────────────────╯
+
+focus: the row for README.md
+
+-- Down twice and Enter: Settings, from the styled menu
+ File  Edit  View
+
+Sort  modified ▾
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Tools > Settings (styled)
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme  system ▾
+
+
+
+focus: the row for README.md
+
+-- The styled dropdown opened: its list wears menuClass too
+ File  Edit  View
+
+Sort  modified ▾
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Tools ╭─────────╮(styled)
+      │❯ system │
+Styled│  light  │ and props.class
+ Tools│  dark   │
+      ╰─────────╯
+Theme [system ▾]
+
+
+
+focus: the styled dropdown
+
+-- Down twice and Enter: dark
+ File  Edit  View
+
+Sort  modified ▾
+
+Name                 Size  Modified ▼
+src/index.ts      12.5 KB  2026-11-09
+package.json       1.4 KB  2026-11-08
+src/menu.ts       30.3 KB  2026-11-07
+README.md          2.1 KB  2026-10-02
+docs/guide.md      8.2 KB  2026-09-21
+LICENSE            1.1 KB  2026-01-15
+
+F10/Alt-F menus · right click a file · ctrl+n/o/y
+Theme: dark (styled)
+
+Styled: menuClass and props.class
+ Tools  Help
+
+Theme [dark   ▾]
+
+
+
+focus: the styled dropdown
+

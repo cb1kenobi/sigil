@@ -40,7 +40,7 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   What a program sends outside that is parsed to its end and ignored, never printed,
   which is what a terminal does with a sequence it does not know and what keeps a
   half-supported program from scribbling its escape codes across the box. Not done,
-  and each is a follow-up rather than an oversight: the Kitty keyboard protocol, Sixel and other
+  and each is a follow-up rather than an oversight: Sixel and other
   images, `DECCOLM`, double-width lines, and `OSC 7` and the colour queries.
 - **A third reader of SGR, and not a third table.** The root entries record why the
   styler's table in `src/ansi` and the wrapper's in `src/wrap/sgr-state.ts` are two:
@@ -222,6 +222,11 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   there are indices -- would sweep to no purpose on every new link, which took about
   6 s for the same 100,000, so a sweep that leaves fewer than 256 slots of room under the limit has the next 4,096 new links
   taken without one; the link that finds no room is still drawn unlinked, as before.
+  The test for it counts the sweeps and does not time them (SIG-869): a sweep
+  reads `link` off every line of the history, and nothing else the writes do reaches
+  the oldest of them, so a getter on that one line is a counter -- 100,001 where the
+  hold-off is taken out, and at most 25 with it, for 100,000 new links over a table
+  that is full. It was a bound of 2.5 s on the clock and took 2,517 ms on a CI runner.
   What a sweep does not do is run before the table is big: entries are held until the
   first 4,096 are used, which is the memory cost: a few hundred kilobytes for ordinary targets, and at worst 4,096 of the 8 KiB an OSC may be.
 - **Synchronized output is the emulator's flag and the view's wait** (SIG-827).
@@ -251,6 +256,58 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   every other number, an omitted one included (it reads as `0`), **including a mode that is accepted and ignored**, since a
   program that sees `2` there would assume what it set took effect. The two ANSI modes
   it implements, 4 and 20, answer the same way.
+
+### The Kitty keyboard protocol, as the child's side of it (SIG-829, SIG-867)
+
+SIG-854 taught the router to read `CSI code ; modifiers u`; this is the emulator
+speaking it back, so a program that asks for the protocol gets Shift-Enter and
+Ctrl-Shift-letter inside a `TerminalView` instead of a legacy key with the difference
+lost.
+
+- **The query, push, pop and set are answered, and the flags are a stack per screen.**
+  `CSI ? u` replies `CSI ? flags u`; `CSI > flags u` pushes the flags in effect and takes
+  these; `CSI < n u` goes back `n` pushes and to none when there are fewer; `CSI = flags ; mode u`
+  sets (1), adds (2) or removes (3) flags in place without a push. The stack holds 100
+  and drops its oldest rather than grow. The main and the alternate screen each have
+  one, and the alternate one starts empty on the way in and is dropped on the way out,
+  so a program killed inside it cannot leave the shell it returns to with keys it cannot
+  read -- the same worry the router has for the mode it pushes on a real terminal.
+  A soft or hard reset drops both. `modes.keyboard` is the flags of the screen being shown.
+- **Only the flags that can be written are kept, and the reply says so.** Flag 1
+  (disambiguate), 8 (every key as a code) and 16 (the text a key types, which means
+  something only beside 8) are. Event types (2) and alternate keys (4) are not: the
+  router decodes a press and never a release, and a `Key` has no shifted or base-layout
+  variant to report, so keeping the bit would promise what cannot be sent -- the DECRQM
+  rule above, that a mode accepted and ignored is not answered as set. `CSI > 31 u`
+  reads back as 25.
+- **What is written is re-encoded from the `Key`, as ever.** With flag 1, Escape and a
+  text key held with Ctrl or Alt are `CSI code ; modifiers u`, the code being the key
+  unshifted (`Alt-X` is `CSI 120 ; 4 u`, a capital being Shift's mark), and Enter, Tab,
+  Backspace become codes with any modifier held -- Shift-Enter, Shift-Tab -- while a plain
+  or Shift-only text key (Space included) and a bare Enter, Tab or Backspace stay the
+  bytes they were. The text flag on its own changes nothing, since it means something only
+  beside 8. LF and BS, which the decoder names Enter and Backspace, are Ctrl-J and Ctrl-H
+  and are written so. With flag 8 every key is a code, and with 16 beside it a text key
+  adds what it types. The navigation keys keep xterm's forms; F1 to F4 leave SS3 for `CSI P`
+  to `CSI S`, and F3 is `CSI 13 ~` since `CSI R` is a cursor report. A key **release** cannot be said at all. Ctrl-Shift-X can only when the host
+  terminal sent it as a code (it is `CSI 120 ; 6 u` to the child then); a legacy host
+  sends the control byte, which is Ctrl-X and says nothing of Shift. The application
+  cursor mode still turns an unmodified arrow into `ESC O A` under the flags, as it does
+  without them; kitty's own handling of that pair was not measured here.
+- **A coded key the router could not name is sent to nobody, whatever the child
+  enabled.** Super and Hyper combinations, a release, and the keypad's Insert decode as
+  `unknown` with the host's bytes, and those bytes used to be forwarded as the fallback --
+  so Super-A reached a shell as `ESC [ 97 ; 9 u`, in a protocol the child never asked for,
+  and printed as junk. "Only what the child enabled" was the other option the ticket
+  gave and is refused: the host's sequence is in the host's flags and may carry alternate
+  keys and event types the child's flags say it did not want, and re-encoding it needs
+  the very fields `Key` lacks. So it is dropped, which is also what makes a child that
+  enabled everything the same as one that enabled nothing for these. What is **not**
+  dropped is a legacy sequence the router cannot name: `ESC [ 2 ~` is Insert and
+  nothing in `src/components/keys.ts` names it, so it is still forwarded as the host
+  sent it. Told apart by the bytes (`CSI ... u`, or `CSI 27 ; m ; c ~`), in `isCoded()`;
+  naming Insert is the cleaner fix and a change to the decoder, so it is left as a
+  follow-up.
 
 ### What a child sees, and what a pty has to match
 
@@ -400,8 +457,9 @@ interface rather than inventing one. They are written for the surface
 
 ### Follow-ups, and what is deliberately not here
 
+- **The Kitty keyboard protocol's event types and alternate keys (flags 2 and 4)**, which
+  need a router that decodes a release and a `Key` that carries the shifted and base-layout
+  keys. See "The Kitty keyboard protocol" above.
 - **Selection over a program that tracks the mouse**, beyond Shift handing the events
   back, and copying from the history.
-- **The Kitty keyboard protocol**, which would let a view send keys the legacy
-  encoding cannot say at all.
 - **`@ttylabs/pty`** (SIG-336), against the surface above.

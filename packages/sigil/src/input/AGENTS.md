@@ -1589,8 +1589,8 @@ where the terminal says it can send it. **The key an app binds is `'shift+enter'
   as the character, so `ctrl+1` matches it; Shift on a digit is dropped, as the legacy
   encoding drops it. Found in review of PR #795.
   `src/vt/keys.ts` re-encodes a key from what it _is_ and so hands a child the bytes a
-  legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter; the
-  child's own Kitty support is the `vt` ticket this one feeds.
+  legacy terminal would, which means a Shift-Enter into a `Vt` is a plain Enter -- unless the
+  child pushed Kitty flags, which the emulator now answers (SIG-829, `src/vt`).
 - **Whether it was granted is `InputRouter.keyboard`, a `State<boolean>` (SIG-859).**
   The chat wanted to name the key that works in the terminal it is in, and nothing exposed
   the answer: the router asks, pushes and forgets, and `Capabilities.keyboard` is the
@@ -2278,6 +2278,30 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   something else or nothing; nano's copy is `M-6`, which decodes cleanly here as
   meta with a name of `6` and then depends on the terminal mapping Option to Esc+,
   a per-profile setting on macOS. Both are hearable and neither is portable.
+- **`copyOnRelease` is a boolean, off by default, and the release that ends a drag is the
+  one trigger an app can claim without a key (SIG-856).** The first caller to need a copy
+  with no binding was an example whose every chord was taken: Ctrl-C quits, Ctrl-Shift-C is
+  that byte again, and the line editor reads most of the rest. A terminal's own "copy on
+  select" is also release, so it asks nothing to be learned. It is a boolean and not a
+  callback because the thing it does is `copy()`, which already takes its options from
+  `clipboard`: a function would be a second way to say what the first already says, and an
+  app that wants something else on release has `onMouse()` and the handle. **Only a release
+  this driver's own press began copies.** The first version in an example keyed on "a
+  selection exists", and probes found that a lone left release, or one whose press had
+  shift held, re-copied what an earlier drag left behind -- text the user did not just
+  select, read at that moment off cells the text might have scrolled away from. So a
+  `pressed` flag is set by an unshifted left press and read-and-cleared by every left
+  release, both **before** the shift test: a shifted release ends the press all the same, and
+  a shifted press is not one of ours and ends one still standing, which a release the driver
+  never heard (a text area stops it) leaves. A resize clears it with the anchor, so the
+  gesture ends in one place.
+  It is not `anchor`, which is left standing after a release so that `extend()` has a mode
+  and so cannot say whether a button is down. A click copies nothing for the reason it
+  selects nothing: the press clears the selection and the first motion makes one -- and there
+  is no check for a selection beside it, because `copy()` already refuses an empty text, which
+  is also what keeps an OSC 52 from clearing a clipboard. Pinned
+  in `test/renderer/selection.test.ts`: the drag, the click, the lone release, the
+  shift-led release, off by default, and `clipboard` applying.
 - **Shift-arrow _is_ bound, and the asymmetry is about what can be heard.** A
   shift-arrow is a distinct sequence -- `CSI 1 ; 2 A` -- that nothing else claims,
   where no copy chord is; so the keyboard half is real and the copy half cannot be.

@@ -1,0 +1,40 @@
+
+  ZERO
+
+  nothing to dissolve from yet
+
+
+
+-> dissolve  (shuffled permutation)
+
+  ONE
+
+  every cell at its own moment,
+  in a shuffled order
+
+
+-> dissolve  (blue noise)
+
+  TWO
+
+  the same even ramp, spread so
+  no step of it clumps
+
+
+-> wipe      (a hard edge, left to right)
+
+  THREE
+
+  one value per column, so the
+  edge is a straight line
+
+
+-> iris      (a circle, opening out)
+
+  FOUR
+
+  distance from the center, with
+  a row worth two columns
+
+
+four transitions, one mechanism

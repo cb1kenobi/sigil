@@ -1,5 +1,5 @@
 import { FULL_ZONE } from '../src/cloud.ts';
-import { ctrl, runOnTerminal } from '@ttylabs/sigil/testing';
+import { ctrl, runOnTerminal, type Screen } from '@ttylabs/sigil/testing';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -131,6 +131,117 @@ describe('the entry', () => {
       } finally {
         running.kill();
       }
+    }, 60_000);
+  }
+});
+
+/**
+ * Whether `--mouse` reaches `runApp()`, read off what each entry writes to the terminal
+ * it was started on: the one line that hands `argv.mouse` over is run by nothing else,
+ * since the app tests pass `mouse` by hand (SIG-522, SIG-856).
+ *
+ * What is asserted is the terminal the entry left, as `Screen.mouse` reads it off the
+ * bytes -- the modes on while it ran and none once it had quit -- and not what
+ * `runApp()` was given, which a spy would report for an entry that handed the option to
+ * something else.
+ */
+describe('the mouse', () => {
+  /** A terminal with no mouse reporting on, which is what an entry owes it on quitting. */
+  const quiet = { buttons: false, motion: false, sgr: false };
+
+  /** The mouse modes the terminal was in once the first frame was drawn, and after Ctrl-D. */
+  async function started(
+    file: string,
+    flags: string[]
+  ): Promise<{ after: Screen['mouse']; during: Screen['mouse'] }> {
+    if (file.endsWith('.mjs')) {
+      expect(
+        existsSync(file),
+        `${file} is missing: run \`pnpm build\` from the repository root, or \`pnpm --filter @ttylabs/example-cloud-shell build\``
+      ).toBe(true);
+    }
+    const home = mkdtempSync(join(state, 'run-'));
+    const running = runOnTerminal({
+      argv: flags,
+      columns: 100,
+      cwd: home,
+      env: { XDG_STATE_HOME: home },
+      rows: 30,
+      run: file,
+      stdin: true,
+    });
+    try {
+      await running.waitFor(/cloud>/, { timeout: 20_000 });
+      // read while it runs: the mouse is on before the first frame is drawn
+      const { alternate, mouse: during } = running.screen;
+      expect(alternate, 'the app drew').toBe(true);
+      await running.press(ctrl('d'));
+      const ran = await running;
+      expect(ran.err, 'nothing on stderr').toBe('');
+      expect(ran.code, 'Ctrl-D quits with 0').toBe(0);
+      return { after: running.screen.mouse, during };
+    } finally {
+      running.kill();
+    }
+  }
+
+  /**
+   * What a drag over a word of the line copied, as the terminal model read it off the bytes: the
+   * word is typed and not sent, so it is on the screen in a frame of its own, and the drag is
+   * what a terminal sends when the mouse is reported, which is only when `--mouse` asked.
+   */
+  async function dragged(file: string, flags: string[]): Promise<Screen['clipboard']> {
+    const home = mkdtempSync(join(state, 'run-'));
+    const running = runOnTerminal({
+      argv: flags,
+      columns: 100,
+      cwd: home,
+      env: { XDG_STATE_HOME: home },
+      rows: 30,
+      run: file,
+      stdin: true,
+    });
+    try {
+      await running.waitFor(/cloud>/, { timeout: 20_000 });
+      await running.press(...'xyzzy');
+      await running.waitFor(/xyzzy/, { timeout: 20_000 });
+      const y = running.screen.viewport.findIndex((row) => row.includes('xyzzy'));
+      const x = (running.screen.viewport[y] ?? '').indexOf('xyzzy');
+      expect(y, 'the word is drawn').toBeGreaterThan(-1);
+      const esc = String.fromCharCode(0x1b);
+      await running.press(
+        `${esc}[<0;${x + 1};${y + 1}M`,
+        `${esc}[<32;${x + 5};${y + 1}M`,
+        `${esc}[<0;${x + 5};${y + 1}m`
+      );
+      // the entry is still alive and answering, which is when the report has been read
+      await running.press(ctrl('c'));
+      await running;
+      return running.screen.clipboard;
+    } finally {
+      running.kill();
+    }
+  }
+
+  for (const { file, label } of entries) {
+    it.concurrent(`should report the mouse with --mouse and hand it back on quitting: ${label}`, async () => {
+      const ran = await started(file, ['--mouse']);
+      expect(ran.during, 'button tracking, in the encoding the app reads').toEqual({
+        buttons: true,
+        motion: false,
+        sgr: true,
+      });
+      expect(ran.after, 'and turned off again').toEqual(quiet);
+    }, 60_000);
+
+    it.concurrent(`should leave the terminal selecting text without --mouse: ${label}`, async () => {
+      const ran = await started(file, []);
+      expect(ran.during, 'no tracking mode and no mouse encoding').toEqual(quiet);
+    }, 60_000);
+
+    it.concurrent(`should copy what a drag selects over OSC 52 with --mouse: ${label}`, async () => {
+      const copied = await dragged(file, ['--mouse']);
+      expect(copied).toEqual([{ selection: 'c', text: 'xyzzy' }]);
     }, 60_000);
   }
 });

@@ -1,10 +1,10 @@
 import * as jsx from '../src/root.tsx';
 import * as tag from '../src/root.ui.ts';
-import { appOptions, type Environment, EnvironmentContext } from '../src/shell.ts';
+import { appOptions, type Environment, EnvironmentContext, HELP_MAX_WIDTH } from '../src/shell.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
 import { createHistory } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
-import { provideContext } from '@ttylabs/sigil/renderer';
+import { enableSelection, provideContext } from '@ttylabs/sigil/renderer';
 import { createTestTerminal, ctrl, frame, KEYS, type TestTerminal } from '@ttylabs/sigil/testing';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -54,7 +54,7 @@ function scratch(): string {
 
 async function mount(
   root: { App: () => Element; stylesheet: string },
-  opts: Partial<Environment> & { columns?: number; rows?: number } = {}
+  opts: Partial<Environment> & { columns?: number; mouse?: boolean; rows?: number } = {}
 ): Promise<Mounted> {
   const term = createTestTerminal({
     colorLevel: 0,
@@ -65,9 +65,14 @@ async function mount(
   const app = runApp(() => provideContext(EnvironmentContext, env, root.App), {
     ...appOptions,
     detect: false,
+    mouse: opts.mouse ?? false,
     sheets: [root.stylesheet],
     terminal: term.terminal,
   });
+  // what `--mouse` does in the entries, which the entry test shows they call
+  if (opts.mouse && app.input !== undefined) {
+    enableSelection(app.view, app.input, { copyOnRelease: true, keys: false });
+  }
 
   // an effect, the frame it asks for, and an effect that frame wakes are each a
   // turn of their own
@@ -116,6 +121,22 @@ async function mount(
   mounted.push(it);
   await it.until((s) => s.includes('cloud>'), 'the first frame');
   return it;
+}
+
+const ESC = String.fromCharCode(0x1b);
+
+/** A wheel notch over a cell, as a terminal reports one in SGR mode. */
+function wheel(direction: 'down' | 'up', x: number, y: number): string {
+  return `${ESC}[<${direction === 'up' ? 64 : 65};${x};${y}M`;
+}
+
+/** A left drag over cells, as a terminal reports one: the press, a move to the end, and the release. */
+function drag(from: { x: number; y: number }, to: { x: number; y: number }): string[] {
+  return [
+    `${ESC}[<0;${from.x + 1};${from.y + 1}M`,
+    `${ESC}[<32;${to.x + 1};${to.y + 1}M`,
+    `${ESC}[<0;${to.x + 1};${to.y + 1}m`,
+  ];
 }
 
 /** The text of the pane under the line: every row after the one the prompt is on. */
@@ -292,6 +313,160 @@ for (const [syntax, root] of [
       // the line has the keys again, with what was typed still in it
       await shell.type('list');
       expect(shell.screen()).toContain('cloud> compute instances list');
+    });
+
+    describe('the help behind F1', () => {
+      /**
+       * How wide the dialog is, read off its top border: the row above the one that says
+       * `help:`. The border is ASCII where the platform has no Unicode, which is Windows, so
+       * both spellings are read.
+       */
+      const dialogWidth = (rows: readonly string[]): number => {
+        const title = rows.findIndex((row) => row.includes('help: compute'));
+        return /[╭+][─-]*[╮+]/.exec(rows[title - 1] ?? '')?.[0].length ?? 0;
+      };
+
+      /** Opens it on `compute instances create`, which has a usage line that is 54 cells long. */
+      const open = async (columns: number): Promise<Mounted> => {
+        const shell = await mount(root, { columns, rows: 30 });
+        await shell.type('compute instances create ');
+        await shell.until((s) => pane(s.split('\n')).includes('compute instances'), 'the pane');
+        await shell.press('\u001bOP');
+        await shell.until((s) => s.includes('help: compute instances create'), 'help');
+        return shell;
+      };
+
+      for (const columns of [44, 60, 80]) {
+        it(`should be as wide as a terminal of ${columns} columns, and wrap what it says to fit`, async () => {
+          const shell = await open(columns);
+
+          expect(dialogWidth(shell.rows())).toBe(columns);
+          // the usage and the zone's choices, each of which is longer than a narrow dialog and
+          // is wrapped inside it rather than cut at its edge (SIG-755)
+          const text = shell
+            .rows()
+            .map((row) => row.replaceAll(/[│|█╭╮╰╯+─]/g, ' ').replaceAll(/\s+/g, ' '))
+            .join(' ');
+          expect(text).toContain('[options] <name>');
+          await shell.press(KEYS.pageDown, KEYS.pageDown, KEYS.pageDown);
+          const scrolled = shell
+            .screen()
+            .replaceAll(/[│|█╭╮╰╯+─]/g, ' ')
+            .replaceAll(/\s+/g, ' ');
+          // a row cut at the edge of a 60 column dialog ends in `(choic`, so the word that
+          // follows it is what says the row was wrapped and not cut
+          expect(scrolled).toContain('(choices: e2-micro');
+          expect(scrolled).toContain('asia-east1-a)');
+        });
+      }
+
+      it('should stop growing at the widest it is drawn, on a wide terminal', async () => {
+        const shell = await open(HELP_MAX_WIDTH + 60);
+
+        expect(dialogWidth(shell.rows())).toBe(HELP_MAX_WIDTH);
+      });
+    });
+
+    it('should scroll the transcript with the wheel under --mouse, and pause following', async () => {
+      const shell = await mount(root, { mouse: true, rows: 24 });
+      for (let i = 0; i < 4; i++) {
+        await shell.submit('config list');
+      }
+      await shell.submit('storage buckets list');
+      const end = shell.rows().slice(1, 6);
+      expect(shell.screen()).toMatch(/acme-assets\s+US/);
+
+      await shell.press(wheel('up', 20, 5), wheel('up', 20, 5));
+      const read = shell.rows().slice(1, 6);
+      expect(read, 'the notches moved the transcript').not.toEqual(end);
+      // paused, so output arriving while the reader is up does not pull them down
+      await shell.submit('config list');
+      expect(
+        shell
+          .rows()
+          .slice(1, 6)
+          .map((row) => row.slice(0, -1))
+      ).toEqual(read.map((row) => row.slice(0, -1)));
+
+      for (let i = 0; i < 20 && !/acme-assets\s+US/.test(shell.screen()); i++) {
+        await shell.press(wheel('down', 20, 5));
+      }
+      expect(shell.screen(), 'the end again').toMatch(/acme-assets\s+US/);
+    });
+
+    describe('selecting under --mouse', () => {
+      /** Where a word is on the screen, as the cell its first letter is in. */
+      const find = (shell: Mounted, word: string): { x: number; y: number } => {
+        const y = shell.rows().findIndex((row) => row.includes(word));
+        return { x: (shell.rows()[y] ?? '').indexOf(word), y };
+      };
+
+      it('should copy what a drag selects over OSC 52, and go on scrolling with the wheel', async () => {
+        // the mouse is reported, so the terminal no longer selects: the app does, and
+        // copies when the button is let go (SIG-856)
+        const shell = await mount(root, { mouse: true, rows: 24 });
+        for (let i = 0; i < 4; i++) {
+          await shell.submit('config list');
+        }
+        await shell.submit('storage buckets list');
+        const at = find(shell, 'acme-assets');
+        expect(at.y, 'the bucket is on the screen').toBeGreaterThan(0);
+
+        await shell.press(...drag(at, { x: at.x + 'acme-assets'.length - 1, y: at.y }));
+        expect(shell.term.screen.clipboard).toEqual([{ selection: 'c', text: 'acme-assets' }]);
+
+        const before = shell.rows();
+        await shell.press(wheel('up', 20, 5), wheel('up', 20, 5));
+        expect(shell.rows(), 'the wheel still scrolls after a selection').not.toEqual(before);
+        expect(shell.term.screen.clipboard, 'and a notch copies nothing').toHaveLength(1);
+      });
+
+      it('should copy a rectangle with alt held, and nothing for a click', async () => {
+        const shell = await mount(root, { mouse: true, rows: 24 });
+        await shell.submit('storage buckets list');
+        const at = find(shell, 'acme-assets');
+
+        await shell.press(
+          `${ESC}[<0;${at.x + 1};${at.y + 1}M`,
+          `${ESC}[<0;${at.x + 1};${at.y + 1}m`
+        );
+        expect(shell.term.screen.clipboard, 'a click selects nothing').toEqual([]);
+
+        // alt is bit 8 of the report: the first four columns of the row and the one above it
+        await shell.press(
+          `${ESC}[<8;${at.x + 1};${at.y}M`,
+          `${ESC}[<40;${at.x + 4};${at.y + 1}M`,
+          `${ESC}[<8;${at.x + 4};${at.y + 1}m`
+        );
+        const copied = shell.term.screen.clipboard.at(-1)?.text.split('\n');
+        expect(copied, 'two rows of four columns').toHaveLength(2);
+        expect(copied?.at(-1)).toBe('acme');
+      });
+
+      it('should copy only for the release that ends a drag', async () => {
+        const shell = await mount(root, { mouse: true, rows: 24 });
+        await shell.submit('storage buckets list');
+        const at = find(shell, 'acme-assets');
+        const { x, y } = at;
+        await shell.press(...drag(at, { x: x + 4, y }));
+        expect(shell.term.screen.clipboard).toHaveLength(1);
+
+        // a release no press of ours began, and one whose press had shift held
+        await shell.press(`${ESC}[<0;${x + 1};${y + 1}m`);
+        await shell.press(`${ESC}[<4;${x + 1};${y + 1}M`, `${ESC}[<0;${x + 1};${y + 1}m`);
+        expect(shell.term.screen.clipboard, 'the selection is not copied again').toHaveLength(1);
+      });
+
+      it('should leave the header and the help pane out of what a drag copies', async () => {
+        const shell = await mount(root, { mouse: true, rows: 24 });
+        await shell.press(...drag({ x: 0, y: 0 }, { x: 30, y: 0 }));
+        expect(shell.rows()[0]).toContain('cloud-shell');
+        // the pane under the line says where to start, and is a hint rather than output
+        const hint = find(shell, 'Type a command');
+        expect(hint.y, 'the pane is drawn').toBeGreaterThan(0);
+        await shell.press(...drag(hint, { x: hint.x + 12, y: hint.y }));
+        expect(shell.term.screen.clipboard, 'chrome copies as nothing').toEqual([]);
+      });
     });
 
     it('should type a `q` into the line, where it is a letter', async () => {

@@ -1,0 +1,97 @@
+╭────────────────────────────────╮
+│                                │
+│ parser                         │
+│ canvas                         │
+│ layout                         │
+│ cascade                        │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│                                │
+│ canvas                         │
+│ layout                         │
+│ cascade                        │
+│ element tree                   │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│                                │
+│ layout                         │
+│ cascade                        │
+│ element tree                   │
+│ renderer                       │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│                                │
+│ cascade                        │
+│ element tree                   │
+│ renderer                       │
+│ templates                      │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│           ┌────────────────┐   │
+│ element tr│open            │   │
+│ renderer  │rename          │   │
+│ templates │delete          │   │
+│           └────────────────┘   │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│           ┌────────────────┐   │
+│ parser    │open            │   │
+│ canvas    │rename          │   │
+│ layout    │delete          │   │
+│ cascade   └────────────────┘   │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│           ┌────────────────┐   │
+│ canvas    │open            │   │
+│ layout    │rename          │   │
+│ cascade   │delete          │   │
+│ element tr└────────────────┘   │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│           ┌────────────────┐   │
+│ layout    │open            │   │
+│ cascade   │rename          │   │
+│ element tr│delete          │   │
+│ renderer  └────────────────┘   │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│           ┌────────────────┐   │
+│ cascade   │open            │   │
+│ element tr│rename          │   │
+│ renderer  │delete          │   │
+│ templates └────────────────┘   │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│                                │
+│ element tree                   │
+│ renderer                       │
+│ templates                      │
+│                                │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│                                │
+│ parser                         │
+│ canvas                         │
+│ layout                         │
+│ cascade                        │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+╭────────────────────────────────╮
+│                                │
+│ canvas                         │
+│ layout                         │
+│ cascade                        │
+│ element tree                   │
+│ clipped, scrolled, overlaid    │
+╰────────────────────────────────╯
+the pane clipped, the overlay floated, and neither moved the other

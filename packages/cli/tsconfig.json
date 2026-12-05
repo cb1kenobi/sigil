@@ -3,7 +3,8 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "outDir": "./dist"
+    "outDir": "./dist",
+    "rootDir": "../.."
   },
   "include": ["./src", "./test", "./vitest.config.ts"],
   "exclude": [

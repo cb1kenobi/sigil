@@ -24,6 +24,7 @@
     "lint": "oxlint",
     "ncu": "turbo ncu ncu:root --",
     "ncu:root": "ncu -c 1d",
+    "readme": "vitest run packages/screenshot/test/readme.test.ts -u",
     "record": "vitest run packages/cli/test/recordings.test.ts -u",
     "test:leaks": "node scripts/temp-leaks.mjs",
     "test": "turbo run build --filter=@ttylabs/sigil --filter=@ttylabs/cli --filter=@ttylabs/config-xml --filter=@ttylabs/config-yaml --filter=@ttylabs/mcp --filter=@ttylabs/screenshot --filter=@ttylabs/example-chat --filter=@ttylabs/example-cloud-shell --filter=@ttylabs/example-dashboard --filter=@ttylabs/example-disk-usage --filter=@ttylabs/example-editor --filter=@ttylabs/example-file-manager --filter=@ttylabs/example-git-client --filter=@ttylabs/example-hello --filter=@ttylabs/example-log-browser --filter=@ttylabs/example-settings && vitest",

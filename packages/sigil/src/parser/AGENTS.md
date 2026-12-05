@@ -2632,6 +2632,40 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   about 7,900 links. They need their own answer -- a smaller size, or a count --
   and the signals' sizing is that subsystem's to decide.
 
+  **The ones under 3x were converted, round two (SIG-861), at the ratio Windows
+  has shown, which is 41 and not 16** -- and it is a count or a smaller size in
+  every case, with no limit raised. `held-limit.test.ts` still counts what the
+  router examines but over 200,000 characters of a control string and 16 limits
+  of an `ESC` run, where a quadratic is still a hundred times the bound and more
+  than seven times it. `DEEP` in `deep-chain.test.ts` is 30,000, which is nearly
+  four times the 7,900 that overflows a worker, and 6,000 fails nine of its tests.
+  The two bar-chart growth ratios are counts of the bars a chart _reads_ out of
+  16,000 and 128,000 through a `Proxy` over the array -- 20 at both widths and
+  1,000 at both heights. The line chart's scale and a table column's width
+  (`display.test.ts`) are cases of `data-sized.test.ts`'s small-stack child
+  instead of a million values in a worker, and the million-edit diff of
+  `config-yaml`'s `write.test.ts` is the widest `push()` over 20,000, a spy of its
+  own that is narrower than `observeArrays()` because that file is outside the
+  package's `rootDir`: `tsc` refuses the import (TS6059), and `editsFor()` appends
+  with nothing but `push()`. Each was sabotaged: the cut removed from the held read, the resume taken
+  out of the held string, `Math.min(...found)` in the line chart's scale,
+  `Math.max(heading, ...cells)` in a column, and `push(...editsFor())` in the
+  diff, each failing only what it should. The two timeouts on Windows were
+  processes and not data: `diff-lines-patch.test.ts` made a repository, and so
+  seven `git`s, for every selection it staged, 21 spawns for the
+  one test that timed out; it makes one and copies the index file for each
+  selection (`GIT_INDEX_FILE`), which costs no process, and reads `rest` only
+  where a test asks, so that test is 10. `new-tui.test.ts` made the same
+  `sigil new demo --yes` three times -- a node stripping the types off the CLI's
+  source, about 0.8 s of CPU, mostly loading modules -- and makes it once, in
+  whichever test reaches it first. That makes the `under --yes alone` row
+  free and leaves the `--lang ts` row, the other that timed out, with the one spawn
+  its flag is about: nothing here shortens that one. What was not done is a compile cache for
+  those children: `NODE_COMPILE_CACHE` in a `tempDir()` took a spawn from about
+  1.0 s to 0.7 s on a loaded machine, which is less than the dedupe and turns the
+  cache on for a process that reads it, against "Disabling was chosen over
+  redirecting" in `src/testing/AGENTS.md`.
+
 ### An environment variable on a negated flag is read through the negation
 
 - **`NO_COLOR=1` on `'--no-color': { env: 'NO_COLOR' }` is `color: false`.**
@@ -3010,7 +3044,9 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
   runs `fixtures/hang-up.mjs` under `bun` -- `Bun.spawn({ terminal })` is the pty,
   and it replaced a Python `os.openpty()` harness in SIG-858, because the
   repository holds no Python -- and is skipped on Windows and wherever there is no
-  `bun`. On CI it fails instead of skipping when `bun` is missing (`mustRun`), and
+  `bun`. On CI it fails instead of skipping when `bun` is missing (`mustRun`, from
+  `bunPty()` in `packages/sigil/test/bun-pty.ts`, which `completion.test.ts`'s
+  real-bash half shares), and
   `test.yml` and `publish.yml` both install one. The harness closes the pty while the app runs, and
   Bun's terminal makes the child a session leader with the pty as its controlling
   terminal, so closing it also sends **SIGHUP**: a program with no handler dies
@@ -3242,6 +3278,12 @@ notice ask it.
   terminal before anything is started. A host's object is not, so a captured run
   checks nothing -- the notice is for a person at a terminal, and a host's transcript
   is not that.
+- **The same slot carries the exit code a call sets, for a host that asks (SIG-772).**
+  `withExitReport()` opens a slot that `errorHandler()` and the help screen tell, through
+  `setRunExitCode()` in `output.ts`, which still writes `process.exitCode` first. It is
+  not an option on `main()`, whose contract -- resolves, sets the process's code -- is
+  unchanged for every app; the one caller is `commandLine().run()`, and the reasons and
+  the limit are under SIG-772 in `src/components/AGENTS.md`.
 - **What it did not reach, by audit.** The interactive completion installer writes to
   `process.stderr` and draws its prompts on a terminal there, as a prompt does: it is
   an interaction, not run output, and it needs a terminal a sink is not. `DEBUG` logs

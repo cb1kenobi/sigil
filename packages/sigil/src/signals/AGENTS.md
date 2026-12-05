@@ -571,8 +571,8 @@ graph is underneath. The decisions, each of which was a "to settle" on the ticke
   option and is not built: it needs the boundary to mean anything, the examples
   get their value from `pending()` and the held value alone, and an error a
   reader has to know to catch is a worse default than a value it can ignore.
-  `<Loading>` is a follow-up and can be written over `pending()` without a change
-  here.
+  `<Loading>` was written over `pending()` without a change here (SIG-793): see
+  "The renderer" in `src/renderer/AGENTS.md`.
 - **`get()` rethrows the last error and `error()` reads it without the throw.**
   The error is kept like a `Computed`'s, held until the next load settles rather
   than cleared when it starts -- a held error is the same rule as a held value --

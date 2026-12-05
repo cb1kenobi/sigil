@@ -100,7 +100,7 @@ function Pane(props: { help: Help }): Element {
               ui`<text class=${choice.match ? 'choice-match sigil-accent' : undefined}>${choice.label}</text>`
           )}
         </box>`;
-  return ui`<box class="pane">
+  return ui`<box class="pane" selectable=${false}>
     ${usage}
     <text class="sigil-muted">${pane.desc ?? ''}</text>
     ${detail}
@@ -139,7 +139,7 @@ export function App(): Element {
   />`;
 
   const root = ui`<box class="app">
-    <box class="header">
+    <box class="header" selectable=${false}>
       <text class="brand sigil-accent">cloud-shell</text>
       <text class="sigil-muted">a simulated cloud: nothing here is real</text>
     </box>

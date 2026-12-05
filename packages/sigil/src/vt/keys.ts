@@ -23,8 +23,31 @@
 import type { Key } from '../components/keys.js';
 import type { EmulatorModes } from './emulator.js';
 
-/** The modes the encoding of a key depends on. */
-export type KeyModes = Pick<EmulatorModes, 'appCursor'>;
+/**
+ * The modes the encoding of a key depends on.
+ *
+ * `keyboard` is the Kitty keyboard protocol's flags in effect, and a caller
+ * that predates it may leave it out, which is none.
+ */
+export type KeyModes = Pick<EmulatorModes, 'appCursor'> & Partial<Pick<EmulatorModes, 'keyboard'>>;
+
+/** The Kitty keyboard flag that makes the keys the legacy encoding confuses distinct. */
+export const KITTY_DISAMBIGUATE: number = 1;
+
+/** The flag that sends every key as an escape code, text keys included. */
+export const KITTY_ALL_KEYS: number = 8;
+
+/** The flag that adds the text a key types, which only means something beside `KITTY_ALL_KEYS`. */
+export const KITTY_TEXT: number = 16;
+
+/**
+ * The flags this encodes, which is every one the emulator keeps.
+ *
+ * Event types (2) and alternate keys (4) are not here: the router decodes a press
+ * and never a release, and a `Key` carries no shifted or base-layout variant, so
+ * saying they were on would promise what cannot be written.
+ */
+export const KITTY_SUPPORTED: number = KITTY_DISAMBIGUATE | KITTY_ALL_KEYS | KITTY_TEXT;
 
 /** The CSI final of each key that is `ESC [ final`, and `ESC O final` in application mode. */
 const CURSOR_KEYS: Record<string, string> = {
@@ -91,6 +114,122 @@ function controlOf(char: string): string | undefined {
 }
 
 /**
+ * Encodes a key the Kitty way, for a child that pushed flags.
+ *
+ * With "disambiguate" the keys the legacy encoding cannot tell apart become
+ * `CSI code ; modifiers u` -- Escape, any text key or Space held with Ctrl or Alt, and
+ * Enter, Tab and Backspace held with anything -- while a plain or Shift-only
+ * text key, and Enter, Tab and Backspace on their own, stay the bytes they always
+ * were. With "all keys" every one of them is a code, and with "text" a code carries
+ * what it types. The navigation and function keys keep their `CSI` forms and
+ * `modifierParam()`, which the protocol took from xterm, except F1 to F4, which
+ * are `CSI P` and so on, and F3 `CSI 13 ~` since `CSI R` is a cursor report.
+ *
+ * @returns The sequence, or `undefined` for a key the legacy path writes as it was.
+ */
+function encodeKitty(key: Key, flags: number): string | undefined {
+  const { name } = key;
+  const all = (flags & KITTY_ALL_KEYS) !== 0;
+  const mods = (key.shift ? 1 : 0) + (key.meta ? 2 : 0) + (key.ctrl ? 4 : 0);
+  const param = 1 + mods;
+
+  const ss3 = SS3_KEYS[name];
+  if (ss3 !== undefined) {
+    if (name === 'f3') {
+      return mods === 0 ? '\x1b[13~' : `\x1b[13;${param}~`;
+    }
+    return mods === 0 ? `\x1b[${ss3}` : `\x1b[1;${param}${ss3}`;
+  }
+
+  let code: number;
+  let text = '';
+  let bits = mods;
+  switch (name) {
+    case 'enter': {
+      // LF is what a legacy terminal sends for Ctrl-J, so the key is a J
+      if (key.sequence === '\n') {
+        code = 0x6a;
+        bits |= 4;
+      } else {
+        code = 13;
+      }
+      break;
+    }
+    case 'tab': {
+      code = 9;
+      break;
+    }
+    case 'backspace': {
+      // and BS is Ctrl-H
+      if (key.sequence === '\b') {
+        code = 0x68;
+        bits |= 4;
+      } else {
+        code = 127;
+      }
+      break;
+    }
+    case 'escape': {
+      code = 27;
+      break;
+    }
+    case 'space': {
+      code = 32;
+      text = ' ';
+      break;
+    }
+    default: {
+      if ([...name].length !== 1) {
+        return undefined;
+      }
+      let point = name.codePointAt(0) ?? 0;
+      text = name;
+      // a capital is the key with Shift held, and the protocol names the key
+      const lower = name.toLowerCase();
+      if (lower !== name && [...lower].length === 1) {
+        point = lower.codePointAt(0) ?? point;
+        bits |= 1;
+      }
+      code = point;
+      break;
+    }
+  }
+
+  const typed = (bits & ~1) === 0 && text !== '';
+  const needsCode =
+    all ||
+    name === 'escape' ||
+    (name === 'enter' || name === 'tab' || name === 'backspace' ? bits !== 0 : !typed);
+  if (!needsCode) {
+    return undefined;
+  }
+  const modifier = bits === 0 ? '' : String(1 + bits);
+  const report = (flags & KITTY_TEXT) !== 0 && all && typed ? `;${text.codePointAt(0)}` : '';
+  if (report !== '') {
+    return `\x1b[${code};${modifier}${report}u`;
+  }
+  return modifier === '' ? `\x1b[${code}u` : `\x1b[${code};${modifier}u`;
+}
+
+/**
+ * Whether a key the router could not name was a coded one: the Kitty keyboard
+ * protocol's `CSI code ; modifiers u` or `modifyOtherKeys`' `CSI 27 ; modifiers ; code ~`.
+ *
+ * Read off the bytes, since an unknown key has no more than those.
+ */
+function isCoded(sequence: string): boolean {
+  const start = sequence.indexOf('\x1b[');
+  if (start < 0) {
+    return false;
+  }
+  const body = sequence.slice(start + 2);
+  if (body.endsWith('u')) {
+    return /^[\d:;]*$/.test(body.slice(0, -1));
+  }
+  return body.endsWith('~') && /^27;[\d:]*;\d+~$/.test(body);
+}
+
+/**
  * Encodes a key for a child.
  *
  * Alt is the usual `ESC` prefix on a character and a modifier parameter on a
@@ -98,12 +237,24 @@ function controlOf(char: string): string | undefined {
  * expects.
  *
  * @param key - The key as the router decoded it.
- * @param modes - The emulator's modes: only application cursor matters.
+ * @param modes - The emulator's modes: application cursor, and the Kitty keyboard
+ *   flags the child pushed.
  * @returns What to write to the child. `''` for a key with no encoding, which is
- *   a key that was never sent to a terminal in the first place.
+ *   a key that was never sent to a terminal in the first place, and for a coded key
+ *   the router could not name -- a Super combination, a release, the keypad's
+ *   Insert -- which is the host's protocol and not one the child asked for.
  */
 export function encodeKey(key: Key, modes: KeyModes): string {
   const { name } = key;
+  const flags = (modes.keyboard ?? 0) & KITTY_SUPPORTED;
+  // the text flag means something only beside "all keys", as the protocol says, so on
+  // its own the child is sent the legacy encoding
+  if ((flags & (KITTY_DISAMBIGUATE | KITTY_ALL_KEYS)) !== 0 && name !== 'unknown') {
+    const coded = encodeKitty(key, flags);
+    if (coded !== undefined) {
+      return coded;
+    }
+  }
   const modified = key.shift || key.meta || key.ctrl;
   const prefix = key.meta ? '\x1b' : '';
 
@@ -156,9 +307,12 @@ export function encodeKey(key: Key, modes: KeyModes): string {
     return prefix + base;
   }
 
-  // a name this table does not know: the bytes the host sent are the best
-  // answer there is, and a key that was never sent to a terminal has none
-  return key.sequence.startsWith('\x1b[<') ? '' : key.sequence;
+  // a name this table does not know: the bytes the host sent are the best answer
+  // there is for a legacy sequence (`ESC [ 2 ~` is Insert, and nothing here names
+  // it). Not for a key that was never sent to a terminal, a mouse report, and not
+  // for a coded key -- `ESC [ 97 ; 9 u` is Super-A in a protocol the child never
+  // asked for, and it prints as junk at a prompt
+  return key.sequence.startsWith('\x1b[<') || isCoded(key.sequence) ? '' : key.sequence;
 }
 
 /** What closes a bracketed paste. */
