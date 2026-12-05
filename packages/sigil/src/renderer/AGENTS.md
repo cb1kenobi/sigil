@@ -2472,7 +2472,34 @@ looks like a choice and is a constraint.
   whole suite passed unchanged (16,963 tests), and the order was already
   "children first" for every `Show`, `For` and context scope; a cleanup that
   depends on a parent's being registered earlier and run later is the thing that
-  could notice, and nothing in the repository does.
+  could notice, and nothing in the repository does. Four further consequences
+  that review round 1 found, none of which a test in the repository depends on:
+  **siblings** are disposed first-built-first (`A, B, P-after, P-before`, where
+  one list run in reverse gave `P-after, B, A, P-before`), which is what `Show`
+  and `For` branches already do; a component built under **`unowned()` inside an
+  effect body** now dies when that body re-runs, which is the rule
+  `provideContext()` already followed and which the cached row of an app that
+  reuses a component across runs would notice, and so would a `getOwner()` it
+  captured and borrowed later with `runWithOwner()` after the re-run; a **pure
+  component called repeatedly under a long-lived borrowed owner** (an app's key
+  handler borrowing the root) leaves an empty child owner on that owner each
+  time, where it used to leave nothing -- build under a `createBranch()` and
+  dispose it, as `Show`, `For`, the modal and the scroll box do; and the
+  **nesting depth** a call stack allows is about halved (831 components against
+  1,612 on the dist, measured by bisecting for a `RangeError`), still above the
+  600 or so where layout refuses a tree (SIG-863). Detaching an owner that ended
+  up empty was considered for the third and refused: `onMount()` queues a
+  callback that runs under the component's owner after the frame, and an owner
+  taken off its parent would not dispose what that callback starts.
+- **A built package shows its own components under minified names.**
+  `tsdown.config.ts` minifies, so `For` in `dist/` is `<B>` and `Show` is `<R>` in
+  a path, wherever one of the framework's components owns the chain. Names an app
+  wrote are its own and are as written. Keeping every function name in the build is a
+  change to every bundle's bytes and to the ceilings in `test/dist.test.ts`, and an
+  explicit display name per exported component is about eighty of them; neither
+  is taken here, and either is the follow-up. The `Show` or `For` is named at all
+  because it is a component called through `emitComponent()`; it is the branch
+  owner under it that is left out.
 - **The name is a function reference, read when an error asks.** The owner stores
   the component function and `.name` is read inside `describeOwners()`, which runs
   only from `diagnostic()`. Nothing is built per call, so the path costs a field
@@ -2509,8 +2536,15 @@ looks like a choice and is a constraint.
   effect that was running, which is the one to look at. An effect with no owner
   (a bare `effect()`, or `createEffect()` outside any root) has no path, and an
   effect under a `createRoot()` that names no component says `in effect`. Owners
-  that are not components -- a `Show` branch, a context scope -- are not named
-  and are left out.
+  that are not components -- the branch a `Show` or `For` mounts, a context
+  scope -- are not named and are left out. **`effect` is also missing in two
+  places**: an effect created with the signals layer's bare `effect()` inside a
+  component body reports its first run as the component alone and later runs as
+  nothing, because only this file's `createEffect()` is an owner's effect; and a
+  component that an effect body builds reports as the component, with no `effect`,
+  because `runWithOwner()` puts the body's depth aside for what it builds. A name
+  is not escaped for `>`, so a component named `A> > <B>` prints as two
+  segments; it is the developer's own name and the line is a hint.
 - **`refuseAsync()` is called before the owner is put back**, in `createEffect()`'s
   body wrapper. It was called after, so the one coded error whose whole subject is
   an effect would have named the component the effect was created in and not said

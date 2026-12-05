@@ -1383,8 +1383,12 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
         // threw is the renderer's rather than the caller's
         owner = getOwner();
         // the root owner is the component's own, so it takes the name rather
-        // than being given a child for it (SIG-902)
-        nameOwner(owner, component);
+        // than being given a child for it (SIG-902). An unnamed function is not
+        // recorded: `render(() => App())` is the usual spelling, and every path
+        // would start at `<anonymous>`, which says nothing
+        if (component.name) {
+          nameOwner(owner, component);
+        }
         // so a timer armed under this renderer finds the terminal's hook without
         // being handed the terminal (SIG-653)
         hearTimersOn(owner, terminal.stdin);

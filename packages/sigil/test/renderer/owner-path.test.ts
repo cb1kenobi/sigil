@@ -1,6 +1,6 @@
 import { box, type Element, text } from '../../src/element/index.js';
 import { runApp, useApp } from '../../src/renderer/app.js';
-import { createEffect, createRoot, onCleanup } from '../../src/renderer/index.js';
+import { createEffect, createRoot, onCleanup, render } from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';
 import { ui } from '../../src/template/index.js';
 import { jsx } from '../../src/template/runtime.js';
@@ -156,6 +156,21 @@ describe('the owner path on a coded error', () => {
     const error = thrown(() => runApp(MyApp, { detect: false, terminal }));
 
     expect(pathOf(error)).toBe('in <MyApp> > effect');
+  });
+
+  it('should start at the first named component under render(() => ...), not at <anonymous>', () => {
+    const Bad = (): Element => {
+      useApp();
+      return box();
+    };
+    const App = (): Element => ui`<box><${Bad} /></box>`;
+    const { terminal } = createTestTerminal({ columns: 30, rows: 6 });
+
+    expect(pathOf(thrown(() => render(() => ui`<${App} />`, { terminal })))).toBe(
+      'in <App> > <Bad>'
+    );
+    // a named root function is the root's own name
+    expect(pathOf(thrown(() => render(App, { terminal })))).toBe('in <App> > <Bad>');
   });
 });
 
