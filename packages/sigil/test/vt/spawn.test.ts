@@ -11,9 +11,26 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const running: EmulatorChild[] = [];
 
-afterEach(() => {
-  for (const child of running.splice(0)) {
+/** What each child in `running` resolves when its `close` has been emitted, which is when its hooks on the process are let go. */
+const closed = new Map<EmulatorChild, Promise<void>>();
+
+/** Holds a child to be ended, and to be waited for, once its test is over. */
+function track(child: EmulatorChild): void {
+  running.push(child);
+  closed.set(child, new Promise((resolve) => child.process.once('close', () => resolve())));
+}
+
+afterEach(async () => {
+  const children = running.splice(0);
+  for (const child of children) {
     child.kill();
+  }
+  // `exited` can be reported before `close`, when a grandchild held the pipes, and the hooks
+  // on the process are let go on `close`: a test that began before that would find them
+  // already there and see a child add none (SIG-886)
+  await Promise.all(children.map((child) => closed.get(child)));
+  for (const child of children) {
+    closed.delete(child);
   }
 });
 
@@ -24,7 +41,7 @@ async function run(
 ): Promise<{ code: number | null; vt: Emulator }> {
   const vt = createEmulator({ cols: options.cols ?? 40, rows: options.rows ?? 6 });
   const child = spawnInEmulator(vt, process.execPath, ['-e', script]);
-  running.push(child);
+  track(child);
   const { code } = await child.exited;
   return { code, vt };
 }
@@ -50,7 +67,7 @@ describe('spawnInEmulator', () => {
       '-e',
       `process.stdout.write('a\\r'); setTimeout(() => process.stdout.write('\\nb\\n'), 80)`,
     ]);
-    running.push(child);
+    track(child);
     await child.exited;
 
     expect(written.join('')).toBe('a\r\nb\r\n');
@@ -91,7 +108,7 @@ describe('spawnInEmulator', () => {
          if (++n === 2) process.exit(0);
        });`,
     ]);
-    running.push(child);
+    track(child);
 
     // the reply to the position query is the first thing the child reads
     const until = async (words: string): Promise<void> => {
@@ -124,7 +141,7 @@ describe('spawnInEmulator', () => {
         '-e',
         `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref(); process.stdout.write('parent done')`,
       ]);
-      running.push(child);
+      track(child);
       let closed = false;
       child.process.once('close', () => {
         closed = true;
@@ -156,7 +173,7 @@ describe('spawnInEmulator', () => {
         `const g = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['ignore', 'inherit', 'inherit', 'pipe'] });
          g.unref(); g.stdio[3].once('data', () => { g.stdio[3].unref(); process.stdout.write('go '); });`,
       ]);
-      running.push(child);
+      track(child);
       await child.exited;
 
       expect(vt.text()[0]).toBe('go abcd');
@@ -181,7 +198,7 @@ describe('spawnInEmulator', () => {
   it.skipIf(process.platform === 'win32')('should end the child with SIGHUP', async () => {
     const vt = createEmulator();
     const child = spawnInEmulator(vt, process.execPath, ['-e', `setInterval(() => {}, 1000)`]);
-    running.push(child);
+    track(child);
     child.kill();
 
     expect(await child.exited).toEqual({ code: null, signal: 'SIGHUP' });
@@ -190,7 +207,7 @@ describe('spawnInEmulator', () => {
   it('should say on the screen when the program could not be started', async () => {
     const vt = createEmulator({ cols: 60, rows: 4 });
     const child = spawnInEmulator(vt, 'sigil-no-such-program-for-vt');
-    running.push(child);
+    track(child);
     const exit = await child.exited;
 
     expect(exit.signal).toBeNull();
@@ -200,7 +217,7 @@ describe('spawnInEmulator', () => {
   it('should take a write to a child that has gone without throwing', async () => {
     const vt = createEmulator();
     const child = spawnInEmulator(vt, process.execPath, ['-e', '0']);
-    running.push(child);
+    track(child);
     await child.exited;
 
     expect(() => child.write('late')).not.toThrow();
@@ -258,7 +275,7 @@ describe.skipIf(process.platform === 'win32')(
     it('should end what the child started along with the child', async () => {
       const vt = createEmulator({ cols: 60, rows: 4 });
       const child = spawnInEmulator(vt, process.execPath, ['-e', LEADER]);
-      running.push(child);
+      track(child);
       const grandchild = await grandchildOf(vt);
       try {
         expect(alive(grandchild)).toBe(true);
@@ -283,7 +300,7 @@ describe.skipIf(process.platform === 'win32')(
        process.stdout.write('grandchild ' + g.pid + ';');
        setTimeout(() => process.exit(0), 50);`,
       ]);
-      running.push(child);
+      track(child);
       const grandchild = await grandchildOf(vt);
       try {
         expect((await child.exited).code).toBe(0);
@@ -299,12 +316,37 @@ describe.skipIf(process.platform === 'win32')(
       }
     });
 
+    it('should keep its hooks on the process until the pipes have closed, not only until the child has exited', async () => {
+      // SIG-886: `exited` is reported on a grace once the child has gone, while a grandchild
+      // still holds its pipes -- the group is still held, and `close` is what lets it go
+      const events = ['exit', 'SIGHUP', 'SIGINT', 'SIGTERM'] as const;
+      const before = events.map((event) => process.listenerCount(event));
+      const vt = createEmulator({ cols: 60, rows: 4 });
+      const child = spawnInEmulator(vt, process.execPath, [
+        '-e',
+        `const g = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+       process.stdout.write('grandchild ' + g.pid + ';');
+       setTimeout(() => process.exit(0), 50);`,
+      ]);
+      track(child);
+      const grandchild = await grandchildOf(vt);
+      try {
+        expect((await child.exited).code).toBe(0);
+        expect(events.map((event) => process.listenerCount(event))).not.toEqual(before);
+      } finally {
+        process.kill(grandchild, 'SIGKILL');
+      }
+      await closed.get(child);
+
+      expect(events.map((event) => process.listenerCount(event))).toEqual(before);
+    });
+
     it('should leave nothing on the process once its children have gone', async () => {
       const events = ['exit', 'SIGHUP', 'SIGINT', 'SIGTERM'] as const;
       const before = events.map((event) => process.listenerCount(event));
       const vt = createEmulator();
       const child = spawnInEmulator(vt, process.execPath, ['-e', `setInterval(() => {}, 1000)`]);
-      running.push(child);
+      track(child);
 
       expect(events.map((event) => process.listenerCount(event))).not.toEqual(before);
       child.kill();
