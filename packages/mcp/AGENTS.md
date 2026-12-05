@@ -81,3 +81,13 @@ full.
   last argument for that.
 - **Not done:** log messages. The ticket called them optional, and a command's
   stderr is still captured and shown when it fails without an answer.
+- **A crashed tool answers with the error's message and no stack, and does not
+  follow `crashes` (SIG-823).** `Settings.crashes` keeps a crash's detail from a
+  person at a terminal, and a tool call has no such reader: the client is usually
+  an agent that can act on "the config has no port" and cannot act on "Something
+  went wrong". `described()` in `child.ts` sends the error's `message`, `name` and
+  `code` and never a `stack`, which `should answer a crash with the error's message
+  and no stack` pins with a plain `TypeError`. A `CLIError` keeps its message
+  either way. The one place a stack can still arrive is a child that ended without
+  an answer, whose stderr is the result -- that is the process dying rather than a
+  command throwing, and it is what the reader has to go on.

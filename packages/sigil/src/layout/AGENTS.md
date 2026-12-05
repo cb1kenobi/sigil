@@ -361,6 +361,14 @@ the entry it belongs to.
   condition names. `should keep the automatic minimum where the child declared none,
   even under a max-height` pins the decision so that it is one somebody makes.
 
+  **Decided, not only deferred (SIG-896, 2026-12-05): the rule stays.** A declared
+  `max-height` does not cap an item's automatic minimum, and `min-height: 0` is how a
+  box opts in to shrinking. The reason is the terminal's: CSS lets an item overflow
+  its cap, which a browser draws as a box spilling over, while here the cap would
+  draw three rows of text in one row with the next item over the other two -- which is
+  worse than CSS's overflow. Nothing moved, so there was nothing to measure
+  over the fuzzer's trees.
+
   **`ScrollBox` is a box that reports no minimum whatever its props say, and that is the
   component's own doing.** Its host is an auto column whose row declares
   `min-height: 0` (and, on a horizontal axis, a bar that is an empty box), so the host's

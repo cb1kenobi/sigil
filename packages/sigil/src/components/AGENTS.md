@@ -1634,6 +1634,13 @@ patch, a pane, and three additions to the renderer that the pane needs.
   arriving while you are reading history pulls you back, and reading history is
   what pausing the app is for. `follow: false` is the opt-out.
 
+  **The overlay keeps its own follow, and does not move onto `ScrollBox`'s `tail`
+  (SIG-765, 2026-12-05).** `tail` pauses when the reader scrolls up and resumes at
+  the bottom; the overlay's pull-back is the `tail -f` behaviour a pane toggled on
+  to watch something wants. A no-pause mode on `tail` would be an option with one
+  caller, and the box-wait and the retry above are tested as they are. Revisit if a
+  second pane wants the pull-back.
+
 - **Which key it is, is a predicate rather than a name, and that is a correction
   the demo forced.** The first version took a `Key.name` and its own documentation
   recommended `f12` -- a name **this decoder never produces**: the named sequences
@@ -14299,6 +14306,14 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   would mean publishing the first two, which is the document taken apart and is a
   reasonable thing to offer, and is a decision of its own. Its page on the website
   lists no `sigil add` line for the same reason.
+
+  **Decided (SIG-840, 2026-12-05): not now.** `markdownParts()` and
+  `markdownContext()` stay unpublished, and `MarkdownViewer` stays out of the
+  registry. Publishing them would make internal parts permanent API so that one
+  component can be ejected, and the only caller in the repository, the editor
+  example, imports the viewer from the package. Revisit if someone asks to eject it;
+  `spacer()` is the smaller half of that, since it can be inlined.
+
 - **`tail` follows the end of the document, with its own intent and not the scroll
   box's (SIG-842).** The scroll box's `tail` reads the end from the last layout and
   writes the offset to it, and on this body that end is a sum of guesses that

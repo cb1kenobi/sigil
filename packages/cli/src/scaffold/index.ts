@@ -1051,6 +1051,8 @@ ${start}
 \`\`\`
 
 \`${run('build')}\` bundles it into \`dist/${name}.mjs\`, which depends on nothing.
+A built app hides a crash's details behind one line, so a bug does not show its stack
+to the person running it; \`"crashes": "stack"\` in \`sigil.json\` shows them.
 
 ## Layout
 

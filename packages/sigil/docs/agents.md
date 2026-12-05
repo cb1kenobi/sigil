@@ -51,6 +51,7 @@ which provides the `sigil` command.
   (`new UsageError(message, 'invalid-value')`) for a bad invocation your own code
   finds. A Node system error (`ENOENT`, `EACCES`) is printed the same way. Anything else
   thrown is a crash: a stack from source, one generic line once built.
+  `"crashes": "stack"` in `sigil.json` makes a built app show the stack too.
 - For output a script can read, return data from `run()` and set
   `format: true` on the command; `--json` then prints it. Don't add a `--json`
   option by hand.

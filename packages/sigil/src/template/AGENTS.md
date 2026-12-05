@@ -79,6 +79,19 @@ the entry it belongs to.
   transform joins them with a space, so the two frontends were different
   languages. A run with no newline in it is the author's, which is what keeps
   the trailing space in `<text>Enter your email: </text>`.
+
+  **A run of spaces in JSX text is the formatter's to fold, and the `ui` tag keeps
+  its rule (SIG-754, 2026-12-05).** What folds it is `oxfmt` and not the transform,
+  which never sees the spaces: the formatter reads JSX text as HTML does, so `<text>F1 full help   PageUp</text>`
+  is one space in the file by the time anything runs. Reproduced with the
+  repository's own `.oxfmtrc.json` (oxfmt 0.81.0): the same string in an
+  expression, `{'F1 full help   PageUp'}`, is left alone. Accepted and documented
+  rather than configured away or matched in the tag: spaces that matter in JSX go in
+  an expression, and the `ui` tag keeps a run with no newline in it, since folding
+  there would contradict the rule above for the sake of one frontend's formatter. The
+  examples' note is under "The twins do not read the spaces in a literal alike" in
+  `examples/AGENTS.md`.
+
 - **A component's whitespace-only text children are dropped; a host element's
   are not.** A host's whitespace is content. A component's children are data it
   interprets, and a stray space is never part of that -- one space before an

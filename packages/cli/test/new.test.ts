@@ -234,6 +234,16 @@ describe('the scaffold', () => {
     expect([...files().keys()]).not.toContain('sigil.jsonc');
   });
 
+  it('should say where a crash is shown instead of writing a crashes line into sigil.json', () => {
+    // SIG-824: JSON cannot carry a comment, so a line holding the default reads
+    // as a choice the author made. The README and the agent instructions say it
+    // in a sentence each, and the file stays the one line it was
+    expect(json('sigil.json')).not.toHaveProperty('crashes');
+    for (const path of ['README.md', 'AGENTS.md']) {
+      expect(files().get(path) as string, path).toContain('"crashes": "stack"');
+    }
+  });
+
   it('should write the agent instructions the website tells everyone else to paste', () => {
     // one block for both readers, so an app `new` made and an app somebody
     // pasted the block into are told the same thing -- including where the

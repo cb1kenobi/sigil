@@ -81,6 +81,9 @@ interface Snapshot<V> {
  * superseded load answers is dropped, whether it resolved, rejected or ignored the
  * signal. Reads keep the previous value while the next loads.
  *
+ * A key that recomputes to the same value starts nothing, and there is no `refetch()`:
+ * to load the same thing again, put a counter in the key and bump it.
+ *
  * @param key - What to load; read in a tracked scope, so the signals it reads are the dependencies.
  * @param load - Loads from the key. May be sync, and must not read signals that are meant to start a load: they are untracked.
  * @param options - See {@link ResourceOptions}.

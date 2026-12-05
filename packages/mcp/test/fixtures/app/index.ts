@@ -45,6 +45,13 @@ const schema: Schema = {
         return { tags: await multiselect({ choices: ['a', 'b', 'c'], message: 'Which tags?' }) };
       },
     },
+    crash: {
+      // a crash, not a report: a plain `TypeError`, which carries a stack
+      desc: 'Throw what a bug throws',
+      run() {
+        throw new TypeError('the config has no port');
+      },
+    },
     db: { commands: { migrate: { destructive: true, desc: 'Migrate', run: () => 'migrated' } } },
     echo: {
       args: [{ name: '[value]' }],

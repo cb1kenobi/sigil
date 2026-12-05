@@ -5954,6 +5954,17 @@ people's software and will move.
   package manager is the one default that is not a constant -- it is whichever
   installed manager `askManager()` prefers -- and is defined there.
 
+- **The scaffold writes no `"crashes"` line, and says where it is instead
+  (SIG-824, 2026-12-05).** `sigil.json` is `{ "components": ... }` and nothing else:
+  JSON cannot carry a comment, so a line holding the default would read as a choice
+  the author made. A new author learns that a built app hides a crash's details, and
+  how to see them, from one sentence in each of two files: the generated `README.md`
+  (in `readme()`, beside what `build` makes) and the generated `AGENTS.md`, which is
+  `packages/sigil/docs/agents.md` and so says it to a reader who pasted the block
+  as well. Nothing is asked, which is the stance `Settings.crashes` was added with.
+  `should say where a crash is shown instead of writing a crashes line into
+  sigil.json` holds all three.
+
 ### The registry: what `sigil add` copies
 
 - **`sigil add` is an eject, not an install, and that is the divergence from

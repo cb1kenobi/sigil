@@ -617,11 +617,19 @@ graph is underneath. The decisions, each of which was a "to settle" on the ticke
   that with `createEffect()`: the load starts in the app's own scope, under its
   scheduler and error handler, and the owner's disposal disposes it. A resource
   made with the default effect and no owner is the caller's to `dispose()`.
-- **No `refetch()`, and the same key does not load again.** The key is a
+- **No `refetch()`, and the same key does not load again (SIG-794, 2026-12-05).**
+  The key is a
   `Computed` read with `Object.is` (or `{ equals }`), so a key that recomputes to
   the same value starts nothing. To load again, make the key a new value: an
   object built per request, or a counter in the key. A method would be a second
   way to start a load that has to agree with the first about what is pending.
+  Decided rather than only deferred: no caller needs one. The examples that reload
+  already put a counter or a per-request object in the key (the git client's
+  `revision`, the disk usage scan's `{ again }`), so the pattern is what the
+  README's `resource()` section documents, with an example, and a `refetch()` waits
+  for a caller it does not serve. Any
+  `refetch()` has to abort the load in flight exactly as a key change does, so that
+  "aborted means superseded or disposed" stays one fact.
 - **A disposed resource is frozen, not reset.** It keeps its held value, its
   error and whatever `pending()` said, and starts nothing: the owner it belonged
   to is gone, and writing three signals on the way out is work for readers that
