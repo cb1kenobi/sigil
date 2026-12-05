@@ -318,7 +318,16 @@ export interface LayoutOptions {
  * from a key string, because there are one to three of them on an ordinary
  * screen and building the string was the allocation, every lookup (SIG-381).
  */
-type MeasureCache = WeakMap<LayoutNode, Measured[]>;
+interface MeasureCache {
+  /** What each node has been asked this pass, and what it answered. */
+  measured: WeakMap<LayoutNode, Measured[]>;
+  /** Whether each node's answer depends on the height it is asked in; see `readsHeight()`. */
+  reads: WeakMap<LayoutNode, boolean>;
+}
+
+function newCache(): MeasureCache {
+  return { measured: new WeakMap(), reads: new WeakMap() };
+}
 
 /** One measurement a node has had this pass, and what it was asked. */
 interface Measured {
@@ -377,7 +386,7 @@ export function layoutTree(root: LayoutNode, opts: LayoutOptions): LayoutResult 
 }
 
 function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
-  const cache: MeasureCache = new WeakMap();
+  const cache = newCache();
   const { style } = root;
   const axis = axisOf(style);
   const inset = insets(style, axis);
@@ -420,6 +429,7 @@ function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
           containing: opts.width,
           crossWidth: false,
           definite: true,
+          placed: false,
           // this is only reached where `opts.height` is undefined, so there is no
           // height to say
           height: undefined,
@@ -465,8 +475,9 @@ export function measureSubtree(node: LayoutNode, availableWidth: number): Measur
         crossWidth: false,
         definite: true,
         height: undefined,
+        placed: false,
       },
-      new WeakMap()
+      newCache()
     );
   } catch (error) {
     throw deepTreeError(error);
@@ -534,6 +545,27 @@ interface MeasureAt {
    * node's content box is a definite containing block for its own children.
    */
   definite: boolean;
+  /**
+   * Whether `height` is this node's own border-box height, as it is placed, rather
+   * than the containing block's (SIG-900).
+   *
+   * What a column asks about an item once flexing has settled its main size: the item
+   * is placed at that height whatever it declared, so a wrapping column in it wraps
+   * against that and not against a `height: 3` it was then grown past, and its width
+   * is the lines it makes there. False everywhere else, where `height` is the room
+   * the node's parent offers.
+   */
+  placed: boolean;
+  /**
+   * The room this node wraps against where it is not `height`, which is an
+   * out-of-flow box whose insets take part of its containing block (SIG-900).
+   *
+   * `height` is the containing block's, and is what a percentage resolves against;
+   * the room is what is left of it once `top` and `bottom` have been taken off. They
+   * are the same number for every other node, and two numbers here so that a
+   * percentage `min-height` means the same measured as it does placed.
+   */
+  room?: number;
 }
 
 /**
@@ -550,11 +582,13 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measu
   // by it: the cache that keeps this from being the node count times the depth
   // would be a list per height instead
   const at =
-    asked.height === undefined || readsHeight(node.style) ? asked : { ...asked, height: undefined };
-  let taken = cache.get(node);
+    asked.height === undefined || readsHeight(node, cache)
+      ? asked
+      : { ...asked, height: undefined, placed: false, room: undefined };
+  let taken = cache.measured.get(node);
   if (!taken) {
     taken = [];
-    cache.set(node, taken);
+    cache.measured.set(node, taken);
   }
 
   // every input is compared, because every one of them changes the answer.
@@ -566,6 +600,8 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measu
     if (
       earlier.crossWidth === at.crossWidth &&
       earlier.definite === at.definite &&
+      earlier.placed === at.placed &&
+      sameWidth(earlier.room, at.room) &&
       sameWidth(earlier.available, at.available) &&
       sameWidth(earlier.containing, at.containing) &&
       sameWidth(earlier.height, at.height)
@@ -583,21 +619,40 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measu
  * Whether a node's measure depends on the height of the block it sits in.
  *
  * A wrapping column does, because it wraps against it (SIG-895), and so does
- * anything that declares a height, or a limit on one, as a percentage. Every other
- * answer is the same whatever height the ancestors were in, and says so by not
- * being asked.
+ * anything that declares a height, or a limit on one, as a percentage. So does a box
+ * with no height of its own that holds either, because the room it was offered is
+ * what its column wraps against (SIG-900): a box sized around its content has no
+ * height to hand down, and a box that hands nothing down measured its column as one
+ * line and was then wider than that in its own placement. A box that declares a
+ * height in cells answers the same whatever its ancestors were in, and so does one
+ * with nothing beneath it that reads, and both say so by not being asked.
  *
- * @param style - The node's style.
+ * @param node - The node.
+ * @param cache - What this pass has settled, so the walk below is taken once per node.
  * @returns Whether the height is part of the question.
  */
-function readsHeight(style: Style): boolean {
-  return (
+function readsHeight(node: LayoutNode, cache: MeasureCache): boolean {
+  const known = cache.reads.get(node);
+  if (known !== undefined) {
+    return known;
+  }
+
+  const { style } = node;
+  let reads =
     (style.flexWrap !== 'nowrap' &&
       (style.flexDirection === 'column' || style.flexDirection === 'column-reverse')) ||
     style.height.type === 'percent' ||
     style.minHeight.type === 'percent' ||
-    style.maxHeight.type === 'percent'
-  );
+    style.maxHeight.type === 'percent';
+  if (!reads && style.height.type !== 'cells' && !node.measure) {
+    reads = (node.children ?? []).some(
+      (child) =>
+        child.style.display !== 'none' && !isOutOfFlow(child.style) && readsHeight(child, cache)
+    );
+  }
+
+  cache.reads.set(node, reads);
+  return reads;
 }
 
 function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): Measurement {
@@ -723,24 +778,32 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // against and for what it wraps against itself (SIG-895). A declaration is
   // settled -- `height: 10` is ten whatever the parent says, and a percentage is
   // a share of a containing block that is settled or is `auto` -- and so is the
-  // room a wrapping column is offered when it declares none, which is the
-  // parent's. An auto height is not: a box that sizes itself around its content
-  // has no height for that content to wrap against, which is the overflow CSS
-  // gives and the one this does
-  let ownHeight: number | undefined;
+  // room it is offered when it declares none, which is the parent's, less its own
+  // margins (SIG-900: for a box around a wrapping column as much as for the column,
+  // since a box that sizes itself around its content has no height of its own and
+  // the room is the only one there is). Where there is none at all the column is one
+  // line, which is the overflow CSS gives and the one this does
   let wrapHeight: number | undefined;
   const declaredOuterHeight = outerSize(style, resolveLength(style.height, at.height), vertical);
-  if (declaredOuterHeight !== undefined || (wrapsColumn && at.height !== undefined)) {
+  if (at.placed && at.height !== undefined) {
+    // this node's own height, as flexing settled it: a declaration it was then grown
+    // or shrunk past is not what its content wraps against
+    wrapHeight = at.height;
+  } else if (declaredOuterHeight !== undefined || at.height !== undefined) {
     const heightMin = outerSize(style, resolveLength(style.minHeight, at.height), vertical);
     const heightMax = outerSize(style, resolveLength(style.maxHeight, at.height), vertical);
     if (declaredOuterHeight !== undefined) {
-      ownHeight = clampSize(declaredOuterHeight, heightMin, heightMax);
-      wrapHeight = ownHeight;
+      wrapHeight = clampSize(declaredOuterHeight, heightMin, heightMax);
     } else if (at.height !== undefined) {
       // the room is the containing block's, less this node's own margins, which
-      // are what `makeItem()` takes off the width for the same reason
-      const margin = margins(style, containing);
-      wrapHeight = clampSize(at.height - margin.top - margin.bottom, heightMin, heightMax);
+      // are what `makeItem()` takes off the width for the same reason. An out-of-flow
+      // box has none to take off: it is placed against its insets alone
+      const margin = isOutOfFlow(style) ? undefined : margins(style, containing);
+      wrapHeight = clampSize(
+        (at.room ?? at.height) - (margin ? margin.top + margin.bottom : 0),
+        heightMin,
+        heightMax
+      );
     }
   }
 
@@ -748,7 +811,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // room every child has and, when this node's own width is settled, the base their
   // percentages resolve against
   const block: Block = {
-    availableHeight: ownHeight === undefined ? undefined : Math.max(0, ownHeight - vertical),
+    availableHeight: wrapHeight === undefined ? undefined : Math.max(0, wrapHeight - vertical),
     containing: childContaining,
     definite: settled,
     height: undefined,
@@ -895,7 +958,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       ? // the smallest a wrapping container can be on its main axis is its widest
         // single item rather than the sum of them, because everything else can be
         // pushed onto a line of its own
-        largest(items, axis, hypotheticalMain)
+        largest(items, axis, minimumMain)
       : // and a nowrap row's is the sum of how short each item can be made, because
         // they all stay on the one line. Through `minimumMain()` rather than the
         // loop's `Math.max(automatic, declared)`, which is the second half of
@@ -912,7 +975,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     let crossMin = crossGap * Math.max(0, lines.length - 1);
     for (const line of lines) {
       resolveFlexible(line, inner, gapMain, axis);
-      remeasureLine(line, axis, childContaining, block.availableHeight, settled, cache);
+      remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
       // exactly what `layoutChildren()` puts in `lineCrossSizes`, which is what
       // the next line starts after
       cross += largest(line, axis, outerCross);
@@ -986,11 +1049,13 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // function the placement breaks lines with, so the box cannot be measured for a
   // packing it was not packed by. One line is what the sums above already are, and
   // it is left alone: this is a column that does not fit
+  let wrapped = false;
   if (wrapsColumn && wrapHeight !== undefined) {
     const ordered = placementOrder(items);
     const room = Math.max(0, wrapHeight - vertical);
     const lines = wrapIntoLines(ordered, room, gapMain, axis);
     if (lines.length > 1) {
+      wrapped = true;
       // the longest line, taken from the number that packed it. A line that is one
       // item taller than the room is not that tall once placed, because flexing
       // takes it back to the room as far as it can give -- so a line is what it
@@ -1023,7 +1088,33 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
         crossMax += largest(line, axis, outerCross);
         minCrossMax += largest(line, axis, outerMinCross);
       }
+    } else if (style.flexBasis.type === 'auto' || style.flexBasis.type === 'none') {
+      // a column that fits keeps the sum where it is held open on purpose, which is a
+      // basis it declared below its content, and is squeezable where its basis is its
+      // content (SIG-900): flexing only takes room back from it when there is none to
+      // spare, which is a sibling that needs its own. Its width is counted again below
+      // at the height it ends up at, so the lines it wraps into are measured
+      minMainTotal = largest(items, axis, minimumMain);
     }
+  }
+
+  // what a column is as wide as can depend on how tall flexing makes its items
+  // (SIG-900), which is a question about a height this node only sometimes has. Where
+  // it has one, and the items sit on one line, the placement's own functions answer
+  // it -- as a row's do for its heights, and with the same caveat: the height is the
+  // room this node was offered, which is the one it is placed at where it is stretched
+  // or declares one, and is otherwise the overflow there is no height to avoid
+  if (
+    axis.column &&
+    !wrapped &&
+    wrapHeight !== undefined &&
+    items.some((item) => readsHeight(item.node, cache))
+  ) {
+    const ordered = placementOrder(items);
+    resolveFlexible(ordered, Math.max(0, wrapHeight - vertical), gapMain, axis);
+    remeasureLine(ordered, axis, inner, childContaining, block.availableHeight, settled, cache);
+    crossMax = largest(ordered, axis, outerCross);
+    minCrossMax = largest(ordered, axis, outerMinCross);
   }
 
   const width = axis.column ? crossMax + inset.cross : mainTotal + inset.main;
@@ -1119,6 +1210,19 @@ function layoutOutOfFlow(
   const stretchedHeight =
     top !== undefined && bottom !== undefined ? block.height - top - bottom : undefined;
 
+  // the height it is placed at, where nothing about its content decides it: a
+  // declaration, or what `top` and `bottom` stretch it to, with its limits over either.
+  // Said before the measure so that the measure is told the number the placement uses
+  const settledHeight = declaredHeight ?? stretchedHeight;
+  const limitedHeight =
+    settledHeight === undefined
+      ? undefined
+      : clampSize(
+          settledHeight,
+          outerSize(style, resolveLength(style.minHeight, block.height), vertical),
+          outerSize(style, resolveLength(style.maxHeight, block.height), vertical)
+        );
+
   const measured = measure(
     node,
     {
@@ -1126,14 +1230,17 @@ function layoutOutOfFlow(
       containing: block.width,
       crossWidth: true,
       definite: true,
-      // what a wrapping column wraps against, which is also the base a percentage
-      // on it resolves against in the measure, and is not in the placement, which
-      // uses the block. The two are the same number except where `top` and `bottom`
-      // both say and no height is declared: the box is placed at the stretched
-      // height, so that is the room, and a percentage `min-height` or `max-height`
-      // on it is read against that here and against the block there (see AGENTS.md).
-      // One inset alone leaves a room this does not take off
-      height: declaredHeight === undefined ? (stretchedHeight ?? block.height) : block.height,
+      // what a wrapping column wraps against (SIG-895, SIG-900). Where the height is
+      // settled it is that height, exactly, and a percentage limit is not read again
+      // against it; where it is not, it is the block less what `top` and `bottom`
+      // take off, while a percentage still resolves against the block, which is what
+      // the placement below resolves it against
+      height: limitedHeight ?? block.height,
+      placed: limitedHeight !== undefined,
+      room:
+        limitedHeight === undefined
+          ? Math.max(0, block.height - (top ?? 0) - (bottom ?? 0))
+          : undefined,
     },
     cache
   );
@@ -1146,11 +1253,13 @@ function layoutOutOfFlow(
     outerSize(style, resolveLength(style.minWidth, block.width), horizontal),
     outerSize(style, resolveLength(style.maxWidth, block.width), horizontal)
   );
-  const height = clampSize(
-    declaredHeight ?? stretchedHeight ?? measured.height,
-    outerSize(style, resolveLength(style.minHeight, block.height), vertical),
-    outerSize(style, resolveLength(style.maxHeight, block.height), vertical)
-  );
+  const height =
+    limitedHeight ??
+    clampSize(
+      measured.height,
+      outerSize(style, resolveLength(style.minHeight, block.height), vertical),
+      outerSize(style, resolveLength(style.maxHeight, block.height), vertical)
+    );
 
   // `left` wins over `right` where both are given and a width was declared too,
   // which is the over-constrained rule the relative offsets already follow
@@ -1354,7 +1463,7 @@ function layoutChildren(
 
   for (const line of lines) {
     resolveFlexible(line, mainSpace, gap, axis);
-    remeasureLine(line, axis, content.width, content.height, true, cache);
+    remeasureLine(line, axis, content.width, content.width, content.height, true, cache);
     lineCrossSizes.push(largest(line, axis, outerCross));
   }
 
@@ -1444,9 +1553,9 @@ function outerMain(item: Item, axis: Axis): number {
  * width it got, the line stayed one row tall, and the second was placed over the
  * first one's second row.
  *
- * A row only, for the reason `placeLine()` gives at length: a column's cross size
- * is its width, which never flexes, so `makeItem()` has already measured it at
- * the width its own limits settle on.
+ * That is a row's question. A column's width does not flex, so `makeItem()` has
+ * already measured it at the width its own limits settle on, for the reason
+ * `placeLine()` gives at length -- and what it has instead is the other way about, below.
  *
  * Reached from `layoutChildren()`, where the container's content box is real, and
  * from `measureUncached()`, where it may still be a guess -- which is the whole of
@@ -1454,8 +1563,14 @@ function outerMain(item: Item, axis: Axis): number {
  * the measure, and two readings of "how tall is this item at the width it got" is
  * how the measure came to disagree with the placement in the first place.
  *
+ * A column's item is measured again at the height flexing gave it, as placed
+ * (SIG-900), when it reads a height: a column that wraps is as wide as its lines, and
+ * how many there are depends on that height.
+ *
  * @param line - The items on one line, already flexed.
  * @param axis - Which way the container runs.
+ * @param width - The container's content width, which is the room a column's item has
+ * across before its own margins.
  * @param containing - The container's content width, which is what a percentage
  * on one of these items resolves against, or `undefined` when the container's own
  * width is not settled. Not the item's own used width, which is the other
@@ -1471,12 +1586,39 @@ function outerMain(item: Item, axis: Axis): number {
 function remeasureLine(
   line: Item[],
   axis: Axis,
+  width: number,
   containing: number | undefined,
   availableHeight: number | undefined,
   definite: boolean,
   cache: MeasureCache
 ): void {
   if (axis.column) {
+    // a column's cross size is its width, which does not flex -- but what an item
+    // is as wide as can depend on the height flexing gave it (SIG-900): a column
+    // that wraps is as wide as its lines, and squeezed or grown it makes others
+    for (const item of line) {
+      if (!readsHeight(item.node, cache) || crossIsDeclared(item, axis)) {
+        continue;
+      }
+      const measured = measure(
+        item.node,
+        {
+          available: Math.max(0, width - item.margin.left - item.margin.right),
+          containing,
+          crossWidth: true,
+          definite,
+          height: item.mainSize,
+          placed: true,
+        },
+        cache
+      );
+      item.crossSize = clampSize(measured.width, item.minCross, item.maxCross);
+      item.minCrossSize = clampSize(
+        measured.minWidth ?? measured.width,
+        item.minCross,
+        item.maxCross
+      );
+    }
     return;
   }
 
@@ -1499,6 +1641,7 @@ function remeasureLine(
           // placed at, which is the one thing this pass exists to say
           definite,
           height: availableHeight,
+          placed: false,
         },
         cache
       );
@@ -1602,6 +1745,7 @@ function makeItem(
       // which is the half only the measure's caller knows
       definite: axis.column && block.definite,
       height: block.availableHeight,
+      placed: false,
     },
     cache
   );
