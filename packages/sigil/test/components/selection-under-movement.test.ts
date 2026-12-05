@@ -3,7 +3,7 @@ import { ListView } from '../../src/components/list-view.js';
 import { createPager } from '../../src/components/pager.js';
 import { TerminalView } from '../../src/components/terminal-view.js';
 import { TextArea } from '../../src/components/text-area.js';
-import type { Element } from '../../src/element/index.js';
+import { box, type Element } from '../../src/element/index.js';
 import type { KeyEvent, MouseEvent } from '../../src/input/index.js';
 import { render } from '../../src/renderer/index.js';
 import { createEffects, flush, State } from '../../src/signals/index.js';
@@ -184,6 +184,21 @@ describe('a selection over a terminal view', () => {
     expect(m.selected, 'once it is shown').toBeUndefined();
   });
 
+  it('should keep a selection through a paste during a held frame, which moves nothing', () => {
+    const vt = filled();
+    const m = mount(() =>
+      TerminalView({ emulator: vt, onInput: () => {}, props: { height: 4, width: 10 } })
+    );
+    m.select([0, 1], [4, 2]);
+    vt.write(`${CSI}?2026h\r\nheld1`);
+    m.view.frame();
+
+    m.host.onPaste?.({ stop() {}, text: 'pasted' } as never);
+    m.view.frame();
+
+    expect(m.selected).toBe('line5\nline6');
+  });
+
   it('should drop the selection when typing takes the view back to the live screen', () => {
     const vt = filled();
     const m = mount(() =>
@@ -253,6 +268,25 @@ describe('a selection over a text area', () => {
     m.view.frame();
 
     expect(m.selected).toBe(held);
+  });
+
+  it('should keep a selection when Enter grows an area that sizes itself to its lines', () => {
+    // the area is as tall as its lines: the redraw works the view out against the box it had, and
+    // the paint gives it the taller one, so nothing moved
+    let area!: Element;
+    const m = mount(() =>
+      box(
+        { 'flex-direction': 'column' },
+        (area = TextArea({ caret: { col: 2, line: 2 }, value: 'a0\na1\na2' }))
+      )
+    );
+    m.select([0, 0], [1, 1]);
+    expect(m.selected).toBe('a0\na1');
+
+    press(area, 'enter', '\r');
+    m.view.frame();
+
+    expect(m.selected).toBe('a0\na1');
   });
 
   it('should keep a selection over a view that typing did not move', () => {

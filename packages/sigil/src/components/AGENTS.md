@@ -16758,18 +16758,33 @@ was reached, the measurements and the sabotage pass are in
     nothing. "Unchanged" is against what the last paint settled on, which `frame()` writes
     to the element silently (no mark): a caret that begins far down is revealed by the
     first paint, and comparing against a pair nobody had told it would read the first key
-    as a scroll. A move found at paint -- that, or a new size -- is not reported, since
-    a resize already clears and a first paint has nothing under it. The cost is one layout
-    mark per move. An insertion that pushes the lines below it down is an edit rather than a
-    scroll and stays out, which is the rule for any text that changes in place.
+    as a scroll. A move found at paint is not reported: a first paint has nothing under it,
+    and a terminal resize clears the selection on its own. A pane opening or a sibling
+    growing, which re-reveals the caret at paint, is therefore a **known gap** -- a mark
+    cannot be recorded from inside a paint without arriving a frame late. The silent write
+    is the one place `scroll` is set other than by `scrollTo()`, and it is on a `raw` with
+    no children and no `onScroll`, which is why the "only writer" rule the viewports keep
+    is untouched. A redraw that added or removed a line says nothing either, whatever the
+    view did: an area that sizes itself to its lines is worked out against the box it had
+    and the paint, which gets the taller one, puts the view back, so Enter on the last
+    line would clear a selection over text that never moved -- and an insertion that
+    pushes the lines below it down is an edit rather than a scroll, which is the rule for
+    any text that changes in place. The cost is one layout mark per move.
   - **`TerminalView`** is recorded in `src/vt/AGENTS.md`.
   - **`Pager`, `ListView`, `DiffView` and `MarkdownViewer`** are a `ScrollBox` underneath, and
     the `Repl` field and `Menu` are `overflow: hidden` boxes their component scrolls by hand,
-    so every one of their moves is a `scrollTo()` on an element: probed with a key past the
-    window, and with an appended line on a following pager, both clear. `Pager` and
-    `ListView` are pinned in `test/components/selection-under-movement.test.ts` so that one
-    mark stays the whole answer, with no second one beside it; the others were read, not
-    pinned.
+    so their vertical moves are a `scrollTo()` on an element: probed with a key past the
+    window, and with an appended line on a following pager with no `maxLines`, both clear.
+    `Pager` and `ListView` are pinned in `test/components/selection-under-movement.test.ts`
+    so that one mark stays the whole answer, with no second one beside it; the others were
+    read, not pinned. **Three gaps, found by review and left for a ticket** because each
+    needs a way to say "the text moved" without an offset that changed, which is an
+    `Element` decision and not a component one: a sideways scroll in an unwrapped `Pager`
+    or `DiffView` keeps its column by hand and redraws, so it clears nothing; a `Pager`
+    following at `maxLines` drops as many rows off the top as it appends, so the offset is
+    the same number and `scrollTo()` records nothing while every row moves; and a paused
+    one at `maxLines` goes the other way, `trim()` scrolling to keep the reader's place
+    and so clearing a selection over text that stayed put.
   - **A list that swaps its rows in place does not clear**, and that is the rule rather than a
     gap: `ListView` over a `State` of items whose text is replaced, and a pager whose
     `filter()` hides lines, change the text under the cells the way a clock or a spinner

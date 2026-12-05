@@ -404,6 +404,8 @@ export function TextArea(props: TextAreaProps = {}): Element {
   let goal: number | undefined;
   /** Whether `redraw()` is working out the frame, which reports a move with a mark rather than silently. */
   let telling = false;
+  /** How many lines the last redraw saw, which is how an edit that added or removed one is told from a move. */
+  let counted = -1;
   /** The first line on screen. */
   let top = 0;
   /** How many columns of every line are scrolled off the left. */
@@ -1025,15 +1027,20 @@ export function TextArea(props: TextAreaProps = {}): Element {
     // this draws its own rows, so nothing else would tell it the text under it moved. Not
     // before a layout -- nothing has been painted, so nothing is under a selection --
     // and `frame()` is memoized on the version this just bumped, so the paint reuses it
+    // A line added or removed is an edit, and it is not said: an area that grows with its lines is
+    // worked out here against the box it had, and the paint -- which gets the taller one -- puts
+    // the view back, so a move found now would clear a selection over text that never moved
+    const edited = lines.length !== counted;
+    counted = lines.length;
     if (textLayer.box) {
-      telling = true;
+      telling = !edited;
       try {
         frame();
       } finally {
         telling = false;
       }
       const was = textLayer.scroll ?? { x: 0, y: 0 };
-      if (was.x !== left || was.y !== top) {
+      if (!edited && (was.x !== left || was.y !== top)) {
         textLayer.scrollTo(left, top);
       }
     }

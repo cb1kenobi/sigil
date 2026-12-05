@@ -408,7 +408,9 @@ export function TerminalView(props: TerminalViewProps): Element {
       return;
     }
     event.stop();
-    look(0);
+    if (untrack(() => back.get()) !== 0) {
+      look(0);
+    }
     input(encodePaste(event.text, emulator.modes));
   };
 
