@@ -194,10 +194,12 @@ export function Panel(props: PanelProps = {}, ...children: Element[]): Element {
    * for after the layout and not before it.
    */
   const place = (): boolean => {
-    const width = host.box?.width ?? 0;
-    if (width <= 0) {
+    // not laid out yet: there is nothing to fit to. A box laid out at no width is a
+    // width too, and fits to nothing -- the labels it had are not left to draw outside it
+    if (host.box === undefined) {
       return false;
     }
+    const width = host.box.width;
     // a label is set into a border row, and the labels are out of flow with insets that
     // resolve against the box, so one was drawn whether or not the box had the row: a
     // panel with no rows drew its title over whatever the layout put at that row, and

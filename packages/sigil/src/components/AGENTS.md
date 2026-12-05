@@ -1232,7 +1232,7 @@ not building it addresses the 72ms." This is not building it.
   a `ListView`, `DataTable`, `DiffView` or `Pager` there has the whole of itself for a
   viewport: it builds every row and the outer box scrolls instead. Re-measured on this
   branch with a 5,000-row `ListView` in a 10-row box, drawn once: **61 elements and
-  about 1 ms** on its own or given `height: 10`, **25,018 elements and 290 to 450 ms**
+  about 1 ms** on its own, 68 nested with `height: 10` on the list, **25,018 elements and 290 to 450 ms**
   with no height of its own -- and also with `flex-grow: 1; min-height: 0`, which is the
   spelling that reads as the cure and is not one, since the wrapper does not shrink
   and the list has nothing to grow into. (The earlier review's figures, 61 to 25,021
@@ -6114,8 +6114,10 @@ border, which is what every dashboard, file manager and log viewer is made of.
   row, so the texts go and the border is plain, and it is the same `onLayout` that
   brings them back when the layout gives the rows again (`should set the labels
   back`).
-  The width side was already right: `fitBorder()` returns nothing below its minimum run,
-  and `place()` returns before drawing at a width of zero.
+  The width side was wrong in one way: `place()` returned before fitting at a width of zero,
+  so a panel that was wide and was then squeezed to no columns kept the labels it had
+  and drew them outside itself (found in the review). It fits to nothing now, as
+  `fitBorder()` does below its minimum run; only a panel not yet laid out is left alone.
 
 - **What else draws chrome, checked for the same overdraw (SIG-893).** The ticket named
   `Modal`, `Tabs`, `Pane` and `DataTable`, and the sweep is what to read before adding

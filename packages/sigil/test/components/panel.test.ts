@@ -348,6 +348,21 @@ describe('a panel squeezed below its border rows (SIG-893)', () => {
   });
 });
 
+describe('a panel squeezed to no columns (SIG-893)', () => {
+  it('should take its labels back with it, rather than leave them drawn outside it', () => {
+    const host = Panel({ ascii: false, ...FULL, props: { 'min-width': 0 } }, text('pid   name'));
+    const wide = text('x', { 'flex-shrink': 0, 'white-space': 'nowrap' });
+    const root = box({ 'flex-direction': 'row' }, host, wide);
+
+    expect(picture(root, 44, 4)[0]).toContain('processes');
+    wide.setText('x'.repeat(44));
+    const lines = picture(root, 44, 4);
+
+    expect(host.box?.width).toBe(0);
+    expect(lines.join('\n')).not.toMatch(/foot|of 340|sort|processes/);
+  });
+});
+
 describe('fitBorder()', () => {
   it('should lay out nothing when there is nothing to lay out', () => {
     expect(fitBorder(40, '', '', 'left')).toMatchObject({ end: { text: '' }, start: { text: '' } });
