@@ -983,7 +983,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // for. The row's measure does the same thing against its width, with the same
   // function the placement breaks lines with, so the box cannot be measured for a
   // packing it was not packed by. One line is what the sums above already are, and
-  // is left alone: this is a column that does not fit
+  // its size is left alone: this is a column that does not fit
   if (wrapsColumn && wrapHeight !== undefined) {
     const ordered = placementOrder(items);
     const room = Math.max(0, wrapHeight - vertical);
@@ -1003,13 +1003,6 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
           Math.max(minimumTotal(line, gapMain, axis), Math.min(asked, room))
         );
       }
-      // and the smallest it can be is its least squeezable item, because every
-      // other can be pushed onto a line of its own and a line of one is as short as
-      // that item goes. Not the item's hypothetical size, which is what a row's
-      // widest item is read at: that is the size it asks for and not the size it
-      // can be squeezed to, and a column that held an item at the size it wanted
-      // would take back from SIG-891 what it gave
-      minMainTotal = largest(items, axis, minimumMain);
 
       // each line is as wide as its widest item, and the lines sit side by side
       crossMax = crossGap * (lines.length - 1);
@@ -1019,6 +1012,17 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
         minCrossMax += largest(line, axis, outerMinCross);
       }
     }
+
+    // and the smallest it can be is its least squeezable item, because every other
+    // can be pushed onto a line of its own and a line of one is as short as that
+    // item goes. Whether or not it wraps *now*: a column that fits its parent alone
+    // and not beside its siblings has to be squeezable to what it can wrap to, or
+    // it is the SIG-891 overflow for one item fewer than the one that wraps. Not
+    // the item's hypothetical size, which is what a row's widest item is read at:
+    // that is the size it asks for and not the size it can be squeezed to, and a
+    // column that held an item at the size it wanted would take back from SIG-891
+    // what it gave
+    minMainTotal = largest(items, axis, minimumMain);
   }
 
   const width = axis.column ? crossMax + inset.cross : mainTotal + inset.main;
@@ -1111,6 +1115,9 @@ function layoutOutOfFlow(
   const declaredWidth = outerSize(style, resolveLength(style.width, block.width), horizontal);
   const declaredHeight = outerSize(style, resolveLength(style.height, block.height), vertical);
 
+  const stretchedHeight =
+    top !== undefined && bottom !== undefined ? block.height - top - bottom : undefined;
+
   const measured = measure(
     node,
     {
@@ -1118,15 +1125,16 @@ function layoutOutOfFlow(
       containing: block.width,
       crossWidth: true,
       definite: true,
-      height: block.height,
+      // the room the box is placed in, which is what a wrapping column wraps against:
+      // the block less what `top` and `bottom` take, which is the stretched height
+      // where both are given -- the height it is then placed at
+      height: stretchedHeight ?? Math.max(0, block.height - (top ?? 0) - (bottom ?? 0)),
     },
     cache
   );
 
   const stretchedWidth =
     left !== undefined && right !== undefined ? block.width - left - right : undefined;
-  const stretchedHeight =
-    top !== undefined && bottom !== undefined ? block.height - top - bottom : undefined;
 
   const width = clampSize(
     declaredWidth ?? stretchedWidth ?? measured.width,
