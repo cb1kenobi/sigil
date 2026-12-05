@@ -301,6 +301,9 @@ habits that break here come from React and Ink:
   `when` and `each` are functions. `Show` hands its children an accessor, not
   the value, and `For` keys rows by item and hands each an index accessor. Both
   wrap their content in a box, so layout for the rows goes on their `props`.
+  `Loading` is the third: `<Loading resource={res} fallback={...}>` draws the
+  fallback until a `createResource()` has its first answer, and then its children,
+  which it keeps while a later load runs. Add `error` to draw a failed load.
 
   ```tsx
   <box class="list">

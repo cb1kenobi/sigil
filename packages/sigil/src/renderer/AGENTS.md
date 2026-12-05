@@ -351,6 +351,45 @@ the entry it belongs to.
   is visible immediately -- a `For` whose rows should stack writes
   `props: { 'flex-direction': 'column' }` on the `For`, and putting it on the box
   _around_ the `For` puts every row on one line.
+- **`Loading` is `Show` over a resource's `pending()`, and it is a first-load
+  fallback unless it is told to reload (SIG-793).** `<Loading resource fallback>`
+  draws the fallback until the resource has answered and the children from then
+  on. The two things the ticket left to settle:
+
+  _Later loads leave the children alone._ A resource holds its last value across
+  a load, so the view already has something true to draw, and tearing a branch
+  down for every key somebody types loses its scroll position and its focus --
+  the reason `Show` disposes only when presence changes. `reload: true` is the
+  opt-in for a view whose old answer would mislead, and it is off by default for
+  that reason. A caller that wants a spinner _beside_ the held value reads
+  `pending()` itself, which is what it did before this existed.
+
+  _A failed load is an answer._ `error` is drawn in place of the children while
+  the resource holds one, held until the next load settles because that is the
+  resource's own rule, so a retry in flight is still the error. Without `error`
+  a failure ends the loading like a value and the children are drawn, handed
+  `latest()` and free to read `error()`: the fallback is "nothing yet", and
+  drawing it for a load that has finished would be a spinner that never stops.
+  The error branch costs one more wrapper box, because it is a `Show` inside the
+  fallback; `Loading` with no `error` is one box, exactly `Show`'s.
+
+  _"Answered" is the first time the resource is seen idle_, not `latest() !==
+  undefined`: a load that answers `undefined` is an answer, and a check on the
+  value would show the fallback for ever. It works because a resource starts its
+  first load in the effect it is made with, so `pending()` is already true when
+  the `Loading` that reads it is built; one that is built over a resource already
+  idle is drawn as answered at once, which is what it is. The flag is a plain
+  variable set where it is read -- in `Show`'s own effect, and only ever from
+  false to true -- rather than a second effect, which would run a frame behind
+  and draw the children for one frame over a value nobody had. The one case it
+  cannot see is a key that changes in the frame before the effect restarts the
+  load, when `pending()` is still false; with `reload` that is a frame of the
+  children, which the resource's own note on that gap already says.
+
+  Both frontends need nothing: a component is a function of its props, so
+  `<Loading>` in JSX and `<${Loading}>` in the tag are `Show` and `For` again, and
+  `test/renderer/loading.test.ts` runs every case through both.
+
 - **`Show` disposes its branch rather than hiding it, and rebuilds only when
   presence changed.** A hidden branch is still a branch and its effects still
   run, so a thousand rows behind a closed disclosure cost a thousand rows of

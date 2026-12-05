@@ -73,7 +73,7 @@ import { createMedia } from './media.js';
 import { createHeldRoot, disposeOwner, drainMounts, getOwner, type Owner } from './owner.js';
 import { createReporter } from './reporter.js';
 
-export { For, type ForProps, Show, type ShowProps } from './control.js';
+export { For, type ForProps, Loading, type LoadingProps, Show, type ShowProps } from './control.js';
 export { timed } from '../util/timed.js';
 export { handOver } from '../signals/effect.js';
 export { MAX_TIMER_DELAY } from '../util/timer.js';

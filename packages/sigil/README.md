@@ -9006,7 +9006,11 @@ promise settling, a key handler -- borrows the owner back with `getOwner()` and
 `Show` mounts a branch while a value is present and disposes it when it is not, and
 `For` keeps a row per item, so a list that grows builds only the new row. Both are
 handed an accessor and not a value, so what a branch shows follows the signal that
-changed. `createContext()`, `provideContext()` and `useContext()` pass a value down
+changed. `Loading` is `Show` over a resource: `<Loading resource={files} fallback={...}>`
+draws the fallback until the first load lands and its children after, keeps them
+while a later load is in flight (`reload` draws the fallback again instead), and
+takes an `error` branch for a load that failed -- without one the children are
+drawn and read `error()` themselves. `createContext()`, `provideContext()` and `useContext()` pass a value down
 the owner tree without threading it through props, and `createResource()` is
 `resource()` from [`sigil/signals`](#sigilsignals) that belongs to a component: its
 load starts in the app's scope, and unmounting aborts the one in flight.
@@ -9771,6 +9775,37 @@ is what the line reserved under a field shows: an error that appears at the firs
 key -- "not an email address" after `a` -- is about a value nobody has finished.
 `dirty`, `valid` and `errors` are `Computed`s over every field, `saved` is a
 `State`, and `values()` reads the values being edited.
+
+A check that has to ask something -- a user name that is taken -- goes in the third
+argument, and is handed the value and an `AbortSignal` that fires when the value
+changes again:
+
+```js
+const form = createForm(
+  { user: 'ada' },
+  { user: (user) => (user.trim() === '' ? 'Enter a user name' : undefined) },
+  {
+    asyncChecks: {
+      user: async (user, signal) => {
+        const res = await fetch(`/users/${user}`, { signal });
+        return res.ok ? 'That name is taken' : undefined;
+      },
+    },
+  }
+);
+
+form.fields.user.value.set('grace');
+form.fields.user.pending.get(); // true until the answer lands
+form.valid.get(); // false: a value nobody has checked is not a valid one
+form.fields.user.error.get(); // 'That name is taken', once it says so
+form.dispose(); // outside a component: stops the checks and aborts the one in flight
+```
+
+It runs only for a value that differs from what was saved and that the field's
+synchronous check let through, keeps an answer for the value it was asked about
+and no other, and treats a check that throws as one that failed, with its message
+under the field. `commit()` does not look at `valid`, so ask it first, which is
+false while a check is pending. `form.pending` says whether any field is waiting.
 
 `touchOnLeave(focus, form, fields)` touches a field when the focus leaves its
 control. `focus` is anything with a `get()` that answers the focused element --
