@@ -1073,7 +1073,8 @@ describe('resolving a tree whose names are the file system’s', () => {
     } catch (err) {
       built = (err as Error).message;
     }
-    expect(built).not.toMatch(/\p{Cc}/u);
+    // the newline before the guide line a coded error ends with is its own
+    expect(built).not.toMatch(/(?!\nSee \S+$)\p{Cc}/u);
     await expect(
       main({ argv: [], schema: { commands: dir }, settings: { errorHandler: false } })
     ).rejects.toThrow(message);

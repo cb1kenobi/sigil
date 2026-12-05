@@ -1,5 +1,6 @@
 import { parse } from '../../src/parser/parse.js';
 import { Internal } from '../../src/types.js';
+import { diagnostic } from '../../src/util/diagnostic.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
@@ -15,7 +16,13 @@ describe('commands', () => {
             commands: 123 as any,
           },
         })
-      ).rejects.toThrow(new TypeError('Expected commands to be one or more paths or an object'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected commands to be one or more paths or an object'
+        )
+      );
 
       await expect(
         parse({
@@ -23,7 +30,13 @@ describe('commands', () => {
             commands: null as any,
           },
         })
-      ).rejects.toThrow(new TypeError('Expected commands to be one or more paths or an object'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected commands to be one or more paths or an object'
+        )
+      );
     });
 
     it('should error if command has an invalid name', async () => {
@@ -37,7 +50,13 @@ describe('commands', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected command name to be a non-empty string'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_COMMAND_NAME_INVALID',
+          'Expected command name to be a non-empty string'
+        )
+      );
 
       await expect(
         parse({
@@ -47,7 +66,13 @@ describe('commands', () => {
             },
           },
         })
-      ).rejects.toThrow(new Error('Unable to determine command name from "<foo>"'));
+      ).rejects.toThrow(
+        diagnostic(
+          Error,
+          'SIGIL_COMMAND_NAME_INVALID',
+          'Unable to determine command name from "<foo>"'
+        )
+      );
     });
 
     it('should error if run function is invalid', async () => {
@@ -61,7 +86,9 @@ describe('commands', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Invalid run function in "foo" command'));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Invalid run function in "foo" command')
+      );
     });
 
     it('should error if hidden is not a boolean', async () => {
@@ -75,7 +102,13 @@ describe('commands', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected hidden to be a boolean in "foo" command'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected hidden to be a boolean in "foo" command'
+        )
+      );
     });
   });
 
@@ -87,7 +120,13 @@ describe('commands', () => {
             commands: '',
           },
         })
-      ).rejects.toThrow(new TypeError('Expected commands to be one or more paths or an object'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected commands to be one or more paths or an object'
+        )
+      );
     });
 
     it('should error if path is unsupported file type', async () => {
@@ -133,7 +172,13 @@ describe('commands', () => {
             commands: ['', 'foo'],
           },
         })
-      ).rejects.toThrow(new TypeError('Expected commands to be one or more paths or an object'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected commands to be one or more paths or an object'
+        )
+      );
     });
 
     it('should error if path is unsupported file type', async () => {
@@ -184,7 +229,13 @@ describe('commands', () => {
             commands: [{ name: undefined as any }],
           },
         })
-      ).rejects.toThrow(new TypeError('Expected command name to be a non-empty string'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_COMMAND_NAME_INVALID',
+          'Expected command name to be a non-empty string'
+        )
+      );
 
       await expect(
         parse({
@@ -193,7 +244,13 @@ describe('commands', () => {
             commands: [{ name: 123 as any }],
           },
         })
-      ).rejects.toThrow(new TypeError('Expected command name to be a non-empty string'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_COMMAND_NAME_INVALID',
+          'Expected command name to be a non-empty string'
+        )
+      );
     });
   });
 
@@ -435,7 +492,9 @@ describe('commands', () => {
             },
           },
         })
-      ).rejects.toThrow(/^Failed to load command module \(.*bad-syntax\.js\): /u);
+      ).rejects.toThrow(
+        /^\[SIGIL_COMMAND_MODULE_UNUSABLE\] Failed to load command module \(.*bad-syntax\.js\): /u
+      );
     });
 
     it('should error if command module does not export default', async () => {
@@ -713,7 +772,13 @@ describe('commands', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected command alias to be a string or list of strings'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected command alias to be a string or list of strings'
+        )
+      );
 
       await expect(
         parse({
@@ -725,7 +790,13 @@ describe('commands', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected command alias to be a string or list of strings'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected command alias to be a string or list of strings'
+        )
+      );
     });
   });
 

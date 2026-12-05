@@ -188,7 +188,9 @@ describe('what main() prints for the three kinds', () => {
       settings: { crashes: 'messages' as never },
     });
 
-    expect(ran.err).toMatch(/^TypeError: Expected settings.crashes to be "message" or "stack"\n/);
+    expect(ran.err).toMatch(
+      /^TypeError: \[SIGIL_SETTINGS_INVALID\] Expected settings.crashes to be "message" or "stack"\nSee \S+\n/
+    );
   });
 });
 

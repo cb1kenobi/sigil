@@ -1,5 +1,6 @@
 import debug from '../../debug/index.js';
 import { Command, Internal, InternalCommand } from '../../types.js';
+import { diagnostic } from '../../util/diagnostic.js';
 import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { importModule } from './import-module.js';
@@ -76,7 +77,9 @@ async function fetchModule(
     try {
       mod = await internal.load();
     } catch (e: unknown) {
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_COMMAND_MODULE_UNUSABLE',
         `Failed to load command module (the "${escapeControls(cmd.name)}" command's loader): ${loaderMessage(e)}`,
         { cause: e }
       );
@@ -100,7 +103,11 @@ async function fetchModule(
     log(`Loading command: ${internal.path}`);
 
     if (!existsSync(internal.path)) {
-      throw new Error(`Command module not found: ${escapeControls(internal.path)}`);
+      throw diagnostic(
+        Error,
+        'SIGIL_COMMAND_MODULE_UNUSABLE',
+        `Command module not found: ${escapeControls(internal.path)}`
+      );
     }
 
     try {
@@ -114,7 +121,9 @@ async function fetchModule(
         .default;
       return { def, entryFile: internal.path };
     } catch (e: unknown) {
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_COMMAND_MODULE_UNUSABLE',
         `Failed to load command module (${escapeControls(internal.path)}): ${loaderMessage(e, internal.path)}`,
         {
           cause: e,
@@ -170,7 +179,9 @@ async function announceLoaded(
   // never imported. Refused rather than fetched, because fetching it is this
   // hook re-entered on its own answer
   if (replacement.path !== undefined || replacement.load !== undefined) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_CONTRADICTORY_DECLARATION',
       `The "${escapeControls(parent.name)}" command's subcommandLoaded hook returned a command declaring "${
         replacement.path !== undefined ? 'path' : 'load'
       }": the module has already been loaded, so a replacement is a command rather than another module to fetch`
@@ -239,7 +250,9 @@ export async function loadCommand(
     // recorded as done so it was never retried -- `main()` then did nothing at
     // all, which is a worse answer than the error a string export already gets
     if (!def || typeof def !== 'object' || Array.isArray(def)) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMAND_MODULE_UNUSABLE',
         `Command module default export is not a valid command object: ${escapeControls(source)}`
       );
     }

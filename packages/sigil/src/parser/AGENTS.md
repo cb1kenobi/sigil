@@ -1707,6 +1707,100 @@ reported without being one.
   is not a `sigil new` question: the default is the answer. A `PromptError` for
   misuse is the compromise above, which a second class would undo.
 
+### Coded diagnostics for the schema (SIG-903)
+
+SIG-534 gave the signals and the renderer a code, a guide line in `err.message`
+and a section in `docs/errors.md` (see "Coded diagnostics for developer errors"
+in `src/signals/AGENTS.md`, which has the shape and the reasons). This is the
+parser's half: every **invalid declaration found while a schema is built**.
+SIG-602 had already drawn the line the ticket stands on -- a user error is a
+`CLIError` or a `UsageError`, and every invalid declaration is a plain `Error`
+or `TypeError` -- so the sites are the throws that are not either, and the class
+each threw is unchanged. Sixteen codes, listed in `DIAGNOSTICS` as one block
+after the signals' and the renderer's, and a section each at the end of
+`docs/errors.md`.
+
+- **Grouped by what the mistake is, not by where it is raised.** About ninety
+  throw sites became sixteen codes, because a reader looks a code up to learn
+  what to change, and "`hooks` held an array" and "`alias` held a number" are one
+  answer. `SIGIL_DECLARATION_TYPE` is the large one on purpose -- every
+  `Expected <property> to be <a kind>`, whose message already names the property
+  -- and the others are the mistakes with a repair of their own: a contradiction
+  (`path` beside `run`, a counter that collects, a variadic hint), a name or
+  alias a route cannot have, two commands or two files claiming a name, a
+  `commands.json` that is malformed, an option format, an argument, a data type,
+  a default, a settings value, an output format, a command module that could not
+  be used, two defaults, a cycle of defaults, two options sharing a spelling, and
+  a declaration assigned after it was initialized. Two codes that look alike are
+  kept apart because the fix differs: `SIGIL_COMMAND_NAME_INVALID` is a name
+  that is wrong, `SIGIL_COMMAND_NAME_TAKEN` is a name that is right and claimed
+  twice; and `SIGIL_DEFAULT_COMMAND_CONFLICT` is two siblings where
+  `SIGIL_DEFAULT_COMMAND_CYCLE` is one chain.
+- **What stays uncoded, and each is a decision.** Every `UsageError` and
+  `CLIError`, which the helper's type refuses anyway. `parse()` and `main()`
+  checking **their own arguments** -- `Expected parse options to be an object`,
+  `schema to be an object`, `argv to be an array`, `environment option`,
+  `importModule`, an output sink -- are a library function answering its caller,
+  the line "Three kinds of failure" draws, as SIG-534 drew it for
+  `runApp()`'s `quitKey`; the schema's own properties beside them (`name`,
+  `hooks`) are coded. What a **run** does wrong rather than what a schema
+  declares -- a serializer that returns a promise or `null`, a command with
+  `format` that returned nothing, `JSON` refusing a value it would lose, a help
+  hook that asks for the help it is contributing to -- is raised while the app
+  runs and not while the schema is built, and is left for the ticket that reaches
+  help and presentation. `help/sections.ts`'s own checks (`Expected a help
+  section object`, an `args` that is not an array) are the same: it is a hook's
+  declaration, read when help is drawn. A title that reaches `assertSectionTitle()`
+  is coded, though, because that function is shared with an option's `group` and
+  is `SIGIL_DECLARATION_TYPE` for both.
+- **A default is coded where its type refuses it, and `transformValue()` is not.**
+  The question the ticket left was `transformValue()`, which is one function for
+  argv, the environment, config files, the prompts and a string `default`. It
+  keeps no code, because most of those are a user's and a code on a user's value
+  would break the line SIG-602 drew. But `default: 'eight'` on an `int` is the
+  app's declaration being wrong, and it threw the bare `Invalid integer: eight`
+  with nothing to say it was a default -- so `coerceDefault()` in `parse.ts` raises
+  `SIGIL_DEFAULT_INVALID` over it, the sentence kept whole and the original as
+  `cause`, and the same code covers a default outside its `choices`. The message does not name the option, as `checkChoices()`'s does,
+  since `applyFallback()` is handed a declaration whose label differs by kind;
+  the stack and the `cause` say where. A value from argv or the environment is still
+  the `UsageError` it was.
+- **`settings` is one code, whoever handed it over.** `resolveSettings()` reads
+  the schema's `settings` and the call's, and both being "not an object" are the
+  same mistake with the same fix, so both are `SIGIL_SETTINGS_INVALID`, `crashes`
+  among them. The call's is `main()`'s own argument by the rule above and is
+  coded anyway, for the reason a split would be two codes for one sentence.
+- **A coded error that reaches the toolchain reaches it whole.** Nothing in
+  `@ttylabs/cli`'s `src/` compared one of these messages -- what it shares with
+  the runtime is the `*Message()` functions `@ttylabs/sigil/internal/routes`
+  publishes, which are strings and stay strings -- so there was no comparison to
+  move to `code`. Where it prints one, `sigil check` and `sigil build` show the
+  code and the guide line, which is the use of them: an app author is told where
+  the repair is. The two places that fold a runtime message into a sentence of
+  their own (`discover.ts`, a package a key points at) drop the guide line with
+  `oneLine()`, since a diagnostic's newline is escaped and the line would read
+  `\x0ASee node_modules/...` mid-sentence. Its layout knowledge is the regular
+  expression on the guide path, and is the one place that would move with
+  `diagnostic()`'s message.
+- **A test that compares a converted message builds its expectation with
+  `diagnostic()`**, so it fails on the wrong code and the wrong class and not
+  only on the wrong sentence, and holds a message that has been through
+  `escapeControls()` to the same rule with the guide line's own newline
+  excepted: `(?!\nSee \S+$)\p{Cc}`, which still refuses any other control character.
+  `test/parser/diagnostic-sites.ts` provokes each code from a schema through
+  `parse()`, and `test/diagnostics.test.ts` reads it, so a new code is one entry
+  there. `test/parser/diagnostics.test.ts` holds the line: what is coded, what is
+  not, and the cause on a default.
+- **The root entry grew 475 B**, from 28,233 over twenty modules to 28,708 over
+  twenty-one as of this change (`staticGraph()` in `test/dist.test.ts`, both
+  sides built): the 355 B `diagnostic` module, which the parser put on the root
+  entry for the first time, and a code beside each `throw`. The ceiling moved
+  from 28 to 30 KiB, about 1.07x, since the old one was 28,672 against a figure
+  that was already 28,233. No title is in it: the table is imported as a type.
+- **What is left.** Templates, elements, styles and components are SIG-904; the
+  owner path is SIG-902. The help sections, the output-format run-time checks
+  above and the schema's `updates` validation are not on a ticket yet.
+
 ### `:` as a topic separator, a tokenizer alias and nothing more
 
 oclif's default is `my:awesome:command`, and Heroku, Salesforce and dokku all
