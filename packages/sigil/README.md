@@ -3076,7 +3076,8 @@ C1, all of which it drops but the newline and the tab. It also marks a short lis
 of invisible format characters, which a `text` draws as nothing, so two names
 that differ only by one would look identical: the bidi controls (U+061C, U+200E,
 U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-break
-marks (U+200B, U+2060, U+FEFF) and the invisible operators (U+2061 to U+2064).
+marks (U+200B, U+2060, U+FEFF) the invisible operators (U+2061 to U+2064) and the deprecated format controls
+(U+206A to U+206F).
 The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
 variation selectors and U+180E are left alone, so an emoji or a Persian word
 passes unchanged. `keep` names characters to leave alone, such as `'\n\t'` for a

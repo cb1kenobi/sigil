@@ -9,6 +9,17 @@ import { describe, expect, it } from 'vitest';
  */
 
 /**
+ * The invisible format characters `printable()` marks (SIG-484), in order: the
+ * list the tests below hold the set to, written out rather than derived from the
+ * source's own pattern so that an edit to one is a visible edit to the other.
+ */
+const INVISIBLE = [
+  0x061c, 0x200b, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2061, 0x2062,
+  0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f,
+  0xfeff,
+];
+
+/**
  * Renders a string in a text and reads the line back.
  *
  * @param value - The string.
@@ -59,11 +70,7 @@ describe('printable()', () => {
   it('should mark each invisible format character the set names, one for one (SIG-484)', () => {
     // two names differing only by one of these are drawn identically, because
     // none is stored by the grid; marking is what tells them apart
-    const marked = [
-      0x061c, 0x200b, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2061,
-      0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff,
-    ];
-    for (const code of marked) {
+    for (const code of INVISIBLE) {
       const char = String.fromCharCode(code);
       expect(printable(char), code.toString(16)).toBe('\uFFFD');
       expect(printable(`a${char}b`), code.toString(16)).toBe('a\uFFFDb');
@@ -127,10 +134,7 @@ describe('the one set of control characters', () => {
     // of. The invisible format characters (SIG-484) are the one deliberate
     // difference: a text leaves them alone and `printable()` marks them, and the
     // difference is exactly that list, so a code point cannot join it unseen
-    const invisible = [
-      0x061c, 0x200b, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2061,
-      0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff,
-    ].map((code) => code.toString(16));
+    const invisible = INVISIBLE.map((code) => code.toString(16));
     const disagree: string[] = [];
     for (let code = 0; code <= 0x10ffff; code++) {
       if (code === 0x0a) {

@@ -1722,9 +1722,10 @@ const CONTROL = /\p{Cc}/gu;
  * Not `\p{Cf}`: that class holds U+200D, the joiner inside every family emoji,
  * and U+200C, which Persian spells words with, and the variation selectors are
  * not in it but are as much a part of an emoji. What is listed is what a name
- * can hold with nothing to show for it and no script that needs it:
+ * can hold with nothing to show for it and that no word is spelled with:
  *
  * - the bidi controls U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069;
+ * - the deprecated format controls U+206A to U+206F;
  * - the zero-width space and the no-break marks U+200B, U+2060 and U+FEFF;
  * - the invisible operators U+2061 to U+2064, which only mathematics uses.
  *
@@ -1735,10 +1736,10 @@ const CONTROL = /\p{Cc}/gu;
  * format character sits in this source, which `test/sources.test.ts` refuses.
  */
 const INVISIBLE =
-  '\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF';
+  '\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u206F\\uFEFF';
 
 /** Every character `printable()` marks: a control character, or one of {@link INVISIBLE}. */
-const MARKED = new RegExp(`[\\p{Cc}${INVISIBLE}]`, 'gu');
+const MARKED = new RegExp(`[${CONTROL.source}${INVISIBLE}]`, 'gu');
 
 /**
  * Text with every control character, and a narrow set of invisible format
@@ -1755,7 +1756,8 @@ const MARKED = new RegExp(`[\\p{Cc}${INVISIBLE}]`, 'gu');
  * of which a text drops but the newline it splits on and the tab it draws as a
  * space -- which is what `keep` is for. The invisible format characters are the
  * bidi controls (U+202E among them), the zero-width space and the no-break marks
- * (U+200B, U+2060, U+FEFF) and the invisible operators (U+2061 to U+2064): none
+ * (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064) and the
+ * deprecated format controls (U+206A to U+206F): none
  * is drawn, so two names differing only by one look identical, and marking one
  * is what tells them apart. The joiners U+200D and U+200C, which emoji sequences
  * and Persian words need, and the variation selectors, are left alone. A lone
