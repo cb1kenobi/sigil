@@ -35,14 +35,13 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   and bold, dim, italic, underline, inverse, hidden, strikethrough and overline; the
   alternate screen (47, 1047, 1049); the cursor's visibility and `DECSCUSR` shape;
   application cursor and keypad keys; bracketed paste; focus and mouse reporting
-  (9, 1000, 1002, 1003, 1005, 1006); synchronized output (2026); `OSC 0` and `OSC 2`
+  (9, 1000, 1002, 1003, 1005, 1006); alternate scroll (1007); synchronized output (2026); `OSC 0` and `OSC 2`
   titles; `OSC 8` links.
   What a program sends outside that is parsed to its end and ignored, never printed,
   which is what a terminal does with a sequence it does not know and what keeps a
   half-supported program from scribbling its escape codes across the box. Not done,
   and each is a follow-up rather than an oversight: Sixel and other
-  images, `DECCOLM`, double-width lines, `OSC 7` and the colour queries, and the
-  alternate-scroll mode that turns a wheel into arrows.
+  images, `DECCOLM`, double-width lines, and `OSC 7` and the colour queries.
 - **A third reader of SGR, and not a third table.** The root entries record why the
   styler's table in `src/ansi` and the wrapper's in `src/wrap/sgr-state.ts` are two:
   one writes codes for a style, the other reads codes to know what to reopen, and a
@@ -169,19 +168,39 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   release are held to the nearest edge cell, as xterm holds them, rather than dropped.
   Dropping the release left the child with the button down, so vim stayed in its drag
   selection and the next click carried the old drag on.
-- **The cursor is drawn by inverting its cell, and only while the view has the focus.**
-  `onFocusChange` writes a `State` the paint reads, which is what repaints it: a
-  focus is a _state_ of the element and a `raw`'s paint does not follow it, so reading
-  `self.states` in the paint -- the first version -- drew nothing when the focus moved
-  until something else repainted. A hidden cursor is not drawn, and the shape is an
-  underline for an underline and an inverted cell for a block or a bar, since a cell
-  cannot draw half of itself. An underline on a cell that is **already underlined** --
-  a link, or underlined text -- is an inverted cell as well (SIG-834): setting a bit
-  that is set draws nothing, and the cursor was gone. The inversion is flipped and
-  never set, so a bar or a block on an inverted cell is that cell drawn plainly, which
-  is what the same function already did and is pinned by a test of its own. It is not the hardware cursor, which the renderer owns
-  for the whole app. A child that asked to hear about the focus (`1004`) is sent
-  `ESC [ I` and `ESC [ O`.
+- **The cursor is the terminal's own, and only while the view has the focus**
+  (SIG-825). It was drawn by inverting its cell, which never blinked and could not be a
+  bar or an underline across a cell, and which screen readers and IMEs, that follow the
+  hardware cursor, never saw. Now the paint asks for it with `painter.cursor()` -- at the
+  child's cell, with the shape and blink on `emulator.cursor` -- and paints nothing for it,
+  so the cell is drawn as the program wrote it; the backend then moves the terminal's
+  cursor there and shows it (see "A frame may ask for the terminal's own cursor" in
+  `packages/sigil/src/canvas`). Handing it back is the frame that does not ask: the focus
+  leaving, the program hiding the cursor (`?25l`) or the view being scrolled back into
+  history each repaint without the request and the cursor is hidden again. `onFocusChange`
+  writes a `State` the paint reads, which is what repaints it: a focus is a _state_ of
+  the element and a `raw`'s paint does not follow it, so reading `self.states` in the
+  paint -- the first version -- drew nothing when the focus moved until something else
+  repainted. A cursor on the second column of a wide character is asked for on the first.
+  What this gives up: **an overlay drawn over the view does not hide the cursor**, since
+  the request is made when the view paints and what paints after it cannot take it back;
+  a dialog takes the focus, which is what stops it in practice. And **a picture of the
+  frame -- `renderToString()`, a screenshot -- has no cursor in it**, where the inverted cell
+  was part of the cells. Both are the price of the cursor being the terminal's. A child
+  that asked to hear about the focus (`1004`) is sent `ESC [ I` and `ESC [ O`.
+- **Alternate scroll is on unless the program turns it off, and the view sends three
+  arrows a notch** (SIG-828). Mode 1007 turns the wheel into Up and Down on the
+  alternate screen for a program that has not taken the mouse. xterm ships it off, and
+  a pager never sets it, so a view that waited to be asked would leave the wheel dead in
+  `less` and `man` -- the case it exists for. Alacritty, kitty, WezTerm, gnome-terminal and
+  Windows Terminal all have it on, so `modes.alternateScroll` starts `true`, `?1007l` turns
+  it off, a soft reset puts it back, and DECRQM reports it. `TerminalView` does it with
+  `encodeKey()` on a plain Up or Down, so application cursor mode (`ESC O A`) is
+  respected, and `WHEEL_ROWS` times, the count the history scrolls by. Only on the
+  alternate screen -- the main screen's wheel is still the history -- only while
+  `mouse` is `'none'` (a child that tracks the mouse is sent the report, and Shift over
+  it is still the router's selection, not arrows), and only with an `onInput` to send
+  them to. The wheel left and right is nothing.
 
 - **The link table is swept when it grows, and nothing a cell holds is ever moved or
   reused** (SIG-831). A cell holds an index into one table of the links a program has
@@ -441,10 +460,6 @@ interface rather than inventing one. They are written for the surface
 - **The Kitty keyboard protocol's event types and alternate keys (flags 2 and 4)**, which
   need a router that decodes a release and a `Key` that carries the shifted and base-layout
   keys. See "The Kitty keyboard protocol" above.
-- **The hardware cursor, and a blinking one.** The cell is inverted and does not
-  blink; the shape and blink the program asked for are on `emulator.cursor` for a
-  caller that wants more.
 - **Selection over a program that tracks the mouse**, beyond Shift handing the events
   back, and copying from the history.
-- **Alternate scroll**, a wheel turned into arrow keys on the alternate screen.
 - **`@ttylabs/pty`** (SIG-336), against the surface above.

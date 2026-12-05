@@ -26,13 +26,18 @@
 import {
   CURSOR_HOME,
   CURSOR_TOP_LEFT,
+  cursorDown,
+  cursorRight,
   cursorUp,
   ERASE_DOWN,
+  HIDE_CURSOR,
   type LiveClaim,
+  SHOW_CURSOR,
   type Terminal,
   terminal as defaultTerminal,
 } from '../terminal/index.js';
-import type { Painter } from './buffer.js';
+import { cursorStyle, cursorTo } from '../terminal/sequences.js';
+import type { CursorPlacement, Painter } from './buffer.js';
 import { type Canvas, createCanvas } from './index.js';
 
 /**
@@ -219,6 +224,119 @@ export interface FullscreenCanvasOptions {
 }
 
 /**
+ * What the terminal's own cursor was last told, so that a frame writes only the
+ * difference and gives it all back.
+ *
+ * The backend hides the cursor for the whole of its claim, and what asks for it
+ * back is a frame that has a `CursorPlacement`: it is moved there, given the shape
+ * and blink asked for, and shown. It is hidden again by the first frame that does
+ * not ask, and hidden *while* a frame draws, because a cursor left showing runs
+ * across every cell the diff writes. The terminal's own idea of whether the cursor
+ * is hidden is not touched -- it stays as `hideCursor()` left it, so that its
+ * `restore()` still shows the cursor on the way out, however this ended.
+ */
+function createHardwareCursor() {
+  /** The shape and blink as the one code the terminal reads them as. */
+  const styleCode = (want: CursorPlacement): number => {
+    const base = want.shape === 'block' ? 1 : want.shape === 'underline' ? 3 : 5;
+    return want.blink ? base : base + 1;
+  };
+
+  /** Whether the cursor is on screen because a frame asked for it. */
+  let shown = false;
+  /** The DECSCUSR code in effect because a frame asked, `0` being the terminal's own. */
+  let code = 0;
+  /** What the last frame that asked asked for, which a frame that draws nothing is held to. */
+  let placed: CursorPlacement | undefined;
+
+  return {
+    /**
+     * What goes before a frame's cells: the cursor out of the way of the write.
+     *
+     * @param drew - Whether the frame writes anything at all.
+     * @returns The sequence, or an empty string.
+     */
+    lead(drew: boolean): string {
+      if (drew && shown) {
+        shown = false;
+        return HIDE_CURSOR;
+      }
+      return '';
+    },
+
+    /**
+     * What goes after a frame's cells: the cursor where it was asked to be.
+     *
+     * @param want - What the frame asked for, if it did.
+     * @param drew - Whether the frame wrote any cells, which moved the cursor.
+     * @param move - The sequence that goes to a cell, from wherever the backend knows the cursor is.
+     * @returns The sequence, or an empty string.
+     */
+    tail(
+      want: CursorPlacement | undefined,
+      drew: boolean,
+      move: (x: number, y: number) => string
+    ): string {
+      if (want === undefined) {
+        placed = undefined;
+        if (shown) {
+          shown = false;
+          return HIDE_CURSOR;
+        }
+        return '';
+      }
+      if (
+        !drew &&
+        shown &&
+        placed !== undefined &&
+        placed.x === want.x &&
+        placed.y === want.y &&
+        placed.shape === want.shape &&
+        placed.blink === want.blink
+      ) {
+        return '';
+      }
+      let out = move(want.x, want.y);
+      const wanted = styleCode(want);
+      if (wanted !== code) {
+        code = wanted;
+        out += cursorStyle(wanted);
+      }
+      if (!shown) {
+        shown = true;
+        out += SHOW_CURSOR;
+      }
+      placed = { ...want };
+      return out;
+    },
+
+    /**
+     * What puts back what a frame took.
+     *
+     * @param hidBefore - Whether the cursor was hidden by this claim rather than before it:
+     *   in the second case somebody else is hiding it and it goes back hidden, and in the
+     *   first the terminal's `showCursor()` is what shows it.
+     * @returns The sequence, or an empty string.
+     */
+    release(hidBefore: boolean): string {
+      let out = '';
+      if (code !== 0) {
+        code = 0;
+        out += cursorStyle(0);
+      }
+      if (shown) {
+        shown = false;
+        if (!hidBefore) {
+          out += HIDE_CURSOR;
+        }
+      }
+      placed = undefined;
+      return out;
+    },
+  };
+}
+
+/**
  * The shared half of both backends: the live claim, the cursor, and the
  * not-a-terminal fallback.
  *
@@ -229,6 +347,7 @@ export interface FullscreenCanvasOptions {
 function createClaim(terminal: Terminal, onEvict: () => void, above?: (text: string) => void) {
   let claim: LiveClaim | undefined;
   let hidCursor = false;
+  const hardware = createHardwareCursor();
 
   return {
     get active(): boolean {
@@ -263,8 +382,15 @@ function createClaim(terminal: Terminal, onEvict: () => void, above?: (text: str
       return claim !== undefined;
     },
 
+    /** The terminal's own cursor, which a frame may ask to be put somewhere. */
+    cursor: hardware,
+
     /** Lets go of the cursor and the claim, drawing nothing. */
     finish(): void {
+      const given = hardware.release(hidCursor);
+      if (given !== '' && terminal.isTTY && !terminal.closed) {
+        terminal.write(given);
+      }
       if (hidCursor) {
         hidCursor = false;
         terminal.showCursor();
@@ -469,17 +595,35 @@ export function createInlineCanvas(opts: InlineCanvasOptions = {}): CanvasBacken
       }
 
       const result = canvas.present({ full });
+      const drew = result.output !== '';
+      const want = canvas.cells.cursor;
+
+      // the cursor is hidden for the write and put where a frame asked for it
+      // after, moving from where the write left it. A carriage return and a move
+      // right rather than an absolute column, as the diff does: the canvas's left
+      // edge is column one. A first frame writes its reservation of rows even
+      // when it has no cells to write, which moves the cursor as well
+      const moved = drew || !anchored;
+      const hide = claim.cursor.lead(moved);
+      const at = moved ? result.row : row;
+      let landed = at;
+      const place = claim.cursor.tail(want, moved, (x, y) => {
+        landed = y;
+        return (y > at ? cursorDown(y - at) : cursorUp(at - y)) + CURSOR_HOME + cursorRight(x);
+      });
 
       // an unchanged frame with the rows already reserved is nothing to write,
       // and writing the reposition alone would move the cursor off the place
       // this is tracking it
-      if (result.output === '' && anchored) {
+      if (!drew && anchored && place === '') {
         return;
       }
 
-      terminal.write(lead + result.output);
+      // the way back to the top-left is for a diff to start from, and a frame with no
+      // cells to write has nothing starting there: the cursor is already where it was left
+      terminal.write(hide + (moved ? lead : '') + result.output + place);
       anchored = true;
-      row = result.row;
+      row = landed;
     },
 
     render(draw: Draw): void {
@@ -688,14 +832,17 @@ export function createFullscreenCanvas(opts: FullscreenCanvasOptions = {}): Canv
       }
 
       const result = canvas.present({ full });
-      if (result.output === '') {
+      const drew = result.output !== '';
+      const hide = claim.cursor.lead(drew);
+      const place = claim.cursor.tail(canvas.cells.cursor, drew, (x, y) => cursorTo(y, x));
+      if (!drew && place === '') {
         return;
       }
 
       // absolute rather than relative: this backend owns every row, so there is
       // no log above to be careful of and no cursor position to carry between
       // frames
-      terminal.write(CURSOR_TOP_LEFT + result.output);
+      terminal.write(hide + (drew ? CURSOR_TOP_LEFT + result.output : '') + place);
     },
 
     render(draw: Draw): void {

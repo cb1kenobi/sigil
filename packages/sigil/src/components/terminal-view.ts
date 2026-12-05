@@ -83,8 +83,11 @@ export interface TerminalViewProps {
 /** The most rows a view is sized to, which is what an emulator will be built at. */
 const MAX = 1000;
 
-/** How many rows one turn of the wheel scrolls the history by. */
+/** How many rows one turn of the wheel scrolls the history by, or how many arrows it sends. */
 const WHEEL_ROWS = 3;
+
+/** An unmodified key, to give a name to: what the wheel is turned into on the alternate screen. */
+const ARROW = { ctrl: false, meta: false, name: 'up', sequence: '', shift: false } as const;
 
 /**
  * How long a program may hold a frame back with synchronized output, in milliseconds.
@@ -94,21 +97,6 @@ const WHEEL_ROWS = 3;
  * (kitty, WezTerm, foot) do, at about a second.
  */
 const SYNC_TIMEOUT = 1000;
-
-/**
- * What the cursor does to the attributes of the cell it is on, by shape.
- *
- * Inverse is flipped and not set, so the cursor stands out of a cell that is already
- * inverted -- every cell, under reverse video -- instead of vanishing into it. An
- * underline is the same on a cell that is already underlined, a link or underlined
- * text: setting a bit that is set changes nothing and the cursor would vanish into
- * the cell, so that cell is inverted like a block's, which is a change a cell can show.
- */
-function cursorAttrs(shape: 'bar' | 'block' | 'underline', attrs: number): number {
-  return shape === 'underline' && (attrs & ATTR.underline) === 0
-    ? attrs | ATTR.underline
-    : attrs ^ ATTR.inverse;
-}
 
 /**
  * Paints one row of the emulator into the canvas, a run of equal cells at a time.
@@ -173,8 +161,9 @@ function paintRow(
  * repaints for. It asks for 80 columns by 24 rows and takes whatever the layout
  * gives it down to nothing; `flex-grow: 1` is how to have it fill a panel.
  *
- * It is focusable. Its cursor is drawn while it has the focus, in the shape the
- * program asked for, and not while the program has hidden it.
+ * It is focusable. While it has the focus the terminal's own cursor is put where the
+ * program's is, in the shape and blink the program asked for, and not while the
+ * program has hidden it; when the focus leaves, the cursor goes back to the app.
  *
  * @param props - The emulator, and what to do with the person's input.
  * @returns The element: `.sigil-terminal-view`.
@@ -282,6 +271,10 @@ export function TerminalView(props: TerminalViewProps): Element {
           paintRow(painter, emulator, row - offset, box.x, box.y + row, box.width, flip);
         }
 
+        // the terminal's own cursor goes where the child's is, in the shape and blink it
+        // asked for, while this has the focus and the live screen is showing. Nothing is
+        // painted for it: the cell stays as drawn, and a frame that does not ask is a
+        // frame with the cursor hidden, which is how it is handed back
         const cursor = emulator.cursor;
         if (
           offset === 0 &&
@@ -294,11 +287,9 @@ export function TerminalView(props: TerminalViewProps): Element {
           if (line !== undefined && cursor.x < line.width) {
             // on the second column of a wide character it is the character that is marked
             const x = cursor.x > 0 && line.chars[cursor.x] === '' ? cursor.x - 1 : cursor.x;
-            painter.text(box.x + x, box.y + cursor.y, line.chars[x], {
-              attrs: cursorAttrs(cursor.shape, line.attrs[x] ^ flip),
-              bg: line.bg[x],
-              fg: line.fg[x],
-              link: emulator.link(line.link[x]),
+            painter.cursor(box.x + x, box.y + cursor.y, {
+              blink: cursor.blink,
+              shape: cursor.shape,
             });
           }
         }
@@ -442,6 +433,23 @@ export function TerminalView(props: TerminalViewProps): Element {
         event.stop();
         input(data);
       }
+      return;
+    }
+
+    // on the alternate screen the wheel is the arrow keys, when the program has not taken
+    // the mouse and has not turned alternate scroll off. A pager does not take the mouse,
+    // and the arrows are what it scrolls by. Only when there is a child to send them to
+    if (
+      event.kind === 'wheel' &&
+      emulator.altScreen &&
+      emulator.modes.alternateScroll &&
+      emulator.modes.mouse === 'none' &&
+      input !== undefined &&
+      (event.wheel === 'up' || event.wheel === 'down')
+    ) {
+      event.stop();
+      const arrow = encodeKey({ ...ARROW, name: event.wheel }, emulator.modes);
+      input(arrow.repeat(WHEEL_ROWS));
       return;
     }
 

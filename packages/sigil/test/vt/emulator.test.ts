@@ -841,6 +841,18 @@ describe('modes', () => {
     });
   });
 
+  it('should have alternate scroll on until the program turns it off, and on again after a soft reset', () => {
+    const vt = make();
+    expect(vt.modes.alternateScroll).toBe(true);
+    vt.write('\x1b[?1007l');
+    expect(vt.modes.alternateScroll).toBe(false);
+    vt.write('\x1b[?1007h');
+    expect(vt.modes.alternateScroll).toBe(true);
+
+    vt.write('\x1b[?1007l\x1b[!p');
+    expect(vt.modes.alternateScroll).toBe(true);
+  });
+
   it('should record synchronized output, and clear it on a soft reset', () => {
     const vt = make();
     expect(vt.modes.syncOutput).toBe(false);
@@ -941,6 +953,14 @@ describe('what the terminal says back', () => {
     vt.write('\x1b[?2026$p\x1b[?2026h\x1b[?2026$p\x1b[?2026l\x1b[?2026$p');
 
     expect(out).toEqual(['\x1b[?2026;2$y', '\x1b[?2026;1$y', '\x1b[?2026;2$y']);
+  });
+
+  it('should answer a mode query for alternate scroll with what is set', () => {
+    const vt = make();
+    const out = replies(vt);
+    vt.write('\x1b[?1007$p\x1b[?1007l\x1b[?1007$p');
+
+    expect(out).toEqual(['\x1b[?1007;1$y', '\x1b[?1007;2$y']);
   });
 
   it('should answer a mode query with what is true of the modes it implements and 0 for the rest', () => {

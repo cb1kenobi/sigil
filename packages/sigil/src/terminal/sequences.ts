@@ -71,6 +71,34 @@ export function cursorRight(n: number): string {
 }
 
 /**
+ * Moves the cursor to a cell of the screen, counted from zero.
+ *
+ * CUP is one-based, so this adds the one here rather than leaving it to every
+ * caller.
+ *
+ * @param row - The row, from the top.
+ * @param column - The column, from the left.
+ * @returns The sequence.
+ */
+export function cursorTo(row: number, column: number): string {
+  return `${ESC}[${Math.max(0, row) + 1};${Math.max(0, column) + 1}H`;
+}
+
+/**
+ * Sets the shape of the cursor and whether it blinks (DECSCUSR).
+ *
+ * `1` and `2` are a block, `3` and `4` an underline and `5` and `6` a bar, the odd
+ * one blinking and the even one steady. `0` is whatever the terminal's own setting
+ * is, which is what puts back what an app took.
+ *
+ * @param code - Which, from `0` to `6`.
+ * @returns The sequence.
+ */
+export function cursorStyle(code: number): string {
+  return `${ESC}[${code} q`;
+}
+
+/**
  * Moves the cursor to the top-left of the screen.
  *
  * `CURSOR_HOME` is a carriage return, which is the *line's* home; this is the

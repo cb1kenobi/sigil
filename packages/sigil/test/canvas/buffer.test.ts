@@ -524,6 +524,52 @@ describe('Painter', () => {
     expect(table.size).toBe(2);
   });
 
+  describe('cursor', () => {
+    it('should ask for the cursor without painting anything, and keep the last ask', () => {
+      const buffer = new CellBuffer(5, 2);
+      const painter = new Painter(buffer, new StyleTable());
+
+      painter.cursor(1, 0);
+      expect(buffer.cursor).toEqual({ blink: false, shape: 'block', x: 1, y: 0 });
+      painter.cursor(3, 1, { blink: true, shape: 'bar' });
+      expect(buffer.cursor).toEqual({ blink: true, shape: 'bar', x: 3, y: 1 });
+      expect(buffer.toLines()).toEqual(['     ', '     ']);
+    });
+
+    it('should not ask for a cell off the grid or outside the clip', () => {
+      const buffer = new CellBuffer(5, 2);
+      const painter = new Painter(buffer, new StyleTable());
+
+      painter.cursor(5, 0);
+      painter.cursor(0, -1);
+      expect(buffer.cursor).toBeUndefined();
+
+      painter.clip({ height: 1, width: 2, x: 1, y: 0 }, (inner) => {
+        inner.cursor(0, 0);
+        inner.cursor(1, 1);
+        expect(buffer.cursor).toBeUndefined();
+        inner.cursor(2, 0);
+      });
+      expect(buffer.cursor).toMatchObject({ x: 2, y: 0 });
+    });
+
+    it('should be gone from a grid that is resized, since the cell may not be there any more', () => {
+      const buffer = new CellBuffer(5, 3);
+      new Painter(buffer, new StyleTable()).cursor(1, 2);
+      buffer.resize(5, 1);
+
+      expect(buffer.cursor).toBeUndefined();
+    });
+
+    it('should be gone from a grid that is cleared, which is how a frame that does not ask has none', () => {
+      const buffer = new CellBuffer(5, 1);
+      new Painter(buffer, new StyleTable()).cursor(0, 0);
+      buffer.clear();
+
+      expect(buffer.cursor).toBeUndefined();
+    });
+  });
+
   it('should fill with a style', () => {
     const table = new StyleTable();
     const buffer = new CellBuffer(3, 1);

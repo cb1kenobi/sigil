@@ -380,6 +380,44 @@ the entry it belongs to.
   most of ssh, in CI, and in Terminal.app. Images are approximated with half
   blocks instead: two pixels per cell, the top as the foreground and the bottom
   as the background, which is nothing but cells and works everywhere.
+- **A frame may ask for the terminal's own cursor, and the backend is the only thing
+  that moves it** (SIG-825). A backend hides the cursor for the whole of its claim,
+  and nothing could give it back to one element: the text inputs and the prompts draw
+  their own caret by styling a cell, and nothing else had a use for the real one until
+  `TerminalView`, whose child asks for a shape and a blink only a hardware cursor
+  has. So `painter.cursor(x, y, { shape, blink })` records one request on the grid it
+  paints into -- `CellBuffer.cursor`, which `clear()` takes off, so a frame that does
+  not ask has no cursor and **handing it back is not asking**, with no release call
+  to forget. One request holds and the last wins, since there is one focus. A cell
+  off the grid or outside the clip is not asked for, the same question `inside()`
+  answers for a glyph, so a view scrolled out of a panel leaves no cursor showing at
+  the panel's edge. Nothing is painted, which is why a `renderToString()` or a
+  screenshot has no cursor: it is the terminal's, and it is on screen and not in the
+  cells.
+
+  The backend reads `canvas.cells.cursor` after the diff and writes, in the same
+  write: **hide** first when the cursor is showing and the frame writes cells, so it
+  does not run across each of them; the cells; then the move, the shape and **show**.
+  The move is absolute (`CUP`) full screen, and from where the write left the cursor
+  inline, by the same carriage return and move right the diff uses -- the inline
+  `row` is where the cursor _is_ and not where the diff ended, so `done()`, `erase()`
+  and `locate()` all walk from the right place. A frame that wrote nothing and
+  asked for what the last one did writes nothing, which a cursor that blinks on its
+  own is the reason for: a repaint must not restart it. The shape is DECSCUSR
+  (`1` to `6`, blink odd) and is written only when it changes. What the backend
+  does **not** touch is the terminal's own `cursorHidden`: it stays as
+  `hideCursor()` left it, so `restore()` still shows the cursor however the app
+  ended, and what this adds is the one thing `finish()` -- which `restore()` reaches
+  through the eviction of the claim, as it does for a signal -- gives back: a shape
+  other than the terminal's own is reset with `ESC [ 0 SP q`, and a cursor this left
+  showing is hidden again if somebody else had hidden it first, as `hideCursor()`'s
+  return value already says. The cursor is hidden while a frame _draws_, not while something is written above the
+  region: `write()` and a resize erase and write first and the next frame hides it, so it
+  shows at the top-left for that moment. A shape left behind by a process that dies without
+  running `restore()` (`SIGKILL`) is the shell's to reset, as the hidden cursor is.
+  Not a `Terminal` method: the shape is written by the backend and not tracked by the
+  terminal, so a caller using the terminal directly and setting a shape has to put it
+  back itself.
 
 ### A glyph keeps the background under it
 
