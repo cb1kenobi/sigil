@@ -57,6 +57,8 @@ describe('settingsFor()', () => {
     expect(() => ((setting as { value: unknown }).value = 0)).toThrow(TypeError);
     expect(() => ((setting!.value as { value: number }).value = 90)).toThrow(TypeError);
 
+    const [named] = settingsFor('animation-timing-function', 'ease');
+    expect(() => ((named!.value as { points: number[] }).points[0] = 9)).toThrow(TypeError);
     const [easing] = settingsFor('animation-timing-function', 'steps(3, jump-start)');
     expect(() => ((easing!.value as { count: number }).count = 9)).toThrow(TypeError);
     const [watched] = settingsFor('transition-property', 'padding, color');
@@ -88,6 +90,14 @@ describe('settingsFor()', () => {
     expect(applyProps(result, { 'animation-name': 'spin' }).animationName).toBe('spin');
     // the number and its spelling are two keys that agree
     expect(applyProps(result, { width: '5' }).width).toEqual(cells(5));
+  });
+
+  it('should read a value outside the type afresh, so a mutated one is not served as it was', () => {
+    const result = kept();
+    const width = [3];
+    expect(applyProps(result, { width } as never).width).toEqual(cells(3));
+    width[0] = 9;
+    expect(applyProps(result, { width } as never).width).toEqual(cells(9));
   });
 
   it('should read a prop by name as well as by value', () => {

@@ -136,9 +136,18 @@ let settledCount = 0;
  *
  * @param name - A property or shorthand, in either spelling and any case.
  * @param value - The value, as written.
- * @returns One setting per longhand. Frozen: do not write to it.
+ * @returns One setting per longhand. Frozen: do not write to it, except for a
+ * value that is not a string, a number or a boolean, which is outside the type and
+ * is read afresh each time.
  */
 export function settingsFor(name: string, value: boolean | number | string): readonly Setting[] {
+  // a value the type does not allow is read as it is every time, by its string:
+  // an array or an object is keyed by identity, so one mutated in place would be
+  // served as it was
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+    return readSettings(name, String(value));
+  }
+
   let byValue = settled.get(name);
   const hit = byValue?.get(value);
   if (hit) {

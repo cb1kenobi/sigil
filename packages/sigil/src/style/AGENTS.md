@@ -1212,7 +1212,10 @@ toolchain's one reader.
   object. It is, because **they already do**, and that is the whole of the audit.
 
   - **Every parsed value is a primitive or an object that is already shared and
-    already frozen.** A `Length` is `cells()`, `percent()`, `AUTO` or `NONE`,
+    already frozen.** (Review found one exception: the named cubic easings --
+    `ease`, `ease-in`, `ease-out`, `ease-in-out` -- were frozen but shared their
+    `points` tuple with the table, and `Object.freeze` is shallow. They are copied
+    and frozen now, and the immutability test checks `ease`.) A `Length` is `cells()`, `percent()`, `AUTO` or `NONE`,
     all frozen; an `Easing` is interned and frozen; a `transition-property` list is
     interned and frozen; a colour is a number; the rest are numbers, booleans and
     strings. The initial values are the same objects, so every style in the process
@@ -1251,7 +1254,17 @@ toolchain's one reader.
     path the cache exists to make cheap. `SETTINGS_CACHE_LIMIT` is exported for
     the test that asks for the bound.
   - **The freeze is paid on a miss and never on a hit**, so there was nothing to
-    choose between: reading a frozen object costs what reading any other does.
+    choose between: reading a frozen object costs what reading any other does. A
+    miss is dearer than `readSettings()` was, which review measured at 340 to 383
+    ns against 232 to 258 for a `width`, and 859 against 729 for a two-value
+    `padding`; a hit is 8 to 9 ns. So a prop that is a new value every frame, which
+    never hits, pays about 110 to 130 ns a prop for the table, and a tree with
+    more than 1,024 distinct live pairs misses throughout. That is the price of
+    the bound, and it is small against the 950 bytes a hit saves.
+  - **A value outside `boolean | number | string` is not cached.** `setProp()`
+    does not check at runtime, and an array or an object would be keyed by
+    identity, so one mutated in place was served as it had been. It is read afresh,
+    by its string, as it always was.
   - **`readSettings()` still hands back an array of its own.** It is exported from
     `@ttylabs/sigil/style`, so a caller may push to what it returns, and the
     stylesheet parser reads each declaration once, where a table would only be
@@ -1285,10 +1298,11 @@ toolchain's one reader.
   many elements with props -- a theme or scheme change, a sheet swap, a mount --
   at about 1 KB an element, so about 1 MB for the 1,056 elements of `stress`.
 
-  Two tests, in `test/style/settings-cache.test.ts`, each sabotaged: freezing
+  The tests are in `test/style/settings-cache.test.ts`, each sabotaged: freezing
   removed (fails the immutability test), the value left out of the key (fails the
   changed-prop test and the bound test), the key lowercased (fails the changed-prop
-  test on `Spin`/`spin`), the limit removed (fails the bound test).
+  test on `Spin`/`spin`), the limit removed (fails the bound test), the named easing's tuple shared again and
+  the non-primitive guard removed (each fails its own test).
 
 - **The cascade hands back a plain resolved style per element; interning is the
   canvas's business.** That settles the question the ticket left open. A
