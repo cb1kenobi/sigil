@@ -8712,6 +8712,7 @@ input.onMouse((event) => {
   event.wheel; // up down left right, on a wheel event
   event.target; // the element hit, if any
   event.origin; // on a click, the element the press landed on
+  event.paired; // on a mouseup, false when the router saw no press behind it
   event.stop(); // a stopped mousedown suppresses click-to-focus
 });
 ```
@@ -8847,7 +8848,12 @@ Five things about it that are decisions rather than gaps:
   offset says it with `element.moved()`, which marks a repaint and not a layout; one that
   moves its offset together with its text, such as a list that drops its first rows and
   scrolls up by as many, passes `scrollTo(x, y, { carried: true })` so that a selection
-  over text that stayed put is kept. The pickers and prompts that slide a window of
+  over text that stayed put is kept. A layout that pushes a box down with nobody scrolling it
+  -- a sibling above grows -- clears a selection over that box by itself, for a box that clips,
+  scrolls or draws with `raw` and itself moved; text that shifts inside a box that stayed, and
+  plain text a layout shifts, are not watched. A component that
+  works out where its window is while it paints says `element.moved({ painting: true })`, which
+  records the move and asks for no further frame. The pickers and prompts that slide a window of
   rows -- `select`, `autocomplete`, `palette` and the like -- do not say it: they
   rebuild their rows for every key, so the text under a highlight changes with each one
   anyway, and `ListView` is the component to keep on screen while somebody reads. A log

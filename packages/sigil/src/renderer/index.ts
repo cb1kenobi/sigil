@@ -54,6 +54,7 @@ import {
 import { errorHandler as defaultErrorHandler } from '../error-handler.js';
 import type { Capabilities, DetectOptions } from '../input/capabilities.js';
 import type { InputRouter } from '../input/index.js';
+import type { Box } from '../layout/index.js';
 import { handOver } from '../signals/effect.js';
 import { createEffects, type Effects, untrack } from '../signals/index.js';
 import {
@@ -901,7 +902,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     reportOnTimer(error, fromTold);
   }
 
-  const { layoutInto, resized } = createLayoutPass({
+  const { layoutInto, resized, shifted } = createLayoutPass({
     autoHeight,
     autoWidth,
     backend,
@@ -978,25 +979,79 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
    * Whether any box that scrolled overlaps a row the selection covers.
    *
    * Asked of the selection's own runs, which is the one reading of what it covers, and of
-   * the viewport's box as the last frame laid it out -- which is the one the highlight was
-   * painted over. A viewport with no box has never been laid out, so nothing was ever
-   * painted under it.
+   * the viewport's box as the frame being judged has it. For the drain at the top of a frame
+   * that is the last layout's, which is the one the highlight was painted over; for the
+   * look after a paint it is **this** frame's, because that is where the paint left the
+   * viewport -- a viewport that also moved is judged by where it was as well, which is
+   * `shiftedUnderSelection()`'s. A viewport with no box has never been laid out, so nothing
+   * was ever painted under it.
    */
   function scrolledUnderSelection(scrolled: ReadonlySet<Element>, sel: Selection): boolean {
     const runs = selectionRuns(sel, backend.width, backend.height);
     for (const element of scrolled) {
-      const box = element.box;
-      if (!box) {
-        continue;
+      if (element.box && coversRun(runs, element.box, element.clip)) {
+        return true;
       }
-      // the part of the box that is on screen: a viewport inside another one that has
-      // scrolled it out of sight painted nothing under the selection, whatever its box says
-      const clip = element.clip;
-      for (const run of runs) {
-        const cells = { height: 1, width: run.length, x: run.x, y: run.y };
-        if (overlaps(box, cells) && (!clip || overlaps(clip, cells))) {
-          return true;
+    }
+    return false;
+  }
+
+  /**
+   * Clears the selection if a layout moved a viewport under it, and empties what it was told.
+   *
+   * A viewport can move with nobody scrolling it: a sibling above it grows, a pane opens, a
+   * banner pushes the column down. Every cell under the selection then holds other text and
+   * the highlight stays where it was, which is what `scrolled` exists to stop and cannot hear
+   * -- nothing wrote an offset and nothing said `moved()`. `arrange()` is the one place that
+   * knows, because it is where a box is written over the one before it, so it records each
+   * viewport whose origin changed and the box it had; this reads those after the layout.
+   * Where it was **and** where it is are both asked, since text moving off the selection
+   * changes what is under it as much as text moving onto it. A viewport that ended where it
+   * started is skipped, whatever the passes in between did: a frame lays out twice for an
+   * auto-height canvas and again after a layout handler, and a viewport held to the bottom of
+   * one is at another row in the first pass than in the second. A viewport that moved and
+   * overlaps nothing under the selection leaves it alone, so an unrelated sibling growing
+   * costs the selection nothing (SIG-897).
+   *
+   * Always empties, selection or not: the box kept is the last painted one, so an entry left
+   * from a frame with nothing selected would be judged against a selection made since.
+   */
+  function shiftedUnderSelection(): void {
+    if (shifted.size === 0) {
+      return;
+    }
+    if (selected) {
+      const runs = selectionRuns(selected, backend.width, backend.height);
+      for (const [element, was] of shifted) {
+        const now = element.box;
+        // moved in one pass and back in the next: nothing is under the selection that was not
+        if (now && now.x === was.box.x && now.y === was.box.y) {
+          continue;
         }
+        if (coversRun(runs, was.box, was.clip) || (now && coversRun(runs, now, element.clip))) {
+          selected = undefined;
+          break;
+        }
+      }
+    }
+    shifted.clear();
+  }
+
+  /**
+   * Whether a box overlaps a row the selection covers, over the part of it that is on screen.
+   *
+   * The clip is what an ancestor leaves visible: a viewport inside another one that has
+   * scrolled it out of sight painted nothing under the selection, whatever its box says.
+   */
+  function coversRun(
+    runs: readonly { length: number; x: number; y: number }[],
+    box: Box,
+    clip: Box | undefined
+  ): boolean {
+    for (const run of runs) {
+      const cells = { height: 1, width: run.length, x: run.x, y: run.y };
+      if (overlaps(box, cells) && (!clip || overlaps(clip, cells))) {
+        return true;
       }
     }
     return false;
@@ -1193,6 +1248,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
         animate(settleStyles(root, restyler).paint);
         layoutInto();
       });
+      shiftedUnderSelection();
     }
     if (needPaint) {
       backend.render((painter, canvas) => {

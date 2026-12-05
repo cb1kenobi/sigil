@@ -69,6 +69,17 @@ export interface MouseEvent {
   readonly kind: MouseEventKind;
   /** Alt, which xterm calls meta and reports in the same bit. */
   readonly meta: boolean;
+  /**
+   * For a `mouseup`, whether this router saw the press it ends.
+   *
+   * `false` is a **lone** release: one whose press the router never saw, or whose release it
+   * has already delivered -- a press outside the canvas, a terminal that only focused its window
+   * on the click, or the second of two releases for one press. It is the router's own
+   * bookkeeping rather than the tree's, so it is right where the tree is not: an element that
+   * stopped the release of its drag has still ended that press, and the next release is lone.
+   * `undefined` for every other kind, and for an event something other than the router built.
+   */
+  readonly paired?: boolean | undefined;
   readonly shift: boolean;
   /**
    * Stops the event reaching anything further.
@@ -273,6 +284,7 @@ export function createPointer(context: PointerContext): Pointer {
     ctrl: boolean;
     meta: boolean;
     origin?: Element | undefined;
+    paired?: boolean | undefined;
     shift: boolean;
     wheel: WheelDirection | undefined;
     x: number;
@@ -316,6 +328,7 @@ export function createPointer(context: PointerContext): Pointer {
       kind,
       meta: detail.meta,
       origin: detail.origin,
+      paired: detail.paired,
       shift: detail.shift,
       stop(options): void {
         if (current === undefined) {
@@ -631,7 +644,7 @@ export function createPointer(context: PointerContext): Pointer {
         // since both spellings look identical from outside. A component that wants
         // neither stops both, which is discoverable in a way the other way round
         // is not
-        bubble('mouseup', ours ? from : under, detail);
+        bubble('mouseup', ours ? from : under, { ...detail, paired: ours });
 
         // a click is a press and a release on the same thing, and "the same
         // thing" is the nearest box containing both: a press on the text inside a

@@ -2451,6 +2451,15 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   is laid over the cells, so a move said from inside a paint clears the selection in that
   frame. Both are recorded under "The element tree" in `src/element/AGENTS.md`.
 
+  **A layout that moves a viewport clears it too (SIG-897).** Text can also move with nobody
+  scrolling and nobody saying so: a sibling above grows. `arrange()` records each viewport
+  whose origin moved, with the box it had, and the renderer judges that after the layout
+  against the same selection runs; see "A layout moves a viewport and nobody scrolled it" in
+  `src/element/AGENTS.md`. The late look's own box is **this** frame's, which is where a
+  paint left the viewport -- the comment on `scrolledUnderSelection()` used to say it was the
+  last frame's for both callers. Unlike a scroll, a viewport that ended the frame where it began
+  is skipped: two layouts of one frame are the frame's, not a person's wheel.
+
   **Only a box that overlaps the selection clears it.** The test is the viewport's `box`,
   and its `clip` where an ancestor clips it, against the rows `selectionRuns()` says the
   selection covers. A log scrolling in one pane leaves a single-row or block selection in
@@ -2514,7 +2523,8 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   `clear()`, so a click after a lost release copies nothing and an app that cleared the
   selection on purpose is not overridden by text from before. A release the driver never
   heard leaves `pressed` standing, as it always did, and the frame handler goes on reading:
-  a later lone release then copies what a drop took, where it used to copy nothing. **Closed
+  a later lone release would copy what a drop took, where it used to copy nothing -- which the
+  router's `paired` now stops for a release an element stopped (SIG-899, below). **Closed
   where the driver can tell, and recorded where it cannot (SIG-887).** The ticket suggested
   clearing `pressed` when a drop is noticed, and that is refused: a drop noticed and a
   release that follows it is exactly the legitimate case SIG-881 exists for -- the append
@@ -2523,10 +2533,35 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   because both are a release after a drop with a press behind it. What does tell them apart
   is a report that the button is **up**: motion with nothing held (`button` undefined, which
   `MouseOptions.motion` turns on and `1002` does not report) ends the press, so the lone
-  release after it copies nothing (`kept` is reset by the next left press and by `clear()`). Under the default tracking
-  there is no such report, so the limit stands there: the next left press resets it, and the
-  release that is lost is the text area's own. Pinned both ways in
-  `test/renderer/selection.test.ts`. A resize ends the gesture and
+  release after it copies nothing (`kept` is reset by the next left press and by `clear()`).
+
+  **Why the release goes missing, and what removed most of it (SIG-899).** The release the
+  driver never hears is the one an **element stops**: `deliver()` ends the router's walk at a
+  `stop()` that is not `{ router: true }`, and a `TextArea`, a slider and a scroll box's thumb
+  each stop the release of their own drag. The driver heard the press
+  (nothing stops that) and never the release, so `pressed` stayed set. The router had still
+  ended the press -- it deletes it from its own table before it dispatches -- so it is the one
+  that knows the next release is lone, and now says so: `MouseEvent.paired` on a `mouseup`
+  is `false` for a release with no press behind it. The driver copies only where the press it
+  heard is ended by a release the router says is paired (`pressed && paired !== false`), and a
+  lone release ends the press without copying. That is the router's bookkeeping used where the
+  driver's was stale, and it needs no change to any component: the components were left
+  stopping their own releases, because `stop({ router: true })` on each would have put every
+  drag in front of every router handler, and a selection would then begin over a text area's
+  own selecting. The release after a **noticed** drop still copies, since it is paired.
+  `paired` is absent on an event something other than the router built, and the driver reads
+  absent as paired, so a test double that never says is not made lone.
+
+  **What is left, recorded.** A release the **terminal** never sent -- the button let go
+  outside the window, over the terminal's own scrollbar, or by a terminal that does not report
+  a release over a split -- never reaches the router either, so the router's table holds the
+  press as well and the next release arrives paired: under `1002` tracking nothing says the
+  button is up, and that lone release copies what the drag last showed. The next left press
+  resets it, as it did. Motion with nothing held, where `MouseOptions.motion` is on, still
+  ends the press. It is not closed because there is no report to close it with; the choice
+  was between this and giving up SIG-881's copy-after-drop. Pinned both ways in
+  `test/renderer/selection.test.ts`, `test/renderer/mouse.test.ts` and
+  `test/input/mouse-router.test.ts`. A resize ends the gesture and
   copies nothing, as it did: the grid the text was read from is gone. `handle.copy()` is
   unchanged and still reads what is selected now, so after a drop it copies nothing --
   `kept` belongs to the release.

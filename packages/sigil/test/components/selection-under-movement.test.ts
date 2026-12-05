@@ -4,12 +4,13 @@ import { ListView } from '../../src/components/list-view.js';
 import { createPager } from '../../src/components/pager.js';
 import { TerminalView } from '../../src/components/terminal-view.js';
 import { TextArea } from '../../src/components/text-area.js';
-import { box, type Element } from '../../src/element/index.js';
+import { box, type Element, text } from '../../src/element/index.js';
 import type { KeyEvent, MouseEvent } from '../../src/input/index.js';
 import { render } from '../../src/renderer/index.js';
 import { createEffects, flush, State } from '../../src/signals/index.js';
 import type { Terminal } from '../../src/terminal/index.js';
 import { createEmulator } from '../../src/vt/emulator.js';
+import { setup } from './helpers.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -37,6 +38,7 @@ function mount(make: () => Element, width = 20, height = 6) {
     width,
     write: () => true,
   } as unknown as Terminal;
+  let paints = 0;
   const backend = {
     active: true,
     canvas,
@@ -45,6 +47,7 @@ function mount(make: () => Element, width = 20, height = 6) {
     isLive: true,
     present() {},
     render(draw: (painter: never, canvas: never) => void) {
+      paints++;
       canvas.paint(draw as never);
     },
     resize() {},
@@ -63,6 +66,22 @@ function mount(make: () => Element, width = 20, height = 6) {
   view.frame();
   return {
     host,
+    /**
+     * Runs frames until one paints nothing, and says how many painted.
+     *
+     * What a key causes: the frame it asked for and any the paint asked for after it.
+     */
+    paintsUntilQuiet(): number {
+      const before = paints;
+      for (let guard = 0; guard < 10; guard++) {
+        const at = paints;
+        view.frame();
+        if (paints === at) {
+          break;
+        }
+      }
+      return paints - before;
+    },
     /** Selects from one cell to another, and paints the frame that shows it. */
     select(from: [number, number], to: [number, number]) {
       view.setSelection(createSelection({ x: from[0], y: from[1] }, { x: to[0], y: to[1] }));
@@ -420,6 +439,272 @@ describe('a selection over a text area scrolled sideways', () => {
     m.view.frame();
 
     expect(m.selected).toBe('11111');
+  });
+});
+
+describe('the frames a text area page key causes', () => {
+  const value = lines(30, 'row ').join('\n');
+
+  it('should be one, however far the view moved (SIG-898)', () => {
+    const m = mount(() =>
+      TextArea({ caret: { col: 0, line: 0 }, props: { height: 5, width: 20 }, value })
+    );
+    m.paintsUntilQuiet();
+    m.select([0, 1], [4, 2]);
+
+    press(m.host, 'pagedown');
+
+    expect(m.paintsUntilQuiet(), 'the move found at paint asked for a frame of its own').toBe(1);
+    expect(m.selected, 'and the selection still heard it').toBeUndefined();
+  });
+});
+
+describe('a selection over a viewport that a layout moved without scrolling it', () => {
+  /**
+   * Two clipping boxes in a column with a spacer above each, so either can be pushed down.
+   *
+   * A clipping box is a viewport to the renderer, and nothing here scrolls one.
+   */
+  function stacked() {
+    let above!: Element;
+    let between!: Element;
+    const pane = (...rows: string[]) =>
+      box(
+        { 'flex-direction': 'column', height: rows.length, overflow: 'hidden' },
+        ...rows.map((row) => text(row))
+      );
+    const m = mount(
+      () =>
+        box(
+          { 'flex-direction': 'column' },
+          (above = box({ height: 0 })),
+          pane('alpha', 'beta'),
+          (between = box({ height: 0 })),
+          pane('gamma', 'delta')
+        ),
+      20,
+      8
+    );
+    return { above, between, m };
+  }
+
+  it('should drop the selection when a sibling above grows and pushes the viewport down', () => {
+    const { above, m } = stacked();
+    m.select([0, 0], [4, 1]);
+    expect(m.selected).toBe('alpha\nbeta');
+
+    above.setProp('height', 2);
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when a viewport moves onto the cells it covers', () => {
+    // the selection is over the blank rows above, and the pane arrives under it
+    const { above, m } = stacked();
+    above.setProp('height', 3);
+    m.view.frame();
+    m.select([0, 0], [4, 1]);
+    expect(m.selected).toBeDefined();
+
+    above.setProp('height', 0);
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should keep the selection when an unrelated sibling grows and moves another viewport', () => {
+    const { between, m } = stacked();
+    m.select([0, 0], [4, 1]);
+
+    between.setProp('height', 2);
+    m.view.frame();
+
+    expect(m.selected).toBe('alpha\nbeta');
+  });
+
+  it('should keep the selection when a layout moves nothing', () => {
+    const { above, m } = stacked();
+    m.select([0, 0], [4, 1]);
+
+    above.setProp('height', 0);
+    above.setProp('width', 3);
+    m.view.frame();
+
+    expect(m.selected).toBe('alpha\nbeta');
+  });
+});
+
+describe('a selection over a viewport that left the clip of its ancestor', () => {
+  it('should drop the selection when the viewport moved out of view as the clip shrank', () => {
+    // judged by the clip it had: this frame's clip hides the cells it left, which is the point
+    let outer!: Element;
+    const m = mount(
+      () =>
+        box(
+          { 'flex-direction': 'column' },
+          (outer = box(
+            {
+              'flex-direction': 'column',
+              height: 6,
+              'justify-content': 'flex-end',
+              overflow: 'hidden',
+            },
+            box(
+              { 'flex-direction': 'column', height: 2, overflow: 'hidden' },
+              text('alpha'),
+              text('beta')
+            )
+          )),
+          text('below1'),
+          text('below2')
+        ),
+      20,
+      10
+    );
+    m.select([0, 4], [4, 5]);
+    expect(m.selected).toBe('alpha\nbeta');
+
+    outer.setProp('height', 4);
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+});
+
+describe('a selection over a viewport that one frame moved and moved back', () => {
+  it('should be kept when a layout handler undoes the move in the second layout', () => {
+    let header!: Element;
+    let footer!: Element;
+    let viewport!: Element;
+    /** Where the viewport was after each layout of a frame. */
+    const seen: (number | undefined)[] = [];
+    const m = mount(
+      () => {
+        const root = box(
+          { 'flex-direction': 'column' },
+          (header = box({ height: 1 }, text('head'))),
+          (footer = box({ height: 2 }, text('status'))),
+          (viewport = box(
+            { 'flex-direction': 'column', height: 2, overflow: 'hidden' },
+            text('alpha'),
+            text('beta')
+          ))
+        );
+        // header and footer share three rows: what the header takes, the footer gives back
+        root.onLayout = () => {
+          seen.push(viewport.box?.y);
+          const want = 3 - (header.box?.height ?? 0);
+          if (footer.box && footer.box.height !== want) {
+            footer.setProp('height', want);
+            return true;
+          }
+          return false;
+        };
+        return root;
+      },
+      20,
+      8
+    );
+    m.select([0, 3], [3, 4]);
+    expect(m.selected).toBe('alpha\nbeta');
+
+    seen.length = 0;
+    header.setProp('height', 2);
+    m.view.frame();
+
+    expect(seen, 'down a row in the first layout, back in the second').toEqual([4, 3]);
+    expect(m.selected).toBe('alpha\nbeta');
+  });
+
+  it('should be kept in an auto-height canvas, which lays out twice on every frame', () => {
+    // the first box is one row tall and its content overflows to four, unclipped, so every layout
+    // measures two rows, arranges, finds four used and arranges again: a viewport held to the
+    // bottom is at row 1 in the first pass and back at row 3 in the second
+    const { terminal } = setup({ columns: 40 });
+    let viewport!: Element;
+    const view = render(
+      () =>
+        box(
+          { 'flex-direction': 'column', 'justify-content': 'flex-end' },
+          box(
+            { height: 1, width: 6 },
+            box(
+              { 'flex-direction': 'column', 'flex-shrink': 0 },
+              text('r1'),
+              text('r2'),
+              text('r3'),
+              text('r4')
+            )
+          ),
+          (viewport = box(
+            { 'flex-direction': 'column', height: 1, overflow: 'hidden', width: 10 },
+            text('alpha')
+          ))
+        ),
+      { effects, frameMs: 0, terminal }
+    );
+    view.frame();
+    expect(viewport.box?.y).toBe(3);
+    view.setSelection(createSelection({ x: 0, y: 3 }, { x: 4, y: 3 }));
+    view.frame();
+    expect(view.selectionText()).toBe('alpha');
+
+    // any layout at all: a width the viewport's text still fits
+    viewport.setProp('width', 11);
+    view.frame();
+
+    expect(view.selection).toBeDefined();
+    expect(view.selectionText()).toBe('alpha');
+    view.dispose();
+  });
+});
+
+describe('a selection over a viewport whose clip shrank in an earlier layout of the frame', () => {
+  it('should drop the selection when a handler then moves the viewport out from under it', () => {
+    // the first pass narrows the ancestor's clip and leaves the viewport where it was; the
+    // second moves it. It is judged by the clip the paint drew, which the first pass wrote over
+    let outer!: Element;
+    let spacer!: Element;
+    let armed = false;
+    const m = mount(
+      () => {
+        const root = box(
+          { 'flex-direction': 'column' },
+          (outer = box(
+            { 'flex-direction': 'column', height: 6, overflow: 'hidden' },
+            (spacer = box({ height: 4, 'flex-shrink': 0 })),
+            box(
+              { 'flex-direction': 'column', height: 2, 'flex-shrink': 0, overflow: 'hidden' },
+              text('alpha'),
+              text('beta')
+            )
+          )),
+          text('below1'),
+          text('below2'),
+          text('below3')
+        );
+        root.onLayout = () => {
+          if (armed) {
+            armed = false;
+            spacer.setProp('height', 5);
+            return true;
+          }
+          return false;
+        };
+        return root;
+      },
+      20,
+      10
+    );
+    m.select([0, 4], [3, 5]);
+    expect(m.selected).toBe('alpha\nbeta');
+
+    outer.setProp('height', 4);
+    armed = true;
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
   });
 });
 

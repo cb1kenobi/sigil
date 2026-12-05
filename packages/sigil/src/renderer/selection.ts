@@ -327,7 +327,11 @@ export function enableSelection(
       pressed = false;
     }
     if (event.kind === 'mouseup' && event.button === 'left') {
-      const ended = pressed;
+      // a release the router says has no press behind it is not the end of the one this driver
+      // heard begin. An element stops the release of its own drag -- a text area, a slider -- and
+      // the router has ended that press all the same, so the next release is lone and arrives
+      // with `paired: false` while `pressed` is still standing here (SIG-899)
+      const ended = pressed && event.paired !== false;
       const text = kept;
       pressed = false;
       if (copyOnRelease && ended && !event.shift) {

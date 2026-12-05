@@ -1108,6 +1108,39 @@ describe('a selection under a scroll box that scrolls', () => {
       expect(m.h.out).toEqual([]);
     });
 
+    it('should copy nothing for a lone release the router says has no press behind it (SIG-899)', () => {
+      // a press the router saw ended when an element stopped its release, which never reached the
+      // driver: the next release is lone, and the router is the one that knows
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+
+      m.input.mouse({ kind: 'mouseup', paired: false, x: 6, y: 3 });
+
+      expect(m.h.out).toEqual([]);
+    });
+
+    it('should copy for the release the router says ends the press it saw', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+
+      m.input.mouse({ kind: 'mouseup', paired: true, x: 4, y: 2 });
+
+      expect(m.h.out).toEqual([osc('row 0\nrow 1')]);
+    });
+
+    it('should copy nothing for a second lone release either', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.turn();
+      m.input.mouse({ kind: 'mouseup', paired: false, x: 6, y: 3 });
+
+      m.input.mouse({ kind: 'mouseup', x: 6, y: 3 });
+
+      expect(m.h.out).toEqual([]);
+    });
+
     it('should still copy for a release that follows motion the held button made', () => {
       const m = scrolling({ copyOnRelease: true });
       drag(m, [0, 1], [4, 2]);

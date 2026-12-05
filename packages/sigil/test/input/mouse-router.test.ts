@@ -581,6 +581,79 @@ describe('a click', () => {
   });
 });
 
+describe('whether a release ends a press the router saw', () => {
+  /** What the router's own handler hears for each release, in order. */
+  function heard(feed: (chunk: string) => void, root: Element, terminal: Terminal) {
+    const paired: (boolean | undefined)[] = [];
+    const input = createInput({ mouse: { surface: surface() }, root, terminal });
+    input.onMouse((event) => {
+      if (event.kind === 'mouseup') {
+        paired.push(event.paired);
+      }
+    });
+    return { feed, paired };
+  }
+
+  it('should say so for the release of a press it saw', () => {
+    const { feed, terminal } = harness();
+    const { root } = tree();
+    const h = heard(feed, root, terminal);
+
+    feed(press(1, 1));
+    feed(release(1, 1));
+
+    expect(h.paired).toEqual([true]);
+  });
+
+  it('should say a release with no press behind it is lone', () => {
+    const { feed, terminal } = harness();
+    const { root } = tree();
+    const h = heard(feed, root, terminal);
+
+    feed(release(1, 1));
+
+    expect(h.paired).toEqual([false]);
+  });
+
+  it('should call the release after one an element stopped lone, which is how a lost one shows', () => {
+    // the stopped release never reached a router handler, and it still ended the press: the
+    // router's own record says so where nothing the handler heard could (SIG-899)
+    const { feed, terminal } = harness();
+    const { left, root } = tree();
+    let swallowing = true;
+    left.onMouse = (event) => {
+      if (swallowing && event.kind === 'mouseup') {
+        event.stop();
+      }
+    };
+    const h = heard(feed, root, terminal);
+
+    feed(press(1, 1));
+    feed(release(1, 1));
+    expect(h.paired, 'the stopped release is not heard').toEqual([]);
+
+    swallowing = false;
+    feed(release(1, 1));
+    expect(h.paired).toEqual([false]);
+  });
+
+  it('should leave every other kind unsaid', () => {
+    const { feed, terminal } = harness();
+    const { root } = tree();
+    const kinds: (boolean | undefined)[] = [];
+    createInput({ mouse: { surface: surface() }, root, terminal }).onMouse((event) => {
+      if (event.kind !== 'mouseup') {
+        kinds.push(event.paired);
+      }
+    });
+
+    feed(press(1, 1));
+    feed(drag(2, 1));
+
+    expect(kinds).toEqual([undefined, undefined]);
+  });
+});
+
 describe('the capture', () => {
   it('should send a drag to whatever the press landed on, wherever it went', () => {
     // without it a drag that wandered off the region would never be told it ended:

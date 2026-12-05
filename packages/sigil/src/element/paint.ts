@@ -165,6 +165,20 @@ function scrollableRegion(
   return union(base, unshifted);
 }
 
+/** Whether two clips are the same rectangle, where `undefined` is no clip. */
+function sameBox(a: Box | undefined, b: Box | undefined): boolean {
+  return (
+    a === b ||
+    (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
+  );
+}
+
+/** Where a viewport was before a layout moved it. */
+export interface Placed {
+  readonly box: Box;
+  readonly clip: Box | undefined;
+}
+
 /**
  * Lays a tree out and writes every box back onto the element it belongs to.
  *
@@ -198,9 +212,25 @@ function scrollableRegion(
  *   second pass agreeing with it; a set rather than a list so that the two cannot
  *   dispatch one element twice. Clearing is the caller's, once, before the layout
  *   it is asking about.
+ * @param shifted - Collects every **viewport** whose box moved on screen, keyed to the box and
+ *   the clip it had before this frame's first layout that changed either -- the clip because a viewport
+ *   that leaves from under a selection inside an ancestor that has since shrunk is judged by
+ *   what was visible then, not now. A viewport is an element that clips, carries a
+ *   scroll offset, or is a `raw` that draws its own window: the ones whose text a selection
+ *   can be over and which a layout can move with nobody having scrolled them (SIG-897). The
+ *   box kept is the **first** one seen, `set` only where there is none, because a caller
+ *   that lays out twice in a frame would otherwise keep the first pass's answer as the
+ *   place the second one started. **Added to** and never cleared here, for that reason; the
+ *   reader empties it once it has judged. A box with no earlier box is new and moved from
+ *   nowhere. Only the origin and the clip are compared: a size that changed moved no text on its own row.
  * @returns The laid-out tree, for anything that wants it directly.
  */
-export function arrange(root: Element, opts: LayoutOptions, resized?: Set<Element>): LayoutResult {
+export function arrange(
+  root: Element,
+  opts: LayoutOptions,
+  resized?: Set<Element>,
+  shifted?: Map<Element, Placed>
+): LayoutResult {
   const result = layoutTree(root, opts);
 
   const walk = (element: Element, node: LayoutResult, clip: Box | undefined): Box => {
@@ -230,13 +260,26 @@ export function arrange(root: Element, opts: LayoutOptions, resized?: Set<Elemen
       }
     }
 
+    // what this element clips *for* is the clip its children are subject to,
+    // which is this one narrowed by its padding box where its `overflow` asks
+    const clipping = clipsContent(element.style);
+
+    const was = element.box;
+    if (
+      shifted &&
+      was &&
+      (clipping || element.scroll !== undefined || element.type === 'raw') &&
+      !shifted.has(element) &&
+      // the origin, or the clip that decides how much of it was visible: a pass that only
+      // shrinks an ancestor's clip must leave the entry the next pass's move will be judged by
+      (was.x !== node.box.x || was.y !== node.box.y || !sameBox(element.clip, clip))
+    ) {
+      shifted.set(element, { box: was, clip: element.clip });
+    }
     element.box = node.box;
     element.content = node.content;
     element.clip = clip;
 
-    // what this element clips *for* is the clip its children are subject to,
-    // which is this one narrowed by its padding box where its `overflow` asks
-    const clipping = clipsContent(element.style);
     const inner = clipping ? intersect(clip, paddingBox(node.box, element.style)) : clip;
 
     let extent = node.box;

@@ -252,4 +252,49 @@ describe('selection over a rendered tree', () => {
     input.stop();
     view.dispose();
   });
+
+  it('should copy nothing for a lone release after a drag whose own release an element stopped', async () => {
+    // SIG-899, end to end: the first release is swallowed by the element under the pointer, so the
+    // driver never hears it and keeps its press, and the text kept from the drag is for a
+    // selection that was dropped. The release that follows has no press behind it, and it is the
+    // router that says so -- under the default tracking nothing reports the button up
+    const h = harness();
+    const backend = createInlineCanvas({ height: 2, terminal: h.terminal, width: 12 });
+    const first = text('hello world');
+    const view = render(() => box({ 'flex-direction': 'column' }, first, text('second line')), {
+      backend,
+      colorLevel: 3,
+      terminal: h.terminal,
+    });
+    first.onMouse = (event) => {
+      if (event.kind === 'mouseup') {
+        event.stop();
+      }
+    };
+
+    const input = createInput({
+      mouse: { surface: view.backend },
+      root: view.root,
+      terminal: h.terminal,
+    });
+    enableSelection(view, input, { copyOnRelease: true });
+    answerCursor(h);
+    await flush();
+
+    h.feed(`${ESC}[<0;1;1M`);
+    h.feed(`${ESC}[<32;6;1M`);
+    view.frame();
+    // what a scroll under it does, as far as the driver can see
+    view.setSelection(undefined);
+    view.frame();
+    // swallowed, and then one with nothing behind it
+    h.feed(`${ESC}[<0;6;1m`);
+    expect(h.screen.clipboard, 'the stopped release copied nothing').toEqual([]);
+    // on the row below, since the first one's element would stop this one as well
+    h.feed(`${ESC}[<0;6;2m`);
+
+    expect(h.screen.clipboard).toEqual([]);
+    input.stop();
+    view.dispose();
+  });
 });

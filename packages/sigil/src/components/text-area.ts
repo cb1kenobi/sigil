@@ -622,7 +622,8 @@ export function TextArea(props: TextAreaProps = {}): Element {
   function land(): void {
     const now = { left, top };
     if (settled !== undefined && (settled.left !== left || settled.top !== top)) {
-      textLayer.moved();
+      // inside the paint that drew it, so a frame asked for would draw what this one did
+      textLayer.moved({ painting: true });
     }
     settled = now;
     // what is on screen, for whoever reads the element: written silently, because the
