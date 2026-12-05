@@ -195,6 +195,9 @@ not "fix" them. The full list is
   parser rejects about argv is a `UsageError`, a `CLIError` with a `code` such as
   `missing-option`, which exits 2; throw one yourself for a bad invocation your
   own code finds. Test for either with `instanceof`, not the message.
+- **A Node system error is printed the same way**: `ENOENT` or `EACCES` out of
+  a file read on the user's path is its message with no stack, escaped, exit 1.
+  An error with a `code` but no `syscall`, or one wrapping a system error, is not.
 - **Anything else thrown is a crash**, and is not for the user to read: from
   source `main()` prints the stack, and a built app prints one generic line, so a
   plain `Error` you meant as a message is hidden once built. `settings.crashes`

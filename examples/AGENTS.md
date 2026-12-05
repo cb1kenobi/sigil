@@ -2185,11 +2185,7 @@ layout places as well -- and it held without a change to `Repl`.
   `acme-assets` in the test comes from: `should copy what a drag selects over OSC 52, and go on
   scrolling with the wheel`, `should copy a rectangle with alt held, and nothing for a click`
   and `should leave the header and the help pane out of what a drag copies`, with the entry
-  test per entry. The F1 help dialog is the one place a drag does nothing: `Modal`'s
-  backdrop stops every mouse event but a press inside the panel, so the router's handlers never
-  hear the move or the release (probed: the selection stays unset and nothing is copied), and a
-  reader cannot copy the help under `--mouse`. That is the modal's rule and a framework change to
-  lift, so it is recorded here as a limit. The pane's `selectable={false}` is about its text: its
+  test per entry. A drag over the F1 help dialog copies too (SIG-876), which `Modal` used to refuse: its backdrop now lets the router hear a drag that began in the panel. `should copy what a drag selects over the help behind F1` is the test. The pane's `selectable={false}` is about its text: its
   border is a box's and is copied with a drag that crosses it, which the framework does on
   purpose. A release only copies when an unshifted press began it, so a stray release does not
   put an older selection on the clipboard again.
@@ -2210,10 +2206,19 @@ layout places as well -- and it held without a change to `Repl`.
   and closing and opening it again is the way to a new one. Below about 30 columns
   `helpView()` cuts a line rather than wrapping it, which is its behaviour at a width that
   small and not this example's.
-  The height is still 12 rows and is **not** the screen's: it was not asked for. Tests
-  are under `the help behind F1` in `test/app.test.ts`: the dialog's width read off its
-  border at 44, 60 and 80 columns, text that is cut at 44 with the old fixed width, and
-  the limit at 160.
+  **The height is read the same way (SIG-877).** It was a scroll box of 12 rows whatever the
+  screen was, so the dialog did not fit a terminal of 16 rows and left most of a tall one
+  unused. `helpHeight()` takes `app.terminal.height` when F1 is pressed and returns the rows
+  the dialog leaves once its own five are taken -- the two borders, the title, the blank row
+  above the buttons and the buttons, measured off the drawn dialog -- between
+  `HELP_MIN_HEIGHT` (4) and `HELP_MAX_HEIGHT` (30), so the dialog fills a terminal of 9 to 35
+  rows and stops at 35 on a taller one, because help is read and not scanned. Read once and
+  not followed, like the width: a terminal resized under an open dialog leaves it as it was,
+  and closing and opening it again is the way to a new one. Below 9 rows the dialog is
+  taller than the screen, which is the minimum's doing and not a measure of anything. Tests are under `the help behind F1` in
+  `test/app.test.ts`: the dialog's width read off its border at 44, 60 and 80 columns, text
+  that is cut at 44 with the old fixed width, the limit at 160, and the height read off the
+  same border at 16, 24, 34 and 74 rows.
 
 - **Not done:** the transcript is not selectable as text beyond the terminal's own (which is
   what `--mouse` costs); and the output formats are `--json` alone, since `yaml` and `csv`

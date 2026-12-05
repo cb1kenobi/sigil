@@ -2833,6 +2833,46 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   paint. It subscribes to `Renderer.onDispose()` last, so one wired over a
   renderer that has already gone takes nothing at all, and `stop()` unsubscribes.
 
+- **A drag inside an open modal selects, because a stop can end the tree and leave the
+  router to hear it.** SIG-876. The modal's backdrop ends every mouse event but a press
+  inside the panel, so the selection -- a router `onMouse()` handler, which runs only for
+  what the tree did not stop -- saw the press and set an anchor and then never heard the
+  move or the release: a help dialog was the one thing on screen a reader could not copy.
+  `event.stop({ router: true })` is the narrow change: it ends the walk of the tree, so the
+  root and everything above the stopper hear nothing, and the router's own handlers still
+  run. `stopped` reads `true` to them, and a router handler that calls `stop()` stops the
+  ones after it as it always did. The modal uses it for a left `mousemove` and `mouseup`
+  whose target is not the backdrop, which is the capture saying the press began inside the
+  panel: a drag that began on the backdrop has the backdrop as its target and is stopped
+  outright, so it selects nothing and a pointer moving with nothing held reaches nobody.
+  What the router hears is a drag the root cannot see, which is a wider leak than the press
+  alone and a narrower one than letting the events bubble: the press already reached the
+  root, because stopping it would suppress click-to-focus. Any router `onMouse()` handler
+  hears the drag as well as the selection, which is what a router handler is. Covered by
+  `should let a drag that began in the panel reach the router` and its neighbours in
+  `test/components/modal.test.ts`, and `stopping the tree and not the router` in
+  `test/input/mouse-router.test.ts`. Two limits, recorded rather than closed: the target
+  is the capture's, so it names the panel only for a press the router saw -- a left-held
+  move whose press was off the canvas or predates tracking is the same one a drag outside a
+  modal already is; and `stop({ router: true })` on a `mousedown` still suppresses
+  click-to-focus, and the first stop in a handler wins.
+
+  **A drag that ends on the backdrop is not a click outside** (SIG-880). The release is
+  still a click on the backdrop, because a click goes to the nearest box holding the press
+  and the release, and a `closeOnClickOutside` modal used to close on it: someone
+  selecting text who overshot the edge lost the dialog. A click now carries
+  `MouseEvent.origin`, the element the press landed on (the capture's target, set only
+  on a `click`), and the backdrop closes only when it is the backdrop itself. A first
+  attempt had the backdrop remember the last press it heard; it was dropped because a
+  child that stops the press and the release -- a scrollbar thumb -- hides both from the
+  backdrop, so a stale claim from an aborted backdrop press closed the modal on a later
+  drag out of the panel. Reading it off the click needs no state to go stale. The limit: a
+  press that began on the backdrop and is released on the panel is still a click on the
+  backdrop and still closes, since the click names no release. Covered by `should leave
+  the modal open when a drag that began in the panel is released on the backdrop`, its
+  neighbours in `test/components/modal.test.ts` and `should say where the press
+  landed` in `test/input/mouse-router.test.ts`.
+
 ### Describing a binding
 
 - **A description is read by a listing and by nothing in dispatch.**

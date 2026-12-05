@@ -36,7 +36,8 @@ cjs src/index.ts [ 'a', 'b' ] true
 `main()` reads `process.argv`, matches a command, validates, and runs it — or
 runs a `run` on the schema itself, where the app has no subcommands. A failure
 you report on purpose becomes a message on stderr and a non-zero exit code,
-never a stack trace, because the caller is a bin script. A crash is printed by
+never a stack trace, because the caller is a bin script, and so is a file system
+error such as `ENOENT`. A crash is printed by
 how the app runs: [the three kinds of failure](#clierror-and-usageerror) are
 below.
 
@@ -213,8 +214,8 @@ Three things go wrong and they are not the same. The user ran the program
 wrongly. The program refuses to do something, on purpose, and says why. Or the
 program is broken. The error handler tells them apart by asking one question of
 what was thrown: **is it a `CLIError`?** If it is, the message is for the person
-running the program and is printed alone, with no stack. If it is not, it is a
-crash.
+running the program and is printed alone, with no stack. A Node system error
+(`ENOENT`, `EACCES`) is printed the same way. If it is neither, it is a crash.
 
 ```js
 import { CLIError } from '@ttylabs/sigil';
@@ -265,8 +266,8 @@ for non-zero is unaffected.
 
 #### A crash
 
-Anything that is not a `CLIError` is a crash: a `TypeError` out of `run()`, an
-invalid schema, a plain `throw new Error()`. What it prints depends on how the
+Anything that is not a `CLIError` or a Node system error is a crash: a `TypeError`
+out of `run()`, an invalid schema, a plain `throw new Error()`. What it prints depends on how the
 app runs, and `settings.crashes` is the knob:
 
 - **From source** (unset, or `'stack'`), the real error with its real name and
@@ -289,8 +290,13 @@ threw, and a serialized error (`--json`) carries the generic message and no
 `name` in the built form.
 
 A Node system error that escapes a `run()` -- `EACCES` on a path the user named,
-`ENOENT` -- is a crash as well: catch it where you know what the user was doing,
-and rethrow it as a `CLIError` that says so.
+`ENOENT` -- is **not** a crash: it is what the environment refused (a file, a spawn, a connection), so it is printed
+as its message alone, with no stack, from source and built, and exits 1. The message
+is escaped, since it quotes the user's path. A system error is an `Error` with a
+string `code` **and** a string `syscall`: an error that has only a `code`, or
+that wraps one as its `cause`, is still a crash. Catch it where you know what the
+user was doing and rethrow a `CLIError` that says so, when that sentence is better
+than Node's.
 
 Two copies of `@ttylabs/sigil` in one app each have a `CLIError` class, and an
 error from one is not an `instanceof` the other. The error handler asks the
@@ -3288,7 +3294,10 @@ so buffered stdout still flushes, and it never prints a stack for a `CLIError`.
 characters in a value you echo -- an argv word, an environment variable -- inert
 before they reach a terminal. Use this subpath from code that reports a failure
 without a `main()` around it, such as a worker, a test or a script that borrows
-sigil's messages. The options are `render`, to replace the default renderer,
+sigil's messages. `isSystemError()` is the question the handler asks of what it
+is about to call a crash: an `Error` with a string `code` and a string `syscall`,
+which is how Node's file system errors are told from every other error that has a
+`code`. The options are `render`, to replace the default renderer,
 `stderr`, and the `ErrorContext` the renderer is given.
 
 ### `sigil/i18n`
@@ -7353,7 +7362,8 @@ holds the focus itself. `initial` is what starts focused: a number is a button, 
 position, `'body'` is the first thing in the body that takes the focus, and an
 element is that element, which has to be in the body and to take the focus itself
 (a box around a field is not the field). `dismissible: false` makes Escape do nothing, for a dialog that must be answered;
-`closeOnClickOutside: true` makes a click off the panel dismiss it. `body` is a
+`closeOnClickOutside: true` makes a click off the panel dismiss it. The press has to begin there: a drag from the
+panel released on the backdrop leaves it open. `body` is a
 string, which wraps, an element, whose focusable parts join the trap, or **a
 function that builds one**. Use the function when the body has anything reactive
 in it -- a field over a `State`, a `disabled` that reads one: a dialog is opened
@@ -8680,16 +8690,21 @@ const input = createInput({
 });
 
 input.onMouse((event) => {
-  // everything the tree did not claim
+  // everything the tree did not stop, and what it stopped with stop({ router: true })
   event.kind; // click mousedown mouseup mousemove wheel mouseenter mouseleave
   event.x; // the canvas's own cells, not the screen's
   event.y;
   event.button; // left middle right extra1..4, or undefined
   event.wheel; // up down left right, on a wheel event
   event.target; // the element hit, if any
+  event.origin; // on a click, the element the press landed on
   event.stop(); // a stopped mousedown suppresses click-to-focus
 });
 ```
+
+`event.stop({ router: true })` ends the walk of the tree and still runs these handlers, for an element that
+keeps the event from everything above it but not from a handler that reads the gesture, such as a
+selection. A stopped `mousedown` still suppresses click-to-focus.
 
 `surface` is the canvas backend, because translating a report is the backend's
 job: a report is absolute and a canvas is relative to its own top-left. Full
