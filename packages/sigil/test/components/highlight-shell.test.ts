@@ -746,12 +746,61 @@ describe('the shell, in linear time', () => {
     });
   }
 
+  /**
+   * Counts how often the work of `equal()` reaches into what a state holds, for every
+   * state of `both`: a read of a parenthesis stack's `rest` is a step down it, and a
+   * read of a queued here-document's `word` is one entry of a queue looked at. Those
+   * are the walks the three tests below are about, counted where a clock would only
+   * say that they were slow (SIG-870): a ratio of two times moves with the load on the
+   * machine, and a count does not.
+   */
+  function watched(both: { a: unknown[]; b: unknown[] }): {
+    steps: () => number;
+    looks: () => number;
+  } {
+    let steps = 0;
+    let looks = 0;
+    const seen = new Set<object>();
+    const count = (object: object, key: string, bump: () => void): void => {
+      if (seen.has(object)) {
+        return;
+      }
+      seen.add(object);
+      const value = (object as Record<string, unknown>)[key];
+      Object.defineProperty(object, key, {
+        get: () => {
+          bump();
+          return value;
+        },
+      });
+    };
+    for (const { state } of [...both.a, ...both.b] as {
+      state: { heredocs: { docs: object[] }; parens: { rest: object | null } | null };
+    }[]) {
+      // a node is watched once, and the chain below it was watched by the state before
+      for (let node = state.parens; node !== null && !seen.has(node);) {
+        const next: { rest: object | null } | null = node.rest as typeof node | null;
+        count(node, 'rest', () => steps++);
+        node = next;
+      }
+      for (const doc of state.heredocs.docs) {
+        count(doc, 'word', () => looks++);
+      }
+    }
+    return { steps: () => steps, looks: () => looks };
+  }
+
+  const compareAll = ({ a, b }: { a: unknown[]; b: unknown[] }): boolean => {
+    const { lines: lexer } = highlightCode;
+    return a.some((state, k) => lexer.equal!(state, b[k]!));
+  };
+
   it('should tell two deep stacks of parentheses apart without walking them', () => {
     const { lines: lexer } = highlightCode;
     // `(` on every line is a stack as deep as the file, and two files that differ only
     // at the bottom of it share no tail. An edit to the first line is followed by a
     // comparison of every line after it for as long as they differ, so a walk per
-    // comparison is the square of the file: what is timed is all of them
+    // comparison is the square of the file: what is counted is the steps down a stack
     const pair = (count: number): { a: unknown[]; b: unknown[] } => ({
       a: states(['$(', ...Array.from({ length: count }, () => '(')]),
       b: states(['(', ...Array.from({ length: count }, () => '(')]),
@@ -759,18 +808,11 @@ describe('the shell, in linear time', () => {
     const small = pair(8);
     expect(small.a.some((state, k) => lexer.equal!(state, small.b[k]!))).toBe(false);
     expect(small.a.every((state) => lexer.equal!(state, state))).toBe(true);
-    const all = ({ a, b }: { a: unknown[]; b: unknown[] }): boolean =>
-      a.some((state, k) => lexer.equal!(state, b[k]!));
-    const growth = growthOf(
-      all,
-      pair(2_000),
-      pair(16_000),
-      8,
-      'equal() over stacks',
-      undefined,
-      24
-    );
-    expect(growth).toBeLessThan(24);
+    // the hash of the top node already says they differ, so not one step is taken
+    const both = pair(400);
+    const { steps } = watched(both);
+    expect(compareAll(both)).toBe(false);
+    expect(steps()).toBe(0);
   });
 
   it('should not walk two equal stacks that share nothing when a queue says they differ', () => {
@@ -784,18 +826,18 @@ describe('the shell, in linear time', () => {
     };
     const small = pair(8);
     expect(small.a.some((state, k) => lexer.equal!(state, small.b[k]!))).toBe(false);
-    const all = ({ a, b }: { a: unknown[]; b: unknown[] }): boolean =>
-      a.some((state, k) => lexer.equal!(state, b[k]!));
-    const growth = growthOf(
-      all,
-      pair(2_000),
-      pair(16_000),
-      8,
-      'equal() over fresh stacks',
-      undefined,
-      24
-    );
-    expect(growth).toBeLessThan(24);
+    // the queue is read first and is not the same, so not one step is taken down a stack
+    const both = pair(400);
+    const { steps } = watched(both);
+    expect(compareAll(both)).toBe(false);
+    expect(steps()).toBe(0);
+    // and it is the queue that answers, which is what makes zero mean something: the
+    // stacks really are equal and would take a step for every node they hold
+    const equalStacks = states(['<<a "', ...Array.from({ length: 400 }, () => '" ( "')]);
+    const again = states(['<<a "', ...Array.from({ length: 400 }, () => '" ( "')]);
+    const walk = watched({ a: equalStacks, b: again });
+    expect(equalStacks.every((state, k) => lexer.equal!(state, again[k]!))).toBe(true);
+    expect(walk.steps()).toBeGreaterThan(400);
   });
 
   it('should tell two long queues of here-documents apart without walking them', () => {
@@ -812,18 +854,19 @@ describe('the shell, in linear time', () => {
     const small = pair(8);
     expect(small.a.every((state, k) => lexer.equal!(state, small.b[k]!))).toBe(false);
     expect(small.a.every((state) => lexer.equal!(state, state))).toBe(true);
-    const all = ({ a, b }: { a: unknown[]; b: unknown[] }): boolean =>
-      a.some((state, k) => lexer.equal!(state, b[k]!));
-    const growth = growthOf(
-      all,
-      pair(2_000),
-      pair(16_000),
-      8,
-      'equal() over queues',
-      undefined,
-      24
-    );
-    expect(growth).toBeLessThan(24);
+    // a queue longer than the walk limit is called different at once, so the only
+    // entries looked at are those of the states short enough to be walked, and that
+    // is the same however long the file is
+    const looksAt = (count: number): number => {
+      const both = pair(count);
+      const { looks } = watched(both);
+      compareAll(both);
+      return looks();
+    };
+    const few = looksAt(400);
+    // the 16 shortest queues are walked, an entry of each side at a time: 2 + 4 + ... + 32
+    expect(few).toBe(16 * 17);
+    expect(looksAt(800)).toBe(few);
   });
 });
 

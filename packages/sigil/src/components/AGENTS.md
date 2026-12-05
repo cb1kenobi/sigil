@@ -17012,7 +17012,19 @@ measurements, the review findings and the sabotage pass are in
     a time, an edit read from its first changed line and compared with a fresh
     read for 1,500 random programs of six edits each (which is what `equal()` has
     to be right about), the text area's own keystroke fuzz, the per-key line
-    counts, and the growth of `equal()` over deep stacks and long queues.
+    counts, and the work of `equal()` over deep stacks and long queues -- **counted
+    and not timed** (SIG-870): a growth ratio of two times moved with the load the
+    suite runs under (27.1 and 45.9 against 24, in four of six full runs), and what
+    those three tests guard is how many nodes are looked at. A stack node's `rest`
+    and a queued here-document's `word` are given a counting getter, and what is
+    asserted is that two stacks one of whose hashes differ read none, that a queue
+    that says they differ makes a walk of none, and that a queue is walked only up
+    to its limit, 272 reads whatever the file's length. The equal stacks that
+    share nothing are counted too, so that a count of zero means something.
+    Sabotaged by taking the hash comparison out of `sameParens()`, the queue
+    walk's limit out of `sameQueue()`, and putting the stack before the queue in
+    `sameShell()`, each failing its own test. The per-shape growth of the lexer
+    itself, `should read %s in linear time`, is still timed with `growthOf()`.
     Sabotaged: `equal()` ignoring the mode, the queue, the stack or the hash, a
     queue copied per line, the brace memo, the queue cap, the `'again'` override,
     a continued word not drawn or not continued, a `$'` that a backslash does not

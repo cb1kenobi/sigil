@@ -705,16 +705,27 @@ describe('hyperlinks and titles', () => {
         vt.write(row + '\r\n');
       }
       const first = vt.line(-vt.scrollbackLength)!;
-      const held = (x: number): string => vt.link(first.link[x]);
-      const started = performance.now();
+      const cells = first.link;
+      const held = (x: number): string => vt.link(cells[x]);
+      // a sweep reads `link` off every line of the history and nothing else does, since
+      // the writes below touch the screen: so the reads of this one line are the sweeps,
+      // which is counted here rather than timed
+      let sweeps = 0;
+      Object.defineProperty(first, 'link', {
+        get: () => {
+          sweeps++;
+          return cells;
+        },
+      });
       vt.write(link('https://example.com/new', 'n'));
       churn(vt, 100_000, 'more');
-      const took = performance.now() - started;
 
       // the table is full of live links, so what was open at the start is intact
       expect(held(0)).toMatch(/^https:\/\/example.com\/\d+\/0$/);
-      // and a full table does not sweep once per link: 100,000 of them take a moment
-      expect(took).toBeLessThan(2500);
+      // and a full table does not sweep once per link: a sweep that finds no room lets
+      // the next 4,096 new links by, so 100,001 of them are at most 25 sweeps, not 100,001
+      expect(sweeps).toBeGreaterThan(0);
+      expect(sweeps).toBeLessThanOrEqual(Math.ceil(100_001 / 4096));
     });
   });
 

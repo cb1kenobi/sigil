@@ -46,8 +46,13 @@ beforeAll(() => {
  * assertions are about outcomes that hold whatever the limit is -- a value that
  * arrives, or the clear error with nothing cached -- and never about where the
  * stack runs out.
+ *
+ * 30,000 (SIG-861, from 100,000): the graph's own recursion overflows a worker at
+ * about 7,900 links, so this is nearly four times what it takes, and a test of it
+ * costs less than a third of what 100,000 did, against a 10 s limit. At 6,000 nine
+ * of these fail, which is what says it is still deep enough.
  */
-const DEEP = 100_000;
+const DEEP = 30_000;
 
 /**
  * A chain of computeds over one state, each adding one to the one before it --
