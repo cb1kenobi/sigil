@@ -480,6 +480,28 @@ describe('a click', () => {
     expect(seen.filter((it) => it.endsWith(':click'))).toEqual(['outer:click', 'root:click']);
   });
 
+  it('should say where the press landed, which is not the target of a click on a container', () => {
+    const { feed, terminal } = harness();
+    const { left, outer, root } = tree();
+    const origins: Array<Element | undefined> = [];
+    const targets: Array<Element | undefined> = [];
+    outer.onMouse = (event) => {
+      if (event.kind === 'click') {
+        origins.push(event.origin);
+        targets.push(event.target);
+      } else {
+        expect(event.origin, 'only a click has one').toBeUndefined();
+      }
+    };
+    createInput({ mouse: { surface: surface() }, root, terminal });
+
+    feed(press(1, 1));
+    feed(release(3, 1));
+
+    expect(targets).toEqual([outer]);
+    expect(origins).toEqual([left]);
+  });
+
   it('should not follow a release that landed off the canvas', () => {
     const { feed, terminal } = harness();
     const { all, root } = tree();

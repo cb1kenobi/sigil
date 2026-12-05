@@ -2810,13 +2810,27 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   hears the drag as well as the selection, which is what a router handler is. Covered by
   `should let a drag that began in the panel reach the router` and its neighbours in
   `test/components/modal.test.ts`, and `stopping the tree and not the router` in
-  `test/input/mouse-router.test.ts`. Three limits, recorded rather than closed: the target
+  `test/input/mouse-router.test.ts`. Two limits, recorded rather than closed: the target
   is the capture's, so it names the panel only for a press the router saw -- a left-held
   move whose press was off the canvas or predates tracking is the same one a drag outside a
-  modal already is; a drag that ends on the backdrop still ends in a click on the backdrop,
-  so a `closeOnClickOutside` modal closes after the router has heard the release (the click
-  rule is unchanged); and `stop({ router: true })` on a `mousedown` still suppresses
+  modal already is; and `stop({ router: true })` on a `mousedown` still suppresses
   click-to-focus, and the first stop in a handler wins.
+
+  **A drag that ends on the backdrop is not a click outside** (SIG-880). The release is
+  still a click on the backdrop, because a click goes to the nearest box holding the press
+  and the release, and a `closeOnClickOutside` modal used to close on it: someone
+  selecting text who overshot the edge lost the dialog. A click now carries
+  `MouseEvent.origin`, the element the press landed on (the capture's target, set only
+  on a `click`), and the backdrop closes only when it is the backdrop itself. A first
+  attempt had the backdrop remember the last press it heard; it was dropped because a
+  child that stops the press and the release -- a scrollbar thumb -- hides both from the
+  backdrop, so a stale claim from an aborted backdrop press closed the modal on a later
+  drag out of the panel. Reading it off the click needs no state to go stale. The limit: a
+  press that began on the backdrop and is released on the panel is still a click on the
+  backdrop and still closes, since the click names no release. Covered by `should leave
+  the modal open when a drag that began in the panel is released on the backdrop`, its
+  neighbours in `test/components/modal.test.ts` and `should say where the press
+  landed` in `test/input/mouse-router.test.ts`.
 
 ### Describing a binding
 

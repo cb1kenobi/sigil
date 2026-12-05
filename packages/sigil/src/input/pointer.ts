@@ -43,7 +43,8 @@ import {
  * Stoppable and bubbling, exactly like a key -- but with **no bindings-first
  * step**. That ordering exists so a focused input cannot swallow Ctrl-C, and
  * there is no mouse analogue of being unable to quit: the router's own handlers
- * see what the tree did not claim rather than what it has not seen yet.
+ * see what the tree did not stop, and what it stopped with
+ * `stop({ router: true })`, rather than what it has not seen yet.
  *
  * `x` and `y` are the canvas's own cells, zero-based. They may be **outside** the
  * canvas while a button is held, because a press captures the pointer: a drag
@@ -73,12 +74,19 @@ export interface MouseEvent {
    * Stops the event reaching anything further.
    *
    * `{ router: true }` stops the walk of the tree and nothing else: the router's own
-   * `onMouse()` handlers still hear it, as they hear an event the tree did not claim.
+   * `onMouse()` handlers still hear it, as they hear an event the tree did not stop.
    * It is for an element that ends an event for everything above it and still has the
    * gesture it belongs to heard -- a modal's drag, which a selection reads.
    */
   stop(options?: { router?: boolean }): void;
   readonly stopped: boolean;
+  /**
+   * For a `click`, the element the press landed on, which is not the target: a click
+   * goes to the nearest box holding the press and the release, so a drag from one
+   * element to another is a click on whatever contains both. `undefined` for every
+   * other kind, and for a click whose press this router never saw.
+   */
+  readonly origin?: Element | undefined;
   /**
    * The element the event was dispatched to, which does not change.
    *
@@ -212,7 +220,8 @@ export interface Pointer {
    */
   locate(): Promise<void>;
   /**
-   * Adds a handler for a mouse event the tree did not claim.
+   * Adds a handler for a mouse event the tree did not stop, or stopped with
+   * `stop({ router: true })`.
    *
    * @param handler - What to run.
    * @returns Removes it.
@@ -263,6 +272,7 @@ export function createPointer(context: PointerContext): Pointer {
     button: MouseButton | undefined;
     ctrl: boolean;
     meta: boolean;
+    origin?: Element | undefined;
     shift: boolean;
     wheel: WheelDirection | undefined;
     x: number;
@@ -305,6 +315,7 @@ export function createPointer(context: PointerContext): Pointer {
       },
       kind,
       meta: detail.meta,
+      origin: detail.origin,
       shift: detail.shift,
       stop(options): void {
         if (current === undefined) {
@@ -634,7 +645,7 @@ export function createPointer(context: PointerContext): Pointer {
         if (ours) {
           const it = common(from, under);
           if (it) {
-            bubble('click', it, detail);
+            bubble('click', it, { ...detail, origin: from });
           }
         }
         return;

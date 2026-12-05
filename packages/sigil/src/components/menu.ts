@@ -1308,7 +1308,9 @@ export interface ContextMenuHandle<T = unknown> {
  *
  * The element's own hooks are left alone. The right click is heard through the
  * router's `onMouse()`, which sees what the tree did not stop -- so a control that
- * stops its own right click keeps it -- and the keys through a binding.
+ * stops its own right click keeps it -- and also what the tree stopped with
+ * `stop({ router: true })`, which opens the menu all the same. The keys are heard
+ * through a binding.
  *
  * @param target - The element the menu is about.
  * @param opts - The router, the items, and what to do with a choice.

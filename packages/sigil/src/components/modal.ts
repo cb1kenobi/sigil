@@ -142,6 +142,9 @@ export interface ModalOptions<T = undefined> {
   /**
    * Whether a click on the screen outside the panel dismisses it. Defaults to
    * `false`: a click that lands on nothing is more often a slip than a request.
+   *
+   * The press has to land outside too, so a drag that begins in the panel and is
+   * released on the backdrop -- someone selecting text who overshot -- leaves it open.
    */
   closeOnClickOutside?: boolean;
   /**
@@ -600,7 +603,9 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
   backdrop.onMouse = (event: MouseEvent): void => {
     const onBackdrop = event.target === backdrop;
     if (onBackdrop && opts.closeOnClickOutside === true && event.kind === 'click') {
-      if (event.button === 'left' && isTop()) {
+      // a click on the backdrop is also a drag that began in the panel and ended on it,
+      // which is not a click outside: the press has to have landed on the backdrop too
+      if (event.origin === backdrop && event.button === 'left' && isTop()) {
         close();
       }
     }
@@ -613,8 +618,8 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
     // except that the drag and the release of a press that began in the panel are
     // still the router's to hear, because that is where a selection reads them. A
     // press captures the pointer, so a move or a release whose target is not the
-    // backdrop is, in the ordinary case, one that began inside the panel; one that began on the backdrop
-    // has the backdrop as its target and is stopped outright
+    // backdrop is, in the ordinary case, one that began inside the panel; one that
+    // began on the backdrop has the backdrop as its target and is stopped outright
     if (
       !onBackdrop &&
       event.button === 'left' &&
