@@ -457,6 +457,19 @@ for (const [syntax, root] of [
         expect(shell.term.screen.clipboard, 'the selection is not copied again').toHaveLength(1);
       });
 
+      it('should copy what a drag selects over the help behind F1 (SIG-876)', async () => {
+        const shell = await mount(root, { mouse: true, rows: 30 });
+        await shell.type('compute instances ');
+        await shell.until((s) => pane(s.split('\n')).includes('compute instances'), 'the pane');
+        await shell.press('\u001bOP');
+        await shell.until((s) => s.includes('Create, inspect and stop'), 'the dialog');
+
+        // inside the dialog, which is a Modal: its backdrop used to end the move and the release
+        const at = find(shell, 'Create, inspect');
+        await shell.press(...drag(at, { x: at.x + 5, y: at.y }));
+        expect(shell.term.screen.clipboard).toEqual([{ selection: 'c', text: 'Create' }]);
+      });
+
       it('should leave the header and the help pane out of what a drag copies', async () => {
         const shell = await mount(root, { mouse: true, rows: 24 });
         await shell.press(...drag({ x: 0, y: 0 }, { x: 30, y: 0 }));

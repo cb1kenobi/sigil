@@ -415,6 +415,39 @@ describe('the router-level handlers', () => {
   });
 });
 
+describe('stopping the tree and not the router', () => {
+  it('should end the walk of the tree and still run the router handlers', () => {
+    const { feed, terminal } = harness();
+    const { all, left, root } = tree();
+    const seen = record(all);
+    left.onMouse = (event) => {
+      seen.push(`left:${event.kind}`);
+      event.stop({ router: true });
+    };
+    const input = createInput({ mouse: { surface: surface() }, root, terminal });
+    input.onMouse((event) => void seen.push(`router:${event.kind}:${event.stopped}`));
+
+    feed(press(1, 1));
+    expect(seen).toEqual(['left:mousedown', 'router:mousedown:true']);
+  });
+
+  it('should leave a router handler able to stop the ones after it', () => {
+    const { feed, terminal } = harness();
+    const { left, root } = tree();
+    const seen: string[] = [];
+    left.onMouse = (event) => event.stop({ router: true });
+    const input = createInput({ mouse: { surface: surface() }, root, terminal });
+    input.onMouse((event) => {
+      seen.push('first');
+      event.stop();
+    });
+    input.onMouse(() => void seen.push('second'));
+
+    feed(press(1, 1));
+    expect(seen).toEqual(['first']);
+  });
+});
+
 describe('a click', () => {
   it('should follow a press and a release on the same element', () => {
     const { feed, terminal } = harness();

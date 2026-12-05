@@ -33,6 +33,7 @@ import {
 } from '../../src/testing/index.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { runsOf, sourcesOf } from '../runs-of.js';
+import { drag, move, press, release, surface } from './menu-harness.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 /**
@@ -60,7 +61,7 @@ async function escape(term: Pick<TestTerminal, 'press' | 'stdin'>): Promise<void
 }
 
 /** An app with two focusable rows, a router over it, and a modal's worth of room. */
-function scene() {
+function scene(opts: { mouse?: boolean } = {}) {
   const term = createTestTerminal({ columns: WIDTH, rows: HEIGHT });
   const seen: string[] = [];
   const one = text('first row', { class: 'row', focusable: true });
@@ -75,7 +76,11 @@ function scene() {
   root.onKey = (event) => {
     seen.push(`root:${event.key.name}`);
   };
-  const input = createInput({ root, terminal: term.terminal });
+  const input = createInput({
+    ...(opts.mouse === true ? { mouse: { motion: true, surface: surface() } } : {}),
+    root,
+    terminal: term.terminal,
+  });
   return { input, one, root, seen, term, two };
 }
 
@@ -765,6 +770,64 @@ describe('the mouse', () => {
     expect(goes.open).to.equal(true);
     goes.element.onMouse?.(mouseEvent('click', goes.element));
     expect(goes.open).to.equal(false);
+  });
+});
+
+describe('the mouse, and a selection', () => {
+  /** An open modal over a router that reports the mouse, and what the router and the root hear. */
+  async function opened(opts: Partial<ModalOptions<undefined>> = {}) {
+    const s = scene({ mouse: true });
+    const handle = modalOn(s, { body: 'copy this text', title: 'Help', ...opts });
+    await settle();
+    const lines = picture(s.root);
+    const y = lines.findIndex((line) => line.includes('copy this text'));
+    const x = lines[y]?.indexOf('copy this text') ?? -1;
+    expect(y, 'the body is on the screen').toBeGreaterThan(-1);
+    const router: string[] = [];
+    // hover's enter and leave are dispatched to the element they are about and not bubbled, so
+    // they say nothing about the gesture and are left out
+    const gesture = (kind: string): boolean => kind !== 'mouseenter' && kind !== 'mouseleave';
+    s.input.onMouse((event) => void (gesture(event.kind) && router.push(event.kind)));
+    const root: string[] = [];
+    s.root.onMouse = (event) => void (gesture(event.kind) && root.push(event.kind));
+    return { handle, root, router, s, x, y };
+  }
+
+  it('should let a drag that began in the panel reach the router, which is what a selection reads', async () => {
+    const o = await opened();
+    await o.s.term.press(press(o.x, o.y), drag(o.x + 4, o.y), release(o.x + 4, o.y));
+    expect(o.router).toEqual(['mousedown', 'mousemove', 'mouseup']);
+  });
+
+  it('should still tell the root nothing of the drag, or of the release', async () => {
+    const o = await opened();
+    await o.s.term.press(press(o.x, o.y), drag(o.x + 4, o.y), release(o.x + 4, o.y));
+    // the press is the one thing that bubbles, which click-to-focus needs
+    expect(o.root).toEqual(['mousedown']);
+  });
+
+  it('should tell the router nothing of a drag that began on the backdrop', async () => {
+    const o = await opened();
+    await o.s.term.press(press(0, 0), drag(o.x + 4, o.y), release(o.x + 4, o.y));
+    expect(o.router).toEqual([]);
+    expect(o.root).toEqual([]);
+  });
+
+  it('should tell neither of the pointer moving over the panel with nothing held', async () => {
+    const o = await opened();
+    await o.s.term.press(move(o.x, o.y), move(o.x + 2, o.y));
+    expect(o.router).toEqual([]);
+    expect(o.root).toEqual([]);
+  });
+
+  it('should still focus a button by pressing it', async () => {
+    const o = await opened();
+    const lines = picture(o.s.root);
+    const y = lines.findIndex((line) => line.includes('[ OK ]'));
+    const x = lines[y]?.indexOf('[ OK ]') ?? -1;
+    o.s.input.focus.focus(undefined);
+    await o.s.term.press(press(x + 2, y), release(x + 2, y));
+    expect(o.handle.open, 'a click on the button answered it').toBe(false);
   });
 });
 

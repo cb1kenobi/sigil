@@ -2741,6 +2741,26 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   paint. It subscribes to `Renderer.onDispose()` last, so one wired over a
   renderer that has already gone takes nothing at all, and `stop()` unsubscribes.
 
+- **A drag inside an open modal selects, because a stop can end the tree and leave the
+  router to hear it.** SIG-876. The modal's backdrop ends every mouse event but a press
+  inside the panel, so the selection -- a router `onMouse()` handler, which runs only for
+  what the tree did not stop -- saw the press and set an anchor and then never heard the
+  move or the release: a help dialog was the one thing on screen a reader could not copy.
+  `event.stop({ router: true })` is the narrow change: it ends the walk of the tree, so the
+  root and everything above the stopper hear nothing, and the router's own handlers still
+  run. `stopped` reads `true` to them, and a router handler that calls `stop()` stops the
+  ones after it as it always did. The modal uses it for a left `mousemove` and `mouseup`
+  whose target is not the backdrop, which is the capture saying the press began inside the
+  panel: a drag that began on the backdrop has the backdrop as its target and is stopped
+  outright, so it selects nothing and a pointer moving with nothing held reaches nobody.
+  What the router hears is a drag the root cannot see, which is a wider leak than the press
+  alone and a narrower one than letting the events bubble: the press already reached the
+  root, because stopping it would suppress click-to-focus. Any router `onMouse()` handler
+  hears the drag as well as the selection, which is what a router handler is. Covered by
+  `should let a drag that began in the panel reach the router` and its neighbours in
+  `test/components/modal.test.ts`, and `stopping the tree and not the router` in
+  `test/input/mouse-router.test.ts`.
+
 ### Describing a binding
 
 - **A description is read by a listing and by nothing in dispatch.**
