@@ -11926,7 +11926,11 @@ tooltip were split off as SIG-213 and SIG-214 and are not here.
   came from inside the panel, which is left to bubble because stopping it
   suppresses click-to-focus and a button is focused by being pressed. What leaks
   is that: the press bubbles to the root and to the router's own `onMouse`
-  handlers. Narrower than the keys, recorded rather than closed.
+  handlers. Narrower than the keys, recorded rather than closed. The drag and the
+  release of a left press that began in the panel are stopped for the tree and
+  heard by the router (`event.stop({ router: true })`), so a selection can
+  copy a dialog's text and the root still hears nothing of them (SIG-876; the
+  reasoning is under "Selection and the clipboard" in `src/input/AGENTS.md`).
 - **What a function binding registered _before_ the dialog still sees, and that is
   the Ctrl-C rule rather than a gap.** Bindings run in registration order and a
   later one cannot go first. An app's quit binding is made at startup and sees
@@ -13989,9 +13993,17 @@ there is the bars, which are drawn on every line.
   `markdown.test.ts`, `highlight.test.ts` (3 times the factor), `input.test.ts`,
   `invalidate.test.ts`, `chart.test.ts` (4) and `choice-window.test.ts` (16). The
   seven-stalled-runs control is `on a runner that stalls the large side in every one
-  of seven runs` in `growth.test.ts`: the stall is thirty milliseconds on the
-  clock being read, in the first seven runs and not after, so the call without a
-  `limit` reads it as growth and the call with one reads past it.
+  of seven runs` in `growth.test.ts`: the stall is thirty milliseconds, in the
+  first seven runs and not after, so the call without a `limit` reads it as growth
+  and the call with one reads past it. It is a stall on a fake clock that a read
+  advances by what it costs, and it was a spin on the real one until SIG-874: under
+  a parallel run the small side was slow as well, so the ratio came out at 11.9 and
+  12.2 against 24 with the stall in place, on two CI jobs and on most of a batch of
+  local runs. No ratio asserted there depends on how fast the machine is
+  now. What is left of real time is `EXTRA_MS`, which is counted on the wall clock
+  and which the two `limit` tests have to finish their eighth run inside: they take
+  a millisecond or two against two seconds of budget. The quadratic read with a
+  `limit`, beside them, is 64 against 24 on a clock that cannot make it smaller.
 
 - **The read count is sized after a warm-up read and sized again by a batch that
   does not fill the span, because one cold read decided it (SIG-727).**
@@ -16741,6 +16753,68 @@ was reached, the measurements and the sabotage pass are in
 - **Not done:** undo; soft wrap; `charLimit`; select-all, a double-click word and
   a scroll bar; indenting a selection with Tab; an incremental highlight for
   Markdown (SIG-382 and SIG-848 did the rest); and `multiline()` onto the element.
+
+- **A selection over a component that moves its own content (SIG-883).** The renderer drops
+  a selection when a box under it scrolls, and hears it through `Element.scrollTo()`'s mark
+  (SIG-875, under "A scroll under a selection clears it" in `src/input/AGENTS.md`). A
+  component that draws a window of something longer without a scroll box never calls it,
+  so each was probed -- select, move the content, ask whether the highlight stood over
+  other text -- and the answer is per component:
+  - **`TextArea` says it**, because it keeps `top` and `left` itself and its `raw` layers
+    draw them. `redraw()` is the one place every change to the caret, the text and the
+    view comes through, so it works out the frame there -- memoized on the version it just
+    bumped, so the paint reuses it -- and calls `textLayer.scrollTo(left, top)` if either
+    moved: a wheel notch, a page key, and the caret walking off an edge all arrive. It
+    does not call it before the first layout (nothing has been painted, so nothing is
+    selected) and not when the pair is unchanged, so typing within the window clears
+    nothing. "Unchanged" is against what the last paint settled on, which `frame()` writes
+    to the element silently (no mark): a caret that begins far down is revealed by the
+    first paint, and comparing against a pair nobody had told it would read the first key
+    as a scroll. A move found at paint is not reported: a first paint has nothing under it,
+    and a terminal resize clears the selection on its own. A pane opening or a sibling
+    growing, which re-reveals the caret at paint, is therefore a **known gap** -- a mark
+    cannot be recorded from inside a paint without arriving a frame late. The silent write
+    is the one place `scroll` is set other than by `scrollTo()`, and it is on a `raw` with
+    no children and no `onScroll`, which is why the "only writer" rule the viewports keep
+    is untouched. A redraw that added or removed a line says nothing either, whatever the
+    view did: an area that sizes itself to its lines is worked out against the box it had
+    and the paint, which gets the taller one, puts the view back, so Enter on the last
+    line would clear a selection over text that never moved -- and an insertion that
+    pushes the lines below it down is an edit rather than a scroll, which is the rule for
+    any text that changes in place. The cost is one layout mark per move.
+  - **`TerminalView`** is recorded in `src/vt/AGENTS.md`.
+  - **`Pager`, `ListView`, `DiffView` and `MarkdownViewer`** are a `ScrollBox` underneath, and
+    the `Repl` field and `Menu` are `overflow: hidden` boxes their component scrolls by hand,
+    so their vertical moves are a `scrollTo()` on an element: probed with a key past the
+    window, and with an appended line on a following pager with no `maxLines`, both clear.
+    `Pager` and `ListView` are pinned in `test/components/selection-under-movement.test.ts`
+    so that one mark stays the whole answer, with no second one beside it; the others were
+    read, not pinned. **Three gaps, found by review and left for a ticket** because each
+    needs a way to say "the text moved" without an offset that changed, which is an
+    `Element` decision and not a component one: a sideways scroll in an unwrapped `Pager`
+    or `DiffView` keeps its column by hand and redraws, so it clears nothing; a `Pager`
+    following at `maxLines` drops as many rows off the top as it appends, so the offset is
+    the same number and `scrollTo()` records nothing while every row moves; and a paused
+    one at `maxLines` goes the other way, `trim()` scrolling to keep the reader's place
+    and so clearing a selection over text that stayed put.
+  - **A list that swaps its rows in place does not clear**, and that is the rule rather than a
+    gap: `ListView` over a `State` of items whose text is replaced, and a pager whose
+    `filter()` hides lines, change the text under the cells the way a clock or a spinner
+    does. The renderer answers a scroll and only a scroll -- answering every update would
+    clear a selection on each tick of anything on screen -- and the cells a selection
+    stands on are the ones the user dragged over, whatever they now say. Pinned by
+    `should be kept when a list swaps its items in place`.
+  - **The prompts and pickers that slide a `listWindow()`** -- `select`, `multiselect`,
+    `autocomplete`, `path`, `file-picker`, `palette`, `sort`, `tree`, `group-multiselect`,
+    the `Repl` completion list, `select-row` and `Tabs`, whose strip slides to the selected tab -- are left alone, and so are `TextField`'s
+    and the number prompt's sideways offsets. Each of them rebuilds its whole row set from a
+    key the person just pressed to _answer_ it: a palette re-ranks and an autocomplete
+    re-filters on every keystroke, so the text under a highlight changes with every key
+    and not only when the window slides, and a mark on the slide would fix one of several
+    ways the same highlight goes stale. They are also a handful of rows long, owned by a
+    prompt that is removed when it is answered. Not probed one by one, on that reading;
+    the case that would change it is a picker an app keeps on screen while the person
+    reads, and `ListView` is the component for that and says it.
 
 ### Syntax highlighting: a lexer per language, and one seam for four components (SIG-289)
 

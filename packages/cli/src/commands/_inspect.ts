@@ -58,7 +58,7 @@ import { CONFIG_FILES, readSigilConfig, type SigilConfig } from '../config.ts';
 import { reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
 import { table } from '@ttylabs/sigil/components/table';
 import type { TextRun } from '@ttylabs/sigil/element';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
 import { SIGIL_KEYS } from '@ttylabs/sigil/i18n-keys';
 import { writeOut } from '@ttylabs/sigil/output';
 import { existsSync, lstatSync, readFileSync, rmSync, statSync, type BigIntStats } from 'node:fs';
@@ -668,17 +668,6 @@ export function escaped(error: unknown): unknown {
     ...(typeof code === 'string' && { code }),
     ...(typeof exitCode === 'number' && { exitCode }),
   });
-}
-
-/**
- * Whether an error is one Node raised from a system call.
- *
- * @param error - The error.
- * @returns True when it carries a string `code` and a string `syscall`.
- */
-function isSystemError(error: Error): boolean {
-  const { code, syscall } = error as { code?: unknown; syscall?: unknown };
-  return typeof code === 'string' && typeof syscall === 'string';
 }
 
 /**

@@ -172,6 +172,14 @@ export interface Marks {
   /** Elements whose style props were written, which skips selector matching. */
   props: Set<Element>;
   /**
+   * Elements whose scroll offset moved, which is what a selection over them has to hear.
+   *
+   * Kept apart from `layout`, which a scroll marks as well, because `layout` cannot say
+   * why: a text edited and a viewport scrolled both land there, and only the second one
+   * moves what is painted under a cell pair the user dragged.
+   */
+  scrolled: Set<Element>;
+  /**
    * Elements taken out of a parent, so that a restyler can forget them.
    *
    * The fifth question, and the one that is asked about an element that is no
@@ -194,6 +202,7 @@ function emptyMarks(): Marks {
     paint: new Set(),
     props: new Set(),
     removed: new Set(),
+    scrolled: new Set(),
     within: new Set(),
   };
 }
@@ -1041,6 +1050,7 @@ export class Element implements LayoutNode {
       return this;
     }
     this.scroll = next;
+    this.#tree?.record('scrolled', this);
     this.#mark('layout');
 
     if (this.onScroll && !this.#scrolling) {

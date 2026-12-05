@@ -1712,8 +1712,9 @@ $ echo $?
 The message and nothing else. A `CLIError`'s message is written for the person
 running the CLI, so a stack trace would only bury it. The whole error is logged
 through the debug logger, so `DEBUG=sigil:error` brings the stack back when you
-want it. What is _not_ a `CLIError` is a crash, and is printed by how the app runs
-([below](#a-crash)).
+want it. What is neither a `CLIError` nor a Node system error (`ENOENT`, `EACCES`: an `Error`
+with a string `code` and a string `syscall`, printed as its message with the path
+escaped) is a crash, and is printed by how the app runs ([below](#a-crash)).
 
 `errorHandler()` sets `process.exitCode` rather than calling `process.exit()`,
 so buffered stdout still flushes. The code is `1`, unless the thrown value
@@ -1742,7 +1743,9 @@ The first two are `CLIError`s, and the error handler asks one question of what i
 was handed: is it a `CLIError`? `CLIError` is the base class every deliberate
 report extends, and `UsageError` is its subclass for the first kind. Both are
 exported from `@ttylabs/sigil` and from `@ttylabs/sigil/error-handler`, so a
-caller can branch with `instanceof`; the third is whatever was thrown.
+caller can branch with `instanceof`; the third is whatever was thrown. A Node system
+error that escapes a `run()` (an `Error` with a string `code` and a string
+`syscall`) is the one thing that is not a `CLIError` and is still reported.
 
 ```js
 import { CLIError, UsageError } from '@ttylabs/sigil';
@@ -1791,7 +1794,14 @@ and is a crash.
 
 #### A crash
 
-Anything that is not a `CLIError`. From source it prints the real error, with its
+Anything that is not a `CLIError` or a Node system error. A system error that escapes
+a `run()` -- `readFile()` on a path the user typed -- is what the file system refused,
+and is printed as `Error: ENOENT: no such file or directory, open 'x.json'`, with no
+stack, from source and built, and exits 1; its `code` is in the serialized form. The
+path is the one Node put in the message, so the example is the POSIX form: on Windows
+Node quotes the absolute path, `open 'C:\work\x.json'`, and that is what is printed. An
+error with a `code` and no `syscall`, or one that wraps a system error as its
+`cause`, is still a crash. From source it prints the real error, with its
 real name and a styled stack: the first line in bold red, the frames inside
 `node:` and `node_modules` dimmed, and a `cause` beneath a `Caused by:` heading.
 Built, it prints one generic line, with no name, message or stack, and says how

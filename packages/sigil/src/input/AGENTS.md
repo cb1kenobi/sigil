@@ -2421,6 +2421,98 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   all, and a deletion-based pass can see neither -- it asks whether the code that is
   there is load bearing, and all four were about code that agreed with itself.
 
+- **A scroll under a selection clears it, and the highlight is never moved with the text
+  (SIG-875).** `enableSelection()` was on in the chat and cloud shell examples, and a wheel
+  notch over their `ScrollBox` moved the text and left the highlight on the same screen
+  cells -- which then marked text the user never dragged over. What was copied stayed right,
+  because it was read when the drag ended; only the paint was wrong. The choice was between
+  clearing and anchoring the selection in content coordinates, and the second is the tree
+  reference the grid decision above refuses: it would need an element identity, an answer
+  for a box that scrolls differently from the one beside it, and one for a box that
+  unmounts. Clearing is also what a terminal commonly does when its own screen scrolls under a
+  selection (not every one: some keep it attached to the text), so it is a familiar
+  answer rather than a surprising one.
+
+  **The renderer hears it from the tree, not from the router.** The scroll box stops the
+  wheel before the router's own handlers run, so the driver never sees it -- and a driver
+  that did would still miss `scrollBy()`, a dragged thumb, a key, `scrollIntoView()` and a
+  `scrollTo()` an app writes by hand. `Element.scrollTo()` is the only writer of `scroll`, so
+  it records the element under a new `scrolled` mark, which is kept apart from `layout`
+  (a scroll marks both) because `layout` cannot say _why_: an edited text lands there too,
+  and only a scroll moves what is under a cell pair. `drainMarks()` reads it and drops the
+  selection and asks for a repaint. The renderer's own `selected` is the thing cleared,
+  with no second clear in the driver, for the reason the resize entry above gives.
+
+  **Only a box that overlaps the selection clears it.** The test is the viewport's `box`,
+  and its `clip` where an ancestor clips it, against the rows `selectionRuns()` says the
+  selection covers. A log scrolling in one pane leaves a single-row or block selection in
+  another alone; a linear selection that spans rows covers whole rows between its ends, so a
+  scroll anywhere on one of those rows clears it. The box is the one the last frame laid out,
+  which is the one the highlight was painted over. A viewport with no box has never been
+  laid out and nothing was painted under it, and one an outer viewport has scrolled out of
+  sight has an empty clip: nothing it scrolls moves a cell on screen. Deliberately not
+  asked: whether the offset ended where it started within one frame, or whether the element
+  clips at all. A wheel up and down between two frames clears, and so does a `scrollTo()`
+  on a box that does not clip -- both are cheap to say and nothing does either.
+
+  **What it costs, said plainly.** A box that scrolls on its own -- a log that follows its
+  tail, a chat that appends -- clears a selection over it on every append, so text cannot be
+  held selected in a stream. `copyOnRelease` is the answer there, and it copies what the
+  drag **last showed** rather than what is selected at the release (SIG-881). Both of the
+  limits SIG-875 first recorded here are gone, and two pieces of driver state did it.
+
+  **The driver learns the selection went by looking at it, not by being told.** It keeps the
+  `Selection` it last handed the renderer, `shown`, and compares it by identity with
+  `view.selection` at the top of every mouse event and in `extend()`. A selection that is
+  no longer the renderer's was dropped -- by a scroll, or by anything else that cleared it --
+  and the driver ends the gesture it belonged to by dropping its `anchor`, which is the
+  part of the resize rule that is the driver's own. No new member on `Renderer`, no
+  callback, and no `setSelection(undefined)` in the driver: the renderer's `selected` is
+  still cleared in one place. A notification would have had to say who cleared and why, for
+  a drop the driver can already see by comparing two references. Only a selection the driver
+  showed can be found gone, so a press and a scroll before the first motion leave the
+  anchor alone -- nothing was cleared, so there is no selection that went out from under
+  the drag.
+
+  **A drag the scroll cut off stays cut off.** The next motion report does not select, and
+  neither does the one after: further motion has no anchor to select from, which is the
+  rule a resize already gives, rather than a re-anchor at the cell under the pointer. A
+  re-anchor would make a drag over a log that appends a series of fragments, each cleared
+  by the next append, and would put the anchor where the person did not press. The next
+  press begins a drag of its own. A direct `extend()` after a drop begins afresh at the cell it
+  is given, in linear mode as it does after a resize, instead of reading the old anchor; one
+  after a selection that was **not** dropped is unchanged. Shift-arrow starts from
+  the selection's focus and begins afresh when there is none, so it is unaffected.
+
+  **What the release copies.** With `copyOnRelease` the driver reads `selectionText()` in an
+  `onFrame()` handler, which runs at the top of a frame **before** `drainMarks()` drops the
+  selection: the cells are the last frame's, which is what the person was looking at, so it is
+  the text they saw under the selection. It is read on **every** frame while a press is down
+  and the selection is the driver's, and not once per selection: text that changes in place
+  under a held selection (a reply streaming into a line the pointer rests on) is then
+  followed up to the frame that drops it. That is a read per frame rather than per motion
+  report, and an app without `copyOnRelease` registers nothing and pays nothing. A selection
+  set since the last frame is read over that frame's cells, before it was ever painted. At
+  the release, when the renderer has **no** selection and a text was kept, the kept text is
+  copied -- once, for the press that made it, and whatever the pointer did in between; a
+  selection standing, the driver's or one the app put up itself, is read live, as before. `kept` is reset by the next left press and by
+  `clear()`, so a click after a lost release copies nothing and an app that cleared the
+  selection on purpose is not overridden by text from before. A release the driver never
+  heard leaves `pressed` standing, as it always did, and the frame handler goes on reading:
+  a later lone release then copies what a drop took, where it used to copy nothing. Recorded
+  rather than guarded, since the next press resets it and the release that is lost is the
+  text area's own. A resize ends the gesture and
+  copies nothing, as it did: the grid the text was read from is gone. `handle.copy()` is
+  unchanged and still reads what is selected now, so after a drop it copies nothing --
+  `kept` belongs to the release.
+
+  What is still the cost: a selection over a stream is still cleared on every append, so it
+  cannot be held; and an app that clears the renderer's selection itself with
+  `view.setSelection(undefined)` during a drag is read as a drop, because the two cannot be
+  told apart by the reference. Its drag ends and its release copies the text kept from the
+  last frame. `handle.clear()` is the way to say it meant to. See `a selection under a scroll
+  box that scrolls` in `test/renderer/selection.test.ts`.
+
 - **Trailing blanks go per line, and a cell nothing may copy comes out as a
   blank.** The first is the reason `renderToString()` already gives: a region padded
   out to the pane's width is one nobody can paste anywhere useful. The second is the
@@ -2740,6 +2832,46 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   those keys from a router the app still owns, for a selection nothing would
   paint. It subscribes to `Renderer.onDispose()` last, so one wired over a
   renderer that has already gone takes nothing at all, and `stop()` unsubscribes.
+
+- **A drag inside an open modal selects, because a stop can end the tree and leave the
+  router to hear it.** SIG-876. The modal's backdrop ends every mouse event but a press
+  inside the panel, so the selection -- a router `onMouse()` handler, which runs only for
+  what the tree did not stop -- saw the press and set an anchor and then never heard the
+  move or the release: a help dialog was the one thing on screen a reader could not copy.
+  `event.stop({ router: true })` is the narrow change: it ends the walk of the tree, so the
+  root and everything above the stopper hear nothing, and the router's own handlers still
+  run. `stopped` reads `true` to them, and a router handler that calls `stop()` stops the
+  ones after it as it always did. The modal uses it for a left `mousemove` and `mouseup`
+  whose target is not the backdrop, which is the capture saying the press began inside the
+  panel: a drag that began on the backdrop has the backdrop as its target and is stopped
+  outright, so it selects nothing and a pointer moving with nothing held reaches nobody.
+  What the router hears is a drag the root cannot see, which is a wider leak than the press
+  alone and a narrower one than letting the events bubble: the press already reached the
+  root, because stopping it would suppress click-to-focus. Any router `onMouse()` handler
+  hears the drag as well as the selection, which is what a router handler is. Covered by
+  `should let a drag that began in the panel reach the router` and its neighbours in
+  `test/components/modal.test.ts`, and `stopping the tree and not the router` in
+  `test/input/mouse-router.test.ts`. Two limits, recorded rather than closed: the target
+  is the capture's, so it names the panel only for a press the router saw -- a left-held
+  move whose press was off the canvas or predates tracking is the same one a drag outside a
+  modal already is; and `stop({ router: true })` on a `mousedown` still suppresses
+  click-to-focus, and the first stop in a handler wins.
+
+  **A drag that ends on the backdrop is not a click outside** (SIG-880). The release is
+  still a click on the backdrop, because a click goes to the nearest box holding the press
+  and the release, and a `closeOnClickOutside` modal used to close on it: someone
+  selecting text who overshot the edge lost the dialog. A click now carries
+  `MouseEvent.origin`, the element the press landed on (the capture's target, set only
+  on a `click`), and the backdrop closes only when it is the backdrop itself. A first
+  attempt had the backdrop remember the last press it heard; it was dropped because a
+  child that stops the press and the release -- a scrollbar thumb -- hides both from the
+  backdrop, so a stale claim from an aborted backdrop press closed the modal on a later
+  drag out of the panel. Reading it off the click needs no state to go stale. The limit: a
+  press that began on the backdrop and is released on the panel is still a click on the
+  backdrop and still closes, since the click names no release. Covered by `should leave
+  the modal open when a drag that began in the panel is released on the backdrop`, its
+  neighbours in `test/components/modal.test.ts` and `should say where the press
+  landed` in `test/input/mouse-router.test.ts`.
 
 ### Describing a binding
 

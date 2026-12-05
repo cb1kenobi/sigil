@@ -2185,11 +2185,7 @@ layout places as well -- and it held without a change to `Repl`.
   `acme-assets` in the test comes from: `should copy what a drag selects over OSC 52, and go on
   scrolling with the wheel`, `should copy a rectangle with alt held, and nothing for a click`
   and `should leave the header and the help pane out of what a drag copies`, with the entry
-  test per entry. The F1 help dialog is the one place a drag does nothing: `Modal`'s
-  backdrop stops every mouse event but a press inside the panel, so the router's handlers never
-  hear the move or the release (probed: the selection stays unset and nothing is copied), and a
-  reader cannot copy the help under `--mouse`. That is the modal's rule and a framework change to
-  lift, so it is recorded here as a limit. The pane's `selectable={false}` is about its text: its
+  test per entry. A drag over the F1 help dialog copies too (SIG-876), which `Modal` used to refuse: its backdrop now lets the router hear a drag that began in the panel. `should copy what a drag selects over the help behind F1` is the test. The pane's `selectable={false}` is about its text: its
   border is a box's and is copied with a drag that crosses it, which the framework does on
   purpose. A release only copies when an unshifted press began it, so a stray release does not
   put an older selection on the clipboard again.
