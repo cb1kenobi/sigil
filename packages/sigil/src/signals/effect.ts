@@ -153,8 +153,30 @@ const report: EffectErrorHandler = (error) => {
  * @param error - What was thrown.
  */
 function write(what: string, error: unknown): void {
-  const line = crashLine(error);
-  process.stderr.write(line === undefined ? `${what}: ${errorMessage(error)}\n` : `${line}\n`);
+  writeLines([lineOf(what, error)]);
+}
+
+/**
+ * The line to write for one error: the generic one where a built app prints a crash as
+ * one, else the lead and the message.
+ *
+ * @param what - What it is an error in, as the line's lead.
+ * @param error - What was thrown.
+ * @returns The line, without its newline.
+ */
+function lineOf(what: string, error: unknown): string {
+  return crashLine(error) ?? `${what}: ${errorMessage(error)}`;
+}
+
+/**
+ * Writes lines to stderr and sets a non-zero exit code.
+ *
+ * @param lines - The lines, each without its newline.
+ */
+function writeLines(lines: readonly string[]): void {
+  for (const line of lines) {
+    process.stderr.write(`${line}\n`);
+  }
   process.exitCode ||= 1;
 }
 
@@ -217,14 +239,17 @@ export function handOver(handler: EffectErrorHandler, error: unknown, what: stri
  * @param thrown - What it threw.
  */
 export function reportBoth(what: string, error: unknown, thrown: unknown): void {
-  write(what, error);
+  const lines = [lineOf(what, error)];
   if (!Object.is(thrown, error)) {
     // the renderer's handler raises several reports as one `AggregateError`,
     // whose own message says only that they were several
     for (const each of thrown instanceof AggregateError ? thrown.errors : [thrown]) {
-      write(`${what} error handler`, each);
+      lines.push(lineOf(`${what} error handler`, each));
     }
   }
+  // a built app prints every crash as the same generic line, which said once is what
+  // it says (SIG-905); from source each line has its own lead and none repeats
+  writeLines([...new Set(lines)]);
 }
 
 /**

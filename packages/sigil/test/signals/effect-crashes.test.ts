@@ -124,6 +124,24 @@ describe('an effect that threw, in a call that prints crashes as one line', () =
     expect(stderr.join('')).toBe('Error in effect: No project called "demo"\n');
   });
 
+  it('should say the generic line once when a handler threw as well', async () => {
+    await main({
+      argv: ['go'],
+      schema: app(
+        () => {
+          setErrorHandler(() => {
+            throw new TypeError('handler broke');
+          });
+          throwing(new TypeError(SECRET));
+        },
+        { crashes: 'message' }
+      ),
+    });
+    await settle();
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
   it('should still let a handler of the app take the error', async () => {
     const taken: unknown[] = [];
     await main({

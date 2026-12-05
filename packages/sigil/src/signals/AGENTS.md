@@ -255,20 +255,29 @@ the entry it belongs to.
   `runSlot()` there does not (`output.ts` reads the slot through it now, too, so
   the key is written once): the entry is 11,078 B over 5 modules as of this change,
   with no `node:fs` and no `output.mjs`. What it decides, and does not:
-  - **Same rule as `main()`'s printing.** A `CLIError` or a Node system error is a
-    report and keeps its message (`Error in effect: <message>`); anything else, a
-    thrown string included, is a crash and is `Error: Something went wrong...` when
-    the call's `crashes` is `'message'`. The lead `Error in effect` is dropped for
-    the generic line, which names no error and no place.
+  - **Same rule as `main()`'s printing for what is a crash.** A `CLIError` or a Node
+    system error is a report and keeps its message (`Error in effect: <message>`),
+    as it did -- a system error's message is not escaped here, as `main()` escapes
+    it, which predates this; anything else, a thrown string included, is a crash
+    and is `Error: Something went wrong...` when the call's `crashes` is
+    `'message'`. The lead `Error in effect` is dropped for the generic line, which
+    names no error and no place. The same `write()` is behind `Error in frame` and
+    `Error in input` (`handOver()`, `reportBoth()`), so those fallbacks follow it,
+    and `reportBoth()` says the generic line once however many errors it names.
   - **Outside a `main()` call, and from source, the whole message, as before.** A
     script that uses signals and never calls `main()` has no slot and no answer, and
     nothing at run time can say it was built: the build says so, through `main()`.
   - **The call's `crashes`, read when the error arrives.** `effectCrashLine()` asks
     `runCrashes()` then and does not capture it, so a nested `main()` is answered
     for by itself when it says otherwise and inherits its caller's when it does not.
-    The slot is filled by the async context the effect was scheduled in, which
-    `queueMicrotask`, a timer and an event listener created inside the call all
-    keep; an effect flushed from a context outside the call is outside it.
+    The slot is the async context the **flush** runs in, which a `queueMicrotask`, a
+    timer and an `await` started inside the call all keep. An event listener does
+    not carry the context it was added in: it runs in the emitter's, so an effect
+    flushed from a `process.stdin` or signal listener, or from an emitter created
+    outside the call, prints the whole message (measured; whether a stdin listener
+    is inside depends on who touched the stream first). Narrowed rather than
+    fixed: the fix is `effect()` capturing the slot where it is created, which
+    puts the slot into the effect's own state for one line of output.
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and
     the slot is deliberately not filled from it. So a built app whose `settings` is
