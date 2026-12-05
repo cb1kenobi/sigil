@@ -9637,6 +9637,20 @@ the first answer. `pending()` turns true when the effect starts the load, which
 under the renderer is the frame after the key changed; an answer for the old key
 that lands before then is dropped all the same.
 
+A key that recomputes to the same value starts nothing, and there is no
+`refetch()`. To load the same thing again -- a "refresh" key, or a file that
+changed on disk under the same path -- put a counter in the key and bump it:
+
+```js
+const reload = new State(0);
+const text = resource(
+  () => ({ path: path.get(), reload: reload.get() }),
+  ({ path }, signal) => readFile(path, { encoding: 'utf8', signal })
+);
+
+reload.set(reload.get() + 1); // aborts the load in flight and reads the file again
+```
+
 Tracking is the key's: only what `key()` reads starts a load, which is why there
 are two functions rather than one `async` body, where everything after the first
 `await` goes untracked. Under a component use `createResource()` from

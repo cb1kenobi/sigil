@@ -157,6 +157,7 @@ describe('a sigil app over MCP', () => {
     // not `db`, which only lists what is under it
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'build',
+      'crash',
       'db_migrate',
       'deploy',
       'echo',
@@ -195,6 +196,20 @@ describe('a sigil app over MCP', () => {
     // would have thrown reading it
     expect(client.lines.every((line) => line.startsWith('{"jsonrpc":"2.0"'))).toBe(true);
     expect((await client.request('ping')).result).toEqual({});
+  });
+
+  it("should answer a crash with the error's message and no stack, whatever `crashes` says", async () => {
+    // SIG-823: `crashes` keeps a crash's detail from a person at a terminal, and
+    // this reader is usually an agent that can act on the message
+    const client = await connect();
+    const result = await callTool(client, 'crash');
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toBe('the config has no port');
+    expect(result.structuredContent).toEqual({
+      error: { message: 'the config has no port', name: 'TypeError' },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/\n\s+at /);
   });
 
   it('should report a usage error with its code, and a value the type refuses', async () => {

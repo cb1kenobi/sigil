@@ -2114,6 +2114,12 @@ layout places as well -- and it held without a change to `Repl`.
   full run and not in a filtered one. `START_HINT` and `KEYS_HINT` are in `shell.ts`
   and both roots interpolate them.
 
+  That is the rule now rather than a one-off (SIG-754): spaces that matter in JSX go
+  in an expression, `{'a   b'}`, and the `ui` tag keeps its own rule. A shared
+  constant is still the way to make two twins agree on a string, and an expression
+  is the way to make one JSX file keep it. The reason, with the reproduction, is
+  under "Whitespace follows JSX's rule" in `packages/sigil/src/template/AGENTS.md`.
+
 - **Help and errors are what `main()` wrote, with the colour taken off.** The run's
   `stdout` and `stderr` are the entry's own sinks (SIG-745), so a command's `writeOut()`,
   help and a rendered error land in the transcript and none of it reaches the terminal

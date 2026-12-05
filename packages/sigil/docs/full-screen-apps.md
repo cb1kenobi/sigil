@@ -132,6 +132,10 @@ Five things in there are worth reading twice:
 - **`{() => String(count.get())}` is the reactive part.** A function child is
   called again whenever a signal it read changes, and only that text is
   updated. `{count.get()}` would be read once, and the number would never move.
+- **A run of spaces that matters goes in an expression.** A formatter treats JSX
+  text as HTML does and folds `<text>a   b</text>` to one space before sigil
+  sees it, while the `ui` tag keeps the spaces as written. Write
+  `<text>{'a   b'}</text>` where the width of the gap is the point.
 - **`focusable` puts an element in the focus ring**, which Tab and Shift-Tab
   walk in document order. A key goes to the focused element first and then up
   through its ancestors, so a row handles its own Enter.
