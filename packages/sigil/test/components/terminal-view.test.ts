@@ -160,6 +160,27 @@ describe('TerminalView', () => {
     expect(m.sent).toEqual(['a', '\x1b[A', '\r', '\x1bOA']);
   });
 
+  it('should send Shift-Enter once the child asked for the Kitty keyboard protocol, and not before', async () => {
+    const m = await mount();
+    await m.focus();
+    await m.press('\x1b[13;2u');
+    m.vt.write('\x1b[>1u');
+    await m.press('\x1b[13;2u');
+    m.vt.write('\x1b[<u');
+    await m.press('\x1b[13;2u');
+
+    expect(m.sent).toEqual(['\r', '\x1b[13;2u', '\r']);
+  });
+
+  it('should send a child nothing for a key in a protocol it never asked for', async () => {
+    const m = await mount();
+    await m.focus();
+    // Super-A, and a release, and the keypad's Insert
+    await m.press('\x1b[97;9u', '\x1b[97;1:3u', '\x1b[57425u', 'a');
+
+    expect(m.sent).toEqual(['a']);
+  });
+
   it('should tell a child that asked about the focus when it gains it', async () => {
     const m = await mount();
     await m.write('\x1b[?1004h');

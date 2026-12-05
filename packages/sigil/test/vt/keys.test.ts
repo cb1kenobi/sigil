@@ -223,3 +223,132 @@ describe('encoding the mouse', () => {
     ).toBeDefined();
   });
 });
+
+/** What a child that pushed these Kitty flags is sent for what a host terminal sent. */
+function kitty(host: string, keyboard: number): string {
+  const keys = decodeKeys(host);
+  expect(keys).toHaveLength(1);
+  return encodeKey(keys[0], { appCursor: false, keyboard });
+}
+
+describe('a coded key the router could not name (SIG-867)', () => {
+  // Super-A, a release and the keypad's Insert are what the decoder calls `unknown`,
+  // carrying the host's bytes, and those bytes are the host's protocol
+  const coded = {
+    'Super-A': '\x1b[97;9u',
+    'a release': '\x1b[97;1:3u',
+    "the keypad's Insert": '\x1b[57425u',
+    'Super-A as modifyOtherKeys': '\x1b[27;9;97~',
+    'Alt over Super-A': '\x1b\x1b[97;9u',
+  };
+
+  for (const [what, host] of Object.entries(coded)) {
+    it(`should send the child nothing for ${what}, whichever flags it pushed`, () => {
+      expect(decodeKeys(host)[0].name).toBe('unknown');
+      for (const flags of [0, 1, 8, 9, 25]) {
+        expect(kitty(host, flags)).toBe('');
+      }
+    });
+  }
+
+  it('should still send a legacy sequence it cannot name, which is what Insert is', () => {
+    expect(decodeKeys('\x1b[2~')[0].name).toBe('unknown');
+    expect(kitty('\x1b[2~', 0)).toBe('\x1b[2~');
+  });
+});
+
+describe('encoding a key for a child that pushed Kitty flags (SIG-829)', () => {
+  it('should send what it always did when no flags are in effect', () => {
+    expect(kitty('\x1b', 0)).toBe('\x1b');
+    expect(kitty('\x1b[13;2u', 0)).toBe('\r');
+  });
+
+  describe('disambiguate', () => {
+    it('should send text, Enter, Tab and Backspace as they were', () => {
+      expect(kitty('a', 1)).toBe('a');
+      expect(kitty('A', 1)).toBe('A');
+      expect(kitty(' ', 1)).toBe(' ');
+      expect(kitty('\r', 1)).toBe('\r');
+      expect(kitty('\t', 1)).toBe('\t');
+      expect(kitty('\x7f', 1)).toBe('\x7f');
+    });
+
+    it('should send Escape as a code, so it is not the start of a sequence', () => {
+      expect(kitty('\x1b', 1)).toBe('\x1b[27u');
+      expect(kitty('\x1b\x1b', 1)).toBe('\x1b[27;3u');
+    });
+
+    it('should send Shift-Enter, which the legacy encoding cannot say', () => {
+      expect(kitty('\x1b[13;2u', 1)).toBe('\x1b[13;2u');
+      expect(kitty('\x1b[27;2;13~', 1)).toBe('\x1b[13;2u');
+      expect(kitty('\x1b[Z', 1)).toBe('\x1b[9;2u');
+      expect(kitty('\x1b[127;3u', 1)).toBe('\x1b[127;3u');
+    });
+
+    it('should send Ctrl and Alt over a character as a code, with the key and not its case', () => {
+      expect(kitty('\x03', 1)).toBe('\x1b[99;5u');
+      expect(kitty('\x1bx', 1)).toBe('\x1b[120;3u');
+      expect(kitty('\x1bX', 1)).toBe('\x1b[120;4u');
+      expect(kitty('\x1b[105;5u', 1)).toBe('\x1b[105;5u');
+      expect(kitty('\x1b[32;5u', 1)).toBe('\x1b[32;5u');
+    });
+
+    it('should tell Ctrl-J and Ctrl-H from Enter and Backspace', () => {
+      expect(kitty('\n', 1)).toBe('\x1b[106;5u');
+      expect(kitty('\b', 1)).toBe('\x1b[104;5u');
+    });
+
+    it('should keep the navigation keys as they are, and move F1 to F4 off SS3', () => {
+      expect(kitty('\x1b[A', 1)).toBe('\x1b[A');
+      expect(kitty('\x1b[1;5C', 1)).toBe('\x1b[1;5C');
+      expect(kitty('\x1b[5~', 1)).toBe('\x1b[5~');
+      expect(kitty('\x1bOP', 1)).toBe('\x1b[P');
+      expect(kitty('\x1bOR', 1)).toBe('\x1b[13~');
+      expect(kitty('\x1b[1;2R', 1)).toBe('\x1b[13;2~');
+      expect(kitty('\x1b[15~', 1)).toBe('\x1b[15~');
+    });
+  });
+
+  describe('all keys as escape codes', () => {
+    it('should send every key as a code, text included', () => {
+      expect(kitty('a', 8)).toBe('\x1b[97u');
+      expect(kitty('A', 8)).toBe('\x1b[97;2u');
+      expect(kitty(' ', 8)).toBe('\x1b[32u');
+      expect(kitty('\r', 8)).toBe('\x1b[13u');
+      expect(kitty('\t', 8)).toBe('\x1b[9u');
+      expect(kitty('\x7f', 8)).toBe('\x1b[127u');
+      expect(kitty('\x1b', 8)).toBe('\x1b[27u');
+      expect(kitty('\x03', 8)).toBe('\x1b[99;5u');
+    });
+
+    it('should name a character by the code point, whole', () => {
+      expect(kitty(String.fromCodePoint(0x1f600), 8)).toBe('\x1b[128512u');
+      expect(kitty('é', 8)).toBe('\x1b[233u');
+    });
+
+    it('should add the text a key types when asked to', () => {
+      expect(kitty('a', 24)).toBe('\x1b[97;;97u');
+      expect(kitty('A', 24)).toBe('\x1b[97;2;65u');
+      expect(kitty('\x03', 24)).toBe('\x1b[99;5u');
+      // the text flag alone is not enough, as the protocol says
+      expect(kitty('a', 16)).toBe('a');
+    });
+
+    it('should leave the navigation keys alone', () => {
+      expect(kitty('\x1b[B', 8)).toBe('\x1b[B');
+    });
+  });
+
+  it('should send Ctrl-Shift over a letter when the host said it, and Escape and Ctrl-C legacy for the text flag alone', () => {
+    expect(kitty('\x1b[97;6u', 1)).toBe('\x1b[97;6u');
+    expect(kitty('\x1b', 16)).toBe('\x1b');
+    expect(kitty('\x03', 16)).toBe('\x03');
+    expect(kitty('\x1bOP', 16)).toBe('\x1bOP');
+  });
+
+  it('should ignore the flags it does not write', () => {
+    // event types and alternate keys: a press is all there is to send
+    expect(kitty('a', 2)).toBe('a');
+    expect(kitty('\x1b', 6)).toBe('\x1b');
+  });
+});
