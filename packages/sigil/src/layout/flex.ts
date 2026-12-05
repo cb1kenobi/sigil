@@ -269,13 +269,14 @@ interface Item {
 interface Block {
   /**
    * The height a child that wraps against one may wrap at: the content height
-   * where this block's height is settled, `undefined` where it is not.
+   * where this block's height is settled, or the room the block was offered where it
+   * has none of its own (SIG-900), and `undefined` where neither is known.
    *
    * Not `height`, though they are the same number in a placement, because
    * `height` is also the base a percentage resolves against and the measure has
-   * always left that `undefined` -- it is the one place the two part, which is a
-   * declared `height` on a box being measured: a definite room for a wrapping
-   * column inside it, and no change to what a `50%` inside it means.
+   * always left that `undefined` -- it is where the two part, which is a box being
+   * measured: a definite room for a wrapping column inside it, and no change to what
+   * a `50%` inside it means.
    */
   availableHeight: number | undefined;
   /**
@@ -323,10 +324,12 @@ interface MeasureCache {
   measured: WeakMap<LayoutNode, Measured[]>;
   /** Whether each node's answer depends on the height it is asked in; see `readsHeight()`. */
   reads: WeakMap<LayoutNode, boolean>;
+  /** The same for whether a wrapping column is beneath a node; see `holdsWrappingColumn()`. */
+  holds: WeakMap<LayoutNode, boolean>;
 }
 
 function newCache(): MeasureCache {
-  return { measured: new WeakMap(), reads: new WeakMap() };
+  return { measured: new WeakMap(), reads: new WeakMap(), holds: new WeakMap() };
 }
 
 /** One measurement a node has had this pass, and what it was asked. */
@@ -655,6 +658,40 @@ function readsHeight(node: LayoutNode, cache: MeasureCache): boolean {
   return reads;
 }
 
+/**
+ * Whether a node is a wrapping column or has one beneath it, through boxes in flow.
+ *
+ * The height a node is *placed* at only changes what a wrapping column makes of its
+ * lines, so an item that is asked again at it (SIG-900) has to hold one to be worth
+ * asking. A percentage height does not: it is read against the containing block, and
+ * the width of what holds it does not depend on it.
+ *
+ * @param node - The node.
+ * @param cache - What this pass has settled.
+ * @returns Whether a column that wraps is in the subtree.
+ */
+function holdsWrappingColumn(node: LayoutNode, cache: MeasureCache): boolean {
+  const known = cache.holds.get(node);
+  if (known !== undefined) {
+    return known;
+  }
+
+  const { style } = node;
+  const holds =
+    !node.measure &&
+    ((style.flexWrap !== 'nowrap' &&
+      (style.flexDirection === 'column' || style.flexDirection === 'column-reverse')) ||
+      (node.children ?? []).some(
+        (child) =>
+          child.style.display !== 'none' &&
+          !isOutOfFlow(child.style) &&
+          holdsWrappingColumn(child, cache)
+      ));
+
+  cache.holds.set(node, holds);
+  return holds;
+}
+
 function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): Measurement {
   const { available, containing, crossWidth, definite } = at;
   const { style } = node;
@@ -911,7 +948,8 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // known yet.
   //
   // A row only: a column's main axis is its height, which is only sometimes known,
-  // so a column flexes nothing here and wraps in its own branch below.
+  // so a column wraps in its own branch below, and flexes where it has a height to
+  // flex against (SIG-900), after those.
   if (!axis.column) {
     // sorted stably, so children that share an `order` keep the sequence they
     // were written in -- which is what the placement walk does, and `order` is
@@ -1023,10 +1061,10 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // one and the column around it was drawn a row short of the three its child was
   // then placed at. SIG-126 closed this for a nowrap row; a column is the same
   // sentence with the other axis, through the same two functions, because the
-  // placement's `resolveFlexible()` is the same function for both. There is no
-  // height to flex against here, so only the two sums are taken, and no cross pass
-  // follows: a column's cross size is not decided by how its main axis flexes. A
-  // column that wraps against a height it has is the branch after this one.
+  // placement's `resolveFlexible()` is the same function for both. Here only the two
+  // sums are taken, because the height to flex against is only sometimes there. A
+  // column's cross size is its width, and how its main axis flexes decides it only for
+  // an item that wraps, which is counted again after the branch below (SIG-900).
   if (axis.column) {
     mainTotal =
       items.reduce((sum, item) => sum + maxContentMain(item, axis), 0) +
@@ -1076,15 +1114,18 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // that item goes. Not the item's hypothetical size, which is what a row's
       // widest item is read at: that is the size it asks for and not the size it
       // can be squeezed to, and a column that held an item at the size it wanted
-      // would take back from SIG-891 what it gave. Only once it wraps: a column that
-      // fits keeps the sum, which is what holds a `flex-basis: 0` one open, and
-      // squeezing it below that would put its lines where nothing measured them
+      // would take back from SIG-891 what it gave. A column that fits keeps the sum
+      // unless its basis is its content, below
       minMainTotal = largest(items, axis, minimumMain);
 
       // each line is as wide as its widest item, and the lines sit side by side
       crossMax = crossGap * (lines.length - 1);
       minCrossMax = crossMax;
       for (const line of lines) {
+        // each line is a flex of its own, as it is in the placement, and what an item
+        // on it is as wide as depends on the height that gave it
+        resolveFlexible(line, room, gapMain, axis);
+        remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
         crossMax += largest(line, axis, outerCross);
         minCrossMax += largest(line, axis, outerMinCross);
       }
@@ -1108,7 +1149,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     axis.column &&
     !wrapped &&
     wrapHeight !== undefined &&
-    items.some((item) => readsHeight(item.node, cache))
+    items.some((item) => readsHeight(item.node, cache) && holdsWrappingColumn(item.node, cache))
   ) {
     const ordered = placementOrder(items);
     resolveFlexible(ordered, Math.max(0, wrapHeight - vertical), gapMain, axis);
@@ -1597,7 +1638,11 @@ function remeasureLine(
     // is as wide as can depend on the height flexing gave it (SIG-900): a column
     // that wraps is as wide as its lines, and squeezed or grown it makes others
     for (const item of line) {
-      if (!readsHeight(item.node, cache) || crossIsDeclared(item, axis)) {
+      if (
+        !readsHeight(item.node, cache) ||
+        !holdsWrappingColumn(item.node, cache) ||
+        crossIsDeclared(item, axis)
+      ) {
         continue;
       }
       const measured = measure(
@@ -2356,8 +2401,8 @@ function placeLine(line: Item[], opts: PlaceOptions): void {
       // content that measures cannot be crushed below the height it wrapped
       // to, because the rows past the bottom of the box are simply lost. A
       // box can be, and its children overflow it instead. A column's cross
-      // size is its width, which `makeItem()` settled and stretching is
-      // entitled to widen, so this is the row's rule only
+      // size is its width, which `makeItem()` settled (and `remeasureLine()` has counted
+      // again) and stretching is entitled to widen, so this is the row's rule only
       itemCross =
         !axis.column && item.node.measure ? Math.max(roomCross, item.crossSize) : roomCross;
     }

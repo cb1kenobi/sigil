@@ -2741,6 +2741,30 @@ describe('what a wrapping column left open (SIG-900)', () => {
     });
   });
 
+  describe('a column that wraps into several lines', () => {
+    const t = () => text('ww');
+
+    it('should flex every line of a column that wraps, not only the first', () => {
+      // the second line holds a column of two rows that grows to six where there is
+      // room, and a one-line measure of the first line made the outer column four wide
+      const tree = box(
+        { 'align-items': 'flex-start', 'flex-direction': 'row' },
+        box(
+          wrapping,
+          t(),
+          t(),
+          box({ 'flex-shrink': '0', height: '4', width: '2' }),
+          box(wrapping, box({ ...wrapping, 'flex-grow': '1', height: '2' }, t(), t(), t()))
+        ),
+        t()
+      );
+      const result = layoutTree(tree, { height: 6, width: 30 });
+
+      expect(result.children[0]?.box.width).toBe(6);
+      expect(result.children[1]?.box.x).toBe(6);
+    });
+  });
+
   describe('a wrapping row', () => {
     it('should be as narrow as its least squeezable item, not its widest at the size it asks for', () => {
       // an empty box eight wide can be squeezed to nothing, so the row can be four in a
