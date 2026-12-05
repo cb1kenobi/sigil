@@ -1675,7 +1675,8 @@ reported without being one.
   `readOr()` reads the target at plan time and turns `EISDIR` into a `CLIError`
   of its own, so only what the write alone can find out reaches a system error.
   The test uses a program name whose temp file is too long (`ENAMETOOLONG` on
-  `open`), which needs no mode bit and so runs on the Windows jobs too. The two
+  POSIX; the assertion takes any code, since Windows may answer differently), which
+  needs no mode bit and so is not skipped on the Windows jobs. The two
   prompts are mocked, since both refuse where stdin is not a terminal.
 
 - **What this changes for every app, deliberately.** A plain `throw new Error()`

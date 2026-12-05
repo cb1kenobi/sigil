@@ -41,6 +41,8 @@ beforeEach(() => {
   mkdirSync(FAKE_HOME, { recursive: true });
   vi.stubEnv('HOME', FAKE_HOME);
   vi.stubEnv('USERPROFILE', FAKE_HOME);
+  // emptied, which is read as unset: a developer's own `ZDOTDIR` would put the plan on their real `.zshrc`
+  vi.stubEnv('ZDOTDIR', '');
   vi.stubEnv('XDG_DATA_HOME', join(box, 'data'));
 });
 
@@ -56,7 +58,7 @@ afterEach(() => {
  * `_` and the name are 241 bytes, under the 255 a file name may be, so the plan
  * reads the path as absent and goes on to the question. The temp file
  * `writeAtomic()` opens beside it adds a dot, sixteen hex digits and `.tmp`,
- * which is 262 and is refused by `open()` on every file system this runs on.
+ * which is 262 and is refused by `open()` (`ENAMETOOLONG` on POSIX; the assertion takes any code).
  *
  * Not a directory where the file goes, which is the obvious way to make a write
  * fail and does not get here: `readOr()` reads the target first and turns
