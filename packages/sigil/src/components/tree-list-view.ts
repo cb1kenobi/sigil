@@ -843,7 +843,8 @@ export function TreeListView<T = string>(props: TreeListViewProps<T>): Element {
     } catch (err) {
       // the graph's own refusal, which names a Computed the app never wrote: said
       // again as the rule a source has to keep, with what to do instead
-      if (err instanceof Error && err.message === 'A Computed may not write to a signal') {
+      // by its code, which says which refusal it was without reading the sentence
+      if (err instanceof Error && (err as { code?: unknown }).code === 'SIGIL_COMPUTED_WRITE') {
         throw new TypeError(
           `A TreeListView reads items.get() inside a Computed, so a source may not write a signal while it is read: write it before, or from an effect`,
           { cause: err }

@@ -644,3 +644,86 @@ The acceptance test is `examples/file-manager`: its `opening` token, its
 `reading`/`again` loop and the `disposed` checks after every `await` in the reads
 are gone. What is left of `disposed` there guards a toast and the change chain,
 which are not reads. Pinned in `test/signals/resource.test.ts`.
+
+### Coded diagnostics for developer errors (SIG-534)
+
+A developer error is one raised for misusing sigil's own model, and it carries a
+stable code, a link and a repair guide. This is where the signals and the
+renderer started, because they are the two layers whose errors an app author
+meets most and whose messages say least about where to look. The helper is
+`diagnostic()` in `src/util/diagnostic.ts`, the table is `DIAGNOSTICS` in
+`src/util/diagnostic-codes.ts`, the guide is `docs/errors.md`, and the root
+`AGENTS.md` has the rule in three sentences. What follows is why each part is
+what it is.
+
+- **The error is the class the site threw, with a `code` on it.** A `TypeError`
+  stays one, a `RangeError` stays one, and there is no new class: Node does it
+  this way (`ERR_INVALID_ARG_TYPE` on a `TypeError`), and a class would be a
+  second thing for `catch` and `instanceof` to ask. The code is `SIGIL_` plus
+  upper snake case, which keeps it apart from `ENOENT` and `ERR_...` -- the
+  handler treats an error as a system error only when it also has a string
+  `syscall`, which none of these has -- and from a `UsageError`'s lower kebab
+  case. `--json` reads `code` off a `CLIError` and nothing else, so a crash's
+  code never reaches it.
+- **The code and the guide line are in `err.message`, and nowhere that renders
+  it.** An agent meets these in a vitest failure or a stack trace, where
+  `renderError()` never runs. The layout is `[CODE] <the sentence the site
+  already wrote>`, a newline, and `See node_modules/@ttylabs/sigil/docs/errors.md#code`
+  with the code lower-cased. The sentence is kept whole so a message still says
+  what it said, and existing tests that matched it still match. One link and
+  not two, and a path into the installed package and not a URL: the site is
+  not hosted, and agent material points at the version that raised the error
+  (SIG-533). Nothing is stripped for a built app: it prints a crash as one
+  generic line (SIG-602), so its end user never sees the code.
+- **Code reads the `code`, never the sentence.** The one place that matched a
+  message was `TreeListView()`, which rewords the graph's refusal of a write
+  inside a `Computed` for its own caller and compared `err.message` to it; it
+  reads `code === 'SIGIL_COMPUTED_WRITE'` now, which is what a prefixed message
+  would have broken. The same goes for an app: switch on `err.code`.
+- **A key of the table, not a string.** `diagnostic(Class, code, message,
+  options?)` takes a `DiagnosticCode`, so a mistyped code fails the type check.
+  The table maps each code to a **title**, a short sentence naming the mistake
+  that `docs/errors.md` repeats at the top of the code's section, word for word;
+  that is what keeps the table something a test can hold the guide to, where a
+  list of bare codes could only be counted. It is a module of its own and the
+  helper imports it as a type only, so no bundle contains a title: measured, the
+  helper adds 355 B to `@ttylabs/sigil/signals` and the renderer entry, 169 B to
+  `/element` (which reaches `refuseAsync()`), as of this change. If a titled
+  table ever shows up in a `dist/` module, a value import has crept in.
+- **A `CLIError` or a `UsageError` cannot be given one.** The helper's class
+  parameter is constrained to errors whose `code` is `undefined`, and both of
+  those have a `code` of their own, so `tsc` refuses the call; the test that says
+  so is a `@ts-expect-error`, which is the only way to assert a type. A user
+  error addressed to the person running the program gets no link into
+  `node_modules`, which is the line SIG-602 drew.
+- **What gets a code, and what does not.** Misuse of the model: an `async`
+  effect, a write the graph refuses, a read of itself, a chain too deep, effects
+  that never settle, `useApp()` outside an app, a theme at the wrong origin, a
+  stylesheet in two roles, and an `App` property read when it does not exist.
+  **Not** a function checking its own arguments: `runApp()`'s `quitKey` check
+  stays a plain `TypeError`, as the PNG codec's and the trash's do, because
+  "this argument is the wrong type" has no repair guide beyond the sentence
+  that says it. Not `raise()`, which rethrows what a callback threw, or
+  `resource()`'s `A load failed with no reason`, which is the app's loader
+  rejecting with nothing. Not the engine's own `Maximum call stack size
+  exceeded`, which `chainTooDeep()` replaces with a coded one.
+- **`SIGIL_EFFECTS_UNSETTLED` is delivered, not thrown, and is coded anyway.**
+  Its two sites build an error and hand it to the effect error handler, which is
+  where a cycle between effects is reported. The rule is what the error is
+  about, not how it travels.
+- **A value an error echoes is still escaped where it is thrown** (SIG-412):
+  `readTheme()` quotes the sheet's `origin` through `escapeControls()`, because
+  a sheet from plain JS can carry any string. The owner path the ticket also
+  asked for (`in <Root> > <PreviewPane> > effect`) needs owners to record a name
+  and is SIG-902; the parser's schema errors are SIG-903; templates, elements,
+  styles and components are SIG-904.
+- **`test/diagnostics.test.ts` is the agreement.** Every code has a section in
+  `docs/errors.md` that opens with its title and every section is a code; every
+  code is raised somewhere in `src` and only ever as an argument of
+  `diagnostic()` with a plain error class, which is also the check that no
+  `CLIError` carries one; each code is raised from its real site as the class the
+  site always threw. A literal is matched by the table's own names, because
+  `SIGIL_COLOR_SCHEME` and the other environment variables are `SIGIL_` strings
+  too. The guide's headings are the code itself, so the anchor is the code in
+  lower case under GitHub's slug and the website's, both of which keep `_`;
+  `website/test/guides.test.ts` checks the website's half.
