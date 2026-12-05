@@ -1,0 +1,69 @@
+-- opened: the table is longer than the screen, so a line says where
+? Which deployment?
+  Name    Region    Status      Age (d)
+❯ web     eu-west   running          12
+  api     us-east   running           3
+  Worker  ap-south  failed           40
+  1/6
+  enter pick · 1/2/3/4 sort
+
+-- Down, Down: the cursor moves over whole rows
+? Which deployment?
+  Name    Region    Status      Age (d)
+  web     eu-west   running          12
+  api     us-east   running           3
+❯ Worker  ap-south  failed           40
+  3/6
+  enter pick · 1/2/3/4 sort
+
+-- 4: sorted by age, and the cursor stays on its row
+? Which deployment?
+  Name    Region    Status    Age (d) ▲
+  db      us-east   running           7
+  web     eu-west   running          12
+❯ Worker  ap-south  failed           40
+  5/6
+  enter pick · 1/2/3/4 sort
+
+-- 4: reversed
+? Which deployment?
+  Name    Region    Status    Age (d) ▼
+❯ Worker  ap-south  failed           40
+  web     eu-west   running          12
+  db      us-east   running           7
+  2/6
+  enter pick · 1/2/3/4 sort
+
+-- 1: by name, with the case folded, so Worker is not first
+? Which deployment?
+  Name ▲  Region    Status      Age (d)
+  db      us-east   running           7
+  web     eu-west   running          12
+❯ Worker  ap-south  failed           40
+  6/6
+  enter pick · 1/2/3/4 sort
+
+-- End: the heading is still there when the rows have scrolled
+? Which deployment?
+  Name ▲  Region    Status      Age (d)
+  db      us-east   running           7
+  web     eu-west   running          12
+❯ Worker  ap-south  failed           40
+  6/6
+  enter pick · 1/2/3/4 sort
+
+-- 1, 1: back to the order they came in
+? Which deployment?
+  Name    Region    Status      Age (d)
+  web     eu-west   running          12
+  api     us-east   running           3
+❯ Worker  ap-south  failed           40
+  3/6
+  enter pick · 1/2/3/4 sort
+
+-- Enter: answers with the row
+? Which deployment? Worker, ap-south, failed, 40
+
+{
+  row: { age: 40, name: 'Worker', region: 'ap-south', status: 'failed' }
+}

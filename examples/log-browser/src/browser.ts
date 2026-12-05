@@ -253,7 +253,7 @@ export function useBrowser(): Browser {
   let id = 0;
   const nextId = (): number => id++;
   const cluster = createCluster({ nextId, seed: env.seed });
-  const feed = env.file === undefined ? undefined : fileFeed(env.file, nextId);
+  const feed = env.file === undefined ? undefined : fileFeed(env.file);
 
   const now = new State(cluster.now());
   const pods = new State(cluster.pods());
@@ -342,9 +342,10 @@ export function useBrowser(): Browser {
   const held = new State(0);
   // the pager caps what it holds, so a file that has stopped growing is held to the
   // cap from the first read, and a backlog set longer than the cap is the same case
-  // from the simulated side
+  // from the simulated side. A file's text is written rather than given as content,
+  // so that a file read mid-line goes on from where it stopped
   const log = createPager({
-    content: (feed === undefined ? cluster.backlog(env.backlog) : feed.read()).map((l) => l.text),
+    content: feed === undefined ? cluster.backlog(env.backlog).map((l) => l.text) : [],
     // a role rather than a colour, so a theme recolours it; an `info` line has none
     lineClass: (text) => LEVEL_ROLE[levelOf(text)] || undefined,
     maxLines: env.maxLines,
@@ -352,6 +353,9 @@ export function useBrowser(): Browser {
     tail: following,
     wrap: false,
   });
+  if (feed !== undefined) {
+    log.write(feed.read());
+  }
   held.set(log.lineCount);
 
   // a level or a pod changed which lines are let through; the pager keeps the
@@ -538,7 +542,14 @@ export function useBrowser(): Browser {
       pods.set(cluster.pods());
       deployments.set(cluster.deployments());
     }
-    append(feed === undefined ? batch : feed.read());
+    if (feed === undefined) {
+      append(batch);
+    } else {
+      // text, which may end in the middle of a line: the pager draws the part
+      // and completes it, so nothing here holds it back
+      log.write(feed.read());
+      held.set(log.lineCount);
+    }
   };
 
   /** Adds lines to the log; the pager moves to the newest of them while it is following. */

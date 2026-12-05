@@ -6,7 +6,7 @@
 
 import { PROTOCOL_VERSIONS, toolName } from '../src/index.js';
 import { tempDir } from './temp.js';
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams, fork, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -276,6 +276,42 @@ describe('a sigil app over MCP', () => {
   it('should exit when the client closes stdin', async () => {
     const client = await connect();
     expect(await client.close()).toBe(0);
+  });
+});
+
+describe("a call's child", () => {
+  it('should refuse completion --live as a usage error, and not end itself (SIG-862)', async () => {
+    // the server never sends this -- `completion` is not a tool -- so the child is
+    // spoken to as the server would. Its nested `main()` is the guard's subject: the
+    // query writes to stdout and ends the process, which here is the child that owes
+    // the server an answer
+    const child = fork('dev.mjs', ['mcp', '--mcp-call'], { cwd: app, silent: true });
+    let stdout = '';
+    child.stdout?.on('data', (chunk) => (stdout += String(chunk)));
+    const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+    const answer = new Promise<Record<string, unknown> | undefined>((resolve) => {
+      child.on('message', (message) => resolve(message as Record<string, unknown>));
+      void exited.then(() => resolve(undefined));
+    });
+
+    try {
+      child.send({
+        arguments: { live: 'echo a' },
+        elicit: false,
+        path: ['completion'],
+        progress: false,
+        type: 'call',
+      });
+
+      expect(await answer).toMatchObject({
+        error: { code: 'unknown-option' },
+        ok: false,
+        type: 'answer',
+      });
+      expect(stdout).toBe('');
+    } finally {
+      child.kill();
+    }
   });
 });
 

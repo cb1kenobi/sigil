@@ -351,6 +351,45 @@ the entry it belongs to.
   is visible immediately -- a `For` whose rows should stack writes
   `props: { 'flex-direction': 'column' }` on the `For`, and putting it on the box
   _around_ the `For` puts every row on one line.
+- **`Loading` is `Show` over a resource's `pending()`, and it is a first-load
+  fallback unless it is told to reload (SIG-793).** `<Loading resource fallback>`
+  draws the fallback until the resource has answered and the children from then
+  on. The two things the ticket left to settle:
+
+  _Later loads leave the children alone._ A resource holds its last value across
+  a load, so the view already has something true to draw, and tearing a branch
+  down for every key somebody types loses its scroll position and its focus --
+  the reason `Show` disposes only when presence changes. `reload: true` is the
+  opt-in for a view whose old answer would mislead, and it is off by default for
+  that reason. A caller that wants a spinner _beside_ the held value reads
+  `pending()` itself, which is what it did before this existed.
+
+  _A failed load is an answer._ `error` is drawn in place of the children while
+  the resource holds one, held until the next load settles because that is the
+  resource's own rule, so a retry in flight is still the error. Without `error`
+  a failure ends the loading like a value and the children are drawn, handed
+  `latest()` and free to read `error()`: the fallback is "nothing yet", and
+  drawing it for a load that has finished would be a spinner that never stops.
+  The error branch costs one more wrapper box, because it is a `Show` inside the
+  fallback; `Loading` with no `error` is one box, exactly `Show`'s.
+
+  _"Answered" is the first time the resource is seen idle_, not `latest() !==
+  undefined`: a load that answers `undefined` is an answer, and a check on the
+  value would show the fallback for ever. It works because a resource starts its
+  first load in the effect it is made with, so `pending()` is already true when
+  the `Loading` that reads it is built; one that is built over a resource already
+  idle is drawn as answered at once, which is what it is. The flag is a plain
+  variable set where it is read -- in `Show`'s own effect, and only ever from
+  false to true -- rather than a second effect, which would run a frame behind
+  and draw the children for one frame over a value nobody had. The one case it
+  cannot see is a key that changes in the frame before the effect restarts the
+  load, when `pending()` is still false; with `reload` that is a frame of the
+  children, which the resource's own note on that gap already says.
+
+  Both frontends need nothing: a component is a function of its props, so
+  `<Loading>` in JSX and `<${Loading}>` in the tag are `Show` and `For` again, and
+  `test/renderer/loading.test.ts` runs every case through both.
+
 - **`Show` disposes its branch rather than hiding it, and rebuilds only when
   presence changed.** A hidden branch is still a branch and its effects still
   run, so a thousand rows behind a closed disclosure cost a thousand rows of
@@ -2049,6 +2088,34 @@ it.
 - **Not done:** an `App` handle to a router the caller built, since the host is
   what makes the router exist at build time. Capturing `console.log()` while the
   app owns the screen was on this list until SIG-310 -- see the entry above.
+- **A styled crash report does not stall `runApp()`; a failed assertion over it
+  stalled vitest (SIG-868).** `app.test.ts` stalled under `FORCE_COLOR=1` with SIG-822's
+  `beforeEach` stubs removed, burning one core with every timeout silent, and what
+  it looked like was a write that never drains. It was not one. Measured:
+  `renderError()` over a 200,000-newline message takes a few milliseconds at 20,000
+  newlines and tens at 200,000, and the whole app 250 to 560 ms at 200,000, with 3.2 MB
+  written to the test terminal in 200,001 styled lines -- `FORCE_COLOR` outranks the
+  TTY check, so color is on, and `styledStack()` styles each line of the message
+  separately. The stall was in the
+  file's one test that asserted the _plain_ form (SIG-342's), as
+  `expect(term.output).toContain(...)`: styled, the expectation cannot match, the
+  assertion fails, and vitest builds a line diff of two 200,000-line strings, which
+  is roughly quadratic (3 s at 16,000 newlines, 20 s at 64,000, about 3 minutes at
+  200,000) and runs synchronously after the test function has already thrown, so
+  `testTimeout` has nothing to fire on and an outer `timeout 100` kills it first --
+  it reads as a hang and is a very slow failure. The
+  other 124 tests pass under `FORCE_COLOR=1` without the stubs. Nothing in
+  `src/` changed. The `beforeEach` stays, because it is what makes the plain
+  expectations true wherever the suite runs; what changed is that the test now says
+  `output.includes(...)` `toBe(true)`, so the same failure is `false` in
+  milliseconds, and a sibling states the styled form on purpose. The rule for a test
+  of anything that produces a large output is that it asserts a boolean, a count or
+  a length, rather than comparing the output with `toBe()`/`toEqual()`/`toContain()`
+  against another large value: the expensive case is both sides large and differing
+  on most lines (4.9 s for `toBe` and `toContain` at 32,000 lines, 6.8 s for `toEqual`
+  over 32,000 elements), and a short needle in a large haystack is cheap. The large
+  `toBe()` comparisons that remain differ near their end if they regress, and fail
+  fast.
 
 ### A full-screen performance budget (SIG-290)
 
@@ -2340,3 +2407,35 @@ elements touched, which is the form that does not depend on the machine.
 
   The two columns went flat. The third column, `setText`, did not move and is
   not meant to.
+
+- **`Update.settled` stays required, and `countTree()` stays a walk (SIG-778).**
+  Two leftovers of the entry above, both settled by leaving the code alone and saying
+  why.
+
+  `settled` is a required field on the exported `Update`, so a restyler or a test
+  double that builds one by hand stops type-checking. That is the intent. Optional
+  with "every element" for an absent field is the full walk the field exists to
+  avoid, and it would make a restyler that forgot to report what it touched look
+  exactly like one that touched everything: correct, and O(tree) on every frame with
+  nothing to say so. A required field makes that restyler fail where it is written.
+  Nothing in the repository builds an `Update` apart from `Restyler#update()`, and
+  `resolveStyles()` callers never read it: `paint.ts` reads `settled` only for a
+  restyler built `{ incremental: true }`, and walks the root for any other. So the
+  change is one an external double meets at its own type-check and nowhere else.
+  Recorded as a type change rather than papered over.
+
+  `countTree()` runs on every frame of an app that passes `gatherStats: true` to
+  `runApp()`, which is what the debug overlay needs and is off by default, and it is
+  not made incremental. `elements` would need
+  a count kept by every insertion and removal, on the path `Element#adopt()` made a
+  loop for SIG-776, with each excluded subtree's size subtracted and kept current as
+  that subtree changed; `changed` is cheap on its own, since it is the marked sets
+  filtered by an ancestor test. A counter on the hot path of every app, to speed up
+  one that has `gatherStats` on, is the wrong trade, and the cost is small enough to
+  write down: with `gatherStats` on, an idle frame and a one-prop frame went from
+  0.00 ms to about 0.03, 0.12 and 0.72 ms at 1,000, 4,000 and 16,000 rows (three
+  elements a row, so about 15 ns an element), and `setText`, which already paid
+  layout, did not move beyond noise. `node packages/sigil/scripts/benchmark-frame.mjs
+  --stats` reproduces it. Medians of seven frames over three rounds on a machine
+  other builders were loading: read the shape, which is linear in the tree, and not
+  the digits.

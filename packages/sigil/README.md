@@ -1693,7 +1693,22 @@ should narrow it by `typed`: bash 3.2 takes about four seconds to filter 200,000
 values. A script for an
 app with no source never runs the app and is unchanged. An app with its own
 `completion` command, or `completion: false`, gives no answer the script can read,
-so its scripts fall back every time.
+so its scripts fall back every time -- and it has no way to print one either: the
+scripts come only from the built-in `completion` command, and `completionScript()`
+is not exported. An app that replaces the command gives them up, so keep the
+built-in one where users should have a script.
+
+The query is a protocol between a script and the process it started, and it is
+refused anywhere else: through a `commandLine()`, `runCommand()`, or a `main()`
+that a command or a host started inside another one, it fails with a usage error
+instead of writing to the real stdout and ending the process. So a bin
+that starts a second `main()` inside its first, to forward argv to the app, gets
+no live values: the script's query is refused and the script offers what it carries. A tab can be
+interrupted with Ctrl-C in both shells, which ends the app at once, and the three
+seconds bound the tab however deep the app's own processes run. zsh takes about
+0.4 seconds over 20,000 values and the time grows faster than the list after that
+(about four seconds at 100,000), which is one more reason for a source to narrow
+by `typed`.
 
 ### Which shells
 
@@ -4298,7 +4313,8 @@ command returns, and `signal` rejects with its reason, as it does for a prompt.
 in a column under its own output, focuses it, and owns what happens on `onSubmit`.
 `value` may be a `State<string>` the app also writes, and `onExit` is how Ctrl-D and a
 second Ctrl-C reach the app. Without it neither is the REPL's: the app's own quit still
-takes Ctrl-C, and Ctrl-D, which `runApp()` leaves alone by default, does nothing. `popup: 'above'` opens the completions over the line rather than under
+takes Ctrl-C, and Ctrl-D, which `runApp()` leaves alone by default, does nothing -- silently, so
+a shell-like layout passes `onExit: () => app.exit(0)`, as the `cloud-shell` and `chat` examples do. `popup: 'above'` opens the completions over the line rather than under
 it, for a layout with its own pane below the prompt: the first item is still the one next to
 the word, and the arrows mirror, so Up goes into the popup and Down comes back out. The inline
 `repl()` keeps it below, since its region grows downward.
@@ -4375,8 +4391,10 @@ only where the terminal was asked for the protocol (`runApp(App, { keyboard: tru
 granted it, which `app.input?.keyboard.get()` says, so list it beside `'alt+enter'` rather
 than instead of it. The key must be one the
 line does not already answer: the first binding wins, so `'enter'` or `'up'` here is never reached.
-Once a line is broken, the rows above are not editable: Up, Down and Backspace do not go back
-into them, and Ctrl-C clears the whole.
+Backspace at the start of the line joins it back onto the row above, caret at the join, so a
+line broken by mistake is mended in one key -- a row `isContinued` held is joined the same way.
+The rows above are edited by nothing else: Up and Down do not go into them (Up while a line is being written over
+rows does nothing rather than throw them away for the history), and Ctrl-C clears the whole.
 
 **History** is in memory, and `historyFile` keeps it in a file -- `replHistoryFile(name)`
 is where an app's belongs, under the XDG state directory. The file is append-only, one
@@ -4402,7 +4420,12 @@ MYCLI_HISTORY=~/work/.history mycli repl
 ```
 
 An app picks its own name with `replHistoryFile('mycli', { env: 'MY_TOOL_HISTORY' })`, or
-gives its users no switch with `{ env: false }`; `{ file: 'other' }` in the same object is
+gives its users no switch with `{ env: false }`. Two names can derive one variable (`a-b` and
+`a_b` are both `A_B_HISTORY`) and nothing can catch it, since a process knows one app's name;
+an app that may sit beside another of the kind picks its own. A name that derives a variable
+another program already reads -- `node-repl` is Node's `NODE_REPL_HISTORY`, and `psql`,
+`sqlite` and `python` are theirs -- throws a `TypeError` saying to pass an `env`, since a person
+who set it for that program would otherwise move your app's history too; `{ file: 'other' }` in the same object is
 the file in its state directory, as the second argument `replHistoryFile('mycli', 'other')`
 always was. `replHistoryEnv('mycli')` answers the variable's name, for the app's own help
 to print. It applies to **`replHistoryFile()` only**: a path an app hands to `historyFile`
@@ -4528,9 +4551,12 @@ cannot say who wrote it.
 
 Lines may overlap: the code is saved when the first starts and put back when the last
 finishes, in whichever order they finish, so two lines running at once leave the app's code
-where it was. They share `process.exitCode` while they run, though, and each clears it as it
-starts and finishes, so a code one sets can be lost or read by the other; run one line at a time
-where each needs its own. `end(code)` throws a
+where it was. Each line resolves with **its own** code where its `main()` chose one -- a
+rendered error's, help's or the completion installer's -- however many others are running and in whichever order they
+finish. What `main()` does not choose is the one limit: a command that writes
+`process.exitCode` itself is writing a value every running line shares, so a code it sets
+that way is read back reliably only when it is the one line running. A line running alone
+reads the process's code as ever. `end(code)` throws a
 `TypeError` for a code that is not an integer, and so does `app.exit(code)`, so
 `app.exited.then((code) => line.end(code))` never hands `end()` a code it refuses.
 
@@ -8111,6 +8137,16 @@ log.describe(input);
 stream.on('line', (line) => log.append(line));
 ```
 
+A stream that hands over chunks rather than lines is `write()`'s:
+`stream.on('data', (chunk) => log.write(chunk))`. A chunk is split on its newlines, and what
+follows the last one is an **open** line, drawn as the last line now and replaced as more of
+it arrives, until a newline ends it -- so a writer caught half way through a line is shown
+as far as it got, and nothing has to hold the part until the rest comes. Only the open line
+is read again (`lineClass`, `accept`, `&` and an active search each run on its new text, with
+the same `index`), and the lines before it are not; an escape sequence cut between two
+chunks is never drawn as its front half. A very long line written in small chunks costs its
+length each time. `append()` adds whole lines and ends an open one first.
+
 `tail` is the scroll box's: while the view is at the end, an append keeps the end
 in view; scrolling up pauses it, reaching the end resumes, and `F` toggles it. The
 status line says `following` or `paused`, and a `State` you pass as `tail` is
@@ -8739,6 +8775,11 @@ while nothing is focused. A `text` element is selectable by default and a `raw`
 one is not, so a sparkline's block characters stay out of the clipboard — the
 `selectable` prop overrides either, and it inherits.
 
+An app that would rather not claim a key passes `{ copyOnRelease: true }`: letting go
+of a drag copies what it selected, through the same `copy()`. Only the release that ends
+a drag the driver began does -- an unshifted left press, the left release, a selection
+standing -- so a click copies nothing and neither does a stray release.
+
 Four things about it that are decisions rather than gaps:
 
 - **The selection is over the painted grid, not over the element tree.** The grid
@@ -8998,7 +9039,11 @@ promise settling, a key handler -- borrows the owner back with `getOwner()` and
 `Show` mounts a branch while a value is present and disposes it when it is not, and
 `For` keeps a row per item, so a list that grows builds only the new row. Both are
 handed an accessor and not a value, so what a branch shows follows the signal that
-changed. `createContext()`, `provideContext()` and `useContext()` pass a value down
+changed. `Loading` is `Show` over a resource: `<Loading resource={files} fallback={...}>`
+draws the fallback until the first load lands and its children after, keeps them
+while a later load is in flight (`reload` draws the fallback again instead), and
+takes an `error` branch for a load that failed -- without one the children are
+drawn and read `error()` themselves. `createContext()`, `provideContext()` and `useContext()` pass a value down
 the owner tree without threading it through props, and `createResource()` is
 `resource()` from [`sigil/signals`](#sigilsignals) that belongs to a component: its
 load starts in the app's scope, and unmounting aborts the one in flight.
@@ -9764,6 +9809,37 @@ key -- "not an email address" after `a` -- is about a value nobody has finished.
 `dirty`, `valid` and `errors` are `Computed`s over every field, `saved` is a
 `State`, and `values()` reads the values being edited.
 
+A check that has to ask something -- a user name that is taken -- goes in the third
+argument, and is handed the value and an `AbortSignal` that fires when the value
+changes again:
+
+```js
+const form = createForm(
+  { user: 'ada' },
+  { user: (user) => (user.trim() === '' ? 'Enter a user name' : undefined) },
+  {
+    asyncChecks: {
+      user: async (user, signal) => {
+        const res = await fetch(`/users/${user}`, { signal });
+        return res.ok ? 'That name is taken' : undefined;
+      },
+    },
+  }
+);
+
+form.fields.user.value.set('grace');
+form.fields.user.pending.get(); // true until the answer lands
+form.valid.get(); // false: a value nobody has checked is not a valid one
+form.fields.user.error.get(); // 'That name is taken', once it says so
+form.dispose(); // outside a component: stops the checks and aborts the one in flight
+```
+
+It runs only for a value that differs from what was saved and that the field's
+synchronous check let through, keeps an answer for the value it was asked about
+and no other, and treats a check that throws as one that failed, with its message
+under the field. `commit()` does not look at `valid`, so ask it first, which is
+false while a check is pending. `form.pending` says whether any field is waiting.
+
 `touchOnLeave(focus, form, fields)` touches a field when the focus leaves its
 control. `focus` is anything with a `get()` that answers the focused element --
 `input.focus.current` -- and `fields` maps each control to the key it edits. Call
@@ -10148,7 +10224,8 @@ sixteen, the 256-colour cube and 24-bit, in the semicolon and the colon form --
 with bold, dim, italic, underline, inverse, hidden, strikethrough and overline;
 the alternate screen; the cursor and the keypad modes; bracketed paste; focus
 and mouse reporting; synchronized output (mode 2026, as `vt.modes.syncOutput`, with
-`vt.syncFrames` counting the frames begun); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
+`vt.syncFrames` counting the frames begun); the Kitty keyboard protocol's query, push, pop
+and set (as `vt.modes.keyboard`); the cursor's shape; `OSC 0` and `OSC 2` titles and `OSC 8`
 hyperlinks. Anything else is dropped, as a terminal drops what it does not know:
 it is never printed. `OSC 52`, which would let a program write your clipboard, is
 among what is dropped.
@@ -10181,7 +10258,10 @@ screen are not history.
 **What to write to the program** is the other half: `encodeKey(key, vt.modes)`,
 `encodePaste(text, vt.modes)`, `encodeMouse(report, vt.modes)` and
 `encodeFocus(focused)` return the bytes a terminal would send, for the cursor,
-keypad, bracketed-paste and mouse modes the program has switched on.
+keypad, bracketed-paste and mouse modes the program has switched on. A program that pushed
+Kitty keyboard flags is sent Shift-Enter, Escape and Ctrl or Alt over a character as
+`CSI code ; modifiers u`; one that did not is sent the legacy bytes, and a key in a protocol
+it never asked for -- Super-A, a key release, the keypad's Insert -- is sent nothing.
 
 **`spawnInEmulator()` runs the program over pipes**, because Node has no
 pseudo-terminal. The child sees `isTTY` as false, so a shell, an editor or `top`

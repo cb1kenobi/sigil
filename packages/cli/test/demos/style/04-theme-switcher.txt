@@ -1,0 +1,217 @@
+╭────────────────────────────────────────────────────╮
+│                                                    │
+│ theme: sigil                                       │
+│                                                    │
+│ ? what is your name?                               │
+│   press enter to accept                            │
+│ ✔ name                                             │
+│   ada                                              │
+│                                                    │
+│ ❯ ◉ build the default                              │
+│   ◯ watch rebuild on change                        │
+│   ◯ clean                                          │
+│                                                    │
+│ ✔ built in 1.2s                                    │
+│ ✖ two type errors                                  │
+│ ▲ no baseDir declared                              │
+│ ℹ cached from a previous run                       │
+│                                                    │
+│ bundling ████████████░░░░░░░░░░ 55%                │
+│ ⠹ resolving dependencies                           │
+│                                                    │
+│ file            size     note                      │
+│ dist/index.mjs  12.4 kB  entry                     │
+│ dist/ansi.mjs   4.9 kB                             │
+│                                                    │
+│ index.ts:1:35: warning: no baseDir                 │
+│                                                    │
+│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│                                                    │
+│ (seven declarations, everything above)             │
+│                                                    │
+╰────────────────────────────────────────────────────╯
+  file            size     note
+  dist/index.mjs  12.4 kB  entry
+  dist/ansi.mjs   4.9 kB
+
+╭────────────────────────────────────────────────────╮
+│                                                    │
+│ theme: mono                                        │
+│                                                    │
+│ ? what is your name?                               │
+│   press enter to accept                            │
+│ ✔ name                                             │
+│   ada                                              │
+│                                                    │
+│ ❯ ◉ build the default                              │
+│   ◯ watch rebuild on change                        │
+│   ◯ clean                                          │
+│                                                    │
+│ ✔ built in 1.2s                                    │
+│ ✖ two type errors                                  │
+│ ▲ no baseDir declared                              │
+│ ℹ cached from a previous run                       │
+│                                                    │
+│ bundling ████████████░░░░░░░░░░ 55%                │
+│ ⠹ resolving dependencies                           │
+│                                                    │
+│ file            size     note                      │
+│ dist/index.mjs  12.4 kB  entry                     │
+│ dist/ansi.mjs   4.9 kB                             │
+│                                                    │
+│ index.ts:1:35: warning: no baseDir                 │
+│                                                    │
+│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│                                                    │
+│ (seven declarations, everything above)             │
+│                                                    │
+╰────────────────────────────────────────────────────╯
+  file            size     note
+  dist/index.mjs  12.4 kB  entry
+  dist/ansi.mjs   4.9 kB
+
+╭────────────────────────────────────────────────────╮
+│                                                    │
+│ theme: violet                                      │
+│                                                    │
+│ ? what is your name?                               │
+│   press enter to accept                            │
+│ ✔ name                                             │
+│   ada                                              │
+│                                                    │
+│ ❯ ◉ build the default                              │
+│   ◯ watch rebuild on change                        │
+│   ◯ clean                                          │
+│                                                    │
+│ ✔ built in 1.2s                                    │
+│ ✖ two type errors                                  │
+│ ▲ no baseDir declared                              │
+│ ℹ cached from a previous run                       │
+│                                                    │
+│ bundling ████████████░░░░░░░░░░ 55%                │
+│ ⠹ resolving dependencies                           │
+│                                                    │
+│ file            size     note                      │
+│ dist/index.mjs  12.4 kB  entry                     │
+│ dist/ansi.mjs   4.9 kB                             │
+│                                                    │
+│ index.ts:1:35: warning: no baseDir                 │
+│                                                    │
+│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│                                                    │
+│ (seven declarations, everything above)             │
+│                                                    │
+╰────────────────────────────────────────────────────╯
+  file            size     note
+  dist/index.mjs  12.4 kB  entry
+  dist/ansi.mjs   4.9 kB
+
+╭────────────────────────────────────────────────────╮
+│                                                    │
+│ theme: phosphor                                    │
+│                                                    │
+│ ? what is your name?                               │
+│   press enter to accept                            │
+│ ✔ name                                             │
+│   ada                                              │
+│                                                    │
+│ ❯ ◉ build the default                              │
+│   ◯ watch rebuild on change                        │
+│   ◯ clean                                          │
+│                                                    │
+│ ✔ built in 1.2s                                    │
+│ ✖ two type errors                                  │
+│ ▲ no baseDir declared                              │
+│ ℹ cached from a previous run                       │
+│                                                    │
+│ bundling ████████████░░░░░░░░░░ 55%                │
+│ ⠹ resolving dependencies                           │
+│                                                    │
+│ file            size     note                      │
+│ dist/index.mjs  12.4 kB  entry                     │
+│ dist/ansi.mjs   4.9 kB                             │
+│                                                    │
+│ index.ts:1:35: warning: no baseDir                 │
+│                                                    │
+│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│                                                    │
+│ (seven declarations, everything above)             │
+│                                                    │
+╰────────────────────────────────────────────────────╯
+  file            size     note
+  dist/index.mjs  12.4 kB  entry
+  dist/ansi.mjs   4.9 kB
+
+╭────────────────────────────────────────────────────╮
+│                                                    │
+│ theme: amber                                       │
+│                                                    │
+│ ? what is your name?                               │
+│   press enter to accept                            │
+│ ✔ name                                             │
+│   ada                                              │
+│                                                    │
+│ ❯ ◉ build the default                              │
+│   ◯ watch rebuild on change                        │
+│   ◯ clean                                          │
+│                                                    │
+│ ✔ built in 1.2s                                    │
+│ ✖ two type errors                                  │
+│ ▲ no baseDir declared                              │
+│ ℹ cached from a previous run                       │
+│                                                    │
+│ bundling ████████████░░░░░░░░░░ 55%                │
+│ ⠹ resolving dependencies                           │
+│                                                    │
+│ file            size     note                      │
+│ dist/index.mjs  12.4 kB  entry                     │
+│ dist/ansi.mjs   4.9 kB                             │
+│                                                    │
+│ index.ts:1:35: warning: no baseDir                 │
+│                                                    │
+│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│                                                    │
+│ (seven declarations, everything above)             │
+│                                                    │
+╰────────────────────────────────────────────────────╯
+  file            size     note
+  dist/index.mjs  12.4 kB  entry
+  dist/ansi.mjs   4.9 kB
+
+╭────────────────────────────────────────────────────╮
+│                                                    │
+│ theme: neon                                        │
+│                                                    │
+│ ? what is your name?                               │
+│   press enter to accept                            │
+│ ✔ name                                             │
+│   ada                                              │
+│                                                    │
+│ ❯ ◉ build the default                              │
+│   ◯ watch rebuild on change                        │
+│   ◯ clean                                          │
+│                                                    │
+│ ✔ built in 1.2s                                    │
+│ ✖ two type errors                                  │
+│ ▲ no baseDir declared                              │
+│ ℹ cached from a previous run                       │
+│                                                    │
+│ bundling ████████████░░░░░░░░░░ 55%                │
+│ ⠹ resolving dependencies                           │
+│                                                    │
+│ file            size     note                      │
+│ dist/index.mjs  12.4 kB  entry                     │
+│ dist/ansi.mjs   4.9 kB                             │
+│                                                    │
+│ index.ts:1:35: warning: no baseDir                 │
+│                                                    │
+│ ↗ https://github.com/cb1kenobi/sigil.git           │
+│                                                    │
+│ (seven declarations, everything above)             │
+│                                                    │
+╰────────────────────────────────────────────────────╯
+  file            size     note
+  dist/index.mjs  12.4 kB  entry
+  dist/ansi.mjs   4.9 kB
+
+On a terminal this is one panel instead, with 1 sigil     2 mono      3 violet  4 phosphor  5 amber     6 neon  q quit.

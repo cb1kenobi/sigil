@@ -1,3 +1,4 @@
+import { hosted } from '../completion/hosted.js';
 import main from '../index.js';
 import type { AppOptions, ParseState, Schema } from '../types.js';
 
@@ -145,14 +146,18 @@ export async function runCommand(opts: AppOptions = {}): Promise<RanCommand> {
     ownErr = Object.hasOwn(process.stderr, 'write');
     exitCode = process.exitCode;
 
-    const schema = wrap(opts.schema, {
-      onError(value) {
-        error = value;
-      },
-      onState(value) {
-        state = value;
-      },
-    });
+    // marked as run by a host, because `completion --live` writes to the real stdout
+    // and ends the process, which here is the test runner (SIG-862)
+    const schema = hosted(
+      wrap(opts.schema, {
+        onError(value) {
+          error = value;
+        },
+        onState(value) {
+          state = value;
+        },
+      })
+    );
 
     process.stdout.write = capture(out) as typeof process.stdout.write;
     process.stderr.write = capture(err) as typeof process.stderr.write;

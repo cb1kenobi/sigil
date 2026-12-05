@@ -1,0 +1,3 @@
+svg  16,648 characters
+png  15,369 bytes at 2x
+pass a directory to write them: node demos/canvas/07-screenshot.js ./shots

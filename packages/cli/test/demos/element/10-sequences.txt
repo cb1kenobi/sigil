@@ -1,0 +1,1 @@
+This demo reads keys and draws frames, so it needs a terminal on both sides.

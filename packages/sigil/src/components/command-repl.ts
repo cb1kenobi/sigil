@@ -111,7 +111,11 @@ export interface CommandLineOutput {
 
 /** What a line came to: the exit code, and what the command that ran returned. */
 export interface CommandLineResult {
-  /** The exit code the line left, as `process.exitCode` said when `main()` returned. */
+  /**
+   * The exit code the line left: what `process.exitCode` said when `main()` returned, or
+   * where other lines were running, the one its own `main()` set -- a rendered error's,
+   * help's or the completion installer's (SIG-772).
+   */
   readonly exitCode: number;
   /**
    * The name of the output format the line selected -- `json` for `--json` -- or
@@ -176,9 +180,9 @@ export interface CommandLine {
    */
   end(code: number): void;
   /**
-   * The exit code the last line left, `0` before any has run -- what
-   * `process.exitCode` said when `main()` returned or threw, so it is there for a
-   * line that rejected too, where `run()` has no code to resolve with: a command
+   * The exit code the last line to finish left, `0` before any has run -- the code
+   * that line's result carries, and it is there for a line that rejected too, where
+   * `run()` has no code to resolve with: a command
    * that sets `process.exitCode = 3` and then throws under `errorHandler: false`
    * left a 3, and the rejection alone would say 1.
    */
@@ -198,8 +202,9 @@ export interface CommandLine {
    * ended the app while the command went on stays the process's exit whatever the
    * command did. A code a host sets while a line runs and the session goes on is not
    * told apart from the line's own, and is put back over. The code it resolves with is
-   * the line's own, as `process.exitCode` said when `main()` returned, beside what the
-   * command returned (SIG-751). Rejects only where `main()` does, which is where
+   * the line's own beside what the command returned (SIG-751): what `process.exitCode`
+   * said when `main()` returned, except that where other lines ran meanwhile it is the one
+   * its `main()` set for it, so a line that fails while others run keeps its code (SIG-772). Rejects only where `main()` does, which is where
    * `errorHandler` is `false` or a handler of the app's throws.
    *
    * @param line - The line.
@@ -240,10 +245,12 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
     throw new TypeError('Expected a schema');
   }
 
-  const [{ hosted, openCommandLine, withReplCommands }, { main }] = await Promise.all([
-    import('../completion/command-line.js'),
-    import('../index.js'),
-  ]);
+  const [{ hosted, openCommandLine, withReplCommands }, { main }, { withExitReport }] =
+    await Promise.all([
+      import('../completion/command-line.js'),
+      import('../index.js'),
+      import('../run-output.js'),
+    ]);
 
   const replSchema = session === undefined ? schema : withReplCommands(schema, session);
 
@@ -268,6 +275,10 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
   let saved: typeof process.exitCode;
   /** The value of `endings` when the first of the running lines started. */
   let startedAt = 0;
+  /** A count of line starts and of codes reported, so a code can be placed before or after a line began. */
+  let tick = 0;
+  /** The latest code any line's `main()` set, when, and whose it was. */
+  let latest: { at: number; code: number; line: number } | undefined;
 
   function stopWaiting(): void {
     waiting?.control.abort();
@@ -336,28 +347,83 @@ export async function commandLine(opts: CommandLineOptions): Promise<CommandLine
       }
       /** What the schema's `afterRun` hook was handed, for the run this call makes. */
       const ran: { format?: string; value?: unknown } = {};
+      const id = ++tick;
+      /** The last code `main()` set for this call -- its error handler's, help's or installer's -- if it set one. */
+      let reported: number | undefined;
+      /** The value of `tick` when it did, so a later touch of the shared code by another line shows. */
+      let stamp = 0;
+      /** Set once the line is over, so what work it left behind reports is not taken for its own. */
+      let over = false;
+      /**
+       * The code this line left (SIG-772). Where its own `main()` set one and another line
+       * is running, or has started, reported or finished since -- each of which touches the
+       * shared code -- that one, because the process's no longer says. Where this line is
+       * alone, the process's code is the later word, so a command that nested a `main()`,
+       * handled its failure and set a code of its own is read as it always was. And where
+       * `main()` set none, the process's, which is not read as this line's when it is what
+       * another line's `main()` wrote after this one began; a command that wrote the very
+       * value another line reported meanwhile is not told apart from it.
+       */
+      const left = (): number => {
+        if (reported !== undefined && (tick !== stamp || running > 1)) {
+          return reported;
+        }
+        const shared = codeOf(process.exitCode);
+        return latest !== undefined &&
+          latest.line !== id &&
+          latest.at > id &&
+          latest.code === shared
+          ? 0
+          : shared;
+      };
       process.exitCode = undefined;
       try {
-        await main({
-          argv: splitWords(line).words.map((word) => word.value),
-          importModule,
-          locale,
-          schema: hosted(withValueCapture(replSchema, ran)),
-          settings,
-          stderr: output.stderr,
-          stdout: output.stdout,
-        });
-        last = codeOf(process.exitCode);
+        await withExitReport(
+          (code) => {
+            latest = { at: ++tick, code, line: id };
+            // work a line left behind after it finished still writes the shared code, which
+            // is the line's no longer: it is another line's to see, and never this one's
+            if (!over) {
+              reported = code;
+              stamp = tick;
+            }
+          },
+          () =>
+            main({
+              argv: splitWords(line).words.map((word) => word.value),
+              importModule,
+              locale,
+              schema: hosted(withValueCapture(replSchema, ran)),
+              settings,
+              stderr: output.stderr,
+              stdout: output.stdout,
+            })
+        );
+        // what this call's own `main()` set, where it set one, and never what another line
+        // left in the process's: the code is the line's even when a line that ends just
+        // after it clears the shared one first (SIG-772). Where `main()` set none -- a
+        // command wrote `process.exitCode` itself, or an app's own handler did -- the
+        // process's is all there is to read, and it is the shared one
+        last = left();
         return { exitCode: last, format: ran.format, value: ran.value };
       } catch (error) {
         // read before the `finally` puts the process's back, which is the one
         // moment the code this line left is still there to read
-        last = codeOf(process.exitCode);
+        last = left();
         throw error;
       } finally {
+        over = true;
+        // this line's write to the shared code is over, and what is there afterwards, equal
+        // or not, is somebody else's
+        tick++;
+        if (latest?.line === id) {
+          latest = undefined;
+        }
         // a session ended while a line ran has a host that has said what the
         // process exits with, and this is the later write than the line's own
         if (--running === 0) {
+          // nothing is left to read a record of what was reported, orphans' included
+          latest = undefined;
           process.exitCode = endings === startedAt ? saved : ended;
         } else {
           // a line still running began with the code cleared, and must not read this

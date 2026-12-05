@@ -148,8 +148,8 @@ jobs:
       # Two tests need a pty, which node cannot open and this repository takes no
       # dependency to get: `hung-up-terminal.test.ts` and the real-bash half of
       # `completion.test.ts` run a script under Bun, whose `Bun.spawn({ terminal })`
-      # is one (SIG-858; Python's `pty` before it). Without bun the first fails
-      # on CI and the second skips in silence, so this step is what makes both run.
+      # is one (SIG-858; Python's `pty` before it). Without bun both fail
+      # on CI rather than skip (SIG-865), so this step is what makes both run.
       # Windows has no pty of this kind and skips both. It also un-skips every other
       # test gated on a bun, in `packages/cli/test`, which had never run on CI.
       - name: Install Bun

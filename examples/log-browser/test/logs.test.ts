@@ -1,4 +1,4 @@
-import { acceptLine, fileFeed, levelOf, type LogLine, sourceOf } from '../src/logs.ts';
+import { acceptLine, fileFeed, levelOf, sourceOf } from '../src/logs.ts';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,54 +76,54 @@ describe('fileFeed()', () => {
     dirs.push(dir);
     return join(dir, 'app.log');
   };
-  const texts = (lines: readonly LogLine[]) => lines.map((l) => l.text);
 
   it('should read the whole file, then what was appended', () => {
     const file = temp();
     writeFileSync(file, 'one\ntwo\n');
-    let id = 0;
-    const feed = fileFeed(file, () => id++);
+    const feed = fileFeed(file);
     expect(feed.name).toBe('app.log');
-    const first = feed.read();
-    expect(texts(first)).toStrictEqual(['one', 'two']);
-    expect(first.map((l) => l.id)).toStrictEqual([0, 1]);
-    expect(feed.read()).toStrictEqual([]);
+    expect(feed.read()).toBe('one\ntwo\n');
+    expect(feed.read()).toBe('');
     appendFileSync(file, 'three\r\n');
-    expect(texts(feed.read())).toStrictEqual(['three']);
+    expect(feed.read()).toBe('three\r\n');
   });
 
-  it('should hold half a line until its newline arrives', () => {
+  it('should hand over half a line as far as it got, and the rest of it next', () => {
     const file = temp();
     writeFileSync(file, 'one\ntw');
-    const feed = fileFeed(file, () => 0);
-    expect(texts(feed.read())).toStrictEqual(['one']);
+    const feed = fileFeed(file);
+    expect(feed.read()).toBe('one\ntw');
     appendFileSync(file, 'o\n');
-    expect(texts(feed.read())).toStrictEqual(['two']);
+    expect(feed.read()).toBe('o\n');
   });
 
   it('should read a file that got shorter from the top, as a rotated log is', () => {
     const file = temp();
     writeFileSync(file, 'one\ntwo\nthree\n');
-    const feed = fileFeed(file, () => 0);
+    const feed = fileFeed(file);
     feed.read();
     writeFileSync(file, 'new\n');
-    expect(texts(feed.read())).toStrictEqual(['new']);
+    expect(feed.read()).toBe('new\n');
+  });
+
+  it('should end a line the old file left open before the new one begins', () => {
+    const file = temp();
+    writeFileSync(file, 'one\ntwo\nthr');
+    const feed = fileFeed(file);
+    feed.read();
+    writeFileSync(file, 'new\n');
+    expect(feed.read()).toBe('\nnew\n');
+    writeFileSync(file, 'n');
+    expect(feed.read()).toBe('n');
   });
 
   it('should keep a character whole when a read ends inside it', () => {
     const file = temp();
     const euro = Buffer.from('€');
     writeFileSync(file, Buffer.concat([Buffer.from('cost '), euro.subarray(0, 1)]));
-    const feed = fileFeed(file, () => 0);
-    expect(feed.read()).toStrictEqual([]);
+    const feed = fileFeed(file);
+    expect(feed.read()).toBe('cost ');
     appendFileSync(file, Buffer.concat([euro.subarray(1), Buffer.from('5\n')]));
-    expect(texts(feed.read())).toStrictEqual(['cost €5']);
-  });
-
-  it("should read each line's level", () => {
-    const file = temp();
-    writeFileSync(file, 'INFO a\nWARN b\nERROR c\n');
-    const feed = fileFeed(file, () => 0);
-    expect(feed.read().map((l) => l.level)).toStrictEqual(['info', 'warn', 'error']);
+    expect(feed.read()).toBe('€5\n');
   });
 });

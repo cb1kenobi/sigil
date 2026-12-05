@@ -1086,25 +1086,58 @@ describe('runApp()', () => {
 
   // SIG-342: the default report trimmed with an unanchored `/[\r\n]+$/`, which is
   // quadratic in an interior run of newlines -- and a message can hold one
-  it('should not stall reporting an error whose message holds a long run of newlines', async () => {
+  describe('an error whose message holds a long run of newlines', () => {
     const gap = '\n'.repeat(200_000);
-    const boom = new State(false);
-    const { app, term } = start(() => {
-      const label = text('');
-      createEffect(() => {
-        if (boom.get()) {
-          throw new Error(`frame${gap}broke`);
-        }
-        label.setText('fine');
-      });
-      return label;
-    });
-    app.view.frame();
-    boom.set(true);
-    app.view.frame();
 
-    expect(await app.exited).toBe(1);
-    expect(term.output).toContain(`Error: frame${gap}broke\n`);
+    /** Fails the second frame with `frame${gap}broke`, and says how the report came out. */
+    async function report() {
+      const boom = new State(false);
+      const { app, term } = start(() => {
+        const label = text('');
+        createEffect(() => {
+          if (boom.get()) {
+            throw new Error(`frame${gap}broke`);
+          }
+          label.setText('fine');
+        });
+        return label;
+      });
+      app.view.frame();
+      boom.set(true);
+      app.view.frame();
+      return { code: await app.exited, output: term.output };
+    }
+
+    // The assertions here are booleans and counts, never `toContain()` of this text on
+    // the output (SIG-868). A failed one hands vitest the 200,000-line string to
+    // diff, which is roughly quadratic: under `FORCE_COLOR=1` the expectation could
+    // not match -- each line is wrapped in a style -- and the file spent minutes in
+    // the *reporter* after the test function had thrown, with sigil done in a few
+    // hundred ms and no timeout able to fire on it. A failure has to arrive as
+    // `false`, not as a hang.
+    it('should not stall reporting it', async () => {
+      const { code, output } = await report();
+
+      expect(code).toBe(1);
+      expect(output.includes(`Error: frame${gap}broke\n`)).toBe(true);
+    });
+
+    it('should style each line of it on its own when color is on', async () => {
+      // what makes a TTY colored, said here rather than inherited from the machine
+      vi.stubEnv('NO_COLOR', undefined);
+      vi.stubEnv('FORCE_COLOR', undefined);
+      vi.stubEnv('TERM', 'xterm-256color');
+      const { code, output } = await report();
+
+      expect(code).toBe(1);
+      // one heading style per line of the message: `gap` is 200,000 breaks, so
+      // 200,001 lines of it
+      const heading = '\u001B[1;31m';
+      expect(output.split(heading).length - 1).toBe(200_001);
+      // and the plain form is not there to be found, which is what stalled the
+      // plain test when this was set outside
+      expect(output.includes(`Error: frame${gap}broke\n`)).toBe(false);
+    });
   });
 
   it('should end with 1 when the first frame fails inside runApp()', async () => {

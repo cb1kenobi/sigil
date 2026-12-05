@@ -270,7 +270,16 @@ export interface ScrollBoxProps {
    * its own width or is stretched to the viewport's.
    */
   axis?: ScrollAxis;
-  /** The content. Built once, like any component's children. */
+  /**
+   * The content. Built once, like any component's children.
+   *
+   * Its one element is given `min-width: 0`, so a word longer than the viewport is
+   * broken or clipped rather than making the element wider than the box and pushing
+   * everything it right-aligns off the screen. Only that element: a wrapper around the
+   * column that holds the long word needs the `min-width: 0` itself. To keep a floor,
+   * write a `min-width` prop on the element -- a stylesheet's does not survive it,
+   * since a prop beats a sheet.
+   */
   children?: () => Element;
   /**
    * Called when a layout gave the viewport a size it had not been told about,
@@ -720,7 +729,22 @@ export function ScrollBox(props: ScrollBoxProps): Element {
     ...(props.rows ? { 'flex-direction': 'column' } : {}),
   });
   if (props.children) {
-    content.append(props.children());
+    const child = props.children();
+    // the content is a row, so its one child is a flex item and its width is at
+    // least its longest word unless it says it may be narrower -- which is how one
+    // URL in a transcript made the column wider than the viewport and pushed every
+    // right-aligned bubble off the edge of the screen (SIG-853). CSS has no such
+    // trap in block flow, which is what a scroll container's content usually is,
+    // so the default is the one it has: the viewport's width, and a word too long
+    // for it breaks or is clipped. A box that scrolls sideways has a content
+    // wrapper that is already as wide as its child wants, so this changes nothing
+    // there and is not conditional on the axis. A `min-width` the child writes
+    // itself is kept, in either spelling, and one a stylesheet writes is not
+    // (props beat a sheet)
+    if (child.props['min-width'] === undefined && child.props.minWidth === undefined) {
+      child.setProp('min-width', 0);
+    }
+    content.append(child);
   }
 
   const viewport = box(

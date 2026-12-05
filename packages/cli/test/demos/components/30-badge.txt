@@ -1,0 +1,40 @@
+the five variants, each from a theme role:
+
+  [neutral]
+  [success]
+  [warning]
+  [error]
+  [info]
+
+
+in a line of text:
+
+  [PASS] 148 tests in 2.1s
+  [FAIL] packages/cli/test/build.test.ts
+  [beta] sigil build --watch
+
+
+in a table cell, as a view so that the colour survives:
+
+package               status  time
+@ttylabs/sigil        [PASS]  2.1s
+@ttylabs/cli          [FAIL]  4.8s
+@ttylabs/config-xml   [SKIP]     -
+@ttylabs/config-yaml  [beta]  0.9s
+
+
+a theme restyles the role, and every badge that draws with it follows:
+
+  [PASS]
+
+
+with no colour the padding becomes brackets, so a label is still set apart:
+
+  [PASS] 148 tests in 2.1s
+  [FAIL] build.test.ts
+
+
+a live badge follows signals, and is the one element written to in place:
+
+  \u001b[7;32m +4% \u001b[0m
+  \u001b[7;31m -2% \u001b[0m

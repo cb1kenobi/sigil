@@ -24,8 +24,8 @@
 
 import { Button } from '../../src/components/button.js';
 import { type Element, HANDLER_PROPS, type HandlerProp } from '../../src/element/index.js';
-import { For, Show } from '../../src/renderer/index.js';
-import { Computed, State } from '../../src/signals/index.js';
+import { For, Loading, Show } from '../../src/renderer/index.js';
+import { Computed, resource, State } from '../../src/signals/index.js';
 import type { ReservedProps } from '../../src/template/props.js';
 import type { HostProps } from '../../src/template/runtime.js';
 
@@ -53,6 +53,24 @@ const notAThunk = <Show when={'not a thunk'}>{() => <text>x</text>}</Show>;
 
 const thunk = <Show when={() => true}>{() => <text>x</text>}</Show>;
 const list = <For each={() => ['a']}>{(item: string) => <text>{item}</text>}</For>;
+
+// `Loading` is handed the resource, and its children are handed the value it holds
+const names = resource(
+  () => 'a',
+  (key) => Promise.resolve([key]),
+  { initial: [] as string[] }
+);
+const loaded = (
+  <Loading resource={names} fallback={() => <text>loading</text>}>
+    {(value) => <text>{() => value().join(',')}</text>}
+  </Loading>
+);
+const notAResource = (
+  // @ts-expect-error -- a resource is what it watches, and a bare value is not one
+  <Loading resource={'a'} fallback={() => <text>x</text>}>
+    {() => <text>x</text>}
+  </Loading>
+);
 
 // --- a control's `disabled` is read, so anything that reads as a boolean will do ---
 
@@ -155,6 +173,8 @@ export type Checked = typeof unknownElement &
   typeof notAThunk &
   typeof thunk &
   typeof list &
+  typeof loaded &
+  typeof notAResource &
   typeof numericColor &
   typeof numericColorProp &
   typeof namedColor &

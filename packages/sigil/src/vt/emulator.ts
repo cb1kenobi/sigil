@@ -25,6 +25,7 @@
 
 import { ATTR, DEFAULT_COLOR } from '../canvas/style.js';
 import { charWidth, graphemeWidth } from '../width/index.js';
+import { KITTY_SUPPORTED } from './keys.js';
 import { Line, WIDE_TAIL } from './line.js';
 import { type CsiSequence, createParser, type Parser } from './parser.js';
 
@@ -47,6 +48,14 @@ export interface EmulatorModes {
   bracketedPaste: boolean;
   /** DECSET 1004: the program wants to hear when the terminal gains or loses focus. */
   focusEvents: boolean;
+  /**
+   * The Kitty keyboard protocol's flags in effect on the screen being shown, a
+   * bitmask: `1` disambiguate escape codes, `8` report all keys as escape codes,
+   * `16` report the text a key types. `0` is the legacy encoding, which is what a
+   * program that never pushed any gets. Only those three are kept: see
+   * `KITTY_SUPPORTED` in `keys.ts` for why the others cannot be.
+   */
+  keyboard: number;
   /** LNM: a line feed also returns the carriage. */
   lineFeedNewLine: boolean;
   /** DECSET 1000 and its relatives. */
@@ -100,6 +109,15 @@ export interface EmulatorEvents {
 
 /** The most columns or rows an emulator is built at, so a bad size cannot ask for gigabytes. */
 const MAX_SIZE = 1000;
+
+/** How many pushes of the Kitty keyboard flags a screen keeps, which is what kitty keeps. */
+const MAX_KEYBOARD_STACK = 100;
+
+/** The Kitty keyboard flags of one screen: what is in effect, and what a pop goes back to. */
+interface KeyboardStack {
+  current: number;
+  readonly stack: number[];
+}
 
 /** The default scrollback, which is what xterm keeps. */
 const DEFAULT_SCROLLBACK = 1000;
@@ -277,12 +295,17 @@ export class Emulator {
     appKeypad: false,
     bracketedPaste: false,
     focusEvents: false,
+    keyboard: 0,
     lineFeedNewLine: false,
     mouse: 'none',
     mouseEncoding: 'x10',
     reverseVideo: false,
     syncOutput: false,
   };
+
+  /** The Kitty keyboard flags of the main screen and of the alternate one: each has a stack of its own. */
+  #keyboardMain: KeyboardStack = { current: 0, stack: [] };
+  #keyboardAlt: KeyboardStack = { current: 0, stack: [] };
 
   constructor(options: EmulatorOptions = {}) {
     const cols = options.cols ?? 80;
@@ -1138,6 +1161,9 @@ export class Emulator {
           }
         } else if (final === 'n' && sequence.params[0]?.[0] === 6) {
           this.#reply(`\x1b[?${this.#reportY()};${this.#x + 1}R`);
+        } else if (final === 'u') {
+          // the Kitty keyboard protocol's query: which flags are in effect now
+          this.#reply(`\x1b[?${this.modes.keyboard}u`);
         }
       } else if (intermediates === '$' && final === 'p') {
         // DECRQM: is this mode set? A program asks for 2026 to learn whether it may use it
@@ -1151,6 +1177,22 @@ export class Emulator {
       if (final === 'c' && intermediates === '') {
         // secondary device attributes: a VT100-class terminal with no firmware
         this.#reply('\x1b[>0;0;0c');
+      } else if (final === 'u' && intermediates === '') {
+        this.#pushKeyboard(this.#n(sequence, 0, 0, false));
+      }
+      return;
+    }
+
+    if (marker === '<') {
+      if (final === 'u' && intermediates === '') {
+        this.#popKeyboard(this.#n(sequence, 0, 1));
+      }
+      return;
+    }
+
+    if (marker === '=') {
+      if (final === 'u' && intermediates === '') {
+        this.#setKeyboard(this.#n(sequence, 0, 0, false), this.#n(sequence, 1, 1));
       }
       return;
     }
@@ -1356,6 +1398,49 @@ export class Emulator {
         break;
       }
     }
+  }
+
+  /** The flags of whichever screen is showing, which `modes.keyboard` follows. */
+  #syncKeyboard(): void {
+    this.modes.keyboard = (this.#alt ? this.#keyboardAlt : this.#keyboardMain).current;
+  }
+
+  /** `CSI > flags u`: remember the flags in effect and take these. */
+  #pushKeyboard(flags: number): void {
+    const keyboard = this.#alt ? this.#keyboardAlt : this.#keyboardMain;
+    if (keyboard.stack.length >= MAX_KEYBOARD_STACK) {
+      // the oldest goes, as the protocol says: a program that pushes without popping
+      // cannot grow it
+      keyboard.stack.shift();
+    }
+    keyboard.stack.push(keyboard.current);
+    keyboard.current = flags & KITTY_SUPPORTED;
+    this.#syncKeyboard();
+  }
+
+  /** `CSI < n u`: go back `n` pushes, and to none when there are not that many. */
+  #popKeyboard(count: number): void {
+    const keyboard = this.#alt ? this.#keyboardAlt : this.#keyboardMain;
+    for (let i = 0, n = Math.min(count, keyboard.stack.length + 1); i < n; i++) {
+      keyboard.current = keyboard.stack.pop() ?? 0;
+    }
+    this.#syncKeyboard();
+  }
+
+  /** `CSI = flags ; mode u`: set, add or remove flags in the entry on top, without a push. */
+  #setKeyboard(flags: number, mode: number): void {
+    const keyboard = this.#alt ? this.#keyboardAlt : this.#keyboardMain;
+    const wanted = flags & KITTY_SUPPORTED;
+    if (mode === 1) {
+      keyboard.current = wanted;
+    } else if (mode === 2) {
+      keyboard.current |= wanted;
+    } else if (mode === 3) {
+      keyboard.current &= ~wanted;
+    } else {
+      return;
+    }
+    this.#syncKeyboard();
   }
 
   /** The row a cursor position report gives, which origin mode counts from the region. */
@@ -1672,6 +1757,10 @@ export class Emulator {
     this.#alt = on;
     this.#altSavedCursor = false;
     this.#wrapPending = false;
+    // the alternate screen starts with no flags and leaves with none, so a program
+    // that was killed in it cannot leave the shell behind it with keys it cannot read
+    this.#keyboardAlt = { current: 0, stack: [] };
+    this.#syncKeyboard();
     if (on) {
       this.#altLines = blankLines(this.#rows, this.#cols);
       this.#lines = this.#altLines;
@@ -1737,6 +1826,9 @@ export class Emulator {
     this.modes.appKeypad = false;
     this.modes.bracketedPaste = false;
     this.modes.focusEvents = false;
+    this.#keyboardMain = { current: 0, stack: [] };
+    this.#keyboardAlt = { current: 0, stack: [] };
+    this.modes.keyboard = 0;
     this.modes.lineFeedNewLine = false;
     this.modes.mouse = 'none';
     this.modes.mouseEncoding = 'x10';

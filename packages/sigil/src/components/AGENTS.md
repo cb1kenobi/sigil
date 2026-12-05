@@ -1146,6 +1146,67 @@ not building it addresses the 72ms." This is not building it.
   `scrollTo(0, 0)` calls in the file manager and the editor preview reset to the top and
   are not this.
 
+- **A `children` box's one child may be as narrow as the viewport
+  (SIG-853).** The content wrapper is a row, so the child the app
+  built is a flex item, and a flex item is as wide as its longest word unless it says
+  it may be narrower. One unbroken word -- a pasted URL, a path in an error message --
+  made the child wider than the viewport, and everything the child right-aligned or
+  centered was laid out past the right edge and was not on screen at all: in the chat
+  example every one of the user's own bubbles vanished. The example carried
+  `.messages { min-width: 0 }` for it, and any app putting aligned content in a scroll
+  box had the same trap with a cause nobody would look for.
+
+  **The default is `min-width: 0` on that child, written as a prop at construction, and
+  the comparison with CSS is what decided it.** CSS does _not_ do this by sizing the
+  scroll container's content as a flex item with a zero minimum -- a scroll container
+  has an automatic minimum of zero for _itself_, and its content's items keep theirs.
+  What CSS has instead, for the usual block scroll container (a flex one has the
+  trap too), is that the content is block flow, where a
+  child is the container's width and a word too long for it overflows or breaks and
+  never widens the child. The row wrapper is how this engine spells that, so the child
+  needs the zero minimum the block would have given it. Making the wrapper a column,
+  which also stretches the child, was tried first and reverted: it is the change
+  `should leave a children-built box sized the way it already was` pins against, since
+  a bordered box then fills the viewport instead of keeping its own width.
+
+  **A `min-width` the child declared as a prop is kept, in either spelling.** It is not
+  conditional on the axis: a horizontal or `both` box has a content wrapper that is
+  `align-self: flex-start` and so already as wide as its child wants, and removing the
+  condition changed nothing in the suite or in a probe, so there is none. A `min-width` that arrives from a
+  _stylesheet_ is not kept: props beat a sheet, so the zero written here wins over
+  `.x { min-width: 40 }` on the child. The sheet supplies defaults and a prop is the
+  override, so the way to keep a floor is to write it as a prop on the child, which is
+  where every built-in writes one. It is a prop rather than a rule in the framework
+  sheet because that sheet is roles and colours with one layout rule for a panel, and a layout default
+  that vanished under `renderToString()` or a bare `arrange()` would be a different
+  answer in each place. `rows` is not touched: its wrapper is a column, whose cross
+  axis has no automatic minimum. It reaches **one level**: the element `children`
+  returns, so a `Show()` or a plain wrapper box around the column holding the word still
+  has the trap, and the wrapper needs its own `min-width: 0`. Two consequences are worth
+  knowing: a vertical box whose rows are `white-space: nowrap` and wider than the
+  viewport used to have a horizontal range and no longer does -- the overflow is clipped
+  (`text-overflow: ellipsis` now draws) and `scrollTo(x, 0)` is clamped back -- and a
+  stylesheet `min-width` on the child is zeroed even when nothing overflows. The layout engine did not change, so the fuzzer and
+  `layout-stress` are not involved.
+
+- **`keepInRange()` is not offered to other boxes, because nothing needs it (SIG-764).**
+  The ticket said to pick an opt-in or an export only if a component or an app has a
+  box that scrolls itself and can draw blank, and the audit found none. Every
+  component that holds a scrolled list is built on `ScrollBox`: `Pager`, `DiffView`,
+  `MarkdownViewer`, `ListView`, and through it `CodeView` and `DataTable`, whose own
+  offset is the scroll box's. The boxes that scroll without one are `TextField` and the
+  `Repl` line, which pass the end on purpose, `TerminalView`, which owns a scrollback
+  of its own, and `Menu`, which clamps in `reveal()` over a row count that cannot
+  change while it is open. In the demos, `element/02-overlay.js` and `element/06-panes.js` scroll a box of a fixed
+  height over a constant row count. In the examples, the chat and the cloud shell move a
+  `ScrollBox`'s viewport with `scrollBy()`, the system monitor clamps its own
+  `scrollTop()`, and the file manager and the editor preview scroll to the top.
+  When an app does have a box of its own that scrolls to the end, the shape is the one
+  this entry already records: the clamp is asked in the viewport's `onLayout`, after a
+  layout, and answers `true` for another one -- and the box has to see the same
+  offset and range on two layouts in a row before it corrects, keep a `display: none`
+  box's offset, and read a non-finite offset as the end or the start.
+
 ### A debug overlay: captured console output and frame stats
 
 Debugging a full-screen app means not being able to print anything. The
@@ -10010,10 +10071,9 @@ does.
   fold, the filter and an active search are **extended** for the new lines and
   nothing else, and the lines already held are never read again. It takes what
   `content` takes -- a string split on its newlines, or the lines -- and whole lines
-  only: an empty string adds nothing, and a half-written line is held where it is
-  read (`fileFeed()` does) rather than here, because a pager that held a partial
-  line would have to say whether the next append continues it, and nothing writes
-  that down. `content` is still what the document starts as, and `[]` is a document
+  only: an empty string adds nothing, and a string with no newline at its end is a
+  whole line. A half-written line is `write()`'s, below (SIG-805), which is the
+  decision this sentence used to make the other way. `content` is still what the document starts as, and `[]` is a document
   with nothing in it yet. A caller whose lines live in a `State` writes one effect.
 
   **Follow is `ScrollBox`'s `tail`, passed through, with `F` and a status label.**
@@ -10188,6 +10248,85 @@ does.
   between them, and the ticket's "or records why one does not belong" is this sentence
   for the cursor. The README and the example's entry say so.
 
+  **A half line is `write()`'s, and `append()` stays whole lines (SIG-805).** The "whole
+  lines only" decision above held a partial line out of the pager because it would have
+  to say whether the next append continues it. The answer it lacked is a second method
+  and not a mode: `write(chunk)` takes raw text, **continues** an open line and says so
+  in its name -- `stream.on('data', write)` is a stream's own vocabulary -- while
+  `append()` keeps meaning what every caller and the README's `stream.on('line', ...)`
+  already read it as, a line that is whole as given. Changing `append('abc')` to leave a
+  line open would have broken every caller that appends one line with no newline, which
+  is all of them. Where both are used, `append()` **closes** an open line as it stands
+  and adds its own, so the two mix and neither can strand the other; an empty `append`
+  adds nothing and closes nothing.
+
+  A chunk is split on `/\r?\n/`; each line a newline ended is whole, and the rest is open
+  and is the last line -- one line in `lineCount`, the same index in `lineClass`,
+  `accept` and the gutter at every stage, so a mark on it, `maxLines` and a following
+  pager see one line grow rather than a line come and go. The raw text is kept for as
+  long as the line is open and the drawn text is made from it each time, because
+  stripping and tab stops belong to a whole line: a tab is the same column wherever the
+  chunk was cut, and an escape sequence cut between two chunks is read whole once it
+  is. Nothing holds the front half back: `strip()` already takes an unterminated
+  sequence to the end of the text, so `ESC [ 3` draws as nothing and the line only ever
+  grows, which a probe over CSI, OSC 0 and OSC 8 cut at every point confirmed -- a hold-back
+  was written first and a sabotage of it survived, which is how it was found to be dead
+  code. A lone `\r` at
+  the end of a chunk is not text and does not open a line, which is what stops a CRLF cut
+  between its halves drawing a blank row for the moment between them.
+
+  **What it re-reads is the open line, once per change, and nothing else.** That is the
+  line's whole length each time, so one line of megabytes written in 1 KB chunks is
+  quadratic -- 7 s for 2 MB, against 5 ms in one chunk (measured in review) -- and is a
+  limit rather than a defect: the work a pager promises is for the lines that arrived,
+  and a stream that never sends a newline has one line. A `\r` progress bar is that
+  stream, since a lone `\r` is not a break. `retract()`
+  takes the last line out of every structure -- the lines, the classes, the first-row
+  table, the shown list, the rows, the matches and `byLine` -- which are all tails, so
+  each is a pop, and `add()` puts the new text back through the same path `append()`
+  uses. That is why the fold, `accept`, `&`, `lineClass` and an active search run again for
+  that line: what a filter or a class says of `ERR` is not what it says of `ERROR`, so
+  `lineClass` is asked again for a line that changed, with the same index, which is the one
+  exception to "asked once, when the line arrives" and is the reason the rule says a
+  class that has to change is a new line -- here the line is the same and its text is new.
+  The lines before it are never read again, and `should read only the open line again`
+  counts the calls to `accept`. The current match is kept where the open line still has
+  it, by its start. A search that had stopped at `MAX_MATCHES` is carried on with
+  `resume()` when the open line held some of what it counted, because the cap then fell
+  in a line that has since changed; one where the open line held none is left alone.
+  A reader who is paused is not moved, and one who is following is carried by the box.
+  A paused reader past the end of a line that came out shorter is put back with
+  `reanchor()`, which never changes whether the pager is following.
+
+  The log browser's `fileFeed()` is the caller, and it is converted in the same change:
+  it used to hold the text after the last newline and hand back `LogLine`s, and it hands
+  back the text now, so `read()` returns a string and the browser writes it. It is the
+  feed's one remaining job that a rotation ends an open line first (a `\n` is put before
+  the new file's text), since the pager would otherwise continue the old file's last
+  line with the new file's first. The file's first read is written rather than given as
+  `content`, because `content` is whole lines and a file read mid-line would then start
+  a second line with the rest. Nothing was held in the feed that the pager does not now.
+
+  **SIG-806, a cursor, was not built.** Its ticket says to wait for a caller, and none
+  exists: the log browser is the only app on the pager, and it says in its README that it
+  has no cursor and acts on no line; the dashboard's `pager` is pagination and the
+  file manager's preview is its own element. The decision above stands -- an app whose
+  rows are acted on wants `ListView` -- and a caller that wants to copy or open the line
+  under a cursor is the thing that would change it.
+
+  **Fourteen sabotages, ten caught the first time and the other four told something.** Not
+  taking the open line back out at all; leaving its matches in; leaving it in the shown
+  list, in the classes, and in the rows; `append()` not closing an open line; a trailing
+  `\r` kept as text; the current match not kept; the cap's `resume()` taken out; and the
+  feed not ending an open line when a file rotates. The eleventh, an early return for a chunk
+  that changes nothing, survived: the screen is the same either way, so the test now counts
+  the calls to `accept` over a `write('\r')`. The twelfth was the escape hold-back, which
+  survived because `strip()` already did what it was for, and is gone. Review found two more that survived: the re-anchor of a
+  paused reader past the end of a line that came out shorter, which needs a draw before it
+  is seen (`following` read true after one, with a filter hiding the open line), and
+  `byLine.delete()`, which needs an earlier match so that the index it clears is not
+  rebuilt from zero. Each has a test now.
+
   **Twenty-one sabotages, twenty caught after five tests were added, and one that
   cannot be.** A trim that keeps the rows', the shown list's, the first-row table's or
   the matches' old numbers; no re-anchor of a reader who is not following; a refold that
@@ -10210,7 +10349,7 @@ does.
 
   **Not done:** carrying the input's colour through (a role per line instead);
   incremental search; `-F` (quit when it fits on one screen); `less`'s special marks;
-  an `append()` that takes a half line; `accept` being a `State`, which is one effect; and a horizontal scrollbar for
+  `accept` being a `State`, which is one effect; and a horizontal scrollbar for
   `wrap: false`.
 
 ### A tree: `tree()`, `selectTree()` and `directoryTree()`
@@ -14992,6 +15131,20 @@ How each question was settled, the probes and the sabotage pass are in
   `width`. A string row and a row with a view in it are built again. The tree list
   view does not pass a hook.
 
+  **The tree list view still passes no hook, because no caller's tree changes on a
+  timer (SIG-816).** The ticket said to wait for one and the examples were read for it
+  on 2026-12-04. `disk-usage` makes a choice once per node and never changes it
+  (`model.ts`): a rescan that lands builds a new tree, and a delete rebuilds only along
+  the deleted path and calls `reloadAll()`, which reuses every other row's choice --
+  both on a key the user pressed. `editor`'s file tree reloads on a command, with the
+  old rows on screen until the new read lands, and does not change in between.
+  `file-manager` is Miller columns over `ListView`, and `system-monitor` has no tree
+  at all: its process list is a flat table. What would justify the hook is a tree
+  whose nodes' own values change on a timer -- a process tree sampled once a second,
+  a directory tree with sizes that grow under a running scan -- and the hook then
+  writes the label and leaves the guides and twisty alone, answering `false` for a row
+  whose depth, expansion or place in the tree moved.
+
 **The contract a table and a tree build on.** Either of two layers, and
 `ListView` itself is built on the lower one, which is the evidence it is enough:
 
@@ -18442,9 +18595,21 @@ is where a schema meets it.
   the line in `onSubmit()`. `repl()` and `commandRepl()` take it too, since both spread their options into
   `createRepl()`. **A key the line already answers is never reached**, since the first
   registration wins: `'enter'`, `'tab'`, `'up'` and Ctrl-R are accepted and do nothing.
-  Documented and not refused, the way `promptKeys()` is for every prompt. **Rows above the
-  line are not editable once broken**, as with `isContinued()`: Up, Down and Backspace do not
-  go back into them, and Ctrl-C clears all. Joining rows at Backspace is a follow-up.
+  Documented and not refused, the way `promptKeys()` is for every prompt. **Backspace at the start of the line
+  joins it onto the last held row, and Up does not enter the rows (SIG-866).** The caret lands at
+  the join, and it is one row a press, so a line broken by mistake is mended without Ctrl-C
+  throwing the whole message away. It is a key of `key()` ahead of `editLine()`, which has no
+  row above to join to, and it is plain Backspace at column 0 only: a word-deleting Backspace
+  there still does nothing, as it does in readline. It treats a row `isContinued()` held the same
+  as one `newline` made, because the two leave the same thing behind and the buffer cannot say
+  which it was -- joining the one and not the other would need a flag per row for no reader;
+  Enter asks `isContinued()` again. It is an edit, so `edited()` ends a history walk: a recalled
+  multi-row entry joined at its first row is now what is being typed, which is what a keystroke
+  in it does. **Up and Down still do not move into the held rows**, which is the other half of
+  the ticket's question and is settled as no: a caret that moves between rows is a multi-row
+  editor, which "Not done" below declines with a caller in hand, and with rows held `step()`
+  already refuses to walk the history, so there is no Up left to give. Backspace is the one
+  gesture the mistake needs. Ctrl-C clears all.
 - **Ctrl-R with nothing to match puts the line back.** An empty query, or one nothing
   matches, ended by Enter or any other key is `cancelSearch()` and not an accept: there
   is no entry to take, and accepting one read `undefined` out of the history and threw
@@ -18460,7 +18625,15 @@ is where a schema meets it.
   nothing pressed between, leaves. Ctrl-D leaves on an empty line and deletes under
   the caret otherwise. Without `onExit` -- a `Repl()` in a layout -- none of the
   leaving is the component's and the keys go on to the app's own quit -- which under
-  `runApp()`'s defaults takes Ctrl-C and leaves Ctrl-D alone (SIG-749).
+  `runApp()`'s defaults takes Ctrl-C and leaves Ctrl-D alone (SIG-749). **That silence is
+  documented rather than fixed (SIG-761)**: the ticket said to choose a warning or an
+  `app.exit(0)` default only if an app hits it, and none does -- the two examples that place a
+  `Repl` in a full-screen app, `chat` and `cloud-shell`, both pass `onExit`, and `ts-repl` and
+  the REPL demos are inline, where the node default applies. A default would be a decision with no
+  caller to test it against, and one that needs `Repl` to reach for `useApp()` would make a
+  component that works in any element tree depend on being under one, and would take Ctrl-D
+  from an app that bound it. So the `onExit` JSDoc, the README and this entry say it: no `onExit`,
+  no Ctrl-D. A caller that hits it is the reason to revisit.
 - **History is an append-only file of JSON strings, and the append is the whole of
   not losing a line.** `repl-history.ts`. One entry is one line, written with
   `JSON.stringify` so an entry holding a line break cannot be read as two, and one
@@ -18484,7 +18657,8 @@ is where a schema meets it.
   waits as an append does, where a load does not. The mode is `0o600`, because a line is
   sometimes a secret. A reader keeps the offset and the inode it read to and takes
   only what was appended since -- a different inode or a shorter file is a trim by
-  somebody else and is read whole again -- which is how a second REPL hears of a line
+  somebody else and is read whole again (and so are the last bytes it read, when they are not
+  where they were: see SIG-860 below) -- which is how a second REPL hears of a line
   at its next prompt and when the history is walked or searched. **A failure is
   reported once to `onError` and the history carries on in memory**, and what the
   session holds is kept when the file cannot be read: a prompt that forgets what was
@@ -18759,9 +18933,9 @@ is where a schema meets it.
   scopes' `deploy` are two switches. Nothing derived can be a name a shell refuses, and a
   name with nothing ASCII in it has **no** derived variable -- the app names one or there is
   no switch -- rather than a `_HISTORY` shared by every such app. Not unique, since `a-b` and
-  `a_b` meet: an app name is not an identifier and a collision needs two apps with those names.
-  Nor is it kept off variables that mean something else: an app called `node-repl` derives
-  `NODE_REPL_HISTORY`, which is Node's own, and gets `{ env }` or the collision.
+  `a_b` meet: an app name is not an identifier and a collision needs two apps with those names
+  -- documented and not caught, which SIG-781 (below) settles. A derived name that is another
+  program's variable is refused (SIG-781, below).
   **The app's name for it is `{ env }` on a second argument that is a string today:**
   `replHistoryFile(name, file = 'history')` is now `(name, options: string | { file?, env? })`,
   so `replHistoryFile('mycli', 'other')` is what it was and `{ file, env }` is the new shape.
@@ -18797,6 +18971,25 @@ is where a schema meets it.
   false` ignoring a set variable; and end to end, a history over an empty variable keeping
   its lines in memory and creating nothing. Sabotaged: an empty value read as unset fails
   five, `false` not honoured fails three, and the variable never read fails eight.
+- **A derived history variable is refused where another program reads it, and the other
+  collisions are documented (SIG-781).** Three collisions came out of SIG-766's derivation
+  and each got the answer it can have. `node-repl` derives `NODE_REPL_HISTORY`, which is
+  **Node's own**: a person who set it for Node would move or switch off the app's history
+  too, with nothing saying why, and the app's author would never see it -- so
+  `replHistoryEnv()` throws a `TypeError` for a **derived** name in `RESERVED_ENV` and says
+  to pass `{ env: 'MY_TOOL_HISTORY' }` or `{ env: false }`. That is refused rather than
+  warned about, because a warning through `DEBUG` is read by nobody and the failure is at
+  the author's own call, at development time, deterministic, and fixed by one argument.
+  The list is Node's REPL, `psql`, the `sqlite3` shell and Python's REPL (3.13), the ones
+  an app named for its subject might meet: only a `_HISTORY` name can be derived, so
+  `HISTFILE` and `LESSHISTFILE` cannot collide, and a longer list is a guess about what
+  somebody else installs. **An explicit `env` is never refused for being one**: an app
+  that deliberately reads `NODE_REPL_HISTORY` is making the choice the refusal asks for.
+  `a-b` against `a_b` is documented and not caught -- a process knows one app's name, so
+  there is nothing to compare it with -- and so is an app with two files under one name,
+  which gives each its own `env` (the README's `repl()` section says all three).
+  Covered by `test/components/repl-history-env.test.ts`; sabotaged by emptying the check,
+  which fails the five refusals.
 - **The Windows trim test timed out because of its trimmer's pace, not a held lock.**
   After the lock fix the "trim while the others append" test took 5.5 s and 5.9 s on two
   Windows jobs and over ten on the third, which read as appends waiting out the five-second
@@ -18813,6 +19006,38 @@ is where a schema meets it.
   at the end of exactly what had been read advances its offset and keeps its own line rather
   than reading the file back (a read-back's stat, open, read and close fewer an entry, and the reason a line is not
   read twice is `should not read its own line back as another writer's`).
+- **A reader checks the bytes it read, because the inode is not proof that a file is the one it read (SIG-860).**
+  `should read a whole file again after the other writer trimmed it from under it`
+  failed on the Windows jobs three times in two days, on `main`'s code and on a pull
+  request that did not touch the history, and passed on a rerun each time: `a.entries`
+  was `['2', '3', '4', 'n29']` where `['n26', 'n27', 'n28', 'n29']` was wanted, which is
+  the old reader's four entries with the new file's tail read from the old offset. That
+  can only happen when `sync()` saw the same `dev:ino` and a size not below the offset,
+  so the identity it was handed was the old file's. What is known and what is not: libuv
+  (1.52, the one in node 24) sets `st_ino` to `FILE_STAT_BASIC_INFORMATION.FileId.QuadPart`
+  -- 64 bits of a file's ID, which is all it keeps and is not unique on every Windows file
+  system -- and a file rewritten **in place** keeps its inode on every platform. Nobody
+  here has a Windows machine and the draft pull request's CI was the only loop, so the
+  reuse itself was not observed; what was reproduced is the consequence, by a rewrite in
+  place, which hands `sync()` exactly that pair on any platform. `mtime` and `birthtime`
+  were refused as the fix: NTFS stamps a file from a clock that ticks about every 15 ms,
+  and its file tunneling gives a file renamed over a name that was just replaced the
+  **old** file's creation time, so neither tells two files made a few milliseconds apart.
+  What does is the content. The reader keeps the last 64 bytes it consumed (`tail`) and
+  `sync()` reads from where they start rather than from the offset, so a file that is
+  not holding them there is read whole again exactly as a different inode is. It costs
+  nothing -- the read was happening anyway, 64 bytes earlier -- and an unchanged file is
+  still one `stat`. The limit: a replacement of exactly the same size is not looked at,
+  because there is no read to put the check in; it is noticed when the file next grows.
+  Bytes are the unit throughout now -- `load()` reads a buffer and the offset is its
+  length -- where it was the length of the decoded string re-encoded, which is the same
+  number except for a file that is not valid UTF-8. Pinned by `should read a whole file
+  again when it was replaced and kept the identity the old one had` in
+  `test/components/repl-history.test.ts`, which asserts the inode really is the same
+  before it asserts anything else. The check is a sample and not a proof, for the same reason a
+  size is: a history of one command alternating with another can be rewritten in place with
+  the same last 64 bytes, and is read on from as though it had not been. That needs the
+  inode to collide first, which is the case the check is behind.
 - **`writeAtomicSync()` is imported from `../config/atomic.js`, not the `config`
   entry.** The entry made the config module a chunk of its own under a 656-byte
   stub, which was a fourteenth module on `config.mjs`'s graph for a function that
@@ -18855,7 +19080,8 @@ is where a schema meets it.
   grows downward from where it started, so a popup above would move the line down every
   time it opened.
 - **Not done, and why.** A history search that is incremental in the scrollback,
-  multiline editing inside one line (the held lines are above and cannot be edited), and
+  multiline editing inside one line (the held lines are above and only Backspace at the start of
+  the line joins one -- SIG-866), and
   a `disabled` condition: none was asked for, and each is a decision to make with a
   caller in hand. The rest of what was left out is SIG-743's list, and what is left of
   it after `examples/ts-repl` (SIG-716) took Ctrl-S is editing inside held rows, a
@@ -19090,13 +19316,63 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   **clears** the code rather than leaving its own, since the one still running began with it
   cleared and must not read a failure that was not its own as its result (found in review:
   a mistyped line during a long command reported the long one as a usage error). **The
-  limit:** `process.exitCode` is one value, so two lines running at once still share it while
-  they run. Each clears it as it starts and reads it as its own `main()` returns, so a code
-  one line has set that the other has not yet read is seen by it, and starting or finishing
-  clears it under the other; `lastExitCode` is the one of whichever line finished last. A
-  host that needs a line's own code runs lines one at a time, as `commandRepl()` and
-  cloud-shell do. Covered by `test/components/command-line.test.ts`: both finishing orders,
-  a failure during a running line, and an `end()` inside an overlap.
+  limit, as of this entry, was** that `process.exitCode` is one value, so two lines running at
+  once share it while they run, and a line's result could be another's; **SIG-772 rewrote it
+  (below)**: the process's code is still shared and is still cleared as lines start and finish,
+  but a line's result is no longer read from it where its own `main()` chose one, and what is
+  left of the limit is stated there. Covered by `test/components/command-line.test.ts`: both
+  finishing orders, a failure during a running line, and an `end()` inside an overlap.
+- **A line's result code is the one its own `main()` set, reported through an async
+  context and not through `main()`'s contract (SIG-772).** `run()` read the process's code
+  after `main()` returned, and every line shares it: two failing lines released in one
+  tick each wrote their code before either read, so the first resolved with the second's,
+  and a line finishing just after a failure cleared it first. `main()` still resolves with
+  `undefined` and still sets `process.exitCode`; what changed is that the places it
+  chooses a code itself -- `errorHandler()`, the help screen and the completion installer -- write it through
+  `setRunExitCode()` in `src/output.ts`, which sets the process's code as ever and then
+  tells whoever opened a slot for it. `run()` opens one with `withExitReport()` from
+  `src/run-output.ts` around its `main()`, which is the same `AsyncLocalStorage` slot as
+  SIG-745's sinks, so a nested `main()` inside a command reports to the line that ran it,
+  as it writes the one process code. The two options in the ticket were weighed against
+  this and refused: `main()` **returning** the code is a change to what it resolves with for
+  every app, and a public `settings.onExitCode` is a promise every app would then carry for
+  the one host that asks. A symbol on the options would have been the other private
+  channel, and the slot was already there, reaches what a command's nested call does, and
+  needs nothing from `AppOptions`. The report is a no-op where nothing opened a slot, so an
+  app that never asks pays a lookup of `globalThis`.
+
+  `run()` resolves with the reported code **only where another line is running, or has
+  touched the shared code since** -- started, reported or finished, each of which writes
+  it, counted in one `tick` stamped at the report. A line running alone has the process's
+  code as the later word and reads it, as it always was: a command that nested a `main()`, handled its failure and
+  set a code of its own is that code, and a custom handler that calls the exported
+  `errorHandler()` and then sets its own is too. Reading the report unconditionally was
+  the first version and review round 1 found it wrong for a line running alone, in four
+  shapes, because a report is not the last write. A report from work a line left behind
+  after it finished is not the line's: it still writes the shared code, so it is recorded as a
+  foreign report that the lines still running read past, and dropped when the last ends.
+  The rule reads the report whenever another line runs because a command writing
+  `process.exitCode` directly, which no counter sees, would otherwise take the code of a
+  line whose handler was still awaiting (found in review).
+
+  **What is not reported is the limit that remains:** a command that writes
+  `process.exitCode` itself, a custom `errorHandler` function that does, and a rejection
+  under `errorHandler: false` are the process's code and not the line's, so they are read
+  back reliably only for a line running alone -- and `main()` reports the codes it chooses
+  itself (the error handler's, help's, and the completion installer's). The fallback is
+  not read as a line's own when another line's `main()` reported after this one began and
+  the process still holds exactly that value, so a line that succeeds does not inherit the
+  failure of one finishing beside it. The reporting line drops that record when it
+  finishes, because its `finally` has cleared the shared code and an equal value after it
+  is somebody else's -- without that a long command that set `1` itself read as success
+  after any unrelated failure during it. A command that wrote the very same value another
+  line reported inside that window is not told apart from it and reads as `0`.
+  `lastExitCode` is still the code of whichever line finished last. Sabotaged: reports
+  dropped fails the two ordering tests and the keep-the-failure one; the attribution of a
+  foreign report removed fails the keep-the-failure one alone; reading the report
+  unconditionally fails the nested-`main()` one; keeping the record after the line ends
+  fails the success-after-a-failure one. The root `AGENTS.md`'s "`main()` handles errors
+  instead of rejecting" is untouched, which is the point of the channel.
 
 - **`run()` resolves with `{ exitCode, format, value }`, and the value is what the
   command's `run()` returned (SIG-751).** A host that wants to draw what a command

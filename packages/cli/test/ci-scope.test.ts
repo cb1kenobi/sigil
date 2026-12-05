@@ -50,6 +50,8 @@ describe('the CI scope', () => {
       'website/src/reference/build.md',
       'website/package.json',
       'website/turbo.json',
+      'website/public/recordings/chat.cast',
+      'website/public/brand/sigil-lockup-dark.svg',
     ]) {
       expect(scope([file])).toBe('packages=true\n');
     }
