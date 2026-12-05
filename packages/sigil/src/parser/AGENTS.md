@@ -2389,8 +2389,14 @@ read it by the new name.
   somewhere that refuses it too. A package a schema key points at is unchanged:
   `placeholderRouting()` already reads its module's alias, and `factsOf()` is
   not told what routes it, so nothing is said twice. Not done, as it was not asked:
-  a module's alias of the wrong _type_ (`alias: 42`) is still a run-time
-  `TypeError` the build does not report as an error. **No** to the second: aliases
+  a module's alias of the wrong _type_ (`alias: 42`), or a list mixing an invalid
+  string with a non-string, is still a run-time error the build only warns about
+  ("not a list of strings written down"); a package a _walk_ found is not read for its
+  alias at all, which predates this; and a refused alias is reported at the `alias`
+  property, as a placeholder's is, not at the element. What the runtime does not ask
+  is the aliases the route's name string parses to -- not its name, so a module
+  repeating the name is asked -- and the message names the command by the name
+  string's first bare label, as the runtime does for a plain key. **No** to the second: aliases
   inside a name string (`'build, b'`, `'build, b/c'`) are not held to the route-name
   rules, at build time or at run time. Holding them would break apps that declare
   one, and nobody has hit a problem with one -- a name string is a different

@@ -1181,6 +1181,27 @@ export default {
         );
       });
 
+      it("should ask a module that repeats the route's name, and name the command as the runtime does", async () => {
+        // only a name string's aliases are carried across and not asked again; its name is not
+        // one, and '@ls, list' names the command list
+        for (const [key, alias, named] of [
+          ["'b/c'", 'b/c', 'b/c'],
+          ["'@ls, list'", 'a b', 'list'],
+        ] as const) {
+          await withSchema(
+            schema(key),
+            (dir) => {
+              const { diagnostics } = readAppCommands(discoverApp(dir));
+              expect(errors(diagnostics)).toHaveLength(1);
+              expect(errors(diagnostics)[0]).toMatch(
+                `Invalid alias "${alias}" in the "${named}" command: it `
+              );
+            },
+            `export default { alias: ['${alias}'], run() {} };\n`
+          );
+        }
+      });
+
       it('should not refuse one a later spread may replace, or one it cannot read', async () => {
         for (const module of [
           "export default { alias: ['a b'], ...(await import('node:os')), run() {} };\n",

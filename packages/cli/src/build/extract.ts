@@ -83,7 +83,7 @@ import {
 } from './literals.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import { invalidAlias } from '@ttylabs/sigil/internal/routes';
+import { invalidAlias, parseName } from '@ttylabs/sigil/internal/routes';
 import type { ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /** What a command module says about itself, read statically. */
@@ -511,13 +511,22 @@ function unroutable(
     // replace is not known to be what runs, which is warned about below and never refused
     const refused = new Set<string>();
     if (written.kind === 'strings' && !spelled('alias').replaced) {
+      // what the runtime carries across and does not ask again is the aliases the route's
+      // name string parses to -- which is not its name, so a module repeating the name is
+      // asked, and is named as the runtime names the command
+      const carried = new Set<string>();
+      let named = shownRoute;
+      try {
+        const parsed = parseName(route);
+        parsed.aliases.forEach((each) => carried.add(each));
+        named = escapeControls(parsed.name);
+      } catch {
+        // a name string that names nothing is refused by whoever wrote it
+      }
       for (const value of new Set(written.values)) {
-        const message = routed.has(value)
+        const message = carried.has(value)
           ? undefined
-          : invalidAlias(
-              value,
-              `in the "${escapeControls(spellingsOf(route)[0] ?? route)}" command`
-            );
+          : invalidAlias(value, `in the "${named}" command`);
         if (message !== undefined) {
           refused.add(value);
           diagnostics.push({ ...locate(parsed, alias.start), message, severity: 'error' });
