@@ -2448,23 +2448,22 @@ describe('a wrapping column wraps against the height it has (SIG-895)', () => {
     expect(aside.children[0]?.box.height).toBe(24);
   });
 
-  it('should give way to a sibling by wrapping, rather than only once it already wraps alone', () => {
-    // five rows fit a six-row parent on their own, so the column was one line and its
-    // minimum the sum, and a sibling that needed four of the six was drawn outside
-    // it. Seven rows wrapped and fitted: the same column, one item fewer, overflowed
+  it('should hold a column that fits open at its sum, which is what a basis of nothing is held by', () => {
+    // squeezed to one row it would wrap into lines the column's width never counted,
+    // and its second line would be drawn outside it: a column that fits has no reason
+    // to give up the minimum SIG-891 gave it
     const tree = box(
-      { 'flex-direction': 'column' },
-      box(wrapping, ...words()),
-      box({ 'flex-shrink': '0', height: '4' })
+      { 'align-items': 'flex-start', 'flex-direction': 'column' },
+      box({ ...wrapping, 'flex-basis': '0' }, text('one'), text('two')),
+      text('below')
     );
-    const result = layoutTree(tree, { height: 6, width: 30 });
-    const [column, sibling] = result.children;
+    const result = layoutTree(tree, { height: 8, width: 20 });
+    const [column] = result.children;
 
-    expect(column?.box.height).toBe(2);
-    expect((sibling?.box.y ?? 0) + (sibling?.box.height ?? 0)).toBe(6);
+    expect(column?.box).toMatchObject({ height: 2, width: 3 });
   });
 
-  it('should wrap an out-of-flow column against the room its insets leave', () => {
+  it('should wrap an out-of-flow column against the height its top and bottom stretch it to', () => {
     const tree = box(
       { height: '5', position: 'relative', width: '30' },
       box({ ...wrapping, bottom: '1', left: '0', position: 'absolute', top: '1' }, ...words())
@@ -2472,15 +2471,6 @@ describe('a wrapping column wraps against the height it has (SIG-895)', () => {
     const result = layoutTree(tree, { height: 5, width: 30 });
 
     expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4, y: 1 });
-
-    const top = box(
-      { height: '5', position: 'relative', width: '30' },
-      box({ ...wrapping, left: '0', position: 'absolute', top: '2' }, ...words())
-    );
-    expect(layoutTree(top, { height: 5, width: 30 }).children[0]?.box).toMatchObject({
-      height: 3,
-      width: 4,
-    });
   });
 
   it('should hold a line at its floor when the room is less than that', () => {

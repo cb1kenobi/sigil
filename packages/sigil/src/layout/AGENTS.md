@@ -416,13 +416,22 @@ the entry it belongs to.
   against, so `Block.availableHeight` is a declared height and nothing else in a
   measure, and a placement's content height once the box is placed. Where there is no
   height at all -- `layoutTree()` with none, `measureSubtree()` -- the column is one
-  line, which is overflow. A column that fits its room as one line keeps the size it
-  had, the sum, but its **minimum** is the wrapping one all the same, so that a parent
-  whose other children need the room squeezes it into lines rather than past the
-  parent: a five-row column with a four-row sibling in six rows was drawn over the
-  sibling while seven rows of the same column fitted. The first version gated the
-  minimum on already wrapping, which review found. An out-of-flow column wraps against
-  the room its `top` and `bottom` leave.
+  line, which is overflow. A column that fits its room as one line keeps
+  what it had, the sum and the SIG-891 minimum, and that is a choice: it is what CSS
+  gives, and what holds a `flex-basis: 0` column open. Lowering the minimum to the
+  wrapping one for every column with a height (the second review tried it, and it fits a
+  five-row column beside a four-row sibling in six rows) squeezes the column and wraps
+  it into lines nothing measured -- a basis-0 column with rows to spare came out one row
+  with its second line outside its box, and a column beside a neighbour in a row drew
+  its extra lines under the neighbour -- 428 of the fuzzer's layouts worse, by a count of cells outside the parent, for 1,438
+  better, and the worse ones are the kind nobody can read. So a column that fits and
+  has a sibling needing its room overflows its parent, as on `main`, and seven rows of
+  the same column wrap and fit; `should hold a column that fits open at its sum` pins
+  the half that is kept. An out-of-flow column wraps against the height its `top` and
+  `bottom` stretch it to, where both are given and it declares no height, and against
+  the containing block's otherwise, which is the same number for a percentage on it to
+  resolve against. One inset alone leaves a room this does not take off: `top: 2` in a
+  five-row block wraps against five rows and is placed from the second.
 
   With more than one line the measure answers as the row's does, with the axes swapped:
   the height is the longest line, the width is the lines side by side, and the minimum
@@ -435,7 +444,7 @@ the entry it belongs to.
   item's hypothetical size, which has the same over-statement and which nothing has
   asked about.
 
-  What is left is two things. One is a declared height that then flexes: a `height: 3`
+  What is left is three things. One is the sibling above. Another is a declared height that then flexes: a `height: 3`
   with `flex-grow` is wrapped against its three rows, measured two lines wide and placed
   ten tall, which is blank space and not overflow. The other is the auto-height chain, and it is recorded rather than closed. A box
   with no height between a definite parent and the column means the measure sized the
@@ -458,17 +467,17 @@ the entry it belongs to.
   per height its ancestors tried.
 
   Measured against `main` over the same trees as the SIG-891 sweep below: 200 seeds, 100
-  trees, the seven sizes, 140,000 layouts. **41,649 differ in some box, every one of
+  trees, the seven sizes, 140,000 layouts. **40,092 differ in some box, every one of
   them in a tree holding a wrapping column** -- 82,866 of the 140,000 do, counting a
   column with two children or more, and **none of the 57,134 without one differ**. The invariants with overflow allowed hold on all of them, 0
-  failures before and after; the strict count went from **135,442 to 135,401**, 41
-  fewer layouts reporting a box outside its parent. The sweep took 29.4s on `main` and
-  30.4s with the first version of this, and 24.6s and 25.4s on a second run -- about
-  3%, for a second set of lines in the wrapping columns that have any. Pinned by the
-  twenty-one tests under `a wrapping column wraps against the height it has`, nineteen
+  failures before and after; the strict count went from **135,442 to 135,400**, 42
+  fewer layouts reporting a box outside its parent. The layouts alone took 22.2s on `main` and 23.3s with
+  this, and 22.2s and 23.2s on a second run -- about 5%, for a second set of lines in
+  the wrapping columns that have any. Pinned by the
+  twenty-one tests under `a wrapping column wraps against the height it has`, eighteen
   of which fail on `main` and each of which fails under a sabotage of the line it is
-  there for; the two that pass there guard what stays, which is the overflow with no
-  height and a column that fits.
+  there for; the three that pass there guard what stays, which is the overflow with no
+  height, a column that fits, and that column held open at its sum.
 
   What moves is measured against the engine on `main` over the fuzzer's trees: 200
   seeds, 100 trees and the seven sizes, 140,000 layouts. **12,152 of them differ in
