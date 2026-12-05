@@ -198,9 +198,23 @@ function scrollableRegion(
  *   second pass agreeing with it; a set rather than a list so that the two cannot
  *   dispatch one element twice. Clearing is the caller's, once, before the layout
  *   it is asking about.
+ * @param shifted - Collects every **viewport** whose box moved on screen, keyed to the box it
+ *   had, which is the one the last paint drew. A viewport is an element that clips, carries a
+ *   scroll offset, or is a `raw` that draws its own window: the ones whose text a selection
+ *   can be over and which a layout can move with nobody having scrolled them (SIG-897). The
+ *   box kept is the **first** one seen, `set` only where there is none, because a caller
+ *   that lays out twice in a frame would otherwise keep the first pass's answer as the
+ *   place the second one started. **Added to** and never cleared here, for that reason; the
+ *   reader empties it once it has judged. A box with no earlier box is new and moved from
+ *   nowhere. Only the origin is compared: a size that changed moved no text on its own row.
  * @returns The laid-out tree, for anything that wants it directly.
  */
-export function arrange(root: Element, opts: LayoutOptions, resized?: Set<Element>): LayoutResult {
+export function arrange(
+  root: Element,
+  opts: LayoutOptions,
+  resized?: Set<Element>,
+  shifted?: Map<Element, Box>
+): LayoutResult {
   const result = layoutTree(root, opts);
 
   const walk = (element: Element, node: LayoutResult, clip: Box | undefined): Box => {
@@ -230,13 +244,24 @@ export function arrange(root: Element, opts: LayoutOptions, resized?: Set<Elemen
       }
     }
 
+    // what this element clips *for* is the clip its children are subject to,
+    // which is this one narrowed by its padding box where its `overflow` asks
+    const clipping = clipsContent(element.style);
+
+    const was = element.box;
+    if (
+      shifted &&
+      was &&
+      (was.x !== node.box.x || was.y !== node.box.y) &&
+      (clipping || element.scroll !== undefined || element.type === 'raw') &&
+      !shifted.has(element)
+    ) {
+      shifted.set(element, was);
+    }
     element.box = node.box;
     element.content = node.content;
     element.clip = clip;
 
-    // what this element clips *for* is the clip its children are subject to,
-    // which is this one narrowed by its padding box where its `overflow` asks
-    const clipping = clipsContent(element.style);
     const inner = clipping ? intersect(clip, paddingBox(node.box, element.style)) : clip;
 
     let extent = node.box;

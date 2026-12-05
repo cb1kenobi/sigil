@@ -516,6 +516,32 @@ the entry it belongs to.
   `packages/sigil/src/components`. See "A host element takes the seven hooks as props" in
   `packages/sigil/src/template`.
 
+- **A layout moves a viewport and nobody scrolled it: `arrange()` says so (SIG-897).** The
+  `scrolled` mark is a caller's claim, and a sibling above growing, a pane opening or a banner
+  pushing the column down moves every cell under a viewport with no caller at all -- the
+  selection stayed on cells that now held other text, and the late look `lateMoves()` takes
+  after a paint judges against the **current** frame's box, so it could not see it either.
+  `arrange()` is the one place that knows, because it is where a box is written over the one
+  before it. It takes an optional `shifted` map and records into it each **viewport** whose
+  origin changed, keyed to the box it had -- which is the one the last paint drew -- and the
+  renderer judges that map after the layout (`shiftedUnderSelection()`), asking where the
+  viewport was **and** where it is against the rows the selection covers, so text moving off
+  the selection clears it as much as text moving onto it. A viewport is an element that clips,
+  carries a scroll offset, or is a `raw`: the elements that draw a window of something and
+  that a selection is over. **Plain text a layout shifts is not judged**, and that is the
+  limit rather than an oversight: a column of `text` pushed down moves its text under a
+  highlight too, but every row of every list is such an element, so recording them is a
+  record per row per scroll frame where this records a handful. The map keeps the **first**
+  box seen and is emptied by its reader, not by the layout, because a frame lays out twice for
+  an auto-height canvas and the second pass would otherwise take the first one's answer for
+  where the viewport started. A size that changed with the origin where it was is not a move.
+  Measured over a tree of 7,702 elements with 934 viewports, recording cost nothing beside the
+  noise of a 4.3 ms arrange (a delta of -0.3 to +0.2 ms across runs) and judging all 934 took
+  about 0.02 ms, and the judge runs only on frames that laid out, with a selection standing.
+  A sibling that grows **below** a selection, or between two viewports so that only the other
+  one moves, leaves it alone. See `a selection over a viewport that a layout moved without
+  scrolling it` in `test/components/selection-under-movement.test.ts`.
+
 - **`moved()` says the content moved, and `scrollTo(x, y, { carried })` says it did not
   (SIG-888).** The renderer drops a selection on the `scrolled` mark, and the only way to
   record one was `scrollTo()` -- which needs an offset that **changes**. That left four
@@ -531,12 +557,29 @@ the entry it belongs to.
   is the difference from the virtual `scrollTo()` it replaces: the boxes did not move.
   Measured over a tree of six hundred elements, a frame that moved a `TerminalView` went
   from about **0.48 ms** to **0.18 ms** (median of three runs of four hundred frames, on a
-  machine other builders were loading: the shape is what matters). A page key in a
-  `TextArea` is a smaller win than its single frame suggests, because its move is found at
-  paint and so costs the repaint described below: counting every frame a key causes, about
-  **0.68 ms** before and **0.45 ms** after. The paint mark is what asks for a frame, so it
-  is the caller's whole job: a component that moved because it was redrawn has already
-  invalidated its paint and pays nothing more.
+  machine other builders were loading: the shape is what matters). The paint mark is what
+  asks for a frame, so it is the caller's whole job: a component that moved because it was
+  redrawn has already invalidated its paint and pays nothing more.
+
+  **A caller inside a paint says `moved({ painting: true })`, and pays for no frame
+  (SIG-898).** A `TextArea` finds that its view moved _while it is being drawn_ -- the caret
+  is brought back into view against the room the layout gave it -- and the first version told
+  the element with a bare `moved()`. The renderer hears the mark in the same frame and clears
+  the selection, and the paint mark it also wrote asked for **one more frame that drew
+  nothing new**: a page key was two frames, the second identical to the first. `painting`
+  records `scrolled` and leaves the paint mark out. It is a claim the caller makes about
+  itself, like `carried`, and the element cannot check it: said from outside a paint it
+  leaves the screen on the old window until something else asks for a frame, which is why
+  the one caller is the one place that works the view out at paint. The alternative was the
+  renderer ignoring a paint request made during its own paint for an element it had already
+  drawn, and it is refused -- it needs to know what "already drawn" means for an element
+  whose layers paint in turn, and a rule that guesses wrongly drops a repaint that was owed.
+  Measured over a tree of six hundred siblings, a `TextArea` page key went from **2 frames to 1**
+  and from about **0.25 ms to 0.13 ms** (median of seven runs of four hundred keys, alternating
+  page up and down; the shape is what matters). The earlier figure here, 0.68 ms to 0.45 ms,
+  was another tree and counted the repaint on both sides, so it is not comparable.
+  `should be one, however far the view moved` in `test/components/selection-under-movement.test.ts`
+  counts the frames, and fails with 2 when `land()` says a bare `moved()`.
 
   **It is for movement, and not for a text that changes in place.** The rule the renderer
   already follows is unchanged: a clock, a spinner or a list that swaps its items in place

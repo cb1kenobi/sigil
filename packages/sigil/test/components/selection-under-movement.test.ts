@@ -4,7 +4,7 @@ import { ListView } from '../../src/components/list-view.js';
 import { createPager } from '../../src/components/pager.js';
 import { TerminalView } from '../../src/components/terminal-view.js';
 import { TextArea } from '../../src/components/text-area.js';
-import { box, type Element } from '../../src/element/index.js';
+import { box, type Element, text } from '../../src/element/index.js';
 import type { KeyEvent, MouseEvent } from '../../src/input/index.js';
 import { render } from '../../src/renderer/index.js';
 import { createEffects, flush, State } from '../../src/signals/index.js';
@@ -37,6 +37,7 @@ function mount(make: () => Element, width = 20, height = 6) {
     width,
     write: () => true,
   } as unknown as Terminal;
+  let paints = 0;
   const backend = {
     active: true,
     canvas,
@@ -45,6 +46,7 @@ function mount(make: () => Element, width = 20, height = 6) {
     isLive: true,
     present() {},
     render(draw: (painter: never, canvas: never) => void) {
+      paints++;
       canvas.paint(draw as never);
     },
     resize() {},
@@ -63,6 +65,22 @@ function mount(make: () => Element, width = 20, height = 6) {
   view.frame();
   return {
     host,
+    /**
+     * Runs frames until one paints nothing, and says how many painted.
+     *
+     * What a key causes: the frame it asked for and any the paint asked for after it.
+     */
+    paintsUntilQuiet(): number {
+      const before = paints;
+      for (let guard = 0; guard < 10; guard++) {
+        const at = paints;
+        view.frame();
+        if (paints === at) {
+          break;
+        }
+      }
+      return paints - before;
+    },
     /** Selects from one cell to another, and paints the frame that shows it. */
     select(from: [number, number], to: [number, number]) {
       view.setSelection(createSelection({ x: from[0], y: from[1] }, { x: to[0], y: to[1] }));
@@ -420,6 +438,99 @@ describe('a selection over a text area scrolled sideways', () => {
     m.view.frame();
 
     expect(m.selected).toBe('11111');
+  });
+});
+
+describe('the frames a text area page key causes', () => {
+  const value = lines(30, 'row ').join('\n');
+
+  it('should be one, however far the view moved (SIG-898)', () => {
+    const m = mount(() =>
+      TextArea({ caret: { col: 0, line: 0 }, props: { height: 5, width: 20 }, value })
+    );
+    m.paintsUntilQuiet();
+    m.select([0, 1], [4, 2]);
+
+    press(m.host, 'pagedown');
+
+    expect(m.paintsUntilQuiet(), 'the move found at paint asked for a frame of its own').toBe(1);
+    expect(m.selected, 'and the selection still heard it').toBeUndefined();
+  });
+});
+
+describe('a selection over a viewport that a layout moved without scrolling it', () => {
+  /**
+   * Two clipping boxes in a column with a spacer above each, so either can be pushed down.
+   *
+   * A clipping box is a viewport to the renderer, and nothing here scrolls one.
+   */
+  function stacked() {
+    let above!: Element;
+    let between!: Element;
+    const pane = (...rows: string[]) =>
+      box(
+        { 'flex-direction': 'column', height: rows.length, overflow: 'hidden' },
+        ...rows.map((row) => text(row))
+      );
+    const m = mount(
+      () =>
+        box(
+          { 'flex-direction': 'column' },
+          (above = box({ height: 0 })),
+          pane('alpha', 'beta'),
+          (between = box({ height: 0 })),
+          pane('gamma', 'delta')
+        ),
+      20,
+      8
+    );
+    return { above, between, m };
+  }
+
+  it('should drop the selection when a sibling above grows and pushes the viewport down', () => {
+    const { above, m } = stacked();
+    m.select([0, 0], [4, 1]);
+    expect(m.selected).toBe('alpha\nbeta');
+
+    above.setProp('height', 2);
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when a viewport moves onto the cells it covers', () => {
+    // the selection is over the blank rows above, and the pane arrives under it
+    const { above, m } = stacked();
+    above.setProp('height', 3);
+    m.view.frame();
+    m.select([0, 0], [4, 1]);
+    expect(m.selected).toBeDefined();
+
+    above.setProp('height', 0);
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should keep the selection when an unrelated sibling grows and moves another viewport', () => {
+    const { between, m } = stacked();
+    m.select([0, 0], [4, 1]);
+
+    between.setProp('height', 2);
+    m.view.frame();
+
+    expect(m.selected).toBe('alpha\nbeta');
+  });
+
+  it('should keep the selection when a layout moves nothing', () => {
+    const { above, m } = stacked();
+    m.select([0, 0], [4, 1]);
+
+    above.setProp('height', 0);
+    above.setProp('width', 3);
+    m.view.frame();
+
+    expect(m.selected).toBe('alpha\nbeta');
   });
 });
 

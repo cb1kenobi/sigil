@@ -25,7 +25,7 @@
 
 import type { CanvasBackend } from '../canvas/index.js';
 import { arrange, arrangedExtent, type Element } from '../element/index.js';
-import { measureSubtree } from '../layout/index.js';
+import { type Box, measureSubtree } from '../layout/index.js';
 import type { Terminal } from '../terminal/index.js';
 
 /** What the renderer lends it. */
@@ -55,6 +55,16 @@ export interface LayoutPass {
    * lose the first one's answer to the second one agreeing with it.
    */
   readonly resized: Set<Element>;
+  /**
+   * The viewports a layout has moved on screen since this was last emptied, and where each was.
+   *
+   * Emptied by the **reader**, unlike `resized`, and for the reason `resized` is not: the box
+   * kept is the one the last paint drew, so a frame that lays out twice must not lose the first
+   * pass's answer, and a layout that happens outside a frame must not lose it either -- nothing
+   * has painted between them. The renderer judges it against the selection after the layout and
+   * clears it (SIG-897).
+   */
+  readonly shifted: Map<Element, Box>;
 }
 
 /**
@@ -66,12 +76,13 @@ export interface LayoutPass {
 export function createLayoutPass(context: LayoutPassContext): LayoutPass {
   const { autoHeight, autoWidth, backend, terminal } = context;
   const resized = new Set<Element>();
+  const shifted = new Map<Element, Box>();
 
   function layoutInto(): void {
     const root = context.root();
     resized.clear();
     if (!autoHeight && !autoWidth) {
-      arrange(root, { height: backend.height, width: backend.width }, resized);
+      arrange(root, { height: backend.height, width: backend.width }, resized, shifted);
       return;
     }
 
@@ -101,7 +112,12 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
       backend.resize(width, height);
     }
 
-    const result = arrange(root, { height: backend.height, width: backend.width }, resized);
+    const result = arrange(
+      root,
+      { height: backend.height, width: backend.width },
+      resized,
+      shifted
+    );
 
     // and laid out again where it reached further than it measured, which is the
     // same second pass `renderToString()` takes and for the same reason: a row
@@ -113,10 +129,10 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
       const used = Math.min(room, Math.max(1, arrangedExtent(result).height));
       if (used > backend.height) {
         backend.resize(backend.width, used);
-        arrange(root, { height: backend.height, width: backend.width }, resized);
+        arrange(root, { height: backend.height, width: backend.width }, resized, shifted);
       }
     }
   }
 
-  return { layoutInto, resized };
+  return { layoutInto, resized, shifted };
 }

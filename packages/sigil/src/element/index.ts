@@ -1098,11 +1098,22 @@ export class Element implements LayoutNode {
    * Said from inside a paint, it reaches the selection in that same frame: the renderer
    * looks again after the tree has drawn and before the selection is laid over it.
    *
+   * `painting` is for that caller, and asks for nothing more: a component that works out where
+   * its window is **while it is being drawn** has drawn the new window already, so the paint
+   * mark would only buy one more frame that draws what the last one did (SIG-898). The mark
+   * that a selection hears is still recorded. It is a claim the caller makes about itself, as
+   * `carried` is on `scrollTo()`, and the element cannot check it: said from anywhere else it
+   * leaves what is on screen showing the old window until something else asks for a frame.
+   *
+   * @param options - `painting`: the caller is inside this element's own paint, which has
+   *   drawn the content where it now is.
    * @returns This element.
    */
-  moved(): this {
+  moved(options?: { painting?: boolean }): this {
     this.#tree?.record('scrolled', this);
-    this.#mark('paint');
+    if (!options?.painting) {
+      this.#mark('paint');
+    }
     return this;
   }
 
