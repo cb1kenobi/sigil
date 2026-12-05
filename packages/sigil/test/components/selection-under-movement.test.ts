@@ -10,6 +10,7 @@ import { render } from '../../src/renderer/index.js';
 import { createEffects, flush, State } from '../../src/signals/index.js';
 import type { Terminal } from '../../src/terminal/index.js';
 import { createEmulator } from '../../src/vt/emulator.js';
+import { setup } from './helpers.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 /**
@@ -565,6 +566,142 @@ describe('a selection over a viewport that left the clip of its ancestor', () =>
     expect(m.selected).toBe('alpha\nbeta');
 
     outer.setProp('height', 4);
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+});
+
+describe('a selection over a viewport that one frame moved and moved back', () => {
+  it('should be kept when a layout handler undoes the move in the second layout', () => {
+    let header!: Element;
+    let footer!: Element;
+    let viewport!: Element;
+    /** Where the viewport was after each layout of a frame. */
+    const seen: (number | undefined)[] = [];
+    const m = mount(
+      () => {
+        const root = box(
+          { 'flex-direction': 'column' },
+          (header = box({ height: 1 }, text('head'))),
+          (footer = box({ height: 2 }, text('status'))),
+          (viewport = box(
+            { 'flex-direction': 'column', height: 2, overflow: 'hidden' },
+            text('alpha'),
+            text('beta')
+          ))
+        );
+        // header and footer share three rows: what the header takes, the footer gives back
+        root.onLayout = () => {
+          seen.push(viewport.box?.y);
+          const want = 3 - (header.box?.height ?? 0);
+          if (footer.box && footer.box.height !== want) {
+            footer.setProp('height', want);
+            return true;
+          }
+          return false;
+        };
+        return root;
+      },
+      20,
+      8
+    );
+    m.select([0, 3], [3, 4]);
+    expect(m.selected).toBe('alpha\nbeta');
+
+    seen.length = 0;
+    header.setProp('height', 2);
+    m.view.frame();
+
+    expect(seen, 'down a row in the first layout, back in the second').toEqual([4, 3]);
+    expect(m.selected).toBe('alpha\nbeta');
+  });
+
+  it('should be kept in an auto-height canvas, which lays out twice on every frame', () => {
+    // the first box is one row tall and its content overflows to four, unclipped, so every layout
+    // measures two rows, arranges, finds four used and arranges again: a viewport held to the
+    // bottom is at row 1 in the first pass and back at row 3 in the second
+    const { terminal } = setup({ columns: 40 });
+    let viewport!: Element;
+    const view = render(
+      () =>
+        box(
+          { 'flex-direction': 'column', 'justify-content': 'flex-end' },
+          box(
+            { height: 1, width: 6 },
+            box(
+              { 'flex-direction': 'column', 'flex-shrink': 0 },
+              text('r1'),
+              text('r2'),
+              text('r3'),
+              text('r4')
+            )
+          ),
+          (viewport = box(
+            { 'flex-direction': 'column', height: 1, overflow: 'hidden', width: 10 },
+            text('alpha')
+          ))
+        ),
+      { effects, frameMs: 0, terminal }
+    );
+    view.frame();
+    expect(viewport.box?.y).toBe(3);
+    view.setSelection(createSelection({ x: 0, y: 3 }, { x: 4, y: 3 }));
+    view.frame();
+    expect(view.selectionText()).toBe('alpha');
+
+    // any layout at all: a width the viewport's text still fits
+    viewport.setProp('width', 11);
+    view.frame();
+
+    expect(view.selection).toBeDefined();
+    expect(view.selectionText()).toBe('alpha');
+    view.dispose();
+  });
+});
+
+describe('a selection over a viewport whose clip shrank in an earlier layout of the frame', () => {
+  it('should drop the selection when a handler then moves the viewport out from under it', () => {
+    // the first pass narrows the ancestor's clip and leaves the viewport where it was; the
+    // second moves it. It is judged by the clip the paint drew, which the first pass wrote over
+    let outer!: Element;
+    let spacer!: Element;
+    let armed = false;
+    const m = mount(
+      () => {
+        const root = box(
+          { 'flex-direction': 'column' },
+          (outer = box(
+            { 'flex-direction': 'column', height: 6, overflow: 'hidden' },
+            (spacer = box({ height: 4, 'flex-shrink': 0 })),
+            box(
+              { 'flex-direction': 'column', height: 2, 'flex-shrink': 0, overflow: 'hidden' },
+              text('alpha'),
+              text('beta')
+            )
+          )),
+          text('below1'),
+          text('below2'),
+          text('below3')
+        );
+        root.onLayout = () => {
+          if (armed) {
+            armed = false;
+            spacer.setProp('height', 5);
+            return true;
+          }
+          return false;
+        };
+        return root;
+      },
+      20,
+      10
+    );
+    m.select([0, 4], [3, 5]);
+    expect(m.selected).toBe('alpha\nbeta');
+
+    outer.setProp('height', 4);
+    armed = true;
     m.view.frame();
 
     expect(m.selected).toBeUndefined();

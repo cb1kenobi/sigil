@@ -2457,7 +2457,8 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   against the same selection runs; see "A layout moves a viewport and nobody scrolled it" in
   `src/element/AGENTS.md`. The late look's own box is **this** frame's, which is where a
   paint left the viewport -- the comment on `scrolledUnderSelection()` used to say it was the
-  last frame's for both callers.
+  last frame's for both callers. Unlike a scroll, a viewport that ended the frame where it began
+  is skipped: two layouts of one frame are the frame's, not a person's wheel.
 
   **Only a box that overlaps the selection clears it.** The test is the viewport's `box`,
   and its `clip` where an ancestor clips it, against the rows `selectionRuns()` says the

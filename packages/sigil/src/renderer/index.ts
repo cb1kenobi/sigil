@@ -1006,7 +1006,10 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
    * knows, because it is where a box is written over the one before it, so it records each
    * viewport whose origin changed and the box it had; this reads those after the layout.
    * Where it was **and** where it is are both asked, since text moving off the selection
-   * changes what is under it as much as text moving onto it. A viewport that moved and
+   * changes what is under it as much as text moving onto it. A viewport that ended where it
+   * started is skipped, whatever the passes in between did: a frame lays out twice for an
+   * auto-height canvas and again after a layout handler, and a viewport held to the bottom of
+   * one is at another row in the first pass than in the second. A viewport that moved and
    * overlaps nothing under the selection leaves it alone, so an unrelated sibling growing
    * costs the selection nothing (SIG-897).
    *

@@ -542,6 +542,21 @@ the entry it belongs to.
   visible then. One more limit, found by review: `arrange()` does not walk what is under a
   `display: none` node, so a viewport shown again afterwards is compared with the box it had
   before it was hidden, and a selection over where it used to be is cleared once on re-show.
+
+  **A viewport that ends the frame where it started is not a move, however the passes got
+  there.** A frame lays out more than once -- an auto-height canvas measures, arranges, finds
+  it used more rows and arranges again, and a layout handler that changes the tree is followed
+  by another -- so a viewport held to the bottom of an auto-height canvas is at one row after
+  the first pass and back after the second, on **every** layout. The judge skips an entry whose
+  origin is where it began, which is the question the scroll path deliberately does not ask
+  ("whether the offset ended where it started within one frame"): a wheel up and down between
+  two frames is a person's, and two passes of one frame are the frame's own. An entry is
+  recorded when the origin **or the clip** changed, first one wins, so a pass that only
+  narrows an ancestor's clip leaves the entry that a later pass's move is judged by with the
+  clip the paint drew rather than the one the first pass wrote over. Both ends are pinned by
+  `a selection over a viewport that one frame moved and moved back` and `...whose clip shrank
+  in an earlier layout of the frame` in `test/components/selection-under-movement.test.ts`,
+  and each fails when its half is taken out.
   Measured over a tree of 7,702 elements with 934 viewports, recording cost nothing beside the
   noise of a 4.3 ms arrange (a delta of -0.3 to +0.2 ms across runs) and judging all 934 took
   about 0.02 ms, and the judge runs only on frames that laid out, with a selection standing.
