@@ -464,12 +464,13 @@ describe('what importing the package costs', () => {
     // on every app's entry for a three-line predicate
     const graph = staticGraph('output.mjs');
 
-    // and the one leaf it is allowed, which imports nothing: `CLIError`, which the
-    // cut-off write throws (SIG-602). It is the same module the error handler asks
-    // whether an error is one, so it is shared and not a copy here
-    expect([...graph].filter((name) => !/^cli-error-[\w-]+\.mjs$/.test(name))).toEqual([
-      'output.mjs',
-    ]);
+    // and the two leaves it is allowed, which import nothing: `CLIError`, which the
+    // cut-off write throws (SIG-602), and the reader of the running call's slot
+    // (SIG-905). Both are shared with the error handler and the signals entry, and
+    // not copies here
+    expect([...graph].filter((name) => !/^(?:cli-error|run-slot)-[\w-]+\.mjs$/.test(name))).toEqual(
+      ['output.mjs']
+    );
     expect(staticBuiltins(graph)).toEqual(['node:fs']);
     expect(graphBytes(graph)).toBeLessThan(4 * 1024);
 
@@ -479,6 +480,18 @@ describe('what importing the package costs', () => {
     // the other direction, so a renamed chunk fails here rather than passing the
     // absence above forever: the terminal reads the same predicate from it
     expect(staticGraph('terminal.mjs').has('output.mjs')).toBe(true);
+  });
+
+  it('should keep the signals entry off the output module, and off node:fs', () => {
+    // SIG-905: the default effect error handler asks the running call's slot what a
+    // crash prints, and it asks through the leaf that holds the slot's key -- not
+    // through `output.ts`, which would put `node:fs` and the write helpers in an
+    // entry that has nothing to write but one line
+    const graph = staticGraph('signals.mjs');
+
+    expect([...graph].some((name) => /^output\b/.test(name))).toBe(false);
+    expect([...graph].some((name) => name.startsWith('run-slot-'))).toBe(true);
+    expect(staticBuiltins(graph)).toEqual([]);
   });
 
   it('should keep the root entry small enough to be worth it', () => {

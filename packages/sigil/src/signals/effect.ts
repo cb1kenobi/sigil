@@ -1,5 +1,6 @@
 import { diagnostic } from '../util/diagnostic.js';
 import { errorMessage } from '../util/error-message.js';
+import { runCrashLine } from '../util/run-slot.js';
 import { Computed, effectBody, outsideNotify, untrack, Watcher } from './graph.js';
 import { refuseAsync } from './raise.js';
 
@@ -152,9 +153,32 @@ const report: EffectErrorHandler = (error) => {
  * @param error - What was thrown.
  */
 function write(what: string, error: unknown): void {
-  const message = errorMessage(error);
-  process.stderr.write(`${what}: ${message}\n`);
+  const line = crashLine(error);
+  process.stderr.write(line === undefined ? `${what}: ${errorMessage(error)}\n` : `${line}\n`);
   process.exitCode ||= 1;
+}
+
+/**
+ * What a built app prints in place of an error's whole message (SIG-905).
+ *
+ * A crash is one generic line in a built app, which `main()` and `runApp()` already
+ * follow through `Settings.crashes`, and an effect's error reached a built app's
+ * user verbatim: its message, and since SIG-534 a code and a path into
+ * `node_modules`. This module cannot import the error renderer, so the answer comes
+ * from the running `main()` call, which put it in a slot. Outside a `main()` there
+ * is none, and the message is printed whole, as it is from source.
+ *
+ * It is asked on the error path, so what it throws is not allowed to cost the report.
+ *
+ * @param error - What was thrown.
+ * @returns The line to print instead of the message, if there is one.
+ */
+function crashLine(error: unknown): string | undefined {
+  try {
+    return runCrashLine(error);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

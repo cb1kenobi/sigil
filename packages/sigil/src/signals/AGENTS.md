@@ -238,6 +238,49 @@ the entry it belongs to.
   (SIG-683): `report()` is where a prompt's `onError` runs with nothing to catch it.
   The input router's `failed()` imports it from `effect.js` directly, since it is
   not a registry component and sits below the renderer (SIG-693).
+- **The default report prints a crash as `crashes` says, by asking the running
+  `main()` call (SIG-905).** `main()` and `runApp()` printed a built app's crash as
+  one generic line, and the default report printed `${what}: ${message}` whether
+  the app was built or not -- so an effect outside `runApp()` that threw showed an
+  end user the author's message, and since SIG-534 its `[SIGIL_...]` code and a
+  path into `node_modules`. Older than SIG-534: any error an effect threw. The
+  handler cannot import the error renderer (this entry is small, and `__` and the
+  styler are not), so it asks through the per-call slot `runCrashes()` already
+  reads: `main()` puts `effectCrashLine()` from `error-handler.ts` in it beside
+  `crashes`, and `write()` in `effect.ts` asks `runCrashLine()`. That is the
+  same function the renderer applies, so the sentence is the one `humanText()`
+  prints and not a copy, and the whole error goes to `DEBUG=sigil:error` as
+  `errorHandler()` logs it. The reader is in `util/run-slot.ts`, a leaf, and
+  not in `output.ts`: importing `output.ts` put `node:fs` in this entry, which
+  `runSlot()` there does not (`output.ts` reads the slot through it now, too, so
+  the key is written once): the entry is 11,078 B over 5 modules as of this change,
+  with no `node:fs` and no `output.mjs`. What it decides, and does not:
+  - **Same rule as `main()`'s printing.** A `CLIError` or a Node system error is a
+    report and keeps its message (`Error in effect: <message>`); anything else, a
+    thrown string included, is a crash and is `Error: Something went wrong...` when
+    the call's `crashes` is `'message'`. The lead `Error in effect` is dropped for
+    the generic line, which names no error and no place.
+  - **Outside a `main()` call, and from source, the whole message, as before.** A
+    script that uses signals and never calls `main()` has no slot and no answer, and
+    nothing at run time can say it was built: the build says so, through `main()`.
+  - **The call's `crashes`, read when the error arrives.** `effectCrashLine()` asks
+    `runCrashes()` then and does not capture it, so a nested `main()` is answered
+    for by itself when it says otherwise and inherits its caller's when it does not.
+    The slot is filled by the async context the effect was scheduled in, which
+    `queueMicrotask`, a timer and an event listener created inside the call all
+    keep; an effect flushed from a context outside the call is outside it.
+  - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
+    what `handleError()` falls back to when `settings` cannot be read (SIG-821), and
+    the slot is deliberately not filled from it. So a built app whose `settings` is
+    not an object, or whose `crashes` is a typo, prints an effect's whole message
+    while `main()`'s own errors print the generic line. That app's `main()` refuses
+    its settings, so no command runs and no effect is made inside it; the case is
+    reachable only by an effect scheduled before the refusal, which there is none of.
+  - **The exit code is untouched**: `process.exitCode ||= 1` whichever line is written,
+    where `errorHandler()` would have used the error's own `exitCode`. A custom
+    `setErrorHandler()` is not asked at all, and so is not told anything.
+    Pinned in `test/signals/effect-crashes.test.ts` and, over a real built app, in
+    `crashes-build.test.ts` (`packages/cli`).
 - **An effect whose first run throws stays live when something will dispose it,
   and is torn down when nothing would (SIG-611).** The first run is the only one
   whose throw goes to the caller of `effect()` rather than to the error handler,
@@ -675,10 +718,9 @@ what it is.
   not hosted, and agent material points at the version that raised the error
   (SIG-533). Nothing is stripped for a built app: `main()` prints a crash as one
   generic line (SIG-602), so its end user never sees the code. The default effect
-  error handler is the exception: it prints an error's whole message whether the
-  app was built or not, so an effect outside `runApp()` that throws a coded error
-  shows it (a known gap, and `setErrorHandler()` is the answer for an app that
-  minds).
+  error handler follows that too, inside a `main()` call (SIG-905, below), so an
+  effect outside `runApp()` that throws a coded error does not show it in a built
+  app.
 - **Code reads the `code`, never the sentence.** The one place that matched a
   message was `TreeListView()`, which rewords the graph's refusal of a write
   inside a `Computed` for its own caller and compared `err.message` to it; it
