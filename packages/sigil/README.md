@@ -8781,8 +8781,7 @@ one is not, so a sparkline's block characters stay out of the clipboard — the
 
 An app that would rather not claim a key passes `{ copyOnRelease: true }`: letting go
 of a drag copies what it selected, through the same `copy()`. Only the release that ends
-a drag the driver began does -- an unshifted left press, the left release, a selection
-standing -- so a click copies nothing and neither does a stray release.
+a drag the driver began does -- an unshifted left press, then the left release -- so a click copies nothing and neither does a stray release.
 
 Five things about it that are decisions rather than gaps:
 

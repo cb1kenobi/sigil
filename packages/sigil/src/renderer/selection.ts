@@ -53,7 +53,7 @@ export interface SelectionOptions {
    * Whether letting go of a drag copies what it selected, over OSC 52. Off by default.
    *
    * Only the release that ends a drag **this driver began** copies: an unshifted left press,
-   * then the left release, with a selection standing. A click selects nothing and so copies
+   * then the left release, with something selected. A click selects nothing and so copies
    * nothing, and a release with no such press behind it -- shift let go mid-click, a press
    * the terminal kept or that landed outside the window -- copies nothing either, because
    * the selection it would read is one an earlier gesture left and not one this one made. It
@@ -217,7 +217,7 @@ export function enableSelection(
    * the release would have nothing left to read. Taken only while a press is down and only
    * when asked for; `handle.copy()` never reads it.
    */
-  let kept: { selection: Selection; text: string } | undefined;
+  let kept: string | undefined;
 
   /**
    * Notices that the renderer dropped what this driver showed, and ends the gesture if so.
@@ -307,14 +307,14 @@ export function enableSelection(
     }
     if (event.kind === 'mouseup' && event.button === 'left') {
       const ended = pressed;
-      const text = kept?.text;
+      const text = kept;
       pressed = false;
       if (copyOnRelease && ended && !event.shift) {
         // what the drag showed last, when a scroll dropped it before the release: it is the
         // text that was highlighted, which is what the person means to have copied, and the
         // cells it was read from now hold something else. A selection still standing is read
         // as it is, which is `copy()`'s own answer
-        if (shown === undefined && text) {
+        if (!view.selection && text) {
           send(text);
         } else {
           handle.copy();
@@ -355,15 +355,15 @@ export function enableSelection(
    * Reads the selection while a frame is still showing it, for `copyOnRelease`.
    *
    * At the top of a frame, which is before the flush that drains the scroll mark and drops the
-   * selection: the cells are the last frame's, with the highlight painted over them, so this is
-   * what the person saw selected. At most once per selection and only while a press is down, so
-   * an app that does not ask pays for no read, and a drag reads once per frame rather than once
-   * per motion report.
+   * selection: the cells are the last frame's, which is what the person was looking at, so this
+   * is the text they saw under it. Every frame while a press is down, so that text changing in
+   * place under a held selection is followed; an app that does not ask pays for no read, and a
+   * drag reads once per frame rather than once per motion report.
    */
   const offFrame = copyOnRelease
     ? view.onFrame(() => {
-        if (pressed && shown && view.selection === shown && kept?.selection !== shown) {
-          kept = { selection: shown, text: view.selectionText() };
+        if (pressed && shown && view.selection === shown) {
+          kept = view.selectionText();
         }
       })
     : undefined;

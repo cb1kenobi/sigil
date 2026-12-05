@@ -7,7 +7,7 @@ import { enableSelection, render } from '../../src/renderer/index.js';
 import { createEffects } from '../../src/signals/index.js';
 import { State } from '../../src/signals/index.js';
 import type { Terminal } from '../../src/terminal/index.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Selection through the renderer: the overlay a frame draws, the text it reads
@@ -757,6 +757,7 @@ describe('a selection under a scroll box that scrolls', () => {
   function scrolling(opts?: Parameters<typeof enableSelection>[2]) {
     const h = harness(20, 4);
     let host: Element | undefined;
+    const rows: Element[] = [];
     const view = render(
       () =>
         box(
@@ -766,7 +767,11 @@ describe('a selection under a scroll box that scrolls', () => {
             children: () =>
               box(
                 { 'flex-direction': 'column' },
-                ...Array.from({ length: 20 }, (_, i) => text(`row ${i}`))
+                ...Array.from({ length: 20 }, (_, i) => {
+                  const row = text(`row ${i}`);
+                  rows.push(row);
+                  return row;
+                })
               ),
             props: { height: 3, width: 20 },
           }))
@@ -779,6 +784,7 @@ describe('a selection under a scroll box that scrolls', () => {
     return {
       h,
       input,
+      rows,
       selection,
       /** A wheel notch over the box, as the router would hand it to the box's own handler. */
       turn() {
@@ -969,6 +975,42 @@ describe('a selection under a scroll box that scrolls', () => {
       m.input.mouse({ kind: 'mouseup', x: 4, y: 3 });
 
       expect(m.h.out).toEqual([osc('row 0\nrow 1')]);
+    });
+
+    it('should copy the text as the last frame showed it when it changed under the held selection', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.rows[1]?.setText('XYZ 1');
+      m.view.frame();
+      expect(m.selection.text()).toBe('row 0\nXYZ 1');
+      m.turn();
+
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+
+      expect(m.h.out).toEqual([osc('row 0\nXYZ 1')]);
+    });
+
+    it('should copy a selection the app put up itself, not the text kept from the drag', () => {
+      const m = scrolling({ copyOnRelease: true });
+      drag(m, [0, 1], [4, 2]);
+      m.view.setSelection(createSelection({ x: 0, y: 0 }, { x: 4, y: 0 }));
+      m.view.frame();
+
+      m.input.mouse({ kind: 'mouseup', x: 4, y: 2 });
+
+      expect(m.h.out).toEqual([osc('hello')]);
+    });
+
+    it('should read nothing on a frame once it has stopped', () => {
+      const m = scrolling({ copyOnRelease: true });
+      m.input.mouse({ kind: 'mousedown', x: 0, y: 1 });
+      m.input.mouse({ kind: 'mousemove', x: 4, y: 2 });
+      m.selection.stop();
+      const read = vi.spyOn(m.view, 'selectionText');
+
+      m.view.frame();
+
+      expect(read).not.toHaveBeenCalled();
     });
 
     it('should copy it once, and not for the lone release after', () => {

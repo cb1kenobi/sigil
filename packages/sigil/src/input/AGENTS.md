@@ -2481,20 +2481,27 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   by the next append, and would put the anchor where the person did not press. The next
   press begins a drag of its own. A direct `extend()` after a drop begins afresh at the cell it
   is given, in linear mode as it does after a resize, instead of reading the old anchor; one
-  after a selection that was **not** dropped is unchanged. Shift-arrow never read the
-  anchor, so it is unaffected.
+  after a selection that was **not** dropped is unchanged. Shift-arrow starts from
+  the selection's focus and begins afresh when there is none, so it is unaffected.
 
   **What the release copies.** With `copyOnRelease` the driver reads `selectionText()` in an
   `onFrame()` handler, which runs at the top of a frame **before** `drainMarks()` drops the
-  selection: the cells are the last frame's with the highlight painted over them, so it is
-  the text the person saw selected. It is read once per frame at most, only while a press is
-  down and only for a selection not already read, so a drag costs a read per frame rather
-  than per motion report, and an app without `copyOnRelease` registers nothing and pays
-  nothing. At the release, a selection that is still standing is read live, as before; one the
-  renderer dropped is replaced by what was kept -- once, for the press that made it, and
-  whatever the pointer did in between. `kept` is reset by the next left press and by
+  selection: the cells are the last frame's, which is what the person was looking at, so it is
+  the text they saw under the selection. It is read on **every** frame while a press is down
+  and the selection is the driver's, and not once per selection: text that changes in place
+  under a held selection (a reply streaming into a line the pointer rests on) is then
+  followed up to the frame that drops it. That is a read per frame rather than per motion
+  report, and an app without `copyOnRelease` registers nothing and pays nothing. A selection
+  set since the last frame is read over that frame's cells, before it was ever painted. At
+  the release, when the renderer has **no** selection and a text was kept, the kept text is
+  copied -- once, for the press that made it, and whatever the pointer did in between; a
+  selection standing, the driver's or one the app put up itself, is read live, as before. `kept` is reset by the next left press and by
   `clear()`, so a click after a lost release copies nothing and an app that cleared the
-  selection on purpose is not overridden by text from before. A resize ends the gesture and
+  selection on purpose is not overridden by text from before. A release the driver never
+  heard leaves `pressed` standing, as it always did, and the frame handler goes on reading:
+  a later lone release then copies what a drop took, where it used to copy nothing. Recorded
+  rather than guarded, since the next press resets it and the release that is lost is the
+  text area's own. A resize ends the gesture and
   copies nothing, as it did: the grid the text was read from is gone. `handle.copy()` is
   unchanged and still reads what is selected now, so after a drop it copies nothing --
   `kept` belongs to the release.
