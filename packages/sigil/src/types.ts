@@ -1399,8 +1399,9 @@ export interface Settings {
   allowUnknownOptions?: boolean;
   assertCwd?: boolean;
   /**
-   * What the built-in error handler prints for a crash: an error that is not a
-   * `CLIError`, which is to say one nobody meant the user to read.
+   * What the built-in error handler prints for a crash: an error that is neither a
+   * `CLIError` nor a Node system error (`ENOENT`, `EACCES`), which is to say one
+   * nobody meant the user to read.
    *
    * - `'stack'`: the error's own name, message and stack, styled, with the frames
    *   inside `node:` and `node_modules` dimmed and the `cause` chain beneath.

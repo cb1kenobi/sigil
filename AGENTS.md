@@ -1587,7 +1587,9 @@ why rather than what: it is the record of what each round found.
   accordingly: it is printed alone, with no stack, and exits 1 or the error's own
   `exitCode`. `UsageError` is the subclass for what the user's argv got wrong -- an
   unknown option, a missing argument, a value its type rejects -- with a closed
-  `code`, and exits 2. Anything else is a **crash**: an invalid declaration (a
+  `code`, and exits 2. A Node system error (`ENOENT`, `EACCES`: a string `code` and
+  a string `syscall`) is a report too, its message escaped, exit 1. Anything else
+  is a **crash**: an invalid declaration (a
   plain `Error` or `TypeError`, exit 1), a `TypeError` out of `run()`. A crash
   prints its stack from source and one generic line once `sigil build` has built
   the app (`Settings.crashes`, `"crashes"` in `sigil.json`), so a message a user
