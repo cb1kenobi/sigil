@@ -298,6 +298,20 @@ that wraps one as its `cause`, is still a crash. Catch it where you know what th
 user was doing and rethrow a `CLIError` that says so, when that sentence is better
 than Node's.
 
+A `settings.errorHandler` of your own, a custom `render`, and a `catch` around
+`main()` under `errorHandler: false` are handed the error exactly as it was
+thrown: a system error arrives as Node's own `Error`, not a `CLIError`, and its
+message is **not** escaped -- only the built-in renderer escapes it. A handler that
+prints the message itself asks the same question the built-in one does:
+
+```js
+import { escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
+
+if (isSystemError(err)) {
+  console.error(`Error: ${escapeControls(err.message)}`);
+}
+```
+
 Two copies of `@ttylabs/sigil` in one app each have a `CLIError` class, and an
 error from one is not an `instanceof` the other. The error handler asks the
 **brand** a `CLIError` carries (`Symbol.for('@ttylabs/sigil.CLIError')`) rather
