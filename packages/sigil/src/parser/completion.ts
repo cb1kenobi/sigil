@@ -82,7 +82,7 @@
 // where that happens
 import { SHELL_NAMES } from '../completion/shells.js';
 import { __ } from '../i18n/index.js';
-import { writeOut } from '../output.js';
+import { setRunExitCode, writeOut } from '../output.js';
 import { Internal, type InternalCommand, type ParseState, type Schema } from '../types.js';
 import { UsageError } from '../util/usage-error.js';
 import { initCommand } from './command/init-command.js';
@@ -191,7 +191,7 @@ export async function registerCompletion(root: InternalCommand, schema: Schema):
       // everything the installer is lives behind this, which is what keeps the
       // parse chunk a dispatcher: see `interactive.ts` for the measurement
       const { runInstaller } = await import('../completion/interactive.js');
-      process.exitCode = await runInstaller(state, { shell: named, uninstall });
+      setRunExitCode(await runInstaller(state, { shell: named, uninstall }));
     },
   });
 

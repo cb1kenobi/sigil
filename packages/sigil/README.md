@@ -4405,7 +4405,12 @@ MYCLI_HISTORY=~/work/.history mycli repl
 ```
 
 An app picks its own name with `replHistoryFile('mycli', { env: 'MY_TOOL_HISTORY' })`, or
-gives its users no switch with `{ env: false }`; `{ file: 'other' }` in the same object is
+gives its users no switch with `{ env: false }`. Two names can derive one variable (`a-b` and
+`a_b` are both `A_B_HISTORY`) and nothing can catch it, since a process knows one app's name;
+an app that may sit beside another of the kind picks its own. A name that derives a variable
+another program already reads -- `node-repl` is Node's `NODE_REPL_HISTORY`, and `psql`,
+`sqlite` and `python` are theirs -- throws a `TypeError` saying to pass an `env`, since a person
+who set it for that program would otherwise move your app's history too; `{ file: 'other' }` in the same object is
 the file in its state directory, as the second argument `replHistoryFile('mycli', 'other')`
 always was. `replHistoryEnv('mycli')` answers the variable's name, for the app's own help
 to print. It applies to **`replHistoryFile()` only**: a path an app hands to `historyFile`
@@ -4531,9 +4536,12 @@ cannot say who wrote it.
 
 Lines may overlap: the code is saved when the first starts and put back when the last
 finishes, in whichever order they finish, so two lines running at once leave the app's code
-where it was. They share `process.exitCode` while they run, though, and each clears it as it
-starts and finishes, so a code one sets can be lost or read by the other; run one line at a time
-where each needs its own. `end(code)` throws a
+where it was. Each line resolves with **its own** code where its `main()` chose one -- a
+rendered error's, help's or the completion installer's -- however many others are running and in whichever order they
+finish. What `main()` does not choose is the one limit: a command that writes
+`process.exitCode` itself is writing a value every running line shares, so a code it sets
+that way is read back reliably only when it is the one line running. A line running alone
+reads the process's code as ever. `end(code)` throws a
 `TypeError` for a code that is not an integer, and so does `app.exit(code)`, so
 `app.exited.then((code) => line.end(code))` never hands `end()` a code it refuses.
 

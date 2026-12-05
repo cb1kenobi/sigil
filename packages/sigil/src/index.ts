@@ -4,7 +4,7 @@ import { fireBeforeError, stateFromError } from './error-hooks.js';
 import { assertSerialized, formatFor } from './format.js';
 import { loadCatalog } from './i18n/index.js';
 import { inCall } from './nested-call.js';
-import { guardOutput, runCrashes, writeOut } from './output.js';
+import { guardOutput, runCrashes, setRunExitCode, writeOut } from './output.js';
 import { useModuleImporter, withModuleImports } from './parser/command/import-module.js';
 import { resolveSettings, salvagedErrorHandler, salvagedSetting } from './parser/settings.js';
 import { fireAfterRun } from './run-hooks.js';
@@ -415,7 +415,7 @@ async function printHelp(state: ParseState): Promise<void> {
   const { resolveHelp } = await import('./help/index.js');
   log(`Printing help for "${state.help?.contexts[0]?.name}"`);
   writeOut(`${await resolveHelp(state)}\n`);
-  process.exitCode = exitCode(state.settings.helpExitCode);
+  setRunExitCode(exitCode(state.settings.helpExitCode));
 }
 
 /**

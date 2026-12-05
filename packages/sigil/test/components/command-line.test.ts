@@ -2,7 +2,7 @@ import { commandLine } from '../../src/components/command-repl.js';
 import { Repl } from '../../src/components/repl.js';
 import { box, renderToLines } from '../../src/element/index.js';
 import { renderHelp } from '../../src/help/index.js';
-import { main } from '../../src/index.js';
+import { CLIError, errorHandler, main } from '../../src/index.js';
 import { createInput } from '../../src/input/index.js';
 import { flush } from '../../src/signals/index.js';
 import { createTestTerminal, KEYS } from '../../src/testing/index.js';
@@ -395,6 +395,84 @@ describe('commandLine()', () => {
                 process.exitCode = 7;
               },
             },
+            // waits, then fails the way an app reports one: an error with a code of its own
+            die: {
+              args: ['<name>', '<code>'],
+              async run(state: ParseState): Promise<void> {
+                await new Promise<void>((resolve) => gates.set(String(state.argv.name), resolve));
+                throw new CLIError(`${String(state.argv.name)} failed`, {
+                  exitCode: Number(state.argv.code),
+                });
+              },
+            },
+            // waits, then writes the process's code and goes on running until released again
+            keep: {
+              args: ['<name>', '<code>'],
+              async run(state: ParseState): Promise<void> {
+                await new Promise<void>((resolve) => gates.set(String(state.argv.name), resolve));
+                process.exitCode = Number(state.argv.code);
+                await new Promise<void>((resolve) =>
+                  gates.set(`${String(state.argv.name)}!`, resolve)
+                );
+              },
+            },
+            // starts work that outlives the line, and fails a nested main() when released
+            orphan: {
+              args: ['<name>'],
+              run(state: ParseState): void {
+                void new Promise<void>((resolve) =>
+                  gates.set(String(state.argv.name), resolve)
+                ).then(() =>
+                  main({
+                    argv: ['inner'],
+                    schema: {
+                      commands: {
+                        inner: {
+                          run(): void {
+                            throw new CLIError('late failure');
+                          },
+                        },
+                      },
+                      completion: false,
+                      name: 'inner',
+                      schema: false,
+                    },
+                    stderr: sink(),
+                  })
+                );
+              },
+            },
+            // waits, then writes the process's code itself and returns
+            setcode: {
+              args: ['<name>', '<code>'],
+              async run(state: ParseState): Promise<void> {
+                await new Promise<void>((resolve) => gates.set(String(state.argv.name), resolve));
+                process.exitCode = Number(state.argv.code);
+              },
+            },
+            // runs a nested main() that fails, handles it, then sets a code of its own
+            nested: {
+              args: ['<code>'],
+              async run(state: ParseState): Promise<void> {
+                await main({
+                  argv: ['inner'],
+                  schema: {
+                    commands: {
+                      inner: {
+                        run(): void {
+                          throw new CLIError('inner failed');
+                        },
+                      },
+                    },
+                    completion: false,
+                    name: 'inner',
+                    schema: false,
+                  },
+                  stderr: sink(),
+                });
+                process.exitCode = Number(state.argv.code);
+              },
+            },
             hold: {
               args: ['<name>'],
               async run(state: ParseState): Promise<void> {
@@ -447,6 +525,145 @@ describe('commandLine()', () => {
       expect((await slow).exitCode).toBe(0);
       expect(line.lastExitCode).toBe(0);
       expect(process.exitCode).toBeUndefined();
+    });
+
+    describe("a line's own code (SIG-772)", () => {
+      for (const order of [
+        ['a', 'b'],
+        ['b', 'a'],
+      ]) {
+        it(`should resolve each of two failing lines with its own code when ${order[0]} is released first`, async () => {
+          const { release, schema } = gated();
+          const line = await commandLine({ schema });
+          const a = line.run('die a 4', { stderr: sink() });
+          const b = line.run('die b 5', { stderr: sink() });
+          await settle();
+
+          // both in one tick, so the two error handlers write the shared code one after the other
+          // and a line's continuation reads it after the other line has written its own
+          release(order[0]);
+          release(order[1]);
+          const [first, second] = await Promise.all([a, b]);
+
+          expect(first.exitCode).toBe(4);
+          expect(second.exitCode).toBe(5);
+        });
+      }
+
+      it('should keep the code of a line that failed when another finishes just after it', async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        const failing = line.run('die a 4', { stderr: sink() });
+        const ok = line.run('hold b');
+        await settle();
+
+        release('a');
+        release('b');
+        const [bad, good] = await Promise.all([failing, ok]);
+
+        expect(bad.exitCode).toBe(4);
+        // and the line that did not fail is not given the one that did
+        expect(good.exitCode).toBe(0);
+      });
+
+      it('should read a code a command wrote after a nested main() failed, for a line running alone', async () => {
+        const { schema } = gated();
+        const line = await commandLine({ schema });
+
+        expect((await line.run('nested 9')).exitCode).toBe(9);
+        // and one that recovered to success
+        expect((await line.run('nested 0')).exitCode).toBe(0);
+      });
+
+      it("should not read a failure that finished during a line as the line's own success", async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        const slow = line.run('setcode a 1');
+        await settle();
+        const failing = line.run('die b 1', { stderr: sink() });
+        await settle();
+        release('b');
+        expect((await failing).exitCode).toBe(1);
+        // the failure is over and cleared the shared code, so a 1 now is the slow line's own
+        release('a');
+
+        expect((await slow).exitCode).toBe(1);
+      });
+
+      it("should keep a line's rendered error when another line writes the process's code while it is handled", async () => {
+        const { release, schema } = gated();
+        let handled: () => void = () => undefined;
+        const line = await commandLine({
+          schema,
+          settings: {
+            // the built-in handler reports and writes, then the handler goes on awaiting
+            errorHandler: async (error, context) => {
+              errorHandler(error, { state: context.state });
+              await new Promise<void>((resolve) => (handled = resolve));
+            },
+          },
+        });
+        const failing = line.run('die a 4', { stderr: sink() });
+        const writer = line.run('keep b 5');
+        await settle();
+        release('a');
+        await settle();
+        // the writer writes while the failing line's handler still awaits
+        release('b');
+        await settle();
+        handled();
+
+        expect((await failing).exitCode).toBe(4);
+        release('b!');
+        await writer;
+      });
+
+      it('should not give a line the code work left behind by a finished line reports', async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        await line.run('orphan x');
+        const running = line.run('hold b');
+        await settle();
+        release('x');
+        await settle();
+        await settle();
+        release('b');
+
+        expect((await running).exitCode).toBe(0);
+      });
+
+      it('should still read a code a command wrote to the process itself, with no other line failing', async () => {
+        const { release, schema } = gated();
+        const line = await commandLine({ schema });
+        const slow = line.run('hold a');
+        await settle();
+
+        expect((await line.run('fail')).exitCode).toBe(7);
+        release('a');
+        expect((await slow).exitCode).toBe(0);
+      });
+
+      it('should report what a line rejected with under errorHandler: false as it always did', async () => {
+        const line = await commandLine({
+          schema: {
+            commands: {
+              bad: {
+                run(): void {
+                  process.exitCode = 3;
+                  throw new Error('x');
+                },
+              },
+            },
+            completion: false,
+            name: 'ops',
+            schema: false,
+          },
+          settings: { errorHandler: false },
+        });
+
+        await expect(line.run('bad')).rejects.toThrow('x');
+        expect(line.lastExitCode).toBe(3);
+      });
     });
 
     it("should write the host's code for a line that starts after end() inside an overlap", async () => {

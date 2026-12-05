@@ -18855,9 +18855,9 @@ is where a schema meets it.
   scopes' `deploy` are two switches. Nothing derived can be a name a shell refuses, and a
   name with nothing ASCII in it has **no** derived variable -- the app names one or there is
   no switch -- rather than a `_HISTORY` shared by every such app. Not unique, since `a-b` and
-  `a_b` meet: an app name is not an identifier and a collision needs two apps with those names.
-  Nor is it kept off variables that mean something else: an app called `node-repl` derives
-  `NODE_REPL_HISTORY`, which is Node's own, and gets `{ env }` or the collision.
+  `a_b` meet: an app name is not an identifier and a collision needs two apps with those names
+  -- documented and not caught, which SIG-781 (below) settles. A derived name that is another
+  program's variable is refused (SIG-781, below).
   **The app's name for it is `{ env }` on a second argument that is a string today:**
   `replHistoryFile(name, file = 'history')` is now `(name, options: string | { file?, env? })`,
   so `replHistoryFile('mycli', 'other')` is what it was and `{ file, env }` is the new shape.
@@ -18893,6 +18893,25 @@ is where a schema meets it.
   false` ignoring a set variable; and end to end, a history over an empty variable keeping
   its lines in memory and creating nothing. Sabotaged: an empty value read as unset fails
   five, `false` not honoured fails three, and the variable never read fails eight.
+- **A derived history variable is refused where another program reads it, and the other
+  collisions are documented (SIG-781).** Three collisions came out of SIG-766's derivation
+  and each got the answer it can have. `node-repl` derives `NODE_REPL_HISTORY`, which is
+  **Node's own**: a person who set it for Node would move or switch off the app's history
+  too, with nothing saying why, and the app's author would never see it -- so
+  `replHistoryEnv()` throws a `TypeError` for a **derived** name in `RESERVED_ENV` and says
+  to pass `{ env: 'MY_TOOL_HISTORY' }` or `{ env: false }`. That is refused rather than
+  warned about, because a warning through `DEBUG` is read by nobody and the failure is at
+  the author's own call, at development time, deterministic, and fixed by one argument.
+  The list is Node's REPL, `psql`, the `sqlite3` shell and Python's REPL (3.13), the ones
+  an app named for its subject might meet: only a `_HISTORY` name can be derived, so
+  `HISTFILE` and `LESSHISTFILE` cannot collide, and a longer list is a guess about what
+  somebody else installs. **An explicit `env` is never refused for being one**: an app
+  that deliberately reads `NODE_REPL_HISTORY` is making the choice the refusal asks for.
+  `a-b` against `a_b` is documented and not caught -- a process knows one app's name, so
+  there is nothing to compare it with -- and so is an app with two files under one name,
+  which gives each its own `env` (the README's `repl()` section says all three).
+  Covered by `test/components/repl-history-env.test.ts`; sabotaged by emptying the check,
+  which fails the five refusals.
 - **The Windows trim test timed out because of its trimmer's pace, not a held lock.**
   After the lock fix the "trim while the others append" test took 5.5 s and 5.9 s on two
   Windows jobs and over ten on the third, which read as appends waiting out the five-second
@@ -19219,13 +19238,63 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   **clears** the code rather than leaving its own, since the one still running began with it
   cleared and must not read a failure that was not its own as its result (found in review:
   a mistyped line during a long command reported the long one as a usage error). **The
-  limit:** `process.exitCode` is one value, so two lines running at once still share it while
-  they run. Each clears it as it starts and reads it as its own `main()` returns, so a code
-  one line has set that the other has not yet read is seen by it, and starting or finishing
-  clears it under the other; `lastExitCode` is the one of whichever line finished last. A
-  host that needs a line's own code runs lines one at a time, as `commandRepl()` and
-  cloud-shell do. Covered by `test/components/command-line.test.ts`: both finishing orders,
-  a failure during a running line, and an `end()` inside an overlap.
+  limit, as of this entry, was** that `process.exitCode` is one value, so two lines running at
+  once share it while they run, and a line's result could be another's; **SIG-772 rewrote it
+  (below)**: the process's code is still shared and is still cleared as lines start and finish,
+  but a line's result is no longer read from it where its own `main()` chose one, and what is
+  left of the limit is stated there. Covered by `test/components/command-line.test.ts`: both
+  finishing orders, a failure during a running line, and an `end()` inside an overlap.
+- **A line's result code is the one its own `main()` set, reported through an async
+  context and not through `main()`'s contract (SIG-772).** `run()` read the process's code
+  after `main()` returned, and every line shares it: two failing lines released in one
+  tick each wrote their code before either read, so the first resolved with the second's,
+  and a line finishing just after a failure cleared it first. `main()` still resolves with
+  `undefined` and still sets `process.exitCode`; what changed is that the places it
+  chooses a code itself -- `errorHandler()`, the help screen and the completion installer -- write it through
+  `setRunExitCode()` in `src/output.ts`, which sets the process's code as ever and then
+  tells whoever opened a slot for it. `run()` opens one with `withExitReport()` from
+  `src/run-output.ts` around its `main()`, which is the same `AsyncLocalStorage` slot as
+  SIG-745's sinks, so a nested `main()` inside a command reports to the line that ran it,
+  as it writes the one process code. The two options in the ticket were weighed against
+  this and refused: `main()` **returning** the code is a change to what it resolves with for
+  every app, and a public `settings.onExitCode` is a promise every app would then carry for
+  the one host that asks. A symbol on the options would have been the other private
+  channel, and the slot was already there, reaches what a command's nested call does, and
+  needs nothing from `AppOptions`. The report is a no-op where nothing opened a slot, so an
+  app that never asks pays a lookup of `globalThis`.
+
+  `run()` resolves with the reported code **only where another line is running, or has
+  touched the shared code since** -- started, reported or finished, each of which writes
+  it, counted in one `tick` stamped at the report. A line running alone has the process's
+  code as the later word and reads it, as it always was: a command that nested a `main()`, handled its failure and
+  set a code of its own is that code, and a custom handler that calls the exported
+  `errorHandler()` and then sets its own is too. Reading the report unconditionally was
+  the first version and review round 1 found it wrong for a line running alone, in four
+  shapes, because a report is not the last write. A report from work a line left behind
+  after it finished is not the line's: it still writes the shared code, so it is recorded as a
+  foreign report that the lines still running read past, and dropped when the last ends.
+  The rule reads the report whenever another line runs because a command writing
+  `process.exitCode` directly, which no counter sees, would otherwise take the code of a
+  line whose handler was still awaiting (found in review).
+
+  **What is not reported is the limit that remains:** a command that writes
+  `process.exitCode` itself, a custom `errorHandler` function that does, and a rejection
+  under `errorHandler: false` are the process's code and not the line's, so they are read
+  back reliably only for a line running alone -- and `main()` reports the codes it chooses
+  itself (the error handler's, help's, and the completion installer's). The fallback is
+  not read as a line's own when another line's `main()` reported after this one began and
+  the process still holds exactly that value, so a line that succeeds does not inherit the
+  failure of one finishing beside it. The reporting line drops that record when it
+  finishes, because its `finally` has cleared the shared code and an equal value after it
+  is somebody else's -- without that a long command that set `1` itself read as success
+  after any unrelated failure during it. A command that wrote the very same value another
+  line reported inside that window is not told apart from it and reads as `0`.
+  `lastExitCode` is still the code of whichever line finished last. Sabotaged: reports
+  dropped fails the two ordering tests and the keep-the-failure one; the attribution of a
+  foreign report removed fails the keep-the-failure one alone; reading the report
+  unconditionally fails the nested-`main()` one; keeping the record after the line ends
+  fails the success-after-a-failure one. The root `AGENTS.md`'s "`main()` handles errors
+  instead of rejecting" is untouched, which is the point of the channel.
 
 - **`run()` resolves with `{ exitCode, format, value }`, and the value is what the
   command's `run()` returned (SIG-751).** A host that wants to draw what a command
