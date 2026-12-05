@@ -1693,7 +1693,22 @@ should narrow it by `typed`: bash 3.2 takes about four seconds to filter 200,000
 values. A script for an
 app with no source never runs the app and is unchanged. An app with its own
 `completion` command, or `completion: false`, gives no answer the script can read,
-so its scripts fall back every time.
+so its scripts fall back every time -- and it has no way to print one either: the
+scripts come only from the built-in `completion` command, and `completionScript()`
+is not exported. An app that replaces the command gives them up, so keep the
+built-in one where users should have a script.
+
+The query is a protocol between a script and the process it started, and it is
+refused anywhere else: through a `commandLine()`, `runCommand()`, or a `main()`
+that a command or a host started inside another one, it fails with a usage error
+instead of writing to the real stdout and ending the process. So a bin
+that starts a second `main()` inside its first, to forward argv to the app, gets
+no live values: the script's query is refused and the script offers what it carries. A tab can be
+interrupted with Ctrl-C in both shells, which ends the app at once, and the three
+seconds bound the tab however deep the app's own processes run. zsh takes about
+0.4 seconds over 20,000 values and the time grows faster than the list after that
+(about four seconds at 100,000), which is one more reason for a source to narrow
+by `typed`.
 
 ### Which shells
 

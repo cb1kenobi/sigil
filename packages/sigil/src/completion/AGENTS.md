@@ -2243,12 +2243,39 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   the schema marked by `hosted()` in `command-line.ts`, a `Symbol.for()` key so that
   two copies of the package agree, and the handler asks `isHosted(state.schema)`.
   Marked in `run()` rather than by `withReplCommands()`, because that is only applied
-  for a `session` and a host with its own `Repl()` has none. A nested `main()` inside a hosted
-  line is marked only if it was handed `state.schema` itself: a command holding the
-  app's own schema object, which is the usual case, runs it unmarked, and `--live`
-  there still writes and exits. Measured, and left as it was.
-  The test is in `test/components/command-line.test.ts`, and a run that does not come
-  back is how it fails when the guard is removed.
+  for a `session` and a host with its own `Repl()` has none. The test is in
+  `test/components/command-line.test.ts`, and a run that does not come back is how it
+  fails when the guard is removed.
+
+  **Two more kinds of caller reached it unmarked, and one rule covers them (SIG-862).**
+  The testing helper (`runCommand()`) and `@ttylabs/mcp`'s call child each run `main()`
+  in a process that is somebody else's, and a nested `main()` over the app's own schema
+  inside a hosted line had been measured and left. Reproduced rather than read: through
+  `runCommand()` the process ended mid-run with exit `0` and nothing said, and a call's
+  child exited `1` without ever sending its answer. The question had been "mark the
+  schema in each caller, or carry the mark by async context like `run-output.ts`".
+  **Neither alone.** The query refuses when `isHosted(state.schema)` **or** `isNested()`.
+  A mark on the schema is the one thing a caller can say, and `runCommand()` and
+  `commandLine().run()` say it -- `hosted()` moved to `hosted.ts` so that the testing
+  entry does not import the command-line reader to write one symbol. A `main()` that is
+  inside another one is something `nested-call.ts` already knows by async context, so
+  that is read rather than a second slot being added: it covers the MCP child, which is
+  a nested `main()` inside the server's `mcp --mcp-call` run and could not mark
+  anything because `hosted()` is not published, and it covers a command that runs the
+  app's own schema again, which a mark on `state.schema` can never reach. What it costs
+  is that two top-level `main()`s in flight at once are read as nested, which
+  `nested-call.ts` already says of itself, and so is a **launcher**: a bin whose outer
+  `main()` forwards argv to a second one over the app's own schema is a nested `main()`
+  too, and the script's query to it is refused (measured; before this change it
+  answered). That is the shape the ticket asked to cover -- a nested `main()` is
+  indistinguishable from the one a host starts -- so the limit is taken and stated in the
+  README: a script's spawn is refused unless it is the only `main()` in its process,
+  and the script then offers what it carries. The MCP child is not reachable from a client:
+  `completion` is not a tool, and the server answers `Unknown tool`, so the test speaks
+  to the child over IPC as the server would. Covered in
+  `test/completion-live-hosts.test.ts` (the helper, a nested `main()`, and that the
+  one a script spawns still answers) and `packages/mcp/test/mcp.test.ts`, each
+  sabotaged by taking its half of the guard out.
 
   **The query ends the process itself, from the write's own callback.** It calls
   `process.exit()`: a source may have left a handle open --
@@ -2332,6 +2359,17 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   since `completionScript()` is not exported from a published entry, so this is a limit
   that cannot currently be reached rather than one worth a second query mechanism.
 
+  **`completionScript()` stays unexported, and the README says so (SIG-785).** The ticket
+  was to export it from a subpath, or to document that an app which replaces the command
+  gives the scripts up. Nothing in the repository declares its own `completion`: every
+  `completion: false` in `examples/` and `demos/` is an app with no use for a script
+  at all, which is the opposite case. A new subpath is a published name that can never
+  quietly change, and it needs an app that is expected to own the command; none is, so
+  there is no caller to convert and no reason to write the name. The README states the
+  limit where it states the fallback. What would change it is an app that must name its
+  own `completion` command -- one that wraps another tool's, say -- and still wants
+  sigil's scripts under a different one; that is the caller to export for.
+
 - **The source's timeout bounds an async source, and the script bounds the rest
   (SIG-783).** The one second is a `Promise.race()`, so a source that **blocks the
   thread** -- a long synchronous loop, `execFileSync()` -- is not interrupted, and
@@ -2343,8 +2381,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   baked in as for any failure. Three is longer than the one second on purpose, so a source
   that is merely slow is still ended by the app's own bound and this is only ever what a
   hung process meets. There is no `timeout`: it is GNU coreutils, macOS has none, and
-  macOS ships bash 3.2. It is a **background job and a watchdog**, the same eleven
-  lines in both shells, and each part is there for something observed:
+  macOS ships bash 3.2. It is a **background job and a watchdog**, the same
+  lines in both shells (sixteen since SIG-864's file and trap), and each part is there for
+  something observed:
   - **A subshell with its stderr closed.** A job killed by a signal is reported by the
     shell that waited for it, to the user's terminal.
   - **The watchdog's output is `/dev/null`.** `$(...)` returns when every holder of its
@@ -2360,14 +2399,65 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   - **zsh `unsetopt bg_nice`**, in the subshell: zsh runs a background job at nice 5, and
     the app used to run in the foreground (found by review, measured `5` against `0`).
 
-  **The bound is on the process the script started and its direct children, and no
-  deeper (found by review).** The app's stdout is the pipe `$(...)` waits on, so a
-  descendant that is not a direct child -- a wrapper script that does not `exec` -- keeps
-  the tab until it lets go (measured: a `sh -c 'sleep 20'` child made a 20 second tab in
-  bash and 15 in zsh), and so does any function-shaped program where `pkill` is missing.
-  That is a limit and not an orphan, which is what this entry said first. It is narrowed
-  rather than fixed: the fix is a temporary file for the output, a file per tab to bound a
-  shape that was not found in an app built here.
+  **The answer goes to a temporary file, and that is what bounds a descendant and a
+  Ctrl-C (SIG-864).** The first version left the app's stdout as the pipe `$(...)` waits
+  on, so a descendant the kill does not reach -- a wrapper script that does not `exec`,
+  under a program that is a shell function, where `pkill -P` reaches one level -- held the
+  tab until it let go (measured in both shells: `sh -c 'sleep 12; echo hi'` made a
+  12 second tab). The review's suggested fix was taken, once a second thing it fixes was
+  measured: the app is started with `>"$__f"` for a file made by `mktemp` in `TMPDIR`
+  and `cat` writes it out after `wait`, so nothing but the subshell holds the pipe and
+  the tab ends with it. A file per tab was the cost this entry first refused for a shape
+  nobody had found; a non-`exec` wrapper under a function is real, and the same
+  mechanism is what a Ctrl-C needed.
+
+  **Ctrl-C during a tab, probed on a real pty in bash 3.2 and zsh 5.9.** An app started
+  with `&` by a shell with no job control ignores `SIGINT`, so the interrupt ended the
+  subshell and nothing else. bash returned the prompt within about 0.1 s and left the app
+  running until the watchdog's three seconds were up. zsh did not notice: the app still held
+  the pipe, so the prompt came back after the **whole** three seconds (3.0 s from the
+  start of the tab, for a Ctrl-C at 0.5 s and at 2 s alike), and zsh printed `Killed by signal in
+  __liveapp_ask` over it. The subshell now traps `INT`, `TERM` and `HUP`, kills what it
+  started and removes the file, so both shells return at once (0.01 to 0.02 s from the
+  keypress) and nothing is left running. The `Killed by signal` line is zsh's own notice
+  for an interrupted function and is still printed; it was measured and is left. The
+  variables the trap reads are set empty first, so a signal before the app starts kills
+  nothing (an empty `$__app` expands to nothing, where `0` would name the process group).
+
+  Two shell options and one habit would have broken the file, and are handled (found by
+  review, and covered for both shells): `noclobber` refuses `>` onto a file that exists, which
+  `mktemp` has just made, so the app never started and every tab fell back -- the redirect is
+  `>|`; and an alias of the user's, `alias cat='cat -n'`, is expanded where the function is
+  defined, which is when the script is sourced, and put numbers in front of the marker -- so
+  `mktemp`, `cat` and `rm` go through `command`. A signal in the instant between starting the
+  app and `__app=$!` still finds the trap with nothing to kill, removes the file and leaves
+  the app to run on with no watchdog; it was left, because closing it needs `$!` in a trap
+  and `$!` is an error under `set -u` before any job exists.
+
+  What the kill still does not reach is a descendant deeper than the app's direct
+  children: it is no longer **waited for**, which is the whole of the bound, but it runs on
+  to its own end. `mktemp` is on macOS and every Linux; one that cannot make a file is a
+  non-zero status like any other failure, and the script offers what it carries. A file is
+  removed after the answer is read, by the trap on a signal, and a `SIGKILL` of the
+  subshell leaves it, which is the one way one is left. The tests make a program that
+  holds its output past the kill and one that is interrupted, in each shell, and read the
+  temporary directory afterwards for what a tab left in it. The interrupt needs a pty,
+  which node has no way to open, so it is `packages/cli/test/completion-live-interrupt.test.ts`
+  over `fixtures/live-completion/interrupt.mjs` run under Bun, skipped without Bun and on
+  Windows as `hung-up-terminal.test.ts` is, and a missing Bun fails on CI.
+
+  **zsh with `_describe` over a long answer, measured on a real pty with `compinit`
+  (SIG-864).** The tests stub `_describe`, so this is the one place it was not. First tab
+  at 20,000 values: 0.34 to 0.41 s, of which the app's own query is most; a second tab,
+  which lists, is 0.39 s and reports `all 20000 possibilities`. At 100,000 it is 3.7 s
+  and at 200,000 it is 12.6 s and 19.6 s. The growth is not `_describe`: with it stubbed,
+  the script's own loop in `_ask` is 0.25 s, 3.1 s and 10.5 s over the same three sizes, because
+  appending to a zsh array copies it (`pairs+=` and `pairs[++n]=` both, 5 s for the
+  index form at 200,000; reading an element by index is slower still), and the same
+  escapes done as one parameter expansion over the whole array take 0.1 s. Not changed:
+  that expansion cannot leave a description alone, so a vectorised path would be a second
+  mechanism beside the loop, for a list the README already says to narrow by `typed`. It is
+  the first thing to do if a source of that size turns up.
 
   Checked in an interactive zsh with `compinit` and in an interactive bash 3.2, each
   under a pty: a tab on the blocking source returned in about three seconds, offered
