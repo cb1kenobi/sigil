@@ -256,8 +256,8 @@ not "fix" them. The full list is
   `NO_COLOR`, `FORCE_COLOR` and CI variables, rather than checking `isTTY`
   yourself.
 - **Draw names from outside the app through `printable()`** from
-  `@ttylabs/sigil/element`, which shows each control character as `�` instead
-  of dropping it.
+  `@ttylabs/sigil/element`, which shows each control character, and each
+  invisible bidi control or zero-width space, as `�` instead of dropping it.
 
 ## Prompts and progress
 

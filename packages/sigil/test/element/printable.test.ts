@@ -9,6 +9,17 @@ import { describe, expect, it } from 'vitest';
  */
 
 /**
+ * The invisible format characters `printable()` marks (SIG-484), in order: the
+ * list the tests below hold the set to, written out rather than derived from the
+ * source's own pattern so that an edit to one is a visible edit to the other.
+ */
+const INVISIBLE = [
+  0x061c, 0x200b, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2061, 0x2062,
+  0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f,
+  0xfeff,
+];
+
+/**
  * Renders a string in a text and reads the line back.
  *
  * @param value - The string.
@@ -56,24 +67,51 @@ describe('printable()', () => {
     expect(printable('日本語 🇯🇵 á')).toBe('日本語 🇯🇵 á');
   });
 
-  it('should leave a format character alone, a joiner and a bidi control included', () => {
-    // U+200D joins a family emoji, U+200C is how Persian spells some words, and a
-    // bidi control is zero width and never reaches the terminal; none is a
-    // control character, and widening the set to `\p{Cf}` would break the first two
-    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
-    expect(printable(family)).toBe(family);
-    expect(printable('a\u200Cb')).toBe('a\u200Cb');
-    expect(printable('a\u202Eb\u2066c\u200Fd')).toBe('a\u202Eb\u2066c\u200Fd');
+  it('should mark each invisible format character the set names, one for one (SIG-484)', () => {
+    // two names differing only by one of these are drawn identically, because
+    // none is stored by the grid; marking is what tells them apart
+    for (const code of INVISIBLE) {
+      const char = String.fromCharCode(code);
+      expect(printable(char), code.toString(16)).toBe('\uFFFD');
+      expect(printable(`a${char}b`), code.toString(16)).toBe('a\uFFFDb');
+      // a name with the character and one without are no longer drawn alike
+      expect(drawn(printable(`file${char}.txt`))).not.toBe(drawn('file.txt'));
+    }
+    expect(printable('gpj\u202Eexe.jpg')).toBe('gpj\uFFFDexe.jpg');
+    expect(printable('a\u202Eb\u2066c\u200Fd')).toBe('a\uFFFDb\uFFFDc\uFFFDd');
   });
 
-  it('should leave a bidi control out because a text never sends one to the terminal', () => {
-    // the reason the set can leave it alone: zero width, so the grid stores no
-    // cell for it and nothing reorders the line. If a zero-width cluster ever
-    // starts reaching the terminal, `file<RLO>txt.exe` shows as `fileexe.txt`,
-    // and this set has to be decided again
+  it('should keep a marked format character when the caller names it', () => {
+    expect(printable('a\uFEFFb\u200Bc', '\uFEFF')).toBe('a\uFEFFb\uFFFDc');
+  });
+
+  it('should leave the joiners, the variation selectors and Mongolian alone', () => {
+    // U+200D joins a family emoji, U+200C is how Persian spells some words, and
+    // U+FE0F makes a text-default character an emoji: widening the set to
+    // `\p{Cf}` would break the first two, which is why it is a list
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    expect(printable(family)).toBe(family);
+    const persian = '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645';
+    expect(printable(persian)).toBe(persian);
+    expect(printable('a\u200Cb')).toBe('a\u200Cb');
+    const heart = '\u2764\uFE0F';
+    expect(printable(heart)).toBe(heart);
+    expect(printable('\u2601\uFE0E')).toBe('\u2601\uFE0E');
+    // the Mongolian vowel separator is left out of the set, on purpose
+    expect(printable('\u1820\u180E\u1820')).toBe('\u1820\u180E\u1820');
+  });
+
+  it('should show a name as it is even though the grid never reorders a line', () => {
+    // the grid stores no cell for a zero-width cluster, so `file<RLO>txt.exe`
+    // is drawn as `filetxt.exe` and the spoof the characters are known for
+    // cannot happen; if a zero-width cluster ever starts reaching the terminal
+    // that stops being true, and the marking is what keeps the name honest then
     for (const control of ['\u061C', '\u200E', '\u200F', '\u202A', '\u202E', '\u2066', '\u2069']) {
       expect(drawn(`file${control}txt.exe`), control.codePointAt(0)!.toString(16)).toBe(
         'filetxt.exe'
+      );
+      expect(drawn(printable(`file${control}txt.exe`)), control.codePointAt(0)!.toString(16)).toBe(
+        'file\uFFFDtxt.exe'
       );
     }
   });
@@ -87,12 +125,16 @@ describe('printable()', () => {
 });
 
 describe('the one set of control characters', () => {
-  it('should mark exactly what a text would change, for every code point but the newline', () => {
+  it('should mark exactly what a text would change, for every code point but the newline, plus the invisible set', () => {
     // A text keeps a newline, since it is what a line is split on, and draws a
     // tab as a space; every other control character it drops. So outside the
-    // newline, `printable()` marks a character exactly when a text would not
-    // draw it as given -- which is what one shared definition of the set means,
-    // asked of every code point rather than of the ones somebody thought of
+    // newline, `printable()` marks a control character exactly when a text would
+    // not draw it as given -- which is what one shared definition of the set
+    // means, asked of every code point rather than of the ones somebody thought
+    // of. The invisible format characters (SIG-484) are the one deliberate
+    // difference: a text leaves them alone and `printable()` marks them, and the
+    // difference is exactly that list, so a code point cannot join it unseen
+    const invisible = INVISIBLE.map((code) => code.toString(16));
     const disagree: string[] = [];
     for (let code = 0; code <= 0x10ffff; code++) {
       if (code === 0x0a) {
@@ -105,7 +147,7 @@ describe('the one set of control characters', () => {
         disagree.push(code.toString(16));
       }
     }
-    expect(disagree).toEqual([]);
+    expect(disagree).toEqual(invisible);
   });
 
   it('should draw the newline and the tab as a text always has', () => {
