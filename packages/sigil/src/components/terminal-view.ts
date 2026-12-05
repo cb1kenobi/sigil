@@ -191,6 +191,8 @@ export function TerminalView(props: TerminalViewProps): Element {
   let told: TerminalSize | undefined;
   /** How much history there was when `back` was last looked at, to keep a scrolled view still. */
   let history = emulator.scrolled;
+  /** Where the view was in the stream when it last said so, which is what a move is measured from. */
+  let placed: number | undefined;
   /** The timer that ends a held frame, while one is held. */
   let syncTimer: ReturnType<typeof setTimeout> | undefined;
   /** Whether the hold timed out, which keeps the rest of that frame from being held again. */
@@ -211,7 +213,7 @@ export function TerminalView(props: TerminalViewProps): Element {
    *
    * Together, because the place is what moves a selection and a frame that is held back
    * (synchronized output) has moved nothing yet: telling the element earlier asks for a
-   * layout, and the frame that comes paints the emulator as it stands -- the half frame
+   * frame, and the frame that comes paints the emulator as it stands -- the half frame
    * the hold exists to keep off the screen.
    */
   function show(): void {
@@ -343,19 +345,23 @@ export function TerminalView(props: TerminalViewProps): Element {
    * Tells the element where the view is in the stream, which is what a selection over it hears.
    *
    * The element is a `raw` and draws its own rows, so nothing about it ever scrolls and
-   * nothing would say that the text under a selection moved. `scrollTo()` is the one
-   * writer of the mark the renderer clears a selection on, so the view's place goes
-   * through it: the rows that have gone into history, less how far back it is looking.
-   * Reading history moves it, and so does output reaching a view that follows the live
-   * screen -- while a view held back on old rows has its offset grown by exactly what
-   * arrived, which leaves the place where it was and the selection with it.
+   * nothing would say that the text under a selection moved. `Element.moved()` is the mark
+   * the renderer clears a selection on, so the view says it when its place changes: the
+   * rows that have gone into history, less how far back it is looking. Reading history
+   * moves it, and so does output reaching a view that follows the live screen -- while a
+   * view held back on old rows has `back` grown by exactly what arrived, which leaves the
+   * place where it was and the selection with it.
    */
   function moved(): void {
     const looking = Math.min(
       untrack(() => back.get()),
       emulator.scrollbackLength
     );
-    element.scrollTo(0, emulator.scrolled - looking);
+    const now = emulator.scrolled - looking;
+    if (placed !== undefined && placed !== now) {
+      element.moved();
+    }
+    placed = now;
   }
 
   /** Looks `rows` back from the live screen, and says so. */
@@ -364,7 +370,7 @@ export function TerminalView(props: TerminalViewProps): Element {
     moved();
   }
 
-  // the place it starts at is not a move: the element is not in a tree yet, so this records nothing
+  // the place it starts at is not a move: there is nothing to have moved from
   moved();
 
   /** Scrolls the history by rows, clamped to what there is. */

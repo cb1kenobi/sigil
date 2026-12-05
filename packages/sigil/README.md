@@ -8828,8 +8828,16 @@ Five things about it that are decisions rather than gaps:
   marking text nobody dragged over. A box that scrolls and overlaps the selection
   drops it, which is what many terminals do when their own screen scrolls; a box that
   does not overlap it leaves it alone. A terminal view and a text area draw their own
-  window rather than scrolling a box, and say the same when it moves. A log that follows
-  its tail therefore clears a selection over it on every append. `copyOnRelease` copies
+  window rather than scrolling a box, and say the same when it moves, as does a pager or
+  a diff view scrolled sideways. A component of your own that moves its text without an
+  offset says it with `element.moved()`, which marks a repaint and not a layout; one that
+  moves its offset together with its text, such as a list that drops its first rows and
+  scrolls up by as many, passes `scrollTo(x, y, { carried: true })` so that a selection
+  over text that stayed put is kept. The pickers and prompts that slide a window of
+  rows -- `select`, `autocomplete`, `palette` and the like -- do not say it: they
+  rebuild their rows for every key, so the text under a highlight changes with each one
+  anyway, and `ListView` is the component to keep on screen while somebody reads. A log
+  that follows its tail therefore clears a selection over it on every append. `copyOnRelease` copies
   what the drag last showed, so a drag that an append cut short still copies the text
   that was highlighted before it, and further motion of that drag selects nothing: the
   next press begins a new one.

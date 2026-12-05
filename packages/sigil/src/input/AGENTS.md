@@ -2443,6 +2443,14 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   selection and asks for a repaint. The renderer's own `selected` is the thing cleared,
   with no second clear in the driver, for the reason the resize entry above gives.
 
+  **`scrollTo()` is not the only way to write the mark any more (SIG-888).** Text can move with
+  no offset to change -- a column kept by hand, a pager that drops as many rows as it appends,
+  a view a paint brings back -- so `Element.moved()` records `scrolled` too, and
+  `scrollTo(x, y, { carried: true })` leaves it out for an offset that moved with its text.
+  The renderer also looks at the set once more **after `paint()`** and before the highlight
+  is laid over the cells, so a move said from inside a paint clears the selection in that
+  frame. Both are recorded under "The element tree" in `src/element/AGENTS.md`.
+
   **Only a box that overlaps the selection clears it.** The test is the viewport's `box`,
   and its `clip` where an ancestor clips it, against the rows `selectionRuns()` says the
   selection covers. A log scrolling in one pane leaves a single-row or block selection in
@@ -2480,8 +2488,14 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   re-anchor would make a drag over a log that appends a series of fragments, each cleared
   by the next append, and would put the anchor where the person did not press. The next
   press begins a drag of its own. A direct `extend()` after a drop begins afresh at the cell it
-  is given, in linear mode as it does after a resize, instead of reading the old anchor; one
-  after a selection that was **not** dropped is unchanged. Shift-arrow starts from
+  is given, instead of reading the old anchor, **in the mode of the selection that was
+  dropped** (SIG-887): a block stays a block, whether a scroll or a resize took it. The mode
+  is read off the dropped `Selection` at the moment the driver notices (`reconcile()` still
+  has it as `shown`), kept as `dropped`, and cleared by whatever puts a gesture of its own
+  down -- `begin()`, `clear()` and a left press -- so it cannot reach a selection it was not
+  the mode of. It was linear before, which dropped a block selection to a linear one under the
+  keyboard's hands for no reason anyone recorded. One after a selection that was **not**
+  dropped is unchanged. Shift-arrow starts from
   the selection's focus and begins afresh when there is none, so it is unaffected.
 
   **What the release copies.** With `copyOnRelease` the driver reads `selectionText()` in an
@@ -2499,9 +2513,19 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   `clear()`, so a click after a lost release copies nothing and an app that cleared the
   selection on purpose is not overridden by text from before. A release the driver never
   heard leaves `pressed` standing, as it always did, and the frame handler goes on reading:
-  a later lone release then copies what a drop took, where it used to copy nothing. Recorded
-  rather than guarded, since the next press resets it and the release that is lost is the
-  text area's own. A resize ends the gesture and
+  a later lone release then copies what a drop took, where it used to copy nothing. **Closed
+  where the driver can tell, and recorded where it cannot (SIG-887).** The ticket suggested
+  clearing `pressed` when a drop is noticed, and that is refused: a drop noticed and a
+  release that follows it is exactly the legitimate case SIG-881 exists for -- the append
+  that cut the drag short, then the release that copies what the drag last showed -- so
+  clearing there would undo it, and the driver cannot tell that release from a lone one,
+  because both are a release after a drop with a press behind it. What does tell them apart
+  is a report that the button is **up**: motion with nothing held (`button` undefined, which
+  `MouseOptions.motion` turns on and `1002` does not report) ends the press and forgets
+  what was kept, so the lone release after it copies nothing. Under the default tracking
+  there is no such report, so the limit stands there: the next left press resets it, and the
+  release that is lost is the text area's own. Pinned both ways in
+  `test/renderer/selection.test.ts`. A resize ends the gesture and
   copies nothing, as it did: the grid the text was read from is gone. `handle.copy()` is
   unchanged and still reads what is selected now, so after a drop it copies nothing --
   `kept` belongs to the release.

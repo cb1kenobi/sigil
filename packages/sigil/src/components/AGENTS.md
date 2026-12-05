@@ -16761,27 +16761,27 @@ was reached, the measurements and the sabotage pass are in
   so each was probed -- select, move the content, ask whether the highlight stood over
   other text -- and the answer is per component:
   - **`TextArea` says it**, because it keeps `top` and `left` itself and its `raw` layers
-    draw them. `redraw()` is the one place every change to the caret, the text and the
-    view comes through, so it works out the frame there -- memoized on the version it just
-    bumped, so the paint reuses it -- and calls `textLayer.scrollTo(left, top)` if either
-    moved: a wheel notch, a page key, and the caret walking off an edge all arrive. It
-    does not call it before the first layout (nothing has been painted, so nothing is
-    selected) and not when the pair is unchanged, so typing within the window clears
-    nothing. "Unchanged" is against what the last paint settled on, which `frame()` writes
-    to the element silently (no mark): a caret that begins far down is revealed by the
-    first paint, and comparing against a pair nobody had told it would read the first key
-    as a scroll. A move found at paint is not reported: a first paint has nothing under it,
-    and a terminal resize clears the selection on its own. A pane opening or a sibling
-    growing, which re-reveals the caret at paint, is therefore a **known gap** -- a mark
-    cannot be recorded from inside a paint without arriving a frame late. The silent write
-    is the one place `scroll` is set other than by `scrollTo()`, and it is on a `raw` with
-    no children and no `onScroll`, which is why the "only writer" rule the viewports keep
-    is untouched. A redraw that added or removed a line says nothing either, whatever the
-    view did: an area that sizes itself to its lines is worked out against the box it had
-    and the paint, which gets the taller one, puts the view back, so Enter on the last
-    line would clear a selection over text that never moved -- and an insertion that
-    pushes the lines below it down is an edit rather than a scroll, which is the rule for
-    any text that changes in place. The cost is one layout mark per move.
+    draw them. A paint is the one place the view is known for certain -- the room is the
+    layout's, and a caret is brought into view against it -- so `frame()` ends in `land()`,
+    which compares the view it settled on with the one the last paint left and calls
+    `textLayer.moved()` (SIG-888's `Element.moved()`, which marks a repaint and not a
+    layout) if either coordinate differs. A wheel notch, a page key, the caret walking off an
+    edge and a sibling that grew or a pane that opened all arrive the same way, and the
+    renderer hears one said during a paint before the highlight goes on. SIG-883 first did
+    this from `redraw()` with `scrollTo()` and left the paint-time case a known gap, since
+    a mark cannot be recorded from inside a paint without arriving a frame late; the late
+    look the renderer takes after `paint()` is what closed it, and `redraw()` no longer
+    works the frame out ahead of the paint at all. Nothing is said by the **first** paint,
+    which has nothing under it, so `settled` starts empty and a caret that begins far down
+    is a place and not a move; nothing is said when the pair is unchanged, so typing within
+    the window clears nothing; and nothing is said by the paint after an edit that added or
+    removed a line, which `redraw()` flags with `adopting` -- an area that sizes itself to
+    its lines is worked out against the box it had and the paint, which gets the taller one,
+    puts the view back, so Enter on the last line would clear a selection over text that
+    never moved, and an insertion that pushes the lines below it down is an edit rather than
+    a scroll, which is the rule for any text that changes in place. `textLayer.scroll` is
+    still written, silently, by `land()`: it is on a `raw` with no children and no
+    `onScroll`, which is why the "only writer" rule the viewports keep is untouched.
   - **`TerminalView`** is recorded in `src/vt/AGENTS.md`.
   - **`Pager`, `ListView`, `DiffView` and `MarkdownViewer`** are a `ScrollBox` underneath, and
     the `Repl` field and `Menu` are `overflow: hidden` boxes their component scrolls by hand,
@@ -16789,14 +16789,23 @@ was reached, the measurements and the sabotage pass are in
     window, and with an appended line on a following pager with no `maxLines`, both clear.
     `Pager` and `ListView` are pinned in `test/components/selection-under-movement.test.ts`
     so that one mark stays the whole answer, with no second one beside it; the others were
-    read, not pinned. **Three gaps, found by review and left for a ticket** because each
-    needs a way to say "the text moved" without an offset that changed, which is an
-    `Element` decision and not a component one: a sideways scroll in an unwrapped `Pager`
-    or `DiffView` keeps its column by hand and redraws, so it clears nothing; a `Pager`
-    following at `maxLines` drops as many rows off the top as it appends, so the offset is
-    the same number and `scrollTo()` records nothing while every row moves; and a paused
-    one at `maxLines` goes the other way, `trim()` scrolling to keep the reader's place
-    and so clearing a selection over text that stayed put.
+    read, not pinned. **Three gaps, found by review and closed by SIG-888**, each of which
+    needed a way to say "the text moved" without an offset that changed, and that is
+    `Element.moved()` (see "The element tree"): a sideways scroll in an unwrapped `Pager` or
+    `DiffView` keeps its column by hand and redraws, so each says `viewport.moved()` where
+    the column changes -- the arrows, `Home`/`End` in a diff view, and a search that scrolls
+    the pager to a match off the edge. A `DiffView` whose content is _redrawn_ with an offset
+    clamped to the new widest line says nothing, which is a text that changed in place. A
+    `Pager` following at `maxLines` drops as many rows off the top as it appends, so the
+    offset is the same number and `scrollTo()` recorded nothing while every row moved:
+    `trim()` says `moved()` when it drops rows from a pager that is following. A paused
+    one at `maxLines` goes the other way, `trim()` scrolling up by exactly the rows dropped
+    to keep the reader's place, which cleared a selection over text that stayed put: that
+    `goTo()` is `carried` (the one caller of `scrollTo(..., { carried: true })`), and where
+    the reader's own rows were among those dropped -- the offset runs into the top and the
+    text under the cells is different -- it says `moved()` instead. Pinned in
+    `test/components/selection-under-movement.test.ts`, each with the sabotage that fails
+    it. `MarkdownViewer` has no sideways scroll and was not touched.
   - **A list that swaps its rows in place does not clear**, and that is the rule rather than a
     gap: `ListView` over a `State` of items whose text is replaced, and a pager whose
     `filter()` hides lines, change the text under the cells the way a clock or a spinner
@@ -16804,17 +16813,25 @@ was reached, the measurements and the sabotage pass are in
     clear a selection on each tick of anything on screen -- and the cells a selection
     stands on are the ones the user dragged over, whatever they now say. Pinned by
     `should be kept when a list swaps its items in place`.
-  - **The prompts and pickers that slide a `listWindow()`** -- `select`, `multiselect`,
-    `autocomplete`, `path`, `file-picker`, `palette`, `sort`, `tree`, `group-multiselect`,
-    the `Repl` completion list, `select-row` and `Tabs`, whose strip slides to the selected tab -- are left alone, and so are `TextField`'s
-    and the number prompt's sideways offsets. Each of them rebuilds its whole row set from a
-    key the person just pressed to _answer_ it: a palette re-ranks and an autocomplete
-    re-filters on every keystroke, so the text under a highlight changes with every key
-    and not only when the window slides, and a mark on the slide would fix one of several
-    ways the same highlight goes stale. They are also a handful of rows long, owned by a
-    prompt that is removed when it is answered. Not probed one by one, on that reading;
-    the case that would change it is a picker an app keeps on screen while the person
-    reads, and `ListView` is the component for that and says it.
+  - **The prompts and pickers that slide a `listWindow()` leave a selection alone, and that is
+    decided (SIG-889).** `select`, `multiselect`, `autocomplete`, `path`, `file-picker`,
+    `palette`, `sort`, `tree`, `group-multiselect`, the `Repl` completion list, `select-row`
+    and `Tabs`, whose strip slides to the selected tab -- and `TextField`'s and the number
+    prompt's sideways offsets -- do not say `moved()`. SIG-883 left them out for the reason
+    below and SIG-889 asked whether `Element.moved()` changes it, which it makes cheap and
+    does not make sufficient: each rebuilds its **whole** row set from a key the person just
+    pressed to _answer_ it, so a palette re-ranks and an autocomplete re-filters on every
+    keystroke, and the text under a highlight changes with every key and not only when the
+    window slides. A mark on the slide would clear a selection in one of the several ways
+    the same highlight goes stale and leave the rest -- and the in-place rebuild is the
+    rule above, not a gap. They are also a handful of rows long, owned by a prompt that is
+    removed when it is answered, and no example keeps one on screen while the person reads:
+    the editor's palette and the completion lists of the chat and the cloud shell are modal
+    or last a keystroke. The case that would change it is a picker an app keeps up for a long time over
+    selectable text; `ListView` is the component for that and it says the slide. Nothing is
+    probed per picker on that reading. If a caller turns up, the shape is one `moved()` call
+    where `listWindow()`'s offset changes, and the in-place rebuild stays as it is. Said in
+    the README beside `enableSelection()`.
 
 ### Syntax highlighting: a lexer per language, and one seam for four components (SIG-289)
 

@@ -515,3 +515,52 @@ the entry it belongs to.
   is its type half: see "A component's `props` may not carry a hook it owns" in
   `packages/sigil/src/components`. See "A host element takes the seven hooks as props" in
   `packages/sigil/src/template`.
+
+- **`moved()` says the content moved, and `scrollTo(x, y, { carried })` says it did not
+  (SIG-888).** The renderer drops a selection on the `scrolled` mark, and the only way to
+  record one was `scrollTo()` -- which needs an offset that **changes**. That left four
+  ways for text to move under a selection with no offset to say so: an unwrapped pager or
+  diff view scrolled sideways (it keeps the column by hand), a following pager at
+  `maxLines` (it drops as many rows as it appends, so the offset is the same number), a
+  text area whose caret is brought back into view at paint, and a raw element like
+  `TerminalView`'s, whose offset layout ignores. SIG-883 reported the last two by calling
+  `scrollTo()` on a `raw`, which worked and cost a layout pass every frame the view moved.
+
+  **`moved()` records `scrolled` and marks `paint`, and nothing else.** No offset is
+  written, no `onScroll` runs -- nothing scrolled -- and **no layout is asked for**, which
+  is the difference from the virtual `scrollTo()` it replaces: the boxes did not move.
+  Measured over a tree of six hundred elements, a frame that moved a `TerminalView` went
+  from about **0.48 ms** to **0.18 ms**, and a page key in a `TextArea` from **0.54 ms** to
+  **0.18 ms** (median of three runs of four hundred frames, on a machine other builders
+  were loading: the shape is what matters). The paint mark is what asks for a frame, so it
+  is the caller's whole job: a component that moved because it was redrawn has already
+  invalidated its paint and pays nothing more.
+
+  **It is for movement, and not for a text that changes in place.** The rule the renderer
+  already follows is unchanged: a clock, a spinner or a list that swaps its items in place
+  moves nothing, because answering every update would clear a selection on each tick of
+  anything on screen. A component calls `moved()` where a person would say the text
+  _scrolled_ -- a window sliding over something longer, a column kept by hand -- and says
+  nothing where it merely _redrew_. The `TextArea` rule that a line added or removed is an
+  edit and not a scroll is this rule.
+
+  **`carried` is the opposite claim, for the one case the mark over-reports.** A pager that
+  drops its first rows and scrolls up by as many leaves every cell showing the text it showed,
+  so the `scrollTo()` it has to make to keep the reader's place cleared a selection over text
+  that stayed put. `{ carried: true }` still writes the offset, still marks layout and still
+  runs `onScroll` -- the box has to re-window -- and leaves out only the `scrolled` mark. It
+  is a claim the caller makes about its own content and the element cannot check it, which is
+  why it is a flag on the one writer rather than a way to write an offset quietly: the
+  "only writer of `scroll`" rule that makes `onScroll` one hook is untouched. A carried
+  scroll that shares a frame with an ordinary one still marks, because the mark is a set and
+  the second write cannot take the first's away.
+
+  **A move said from inside a paint is heard in the same frame.** A text area learns where
+  its view is only at paint -- the room is the layout's, so a sibling that grew or a pane
+  that opened puts the caret off the edge there and nowhere earlier. The renderer drains
+  its marks at the top of a frame, so a mark recorded during the paint would have arrived
+  a frame after the highlight went on; it looks at the `scrolled` set again after
+  `paint()` and before the selection is laid over the cells, judges **only that set**
+  and empties it. The rest of what a paint recorded is the next frame's, as ever. `moved()`
+  marks `paint`, so a paint that says it asks for one more frame -- a repaint that finds
+  everything settled, which is the cost of a move found at paint rather than before it.

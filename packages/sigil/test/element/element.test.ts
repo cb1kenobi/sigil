@@ -929,3 +929,70 @@ describe('a tree too deep to recurse over', () => {
     expect(() => renderToString(top, { width: 10 })).toThrow(/nested too deeply to lay out/);
   });
 });
+
+describe('the scrolled mark', () => {
+  const fresh = () => {
+    const parent = box();
+    const child = box();
+    parent.append(child);
+    const tree = createTree(parent);
+    tree.take();
+    return { child, tree };
+  };
+
+  it('should be recorded by moved() with a paint and no layout, and without an offset', () => {
+    const { child, tree } = fresh();
+
+    child.moved();
+
+    const marks = tree.take();
+    expect([...marks.scrolled]).toEqual([child]);
+    expect([...marks.paint]).toEqual([child]);
+    expect(marks.layout.size).toBe(0);
+    expect(child.scroll).toBeUndefined();
+  });
+
+  it('should be recorded by scrollTo(), with the layout a scroll asks for', () => {
+    const { child, tree } = fresh();
+
+    child.scrollTo(0, 3);
+
+    const marks = tree.take();
+    expect([...marks.scrolled]).toEqual([child]);
+    expect([...marks.layout]).toEqual([child]);
+  });
+
+  it('should be left out of a scrollTo() that says the content was carried with the offset', () => {
+    const { child, tree } = fresh();
+    let heard = 0;
+    child.onScroll = () => heard++;
+
+    child.scrollTo(0, 3, { carried: true });
+
+    const marks = tree.take();
+    expect(marks.scrolled.size).toBe(0);
+    // still an offset, still laid out and still announced: only the claim about the text is dropped
+    expect(child.scroll).toEqual({ x: 0, y: 3 });
+    expect([...marks.layout]).toEqual([child]);
+    expect(heard).toBe(1);
+  });
+
+  it('should still be recorded where a carried scroll shares its frame with a plain one', () => {
+    const { child, tree } = fresh();
+
+    child.scrollTo(0, 1);
+    child.scrollTo(0, 3, { carried: true });
+
+    expect([...tree.take().scrolled]).toEqual([child]);
+  });
+
+  it('should not run onScroll for moved(), because nothing scrolled', () => {
+    const { child } = fresh();
+    let heard = 0;
+    child.onScroll = () => heard++;
+
+    child.moved();
+
+    expect(heard).toBe(0);
+  });
+});

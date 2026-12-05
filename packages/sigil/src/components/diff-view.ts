@@ -1208,6 +1208,8 @@ export function DiffView<T = unknown>(props: DiffViewProps<T>): Element {
           untrack(() => read(props.content)),
           true
         );
+        // every row is drawn from another column, with no scroll offset to say so
+        viewport.moved();
       }
       event.stop();
       return;
@@ -1238,6 +1240,7 @@ export function DiffView<T = unknown>(props: DiffViewProps<T>): Element {
         untrack(() => read(props.content)),
         true
       );
+      viewport.moved();
       scroll.onKey?.(event);
       event.stop();
       return;
