@@ -1,0 +1,55 @@
+-- as built: six tabs in 40 columns, the first showing
+  Overview  Logs  Settings  Network    ›
+─━━━━━━━━━━─────────────────────────────
+3 services up, 1 degraded.
+Last deploy 4 minutes ago.
+focus: nothing
+keys:  (none listed)
+
+-- Tab: the focus is on the row, and the footer lists its keys
+  Overview  Logs  Settings  Network    ›
+─━━━━━━━━━━─────────────────────────────
+3 services up, 1 degraded.
+Last deploy 4 minutes ago.
+focus: the tab row
+keys:  ← previous tab · → next tab · home first tab · end last tab
+
+-- Right three times: the row scrolls to keep "Network" in view
+  Overview  Logs  Settings  Network    ›
+───────────────────────────━━━━━━━━━────
+eu-west  41 ms
+us-east  12 ms
+focus: the tab row
+keys:  ← previous tab · → next tab · home first tab · end last tab
+
+-- End: the last tab, with the clipped side on the left
+‹ Settings  Network  Metrics  Summary
+─────────────────────────────━━━━━━━━━──
+Everything is shipped.
+focus: the tab row
+keys:  ← previous tab · → next tab · home first tab · end last tab
+
+-- 3: "Settings", and its field is in the focus ring now
+‹ Settings  Network  Metrics  Summary
+─━━━━━━━━━━─────────────────────────────
+Verbose output:
+[x] on
+focus: the tab row
+keys:  ← previous tab · → next tab · home first tab · end last tab
+
+-- Tab: the field inside the showing panel
+‹ Settings  Network  Metrics  Summary
+─━━━━━━━━━━─────────────────────────────
+Verbose output:
+[x] on
+focus: "[x] on"
+keys:  (none listed)
+
+-- Tab wraps to the row; Home goes to the first tab
+  Overview  Logs  Settings  Network    ›
+─━━━━━━━━━━─────────────────────────────
+3 services up, 1 degraded.
+Last deploy 4 minutes ago.
+focus: the tab row
+keys:  ← previous tab · → next tab · home first tab · end last tab
+

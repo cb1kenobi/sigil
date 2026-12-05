@@ -1,0 +1,40 @@
+--- answering everything ---
+
+> a name
+  | ▶ create-app
+  | ? Project name demo-cli
+  | ? Template for demo-cli
+  | ❯ cli
+  |   library
+
+> Enter on the first choice
+  | ▶ create-app
+  | ? Project name demo-cli
+  | ? Template for demo-cli cli
+  | ? Create demo-cli from cli? (Y/n)
+
+> y
+  | ▶ create-app
+  | ? Project name demo-cli
+  | ? Template for demo-cli cli
+  | ? Create demo-cli from cli? yes
+  | ✔ Created demo-cli
+
+returned: {"name":"demo-cli","template":"cli","ok":true}
+
+--- Ctrl-C at the second question ---
+
+> a name
+  | ▶ create-app
+  | ? Project name demo
+  | ? Template for demo
+  | ❯ app
+  |   library
+answered before leaving: {"name":"demo"}
+
+> Ctrl-C
+  | ▶ create-app
+  | ? Project name demo
+  | ✖ Nothing was created
+
+returned: undefined

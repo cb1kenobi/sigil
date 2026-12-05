@@ -1,0 +1,2 @@
+This demo reads the mouse, so it needs a terminal on both sides.
+Run it without a pipe: node demos/element/04-mouse.js

@@ -149,6 +149,21 @@ reader and the coverage rasterizer.
   v2.304 release's `fonts/ttf/` files, checked against the git blob hashes of the
   same paths at that tag. `DejaVuSans.ttf` and `DejaVu-LICENSE.txt` sit beside
   them on the same terms; where they came from is in the section below.
+- **The repository README's picture is made here, from the recordings, and is a still
+  (SIG-872).** `test/readme-image.ts` replays six examples' `.cast` files up to their poster
+  marker through `@ttylabs/sigil/vt`, which keeps colour where the testing `Screen` does not,
+  rasterizes each frame at 8 px and lays them out two to a row, and `test/readme.test.ts`
+  compares that to `.github/readme/examples.png`. `pnpm readme` is the test with `-u`, as
+  `pnpm record` is for the recordings, and it reads the update mode off vitest's snapshot state
+  rather than an environment variable a Windows shell would not set. It drives no app: a still
+  is the frame the gallery already stops on, so a change reaches the README the way it reaches
+  the site -- `pnpm record`, then `pnpm readme`. It is a test file and not a script because a
+  script that node runs cannot import this package's `src/`, whose specifiers end in `.js`,
+  and one that imports its own built `dist/` has to be built before it can be type-checked.
+  A GIF was the other option and is refused: it needs an encoder the repository does not have,
+  for something a still says as well in about 180 kB. The image is outside `packages/` (it is
+  not published), on `ALLOWED` in `sources.test.ts`, and compared as decoded pixels, never PNG
+  bytes, for the reason the goldens are.
 
 #### What review round 1 found, and what did not reproduce
 

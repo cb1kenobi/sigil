@@ -37,7 +37,7 @@ export interface Ran {
  * @param file - The script.
  * @param cwd - Where to run it, and what a failure names it relative to.
  * @param args - Its argv, after the script.
- * @param env - Variables to set on top of this process's environment.
+ * @param env - Variables to set on top of this process's environment; `undefined` takes one away.
  * @param nodeArgs - Flags for node itself, before the script.
  * @returns Its exit code and both streams.
  */
@@ -45,13 +45,17 @@ export function run(
   file: string,
   cwd: string,
   args: readonly string[] = [],
-  env: Readonly<Record<string, string>> = {},
+  env: Readonly<Record<string, string | undefined>> = {},
   nodeArgs: readonly string[] = []
 ): Promise<Ran> {
   return new Promise((settle, fail) => {
     const child = spawn(process.execPath, [...nodeArgs, file, ...args], {
       cwd,
-      env: { ...process.env, COLUMNS: '80', ...env },
+      env: Object.fromEntries(
+        Object.entries({ ...process.env, COLUMNS: '80', ...env }).filter(
+          ([, value]) => value !== undefined
+        )
+      ),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stderr = '';

@@ -1,0 +1,20 @@
+
+-- nobody said anything: resolveOutput() is reduce
+Resolving
+✔ Resolved 12 packages
+
+-- reducedMotion: reduce: resolveOutput() is reduce
+Compiling
+✔ Compiled 2 files
+Uploading 0%
+Uploading 20%
+Uploading 50%
+Uploading 70%
+Uploading 100%
+
+-- --quiet: resolveOutput() is quiet
+...and nothing in that block was drawn -- these lines are the answer, which survives
+
+-- taken back: resolveOutput() is reduce
+Cache
+ℹ Nothing to do

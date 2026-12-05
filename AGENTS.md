@@ -1612,6 +1612,35 @@ why rather than what: it is the record of what each round found.
   a process and fails naming the export that went missing. Then it spawns each
   one and asks for its exit code and its stderr, because a demo that imports
   fine and then throws is invisible to the first half.
+
+  **Neither half says what a demo drew, so the demos about drawing are pinned to
+  it (SIG-777).** With the first version of SIG-392's change,
+  `demos/element/02-overlay.js` drew its menu as unstyled text on the border,
+  `╰─openrenamedelete───╯`, and `demos.test.ts` stayed green: a demo that runs
+  and exits `0` is not one that draws right. What is pinned is every demo in
+  `demos/canvas/`, `demos/element/` and `demos/style/` -- the directories whose
+  subject is the drawing -- and an explicit list of twenty component demos
+  that are layouts and overlays (`PINNED_COMPONENTS` in the test), each compared
+  to a text file under `packages/cli/test/demos/`, which `pnpm vitest run
+  packages/cli/test/demos.test.ts -u` writes again. **What is not pinned is
+  every demo whose subject is behaviour** -- the parser, config, i18n, signals,
+  the prompts, the terminal and the renderer's tasks -- whose output is a
+  narrative that would be a diff on every edit and whose exit code and stderr
+  already say whether it ran. A pinned demo runs in an environment of its own,
+  as a recording does: every variable dropped but the few a child needs, and
+  `TERM`, `NO_COLOR` and `FORCE_COLOR` set, so that CI's colour setting, the
+  machine's locale and Windows' ASCII fallback decide nothing. What it wrote is
+  normalized to a file a diff can show: the checkout's address becomes
+  `<root>`, a line ending is `\n`, and every control, format and invisible
+  character is written as a `\uXXXX` escape, which is what `sources.test.ts`
+  holds the repository to and which keeps the colour a demo drew in what is
+  compared. A component demo is on the list only if it printed the same bytes on
+  every run of forty at once: `39-tree`, `51-toast`, `52-tooltip`,
+  `64-tree-list-view` and `67-treemap` each differed on some run and are left to their exit
+  code, because a pin that fails under load is worse than none. Sabotaged with
+  SIG-392's own regression -- `Restyler` incremental by default -- which fails
+  `02-overlay.js` and nothing else.
+
 - **A demo may not wrap its whole body in a `catch` that logs, because then it
   cannot fail.** `demos/config/01-layers.js` did, over a `catch` whose comment
   described a refusal nothing in the demo provoked -- so when a rename left a

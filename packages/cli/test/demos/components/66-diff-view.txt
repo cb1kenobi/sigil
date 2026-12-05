@@ -1,0 +1,100 @@
+-- as built: the cursor on the first hunk
+ Unstaged                                                  █
+ --- a/src/retry.ts                                        █
+ +++ b/src/retry.ts                                        █
+▌@@ -1,4 +1,4 @@                                           █
+▌ 1  1  export function retry(run) {                       █
+▌ 2    -  const attempts = 3;                              █
+▌    2 +  const attempts = 5;                              █
+▌ 3  3    for (let i = 0; i < attempts; i++) {             │
+▌ 4  4      try {                                          │
+ @@ -12,3 +12,3 @@                                         │
+ 12 12    }                                                │
+ 13    -  throw new Error('gave up');                      │
+cursor on stop 0
+keys:  ] next hunk · [ previous hunk · w wrap · ↑/↓ scroll · ←/→ scroll sideways
+
+-- ]: the second hunk, scrolled into view
+ @@ -1,4 +1,4 @@                                           │
+  1  1  export function retry(run) {                       │
+  2    -  const attempts = 3;                              █
+     2 +  const attempts = 5;                              █
+  3  3    for (let i = 0; i < attempts; i++) {             █
+  4  4      try {                                          █
+▌@@ -12,3 +12,3 @@                                         █
+▌12 12    }                                                █
+▌13    -  throw new Error('gave up');                      █
+▌   13 +  throw new Error(`gave up after ${attempts}       │
+▌       tries`);                                           │
+▌14 14  }                                                  │
+cursor on stop 1
+keys:  ] next hunk · [ previous hunk · w wrap · ↑/↓ scroll · ←/→ scroll sideways
+
+-- Space: the hunk written back as a patch of its own
+ @@ -1,4 +1,4 @@                                           │
+  1  1  export function retry(run) {                       │
+  2    -  const attempts = 3;                              █
+     2 +  const attempts = 5;                              █
+  3  3    for (let i = 0; i < attempts; i++) {             █
+  4  4      try {                                          █
+▌@@ -12,3 +12,3 @@                                         █
+▌12 12    }                                                █
+▌13    -  throw new Error('gave up');                      █
+▌   13 +  throw new Error(`gave up after ${attempts}       │
+▌       tries`);                                           │
+▌14 14  }                                                  │
+hunkPatch(): 9 lines for git apply --cached
+cursor on stop 1
+keys:  ] next hunk · [ previous hunk · w wrap · ↑/↓ scroll · ←/→ scroll sideways
+
+-- ]: the README hunk, then the binary file, which is a stop of its own
+ 12 12    }                                                │
+ 13    -  throw new Error('gave up');                      │
+    13 +  throw new Error(`gave up after ${attempts}       │
+        tries`);                                           │
+ 14 14  }                                                  │
+ --- a/README.md                                           █
+ +++ b/README.md                                           █
+ @@ -3,2 +3,3 @@                                           █
+  3  3  Retries a call.                                    █
+     4 +It gives up after five tries.                      █
+  4  5                                                     █
+▌logo.png: binary, not shown                               █
+hunkPatch(): 9 lines for git apply --cached
+cursor on stop 3
+keys:  ] next hunk · [ previous hunk · w wrap · ↑/↓ scroll · ←/→ scroll sideways
+
+-- Space on a stop with no hunk
+ 12 12    }                                                │
+ 13    -  throw new Error('gave up');                      │
+    13 +  throw new Error(`gave up after ${attempts}       │
+        tries`);                                           │
+ 14 14  }                                                  │
+ --- a/README.md                                           █
+ +++ b/README.md                                           █
+ @@ -3,2 +3,3 @@                                           █
+  3  3  Retries a call.                                    █
+     4 +It gives up after five tries.                      █
+  4  5                                                     █
+▌logo.png: binary, not shown                               █
+logo.png has no hunk: an app stages it whole
+cursor on stop 3
+keys:  ] next hunk · [ previous hunk · w wrap · ↑/↓ scroll · ←/→ scroll sideways
+
+-- the app writes the cursor: back to the first hunk, and the file header with it
+ Unstaged                                                  █
+ --- a/src/retry.ts                                        █
+ +++ b/src/retry.ts                                        █
+▌@@ -1,4 +1,4 @@                                           █
+▌ 1  1  export function retry(run) {                       █
+▌ 2    -  const attempts = 3;                              █
+▌    2 +  const attempts = 5;                              █
+▌ 3  3    for (let i = 0; i < attempts; i++) {             │
+▌ 4  4      try {                                          │
+ @@ -12,3 +12,3 @@                                         │
+ 12 12    }                                                │
+ 13    -  throw new Error('gave up');                      │
+logo.png has no hunk: an app stages it whole
+cursor on stop 0
+keys:  ] next hunk · [ previous hunk · w wrap · ↑/↓ scroll · ←/→ scroll sideways
+

@@ -1,0 +1,12 @@
+
+
+
+
+
+
+
+
+\u001b[8A\u001b[90mmemory\u001b[39m                                                      \u001b[1B\u000d                                 \u001b[36m⡠⢄\u001b[39m                         \u001b[1B\u000d \u001b[36m⢀⠤⢄⣀⣀⣀\u001b[39m    \u001b[36m⡠⢄\u001b[39m                   \u001b[36m⡜\u001b[39m  \u001b[36m⠱⡀\u001b[39m                       \u001b[1B\u000d\u001b[36m⢀⠎\u001b[39m     \u001b[36m⠉⠢⠤⠊\u001b[39m  \u001b[36m⠱⡀\u001b[39m                \u001b[36m⡸\u001b[39m    \u001b[36m⠈⠑⠢⢄\u001b[39m   \u001b[36m⣀\u001b[39m               \u001b[36m⢀\u001b[1B\u000d⠎\u001b[39m             \u001b[36m⠑⡄\u001b[39m            \u001b[36m⢀⡠⠜\u001b[39m         \u001b[36m⠑⠒⠊\u001b[39m \u001b[36m⠑⢄\u001b[39m       \u001b[36m⢀⠜⠉⠑⠤⠔⠁\u001b[1B\u000d\u001b[39m               \u001b[36m⠈⠢⡀\u001b[39m   \u001b[36m⢀⠔⠉⠒⠤⠤⠊⠁\u001b[39m                \u001b[36m⠘⡄\u001b[39m     \u001b[36m⢀⠎\u001b[39m      \u001b[1B\u000d                 \u001b[36m⠈⢢⡀⢀⠎\u001b[39m                        \u001b[36m⠈⢆⣀⣀⣀⡠⠊\u001b[39m       \u001b[1B\u000d                   \u001b[36m⠈⠁\u001b[39m                                       \u001b[8B
+first frame           765 bytes   everything
+scrolled one sample   369 bytes   a scroll moves most cells
+moved one marker       19 bytes   only the cells that differ

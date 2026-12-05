@@ -285,14 +285,26 @@ export interface Declaration {
   /** Where the keyword ends and what it declares begins. */
   readonly after: number;
   /**
-   * Where the statement ends: its `;`, a line break at the top level, or the end -- and for
-   * a function or a class, the brace that closes its body.
+   * Where the statement ends: its `;`, a line break at the top level unless the line ended in
+   * a `,`, or the end -- and for a function or a class, the brace that closes its body.
    */
   readonly end: number;
   /** Set for a `var` below the top level, which a function does not scope. */
   readonly nested?: true;
   /** Set for a `var` that heads a `for` over `of` or `in`, which the loop assigns. */
   readonly head?: true;
+}
+
+/**
+ * Whether a statement ends at a place in the skeleton, which the caller has found to be at the
+ * statement's own bracket depth: at a `;`, or at a line break unless the line ended in a `,`,
+ * which is a declarator list that goes on -- `var a = 1,\n b` declares both. The skeleton has
+ * blanked comments and strings, so a trailing `, // note` ends in a comma once the blank is
+ * trimmed.
+ */
+function endsAt(skeleton: string, at: number): boolean {
+  const char = skeleton.charAt(at);
+  return char === ';' || (char === '\n' && !skeleton.slice(0, at).trimEnd().endsWith(','));
 }
 
 const START = /^(?:async\s+function|const|let|var|function|class)(?![\w$])\s*/;
@@ -326,10 +338,7 @@ export function declarations(found: Scan): Declaration[] {
           word === 'function' || word === 'class' ? bodyOf(skeleton, after, depth) : undefined;
         let end = body?.end ?? after;
         if (body === undefined) {
-          while (
-            end < skeleton.length &&
-            !(depth[end] === 0 && /[;\n]/.test(skeleton.charAt(end)))
-          ) {
+          while (end < skeleton.length && !(depth[end] === 0 && endsAt(skeleton, end))) {
             end++;
           }
         }
@@ -472,7 +481,7 @@ export function nestedVars(found: Scan, tops: readonly Declaration[]): Declarati
     let end = after;
     while (
       end < skeleton.length &&
-      !((depth[end] ?? 0) === level && /[;\n]/.test(skeleton.charAt(end))) &&
+      !((depth[end] ?? 0) === level && endsAt(skeleton, end)) &&
       (depth[end] ?? 0) >= level
     ) {
       end++;
