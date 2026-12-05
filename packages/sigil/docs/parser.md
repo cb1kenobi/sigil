@@ -1797,7 +1797,9 @@ and is a crash.
 Anything that is not a `CLIError` or a Node system error. A system error that escapes
 a `run()` -- `readFile()` on a path the user typed -- is what the file system refused,
 and is printed as `Error: ENOENT: no such file or directory, open 'x.json'`, with no
-stack, from source and built, and exits 1; its `code` is in the serialized form. An
+stack, from source and built, and exits 1; its `code` is in the serialized form. The
+path is the one Node put in the message, so the example is the POSIX form: on Windows
+Node quotes the absolute path, `open 'C:\work\x.json'`, and that is what is printed. An
 error with a `code` and no `syscall`, or one that wraps a system error as its
 `cause`, is still a crash. From source it prints the real error, with its
 real name and a styled stack: the first line in bold red, the frames inside
