@@ -158,8 +158,8 @@ const HELP_CHROME_ROWS = 5;
 
 /**
  * How tall the help's scroll box is: what the terminal leaves once the dialog's own rows are
- * taken, between `HELP_MIN_HEIGHT` and `HELP_MAX_HEIGHT`. The dialog fits a terminal of
- * `HELP_MIN_HEIGHT` plus five rows or more, with its Close button on the last row but one.
+ * taken, between `HELP_MIN_HEIGHT` and `HELP_MAX_HEIGHT`. The dialog is as tall as a terminal of
+ * `HELP_MIN_HEIGHT` plus five to `HELP_MAX_HEIGHT` plus five rows, and is centered on a taller one.
  *
  * @param rows - The terminal's height.
  * @returns The scroll box's height.
