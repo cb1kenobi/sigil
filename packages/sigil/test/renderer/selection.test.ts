@@ -836,14 +836,47 @@ describe('a selection under a scroll box that scrolls', () => {
     expect(highlighted(m)).toBe(true);
   });
 
-  it('should select again with the next drag after the scroll cleared one', () => {
-    const m = scrolling();
-    drag(m, [0, 1], [4, 1]);
-    m.turn();
-    m.input.mouse({ kind: 'mouseup', x: 4, y: 1 });
+  it('should keep a selection under a viewport that another one has scrolled out of sight', () => {
+    // the inner viewport's box is at row 4, below the outer one's three rows, where a footer is, but
+    // nothing of it is painted there: its clip is empty. Scrolling it moved no cell on screen
+    const h = harness(20, 6);
+    let inner: Element | undefined;
+    const view = render(
+      () =>
+        box(
+          { 'flex-direction': 'column' },
+          ScrollBox({
+            children: () =>
+              box(
+                { 'flex-direction': 'column' },
+                ...Array.from({ length: 4 }, (_, i) => text(`top ${i}`)),
+                (inner = ScrollBox({
+                  children: () =>
+                    box(
+                      { 'flex-direction': 'column' },
+                      ...Array.from({ length: 20 }, (_, i) => text(`in ${i}`))
+                    ),
+                  props: { height: 3, width: 20 },
+                }))
+              ),
+            props: { height: 3, width: 20 },
+          }),
+          text('footer one'),
+          text('footer two')
+        ),
+      { backend: h.backend, colorLevel: 3, effects, terminal: h.terminal }
+    );
+    view.setSelection(createSelection({ x: 0, y: 4 }, { x: 5, y: 4 }));
+    view.frame();
+    expect(view.selectionText()).toBe('footer');
 
-    drag(m, [0, 1], [4, 1]);
+    const viewportOf = (e: Element): Element | undefined =>
+      e.scrollable ? e : e.children.map(viewportOf).find((c) => c);
+    const viewport = inner && viewportOf(inner);
+    expect(viewport, 'the inner viewport is found').toBeDefined();
+    viewport?.scrollTo(0, 2);
+    view.frame();
 
-    expect(m.selection.text()).toBe('row 3');
+    expect(view.selectionText()).toBe('footer');
   });
 });

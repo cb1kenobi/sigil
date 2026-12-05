@@ -2429,8 +2429,9 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   clearing and anchoring the selection in content coordinates, and the second is the tree
   reference the grid decision above refuses: it would need an element identity, an answer
   for a box that scrolls differently from the one beside it, and one for a box that
-  unmounts. Clearing is also what a terminal does when its own screen scrolls under a
-  selection, so it costs nobody a habit.
+  unmounts. Clearing is also what a terminal commonly does when its own screen scrolls under a
+  selection (not every one: some keep it attached to the text), so it is a familiar
+  answer rather than a surprising one.
 
   **The renderer hears it from the tree, not from the router.** The scroll box stops the
   wheel before the router's own handlers run, so the driver never sees it -- and a driver
@@ -2442,19 +2443,32 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   selection and asks for a repaint. The renderer's own `selected` is the thing cleared,
   with no second clear in the driver, for the reason the resize entry above gives.
 
-  **Only a box that overlaps the selection clears it.** The test is the viewport's `box`
-  against the rows `selectionRuns()` says the selection covers, so a log scrolling in one
-  pane leaves a selection in another alone -- and the box is the one the last frame laid out,
+  **Only a box that overlaps the selection clears it.** The test is the viewport's `box`,
+  and its `clip` where an ancestor clips it, against the rows `selectionRuns()` says the
+  selection covers. A log scrolling in one pane leaves a single-row or block selection in
+  another alone; a linear selection that spans rows covers whole rows between its ends, so a
+  scroll anywhere on one of those rows clears it. The box is the one the last frame laid out,
   which is the one the highlight was painted over. A viewport with no box has never been
-  laid out and nothing was painted under it.
+  laid out and nothing was painted under it, and one an outer viewport has scrolled out of
+  sight has an empty clip: nothing it scrolls moves a cell on screen. Deliberately not
+  asked: whether the offset ended where it started within one frame, or whether the element
+  clips at all. A wheel up and down between two frames clears, and so does a `scrollTo()`
+  on a box that does not clip -- both are cheap to say and nothing does either.
 
   **What it costs, said plainly.** A box that scrolls on its own -- a log that follows its
   tail, a chat that appends -- clears a selection over it on every append, so text cannot be
-  held selected in a stream. That is the terminal's own behaviour too, and
-  `copyOnRelease` is what an app wants there, since the copy happens at the release. The
-  driver's `anchor` is left standing, as a resize does not and a wheel in the middle of a drag
-  does: the next motion report of that drag selects again from the old anchor cell, over
-  whatever is there now. Left alone because a held button and a turning wheel is a user
+  held selected in a stream. `copyOnRelease` is the answer there, with one limit: it
+  copies what is selected **at the release**, so a drag released after a scroll cleared the
+  selection and before any later motion report copies nothing -- where it used to copy
+  whatever now sat under the cells, which is text nobody dragged over. In a stream that
+  appends between the last motion and the release, that is a drag that silently copies
+  nothing. Recorded rather than guarded: the guard is a copy taken at every motion, and the
+  alternative of not clearing while a press is down brings the stale highlight back for the
+  length of the drag. The driver's `anchor` is left standing, as a resize does not and a
+  wheel in the middle of a drag does: the next motion report of that drag selects again from
+  the old anchor cell, over whatever is there now, and so does a later `extend()` an app
+  calls directly, which reads the anchor before the selection. The shift-arrow path does not,
+  since it starts from the selection's focus and begins afresh when there is none. Left alone because a held button and a turning wheel is a user
   doing two things, and what they get is the terminal's behaviour of the same two. See
   `a selection under a scroll box that scrolls` in `test/renderer/selection.test.ts`.
 

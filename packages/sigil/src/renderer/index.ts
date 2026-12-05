@@ -970,8 +970,12 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       if (!box) {
         continue;
       }
+      // the part of the box that is on screen: a viewport inside another one that has
+      // scrolled it out of sight painted nothing under the selection, whatever its box says
+      const clip = element.clip;
       for (const run of runs) {
-        if (overlaps(box, { height: 1, width: run.length, x: run.x, y: run.y })) {
+        const cells = { height: 1, width: run.length, x: run.x, y: run.y };
+        if (overlaps(box, cells) && (!clip || overlaps(clip, cells))) {
           return true;
         }
       }

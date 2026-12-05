@@ -8812,9 +8812,11 @@ Five things about it that are decisions rather than gaps:
 - **A scroll under a selection clears it.** The selection is two cells, so a wheel notch,
   a key or a dragged thumb that moves the text under them would leave the highlight
   marking text nobody dragged over. A box that scrolls and overlaps the selection
-  drops it, which is what a terminal does when its own screen scrolls; a box that does
-  not overlap it leaves it alone. A log that follows its tail therefore clears a
-  selection over it on every append, which is what `copyOnRelease` is for.
+  drops it, which is what many terminals do when their own screen scrolls; a box that
+  does not overlap it leaves it alone. A log that follows its tail therefore clears a
+  selection over it on every append. `copyOnRelease` copies what is selected at the
+  release, so a drag released just after an append, with no motion in between, copies
+  nothing.
 
 ### `sigil/app`
 
