@@ -530,9 +530,11 @@ the entry it belongs to.
   written, no `onScroll` runs -- nothing scrolled -- and **no layout is asked for**, which
   is the difference from the virtual `scrollTo()` it replaces: the boxes did not move.
   Measured over a tree of six hundred elements, a frame that moved a `TerminalView` went
-  from about **0.48 ms** to **0.18 ms**, and a page key in a `TextArea` from **0.54 ms** to
-  **0.18 ms** (median of three runs of four hundred frames, on a machine other builders
-  were loading: the shape is what matters). The paint mark is what asks for a frame, so it
+  from about **0.48 ms** to **0.18 ms** (median of three runs of four hundred frames, on a
+  machine other builders were loading: the shape is what matters). A page key in a
+  `TextArea` is a smaller win than its single frame suggests, because its move is found at
+  paint and so costs the repaint described below: counting every frame a key causes, about
+  **0.68 ms** before and **0.45 ms** after. The paint mark is what asks for a frame, so it
   is the caller's whole job: a component that moved because it was redrawn has already
   invalidated its paint and pays nothing more.
 

@@ -272,8 +272,7 @@ describe('a selection over a text area', () => {
   });
 
   it('should keep a selection when Enter grows an area that sizes itself to its lines', () => {
-    // the area is as tall as its lines: the redraw works the view out against the box it had, and
-    // the paint gives it the taller one, so nothing moved
+    // the area is as tall as its lines, and the paint gives it the taller box: nothing moved
     let area!: Element;
     const m = mount(() =>
       box(
@@ -595,6 +594,75 @@ describe('a selection over a pager at maxLines', () => {
 
     pager.append('log 10');
     flush();
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+});
+
+describe('a selection over the other ways a view moves sideways or by an edit', () => {
+  it('should drop the selection when a pager search scrolls the columns to a match', () => {
+    const content = [`${'a'.repeat(50)}NEEDLE`, 'b'.repeat(56), 'c'.repeat(56)];
+    const pager = createPager({ content, props: { height: 5, width: 20 }, wrap: false });
+    const m = mount(() => pager.element);
+    m.select([0, 1], [4, 1]);
+    expect(m.selected).toBe('bbbbb');
+
+    pager.search('NEEDLE');
+    flush();
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when Home takes a scrolled diff view back to its first column', () => {
+    const content = {
+      new: `${'alpha beta gamma delta epsilon zeta eta theta '.repeat(2)}\n`,
+      old: 'a\n',
+    };
+    const host = DiffView({
+      ascii: false,
+      content,
+      lineNumbers: false,
+      props: { height: 5, width: 20 },
+      scrollbar: false,
+      wrap: false,
+    });
+    const m = mount(() => host);
+    press(host, 'right');
+    m.view.frame();
+    m.select([0, 2], [4, 2]);
+    expect(m.selected).toBeDefined();
+
+    press(host, 'home');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when Enter on the bottom row of a fixed-height area scrolls it', () => {
+    const value = lines(30, 'row ').join('\n');
+    const m = mount(() =>
+      TextArea({ caret: { col: 0, line: 4 }, props: { height: 5, width: 20 }, value })
+    );
+    m.select([0, 1], [4, 2]);
+    expect(m.selected).toBe('row 1\nrow 2');
+
+    press(m.host, 'enter', '\r');
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+
+  it('should drop the selection when an edit and a page key share one paint', () => {
+    const value = lines(30, 'row ').join('\n');
+    const m = mount(() =>
+      TextArea({ caret: { col: 0, line: 2 }, props: { height: 5, width: 20 }, value })
+    );
+    m.select([0, 0], [4, 1]);
+
+    press(m.host, 'enter', '\r');
+    press(m.host, 'pagedown');
     m.view.frame();
 
     expect(m.selected).toBeUndefined();

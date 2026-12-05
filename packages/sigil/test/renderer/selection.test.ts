@@ -969,6 +969,20 @@ describe('a selection under a scroll box that scrolls', () => {
       expect(m.view.selection?.mode).toBe('block');
     });
 
+    it('should not carry a dropped block into the extend() after clear()', () => {
+      const m = scrolling();
+      m.input.mouse({ kind: 'mousedown', meta: true, x: 0, y: 1 });
+      m.input.mouse({ kind: 'mousemove', meta: true, x: 4, y: 2 });
+      m.view.frame();
+      m.turn();
+      m.input.mouse({ kind: 'mouseup', meta: true, x: 4, y: 2 });
+      m.selection.clear();
+
+      m.selection.extend(8, 0);
+
+      expect(m.view.selection?.mode).toBe('linear');
+    });
+
     it('should not carry a dropped block into the extend() after a plain click', () => {
       const m = scrolling();
       m.input.mouse({ kind: 'mousedown', meta: true, x: 0, y: 1 });

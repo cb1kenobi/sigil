@@ -16773,13 +16773,16 @@ was reached, the measurements and the sabotage pass are in
     look the renderer takes after `paint()` is what closed it, and `redraw()` no longer
     works the frame out ahead of the paint at all. Nothing is said by the **first** paint,
     which has nothing under it, so `settled` starts empty and a caret that begins far down
-    is a place and not a move; nothing is said when the pair is unchanged, so typing within
-    the window clears nothing; and nothing is said by the paint after an edit that added or
-    removed a line, which `redraw()` flags with `adopting` -- an area that sizes itself to
-    its lines is worked out against the box it had and the paint, which gets the taller one,
-    puts the view back, so Enter on the last line would clear a selection over text that
-    never moved, and an insertion that pushes the lines below it down is an edit rather than
-    a scroll, which is the rule for any text that changes in place. `textLayer.scroll` is
+    is a place and not a move; and nothing is said when the pair is unchanged, so typing
+    within the window clears nothing -- including Enter on the last line of an area that
+    sizes itself to its lines, because nothing works the view out ahead of the paint any more
+    and the paint, which gets the taller box, finds it where the last one left it. An edit
+    that really scrolls the view -- Enter on the bottom row of a fixed-height area, a paste
+    taller than it -- **does** clear a selection now, which SIG-883 left silent behind an
+    `adopting` flag: that flag existed to cover a redraw that worked the frame out against
+    the old box, nothing was left for it to cover, and what it still suppressed was a view
+    that moved (and it hid an edit and a page key in one paint from the selection).
+    `textLayer.scroll` is
     still written, silently, by `land()`: it is on a `raw` with no children and no
     `onScroll`, which is why the "only writer" rule the viewports keep is untouched.
   - **`TerminalView`** is recorded in `src/vt/AGENTS.md`.

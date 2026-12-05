@@ -958,6 +958,10 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
   /**
    * Judges the moves a paint recorded, and takes them, so the next frame does not hear them twice.
    *
+   * Emptying the set is safe because nothing else reads it: the selection check is its one
+   * reader and it has just been given every element in it. A second reader would have to
+   * look before this runs, or this would have to stop clearing.
+   *
    * @param scrolled - The tree's own set, which this empties.
    */
   function lateMoves(scrolled: Set<Element>): void {

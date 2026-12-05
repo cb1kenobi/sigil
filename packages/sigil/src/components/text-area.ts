@@ -407,10 +407,6 @@ export function TextArea(props: TextAreaProps = {}): Element {
    * the first paint, which has nothing under it for a move to be one over.
    */
   let settled: { left: number; top: number } | undefined;
-  /** Whether the next paint takes the view as it finds it, which is what an edit that added or removed a line asks. */
-  let adopting = false;
-  /** How many lines the last redraw saw, which is how an edit that added or removed one is told from a move. */
-  let counted = -1;
   /** The first line on screen. */
   let top = 0;
   /** How many columns of every line are scrolled off the left. */
@@ -619,15 +615,15 @@ export function TextArea(props: TextAreaProps = {}): Element {
    * caret that a sibling's growth or a pane opening put off the edge is brought back into view
    * here and nowhere earlier. A move found now is told to the element with `moved()`, which
    * the renderer hears before it lays the selection over the cells (SIG-888). Not the first
-   * paint, which has nothing under it, and not the one after an edit that added or removed a
-   * line, whose view is an area growing to its text and being put back.
+   * paint, which has nothing under it. An area that grows with its lines is not a move
+   * either, and needs no rule of its own: nothing here works the view out against the box it
+   * had, so a paint that gets the taller box finds the view where the last one left it.
    */
   function land(): void {
     const now = { left, top };
-    if (settled !== undefined && !adopting && (settled.left !== left || settled.top !== top)) {
+    if (settled !== undefined && (settled.left !== left || settled.top !== top)) {
       textLayer.moved();
     }
-    adopting = false;
     settled = now;
     // what is on screen, for whoever reads the element: written silently, because the
     // mark is `moved()`'s and this is on a `raw` with no children and no `onScroll`
@@ -1048,15 +1044,6 @@ export function TextArea(props: TextAreaProps = {}): Element {
     for (const layer of tokenLayers.values()) {
       layer.invalidatePaint();
     }
-    // a line added or removed is an edit, and what the paint finds is not a move: an area that
-    // grows with its lines is worked out against the box it had, and the paint -- which gets the
-    // taller one -- puts the view back, so a move found then would clear a selection over text
-    // that never moved. Everything else the view does is told by `land()`, at the paint, which is
-    // the one place it is known: a key, the wheel and a caret brought back into view alike
-    if (lines.length !== counted) {
-      adopting = true;
-    }
-    counted = lines.length;
     // every change to the caret comes through here -- a key, an edit, the mouse, a
     // write the app made -- so this is the one place it is said
     publish();

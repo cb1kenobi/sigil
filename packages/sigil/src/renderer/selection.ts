@@ -224,8 +224,9 @@ export function enableSelection(
    *
    * A drop takes the anchor and the selection with it, and `extend()` after one begins afresh:
    * it is a keyboard or an app asking to grow what was selected, so what it grows into is a
-   * block where the dropped one was a block. Read once, by the `extend()` that begins the
-   * new selection, and cleared by anything that puts an anchor down.
+   * block where the dropped one was a block. Cleared by `clear()` and by a left press, the two
+   * ways to have no selection and no anchor without a drop to be noticed; any other way
+   * to put one up replaces it, because `reconcile()` writes it again on the next drop.
    */
   let dropped: SelectionMode | undefined;
 
@@ -259,7 +260,6 @@ export function enableSelection(
 
   const handle: SelectionHandle = {
     begin(x, y, mode = 'linear'): void {
-      dropped = undefined;
       anchor = { mode, x, y };
       show(createSelection({ x, y }, { x, y }, mode));
     },
@@ -325,7 +325,6 @@ export function enableSelection(
     // button (`MouseOptions.motion`), which is not the default
     if (event.kind === 'mousemove' && event.button === undefined && pressed) {
       pressed = false;
-      kept = undefined;
     }
     if (event.kind === 'mouseup' && event.button === 'left') {
       const ended = pressed;
