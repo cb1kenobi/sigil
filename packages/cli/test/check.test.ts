@@ -788,6 +788,47 @@ describe('sigil check', () => {
       expect(process.exitCode).toBe(1);
     });
 
+    it("should fail on an alias a placeholder's module declares that a route name could not be (SIG-703)", async () => {
+      // the module is read when the command is run, where it throws; the build reads the
+      // literal and says so at the line, as it does for a placeholder's own
+      const { err } = await sigil('check', join(fixtures, 'discover', 'module-alias'));
+
+      expect(err).toContain(
+        'src/commands/spaced.ts:1:18: error: Invalid alias "a b" in the "spaced" command: it contains whitespace'
+      );
+      expect(err).toContain('and list each spelling as an entry of its own');
+      expect(err).toContain(
+        'src/commands/hidden.ts:1:18: error: Invalid alias "!ls" in the "hidden" command: it starts with "!"'
+      );
+      expect(process.exitCode).toBe(1);
+    });
+
+    it("should say nothing of the aliases a module declares that are valid, computed or a name string's (SIG-703)", async () => {
+      const { err } = await sigil('check', join(fixtures, 'discover', 'module-alias'));
+
+      // a valid one is warned about only for not routing, as it always was
+      expect(err).not.toContain('Invalid alias "f"');
+      expect(err).not.toContain('Invalid alias "a!b"');
+      // a value the source does not hold is the warning a module's computed alias got
+      expect(err).toMatch(
+        /src\/commands\/computed\.ts:3:\d+: warning: "alias" is not a list of strings/
+      );
+      expect(err).not.toContain('Invalid alias "a b" in the "computed"');
+      // a name string is outside the rules, and so is a module repeating its alias
+      expect(err).not.toContain('b/c');
+    });
+
+    it('should fail on an alias a walked module declares that a route name could not be (SIG-703)', async () => {
+      const { err } = await sigil('check', join(fixtures, 'discover', 'module-alias-walked'));
+
+      expect(err).toContain(
+        'src/commands/list.ts:1:18: error: Invalid alias "a,b" in the "list" command: it contains a ","'
+      );
+      expect(err).not.toContain('Invalid alias "ok"');
+      expect(err).not.toContain('Invalid alias "f"');
+      expect(process.exitCode).toBe(1);
+    });
+
     it('should list what the file describes in the tree', async () => {
       const { out } = await sigil('check', manifest, '--tree');
 

@@ -1465,6 +1465,15 @@ describe('sigil build', () => {
     expect(existsSync(join(out, 'bad-aliases.mjs'))).toBe(false);
   }, 60_000);
 
+  it('should refuse an alias a command module declares that a route name could not be, as the app does from source (SIG-703)', async () => {
+    const { err } = await sigil('build', join(fixtures, 'discover', 'module-alias'), '--out', out);
+
+    expect(err).toContain('Invalid alias "a b" in the "spaced" command: it contains whitespace');
+    expect(err).toContain('Invalid alias "!ls" in the "hidden" command');
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(join(out, 'module-alias.mjs'))).toBe(false);
+  }, 60_000);
+
   it('should build despite a placeholder property it cannot carry, and say which', async () => {
     // an inline `run`, `options`, `args` and the rest apply from source and not
     // after a build (SIG-320); until they are baked the build says so rather than

@@ -543,6 +543,14 @@ makes it testable with a fixture directory and no bundler at all.
   not in the source, and is "computed", not wrong; `!0` and `!1` are read as the
   booleans they are.
 
+  **A module's own alias is refused too, and a name string's is not (SIG-703).**
+  `factsOf()` reads the literal `alias` of a command module a placeholder or a walk
+  routes to and fails the build or the check on one `invalidAlias()` refuses, as
+  `placeholderRouting()` does for the placeholder's -- the runtime throws on it when
+  the module loads. Recorded with its limits, and with the decision that a name
+  string's aliases stay outside the rules, under SIG-703 in
+  `packages/sigil/src/parser/AGENTS.md`.
+
   **The spelling read is the one the runtime registers, which is the last.**
   SIG-430. `placeholderRouting()` took `alias` and `default` through
   `plainProperty()`, which answers with the **first** plain spelling and skips
