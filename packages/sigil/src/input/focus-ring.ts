@@ -64,23 +64,26 @@ function focusables(
     return [];
   }
 
+  // a loop, with its children pushed last to first so they pop in document order: a
+  // key can arrive before the frame that would have refused a tree this deep, and
+  // `display: none` is a subtree layout never enters, so nothing else bounds it
   const found: Element[] = [];
-  const walk = (element: Element): void => {
+  const stack: Element[] = [root];
+  for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
     if (hidesItself(element, hiddenBySheet)) {
       // a subtree that is not laid out is not one a Tab can reach: there is
       // nothing on screen to move the focus to
-      return;
+      continue;
     }
     // a negative `tabindex` is focusable and not in the ring, which is the web's
     // rule: a click or an app's `focus()` can land on it and a Tab walks past
     if (element.focusable && (element.tabIndex === undefined || element.tabIndex >= 0)) {
       found.push(element);
     }
-    for (const child of element.children) {
-      walk(child);
+    for (let i = element.children.length - 1; i >= 0; i--) {
+      stack.push(element.children[i]!);
     }
-  };
-  walk(root);
+  }
 
   // document order, and then whatever asked for a place of its own. Sorted
   // stably so that everything sharing a `tabindex` -- which is everything that
@@ -98,14 +101,14 @@ function focusables(
  */
 function documentOrder(root: Element | undefined): Map<Element, number> {
   const order = new Map<Element, number>();
-  const walk = (element: Element): void => {
+  // a loop, for the reason `focusables()` is one: this walk has no `display: none` to
+  // stop at, so it enters every subtree layout skipped
+  const stack: Element[] = root ? [root] : [];
+  for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
     order.set(element, order.size);
-    for (const child of element.children) {
-      walk(child);
+    for (let i = element.children.length - 1; i >= 0; i--) {
+      stack.push(element.children[i]!);
     }
-  };
-  if (root) {
-    walk(root);
   }
   return order;
 }
