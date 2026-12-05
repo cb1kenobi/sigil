@@ -7376,7 +7376,8 @@ holds the focus itself. `initial` is what starts focused: a number is a button, 
 position, `'body'` is the first thing in the body that takes the focus, and an
 element is that element, which has to be in the body and to take the focus itself
 (a box around a field is not the field). `dismissible: false` makes Escape do nothing, for a dialog that must be answered;
-`closeOnClickOutside: true` makes a click off the panel dismiss it. `body` is a
+`closeOnClickOutside: true` makes a click off the panel dismiss it. The press has to begin there: a drag from the
+panel released on the backdrop leaves it open. `body` is a
 string, which wraps, an element, whose focusable parts join the trap, or **a
 function that builds one**. Use the function when the body has anything reactive
 in it -- a field over a `State`, a `disabled` that reads one: a dialog is opened
@@ -8703,16 +8704,21 @@ const input = createInput({
 });
 
 input.onMouse((event) => {
-  // everything the tree did not claim
+  // everything the tree did not stop, and what it stopped with stop({ router: true })
   event.kind; // click mousedown mouseup mousemove wheel mouseenter mouseleave
   event.x; // the canvas's own cells, not the screen's
   event.y;
   event.button; // left middle right extra1..4, or undefined
   event.wheel; // up down left right, on a wheel event
   event.target; // the element hit, if any
+  event.origin; // on a click, the element the press landed on
   event.stop(); // a stopped mousedown suppresses click-to-focus
 });
 ```
+
+`event.stop({ router: true })` ends the walk of the tree and still runs these handlers, for an element that
+keeps the event from everything above it but not from a handler that reads the gesture, such as a
+selection. A stopped `mousedown` still suppresses click-to-focus.
 
 `surface` is the canvas backend, because translating a report is the backend's
 job: a report is absolute and a canvas is relative to its own top-left. Full
@@ -8804,10 +8810,9 @@ one is not, so a sparkline's block characters stay out of the clipboard — the
 
 An app that would rather not claim a key passes `{ copyOnRelease: true }`: letting go
 of a drag copies what it selected, through the same `copy()`. Only the release that ends
-a drag the driver began does -- an unshifted left press, the left release, a selection
-standing -- so a click copies nothing and neither does a stray release.
+a drag the driver began does -- an unshifted left press, then the left release -- so a click copies nothing and neither does a stray release.
 
-Four things about it that are decisions rather than gaps:
+Five things about it that are decisions rather than gaps:
 
 - **The selection is over the painted grid, not over the element tree.** The grid
   is what the user is pointing at, it handles wide characters because the cell
@@ -8832,6 +8837,16 @@ Four things about it that are decisions rather than gaps:
   highlight is reverse video, and at level 0 every attribute is dropped — so a
   piped or `NO_COLOR` run shows no highlight while `copy()` returns the same
   text. The gesture is not the drawing.
+- **A scroll under a selection clears it.** The selection is two cells, so a wheel notch,
+  a key or a dragged thumb that moves the text under them would leave the highlight
+  marking text nobody dragged over. A box that scrolls and overlaps the selection
+  drops it, which is what many terminals do when their own screen scrolls; a box that
+  does not overlap it leaves it alone. A terminal view and a text area draw their own
+  window rather than scrolling a box, and say the same when it moves. A log that follows
+  its tail therefore clears a selection over it on every append. `copyOnRelease` copies
+  what the drag last showed, so a drag that an append cut short still copies the text
+  that was highlighted before it, and further motion of that drag selects nothing: the
+  next press begins a new one.
 
 ### `sigil/app`
 

@@ -256,6 +256,35 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   every other number, an omitted one included (it reads as `0`), **including a mode that is accepted and ignored**, since a
   program that sees `2` there would assume what it set took effect. The two ANSI modes
   it implements, 4 and 20, answer the same way.
+- **A selection over a terminal view is dropped when the view moves, which `TerminalView`
+  says through `scrollTo()` (SIG-883).** The view is a `raw` that draws rows of the
+  emulator, so nothing about it scrolls and a wheel notch into history left the highlight
+  on cells that held other rows -- as did output that scrolled the live screen. The
+  renderer clears a selection on the mark `Element.scrollTo()` records, so the view hands
+  it its **place in the stream**: `emulator.scrolled - min(back, scrollbackLength)`, the
+  index of the row at the top of the view counted from the oldest row ever scrolled off.
+  One number covers every way the view moves, and the case that must not clear falls out
+  of it -- a view held back on old rows has `back` grown by exactly what scrolled off, so its
+  place does not change and a selection over it stands. It is told wherever `back` is
+  written -- the wheel, a page key, typing, a paste -- and when a frame is shown
+  (`show()`), once at construction so that the first real value is not a move from
+  `undefined`. It is not told by the change itself: a frame held by synchronized output
+  has moved nothing yet, and telling the element earlier asks for a layout whose paint
+  reads the emulator as it stands, which is the half frame the hold keeps off the
+  screen. What it costs is a layout mark for every frame that scrolls, which
+  `scrollTo()` records and a paint-only repaint did not: measured at about 0.9 ms a
+  frame over a tree of six hundred elements, against 0.15 ms.
+
+  **What it does not hear, deliberately.** `scrolled` counts rows that went into
+  history, which is the main screen with a scrollback and a region starting at the top.
+  A program that scrolls inside a region, or on the alternate screen, or with the
+  scrollback off, is _redrawing_, and the view cannot tell that from a program writing
+  new text in place; the highlight stays over the cells and the text beneath it is
+  whatever the program drew, which is the rule for any text that changes in place. A
+  full-screen program's output is not a scroll the view performed. A follower that
+  appends clears a selection over it on every line, as the renderer's rule already
+  says of a log that follows its tail. See `a selection over a terminal view` in
+  `test/components/selection-under-movement.test.ts`.
 
 ### The Kitty keyboard protocol, as the child's side of it (SIG-829, SIG-867)
 
@@ -454,6 +483,23 @@ interface rather than inventing one. They are written for the surface
   bidi characters in `emulator.test.ts` are built from code points with
   `String.fromCodePoint()`, for the rule `sources.test.ts` holds the tree to: a format
   character in source is invisible in an editor and a diff.
+- **A spawn test waits for `close`, and `exited` is not it** (SIG-886). `spawnInEmulator()`
+  holds a child's group, and the hooks it puts on the process (`exit`, `SIGHUP`,
+  `SIGINT`, `SIGTERM`), until the child's `close`. `exited` is reported earlier when a
+  grandchild held the pipes: on a grace after the child has gone. So a test that kills
+  the grandchild and ends on `exited`, or on the grandchild being gone, can finish
+  between the pipe closing and `close` being emitted, and the next test then starts with
+  the hooks still there. `should leave nothing on the process once its children have
+  gone` read that as a child that added none -- `expected [ 2, 1, 1, 1 ] to not deeply
+  equal [ 2, 1, 1, 1 ]`, once, on macOS node 24. It was the test and not the code: the
+  hooks were released a tick later, as designed, and a probe that starts the next
+  child at that moment reproduces the exact message. `afterEach` in `spawn.test.ts` now
+  awaits every tracked child's `close`, so a test starts with nothing held by an earlier
+  one, and `should keep its hooks on the process until the pipes have closed` pins the
+  rule itself with no timing in it: still held after `exited`, gone after `close`.
+  Ruled out: a leak in `hold()`/`release()` (every group is released on `close`, and
+  the second test fails if that moves to `exit`), and load (eight busy loops did not
+  produce it; the race is a few microtasks wide).
 
 ### Follow-ups, and what is deliberately not here
 

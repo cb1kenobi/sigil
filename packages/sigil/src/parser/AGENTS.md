@@ -1684,6 +1684,16 @@ reported without being one.
   and, in a built app, by `should print what the file system refused by its message
   alone` in `packages/cli/test/crashes-build.test.ts`.
 
+  The installer's road is covered end to end by `a system error out of the completion
+  installer` in `test/completion-install-error.test.ts` (SIG-884), and the way it
+  provokes one is worth knowing: not a directory where the script goes, because
+  `readOr()` reads the target at plan time and turns `EISDIR` into a `CLIError`
+  of its own, so only what the write alone can find out reaches a system error.
+  The test uses a program name whose temp file is too long (`ENAMETOOLONG` on
+  POSIX; the assertion takes any code, since Windows may answer differently), which
+  needs no mode bit and so is not skipped on the Windows jobs. The two
+  prompts are mocked, since both refuse where stdin is not a terminal.
+
 - **What this changes for every app, deliberately.** A plain `throw new Error()`
   from a `run()` that used to print `Error: message` prints a stack from source and
   one generic line built. That is the point of the ticket and the one change an

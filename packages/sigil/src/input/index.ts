@@ -481,14 +481,17 @@ export interface InputRouter {
    */
   onPaste(handler: PasteHandler): () => void;
   /**
-   * Adds a handler for a mouse event the tree did not claim.
+   * Adds a handler for a mouse event the tree did not stop, or stopped with
+   * `stop({ router: true })`.
    *
    * **After** the tree rather than before it, which is the opposite of `bind()`
    * and is the whole of what the mouse does differently. A binding goes first
    * because an app that cannot be quit is the failure that ordering prevents, and
    * nothing about the mouse has that shape -- so what is left is the useful
    * position: everything the tree did not stop, *including* the reports that
-   * landed on no element at all, which nothing in the tree can see.
+   * landed on no element at all, which nothing in the tree can see. What an
+   * element stopped with `event.stop({ router: true })` is heard here too, and
+   * `event.stopped` reads `true` for it; a plain `stop()` is not.
    *
    * It sees every kind, `mouseenter` and `mouseleave` included, and stopping one
    * of those stops the rest of that enter or leave sequence. Stopping a
