@@ -606,9 +606,21 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
     }
     // a press inside the panel is left to bubble, because stopping it would
     // suppress click-to-focus -- the default action a button is focused by.
-    // Everything else ends here, so the root and the router's own handlers see
-    // none of it
+    // Everything else ends here, so the root sees none of it
     if (!onBackdrop && event.kind === 'mousedown') {
+      return;
+    }
+    // except that the drag and the release of a press that began in the panel are
+    // still the router's to hear, because that is where a selection reads them. A
+    // press captures the pointer, so a move or a release whose target is not the
+    // backdrop is, in the ordinary case, one that began inside the panel; one that began on the backdrop
+    // has the backdrop as its target and is stopped outright
+    if (
+      !onBackdrop &&
+      event.button === 'left' &&
+      (event.kind === 'mousemove' || event.kind === 'mouseup')
+    ) {
+      event.stop({ router: true });
       return;
     }
     event.stop();

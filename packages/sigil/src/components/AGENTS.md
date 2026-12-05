@@ -11926,7 +11926,11 @@ tooltip were split off as SIG-213 and SIG-214 and are not here.
   came from inside the panel, which is left to bubble because stopping it
   suppresses click-to-focus and a button is focused by being pressed. What leaks
   is that: the press bubbles to the root and to the router's own `onMouse`
-  handlers. Narrower than the keys, recorded rather than closed.
+  handlers. Narrower than the keys, recorded rather than closed. The drag and the
+  release of a left press that began in the panel are stopped for the tree and
+  heard by the router (`event.stop({ router: true })`), so a selection can
+  copy a dialog's text and the root still hears nothing of them (SIG-876; the
+  reasoning is under "Selection and the clipboard" in `src/input/AGENTS.md`).
 - **What a function binding registered _before_ the dialog still sees, and that is
   the Ctrl-C rule rather than a gap.** Bindings run in registration order and a
   later one cannot go first. An app's quit binding is made at startup and sees

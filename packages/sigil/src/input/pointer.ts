@@ -69,8 +69,15 @@ export interface MouseEvent {
   /** Alt, which xterm calls meta and reports in the same bit. */
   readonly meta: boolean;
   readonly shift: boolean;
-  /** Stops the event reaching anything further. */
-  stop(): void;
+  /**
+   * Stops the event reaching anything further.
+   *
+   * `{ router: true }` stops the walk of the tree and nothing else: the router's own
+   * `onMouse()` handlers still hear it, as they hear an event the tree did not claim.
+   * It is for an element that ends an event for everything above it and still has the
+   * gesture it belongs to heard -- a modal's drag, which a selection reads.
+   */
+  stop(options?: { router?: boolean }): void;
   readonly stopped: boolean;
   /**
    * The element the event was dispatched to, which does not change.
@@ -284,6 +291,10 @@ export function createPointer(context: PointerContext): Pointer {
     router = true
   ): boolean {
     let stopped = false;
+    /** Whether the stop left the router's handlers to hear the event. */
+    let routed = false;
+    /** Whether a router handler stopped it, which is the one that ends the router's walk. */
+    let routerStopped = false;
     let current: Element | undefined = target;
 
     const event: MouseEvent = {
@@ -295,7 +306,12 @@ export function createPointer(context: PointerContext): Pointer {
       kind,
       meta: detail.meta,
       shift: detail.shift,
-      stop(): void {
+      stop(options): void {
+        if (current === undefined) {
+          routerStopped = true;
+        } else if (options?.router === true && !stopped) {
+          routed = true;
+        }
         stopped = true;
       },
       get stopped() {
@@ -311,12 +327,16 @@ export function createPointer(context: PointerContext): Pointer {
       current = element;
       element.onMouse?.(event);
       if (stopped) {
-        return true;
+        break;
       }
     }
 
+    if (stopped && !routed) {
+      return true;
+    }
+
     if (!router) {
-      return false;
+      return stopped;
     }
 
     // past the tree, so the event is not at an element any more
@@ -329,12 +349,12 @@ export function createPointer(context: PointerContext): Pointer {
         continue;
       }
       handler(event);
-      if (stopped) {
+      if (routerStopped) {
         return true;
       }
     }
 
-    return false;
+    return stopped;
   }
 
   /** Target then ancestors, which is every kind but enter and leave. */
