@@ -23,6 +23,8 @@ ship beside it, and every section below links to them:
 - [docs/full-screen-apps.md](../../docs/full-screen-apps.md): a full-screen app,
   in JSX and in the `ui` tag.
 - [docs/testing.md](../../docs/testing.md): the test helpers, with recipes.
+- [docs/errors.md](../../docs/errors.md): the codes on the errors sigil raises
+  when signals or the renderer are misused, and how to fix each.
 - [docs/telemetry.md](../../docs/telemetry.md): usage telemetry from the
   `afterRun` and `beforeError` hooks.
 - [docs/agent-friendly.md](../../docs/agent-friendly.md): making a CLI safe for
@@ -202,6 +204,11 @@ not "fix" them. The full list is
   source `main()` prints the stack, and a built app prints one generic line, so a
   plain `Error` you meant as a message is hidden once built. `settings.crashes`
   (`'stack'` or `'message'`, or `"crashes"` in `sigil.json`) overrides which.
+- **An error that starts with `[SIGIL_…]` is yours to fix, not the user's.** It
+  is sigil saying an app misused its signals or its renderer, with a `code` on
+  the error and the section that explains it in
+  [docs/errors.md](../../docs/errors.md). Read that section before changing code
+  around the error. A `CLIError` never carries one.
 - **Never call `process.exit()`.** sigil sets `process.exitCode` so buffered
   output still flushes; do the same.
 - **Write messages for the person running the CLI.** They are all the user

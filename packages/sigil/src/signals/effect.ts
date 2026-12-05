@@ -1,3 +1,4 @@
+import { diagnostic } from '../util/diagnostic.js';
 import { errorMessage } from '../util/error-message.js';
 import { Computed, effectBody, outsideNotify, untrack, Watcher } from './graph.js';
 import { refuseAsync } from './raise.js';
@@ -381,7 +382,9 @@ export function createEffects(): Effects {
         // an in-scope one is, so the chain stops here rather than at whichever
         // scope happens to run out of patience first
         deliver(
-          new Error(
+          diagnostic(
+            Error,
+            'SIGIL_EFFECTS_UNSETTLED',
             `Effects did not settle after ${MAX_CHAIN} chained flushes, which usually means two scopes write what the other reads`
           )
         );
@@ -461,7 +464,9 @@ export function createEffects(): Effects {
       }
     }
     deliver(
-      new Error(
+      diagnostic(
+        Error,
+        'SIGIL_EFFECTS_UNSETTLED',
         `Effects did not settle after ${MAX_PASSES} passes, which usually means two of them write what the other reads`
       )
     );

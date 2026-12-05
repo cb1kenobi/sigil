@@ -64,6 +64,18 @@ describe('the guides', () => {
     assert.equal(guide('parser')?.sections.length, 18);
   });
 
+  it('should anchor each error code at the code in lower case, which is what an error message links to', () => {
+    // `packages/sigil/src/util/diagnostic.ts` writes `#` and the lower-cased code
+    // into every coded error, and `_` is kept by this site's slug as it is by GitHub's
+    const sections = guide('errors')?.sections ?? [];
+
+    assert.ok(sections.length > 1);
+    for (const section of sections) {
+      assert.match(section.text, /^SIGIL_[A-Z]+(?:_[A-Z]+)*$/u);
+      assert.equal(section.id, section.text.toLowerCase());
+    }
+  });
+
   it('should have a description that is the first sentence and not a cut-off one', () => {
     assert.match(guide('getting-started')?.description ?? '', /^This guide builds a small CLI/);
     assert.match(guide('parser')?.description ?? '', /^The parser is a multi-pass/);

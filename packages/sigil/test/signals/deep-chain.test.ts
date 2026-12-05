@@ -280,7 +280,10 @@ describe('a deep computed chain', () => {
       first = err;
     }
     expect(first).toBeInstanceOf(RangeError);
-    expect((first as Error).message).toMatch(/^Computed chain too deep/);
+    expect((first as Error).message).toMatch(
+      /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/
+    );
+    expect((first as Error & { code?: string }).code).toBe('SIGIL_COMPUTED_TOO_DEEP');
     expect((first as Error).cause).toBeInstanceOf(RangeError);
 
     // a second read is a fresh attempt rather than the cached error handed back
@@ -290,7 +293,9 @@ describe('a deep computed chain', () => {
     } catch (err) {
       second = err;
     }
-    expect((second as Error).message).toMatch(/^Computed chain too deep/);
+    expect((second as Error).message).toMatch(
+      /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/
+    );
     expect(second).not.toBe(first);
 
     // and the same chain read from the bottom up is perfectly readable
@@ -338,7 +343,9 @@ describe('a deep computed chain', () => {
 
     expect(runs).toBe(2);
     expect(errors).toHaveLength(1);
-    expect((errors[0] as Error).message).toMatch(/^Computed chain too deep/);
+    expect((errors[0] as Error).message).toMatch(
+      /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/
+    );
 
     for (const link of links) {
       link.get();
@@ -374,7 +381,7 @@ describe('a deep computed chain', () => {
     }
     own.flush();
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^Computed chain too deep/);
+    expect(errors[0]).toMatch(/^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/);
 
     // the effect kept its edge, so the next write that reaches it once the
     // chain is readable runs it again
@@ -611,7 +618,9 @@ describe('a deep computed chain', () => {
       }
     });
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatch(/^Computed chain too deep.*outside any computed or effect$/);
+    expect(seen[0]).toMatch(
+      /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep.*outside any computed or effect\nSee /
+    );
 
     for (let i = 0; i < DEEP; i += 500) {
       links[i].get();

@@ -74,6 +74,8 @@ import { type Cascade, parseStylesheet, type Stylesheet } from '../style/index.j
 import { type Terminal, terminal as defaultTerminal } from '../terminal/index.js';
 import { parseTheme, themedCascade } from '../theme/index.js';
 import { CLIError } from '../util/cli-error.js';
+import { diagnostic } from '../util/diagnostic.js';
+import { escapeControls } from '../util/escape-controls.js';
 import { assertExitCode } from '../util/exit-code.js';
 import { sleepSync } from '../util/sleep-sync.js';
 import { trimTrailingNewlines } from '../util/trim-trailing-newlines.js';
@@ -414,8 +416,10 @@ function readTheme(theme: Stylesheet | string | undefined): Stylesheet | undefin
     return parseTheme(theme);
   }
   if (theme !== undefined && theme.origin !== 'theme') {
-    throw new Error(
-      `A theme must be a stylesheet at origin "theme", and this one is at "${theme.origin}": make it with parseTheme(css), or hand over the source text`
+    throw diagnostic(
+      Error,
+      'SIGIL_THEME_ORIGIN',
+      `A theme must be a stylesheet at origin "theme", and this one is at "${escapeControls(theme.origin)}": make it with parseTheme(css), or hand over the source text`
     );
   }
   return theme;
@@ -535,7 +539,11 @@ export const AppContext: Context<App | undefined> = createContext<App | undefine
 export function useApp(): App {
   const app = useContext(AppContext);
   if (app === undefined) {
-    throw new Error('useApp() was called outside runApp(): read it in a component body under one');
+    throw diagnostic(
+      Error,
+      'SIGIL_USE_APP_OUTSIDE_APP',
+      'useApp() was called outside runApp(): read it in a component body under one'
+    );
   }
   return app;
 }
@@ -995,7 +1003,9 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
   const app: App = {
     get cascade(): Cascade {
       if (cascade === undefined) {
-        throw new Error(
+        throw diagnostic(
+          Error,
+          'SIGIL_APP_CASCADE_UNAVAILABLE',
           interactive
             ? 'App.cascade is not there before the app has built it'
             : 'App.cascade is not there because runApp() refused to start without a terminal'
@@ -1032,7 +1042,9 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
       // was given, and that is the answer, not a complaint about the option
       const sheets = app.cascade;
       if (opts.cascade !== undefined) {
-        throw new Error(
+        throw diagnostic(
+          Error,
+          'SIGIL_THEME_CASCADE_OPTION',
           'App.setTheme() cannot swap the theme of a cascade passed as the cascade option: the app did not build it and cannot know which of its sheets is the theme. Use app.cascade.replace(old, next) instead'
         );
       }
@@ -1047,7 +1059,9 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
         return;
       }
       if (sheet !== undefined && sheets.sheets.includes(sheet)) {
-        throw new Error(
+        throw diagnostic(
+          Error,
+          'SIGIL_SHEET_TWO_ROLES',
           'App.setTheme() was given a stylesheet the cascade already holds as another sheet: a sheet is one theme or one app sheet, because the cascade finds it by identity and would swap both'
         );
       }
@@ -1066,7 +1080,9 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
     get view(): Renderer {
       const renderer = view ?? building;
       if (renderer === undefined) {
-        throw new Error(
+        throw diagnostic(
+          Error,
+          'SIGIL_APP_VIEW_UNAVAILABLE',
           !interactive
             ? 'App.view is not there because runApp() refused to start without a terminal'
             : failedToStart
@@ -1210,7 +1226,9 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
       // one sheet, one job: a cascade finds a sheet by identity, so the same
       // object as the theme and as an app sheet would be swapped out of both
       if (themeSheet !== undefined && opts.sheets?.includes(themeSheet)) {
-        throw new Error(
+        throw diagnostic(
+          Error,
+          'SIGIL_SHEET_TWO_ROLES',
           'runApp() was given the same stylesheet as the theme and as one of sheets: a sheet is one or the other, because setTheme() swaps it by identity'
         );
       }

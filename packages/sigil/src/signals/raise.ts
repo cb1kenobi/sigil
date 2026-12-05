@@ -1,12 +1,14 @@
 /**
  * Two refusals the reactive layer and everything built on it make the same way.
  *
- * A module of its own, importing nothing, because one reader sits on a graph
+ * A module of its own, importing nothing but the error helper, because one reader sits on a graph
  * that has no signals in it: `element/focus.ts` is imported by the element tree,
  * and reaching this through `graph.ts` would put the whole signals graph behind
  * `@ttylabs/sigil/element` for six lines. Internal: neither is re-exported from
  * `index.ts`.
  */
+
+import { diagnostic } from '../util/diagnostic.js';
 
 /**
  * Rethrows what a walk collected, having finished the walk first: nothing for
@@ -47,7 +49,9 @@ export function refuseAsync(returned: unknown): void {
     typeof returned === 'object' &&
     typeof (returned as { then?: unknown }).then === 'function'
   ) {
-    throw new TypeError(
+    throw diagnostic(
+      TypeError,
+      'SIGIL_ASYNC_EFFECT',
       'An effect may not be async: tracking stops at the first await, so nothing read after it is a dependency'
     );
   }

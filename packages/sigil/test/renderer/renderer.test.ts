@@ -3572,9 +3572,13 @@ describe('cleanups inside an effect body', () => {
     createRoot((d) => {
       dispose = d;
       expect(() => createEffect(body)).toThrow(
-        new TypeError(
-          'An effect may not be async: tracking stops at the first await, so nothing read after it is a dependency'
-        )
+        expect.objectContaining({
+          name: 'TypeError',
+          code: 'SIGIL_ASYNC_EFFECT',
+          message: expect.stringContaining(
+            'An effect may not be async: tracking stops at the first await, so nothing read after it is a dependency'
+          ),
+        })
       );
     }, effects.effect);
     expect(cleanups).toBe(1);
@@ -3607,7 +3611,7 @@ describe('cleanups inside an effect body', () => {
     expect(cleanups).toBe(2);
     expect(thrown).toHaveLength(1);
     expect(thrown[0]).toBeInstanceOf(TypeError);
-    expect((thrown[0] as Error).message).toBe(
+    expect((thrown[0] as Error).message).toContain(
       'An effect may not be async: tracking stops at the first await, so nothing read after it is a dependency'
     );
 

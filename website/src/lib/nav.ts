@@ -95,6 +95,7 @@ export const GUIDE_SLUGS = [
   'testing',
   'telemetry',
   'agent-friendly',
+  'errors',
   'parser',
 ] as const;
 

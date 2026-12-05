@@ -167,7 +167,13 @@ export function parseEasing(input: string): Easing {
   }
 
   if (Object.hasOwn(NAMED, text)) {
-    return intern({ kind: 'cubic', points: NAMED[text], source: text });
+    // the tuple is frozen with the easing: `Object.freeze` is shallow, and the
+    // table's own arrays are shared by every style that names the curve
+    return intern({
+      kind: 'cubic',
+      points: Object.freeze([...NAMED[text]!]) as never,
+      source: text,
+    });
   }
 
   const steps = STEPS.exec(text);
