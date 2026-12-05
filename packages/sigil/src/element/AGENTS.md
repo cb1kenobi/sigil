@@ -543,8 +543,9 @@ the entry it belongs to.
   moves nothing, because answering every update would clear a selection on each tick of
   anything on screen. A component calls `moved()` where a person would say the text
   _scrolled_ -- a window sliding over something longer, a column kept by hand -- and says
-  nothing where it merely _redrew_. The `TextArea` rule that a line added or removed is an
-  edit and not a scroll is this rule.
+  nothing where it merely _redrew_. A `TextArea` follows it: an edit that leaves the view where
+  it was is silent, and one that moves the view -- Enter on the bottom row of a fixed-height
+  area -- is a move.
 
   **`carried` is the opposite claim, for the one case the mark over-reports.** A pager that
   drops its first rows and scrolls up by as many leaves every cell showing the text it showed,

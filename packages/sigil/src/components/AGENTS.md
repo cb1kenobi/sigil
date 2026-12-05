@@ -16806,7 +16806,9 @@ was reached, the measurements and the sabotage pass are in
     to keep the reader's place, which cleared a selection over text that stayed put: that
     `goTo()` is `carried` (the one caller of `scrollTo(..., { carried: true })`), and where
     the reader's own rows were among those dropped -- the offset runs into the top and the
-    text under the cells is different -- it says `moved()` instead. Pinned in
+    text under the cells is different -- it says `moved()` instead. A following pager with a filter that hides the appended line still says it
+    when `trim()` drops a shown one, so a selection over text that did not move is cleared
+    there: the safe side, and what the box's own re-anchor did before. Pinned in
     `test/components/selection-under-movement.test.ts`, each with the sabotage that fails
     it. `MarkdownViewer` has no sideways scroll and was not touched.
   - **A list that swaps its rows in place does not clear**, and that is the rule rather than a

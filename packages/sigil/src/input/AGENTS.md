@@ -2491,8 +2491,9 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   is given, instead of reading the old anchor, **in the mode of the selection that was
   dropped** (SIG-887): a block stays a block, whether a scroll or a resize took it. The mode
   is read off the dropped `Selection` at the moment the driver notices (`reconcile()` still
-  has it as `shown`), kept as `dropped`, and cleared by whatever puts a gesture of its own
-  down -- `begin()`, `clear()` and a left press -- so it cannot reach a selection it was not
+  has it as `shown`), kept as `dropped`, and cleared by `clear()` and a left press, the two ways to
+  have neither a selection nor an anchor without a drop to be noticed (anything else that puts
+  a selection up replaces it on the next drop) -- so it cannot reach a selection it was not
   the mode of. It was linear before, which dropped a block selection to a linear one under the
   keyboard's hands for no reason anyone recorded. One after a selection that was **not**
   dropped is unchanged. Shift-arrow starts from
@@ -2521,8 +2522,8 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   clearing there would undo it, and the driver cannot tell that release from a lone one,
   because both are a release after a drop with a press behind it. What does tell them apart
   is a report that the button is **up**: motion with nothing held (`button` undefined, which
-  `MouseOptions.motion` turns on and `1002` does not report) ends the press and forgets
-  what was kept, so the lone release after it copies nothing. Under the default tracking
+  `MouseOptions.motion` turns on and `1002` does not report) ends the press, so the lone
+  release after it copies nothing (`kept` is reset by the next left press and by `clear()`). Under the default tracking
   there is no such report, so the limit stands there: the next left press resets it, and the
   release that is lost is the text area's own. Pinned both ways in
   `test/renderer/selection.test.ts`. A resize ends the gesture and
