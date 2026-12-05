@@ -12,12 +12,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 const running: EmulatorChild[] = [];
 
 /** What each child in `running` resolves when its `close` has been emitted, which is when its hooks on the process are let go. */
-const closed = new Map<EmulatorChild, Promise<void>>();
+const closes = new Map<EmulatorChild, Promise<void>>();
 
 /** Holds a child to be ended, and to be waited for, once its test is over. */
 function track(child: EmulatorChild): void {
   running.push(child);
-  closed.set(child, new Promise((resolve) => child.process.once('close', () => resolve())));
+  closes.set(child, new Promise((resolve) => child.process.once('close', () => resolve())));
 }
 
 afterEach(async () => {
@@ -28,9 +28,9 @@ afterEach(async () => {
   // `exited` can be reported before `close`, when a grandchild held the pipes, and the hooks
   // on the process are let go on `close`: a test that began before that would find them
   // already there and see a child add none (SIG-886)
-  await Promise.all(children.map((child) => closed.get(child)));
+  await Promise.all(children.map((child) => closes.get(child)));
   for (const child of children) {
-    closed.delete(child);
+    closes.delete(child);
   }
 });
 
@@ -334,9 +334,11 @@ describe.skipIf(process.platform === 'win32')(
         expect((await child.exited).code).toBe(0);
         expect(events.map((event) => process.listenerCount(event))).not.toEqual(before);
       } finally {
-        process.kill(grandchild, 'SIGKILL');
+        if (alive(grandchild)) {
+          process.kill(grandchild, 'SIGKILL');
+        }
       }
-      await closed.get(child);
+      await closes.get(child);
 
       expect(events.map((event) => process.listenerCount(event))).toEqual(before);
     });
