@@ -1,6 +1,12 @@
 import * as jsx from '../src/root.tsx';
 import * as tag from '../src/root.ui.ts';
-import { appOptions, type Environment, EnvironmentContext, HELP_MAX_WIDTH } from '../src/shell.ts';
+import {
+  appOptions,
+  type Environment,
+  EnvironmentContext,
+  HELP_MAX_HEIGHT,
+  HELP_MAX_WIDTH,
+} from '../src/shell.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
 import { createHistory } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
@@ -327,8 +333,8 @@ for (const [syntax, root] of [
       };
 
       /** Opens it on `compute instances create`, which has a usage line that is 54 cells long. */
-      const open = async (columns: number): Promise<Mounted> => {
-        const shell = await mount(root, { columns, rows: 30 });
+      const open = async (columns: number, rows = 30): Promise<Mounted> => {
+        const shell = await mount(root, { columns, rows });
         await shell.type('compute instances create ');
         await shell.until((s) => pane(s.split('\n')).includes('compute instances'), 'the pane');
         await shell.press('\u001bOP');
@@ -364,6 +370,33 @@ for (const [syntax, root] of [
         const shell = await open(HELP_MAX_WIDTH + 60);
 
         expect(dialogWidth(shell.rows())).toBe(HELP_MAX_WIDTH);
+      });
+
+      /** How tall the dialog is, read off its borders: the row that says `help:` is the second. */
+      const dialogHeight = (rows: readonly string[]): number => {
+        const title = rows.findIndex((row) => row.includes('help: compute'));
+        const bottom = rows.findIndex((row, i) => i > title && /[╰+][─-]*[╯+]/.test(row));
+        return bottom - title + 2;
+      };
+
+      for (const rows of [16, 24]) {
+        it(`should fit a terminal of ${rows} rows, with its Close button on the screen`, async () => {
+          const shell = await open(80, rows);
+
+          expect(dialogHeight(shell.rows())).toBe(rows);
+          expect(shell.rows()[rows - 2]).toContain('Close');
+        });
+      }
+
+      it('should use more rows on a taller terminal, up to the most it is drawn', async () => {
+        const short = dialogHeight((await open(80, 24)).rows());
+        const tall = dialogHeight((await open(80, 34)).rows());
+        const taller = dialogHeight((await open(80, 34 + 40)).rows());
+
+        expect(tall).toBeGreaterThan(short);
+        expect(tall).toBe(34);
+        // the dialog is the scroll box and five rows of its own
+        expect(taller).toBe(HELP_MAX_HEIGHT + 5);
       });
     });
 
