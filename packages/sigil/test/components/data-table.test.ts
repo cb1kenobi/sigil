@@ -21,6 +21,7 @@ import {
   renderToLines,
   renderToString,
   resolveStyles,
+  text,
 } from '../../src/element/index.js';
 import {
   createInput,
@@ -1772,5 +1773,25 @@ describe('a table under a real router', () => {
       renderToString(footer, { cascade: themedCascade(), colorLevel: 0, width: 80 })
     ).toContain('1/2/3/4 sort');
     input.stop();
+  });
+});
+
+describe('a table in a column too short for it (SIG-893)', () => {
+  it('should keep the room its heading takes, rather than draw it over what is below', () => {
+    // the host says no `min-height: 0`, so a column that is out of room pushes what
+    // is below down instead of squeezing the table to nothing under its own heading
+    const host = procs({ props: {} });
+    const below = text('below', { 'flex-shrink': 0 });
+    const root = box({ 'flex-direction': 'column', width: 48 }, host, below);
+    const lines = renderToLines(root, {
+      cascade: themedCascade(),
+      colorLevel: 0,
+      height: 1,
+      width: 48,
+    });
+
+    expect(host.box?.height).toBeGreaterThanOrEqual(1);
+    expect(below.box?.y).toBe(host.box?.height);
+    expect(strip(lines[0] ?? '')).toContain('PID');
   });
 });

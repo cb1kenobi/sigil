@@ -8235,6 +8235,13 @@ offset, and `resync()`, which re-windows a `rows` list against its `count` now:
 the offset and the viewport's size each have a writer the box hears, and the
 count is the one number only you can say moved.
 
+A scroll box built from `children` is as tall as what is in it, and scrolls. So a windowed
+list -- `ListView`, `DataTable`, `DiffView` or a pager -- placed in its `children` is laid
+out at its full height and builds every row, which is the cost it exists to avoid: a
+5,000-row list is about 25,000 elements instead of about sixty. Give the list a
+`height` of its own, as you would in CSS (`props: { height: 10 }`), or let the list be the
+scrolling box rather than nesting it; `rows` is the box's own window for the same job.
+
 `tail: true` keeps a scroll box on its newest end, which is what a transcript, a log or a
 chat wants, and it works for `children` as well as for `rows`: while the box is at the
 bottom, content that grows keeps the bottom in view, scrolling up pauses it so what

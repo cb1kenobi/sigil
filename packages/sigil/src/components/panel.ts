@@ -194,12 +194,31 @@ export function Panel(props: PanelProps = {}, ...children: Element[]): Element {
    * for after the layout and not before it.
    */
   const place = (): boolean => {
-    const width = host.box?.width ?? 0;
-    if (width <= 0) {
+    // not laid out yet: there is nothing to fit to. A box laid out at no width is a
+    // width too, and fits to nothing -- the labels it had are not left to draw outside it
+    if (host.box === undefined) {
       return false;
     }
-    const top: BorderFit = fitBorder(width, said.title, said.annotation, align);
-    const bottom: BorderFit = fitBorder(width, said.footer, said.footerAnnotation, 'left');
+    const width = host.box.width;
+    // a label is set into a border row, and the labels are out of flow with insets that
+    // resolve against the box, so one was drawn whether or not the box had the row: a
+    // panel with no rows drew its title over whatever the layout put at that row, and
+    // one with a single row drew its footer onto the row below. The top border is the
+    // one row there is at one row, which is what the engine draws and what a pane of
+    // one row shows its title on; the bottom one is a second row (SIG-893)
+    const rows = host.box?.height ?? 0;
+    const top: BorderFit = fitBorder(
+      width,
+      rows >= 1 ? said.title : '',
+      rows >= 1 ? said.annotation : '',
+      align
+    );
+    const bottom: BorderFit = fitBorder(
+      width,
+      rows >= 2 ? said.footer : '',
+      rows >= 2 ? said.footerAnnotation : '',
+      'left'
+    );
     // not `||`, which would stop at the first label that changed
     let changed = draw(elements.title, top.start);
     changed = draw(elements.annotation, top.end) || changed;

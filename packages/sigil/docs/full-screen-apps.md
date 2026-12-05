@@ -367,6 +367,12 @@ Up, Page Down, Home and End move the cursor, and Enter calls `onActivate(key,
 item)`. The cursor holds a key rather than a position, so it stays on its row
 when new data arrives in another order.
 
+A list needs a height to build only the rows in view: give it one, or put it in a
+layout that does. Placed inside a `ScrollBox`'s `children` with none, it is as tall as
+all its rows and builds every one, because the box scrolls what is in it rather than
+squeezing it. `props: { height: 10 }` on the list is the fix, and the list scrolls
+itself.
+
 A list can also follow its newest row, the way `tail -f` does. Pass `tail`, and
 every change of the items moves the cursor to the last row. Moving off the last
 row stops following, and so does scrolling it out of view, so a reader is not

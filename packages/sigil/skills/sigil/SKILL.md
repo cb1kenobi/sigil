@@ -359,7 +359,9 @@ habits that break here come from React and Ink:
   `app.setTheme()`.
 - **Use the shipped views for data**: `ListView`, `TreeListView`, `DataTable`,
   `DiffView`, `Treemap`, `Panel`, `confirmModal()`, `showToast()`, each from its
-  own subpath. The list, tree and table build only the rows in view. See
+  own subpath. The list, tree and table build only the rows in view -- but only in a
+  layout that bounds their height, so give a list placed inside a `ScrollBox`'s
+  `children` a `height`, or it is laid out whole. See
   [Lists, trees and other views](../../docs/full-screen-apps.md#lists-trees-and-other-views)
   and [Which example to read](../../docs/full-screen-apps.md#which-example-to-read).
 - **Cells you paint yourself** go in a `trackedRaw()` from
