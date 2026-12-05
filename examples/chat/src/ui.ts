@@ -13,6 +13,7 @@ import { appOptions } from './chat.ts';
 import { App, stylesheet } from './root.ui.ts';
 import { main } from '@ttylabs/sigil';
 import { runApp } from '@ttylabs/sigil/app';
+import { enableSelection } from '@ttylabs/sigil/renderer';
 import { readFileSync } from 'node:fs';
 
 await main({
@@ -22,8 +23,24 @@ await main({
     version: (): string =>
       JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version,
 
-    async run(): Promise<void> {
-      process.exitCode = await runApp(App, { ...appOptions, sheets: [stylesheet] }).exited;
+    options: {
+      '--mouse':
+        'Scroll the conversation with the wheel and copy with a drag over OSC 52, in place of the terminal selecting text',
+    },
+
+    async run({ argv }: { argv: { mouse: boolean } }): Promise<void> {
+      const app = runApp(App, {
+        ...appOptions,
+        mouse: argv.mouse,
+        sheets: [stylesheet],
+      });
+      // `app.input` is what a refusal to start does not have, and the renderer does not exist
+      // until `runApp()` has returned. A drag selects and letting go copies, over OSC 52: every key
+      // is the line editor's or the quit, so release is the trigger
+      if (argv.mouse && app.input !== undefined) {
+        enableSelection(app.view, app.input, { copyOnRelease: true, keys: false });
+      }
+      process.exitCode = await app.exited;
     },
   },
 });

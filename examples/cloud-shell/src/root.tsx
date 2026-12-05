@@ -92,7 +92,7 @@ function EntryView(props: { entry: Entry; prompt: string }): Element {
 function Pane(props: { help: Help }): Element {
   const pane = paneOf(props.help);
   return (
-    <box class="pane">
+    <box class="pane" selectable={false}>
       {pane.usage === undefined ? (
         <text class="sigil-muted">{START_HINT}</text>
       ) : (
@@ -160,7 +160,7 @@ export function App(): Element {
 
   const root = (
     <box class="app">
-      <box class="header">
+      <box class="header" selectable={false}>
         <text class="brand sigil-accent">cloud-shell</text>
         <text class="sigil-muted">a simulated cloud: nothing here is real</text>
       </box>

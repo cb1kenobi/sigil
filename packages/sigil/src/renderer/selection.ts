@@ -31,7 +31,7 @@ export type BlockModifier = 'alt' | 'ctrl' | 'none';
 
 /**
  * What `enableSelection()` takes: which modifier makes a drag rectangular, whether to bind keys,
- * and the clipboard options.
+ * the clipboard options, and whether letting go of a drag copies it.
  */
 export interface SelectionOptions {
   /**
@@ -49,6 +49,24 @@ export interface SelectionOptions {
   block?: BlockModifier;
   /** What `copy()` passes through to the clipboard. */
   clipboard?: ClipboardOptions;
+  /**
+   * Whether letting go of a drag copies what it selected, over OSC 52. Off by default.
+   *
+   * Only the release that ends a drag **this driver began** copies: an unshifted left press,
+   * then the left release, with a selection standing. A click selects nothing and so copies
+   * nothing, and a release with no such press behind it -- shift let go mid-click, a press
+   * the terminal kept or that landed outside the window -- copies nothing either, because
+   * the selection it would read is one an earlier gesture left and not one this one made. It
+   * goes through `copy()`, so `clipboard` applies and so does every caveat there:
+   * there is no reply to an OSC 52.
+   *
+   * Release is the one trigger an app can claim without taking a key. Ctrl-C is the abort,
+   * Ctrl-Shift-C reaches the app as the same byte without the Kitty protocol, and a chord an
+   * app picks is one its own editor may already read; a terminal's own "copy on select" is
+   * also release, so there is nothing to learn. An app that wants a key leaves this off and
+   * calls `copy()` from a binding.
+   */
+  copyOnRelease?: boolean;
   /**
    * Whether shift and an arrow key extend the selection. On by default.
    *
@@ -153,7 +171,7 @@ function wantsBlock(event: MouseEvent, modifier: BlockModifier): boolean {
  *
  * @param view - The renderer, which holds the selection and paints it.
  * @param input - The router. Mouse tracking has to be on for a drag to arrive.
- * @param opts - The block modifier, the keyboard, and the clipboard options.
+ * @param opts - The block modifier, the keyboard, the clipboard options, and `copyOnRelease`.
  * @returns The handle.
  */
 export function enableSelection(
@@ -163,6 +181,15 @@ export function enableSelection(
 ): SelectionHandle {
   const block = opts.block ?? 'alt';
   const clipboard = opts.clipboard;
+  const copyOnRelease = opts.copyOnRelease === true;
+
+  /**
+   * Whether an unshifted left press is down, for `copyOnRelease`.
+   *
+   * Not `anchor`, which is left standing after a release so that `extend()` has a mode to
+   * read, and so cannot say whether a button is down.
+   */
+  let pressed = false;
 
   /** Where the current gesture started, and in which mode. */
   let anchor: { mode: SelectionMode; x: number; y: number } | undefined;
@@ -214,6 +241,22 @@ export function enableSelection(
   };
 
   const offMouse = input.onMouse((event) => {
+    // both ends of a press are read before the shift test below, whatever it says. A release
+    // that shift was held for ends the press all the same, and a press that shift was held
+    // for is not one of ours and ends whatever press was still standing: left set, either
+    // would make the next lone release copy what an earlier gesture selected
+    if (event.kind === 'mousedown' && event.button === 'left') {
+      pressed = !event.shift;
+    }
+    if (event.kind === 'mouseup' && event.button === 'left') {
+      const ended = pressed;
+      pressed = false;
+      if (copyOnRelease && ended && !event.shift) {
+        handle.copy();
+      }
+      return;
+    }
+
     // shift is left alone, deliberately. Where a terminal honours it as the
     // override this never sees the report at all; where it forwards one with the
     // shift bit set, acting on it would put a selection of ours underneath the
@@ -260,6 +303,8 @@ export function enableSelection(
    */
   const offResize = input.onResize(() => {
     anchor = undefined;
+    // the same gesture, ended in the same place
+    pressed = false;
   });
 
   const offKeys =

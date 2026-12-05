@@ -64,7 +64,7 @@ export function App(): Element {
   />`;
 
   const root = ui`<box class="app">
-    <box class="header">
+    <box class="header" selectable=${false}>
       <text class="brand sigil-accent">chat</text>
       <text class="sigil-muted">${() => chat.model.get()}</text>
       <text class="sigil-muted">${() => (chat.following.get() ? '' : 'scrolled up: PageDown follows')}</text>

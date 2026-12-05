@@ -11,14 +11,35 @@ import { appOptions } from './chat.ts';
 //
 // `appOptions` is `quitKey: false`: `q` is a letter in a message, and leaving is
 // `/exit`, or Ctrl-D on an empty line.
+//
+// The mouse is off, as the log browser's is: a terminal that reports the mouse stops
+// selecting text, and a conversation is text somebody copies out of. `--mouse` turns it on, for the
+// wheel, and a drag then selects and copies in the terminal's place (SIG-856).
 import { App, stylesheet } from './root.tsx';
 import { runApp } from '@ttylabs/sigil/app';
+import { enableSelection } from '@ttylabs/sigil/renderer';
 
 export default {
   name: 'chat',
   desc: 'A chat interface, over a simulated assistant',
 
-  async run(): Promise<void> {
-    process.exitCode = await runApp(App, { ...appOptions, sheets: [stylesheet] }).exited;
+  options: {
+    '--mouse':
+      'Scroll the conversation with the wheel and copy with a drag over OSC 52, in place of the terminal selecting text',
+  },
+
+  async run({ argv }: { argv: { mouse: boolean } }): Promise<void> {
+    const app = runApp(App, {
+      ...appOptions,
+      mouse: argv.mouse,
+      sheets: [stylesheet],
+    });
+    // `app.input` is what a refusal to start does not have, and the renderer does not exist
+    // until `runApp()` has returned. A drag selects and letting go copies, over OSC 52: every key
+    // is the line editor's or the quit, so release is the trigger
+    if (argv.mouse && app.input !== undefined) {
+      enableSelection(app.view, app.input, { copyOnRelease: true, keys: false });
+    }
+    process.exitCode = await app.exited;
   },
 };

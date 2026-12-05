@@ -8742,6 +8742,11 @@ while nothing is focused. A `text` element is selectable by default and a `raw`
 one is not, so a sparkline's block characters stay out of the clipboard — the
 `selectable` prop overrides either, and it inherits.
 
+An app that would rather not claim a key passes `{ copyOnRelease: true }`: letting go
+of a drag copies what it selected, through the same `copy()`. Only the release that ends
+a drag the driver began does -- an unshifted left press, the left release, a selection
+standing -- so a click copies nothing and neither does a stray release.
+
 Four things about it that are decisions rather than gaps:
 
 - **The selection is over the painted grid, not over the element tree.** The grid
