@@ -196,7 +196,7 @@ export {
 export { UTILITY_CSS } from './utilities.js';
 import { parseStylesheet, type Stylesheet } from './stylesheet.js';
 import { UTILITY_CSS } from './utilities.js';
-import { StyleError } from './value.js';
+import { valueError } from './value.js';
 
 /** Parsed on the first ask and kept, the way `frameworkSheet()` keeps its own. */
 let utility: Stylesheet | undefined;
@@ -262,7 +262,7 @@ export function readDeclarations(
   for (const [name, value] of Object.entries(declarations)) {
     for (const setting of readSettings(name, value)) {
       if (setting.keyword) {
-        throw new StyleError(
+        throw valueError(
           `"${escapeControls(setting.keyword)}" is a cascade keyword: it means nothing without a cascade to resolve it against`
         );
       }

@@ -15,6 +15,7 @@ import { createRoot } from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';
 import { ui } from '../../src/template/index.js';
 import { jsx } from '../../src/template/runtime.js';
+import { sentence } from '../sentence.js';
 import { describe, expect, it, vi } from 'vitest';
 
 const ESC = String.fromCharCode(0x1b);
@@ -31,7 +32,7 @@ function messageOf(build: () => unknown): string {
   try {
     build();
   } catch (error) {
-    return (error as Error).message;
+    return sentence((error as Error).message);
   }
   return '';
 }

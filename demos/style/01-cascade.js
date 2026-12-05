@@ -160,7 +160,9 @@ for (const source of [
     parseStylesheet(source);
     console.log(`  ${ansi.red('accepted?')} ${source}`);
   } catch (err) {
-    console.log(`  ${ansi.dim(source)}\n    ${ansi.yellow(err.message)}`);
+    // the first line is the code and what it says, and the second is where its guide is
+    const [said] = err.message.split('\n');
+    console.log(`  ${ansi.dim(source)}\n    ${ansi.yellow(said)}`);
   }
 }
 console.log();

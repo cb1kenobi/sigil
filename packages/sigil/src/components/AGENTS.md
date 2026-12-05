@@ -19635,3 +19635,46 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   scaffolded by `sigil new`, or a `settings.repl` that opens it on a bare invocation,
   were the other two options in the ticket and each is a decision about every app; the
   function is the least to commit to, and the other two can be built on it.
+
+### Coded diagnostics: which of the components' errors get one (SIG-904)
+
+SIG-904 asked whether any of the components' throws is misuse of sigil's model
+worth a code, or whether they stay as they are. **They stay, with one exception.**
+
+- **Measured, not guessed.** `src/components/` held 246 `throw new` of an `Error`,
+  a `TypeError` or a `RangeError` when this was settled (the ticket's 259 counts
+  the other spellings too), and 197 of them open `Expected ...`. Every one that was
+  not the exception is a component checking an argument it was given:
+  `Expected a button onPress to be a function`, `Expected a slider min and max to
+  be finite numbers, min below max`, `Unknown outline enumerator`, a QR code's
+  `version`, a FIGlet font that is not one. The first line of every message was
+  tallied, every one that does not open `Expected` was read, and a sample of the
+  rest was read at the site. SIG-602 already placed
+  them -- "every component's argument validation" is a plain error, a library
+  function answering its caller -- and SIG-534's rule is the same line: a function
+  checking its own arguments gets no code, because "this argument is the wrong
+  type" has no guide beyond the sentence that says it. Giving them one would put a
+  `docs/errors.md` section under each, saying what the sentence said, for a
+  component per heading.
+- **The exception is `refuseOwnedHooks()`, `SIGIL_OWNED_HOOK`.** One function,
+  called by twenty-two components, refusing the same mistake with the same remedy in
+  each: a handler in `props` that the component sets itself and would replace. It
+  is a rule of the model rather than an argument check -- the hooks-as-props
+  change made `props` take the seven handlers, and a component that spreads them
+  and then sets one is the silent no-op that change set out to remove -- and the
+  repair is a thing a guide can say once (put the handler on an element around
+  it). It is one site, so it cost one helper call. Its message names the
+  component, as it did.
+- **`TreeListView`'s refusal of a write inside a computed is not recoded.** It
+  rewords the graph's `SIGIL_COMPUTED_WRITE` for its own caller, and carrying the
+  code onto the reworded error was tried. It is an ejectable registry component,
+  and `sigil add` copies it into an app that can import only what the package
+  publishes: `diagnostic()` is not a published subpath, and a subpath for one
+  helper would have to argue for itself under "A helper has one definition".
+  The reworded error keeps the coded one as its `cause`, so the code is one hop
+  away for whoever wants it, and its own check stays `err.code ===` on the cause.
+- **A component that ships in the registry may not import `diagnostic()`.** The
+  generator refuses it by name, and it is the reason a component's own errors are
+  plain: the ones a registry component raises are in a file that is copied.
+  `owned-hooks.ts` is published as a subpath of its own, so a registry entry
+  imports it from there and the helper stays inside the package.

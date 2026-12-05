@@ -6,6 +6,7 @@ import {
 } from '../../src/build/compile-templates.js';
 import { MODULE_RE } from '../../src/build/index.js';
 import { renderToString } from '@ttylabs/sigil/element';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { ui } from '@ttylabs/sigil/template';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -293,6 +294,32 @@ export const view = () => ui\`<text><box /></text>\`;
       expect((thrown as TemplateCompileError).file).toBe('/app/bad.ts');
       expect((thrown as TemplateCompileError).line).toBe(3);
       expect((thrown as TemplateCompileError).message).toContain('/app/bad.ts:3:');
+    });
+
+    it("should keep a refusal's code on one line, escape what it echoes, and carry no code of its own", () => {
+      // a coded runtime refusal is what the build says too, so `sigil build` and an
+      // unbuilt app give one answer. A diagnostic is one line, so the guide's line
+      // is left off and the code stays in front of the sentence
+      const ESC = String.fromCharCode(0x1b);
+      const source = `import { ui } from '@ttylabs/sigil/template';
+
+export const view = () => ui\`<box ${ESC} />\`;
+`;
+      let thrown: unknown;
+      try {
+        compileTemplates('/app/bad.ts', source);
+      } catch (e: unknown) {
+        thrown = e;
+      }
+      const [failure] = (thrown as TemplateCompileError).failures;
+
+      expect(failure?.message.startsWith('[SIGIL_TEMPLATE_SYNTAX] ')).toBe(true);
+      expect(failure?.message).toContain('Unexpected "\\x1B"');
+      expect(failure?.message).not.toContain(ESC);
+      expect(failure?.message).not.toContain('See ');
+      // the toolchain's own error is a report to the person running it: no code
+      expect(thrown).toBeInstanceOf(CLIError);
+      expect((thrown as { code?: unknown }).code).toBeUndefined();
     });
 
     it('should rewrite nothing when any template in the module fails', () => {

@@ -15,7 +15,8 @@ import {
   parseKeyword,
   parseLength,
   parseTime,
-  StyleError,
+  unknownPropertyError,
+  valueError,
 } from './value.js';
 
 /**
@@ -329,7 +330,7 @@ function parseTransitionProperty(input: string): TransitionProperty {
   for (const piece of text.split(',')) {
     const part = piece.trim();
     if (part === '') {
-      throw new StyleError(
+      throw valueError(
         `Invalid transition-property "${escapeControls(input)}": an empty name in the list`
       );
     }
@@ -339,13 +340,11 @@ function parseTransitionProperty(input: string): TransitionProperty {
     // that can know what it covers
     const longhands = propertyLonghands(part) ?? shorthandLonghandsOf(part);
     if (!longhands) {
-      throw new StyleError(
-        `Invalid transition-property "${escapeControls(part)}": no such property`
-      );
+      throw valueError(`Invalid transition-property "${escapeControls(part)}": no such property`);
     }
     for (const name of longhands) {
       if (INTERPOLATION.get(name) === 'none') {
-        throw new StyleError(
+        throw valueError(
           `Invalid transition-property "${escapeControls(part)}": "${kebab(name)}" is not a property that animates`
         );
       }
@@ -405,7 +404,7 @@ function parseAnimationName(input: string): string {
     return 'none';
   }
   if (!NAME_RE.test(text)) {
-    throw new StyleError(
+    throw valueError(
       `Invalid animation-name "${escapeControls(input)}": expected an identifier, or none for no animation`
     );
   }
@@ -856,7 +855,7 @@ const ALIASES = {
     }
     const flagName = Object.hasOwn(WEIGHT_TO_FLAG, key) ? WEIGHT_TO_FLAG[key] : undefined;
     if (!flagName) {
-      throw new StyleError(
+      throw valueError(
         `Invalid font-weight "${escapeControls(value)}": a terminal has bold, dim, and normal, and no axis between them`
       );
     }
@@ -881,9 +880,7 @@ const ALIASES = {
     if (key === 'italic' || key === 'oblique') {
       return [['italic', 'true']];
     }
-    throw new StyleError(
-      `Invalid font-style "${escapeControls(value)}": expected normal or italic`
-    );
+    throw valueError(`Invalid font-style "${escapeControls(value)}": expected normal or italic`);
   }),
   'text-decoration': alias(['underline', 'strikethrough', 'overline'], (value: string) => {
     const wanted = new Set(value.trim().toLowerCase().split(/\s+/));
@@ -894,7 +891,7 @@ const ALIASES = {
     ];
     for (const word of wanted) {
       if (!['none', 'underline', 'line-through', 'strikethrough', 'overline'].includes(word)) {
-        throw new StyleError(`Invalid text-decoration "${escapeControls(value)}"`);
+        throw valueError(`Invalid text-decoration "${escapeControls(value)}"`);
       }
     }
     return known;
@@ -1037,7 +1034,7 @@ export function parseDeclaration(name: string, value: string): [PropertyName, un
   // `Font-Weight` were both fine
   const key = resolveName(name);
   if (!key) {
-    throw new StyleError(`Unknown property "${escapeControls(name)}"`);
+    throw unknownPropertyError(name);
   }
 
   return [[key, PROPERTIES[key].parse(value)]];

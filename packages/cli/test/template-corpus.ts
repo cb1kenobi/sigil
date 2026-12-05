@@ -358,6 +358,8 @@ export const CORPUS: readonly CorpusEntry[] = [
  * called the function with no arguments and carried on.
  */
 export interface RefusalEntry {
+  /** The code both paths raise it under, which `docs/errors.md` has a section for. */
+  readonly code: string;
   readonly exprs: readonly string[];
   /** What the refusal says, exactly, on both paths. */
   readonly message: string;
@@ -367,6 +369,7 @@ export interface RefusalEntry {
 
 export const REFUSALS: readonly RefusalEntry[] = [
   {
+    code: 'SIGIL_PROP_HANDLER',
     exprs: ['() => scope.log.push("key")'],
     message:
       '`on-key` is not a handler name: write `onKey`. There is one spelling, and it is the camelCase one in both frontends (at line 1)',
@@ -374,6 +377,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box on-key=\${0} />`,
   },
   {
+    code: 'SIGIL_PROP_HANDLER',
     exprs: ['() => scope.log.push("key")'],
     message:
       '`onkey` is not a handler name: write `onKey`. There is one spelling, and it is the camelCase one in both frontends (at line 1)',
@@ -381,6 +385,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box onkey=\${0} />`,
   },
   {
+    code: 'SIGIL_PROP_HANDLER',
     exprs: ['() => scope.log.push("focus")'],
     message:
       '`on-focus-change` is not a handler name: write `onFocusChange`. There is one spelling, and it is the camelCase one in both frontends (at line 1)',
@@ -388,6 +393,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box><text on-focus-change=\${0}>x</text></box>`,
   },
   {
+    code: 'SIGIL_PROP_HANDLER',
     exprs: ['() => scope.log.push("click")'],
     message:
       '`onClick` is not an event this element has. The handlers are onKey, onMouse, onPaste, onFocusChange, onScroll, onResize, onLayout (at line 1)',
@@ -395,6 +401,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box onClick=\${0} />`,
   },
   {
+    code: 'SIGIL_PROP_HANDLER',
     exprs: ['() => scope.log.push("bare")'],
     message:
       '`on` is not an event this element has. The handlers are onKey, onMouse, onPaste, onFocusChange, onScroll, onResize, onLayout (at line 1)',
@@ -402,6 +409,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box on=\${0} />`,
   },
   {
+    code: 'SIGIL_PROP_HANDLER',
     exprs: ['() => scope.log.push("click")'],
     message:
       '`on-click` is not an event this element has. The handlers are onKey, onMouse, onPaste, onFocusChange, onScroll, onResize, onLayout (at line 1)',
@@ -409,6 +417,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box on-click=\${0} />`,
   },
   {
+    code: 'SIGIL_PROP_VALUE',
     exprs: ['() => ({ height: 1, width: 3 })', '() => {}'],
     message:
       '<raw tracked> is a flag, written bare or as true or false: it is read once, when the element is built, so a function or a string cannot follow a signal (at line 1)',
@@ -416,6 +425,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<raw tracked="false" measure=\${0} paint=\${1} />`,
   },
   {
+    code: 'SIGIL_PROP_VALUE',
     exprs: ['() => ({ height: 1, width: 3 })', '() => {}', '() => true'],
     message:
       '<raw tracked> is a flag, written bare or as true or false: it is read once, when the element is built, so a function or a string cannot follow a signal (at line 1)',
@@ -423,6 +433,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<raw tracked=\${2} measure=\${0} paint=\${1} />`,
   },
   {
+    code: 'SIGIL_PROP_UNKNOWN',
     exprs: ['() => ({ height: 1, width: 3 })', '() => {}'],
     message:
       '<raw> has no prop `Tracked`: write `tracked`, which is spelled exactly that way (at line 1)',
@@ -430,6 +441,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<raw Tracked measure=\${0} paint=\${1} />`,
   },
   {
+    code: 'SIGIL_PROP_UNKNOWN',
     exprs: ['() => ({ height: 1, width: 3 })', '() => {}'],
     message:
       '<raw> has no prop `trackd`. It takes measure, paint, tracked, `ref`, and what any element takes: a style property, `class`, `id`, `key`, the focus props and the handlers (at line 1)',
@@ -437,6 +449,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<raw trackd measure=\${0} paint=\${1} />`,
   },
   {
+    code: 'SIGIL_PROP_UNKNOWN',
     exprs: [],
     message:
       '<box> has no prop `padddding`. It takes `ref`, and what any element takes: a style property, `class`, `id`, `key`, the focus props and the handlers (at line 1)',
@@ -444,6 +457,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box padddding="1" />`,
   },
   {
+    code: 'SIGIL_PROP_UNKNOWN',
     exprs: ['() => scope.count.get()'],
     message:
       '<text> has no prop `colour`. It takes `ref`, and what any element takes: a style property, `class`, `id`, `key`, the focus props and the handlers (at line 1)',
@@ -451,6 +465,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box><text colour=\${0}>x</text></box>`,
   },
   {
+    code: 'SIGIL_PROP_HANDLER',
     exprs: [],
     message:
       '`on-click` is not an event this element has. The handlers are onKey, onMouse, onPaste, onFocusChange, onScroll, onResize, onLayout (at line 1)',
@@ -458,6 +473,7 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box on-click="go" />`,
   },
   {
+    code: 'SIGIL_PROP_UNKNOWN',
     exprs: [],
     message:
       '<text> has no prop `__proto__`. It takes `ref`, and what any element takes: a style property, `class`, `id`, `key`, the focus props and the handlers (at line 1)',
@@ -465,24 +481,28 @@ export const REFUSALS: readonly RefusalEntry[] = [
     template: `<box><text __proto__="x">x</text></box>`,
   },
   {
+    code: 'SIGIL_PROP_VALUE',
     exprs: [],
     message: 'Invalid href: control characters would end the link early',
     name: 'a static href holding a control character, which would end the link early',
     template: `<box><text href="https://a.example\u0007">x</text></box>`,
   },
   {
+    code: 'SIGIL_PROP_VALUE',
     exprs: ['"https://a.example\\u001b]2;pwned"'],
     message: 'Invalid href: control characters would end the link early',
     name: 'an interpolated href holding a control character',
     template: `<box><text href=\${0}>x</text></box>`,
   },
   {
+    code: 'SIGIL_PROP_UNKNOWN',
     exprs: [],
     message: '<box> has no prop `href`: a link goes on a <text>, the words it covers (at line 1)',
     name: 'an href on a box, which draws no words of its own for a link to cover',
     template: `<box href="https://a.example" />`,
   },
   {
+    code: 'SIGIL_PROP_UNKNOWN',
     exprs: ['() => ({ height: 1, width: 3 })', '() => {}'],
     message: '<raw> has no prop `href`: a link goes on a <text>, the words it covers (at line 1)',
     name: 'an href on a raw',

@@ -25,6 +25,7 @@
 
 import type { Element as SigilElement } from '../element/index.js';
 import type { Measurement } from '../layout/index.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { type ComponentRef, emit, type IRNode, type IRProp, type SourceLocation } from './ir.js';
 import type { HostProps as StyleHostProps, Reactive, RefProps } from './props.js';
 
@@ -143,7 +144,9 @@ export const jsxDEV: JsxFactory = jsx;
  * @throws Always.
  */
 export function Fragment(): never {
-  throw new Error(
+  throw diagnostic(
+    Error,
+    'SIGIL_TEMPLATE_ROOT',
     'sigil has no fragment: a component produces exactly one node. ' +
       'Wrap the group in <box> and give it the layout it would have had.'
   );

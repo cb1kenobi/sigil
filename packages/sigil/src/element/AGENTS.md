@@ -692,3 +692,27 @@ the entry it belongs to.
   and empties it. The rest of what a paint recorded is the next frame's, as ever. `moved()`
   marks `paint`, so a paint that says it asks for one more frame -- a repaint that finds
   everything settled, which is the cost of a move found at paint rather than before it.
+
+### Coded diagnostics on the element tree (SIG-904)
+
+The codes and the rules are in "Coded diagnostics for templates, elements and
+styles" in `src/template/AGENTS.md`. What is particular to the tree:
+
+- **`setProp()` and a template share a code for a bad prop value.** A handler that is
+  not a function and an `href` with a control character are `SIGIL_PROP_VALUE`, the
+  code the template refuses `onKey="x"` and `<raw tracked="false">` under: one
+  mistake, reached by the path that has the value. They stay `TypeError`s, as they
+  were, and `href` is still refused where it is applied and not by a `href` check
+  in a template (SIG-633).
+- **What is coded is the tree's model, not its argument checks.** An element inside
+  itself, a root moved into another element, a `before` that is not a child,
+  children on a leaf and `setState()` of a state it does not own are the model; each
+  is refused before anything moves, as the method already said. `setText()` on a
+  box is not coded: it is the receiver being the wrong kind and the sentence is the
+  guide. `SIGIL_FOCUS_UNSETTLED` is delivered with the errors a move collected, the
+  way `SIGIL_EFFECTS_UNSETTLED` is delivered to the effect handler, and is coded for
+  the same reason: what the error is about, not how it travels.
+- **The unreachable `insertBefore()` check stays plain.** Its second `The element to
+  insert before is not a child` is a broken invariant between `#parent` and
+  `#children`, which is a bug in this file and says so in a comment. Coding it would
+  give a guide to something nobody can do.

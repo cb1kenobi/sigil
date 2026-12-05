@@ -16,7 +16,7 @@
  */
 
 import { escapeControls } from '../util/escape-controls.js';
-import { parseCount, readNumber, StyleError } from './value.js';
+import { parseCount, readNumber, valueError } from './value.js';
 
 /** Where a step function jumps, in CSS Easing 1's vocabulary. */
 export type StepPosition = 'jump-both' | 'jump-end' | 'jump-none' | 'jump-start';
@@ -187,13 +187,13 @@ export function parseEasing(input: string): Easing {
     // `floor(t * 0) + 1` is `1` at every fraction, a timing function that reports
     // finished for the whole of the duration
     if (count < 1) {
-      throw new StyleError(
+      throw valueError(
         `Invalid steps() count "${escapeControls(steps[1].trim())}": expected a whole number of 1 or more`
       );
     }
     const name = steps[2] ?? 'jump-end';
     if (!Object.hasOwn(POSITIONS, name)) {
-      throw new StyleError(
+      throw valueError(
         `Invalid steps() position "${escapeControls(name)}": expected start, end, jump-start, jump-end, jump-none or jump-both`
       );
     }
@@ -203,7 +203,7 @@ export function parseEasing(input: string): Easing {
     // count and the position are not independent
     const jumps = jumpsFor(count, position);
     if (jumps <= 0) {
-      throw new StyleError(
+      throw valueError(
         `Invalid steps(${String(count)}, ${position}): that is a timing function with nothing to step to`
       );
     }
@@ -223,15 +223,13 @@ export function parseEasing(input: string): Easing {
     const parts = cubic[1].split(',');
     const numbers = parts.map((part) => readNumber(part)).filter((n) => n !== undefined);
     if (parts.length !== 4 || numbers.length !== 4) {
-      throw new StyleError(
-        `Invalid cubic-bezier "${escapeControls(input)}": expected four numbers`
-      );
+      throw valueError(`Invalid cubic-bezier "${escapeControls(input)}": expected four numbers`);
     }
     // the control points' x coordinates have to stay in [0, 1] or the curve is
     // not a function of time: CSS says so, and a curve that doubles back has no
     // single answer for "where are we at t"
     if (numbers[0] < 0 || numbers[0] > 1 || numbers[2] < 0 || numbers[2] > 1) {
-      throw new StyleError(
+      throw valueError(
         `Invalid cubic-bezier "${escapeControls(input)}": the first and third numbers are x coordinates and must be 0-1`
       );
     }
@@ -244,7 +242,7 @@ export function parseEasing(input: string): Easing {
     // would buy at whole-cell quantization is one cell of spring on a ten-cell
     // box, which is not worth a value the property itself refuses
     if (numbers[1] < 0 || numbers[1] > 1 || numbers[3] < 0 || numbers[3] > 1) {
-      throw new StyleError(
+      throw valueError(
         `Invalid cubic-bezier "${escapeControls(input)}": an overshoot is refused here -- the y coordinates must be 0-1, because a value outside the range a property accepts is not one a declaration could have written`
       );
     }
@@ -260,7 +258,7 @@ export function parseEasing(input: string): Easing {
     });
   }
 
-  throw new StyleError(
+  throw valueError(
     `Invalid timing function "${escapeControls(input)}": expected linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, steps(...) or cubic-bezier(...)`
   );
 }

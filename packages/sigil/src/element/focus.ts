@@ -39,6 +39,7 @@
  */
 
 import { raise } from '../signals/raise.js';
+import { diagnostic } from '../util/diagnostic.js';
 import type { Element } from './index.js';
 
 /**
@@ -98,7 +99,9 @@ export function checkFocusWrite(element: Element): void {
     writing = undefined;
     return;
   }
-  throw new Error(
+  throw diagnostic(
+    Error,
+    'SIGIL_SET_STATE_FOCUS',
     "Cannot setState('focus') while the focus is moving or being announced; move it with the input router's focus.focus() instead"
   );
 }
@@ -215,7 +218,9 @@ function drain(): unknown[] {
         }
         queue.length = 0;
         errors.push(
-          new Error(
+          diagnostic(
+            Error,
+            'SIGIL_FOCUS_UNSETTLED',
             `Focus did not settle: one element was told ${MAX_TELLS} times in one move, which usually means onFocusChange handlers keep moving the focus round a cycle`
           )
         );
