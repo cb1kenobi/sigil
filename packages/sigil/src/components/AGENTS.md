@@ -10071,10 +10071,9 @@ does.
   fold, the filter and an active search are **extended** for the new lines and
   nothing else, and the lines already held are never read again. It takes what
   `content` takes -- a string split on its newlines, or the lines -- and whole lines
-  only: an empty string adds nothing, and a half-written line is held where it is
-  read (`fileFeed()` does) rather than here, because a pager that held a partial
-  line would have to say whether the next append continues it, and nothing writes
-  that down. `content` is still what the document starts as, and `[]` is a document
+  only: an empty string adds nothing, and a string with no newline at its end is a
+  whole line. A half-written line is `write()`'s, below (SIG-805), which is the
+  decision this sentence used to make the other way. `content` is still what the document starts as, and `[]` is a document
   with nothing in it yet. A caller whose lines live in a `State` writes one effect.
 
   **Follow is `ScrollBox`'s `tail`, passed through, with `F` and a status label.**
@@ -10249,6 +10248,85 @@ does.
   between them, and the ticket's "or records why one does not belong" is this sentence
   for the cursor. The README and the example's entry say so.
 
+  **A half line is `write()`'s, and `append()` stays whole lines (SIG-805).** The "whole
+  lines only" decision above held a partial line out of the pager because it would have
+  to say whether the next append continues it. The answer it lacked is a second method
+  and not a mode: `write(chunk)` takes raw text, **continues** an open line and says so
+  in its name -- `stream.on('data', write)` is a stream's own vocabulary -- while
+  `append()` keeps meaning what every caller and the README's `stream.on('line', ...)`
+  already read it as, a line that is whole as given. Changing `append('abc')` to leave a
+  line open would have broken every caller that appends one line with no newline, which
+  is all of them. Where both are used, `append()` **closes** an open line as it stands
+  and adds its own, so the two mix and neither can strand the other; an empty `append`
+  adds nothing and closes nothing.
+
+  A chunk is split on `/\r?\n/`; each line a newline ended is whole, and the rest is open
+  and is the last line -- one line in `lineCount`, the same index in `lineClass`,
+  `accept` and the gutter at every stage, so a mark on it, `maxLines` and a following
+  pager see one line grow rather than a line come and go. The raw text is kept for as
+  long as the line is open and the drawn text is made from it each time, because
+  stripping and tab stops belong to a whole line: a tab is the same column wherever the
+  chunk was cut, and an escape sequence cut between two chunks is read whole once it
+  is. Nothing holds the front half back: `strip()` already takes an unterminated
+  sequence to the end of the text, so `ESC [ 3` draws as nothing and the line only ever
+  grows, which a probe over CSI, OSC 0 and OSC 8 cut at every point confirmed -- a hold-back
+  was written first and a sabotage of it survived, which is how it was found to be dead
+  code. A lone `\r` at
+  the end of a chunk is not text and does not open a line, which is what stops a CRLF cut
+  between its halves drawing a blank row for the moment between them.
+
+  **What it re-reads is the open line, once per change, and nothing else.** That is the
+  line's whole length each time, so one line of megabytes written in 1 KB chunks is
+  quadratic -- 7 s for 2 MB, against 5 ms in one chunk (measured in review) -- and is a
+  limit rather than a defect: the work a pager promises is for the lines that arrived,
+  and a stream that never sends a newline has one line. A `\r` progress bar is that
+  stream, since a lone `\r` is not a break. `retract()`
+  takes the last line out of every structure -- the lines, the classes, the first-row
+  table, the shown list, the rows, the matches and `byLine` -- which are all tails, so
+  each is a pop, and `add()` puts the new text back through the same path `append()`
+  uses. That is why the fold, `accept`, `&`, `lineClass` and an active search run again for
+  that line: what a filter or a class says of `ERR` is not what it says of `ERROR`, so
+  `lineClass` is asked again for a line that changed, with the same index, which is the one
+  exception to "asked once, when the line arrives" and is the reason the rule says a
+  class that has to change is a new line -- here the line is the same and its text is new.
+  The lines before it are never read again, and `should read only the open line again`
+  counts the calls to `accept`. The current match is kept where the open line still has
+  it, by its start. A search that had stopped at `MAX_MATCHES` is carried on with
+  `resume()` when the open line held some of what it counted, because the cap then fell
+  in a line that has since changed; one where the open line held none is left alone.
+  A reader who is paused is not moved, and one who is following is carried by the box.
+  A paused reader past the end of a line that came out shorter is put back with
+  `reanchor()`, which never changes whether the pager is following.
+
+  The log browser's `fileFeed()` is the caller, and it is converted in the same change:
+  it used to hold the text after the last newline and hand back `LogLine`s, and it hands
+  back the text now, so `read()` returns a string and the browser writes it. It is the
+  feed's one remaining job that a rotation ends an open line first (a `\n` is put before
+  the new file's text), since the pager would otherwise continue the old file's last
+  line with the new file's first. The file's first read is written rather than given as
+  `content`, because `content` is whole lines and a file read mid-line would then start
+  a second line with the rest. Nothing was held in the feed that the pager does not now.
+
+  **SIG-806, a cursor, was not built.** Its ticket says to wait for a caller, and none
+  exists: the log browser is the only app on the pager, and it says in its README that it
+  has no cursor and acts on no line; the dashboard's `pager` is pagination and the
+  file manager's preview is its own element. The decision above stands -- an app whose
+  rows are acted on wants `ListView` -- and a caller that wants to copy or open the line
+  under a cursor is the thing that would change it.
+
+  **Fourteen sabotages, ten caught the first time and the other four told something.** Not
+  taking the open line back out at all; leaving its matches in; leaving it in the shown
+  list, in the classes, and in the rows; `append()` not closing an open line; a trailing
+  `\r` kept as text; the current match not kept; the cap's `resume()` taken out; and the
+  feed not ending an open line when a file rotates. The eleventh, an early return for a chunk
+  that changes nothing, survived: the screen is the same either way, so the test now counts
+  the calls to `accept` over a `write('\r')`. The twelfth was the escape hold-back, which
+  survived because `strip()` already did what it was for, and is gone. Review found two more that survived: the re-anchor of a
+  paused reader past the end of a line that came out shorter, which needs a draw before it
+  is seen (`following` read true after one, with a filter hiding the open line), and
+  `byLine.delete()`, which needs an earlier match so that the index it clears is not
+  rebuilt from zero. Each has a test now.
+
   **Twenty-one sabotages, twenty caught after five tests were added, and one that
   cannot be.** A trim that keeps the rows', the shown list's, the first-row table's or
   the matches' old numbers; no re-anchor of a reader who is not following; a refold that
@@ -10271,7 +10349,7 @@ does.
 
   **Not done:** carrying the input's colour through (a role per line instead);
   incremental search; `-F` (quit when it fits on one screen); `less`'s special marks;
-  an `append()` that takes a half line; `accept` being a `State`, which is one effect; and a horizontal scrollbar for
+  `accept` being a `State`, which is one effect; and a horizontal scrollbar for
   `wrap: false`.
 
 ### A tree: `tree()`, `selectTree()` and `directoryTree()`

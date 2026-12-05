@@ -58,6 +58,10 @@
  * stream.on('line', (line) => log.append(line));
  * ```
  *
+ * A stream that hands over chunks is `write()`'s: the part of a line that has arrived
+ * is drawn as the last line and replaced as the rest comes, so nothing has to hold
+ * it until the newline.
+ *
  * Every one of them does its work for the lines that arrived rather than for the
  * ones already held -- the fold, the filter and an active search are each extended,
  * not redone -- which is what makes a pager over a million-line log answer in the
@@ -228,9 +232,10 @@ export interface Pager {
    * of what pausing is.
    *
    * @param lines - Whole lines, in the form `content` takes: one string split on
-   *   its newlines, or the lines themselves. An empty string adds nothing. A line
-   *   with no newline yet is not a half-line this holds for you -- hold it where
-   *   it is read, and append it when it is whole.
+   *   its newlines, or the lines themselves. An empty string adds nothing. A string
+   *   with no newline at its end is a whole line, not the start of one: text that
+   *   arrives in chunks is {@link Pager.write}'s. Where a line from `write()` is
+   *   still open, the first line added closes it as it stands.
    */
   append(lines: string | readonly string[]): void;
   /** Which match is current, zero-based, or `undefined` before a search lands on one. */
@@ -311,6 +316,35 @@ export interface Pager {
   readonly shownCount: number;
   /** Clears the search and its highlights. */
   clear(): void;
+  /**
+   * Adds text as it arrives, which may end in the middle of a line.
+   *
+   * What a stream hands over: a chunk is split on its newlines, every line a newline
+   * ended is whole, and what follows the last one is **open** -- drawn as the last
+   * line now, and replaced as more of it arrives, until a newline closes it. So a
+   * writer caught half way through a line is shown as far as it got, and the line is
+   * one line the whole way: the same index in `lineClass`, `accept` and the gutter, the
+   * same place in a mark, one line in the count.
+   *
+   * Only the open line is read again. It is folded, run through `accept` and the `&`
+   * filter, asked of `lineClass` and searched afresh each time it changes, since what
+   * a filter, a class or a search says of `ERR` is not what it says of `ERROR`; the
+   * lines before it are not touched, which is what `append()` already promises. What that
+   * costs is the open line's length, once per chunk, so a single line of megabytes written
+   * in small chunks is quadratic: a stream with no newlines is better written whole. An
+   * escape sequence cut between two chunks is stripped as far as it got, as `strip()` does
+   * for one that never ends, so it is never on the screen as `[3`.
+   * Where a search has stopped at `MAX_MATCHES` the open line is part of what was
+   * counted only if it fell before the stop.
+   *
+   * `append()` adds whole lines and closes an open one first, so the two mix: a
+   * writer that sends chunks and one that sends lines can share a pager.
+   *
+   * @param chunk - Raw text: any number of lines and a part of one. An empty string
+   *   changes nothing. `\r\n` is one break, and a `\r` at the very end of a chunk is
+   *   not text: it is the first half of a break the next chunk may finish.
+   */
+  write(chunk: string): void;
 }
 
 /**
@@ -1492,11 +1526,62 @@ export function createPager(opts: PagerOptions): Pager {
     }
   };
 
-  const append = (more: string | readonly string[]): void => {
-    const added = more === '' ? [] : pagerLines(more);
-    if (added.length === 0) {
-      return;
+  /**
+   * The text of the last line while it is open, as it was written and not as it is
+   * drawn: the line is drawn again from it every time more arrives, because stripping
+   * and tab stops are properties of the whole line -- an escape sequence cut between
+   * two chunks is only a sequence when the halves are read together. `undefined` where it is closed.
+   */
+  let openRaw: string | undefined;
+
+  /**
+   * Takes the last line back out of everything that counted it, to be put back as it
+   * is now. The reverse of what `add()` does for a line, and the same shape: it is the
+   * tail of every list, so each is a pop.
+   *
+   * @returns How many matches it had, which a search that had stopped at the cap needs
+   *   to know to be carried on.
+   */
+  const retract = (): number => {
+    const line = lines.length - 1;
+    lines.pop();
+    if (lineClass) {
+      classes.pop();
     }
+    firstRow.pop();
+    if (visible?.at(-1) === line) {
+      visible.pop();
+    }
+    while (rows.at(-1)?.line === line) {
+      rows.pop();
+    }
+    let popped = 0;
+    const matches = found.matches as PagerMatch[];
+    while (matches.at(-1)?.line === line) {
+      matches.pop();
+      popped++;
+    }
+    byLine.delete(line);
+    if (current !== undefined && current >= matches.length) {
+      current = undefined;
+    }
+    return popped;
+  };
+
+  /**
+   * Puts lines, already as they are drawn, on the end, and extends the fold, the
+   * filter and the search over them and nothing else.
+   *
+   * @param added - The lines.
+   * @param revised - Where the first of them is a line that was open and has been
+   *   taken back out: the matches it had, and the one that was current if it was on
+   *   that line, so a search that stopped at the cap is carried on and the reader's
+   *   place in it is kept.
+   */
+  const add = (
+    added: readonly string[],
+    revised?: { popped: number; was: PagerMatch | undefined }
+  ): void => {
     const was = lines.length;
     for (const line of added) {
       lines.push(line);
@@ -1530,6 +1615,15 @@ export function createPager(opts: PagerOptions): Pager {
         current = undefined;
         indexMatches();
       }
+    } else if (queryPattern !== undefined && revised && revised.popped > 0) {
+      // the cap was reached, and the line that held some of what was counted has
+      // changed: what it holds now is read from where the count stopped
+      resume();
+    }
+    const place = revised?.was;
+    if (place !== undefined && place.line === was) {
+      const again = found.matches.findLastIndex((m) => m.line === was && m.start === place.start);
+      current = again === -1 ? undefined : again;
     }
     trim();
     widen();
@@ -1537,6 +1631,53 @@ export function createPager(opts: PagerOptions): Pager {
     control.resync();
     prune();
     drawStatus();
+  };
+
+  const append = (more: string | readonly string[]): void => {
+    const added = more === '' ? [] : pagerLines(more);
+    if (added.length === 0) {
+      return;
+    }
+    // a line that was open is whole as it stands, which is what the next line
+    // beginning means
+    openRaw = undefined;
+    add(added);
+  };
+
+  const write = (chunk: string): void => {
+    if (typeof chunk !== 'string') {
+      throw new TypeError('Expected pager write() to be given a string');
+    }
+    if (chunk === '') {
+      return;
+    }
+    const parts = ((openRaw ?? '') + chunk).split(/\r?\n/);
+    // a `\r` last of all is the first half of a `\r\n` until the next chunk says
+    // otherwise, and is not text
+    const rest = (parts.pop() as string).replace(/\r$/, '');
+    if (parts.length === 0 && (rest === openRaw || (openRaw === undefined && rest === ''))) {
+      return;
+    }
+    const added = pagerLines(parts);
+    if (rest !== '') {
+      added.push(pagerLines([rest])[0] as string);
+    }
+    if (openRaw === undefined) {
+      openRaw = rest === '' ? undefined : rest;
+      add(added);
+      return;
+    }
+    const was = current === undefined ? undefined : found.matches[current];
+    const popped = retract();
+    openRaw = rest === '' ? undefined : rest;
+    add(added, { popped, was });
+    // a line that is shorter than the one it replaces -- one that a filter or `accept`
+    // now hides, or a fold that came out in fewer rows -- must not leave a reader past the
+    // end: the box would clamp them at the next layout and hear that as the end, resuming
+    // a follow they had paused
+    if (!following() && top() > maxTop()) {
+      reanchor(maxTop());
+    }
   };
 
   const setFilter = (value: string): number => {
@@ -1921,6 +2062,8 @@ export function createPager(opts: PagerOptions): Pager {
     get shownCount() {
       return shown();
     },
+
+    write,
   };
   return pager;
 }

@@ -823,6 +823,272 @@ describe('a pager over a document that grows', () => {
     });
   });
 
+  describe('write()', () => {
+    /** An empty pager at a size, the way a stream starts one. */
+    const empty = (opts: Partial<PagerOptions> = {}, width = 30) =>
+      growing({ content: [], ...opts }, 0, { width });
+
+    it('should draw the part of a line that has arrived, and replace it as the rest does', () => {
+      const { pager, rows } = empty();
+      pager.write('2026 INF');
+      expect(pager.lineCount).to.equal(1);
+      expect(rows()[0]).to.equal('2026 INF');
+      pager.write('O start');
+      expect(pager.lineCount).to.equal(1);
+      expect(rows()[0]).to.equal('2026 INFO start');
+      pager.write('ed\n');
+      expect(pager.lineCount).to.equal(1);
+      expect(rows()[0]).to.equal('2026 INFO started');
+      pager.write('next');
+      expect(pager.lineCount).to.equal(2);
+      expect(rows().slice(0, 2)).to.deep.equal(['2026 INFO started', 'next']);
+    });
+
+    it('should split a chunk into whole lines and an open one', () => {
+      const { pager, rows } = empty();
+      pager.write('a\nb\nc');
+      expect(pager.lineCount).to.equal(3);
+      pager.write('d\ne\n');
+      expect(pager.lineCount).to.equal(4);
+      expect(rows().slice(0, 4)).to.deep.equal(['a', 'b', 'cd', 'e']);
+    });
+
+    it('should change nothing for an empty chunk, or for a bare carriage return', () => {
+      const { pager } = empty();
+      pager.write('');
+      pager.write('\r');
+      expect(pager.lineCount).to.equal(0);
+      pager.write('abc');
+      pager.write('\r');
+      expect(pager.lineCount).to.equal(1);
+    });
+
+    it('should read a break cut between \\r and \\n as one, with no blank line', () => {
+      const { pager, rows } = empty();
+      pager.write('one\r');
+      expect(rows().slice(0, 2)).to.deep.equal(['one', '']);
+      pager.write('\ntwo\r');
+      pager.write('\n');
+      expect(pager.lineCount).to.equal(2);
+      expect(rows().slice(0, 2)).to.deep.equal(['one', 'two']);
+    });
+
+    it('should never draw the front half of an escape sequence that is cut between chunks', () => {
+      const { pager, rows } = empty();
+      pager.write(`red ${ESC}[3`);
+      expect(rows()[0]).to.equal('red');
+      pager.write(`1mgreen${ESC}`);
+      expect(rows()[0]).to.equal('red green');
+      pager.write(`[0m!\n`);
+      expect(rows()[0]).to.equal('red green!');
+      expect(pager.lineCount).to.equal(1);
+    });
+
+    it('should let append() close an open line, and then add to it', () => {
+      const { pager, rows } = empty();
+      pager.write('half');
+      pager.append(['whole']);
+      expect(pager.lineCount).to.equal(2);
+      pager.write(' and more');
+      expect(rows().slice(0, 3)).to.deep.equal(['half', 'whole', ' and more']);
+      pager.append('');
+      pager.write('!');
+      expect(rows().slice(2, 3)).to.deep.equal([' and more!']);
+    });
+
+    it('should ask lineClass again for the open line, with the same index, and recolour the row', () => {
+      const asked: Array<[string, number]> = [];
+      const { pager, draw } = empty({
+        lineClass: (line, index) => {
+          asked.push([line, index]);
+          return line.startsWith('ERROR') ? 'sigil-error' : undefined;
+        },
+      });
+      pager.write('one\nER');
+      draw();
+      expect(pagerRows(pager.element)[1]?.classes).not.to.include('sigil-error');
+      pager.write('ROR bad');
+      draw();
+      expect(pagerRows(pager.element)[1]?.classes).to.include('sigil-error');
+      expect(asked).to.deep.equal([
+        ['one', 0],
+        ['ER', 1],
+        ['ERROR bad', 1],
+      ]);
+      pager.write('x\n');
+      pager.write('next');
+      expect(asked.at(-1)).to.deep.equal(['next', 2]);
+    });
+
+    it('should read only the open line again, never the lines already held', () => {
+      const accepted: string[] = [];
+      const { pager } = empty({
+        accept: (line) => {
+          accepted.push(line);
+          return true;
+        },
+      });
+      pager.write('a\nb\nc\nd');
+      accepted.length = 0;
+      pager.write('e');
+      pager.write('f');
+      expect(accepted).to.deep.equal(['de', 'def']);
+      // a carriage return that may be half of a break is not a change to the line
+      pager.write('\r');
+      expect(accepted).to.deep.equal(['de', 'def']);
+    });
+
+    it('should show the open line only while the filter lets it through', () => {
+      const { pager, rows } = empty();
+      pager.write('INFO a\n');
+      pager.filter('ERROR');
+      pager.write('ERR');
+      expect(pager.shownCount).to.equal(0);
+      expect(pager.lineCount).to.equal(2);
+      pager.write('OR b');
+      expect(pager.shownCount).to.equal(1);
+      expect(rows()[0]).to.equal('ERROR b');
+      pager.filter('');
+      pager.filter('!ERROR');
+      expect(pager.shownCount).to.equal(1);
+      pager.write('\n');
+      pager.write('INFO');
+      expect(pager.shownCount).to.equal(2);
+      pager.write(' ERROR');
+      expect(pager.shownCount).to.equal(1);
+    });
+
+    it('should hold the app’s own accept to the line as it is now', () => {
+      const { pager } = empty({ accept: (line) => !line.includes('debug') });
+      pager.write('de');
+      expect(pager.shownCount).to.equal(1);
+      pager.write('bug x');
+      expect(pager.shownCount).to.equal(0);
+      pager.write('\nnext');
+      expect(pager.shownCount).to.equal(1);
+    });
+
+    it('should search the open line as it changes, without counting it twice', () => {
+      const { pager, draw } = empty();
+      pager.write('one\nfoo');
+      expect(pager.search('foo')).to.equal(1);
+      pager.write(' foo');
+      expect(pager.matchCount).to.equal(2);
+      pager.write(' bar');
+      expect(pager.matchCount).to.equal(2);
+      pager.write('\nfoo\n');
+      expect(pager.matchCount).to.equal(3);
+      expect(status(draw())).to.match(/match 1 of 3/);
+    });
+
+    it('should drop matches the open line no longer has, and keep the current one where it is', () => {
+      const { pager } = empty({}, 40);
+      pager.write('xx\nab');
+      pager.search('ab');
+      expect(pager.matchCount).to.equal(1);
+      expect(pager.current).to.equal(0);
+      pager.write('ab');
+      expect(pager.matchCount).to.equal(2);
+      expect(pager.current).to.equal(0);
+      pager.search('abab');
+      expect(pager.matchCount).to.equal(1);
+      pager.write('\nabab');
+      expect(pager.matchCount).to.equal(2);
+    });
+
+    it('should carry on a search that stopped at the cap, over a line that held some of it', () => {
+      const { pager } = empty({}, 40);
+      pager.search('a');
+      pager.append(Array.from({ length: MAX_MATCHES - 2 }, () => 'a'));
+      pager.write('a');
+      expect(pager.matchCount).to.equal(MAX_MATCHES - 1);
+      pager.write('a');
+      expect(pager.matchCount).to.equal(MAX_MATCHES);
+      pager.write('a');
+      expect(pager.matchCount).to.equal(MAX_MATCHES);
+      pager.write('\nb');
+      expect(pager.matchCount).to.equal(MAX_MATCHES);
+    });
+
+    it('should number the open line as the one line it is, through maxLines', () => {
+      const asked: number[] = [];
+      const { pager, key, rows } = empty({
+        lineClass: (_line, index) => {
+          asked.push(index);
+          return undefined;
+        },
+        lineNumbers: true,
+        maxLines: 3,
+      });
+      pager.append(['a', 'b', 'c']);
+      pager.write('d');
+      pager.write('e');
+      expect(pager.lineCount).to.equal(3);
+      key('G');
+      expect(rows().slice(0, 3)).to.deep.equal(['2 b', '3 c', '4 de']);
+      expect(asked).to.deep.equal([0, 1, 2, 3, 3]);
+    });
+
+    it('should stay on the end while following, as the open line folds onto more rows', () => {
+      const { pager, rows } = growing({ tail: true, wrap: true }, 3, { height: 4, width: 12 });
+      pager.write('abcdefghij');
+      expect(rows().at(-1)).to.equal('abcdefghij');
+      pager.write('klmnopqrstuvwxyz0123456789');
+      expect(pager.following).to.equal(true);
+      expect(rows().slice(-3)).to.deep.equal(['lmnopqrstuv', 'wxyz0123456', '789']);
+      pager.write('01');
+      expect(rows().at(-1)).to.equal('78901');
+      expect(pager.following).to.equal(true);
+    });
+
+    it('should not move a reader who has scrolled away, whichever way the open line goes', () => {
+      const { pager, rows, key } = growing({ tail: true }, 20);
+      key('g');
+      const before = rows();
+      pager.write('partial');
+      pager.write(' line');
+      pager.write('\nanother');
+      expect(rows()).to.deep.equal(before);
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should leave a paused reader paused when the open line they were on the end of is hidden', () => {
+      const { pager, key, draw } = growing(
+        { accept: (line) => !line.includes('x'), tail: true },
+        20
+      );
+      pager.write('ab');
+      draw();
+      key('G');
+      key('F');
+      expect(pager.following).to.equal(false);
+      pager.write('x');
+      expect(pager.shownCount).to.equal(20);
+      draw();
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should not highlight a stale match when the open line has fewer matches as it grows', () => {
+      const { pager, draw } = empty({ search: 'regex' }, 40);
+      pager.search('a(?!b)');
+      pager.write('a\nxa a');
+      expect(pager.matchCount).to.equal(3);
+      pager.write('b');
+      expect(pager.matchCount).to.equal(2);
+      pager.write('\nxxxa');
+      expect(pager.matchCount).to.equal(3);
+      // the second line holds one match, at column one, and the third one at column three:
+      // the second must not be drawn with the third's
+      const second = draw(40, 1)[1] as string;
+      expect(second.split(`${ESC}[27m`).length - 1).to.equal(1);
+    });
+
+    it('should refuse what is not a string', () => {
+      const { pager } = empty();
+      expect(() => pager.write(5 as unknown as string)).to.throw(TypeError);
+    });
+  });
+
   describe('tail', () => {
     it('should keep the newest line in view while it is following', () => {
       const { pager, rows } = growing({ tail: true });
