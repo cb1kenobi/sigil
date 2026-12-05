@@ -2536,8 +2536,8 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
 
   **Why the release goes missing, and what removed most of it (SIG-899).** The release the
   driver never hears is the one an **element stops**: `deliver()` ends the router's walk at a
-  `stop()` that is not `{ router: true }`, and a `TextArea`, a slider, a scroll box's thumb
-  and a pane's edge each stop the release of their own drag. The driver heard the press
+  `stop()` that is not `{ router: true }`, and a `TextArea`, a slider and a scroll box's thumb
+  each stop the release of their own drag. The driver heard the press
   (nothing stops that) and never the release, so `pressed` stayed set. The router had still
   ended the press -- it deletes it from its own table before it dispatches -- so it is the one
   that knows the next release is lone, and now says so: `MouseEvent.paired` on a `mouseup`

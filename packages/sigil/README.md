@@ -8850,7 +8850,8 @@ Five things about it that are decisions rather than gaps:
   scrolls up by as many, passes `scrollTo(x, y, { carried: true })` so that a selection
   over text that stayed put is kept. A layout that pushes a box down with nobody scrolling it
   -- a sibling above grows -- clears a selection over that box by itself, for a box that clips,
-  scrolls or draws with `raw`; plain text that a layout shifts is not watched. A component that
+  scrolls or draws with `raw` and itself moved; text that shifts inside a box that stayed, and
+  plain text a layout shifts, are not watched. A component that
   works out where its window is while it paints says `element.moved({ painting: true })`, which
   records the move and asks for no further frame. The pickers and prompts that slide a window of
   rows -- `select`, `autocomplete`, `palette` and the like -- do not say it: they

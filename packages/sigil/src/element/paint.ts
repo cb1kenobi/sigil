@@ -165,6 +165,12 @@ function scrollableRegion(
   return union(base, unshifted);
 }
 
+/** Where a viewport was before a layout moved it. */
+export interface Placed {
+  readonly box: Box;
+  readonly clip: Box | undefined;
+}
+
 /**
  * Lays a tree out and writes every box back onto the element it belongs to.
  *
@@ -198,8 +204,10 @@ function scrollableRegion(
  *   second pass agreeing with it; a set rather than a list so that the two cannot
  *   dispatch one element twice. Clearing is the caller's, once, before the layout
  *   it is asking about.
- * @param shifted - Collects every **viewport** whose box moved on screen, keyed to the box it
- *   had, which is the one the last paint drew. A viewport is an element that clips, carries a
+ * @param shifted - Collects every **viewport** whose box moved on screen, keyed to the box and
+ *   the clip it had, which are the ones the last layout left -- the clip because a viewport
+ *   that leaves from under a selection inside an ancestor that has since shrunk is judged by
+ *   what was visible then, not now. A viewport is an element that clips, carries a
  *   scroll offset, or is a `raw` that draws its own window: the ones whose text a selection
  *   can be over and which a layout can move with nobody having scrolled them (SIG-897). The
  *   box kept is the **first** one seen, `set` only where there is none, because a caller
@@ -213,7 +221,7 @@ export function arrange(
   root: Element,
   opts: LayoutOptions,
   resized?: Set<Element>,
-  shifted?: Map<Element, Box>
+  shifted?: Map<Element, Placed>
 ): LayoutResult {
   const result = layoutTree(root, opts);
 
@@ -256,7 +264,7 @@ export function arrange(
       (clipping || element.scroll !== undefined || element.type === 'raw') &&
       !shifted.has(element)
     ) {
-      shifted.set(element, was);
+      shifted.set(element, { box: was, clip: element.clip });
     }
     element.box = node.box;
     element.content = node.content;

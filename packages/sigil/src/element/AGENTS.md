@@ -534,7 +534,14 @@ the entry it belongs to.
   record per row per scroll frame where this records a handful. The map keeps the **first**
   box seen and is emptied by its reader, not by the layout, because a frame lays out twice for
   an auto-height canvas and the second pass would otherwise take the first one's answer for
-  where the viewport started. A size that changed with the origin where it was is not a move.
+  where the viewport started. A size that changed with the origin where it was is not a move, and neither is **content
+  shifting inside a viewport whose own origin stayed**: a clipping box whose first child grows
+  moves the text under a selection and the box has not moved, which is the same limit as plain
+  text. The place kept is the box **and the clip** the last layout left, because a viewport that
+  leaves from under a selection inside an ancestor that has since shrunk is judged by what was
+  visible then. One more limit, found by review: `arrange()` does not walk what is under a
+  `display: none` node, so a viewport shown again afterwards is compared with the box it had
+  before it was hidden, and a selection over where it used to be is cleared once on re-show.
   Measured over a tree of 7,702 elements with 934 viewports, recording cost nothing beside the
   noise of a 4.3 ms arrange (a delta of -0.3 to +0.2 ms across runs) and judging all 934 took
   about 0.02 ms, and the judge runs only on frames that laid out, with a selection standing.

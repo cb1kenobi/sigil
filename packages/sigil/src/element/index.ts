@@ -1932,6 +1932,7 @@ export {
   arrangedExtent,
   cellStyle,
   paint,
+  type Placed,
   resolveStyles,
   settleResized,
   settleStyles,

@@ -1021,7 +1021,11 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       const runs = selectionRuns(selected, backend.width, backend.height);
       for (const [element, was] of shifted) {
         const now = element.box;
-        if (coversRun(runs, was, element.clip) || (now && coversRun(runs, now, element.clip))) {
+        // moved in one pass and back in the next: nothing is under the selection that was not
+        if (now && now.x === was.box.x && now.y === was.box.y) {
+          continue;
+        }
+        if (coversRun(runs, was.box, was.clip) || (now && coversRun(runs, now, element.clip))) {
           selected = undefined;
           break;
         }

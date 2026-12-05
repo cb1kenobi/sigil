@@ -24,8 +24,8 @@
  */
 
 import type { CanvasBackend } from '../canvas/index.js';
-import { arrange, arrangedExtent, type Element } from '../element/index.js';
-import { type Box, measureSubtree } from '../layout/index.js';
+import { arrange, arrangedExtent, type Element, type Placed } from '../element/index.js';
+import { measureSubtree } from '../layout/index.js';
 import type { Terminal } from '../terminal/index.js';
 
 /** What the renderer lends it. */
@@ -58,13 +58,12 @@ export interface LayoutPass {
   /**
    * The viewports a layout has moved on screen since this was last emptied, and where each was.
    *
-   * Emptied by the **reader**, unlike `resized`, and for the reason `resized` is not: the box
-   * kept is the one the last paint drew, so a frame that lays out twice must not lose the first
-   * pass's answer, and a layout that happens outside a frame must not lose it either -- nothing
-   * has painted between them. The renderer judges it against the selection after the layout and
-   * clears it (SIG-897).
+   * Emptied by the **reader**, unlike `resized`, and for the reason `resized` is not: the place
+   * kept is the one the last layout left, which is what the last paint drew, so a frame that
+   * lays out twice must not lose the first pass's answer. The renderer judges it against the
+   * selection after the layout and clears it (SIG-897).
    */
-  readonly shifted: Map<Element, Box>;
+  readonly shifted: Map<Element, Placed>;
 }
 
 /**
@@ -76,7 +75,7 @@ export interface LayoutPass {
 export function createLayoutPass(context: LayoutPassContext): LayoutPass {
   const { autoHeight, autoWidth, backend, terminal } = context;
   const resized = new Set<Element>();
-  const shifted = new Map<Element, Box>();
+  const shifted = new Map<Element, Placed>();
 
   function layoutInto(): void {
     const root = context.root();

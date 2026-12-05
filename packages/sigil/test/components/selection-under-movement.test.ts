@@ -534,6 +534,43 @@ describe('a selection over a viewport that a layout moved without scrolling it',
   });
 });
 
+describe('a selection over a viewport that left the clip of its ancestor', () => {
+  it('should drop the selection when the viewport moved out of view as the clip shrank', () => {
+    // judged by the clip it had: this frame's clip hides the cells it left, which is the point
+    let outer!: Element;
+    const m = mount(
+      () =>
+        box(
+          { 'flex-direction': 'column' },
+          (outer = box(
+            {
+              'flex-direction': 'column',
+              height: 6,
+              'justify-content': 'flex-end',
+              overflow: 'hidden',
+            },
+            box(
+              { 'flex-direction': 'column', height: 2, overflow: 'hidden' },
+              text('alpha'),
+              text('beta')
+            )
+          )),
+          text('below1'),
+          text('below2')
+        ),
+      20,
+      10
+    );
+    m.select([0, 4], [4, 5]);
+    expect(m.selected).toBe('alpha\nbeta');
+
+    outer.setProp('height', 4);
+    m.view.frame();
+
+    expect(m.selected).toBeUndefined();
+  });
+});
+
 describe('a selection over a text area whose view is moved at paint', () => {
   const value = lines(10, 'row ').join('\n');
   /** An area as tall as the room its sibling leaves, with the caret on the last line. */

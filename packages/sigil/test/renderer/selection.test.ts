@@ -1130,7 +1130,7 @@ describe('a selection under a scroll box that scrolls', () => {
       expect(m.h.out).toEqual([osc('row 0\nrow 1')]);
     });
 
-    it('should end the press at a lone release, so the next one is lone too', () => {
+    it('should copy nothing for a second lone release either', () => {
       const m = scrolling({ copyOnRelease: true });
       drag(m, [0, 1], [4, 2]);
       m.turn();
