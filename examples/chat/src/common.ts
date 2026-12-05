@@ -25,11 +25,10 @@
  * the body to what `bubbleRoom()` builds the Markdown for. The `max-width` here is the
  * same fraction, and holds your bubble to it.
  *
- * `.messages` has a `min-width` of 0, and that is not tidiness. A column is as wide as its
- * widest child's longest word unless it is told it may be narrower, so a URL pasted into a
- * message with no space in it made the whole transcript wider than the screen, and every
- * bubble on the right -- yours, all of them -- was laid out beyond its edge and was not on
- * screen at all. With it the bubble keeps its width and breaks the word.
+ * There is no `min-width: 0` on `.messages`, and one used to be needed: a word longer than
+ * the screen made the column wider than the viewport and every bubble on the right was laid
+ * out past its edge. The transcript is a `ScrollBox`, and it now lets its content be as
+ * narrow as the viewport (SIG-853), so the bubble keeps its width and breaks the word.
  */
 export const stylesheet = `
   .app { flex-direction: column; flex-grow: 1 }
@@ -37,7 +36,7 @@ export const stylesheet = `
   .header text { white-space: nowrap; flex-shrink: 0 }
   .brand { font-weight: bold }
   .transcript { flex-grow: 1; min-height: 0 }
-  .messages { flex-direction: column; flex-grow: 1; padding: 1 1 0 1; min-width: 0 }
+  .messages { flex-direction: column; flex-grow: 1; padding: 1 1 0 1 }
   .message { flex-direction: column; margin-bottom: 1 }
   .message-user { align-items: flex-end }
   .message-assistant { align-items: flex-start }
