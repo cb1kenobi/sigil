@@ -219,15 +219,21 @@ the entry it belongs to.
   reserved name is already what it hands to `setProp()`.
   - **Reactive like `id`, not like a handler.** A function under `href` is a
     thunk, so `href=${() => url.get()}` follows a signal through an effect and a
-    function that returns `undefined` takes the link off. It is `Reactive<string>`
-    in `ReservedProps`. A URL a function returns that holds a control character
+    function that returns `undefined`, `false`, `null` or `''` takes the link off.
+    It is `Reactive<false | string | null | undefined>` in `ReservedProps`, so
+    `href={cond && url}` type-checks. That is decided once, in `#apply()`'s `href`
+    branch, so the constructor, `setProp()`, `setProps()` and both emitters agree:
+    `String(false)` was a link to the word `false`. `Element`'s own `href` is typed
+    `false | string` and not `null`, because a named property has to fit the
+    index signature of `ElementProps` and `null` is not in it; `null` is read
+    all the same. A URL a function returns that holds a control character
     throws: from the template build when it is the effect's first run, and, when
     a signal moves it later, inside the effect, which is **reported rather than
     raised** like any other effect's throw, with the link the element had kept.
-    Any other value is `String()`ed, as `id` is: `href=${null}` links to `null`,
-    which the JSX type refuses and the untyped `ui` tag cannot. Refusing a
-    non-string in `#apply()` is possible and would be one check, and is left
-    until an app trips on it.
+    Any other value is `String()`ed, as `id` is -- `true` and `5` link to `true`
+    and `5` -- which the JSX type refuses and the untyped `ui` tag cannot.
+    Refusing them in `#apply()` would be one check, and is left until an app
+    trips on it.
   - **A static control character is a run-time error, not a build error.** It is
     decidable from the IR, and a build that fails beats an app that throws, but a
     second place that knows what a URL may hold is the copy of a decision this

@@ -168,6 +168,21 @@ export const CORPUS: readonly CorpusEntry[] = [
     template: `<box><text href=\${0}>docs</text></box>`,
   },
   {
+    exprs: ['() => scope.count.get() > 2 && "https://a.example"'],
+    name: 'an href written as a condition and a URL, which is false until it is not and then a link',
+    template: `<box><text href=\${0}>docs</text></box>`,
+  },
+  {
+    exprs: ['() => (scope.count.get() > 2 ? null : "https://a.example")'],
+    name: 'an href that becomes null, which takes the link off as undefined does',
+    template: `<box><text href=\${0}>docs</text></box>`,
+  },
+  {
+    exprs: ['false', 'null'],
+    name: 'an href given false, and one given null, by value, which are no link',
+    template: `<box><text href=\${0}>no</text><text href=\${1}>link</text></box>`,
+  },
+  {
     exprs: ['"https://value.example"'],
     name: 'an href interpolated as a value rather than a function',
     template: `<box><text href=\${0}>docs</text></box>`,

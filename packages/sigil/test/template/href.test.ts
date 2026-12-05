@@ -70,6 +70,39 @@ describe('<text href>', () => {
     });
   });
 
+  it('should toggle with a condition and a URL, as cond && url, in the tag and in JSX', () => {
+    createRoot((dispose) => {
+      const on = new State(false);
+      const url = 'https://a';
+      const tagged = ui`<text href=${() => on.get() && url}>docs</text>`;
+      const jsxed = jsx('text', { children: 'docs', href: () => on.get() && url });
+
+      expect(frame(tagged)).toBe('docs');
+      expect(frame(jsxed)).toBe('docs');
+
+      on.set(true);
+      flush();
+      expect(frame(tagged)).toBe(`${open(url)}docs${CLOSE}`);
+      expect(frame(jsxed)).toBe(frame(tagged));
+
+      on.set(false);
+      flush();
+      expect(frame(tagged)).toBe('docs');
+      expect(frame(jsxed)).toBe('docs');
+      dispose();
+    });
+  });
+
+  it('should treat false and null by value as no link', () => {
+    createRoot((dispose) => {
+      for (const nothing of [false, null]) {
+        expect(frame(ui`<text href=${nothing}>docs</text>`)).toBe('docs');
+        expect(frame(jsx('text', { children: 'docs', href: nothing }))).toBe('docs');
+      }
+      dispose();
+    });
+  });
+
   it('should be set by value too, as an interpolation that is not a function', () => {
     createRoot((dispose) => {
       expect(frame(ui`<text href=${'https://a'}>docs</text>`)).toBe(

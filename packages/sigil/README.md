@@ -3173,9 +3173,9 @@ let list;
 A `<text>` takes `href`, a link over the words it draws, written as an OSC 8
 hyperlink -- in JSX, in the tag and in what `sigil build` compiles, and in
 `text('docs', { href })` and `setProp('href', url)` on the element. A function
-under it is reactive like `id`, and `undefined` takes the link off. Any other
-value is written as a string, as `id` is, so `href=${cond && url}` links to
-`false` -- the JSX type refuses it and the `ui` tag cannot. It is the
+under it is reactive like `id`, and `undefined`, `false`, `null` and `''` take
+the link off, so `href={cond && url}` toggles one. Any other value is written as
+a string, as `id` is. It is the
 `<text>`'s own and is not inherited, so a `<box>` or a `<raw>` refuses it, in the
 type and when the template is built. A URL holding a control character is
 refused with a `TypeError`, because it would end the sequence early and let the

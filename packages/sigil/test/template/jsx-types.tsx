@@ -158,6 +158,8 @@ const linkSignal = new State('https://example.com');
 const linkStatic = <text href="https://example.com">docs</text>;
 const linkReactive = <text href={() => linkSignal.get()}>docs</text>;
 const linkCleared = <text href={undefined}>docs</text>;
+const linkCondition = <text href={linkSignal.get() && 'https://a'}>docs</text>;
+const linkNull = <text href={() => (linkSignal.get() ? 'https://a' : null)}>docs</text>;
 
 // @ts-expect-error -- a URL is a string, not a number
 const linkNumber = <text href={1}>docs</text>;
@@ -218,6 +220,8 @@ export type Checked = typeof unknownElement &
   typeof linkStatic &
   typeof linkReactive &
   typeof linkCleared &
+  typeof linkCondition &
+  typeof linkNull &
   typeof linkNumber &
   typeof linkOnBox &
   typeof linkOnRaw &

@@ -84,6 +84,32 @@ describe('href', () => {
   // `href` was read by `#apply()` and left out of `RESERVED`, so the constructor
   // and `setProps()` drew a link while `setProp()` stored a style property the
   // cascade refused on the first frame (SIG-633)
+  // `href={cond && url}` is `false` while the condition is, and `String(false)`
+  // was a link to the word `false` (SIG-633)
+  describe.each([false, null, undefined])('given %s', (nothing) => {
+    it('should be no link from the constructor', () => {
+      const link = text('ab', { href: nothing as never });
+
+      expect(link.href).to.equal('');
+      expect(links(box({}, link), 2)).to.deep.equal(['', '']);
+    });
+
+    it('should take an existing link off through setProp() and through setProps()', () => {
+      const one = text('ab', { href: 'https://a' }).setProp('href', nothing as never);
+      const other = text('ab', { href: 'https://a' }).setProps({ href: nothing as never });
+
+      for (const link of [one, other]) {
+        expect(link.href).to.equal('');
+        expect(links(box({}, link), 2)).to.deep.equal(['', '']);
+      }
+    });
+  });
+
+  it('should still write any other value as a string, as an id is', () => {
+    expect(text('x', { href: 5 as never }).href).to.equal('5');
+    expect(text('x', { href: true as never }).href).to.equal('true');
+  });
+
   describe('through setProp()', () => {
     it('should be routed to the link and not stored as a style property', () => {
       const link = text('ab').setProp('href', 'https://a');

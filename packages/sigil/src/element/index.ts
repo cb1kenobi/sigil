@@ -355,8 +355,13 @@ export interface ElementProps extends HandlerProps {
    * at paint, where the canvas would refuse it a frame later and far away -- by
    * the constructor, `setProp()` and `setProps()` alike, which are one `#apply()`.
    * A template takes it on a `<text>` and refuses it on a `<box>` or a `<raw>`.
+   *
+   * `false`, `null` and `undefined` are no link, as `''` is, so `href={cond && url}`
+   * toggles one. `null` is accepted at run time and not typed here, because an
+   * index signature that does not hold `null` cannot hold a named prop that does;
+   * the template's `ReservedProps` types it.
    */
-  href?: string;
+  href?: false | string;
   id?: string;
   key?: number | string;
   /**
@@ -1393,7 +1398,10 @@ export class Element implements LayoutNode {
           this.#mark('paint');
         }
       } else if (name === 'href') {
-        const next = value === undefined ? '' : String(value);
+        // nothing is no link: `href={cond && url}` is `false` while the condition
+        // is, and `String(false)` was a link to the word `false`. `''` already
+        // meant it; the rest is written as a string, as `id` is
+        const next = value === undefined || value === null || value === false ? '' : String(value);
         // an OSC sequence runs until its terminator, so one hidden in the URL
         // ends it early and the rest reaches the terminal as commands -- and a
         // link built out of somebody's input is the ordinary case
