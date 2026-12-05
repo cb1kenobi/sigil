@@ -1574,7 +1574,10 @@ reported without being one.
 - **Who reads it.** `main()` resolves it with the other settings and puts it in the
   per-call slot (`run-output.ts`, read by `runCrashes()` in `output.ts`), so a
   renderer handed no settings -- `runApp()` reporting a frame that threw,
-  `renderError()` from a REPL -- prints a crash the way `main()` would; and it
+  `renderError()` from a REPL -- prints a crash the way `main()` would, and so does
+  the default effect error handler in `@ttylabs/sigil/signals`, which asks the slot
+  through `util/run-slot.ts` for `effectCrashLine()` (SIG-905; see "The default
+  report prints a crash as `crashes` says" in `src/signals/AGENTS.md`); and it
   hands it to `errorHandler()` on `ErrorContext.crashes`, so a custom handler or
   renderer sees the answer. The order is the context, then `state.settings`, then
   the run's slot, then `'stack'`. `errorHandlerSetting()`'s salvage got a twin,

@@ -38,7 +38,9 @@
  * own that `dist.test.ts` holds to `node:fs` alone: importing this module would
  * put `node:async_hooks` on it. So the slot's reader is published on
  * `globalThis` under a `Symbol.for()` key, the way `output.ts` already shares its
- * progress observers, and `output.ts` asks it when it is there. It is there once
+ * progress observers, and `output.ts` asks it when it is there -- through `util/run-slot.ts`, the one
+ * place the key is written, which the default effect error handler asks too
+ * (SIG-905). It is there once
  * anything has imported this module, which `main()` does; a program that never
  * calls `main()` writes to `process.stdout` as it always did.
  */
@@ -58,6 +60,14 @@ export interface RunOutput {
    * prints it the way `main()` would.
    */
   crashes?: 'message' | 'stack';
+  /**
+   * What the default effect error handler prints for an error, when it is not the
+   * error's whole message (SIG-905): `main()` puts the error handler's answer here
+   * so that `@ttylabs/sigil/signals`, which cannot import the error renderer, asks
+   * it through the slot. It reads `crashes` when asked and not when it is put here,
+   * so a nested call that says otherwise is answered for.
+   */
+  crashLine?: (error: unknown) => string | undefined;
   /**
    * Told each exit code the call sets, which is how a host learns the code of its own
    * call while others run (SIG-772). Not a `main()` option: see {@link withExitReport}.
@@ -87,7 +97,12 @@ shared[LOOKUP] ??= (): RunOutput | undefined => slots.getStore();
 export function withOutput<T>(body: () => Promise<T>): Promise<T> {
   const outer = slots.getStore();
   return slots.run(
-    { crashes: outer?.crashes, exit: outer?.exit, stderr: outer?.stderr, stdout: outer?.stdout },
+    {
+      crashes: outer?.crashes,
+      exit: outer?.exit,
+      stderr: outer?.stderr,
+      stdout: outer?.stdout,
+    },
     body
   );
 }
@@ -161,6 +176,19 @@ export function useCrashes(crashes: 'message' | 'stack' | undefined): void {
   const slot = slots.getStore();
   if (crashes !== undefined && slot !== undefined) {
     slot.crashes = crashes;
+  }
+}
+
+/**
+ * Puts the answer to "what does an effect's error print" in the call's slot (SIG-905).
+ *
+ * @param crashLine - The error handler's own: the generic line for a crash in a call
+ * that prints crashes as one, and `undefined` for everything else.
+ */
+export function useCrashLine(crashLine: (error: unknown) => string | undefined): void {
+  const slot = slots.getStore();
+  if (slot !== undefined) {
+    slot.crashLine = crashLine;
   }
 }
 
