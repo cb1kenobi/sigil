@@ -716,7 +716,8 @@ export function ScrollBox(props: ScrollBoxProps): Element {
     // `min-height: 0` (every `Panel`, a scroll box inside this one) reports nothing now,
     // and the wrapper and then the column were crushed to the viewport -- nothing
     // scrolled and every panel was one row (SIG-891). The scroll is bounded by the
-    // extent of what is inside, which this leaves exactly as it was
+    // extent of what is inside, which this leaves as it was -- a windowed scroller put in
+    // `children` is the exception, and takes its full height (layout/AGENTS.md)
     'flex-shrink': 0,
     // its cross size is its own only where the cross axis scrolls too: stretched
     // is what rows want, so that a highlight fills the width
@@ -864,9 +865,10 @@ export function ScrollBox(props: ScrollBoxProps): Element {
  *
  * Two halves, and each is the one place that can answer. **Hearing the content
  * grow** is `onLayout`: a frame dispatches it after every layout, and a box built
- * from `children` has nothing smaller to hear -- the wrapper inside the viewport is
- * squeezed to the room there is, so its own size never moves, and the caller's child
- * is the caller's to hook. It answers `true` where it scrolled, which lays out
+ * from `children` has nothing smaller to hear -- the wrapper inside the viewport
+ * was squeezed to the room there is, so its own size never moved (it is held at its
+ * content's height now, and `onLayout` still hears it), and the caller's child is the
+ * caller's to hook. It answers `true` where it scrolled, which lays out
  * again before anything is drawn. **Hearing the reader** is `onScroll`, because every
  * writer of the offset arrives there: whether the offset is at the end is the whole
  * of whether the box is following, so a move that leaves it short pauses and one that

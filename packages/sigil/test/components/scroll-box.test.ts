@@ -2125,7 +2125,8 @@ describe('a scroll box whose content says min-height: 0 (SIG-891)', () => {
     // a `Panel` -- and a scroll box inside one -- declares `min-height: 0`, which a
     // column's minimum now honours. The content wrapper used to be held at the
     // height of what is inside it by that column's over-reported minimum, so
-    // with it gone every section was squeezed to one row and nothing scrolled
+    // with it gone every section was squeezed to the two rows it declares and the
+    // range was two, not six
     const section = (name: string): Element =>
       box(
         { 'flex-direction': 'column', 'min-height': 0 },

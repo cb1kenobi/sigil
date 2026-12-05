@@ -362,8 +362,9 @@ the entry it belongs to.
   even under a max-height` pins the decision so that it is one somebody makes.
 
   **`ScrollBox` is a box that reports no minimum whatever its props say, and that is the
-  component's own doing.** Its host is an auto column whose one item, the row, declares
-  `min-height: 0`, so the host's minimum is nothing with or without one on the host: a
+  component's own doing.** Its host is an auto column whose row declares
+  `min-height: 0` (and, on a horizontal axis, a bar that is an empty box), so the host's
+  minimum is nothing with or without one on the host: a
   `max-height` alone caps it in a column, which the cloud shell's help and the modal test
   both pass with `min-height: 0` beside it. It is written there anyway, because it is what
   the ticket names and what reads as the contract for a plain box, and it is not load
@@ -373,10 +374,25 @@ the entry it belongs to.
   and deleted for changing nothing, which was true while a column reported its children's
   content as its least: that over-report is what held the wrapper at the content's height.
   A column of boxes that declare `min-height: 0` -- every `Panel`, a scroll box inside the
-  box -- reports nothing, and a scroll box over three panels drew each as one row with
+  box -- reports nothing, and a scroll box over three panels drew each as its two borders, with
   `scrollRange` at zero. Found by review, not by the suite, since no scroll box in the
   repository holds one. `should clip content made of boxes that may shrink` is the guard
   and fails with the declaration gone.
+
+  **What the declaration costs, found by the second review round:** a windowed scroller
+  (`ListView`, `DataTable`, `DiffView`, the pager -- a `ScrollBox` in `rows` mode, basis
+  zero and grow one) put inside a `ScrollBox`'s `children` is laid out at its full height
+  now, where the wrapper used to be squeezed to the viewport and the list took what was
+  left: a 5,000-row list under a heading was 25,021 elements and 248ms against 61 and 6ms,
+  and the outer box scrolled instead of the list. That is the CSS answer for a scroller
+  with no height of its own in a scroll container, nothing in the repository nests one,
+  and the fix is the caller's -- a `height` on the inner box. It is recorded here because
+  it is a cliff rather than a drawing. Two things the same squeeze exposes are left for
+  a ticket each: a horizontal or both-axis `ScrollBox` in an overfull column collapses to
+  zero rows and its bar is painted over the sibling below (the overdraw is old, and was
+  reached only with `min-height: 0` on the host), and a `Panel` squeezed to zero rows paints
+  its title over its neighbour (old for a direct child, reachable through any auto-height
+  wrapper now).
 
   **A wrapping column is the one place the new minimum trades one overflow for another.**
   `flex-wrap: wrap` on an auto-height column is measured as never wrapping (a column's

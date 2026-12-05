@@ -330,9 +330,10 @@ culling is two lines in passes that already existed.
 
   The slowdown was first blamed on the `flex-shrink: 0` deletion below, which is
   the kind of guess worth measuring before writing down: patched back in and
-  rebuilt, the same `lay()` is **351ms against 349ms**. So the deletion really is
+  rebuilt, the same `lay()` is **351ms against 349ms**. So the deletion really was
   inert, on the one workload where it looked least likely to be, and the test was
-  always the cost.
+  always the cost. (It was inert while a column reported its content as its least;
+  see SIG-891 below, where the wrapper's declaration came back.)
 
 - **Four guards were deleted for failing a sabotage, and each read as load
   bearing.** A `display: none` check in the extent union: the engine gives such a
@@ -340,12 +341,14 @@ culling is two lines in passes that already existed.
   the union cannot move -- and the property is pinned by a test now, since it is
   what makes the absence correct. And **two** `flex-shrink: 0` declarations, which
   is the more interesting pair. The one on the content wrapper reads as the
-  declaration that makes the content overflow, and it changes nothing, because
-  what bounds the scroll is the **extent** of what is inside the wrapper rather
-  than the wrapper's own box: a squeezed wrapper is one its children overflow, and
-  they are drawn, scrolled and counted exactly as before. Verified the hard way as
-  well as by the suite -- the demo's output is byte for byte identical with and
-  without. The one on the bar was inert for a simpler reason: the viewport beside
+  declaration that makes the content overflow, and it changed nothing -- **until SIG-891
+  made a column's minimum the placement's**: what bounds the scroll is the **extent** of
+  what is inside the wrapper rather than the wrapper's own box, and a squeezed wrapper
+  is one its children overflow, which held while a column of boxes declaring
+  `min-height: 0` could not be squeezed itself. It can now, and a scroll box over
+  three `Panel`s was squeezed to its viewport and did not scroll, so the wrapper is
+  `flex-shrink: 0` again, with `should clip content made of boxes that may shrink` as
+  its sabotage. It was byte for byte identical in the demo before that, and is again. The one on the bar was inert for a simpler reason: the viewport beside
   it has a basis of zero and takes only the remainder, so nothing squeezes that
   cell. And the `margin` prop, which is the entry above rather than a guard.
 
@@ -435,7 +438,8 @@ not building it addresses the 72ms." This is not building it.
   deleted for being inert, and the difference is exactly the entry above: what
   bounds a scroll is the **extent** of what is inside the content wrapper, so
   squeezing the wrapper changes nothing and squeezing the thing whose height
-  _is_ the arithmetic changes everything.
+  _is_ the arithmetic changes everything. (The wrapper's own declaration came back
+  in SIG-891, for the reason in the entry above.)
 
 - **Every row gets a slot of exactly the declared height, so "fixed height" is
   true of the tree rather than of the intention.** The ticket asked for the
@@ -1120,8 +1124,9 @@ not building it addresses the 72ms." This is not building it.
 
   **`tail` is the same hook and one line of `onScroll`.** `onLayout` is the only thing a
   box built from `children` can hear its content grow with: the wrapper inside the
-  viewport is squeezed to the room there is, so its size never moves, and the caller's
-  own element is the caller's to hook. While following, a layout that left the offset
+  viewport used to be squeezed to the room there is, so its size never moved (it is
+  the content's own height since SIG-891, and `onLayout` still hears it), and the
+  caller's own element is the caller's to hook. While following, a layout that left the offset
   short of the end scrolls to it and answers `true`. Whether it is following is whether
   the offset is at the end, read in `onScroll` -- every writer arrives there -- so a move
   up pauses it, a move that lands on the end resumes it, and the box's own move to the
