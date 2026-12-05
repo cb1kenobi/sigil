@@ -13995,9 +13995,11 @@ there is the bars, which are drawn on every line.
   advances by what it costs, and it was a spin on the real one until SIG-874: under
   a parallel run the small side was slow as well, so the ratio came out at 11.9 and
   12.2 against 24 with the stall in place, on two CI jobs and on most of a batch of
-  local runs. Nothing a test asserts there depends on how fast the machine is
-  now; the one test beside them that still does, the quadratic read with a
-  `limit`, is 64 against 24 on a clock that cannot make it smaller.
+  local runs. No ratio asserted there depends on how fast the machine is
+  now. What is left of real time is `EXTRA_MS`, which is counted on the wall clock
+  and which the two `limit` tests have to finish their eighth run inside: they take
+  a millisecond or two against two seconds of budget. The quadratic read with a
+  `limit`, beside them, is 64 against 24 on a clock that cannot make it smaller.
 
 - **The read count is sized after a warm-up read and sized again by a batch that
   does not fill the span, because one cold read decided it (SIG-727).**

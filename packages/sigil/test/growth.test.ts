@@ -81,7 +81,7 @@ describe('growthOf()', () => {
   // large side in each of the first seven runs costs thirty milliseconds, which is
   // what being descheduled costs a sample that long, and the runs after those are
   // clean. It is a fake clock a read advances by what it costs, so that the ratio
-  // is the count of reads and the stall and nothing about the machine: the spin it
+  // is the count of reads and the stall and not how fast the machine is: the spin it
   // replaced was thirty milliseconds on the clock being measured, and under a
   // parallel run the small side's own reads were slow too, so the ratio between
   // them came out at 11.9 and 12.2 against 24 with the stall in place
