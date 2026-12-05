@@ -585,7 +585,9 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measu
   // by it: the cache that keeps this from being the node count times the depth
   // would be a list per height instead
   const at =
-    asked.height === undefined || readsHeight(node, cache)
+    asked.height === undefined ||
+    readsHeight(node, cache) ||
+    (asked.placed && holdsWrappingColumn(node, cache))
       ? asked
       : { ...asked, height: undefined, placed: false, room: undefined };
   let taken = cache.measured.get(node);
@@ -650,7 +652,9 @@ function readsHeight(node: LayoutNode, cache: MeasureCache): boolean {
   if (!reads && style.height.type !== 'cells' && !node.measure) {
     reads = (node.children ?? []).some(
       (child) =>
-        child.style.display !== 'none' && !isOutOfFlow(child.style) && readsHeight(child, cache)
+        child.style.display !== 'none' &&
+        !isOutOfFlow(child.style) &&
+        (readsHeight(child, cache) || holdsWrappingColumn(child, cache))
     );
   }
 
@@ -865,6 +869,10 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // width gets asked
   const items = children.map((child, index) => makeItem(child, axis, block, index, cache));
 
+  // what the loop below found for each item across, kept so that an item that is not
+  // asked again after flexing (SIG-900) is still counted the way it always was
+  const loopCross: number[] = [];
+  const loopMinCross: number[] = [];
   for (const item of items) {
     const child = item.node;
     const childMargin = item.margin;
@@ -913,6 +921,8 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     minMainTotal += minMain;
     crossMax = Math.max(crossMax, crossSize, minCross);
     minCrossMax = Math.max(minCrossMax, minCross);
+    loopCross.push(Math.max(crossSize, minCross));
+    loopMinCross.push(minCross);
   }
 
   const gaps = gapMain * Math.max(0, children.length - 1);
@@ -1149,13 +1159,24 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     axis.column &&
     !wrapped &&
     wrapHeight !== undefined &&
-    items.some((item) => readsHeight(item.node, cache) && holdsWrappingColumn(item.node, cache))
+    items.some((item) => holdsWrappingColumn(item.node, cache))
   ) {
     const ordered = placementOrder(items);
     resolveFlexible(ordered, Math.max(0, wrapHeight - vertical), gapMain, axis);
     remeasureLine(ordered, axis, inner, childContaining, block.availableHeight, settled, cache);
-    crossMax = largest(ordered, axis, outerCross);
-    minCrossMax = largest(ordered, axis, outerMinCross);
+    // an item that was asked again is as wide as it answered, clamped to its limits as
+    // the placement clamps it; every other is as wide as the loop found it, which counts
+    // what a box's content overflows it by and the clamp does not
+    crossMax = 0;
+    minCrossMax = 0;
+    for (const [index, item] of items.entries()) {
+      const asked = holdsWrappingColumn(item.node, cache) && !crossIsDeclared(item, axis);
+      crossMax = Math.max(crossMax, asked ? outerCross(item, axis) : (loopCross[index] as number));
+      minCrossMax = Math.max(
+        minCrossMax,
+        asked ? outerMinCross(item, axis) : (loopMinCross[index] as number)
+      );
+    }
   }
 
   const width = axis.column ? crossMax + inset.cross : mainTotal + inset.main;
@@ -1638,11 +1659,7 @@ function remeasureLine(
     // is as wide as can depend on the height flexing gave it (SIG-900): a column
     // that wraps is as wide as its lines, and squeezed or grown it makes others
     for (const item of line) {
-      if (
-        !readsHeight(item.node, cache) ||
-        !holdsWrappingColumn(item.node, cache) ||
-        crossIsDeclared(item, axis)
-      ) {
+      if (!holdsWrappingColumn(item.node, cache) || crossIsDeclared(item, axis)) {
         continue;
       }
       const measured = measure(

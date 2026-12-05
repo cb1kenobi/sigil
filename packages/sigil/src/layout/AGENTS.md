@@ -467,29 +467,35 @@ the entry it belongs to.
   row's and returned at once for a column; it is a column's too. A column's cross size is
   its width, which does not flex, but what an item is as wide as can depend on the
   height flexing gave it -- a column that wraps is as wide as its lines -- so each item
-  that reads a height _and holds a wrapping column_ (`holdsWrappingColumn()`: nothing else
-  in a box's width depends on how tall it is placed) is measured again at
-  `item.mainSize`. `MeasureAt.placed` says the
-  height is the item's own border box as placed, which a declaration it was grown or
-  shrunk past does not outrank, and that closes the declared height that flexes: `height:
-  3` with `flex-grow` in ten rows wrapped against its three and was four wide around
-  two lines of one. The measure runs the placement's own functions for the same question
-  where it has a room to run them in (`resolveFlexible()` over the items, then the same
+  that holds a wrapping column (`holdsWrappingColumn()`: nothing else in a box's width
+  depends on how tall it is placed) is measured again at `item.mainSize`.
+  `MeasureAt.placed` says the height is the item's own border box as placed, which a
+  declaration it was grown or shrunk past does not outrank, and that closes the declared
+  height that flexes: `height: 3` with `flex-grow` in ten rows wrapped against its three
+  and was four wide around two lines of one. It reaches a box with a height in cells
+  that holds the column one level down, which `readsHeight()` alone does not, because it
+  stops at a height in cells -- right for the room a parent offers and wrong for a box
+  that flexes past its declaration; so a box that holds a wrapping column reads the room
+  too (`should wrap a column in a box whose declared height was squeezed`).
+
+  The measure runs the placement's own functions for the same question where it has a
+  room to run them in (`resolveFlexible()` over the items, then the same
   `remeasureLine()`), so a box around a squeezed column is as wide as its lines and a
   row beside it is pushed along rather than drawn over. A column that wraps into several
-  lines does it for each line, as the placement does -- the first review found the lowered
+  lines does it for each line, as the placement does: the first review found the lowered
   minimum below putting a nested column's second line over a neighbour where `main`
   overflowed downward, because the measure took the lines as `makeItem()` had measured
-  them. Where a column does not wrap, or fits, one line is simulated.
-  **Two skips that look free are not.** Leaving out an item whose main size is its basis,
-  which is most of them, takes the layout time from +9% to +6% and puts 970 of the
-  fuzzer's layouts the wrong way for 57 the right one, because a column placed at the
-  height its own measure reported is wrapped again against that height and not against
-  the room. And asking only an item that reads a height, rather than one that holds a
-  wrapping column, is the broader of the two questions: it moves 4,500 more layouts
-  better by the escape count below and 200 more worse, at about +10% against +4% on the
-  fuzzer's trees, and the overlap count (below) does not tell them apart, so it is the
-  narrow one that ships.
+  them. Where a column does not wrap, or fits, one line is simulated. **An item that is
+  not asked again keeps the width the loop found for it**, which counts what its content
+  overflows it by; only an item that was asked is as wide as it answered, clamped to its
+  limits. Taking the clamped width for every item as soon as any one was asked was the
+  first spelling, and a box capped at two wide holding six columns of content stopped
+  being counted the moment a sibling held a wrapping column, so the row beside it was
+  drawn over it (`should still count what a sibling overflows by`). **A skip that looks
+  free is not**: leaving out an item whose main size is its basis, which is most of
+  them, takes the layout time from +9% to +6% and puts 970 of the fuzzer's layouts the
+  wrong way for 57 the right one, because a column placed at the height its own measure
+  reported is wrapped again against that height and not against the room.
 
   **A column's minimum is lowered where its basis is its content.** The second review of
   SIG-895 tried lowering it for every column that fits and reverted it, with the
@@ -545,22 +551,23 @@ the entry it belongs to.
   | + the width counted after flexing        |             11,362 |   983 |  8,246 |      44,241 |      651,665 |
   | + a column's minimum, basis auto         |              2,196 |   424 |  1,426 |      17,304 |       68,472 |
   | + a wrapping row's minimum               |             23,006 | 1,599 | 19,344 |      44,084 |    1,626,793 |
-  | + out of flow, one line and each line    |              8,109 | 5,718 |    605 |     408,530 |       25,936 |
+  | + out of flow, and the review's changes  |              8,783 | 6,241 |    640 |     458,327 |       26,647 |
 
   The last row is not a regression and is the row to read most carefully. It is the
-  review's changes and the out-of-flow change together, against a stage that had neither,
-  and by the overlap count it is level (559 worse, 553 better). What the escape count
-  charges it for is the same thing the first row is charged for: boxes made as wide as
-  their content, so that the overflow moves up a level and gets bigger. Against `main` the
-  whole of it is **36,095 layouts differ, 27,694 better and 4,609 worse** by the escape
-  count (6 to 1, and 11 to 1 by cells: 2,378,614 against 223,130), and **3,683 better
-  and 3,746 worse** by the overlap count (33,237 cells against 29,720) -- so by the
-  measure of what content lands on content it is a net gain of a few thousand cells in
-  a corpus of 140,000 layouts, and a wash by count. The invariants with overflow allowed
-  hold on all 140,000, 0 failures before and after; the strict count, overflow not
-  allowed, went from 135,400 to 135,377. That is what to expect of a change that makes
-  measures agree with placements: it moves cells from content drawn outside a box into
-  a box that holds it, and the two counts pull apart over whether that is better.
+  out-of-flow change and the review's together, against a stage that had neither, and by
+  the overlap count it is level to slightly better (633 better, 597 worse). What the
+  escape count charges it for is what the first row is charged for: boxes made as wide
+  as their content, so that the overflow moves up a level and gets bigger. Against
+  `main` the whole of it is **35,627 layouts differ, 27,313 better and 4,618 worse** by
+  the escape count (5.9 to 1, and 10 to 1 by cells: 2,330,172 against 223,774), and
+  **3,658 better and 3,667 worse** by the overlap count (33,175 cells against 28,828) --
+  so by the measure of what content lands on content it is a net gain of about four
+  thousand cells in a corpus of 140,000 layouts and a wash by count. The invariants with
+  overflow allowed hold on all 140,000, 0 failures before and after; the strict count,
+  overflow not allowed, went from 135,400 to 135,377. That is what to expect of a change
+  that makes measures agree with placements: it moves cells from content drawn outside
+  a box into a box that holds it, and the two counts pull apart over whether that is
+  better.
 
   Three things in the table are worth reading rather than summing. The first row is the
   weakest, 2.2 to 1, and the second is what repairs it: counting the width again
@@ -575,45 +582,48 @@ the entry it belongs to.
   rows is eight rows tall either way, and the column is one row with two lines where
   it was two. That is the price of a minimum that does not know what its siblings will
   ask for. And the fourth row is the bulk of what moved, because the fuzzer builds
-  wrapping rows of fixed boxes, which is what a row of cards is.
+  wrapping rows of fixed boxes, which is what a row of cards is. The per-line flexing
+  the first review asked for is 117 better and 19 worse by the escape count and 13 better
+  and 26 worse by the overlap count, 164 layouts in all; the overlap-worse ones are no
+  worse than `main`.
 
   The worse ones were sampled, shrunk and read at every stage. They are a box that is now
   honestly as wide as what it holds and so escapes a parent that was too narrow for it;
   a percentage width in a box whose width is not settled, which has always been `auto`
   while measured and a share once placed; and an out-of-flow box that now wraps against
   the room it was offered where it was one line of the height its content grew to. The
-  examples are the other check: `dashboard`, `settings`, `cloud-shell` and `log-browser`
-  were drawn at eight sizes from 120x40 to 30x6, with the keys that open their other
-  screens, on `main` and on this, and every frame is the same. The recordings and the
-  pinned demos are unchanged.
+  examples are the other check, and the first version of it could not have failed for a
+  wrapping column, because four of the five had none: `dashboard`, `settings`,
+  `cloud-shell` and `log-browser` were drawn at eight sizes from 120x40 to 30x6, with the
+  keys that open their other screens, and `system-monitor`, which has the only wrapping
+  column (`.cores`), at 2, 8, 16, 32 and 64 cores and nine sizes from 160x50 to 30x6,
+  on `main` and on this, and every frame is the same. The recordings and the pinned
+  demos are unchanged.
 
-  Layout time, six interleaved rounds and the fastest of each: **+4% over the fuzzer's
-  trees** (3.0s to 3.1s over 24,000 layouts), 0% to +5% on a 200-row screen of rows with
-  a description that wraps, and +3% on a sixty-item wrapping column beside a sidebar.
-  SIG-895 had cost 5% to 6% on the fuzzer. The first review measured that it grows
-  with how deep the wrapping columns are nested, which the fuzzer, at depth three, does
-  not reach: a chain of nested auto-height columns over a forty-item wrapping column was
-  1.2ms at eight levels, 2.6ms at twelve and 7.7ms at twenty against 0.2ms on `main`,
-  because each level asks its child at the height it is offered and again at the height
-  it ends up with. It is bounded by the distinct heights and not exponential, and a real
-  screen nests eight to twelve levels. The review also measured the warm depth limit of
-  a chain of single-child boxes at about half what it was (2,548 levels against 4,760 on
-  `main`), because `readsHeight()` walks to the bottom before `measure()` descends, which
-  is still well past the "about a thousand" the limit above is written as and fails with
-  the same named error.
+  Layout time, six interleaved rounds and the fastest of each: **+5% over the fuzzer's
+  trees** (2.9s to 3.05s over 24,000 layouts), +3% to +6% on a 200-row screen of rows
+  with a description that wraps, and +4% on a sixty-item wrapping column beside a
+  sidebar. SIG-895 had cost 5% to 6% on the fuzzer. It grows with how deep the wrapping
+  columns are nested, which the fuzzer, at depth three, does not reach: a chain of nested
+  columns with a fixed sibling at each level over a forty-item wrapping column was 0.8ms
+  at eight levels, 1.1ms at twelve and 1.9ms at twenty against 0.3ms on `main`, which is
+  linear and not exponential, and a bare chain without the siblings is flat. The warm
+  depth limit of a chain of single-child boxes is unchanged within twenty levels.
 
-  Pinned by eighteen tests under `what a wrapping column left open (SIG-900)`, thirteen
-  of which fail on `main`, and two edited in the SIG-895 block above them, which are the
+  Pinned by twenty tests under `what a wrapping column left open (SIG-900)`, fourteen of
+  which fail on `main`, and two edited in the SIG-895 block above them, which are the
   box that was two wide around four and the one inset; each fails under a sabotage of the
-  line it is there for, and the other five guard what stays -- a box with a height of its
-  own, a declared basis, a column with room to spare, a word held at its own width, and
-  the second line of a column that wraps, which the lowered minimum would otherwise
-  draw over a neighbour. Sabotaged: the transitive `readsHeight()`, the column
-  `remeasureLine()`, the minimum and its basis condition, `placed`, the measure's
-  flexing, each line's flexing, the wrapping row's minimum, the out-of-flow room, margins
-  and settled height, and the cache's `placed` key. The cache's `room` key has no test
-  that fails without it, because one node is measured with one room in a pass; it is there
-  so that a node asked twice cannot be handed the answer for the other.
+  line it is there for, and the other six guard what stays -- a box with a height of its
+  own, a declared basis, a column with room to spare, a word held at its own width, the
+  second line of a column that wraps, which the lowered minimum would otherwise draw over
+  a neighbour, and the overflow of a sibling. Sabotaged: the transitive `readsHeight()`
+  and its reach through a box with a height in cells, the column `remeasureLine()`, the
+  strip in `measure()`, the minimum and its basis condition, `placed`, the measure's
+  flexing, each line's flexing, the width kept for an item not asked again, the wrapping
+  row's minimum, the out-of-flow room, margins and settled height, and the cache's
+  `placed` key. The cache's `room` key has no test that fails without it, because one
+  node is measured with one room in a pass; it is there so that a node asked twice cannot
+  be handed the answer for the other.
 
   **What is still open, and is a limit rather than a case.** The room an auto-height box
   hands down is its parent's whole content height, which is also what a wrapping column
@@ -621,29 +631,20 @@ the entry it belongs to.
   box among siblings in a column wraps its column against more than the box will get, and
   the placement then wraps it again at the height it was given. That is the circularity
   CSS has, and the width counted after flexing is what keeps it from being drawn wrong
-  rather than from being measured a little wrong. The measure flexes a column that
-  does not wrap as one line. A box that is not stretched in a row is measured against the row's height and
-  placed at its content's. A column squeezed below its sum where nothing could fit it is
-  the price of the minimum above.
-
-  Two more were found by the first review and **stay open, recorded with what was tried**.
-  A box with a height in cells that flexes -- grown or squeezed past its declaration --
-  is asked again at the height it got only if it is itself the wrapping column: with one
-  box in between, `height: 6` squeezed to two around a column of four items is two
-  rows and a column four wide, and the box and the column beside it are drawn two wide.
-  `readsHeight()` stops at a height in cells, which is right for the room a parent offers
-  and wrong for this. It was tried: a second question, whether a column that wraps is
-  beneath the box, asked in the column's `remeasureLine()`, in the measure's strip and in
-  the container's own `readsHeight()`. It closes the case, and across the fuzzer's trees
-  it moved 4,625 layouts worse and 534 better by the escape count and left the overlap
-  count level (472 worse, 388 better), so it is not taken: it is the broad question's cost without its benefit.
-  And the lowered minimum reaches a row that does not stretch its child: a row of
-  `align-items: flex-start` takes its minimum height from how short each child can be
-  made, the child is placed at its content height, and a row squeezed below that draws the
-  child over what follows (`main` held the child at its sum, so the row never was). Taking
-  the minimum of an unstretched child as its size is the right answer and changes the
-  minimum of every row, which moved 13,994 of the fuzzer's layouts worse and 1,556
-  better, so it is not taken either. Both are one repro away for whoever wants them.
+  rather than from being measured a little wrong. The measure flexes a column that does
+  not wrap as one line. A box that is not stretched in a row is measured against the
+  row's height and placed at its content's, so a column holding a squeezed box can be
+  measured wider than the row then places it (blank width, and it was two wide on `main`).
+  A column squeezed below its sum where nothing could fit it is the price of the minimum
+  above. And the lowered minimum reaches a row that does not stretch its child, which
+  **stays open**: a row of `align-items: flex-start` takes its minimum height from how
+  short each child can be made, the child is placed at its content height, and a row
+  squeezed below that draws the child over what follows (`main` held the child at its sum,
+  so the row never was). Taking the minimum of an unstretched child as its size is the
+  right answer and changes the minimum of every row, which moved 13,994 of the fuzzer's
+  layouts worse and 1,556 better by the escape count, so it is not taken here. It is one
+  repro away for whoever wants it: a flex-start row of a column holding a wrapping column
+  and a second wrapping column, with a sibling below, in a screen one row short.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no

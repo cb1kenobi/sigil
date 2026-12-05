@@ -2741,8 +2741,53 @@ describe('what a wrapping column left open (SIG-900)', () => {
     });
   });
 
-  describe('a column that wraps into several lines', () => {
+  describe('a column that wraps into several lines, and what flexes around one', () => {
     const t = () => text('ww');
+
+    it('should wrap a column in a box whose declared height was squeezed, and push its neighbour along', () => {
+      // the box declares six rows and is left two by a sibling that cannot give any up,
+      // so the column in it is two lines of two: four wide. A height in cells is no room a
+      // parent offers, but the box was asked again at the two it got
+      const tree = box(
+        { 'flex-direction': 'row' },
+        box(
+          { 'align-items': 'flex-start', 'flex-direction': 'column' },
+          box({ height: '6' }, box(wrapping, t(), t(), t(), t())),
+          box({ 'flex-shrink': '0', height: '2', width: '2' })
+        ),
+        t()
+      );
+      const result = layoutTree(tree, { height: 4, width: 30 });
+
+      expect(result.children[0]?.box).toMatchObject({ height: 4, width: 4 });
+      expect(result.children[0]?.children[0]?.children[0]?.box).toMatchObject({
+        height: 2,
+        width: 4,
+      });
+      expect(result.children[1]?.box.x).toBe(4);
+    });
+
+    it('should still count what a sibling overflows by, beside a column that was asked again', () => {
+      // a box capped at two wide holds a box six wide, which is six columns of content
+      // the row has to leave room for; counting only the answers of the items asked again
+      // dropped it as soon as a sibling held a wrapping column
+      const tree = box(
+        { 'align-items': 'flex-start', 'flex-direction': 'row' },
+        box(
+          { 'flex-direction': 'column' },
+          box(
+            { 'flex-direction': 'row', 'max-width': '2' },
+            box({ 'flex-shrink': '0', height: '1', width: '6' })
+          ),
+          box(wrapping, text('b'), text('b'))
+        ),
+        text('SS')
+      );
+      const result = layoutTree(tree, { height: 6, width: 30 });
+
+      expect(result.children[0]?.box.width).toBe(6);
+      expect(result.children[1]?.box.x).toBe(6);
+    });
 
     it('should flex every line of a column that wraps, not only the first', () => {
       // the second line holds a column of two rows that grows to six where there is
