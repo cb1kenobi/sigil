@@ -35,6 +35,27 @@ export const DIAGNOSTICS = {
   SIGIL_THEME_CASCADE_OPTION: 'setTheme() cannot swap the theme of a cascade the app was handed.',
   SIGIL_THEME_ORIGIN: 'A theme must be a stylesheet at origin "theme".',
   SIGIL_USE_APP_OUTSIDE_APP: 'useApp() was called outside runApp().',
+
+  // the parser: invalid declarations found while a schema is built, see
+  // "Coded diagnostics for the schema" in `src/parser/AGENTS.md`
+  SIGIL_ARGUMENT_INVALID: 'An argument declaration was malformed.',
+  SIGIL_COMMANDS_MANIFEST_INVALID: 'A commands.json was malformed.',
+  SIGIL_COMMAND_MODULE_UNUSABLE:
+    'A command module could not be found, loaded or read as a command.',
+  SIGIL_COMMAND_NAME_INVALID:
+    'A command name or alias was empty, malformed or one a route cannot have.',
+  SIGIL_COMMAND_NAME_TAKEN: 'Two commands, or two files for one command, claimed the same name.',
+  SIGIL_CONTRADICTORY_DECLARATION: 'A declaration combined properties that contradict each other.',
+  SIGIL_DATA_TYPE_UNSUPPORTED: 'A declaration named a data type sigil does not have.',
+  SIGIL_DECLARATION_LOCKED: 'A property of an initialized declaration was assigned.',
+  SIGIL_DECLARATION_TYPE: 'A declaration property had a value of the wrong kind.',
+  SIGIL_DEFAULT_COMMAND_CONFLICT: 'Two sibling commands were both the default.',
+  SIGIL_DEFAULT_COMMAND_CYCLE: 'Default commands led back to themselves.',
+  SIGIL_DEFAULT_INVALID: 'A default was a value its own declaration refuses.',
+  SIGIL_OPTION_FORMAT_INVALID: "An option's format, name or alias was malformed.",
+  SIGIL_OPTION_SPELLING_TAKEN: 'Two options in one command declared the same spelling.',
+  SIGIL_OUTPUT_FORMAT_INVALID: 'An output format was declared wrongly.',
+  SIGIL_SETTINGS_INVALID: 'A settings value was not one sigil accepts.',
 } as const;
 
 /** A key of `DIAGNOSTICS`: the only thing `diagnostic()` accepts as a code. */

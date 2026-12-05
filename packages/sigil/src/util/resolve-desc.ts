@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostic.js';
 /**
  * Resolving a description that may have been written as a thunk.
  *
@@ -23,7 +24,7 @@ export function resolveDesc(desc: unknown, what: string): string | undefined {
   }
 
   if (typeof desc !== 'function') {
-    throw new TypeError(descTypeMessage(what));
+    throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', descTypeMessage(what));
   }
 
   const text: unknown = (desc as () => unknown)();
@@ -35,7 +36,7 @@ export function resolveDesc(desc: unknown, what: string): string | undefined {
   // about the same shape and is entitled to be, since what it answers is
   // interpolated into a string and coerces
   if (typeof text !== 'string') {
-    throw new TypeError(descReturnMessage(what));
+    throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', descReturnMessage(what));
   }
 
   return text;

@@ -1,4 +1,5 @@
 import type { Option } from '../../types.js';
+import { diagnostic } from '../../util/diagnostic.js';
 
 /**
  * Reads an option map -- `{ '--flag': 'description' | () => 'description' |
@@ -31,7 +32,11 @@ import type { Option } from '../../types.js';
  */
 export function* optionDeclarations(map: unknown, where = ''): Generator<Option, void, undefined> {
   if (!map || typeof map !== 'object' || Array.isArray(map)) {
-    throw new TypeError(`Expected ${where}options to be an object`);
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected ${where}options to be an object`
+    );
   }
 
   for (const [format, value] of Object.entries(map)) {
@@ -43,7 +48,11 @@ export function* optionDeclarations(map: unknown, where = ''): Generator<Option,
       const decl = value as Option;
       yield { ...decl, format: decl.format ?? format };
     } else {
-      throw new TypeError(`Expected ${where}option to be an object`);
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        `Expected ${where}option to be an object`
+      );
     }
   }
 }

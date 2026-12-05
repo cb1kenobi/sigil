@@ -1,4 +1,5 @@
 import { parse } from '../../../src/parser/parse.js';
+import { diagnostic } from '../../../src/util/diagnostic.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -109,7 +110,9 @@ describe('commander: option formats', () => {
           schema: { options: { '-v, --variadic <files...>': { multiple: true } } },
         })
       ).rejects.toThrow(
-        new TypeError(
+        diagnostic(
+          TypeError,
+          'SIGIL_CONTRADICTORY_DECLARATION',
           'Option "variadic" hint cannot be variadic; use `multiple: true` to collect repeated uses into an array'
         )
       );

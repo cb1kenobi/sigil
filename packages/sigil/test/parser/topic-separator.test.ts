@@ -3,6 +3,7 @@ import { initCommand } from '../../src/parser/command/init-command.js';
 import { initOption } from '../../src/parser/option/init-option.js';
 import { parse } from '../../src/parser/parse.js';
 import { Internal, type Schema } from '../../src/types.js';
+import { diagnostic } from '../../src/util/diagnostic.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
@@ -68,7 +69,11 @@ describe('topicSeparator', () => {
       // the rule a non-boolean `hidden` already follows: a declaration that
       // cannot mean anything fails where it was written
       await expect(parse({ argv: [], schema: { topicSeparator: '/' as never } })).rejects.toThrow(
-        new TypeError('Expected topicSeparator to be " " or ":", not "/"')
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected topicSeparator to be " " or ":", not "/"'
+        )
       );
     });
 
@@ -77,7 +82,13 @@ describe('topicSeparator', () => {
       // ever read the answer, so an app with a bad one would run for months
       await expect(
         parse({ argv: ['build'], schema: { commands: { build: {} }, topicSeparator: 2 as never } })
-      ).rejects.toThrow(new TypeError('Expected topicSeparator to be " " or ":", not 2'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected topicSeparator to be " " or ":", not 2'
+        )
+      );
     });
   });
 

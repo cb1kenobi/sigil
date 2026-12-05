@@ -17,6 +17,7 @@ import {
   type Schema,
 } from '../../src/types.js';
 import { camelCase } from '../../src/util/camel-case.js';
+import { diagnostic } from '../../src/util/diagnostic.js';
 import { daysInMonth, transformValue } from '../../src/util/transform.js';
 import { observeArrays } from '../observe-arrays.js';
 import { existsSync } from 'node:fs';
@@ -919,7 +920,8 @@ describe('regressions', () => {
             schema: { commands: { list: { alias: declared } } },
           }).then(
             () => '',
-            (err: unknown) => (err as Error).message
+            // less the guide line, whose newline is the one control character it holds
+            (err: unknown) => (err as Error).message.replace(/\nSee \S+$/u, '')
           );
 
           expect(message).toContain(
@@ -2861,7 +2863,11 @@ describe('regressions', () => {
       const err = await thrown({ commands: { boom: file } }, ['boom']);
 
       expect(err.message).to.equal(
-        `Failed to load command module (${file}): Cannot read properties of null (reading 'boom')`
+        diagnostic(
+          Error,
+          'SIGIL_COMMAND_MODULE_UNUSABLE',
+          `Failed to load command module (${file}): Cannot read properties of null (reading 'boom')`
+        ).message
       );
       expect(err.cause).toBeInstanceOf(TypeError);
       expect((err.cause as Error).stack).toContain(`${path.basename(file)}:3`);
@@ -2874,7 +2880,11 @@ describe('regressions', () => {
       ]);
 
       expect(err.message).to.equal(
-        `Failed to load command module (the "build" command's loader): no chunk`
+        diagnostic(
+          Error,
+          'SIGIL_COMMAND_MODULE_UNUSABLE',
+          `Failed to load command module (the "build" command's loader): no chunk`
+        ).message
       );
       expect(err.cause).to.equal(reason);
     });
@@ -2887,7 +2897,11 @@ describe('regressions', () => {
       );
 
       expect(err.message).to.equal(
-        `Failed to load command module (the "build" command's loader): chunk 7 is missing`
+        diagnostic(
+          Error,
+          'SIGIL_COMMAND_MODULE_UNUSABLE',
+          `Failed to load command module (the "build" command's loader): chunk 7 is missing`
+        ).message
       );
       expect(err.cause).to.equal('chunk 7 is missing');
     });
@@ -2903,7 +2917,11 @@ describe('regressions', () => {
       ]);
 
       expect(err.message).to.equal(
-        `Failed to load command module (the "build" command's loader): Unknown error`
+        diagnostic(
+          Error,
+          'SIGIL_COMMAND_MODULE_UNUSABLE',
+          `Failed to load command module (the "build" command's loader): Unknown error`
+        ).message
       );
       expect(err.cause).to.equal(reason);
     });
@@ -2912,7 +2930,9 @@ describe('regressions', () => {
       const dir = path.join(__dirname, 'fixtures', 'bad-pkg-json');
       const err = await thrown({ commands: { foo: dir } }, ['foo']);
 
-      expect(err.message).toMatch(/^Failed to JSON parse .*package\.json: /u);
+      expect(err.message).toMatch(
+        /^\[SIGIL_COMMAND_MODULE_UNUSABLE\] Failed to JSON parse .*package\.json: /u
+      );
       expect(err.cause).toBeInstanceOf(SyntaxError);
       expect(err.message).toContain((err.cause as Error).message);
     });
@@ -3279,19 +3299,27 @@ describe('regressions', () => {
     it('should refuse an array of options on a schema', async () => {
       await expect(
         parse({ argv: [], schema: { options: ['--foo <x>'] as never } })
-      ).rejects.toThrow(new TypeError('Expected options to be an object'));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Expected options to be an object')
+      );
     });
 
     it('should refuse an array of options on a command', async () => {
       await expect(
         parse({ argv: ['b'], schema: { commands: { b: { options: ['--foo'] as never } } } })
-      ).rejects.toThrow(new TypeError('Expected options to be an object'));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Expected options to be an object')
+      );
     });
 
     it('should refuse an array of options in a help section', async () => {
       const sections = createSections();
       await expect(sections.add({ options: ['--foo'] as never, title: 'Extra' })).rejects.toThrow(
-        new TypeError('Expected help section "Extra" options to be an object')
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected help section "Extra" options to be an object'
+        )
       );
       expect(sections.list).toEqual([]);
     });
@@ -3328,7 +3356,13 @@ describe('regressions', () => {
     it('should still refuse a description that is neither a string nor a function', async () => {
       await expect(
         createSections().add({ options: { '--foo': 42 as never }, title: 'Extra' })
-      ).rejects.toThrow(new TypeError('Expected help section "Extra" option to be an object'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected help section "Extra" option to be an object'
+        )
+      );
     });
   });
 });
