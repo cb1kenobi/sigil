@@ -235,7 +235,7 @@ export default 'build'; // refused
 
 A command name or alias was empty, malformed or one a route cannot have.
 
-A command's name and aliases are words typed at a prompt. This is raised for an empty name, for a name string that holds no name, for an alias that is not a string or holds whitespace, a `,` or a leading `!` or `@`, and for a route whose file, directory or package name would be read as one of those: a route is named exactly as the file system names it, with none of a name string's syntax.
+A command's name and aliases are words typed at a prompt. This is raised for an empty name, for a name string that holds no name, for an alias that holds whitespace, a `,` or a leading `!` or `@`, or is empty, and for a route whose file, directory or package name would be read as one of those: a route is named exactly as the file system names it, with none of a name string's syntax.
 
 **Fix.** Rename the file or directory, or declare the command with a `name`. To alias or hide a route, use `commands.json` rather than the file name.
 
@@ -302,21 +302,13 @@ hooks: {
 
 A declaration property had a value of the wrong kind.
 
-This is the common one: the message says `Expected <property> to be <a kind>` and names the command, option, argument or hook. It covers every property of a schema, command, option or argument that must be a string, a boolean, an array, an object or a function and was not, such as `hooks`, `run`, `load`, `hidden`, `default`, `alias`, `choices`, `complete`, `transform`, `env`, `desc` (and what a description function returns), `group`, `args`, `commands`, `options`, a help section title, and `topicSeparator`.
+This is the common one: the message says `Expected <property> to be <a kind>` (or, for `run` and `load`, `Invalid run function`) and names the command, option, argument or hook. It covers every property of a schema, command, option or argument that must be a string, a boolean, an array, an object or a function and was not, such as `hooks`, `run`, `load`, `hidden`, `default`, `alias`, `choices`, `complete`, `transform`, `env`, `desc` (and what a description function returns), `group`, `args`, `commands`, `options`, a help section title, and `topicSeparator`.
 
 **Fix.** Give the property the kind the message names. A `desc` is a string or a function returning one, and a hook is one function, not a list of them.
 
 ```js
-{
-  hooks: {
-    afterRun: [log];
-  }
-} // refused: a hook is one function
-{
-  hooks: {
-    afterRun: log;
-  }
-} // fine
+const refused = { hooks: { afterRun: [log] } }; // a hook is one function
+const fine = { hooks: { afterRun: log } };
 ```
 
 ## SIGIL_DEFAULT_COMMAND_CONFLICT
@@ -397,10 +389,6 @@ A settings value was not one sigil accepts.
 **Fix.** Pass an object and a value from the message.
 
 ```js
-settings: {
-  crashes: 'messages';
-} // refused
-settings: {
-  crashes: 'message';
-} // fine
+const refused = { settings: { crashes: 'messages' } };
+const fine = { settings: { crashes: 'message' } };
 ```

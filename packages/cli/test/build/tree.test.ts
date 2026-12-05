@@ -1074,7 +1074,7 @@ describe('resolving a tree whose names are the file system’s', () => {
       built = (err as Error).message;
     }
     // the newline before the guide line a coded error ends with is its own
-    expect(built).not.toMatch(/(?!\nSee )\p{Cc}/u);
+    expect(built).not.toMatch(/(?!\nSee \S+$)\p{Cc}/u);
     await expect(
       main({ argv: [], schema: { commands: dir }, settings: { errorHandler: false } })
     ).rejects.toThrow(message);

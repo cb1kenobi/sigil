@@ -1759,10 +1759,12 @@ after the signals' and the renderer's, and a section each at the end of
   keeps no code, because most of those are a user's and a code on a user's value
   would break the line SIG-602 drew. But `default: 'eight'` on an `int` is the
   app's declaration being wrong, and it threw the bare `Invalid integer: eight`
-  with no clue which option -- so `coerceDefault()` in `parse.ts` raises
+  with nothing to say it was a default -- so `coerceDefault()` in `parse.ts` raises
   `SIGIL_DEFAULT_INVALID` over it, the sentence kept whole and the original as
-  `cause`, and the same code covers a default outside its `choices`. A value from
-  argv or the environment is still the `UsageError` it was.
+  `cause`, and the same code covers a default outside its `choices`. The message does not name the option, as `checkChoices()`'s does,
+  since `applyFallback()` is handed a declaration whose label differs by kind;
+  the stack and the `cause` say where. A value from argv or the environment is still
+  the `UsageError` it was.
 - **`settings` is one code, whoever handed it over.** `resolveSettings()` reads
   the schema's `settings` and the call's, and both being "not an object" are the
   same mistake with the same fix, so both are `SIGIL_SETTINGS_INVALID`, `crashes`
@@ -1784,7 +1786,7 @@ after the signals' and the renderer's, and a section each at the end of
   `diagnostic()`**, so it fails on the wrong code and the wrong class and not
   only on the wrong sentence, and holds a message that has been through
   `escapeControls()` to the same rule with the guide line's own newline
-  excepted: `(?!\nSee )\p{Cc}`, which still refuses any other control character.
+  excepted: `(?!\nSee \S+$)\p{Cc}`, which still refuses any other control character.
   `test/parser/diagnostic-sites.ts` provokes each code from a schema through
   `parse()`, and `test/diagnostics.test.ts` reads it, so a new code is one entry
   there. `test/parser/diagnostics.test.ts` holds the line: what is coded, what is
@@ -1796,8 +1798,8 @@ after the signals' and the renderer's, and a section each at the end of
   from 28 to 30 KiB, about 1.07x, since the old one was 28,672 against a figure
   that was already 28,233. No title is in it: the table is imported as a type.
 - **What is left.** Templates, elements, styles and components are SIG-904; the
-  owner path is SIG-902. The help sections and the output-format run-time checks
-  above are not on a ticket yet.
+  owner path is SIG-902. The help sections, the output-format run-time checks
+  above and the schema's `updates` validation are not on a ticket yet.
 
 ### `:` as a topic separator, a tokenizer alias and nothing more
 
