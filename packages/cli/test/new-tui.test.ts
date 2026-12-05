@@ -1,3 +1,4 @@
+import { askLanguage } from '../src/commands/new.ts';
 import {
   commandNameProblem,
   runScript,
@@ -503,10 +504,10 @@ function run(dir: string, ...argv: string[]) {
  * asks about it (SIG-861). Each run is a node loading a CLI whose source it has to
  * strip the types from -- about 0.8 s of CPU on a laptop and most of it module
  * loading -- and three tests made the very same one. On a Windows runner under load
- * two tests ran past 10 s in a row, and one of them was this one's twin: the `--lang ts`
- * row below still runs a spawn of its own, which is the flag it is about, so only the
- * other is made cheaper by this. What is asked of a command line that is
- * the same is asked of one run of it, made by whichever test reaches it first.
+ * two tests ran past 10 s in a row, and one of them was this one's twin: the
+ * `--lang ts` row, which SIG-873 then took out of the spawns altogether (see its
+ * test). What is asked of a command line that is the same is asked of one run of it,
+ * made by whichever test reaches it first.
  */
 const bare = ((): (() => { dir: string; ran: ReturnType<typeof run> }) => {
   let result: { dir: string; ran: ReturnType<typeof run> } | undefined;
@@ -574,7 +575,6 @@ describe('the flags', () => {
   });
 
   it.each([
-    { flags: ['--lang', 'ts'], language: 'ts', what: 'with --lang ts' },
     { flags: undefined, language: 'ts', what: 'under --yes alone' },
     { flags: ['--lang', 'js'], language: 'js', what: 'with --lang js' },
   ])('should write $language $what', ({ flags, language }) => {
@@ -589,6 +589,18 @@ describe('the flags', () => {
 
     expect(existsSync(join(dir, 'demo', 'src', `index.${language}`))).toBe(true);
     expect(existsSync(join(dir, 'demo', 'tsconfig.json'))).toBe(language === 'ts');
+  });
+
+  it('should write ts with --lang ts', async () => {
+    // no spawn (SIG-873). `ts` is the default, so a run of `--yes --lang ts` writes
+    // what `--yes` alone writes and cannot tell the flag from the default: ignoring
+    // the flag left it passing. The flag is asked of `askLanguage()` instead, where
+    // ignoring it falls through to a question and a vitest worker has no terminal to
+    // put it on, so it rejects. What `ts` writes is the `under --yes alone` row's and
+    // the scaffold tests'. The flag on a real command line is the `--lang js` row
+    // above, and `--lang ts` on one is the second run of every `the hint for ... ts`
+    // below, which has no `--yes` and fails as "Cannot prompt" if the flag is not read.
+    expect(await askLanguage({ lang: 'ts' }, false)).toBe('ts');
   });
 
   it('should refuse a --lang it does not know, before the first question', () => {
