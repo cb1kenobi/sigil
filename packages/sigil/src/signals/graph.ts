@@ -14,6 +14,7 @@
  * `effect()`'s job, and further up it is the frame loop's.
  */
 
+import { diagnostic } from '../util/diagnostic.js';
 import { raise } from './raise.js';
 
 /** Nothing upstream changed; the cache stands. */
@@ -303,7 +304,7 @@ function removeEdge(producer: Producer, consumer: Consumer): void {
  */
 function track(producer: Producer): void {
   if (notifying) {
-    throw new Error('A Watcher notify callback may not read signals');
+    throw diagnostic(Error, 'SIGIL_NOTIFY_READ', 'A Watcher notify callback may not read signals');
   }
   if (currentConsumer) {
     currentConsumer.sources.set(producer, producer.version);
@@ -559,7 +560,9 @@ function chainTooDeep(error: RangeError): RangeError {
   if (tooDeep.has(error)) {
     return error;
   }
-  const clear = new RangeError(
+  const clear = diagnostic(
+    RangeError,
+    'SIGIL_COMPUTED_TOO_DEEP',
     'Computed chain too deep: the stack ran out evaluating it in one read, and nothing was cached. Read it in steps, from the bottom up, outside any computed or effect',
     { cause: error }
   );
@@ -626,10 +629,14 @@ export class State<T> implements Producer {
    */
   set(next: T): void {
     if (computing) {
-      throw new Error('A Computed may not write to a signal');
+      throw diagnostic(Error, 'SIGIL_COMPUTED_WRITE', 'A Computed may not write to a signal');
     }
     if (notifying) {
-      throw new Error('A Watcher notify callback may not write signals');
+      throw diagnostic(
+        Error,
+        'SIGIL_NOTIFY_WRITE',
+        'A Watcher notify callback may not write signals'
+      );
     }
     if (this.#equals(this.#value, next)) {
       return;
@@ -826,7 +833,7 @@ export class Computed<T> implements Producer, Consumer {
               // a computed that has to ask its own sources first: descend,
               // and come back to compare it against `seen` once it has settled
               if ((source as Computed<any>).#settling) {
-                throw new Error('A Computed may not read itself');
+                throw diagnostic(Error, 'SIGIL_COMPUTED_CYCLE', 'A Computed may not read itself');
               }
               (stack ??= []).push(node, walk, seen);
               node = source as Computed<any>;
@@ -871,7 +878,7 @@ export class Computed<T> implements Producer, Consumer {
   /** Recomputes, rehooking dependencies and bumping the version only on change. */
   #run(): void {
     if (this.#evaluating) {
-      throw new Error('A Computed may not read itself');
+      throw diagnostic(Error, 'SIGIL_COMPUTED_CYCLE', 'A Computed may not read itself');
     }
 
     if (running === 0) {
