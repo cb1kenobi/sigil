@@ -221,8 +221,13 @@ the entry it belongs to.
     thunk, so `href=${() => url.get()}` follows a signal through an effect and a
     function that returns `undefined` takes the link off. It is `Reactive<string>`
     in `ReservedProps`. A URL a function returns that holds a control character
-    throws inside the effect, which is **reported rather than raised** like any
-    other effect's throw, and the link the element had stays.
+    throws: from the template build when it is the effect's first run, and, when
+    a signal moves it later, inside the effect, which is **reported rather than
+    raised** like any other effect's throw, with the link the element had kept.
+    Any other value is `String()`ed, as `id` is: `href=${null}` links to `null`,
+    which the JSX type refuses and the untyped `ui` tag cannot. Refusing a
+    non-string in `#apply()` is possible and would be one check, and is left
+    until an app trips on it.
   - **A static control character is a run-time error, not a build error.** It is
     decidable from the IR, and a build that fails beats an app that throws, but a
     second place that knows what a URL may hold is the copy of a decision this
@@ -241,7 +246,11 @@ the entry it belongs to.
     the **template's** rule and not the element's: `box({ href })` is still
     accepted and still draws no link, because `Element` is also what a component
     builds by hand and `test/element/href.test.ts` pins that a box's `href` is
-    not inherited. A prop given `undefined` is not refused, as for every prop.
+    not inherited. A prop given `undefined` is not refused when it is a written
+    value (JSX, `jsx()`), as for every prop; an interpolation `href=${undefined}`
+    on a box is refused by the compiler, which cannot know the value, and not by
+    the interpreter -- SIG-614's existing asymmetry for any unknown prop, not one
+    this adds.
   - **Pinned both ways.** `test/template/href.test.ts` is the interpreted half
     for the tag and JSX, static and reactive. `test/element/href.test.ts` pins
     `setProp()`. The corpus in `packages/cli/test/template-corpus.ts` holds the

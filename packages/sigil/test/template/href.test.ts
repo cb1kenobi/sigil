@@ -79,7 +79,7 @@ describe('<text href>', () => {
     });
   });
 
-  it('should refuse a control character in a static URL, in the tag and in JSX', () => {
+  it('should refuse a control character in a URL given by value, in the tag and in JSX', () => {
     const bad = `https://a${ESC}]2;pwned`;
     const tagged = messageOf(() => ui`<text href=${bad}>docs</text>`);
 
