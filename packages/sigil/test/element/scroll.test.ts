@@ -584,7 +584,15 @@ describe('onScroll', () => {
 });
 
 describe('scrollIntoView over a tree a handler is changing', () => {
-  /** Three clipping levels, each needing to scroll to reveal the target. */
+  /**
+   * Three clipping levels, each needing to scroll to reveal the target.
+   *
+   * Each holds boxes that cannot shrink, so none of them can be squeezed below its
+   * own declared height, and the offsets are what that gives. They were `[6, 8, 2]`
+   * while a column reported no minimum for a `flex-shrink: 0` box (SIG-891): the
+   * inner and the outer level were each squeezed to one row, under the two and the
+   * three they declare, and the offsets followed.
+   */
   function nest(): { inner: Element; outer: Element; shell: Element; target: Element } {
     const target = text('row', { 'white-space': 'nowrap' });
     const inner = box(
@@ -612,7 +620,7 @@ describe('scrollIntoView over a tree a handler is changing', () => {
   it('should scroll every ancestor, which is the walk with nothing in its way', () => {
     const { inner, outer, shell, target } = nest();
     expect(scrollIntoView(target)).toBe(true);
-    expect([inner.scroll?.y, outer.scroll?.y, shell.scroll?.y]).toStrictEqual([6, 8, 2]);
+    expect([inner.scroll?.y, outer.scroll?.y, shell.scroll?.y]).toStrictEqual([5, 7, 4]);
   });
 
   it('should scroll every ancestor even where a handler detached one', () => {
@@ -624,6 +632,6 @@ describe('scrollIntoView over a tree a handler is changing', () => {
     inner.onScroll = () => outer.remove();
 
     expect(scrollIntoView(target)).toBe(true);
-    expect([inner.scroll?.y, outer.scroll?.y, shell.scroll?.y]).toStrictEqual([6, 8, 2]);
+    expect([inner.scroll?.y, outer.scroll?.y, shell.scroll?.y]).toStrictEqual([5, 7, 4]);
   });
 });

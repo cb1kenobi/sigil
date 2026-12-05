@@ -31,7 +31,7 @@ import {
   scrollControl,
 } from '@ttylabs/sigil/components';
 import { type Element, scrollBy } from '@ttylabs/sigil/element';
-import { helpView, renderHelp } from '@ttylabs/sigil/help';
+import { helpView } from '@ttylabs/sigil/help';
 import type { InputRouter } from '@ttylabs/sigil/input';
 import { type Context, createContext, onCleanup, useContext } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';
@@ -160,7 +160,7 @@ const HELP_CHROME_ROWS = 5;
 /**
  * The most the help's scroll box is drawn at: what the terminal leaves once the dialog's own rows
  * are taken, between `HELP_MIN_HEIGHT` and `HELP_MAX_HEIGHT`. A help shorter than that is
- * drawn at its own height, which `showHelp()` asks for, so the dialog is as tall as a terminal of
+ * drawn at its own height, because the box is capped rather than sized, so the dialog is as tall as a terminal of
  * `HELP_MIN_HEIGHT` plus five to `HELP_MAX_HEIGHT` plus five rows at the most, and is centered
  * on a taller one.
  *
@@ -348,21 +348,17 @@ export function useShell(): Shell {
       .map((c) => c.name);
     const width = helpWidths(app.terminal.width);
     const target = { contexts: [...place.contexts] };
-    // as tall as the help is, up to what the terminal leaves. Asked of the help drawn as text
-    // rather than left to a `max-height` on the scroll box, which the box honours (given `min-height: 0`) and its parents
-    // do not: a column measures the box at what its content needs as its least, so the dialog
-    // around a capped box was as tall as the uncapped one and ran off the screen
-    const height = Math.min(
-      helpHeight(app.terminal.height),
-      renderHelp(target, { name: 'cloud', width: width.body }).trimEnd().split('\n').length
-    );
+    // as tall as the help is, up to what the terminal leaves: a cap on the scroll box that it may
+    // shrink under, rather than a count of the help's rows -- the dialog around it is as tall as
+    // the box is, which a column once could not know (SIG-891)
+    const height = helpHeight(app.terminal.height);
     let scroller: Element | undefined;
     const handle = openModal(app.view, {
       actions: [{ default: true, label: 'Close' }],
       body: () => {
         scroller = ScrollBox({
           children: () => helpView(target, { name: 'cloud', width: width.body }),
-          props: { height },
+          props: { 'max-height': height, 'min-height': 0 },
         });
         return scroller;
       },
