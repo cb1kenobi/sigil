@@ -768,6 +768,9 @@ describe('the mouse', () => {
     // a click inside the panel is not outside it
     goes.element.onMouse?.(mouseEvent('click', panel));
     expect(goes.open).to.equal(true);
+    // and one on the backdrop is a press there and its release
+    goes.element.onMouse?.(mouseEvent('mousedown', goes.element));
+    goes.element.onMouse?.(mouseEvent('mouseup', goes.element));
     goes.element.onMouse?.(mouseEvent('click', goes.element));
     expect(goes.open).to.equal(false);
   });
@@ -818,6 +821,27 @@ describe('the mouse, and a selection', () => {
     await o.s.term.press(move(o.x, o.y), move(o.x + 2, o.y));
     expect(o.router).toEqual([]);
     expect(o.root).toEqual([]);
+  });
+
+  it('should leave the modal open when a drag that began in the panel is released on the backdrop', async () => {
+    const o = await opened({ closeOnClickOutside: true });
+    await o.s.term.press(press(o.x, o.y), drag(o.x + 4, o.y), drag(0, 0), release(0, 0));
+    expect(o.handle.open).toBe(true);
+  });
+
+  it('should close on a press and a release that both land on the backdrop', async () => {
+    const o = await opened({ closeOnClickOutside: true });
+    await o.s.term.press(press(0, 0), release(0, 0));
+    expect(o.handle.open).toBe(false);
+  });
+
+  it('should not read a press from an earlier click as the one that began a drag', async () => {
+    const o = await opened({ closeOnClickOutside: true });
+    // a press on the backdrop that is released off the canvas is no click, and leaves no claim
+    await o.s.term.press(press(0, 0), release(WIDTH + 5, HEIGHT + 5));
+    expect(o.handle.open).toBe(true);
+    await o.s.term.press(press(o.x, o.y), release(0, 0));
+    expect(o.handle.open).toBe(true);
   });
 
   it('should still focus a button by pressing it, which is what a press that bubbles is for', async () => {

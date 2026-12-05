@@ -7353,7 +7353,7 @@ holds the focus itself. `initial` is what starts focused: a number is a button, 
 position, `'body'` is the first thing in the body that takes the focus, and an
 element is that element, which has to be in the body and to take the focus itself
 (a box around a field is not the field). `dismissible: false` makes Escape do nothing, for a dialog that must be answered;
-`closeOnClickOutside: true` makes a click off the panel dismiss it. `body` is a
+`closeOnClickOutside: true` makes a click off the panel dismiss it, one whose press and release both landed there: a drag from the panel to the backdrop leaves it open. `body` is a
 string, which wraps, an element, whose focusable parts join the trap, or **a
 function that builds one**. Use the function when the body has anything reactive
 in it -- a field over a `State`, a `disabled` that reads one: a dialog is opened
@@ -8680,7 +8680,7 @@ const input = createInput({
 });
 
 input.onMouse((event) => {
-  // everything the tree did not claim
+  // everything the tree did not stop, and what it stopped with stop({ router: true })
   event.kind; // click mousedown mouseup mousemove wheel mouseenter mouseleave
   event.x; // the canvas's own cells, not the screen's
   event.y;

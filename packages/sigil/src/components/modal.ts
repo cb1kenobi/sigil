@@ -597,10 +597,23 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
 
   // -- the mouse ------------------------------------------------------------
 
+  /**
+   * Whether the left press the next click ends began on the backdrop. A click is
+   * dispatched to the nearest box holding both the press and the release, so a drag
+   * from the panel to the backdrop is a click on the backdrop and says nothing of
+   * where it began -- the press and the capture's release do, and are read here.
+   */
+  let pressedOnBackdrop = false;
+
   backdrop.onMouse = (event: MouseEvent): void => {
     const onBackdrop = event.target === backdrop;
+    if (event.button === 'left' && (event.kind === 'mousedown' || event.kind === 'mouseup')) {
+      pressedOnBackdrop = onBackdrop;
+    }
     if (onBackdrop && opts.closeOnClickOutside === true && event.kind === 'click') {
-      if (event.button === 'left' && isTop()) {
+      const began = pressedOnBackdrop;
+      pressedOnBackdrop = false;
+      if (began && event.button === 'left' && isTop()) {
         close();
       }
     }
@@ -613,8 +626,8 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
     // except that the drag and the release of a press that began in the panel are
     // still the router's to hear, because that is where a selection reads them. A
     // press captures the pointer, so a move or a release whose target is not the
-    // backdrop is, in the ordinary case, one that began inside the panel; one that began on the backdrop
-    // has the backdrop as its target and is stopped outright
+    // backdrop is, in the ordinary case, one that began inside the panel; one that
+    // began on the backdrop has the backdrop as its target and is stopped outright
     if (
       !onBackdrop &&
       event.button === 'left' &&
