@@ -165,12 +165,13 @@ export function parseBoolean(input: string, name: string): boolean {
  */
 export class StyleError extends Error {
   /** What went wrong, without the code and the guide line of a coded error. */
-  readonly sentence: string;
+  declare readonly sentence: string;
 
   constructor(message: string) {
     super(message);
     this.name = 'StyleError';
-    this.sentence = message;
+    // not enumerable, so an uncaught error does not print its sentence twice
+    Object.defineProperty(this, 'sentence', { configurable: true, value: message });
   }
 }
 

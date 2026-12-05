@@ -728,7 +728,7 @@ grep for `new Error`.
   sentence -- and keeping that newline raw would have made every coded diagnostic
   two printed lines, the second with no position, which is what `diagnostic-escape.test.ts`
   holds a diagnostic from being (`file:line:column: severity: message` is what an
-  editor and a CI matcher read). So `escapeMessage()` sets the last line aside by
+  editor and a CI matcher read). So `escapeFailure()` sets the last line aside by
   its shape (`\nSee <path>#<anchor>`, a character class that holds nothing a terminal
   runs), drops it, and escapes the rest; `[CODE] sentence` is what the build
   prints, and the code is what to look up in `docs/errors.md`. It asks only of an
@@ -754,5 +754,7 @@ grep for `new Error`.
   `/renderer` and `/components` contain the others, so their growth is the same
   bytes seen through a larger entry. What grew is the call sites and the three
   helpers, and no title is shipped (`diagnostic-codes.ts` is imported as a type, and
-  a grep of `dist/` for a title finds nothing). Every one is well inside the SIG-635
+  a grep of the `.mjs` bundles for a title finds nothing; the `.d.mts` for `/template`
+  does carry the table, as a type, because `templateDiagnostic()` is public and takes
+  a `DiagnosticCode`). Every one is well inside the SIG-635
   ceilings.

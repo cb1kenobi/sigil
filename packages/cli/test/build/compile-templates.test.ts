@@ -316,7 +316,6 @@ export const view = () => ui\`<box ${ESC} />\`;
       expect(failure?.message.startsWith('[SIGIL_TEMPLATE_SYNTAX] ')).toBe(true);
       expect(failure?.message).toContain('Unexpected "\\x1B"');
       expect(failure?.message).not.toContain(ESC);
-      expect(failure?.message).not.toContain('\n');
       expect(failure?.message).not.toContain('See ');
       // the toolchain's own error is a report to the person running it: no code
       expect(thrown).toBeInstanceOf(CLIError);

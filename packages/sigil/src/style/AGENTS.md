@@ -2757,8 +2757,10 @@ parsers, which are the one place an error is **wrapped** by a second parser.
   under `err.code`, so a bad colour inside a rule is `SIGIL_STYLE_VALUE` with the
   line in its sentence, and a fault in the sheet's own structure is
   `SIGIL_STYLESHEET_SYNTAX`. Cutting the sentence out of the message by its shape
-  was refused, since the layout of that message is `diagnostic()`'s and SIG-902
-  changes it. An error an app throws itself has no code, and its `sentence` is its
+  was refused **inside this package**, since the layout of that message is
+  `diagnostic()`'s and SIG-902 changes it. A template error has no `sentence`, so
+  the toolchain's `escapeFailure()` and the tests' `sentence()` do read the shape,
+  once each, and a change to the layout has those two places to follow. An error an app throws itself has no code, and its `sentence` is its
   message. Pinned by `test/style/diagnostics.test.ts`, which fails when the wrap
   uses the message.
 - **Four helpers and not fifty literals.** `valueError()` and

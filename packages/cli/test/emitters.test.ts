@@ -769,6 +769,15 @@ describe('what the build emitter writes', () => {
     expect(source).toContain('$applyProp($e0, "width", (3))');
   });
 
+  it("should raise the runtime's code for each refusal the emitter restates", () => {
+    // four sites in `emit.ts` say what the interpreter says, because a build that
+    // fails beats an app that throws; each takes the code the interpreter's does
+    expect(() => build(['<widget />'])).toThrow(/^\[SIGIL_TEMPLATE_UNKNOWN_ELEMENT\] /);
+    expect(() => build(['<box onKey="x" />'])).toThrow(/^\[SIGIL_PROP_VALUE\] /);
+    expect(() => build(['<box ref="x" />'])).toThrow(/^\[SIGIL_PROP_VALUE\] /);
+    expect(() => build(['<raw paint=', ' />'], '() => {}')).toThrow(/^\[SIGIL_PROP_VALUE\] /);
+  });
+
   it('should refuse a ref written as a value', () => {
     expect(() => build(['<box ref="x" />'])).toThrow(/`ref` takes a function/);
   });

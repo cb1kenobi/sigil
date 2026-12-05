@@ -310,7 +310,7 @@ function failureAt(file: string, template: FoundTemplate, error: Error): Templat
     column: template.column,
     file,
     line: template.line,
-    message: escapeMessage(error),
+    message: escapeFailure(error),
   };
 }
 
@@ -320,7 +320,7 @@ function failureAt(file: string, template: FoundTemplate, error: Error): Templat
  * Matched by its shape and not by the path it spells, which is the runtime's to
  * say. A character class with nothing in it that could reach a terminal.
  */
-const GUIDE_LINE = /\nSee [\w@./-]+#[a-z_]+$/u;
+const GUIDE_LINE = /\nSee [\w@./-]+#[\w-]+$/u;
 
 /**
  * An error's message as a diagnostic carries it: escaped, and without the guide's
@@ -336,7 +336,7 @@ const GUIDE_LINE = /\nSee [\w@./-]+#[a-z_]+$/u;
  * @param error - What reading or compiling a template threw.
  * @returns The message, safe to print, on one line.
  */
-function escapeMessage(error: Error): string {
+function escapeFailure(error: Error): string {
   const coded = typeof (error as { code?: unknown }).code === 'string';
   const guide = coded ? GUIDE_LINE.exec(error.message) : null;
   return escapeControls(guide ? error.message.slice(0, guide.index) : error.message);
