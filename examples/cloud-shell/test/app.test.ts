@@ -332,13 +332,21 @@ for (const [syntax, root] of [
         return /[╭+][─-]*[╮+]/.exec(rows[title - 1] ?? '')?.[0].length ?? 0;
       };
 
-      /** Opens it on `compute instances create`, which has a usage line that is 54 cells long. */
-      const open = async (columns: number, rows = 30): Promise<Mounted> => {
+      /**
+       * Opens it on `compute instances create`, which has a usage line that is 54 cells long and
+       * more help than the tallest dialog holds, or on `line`.
+       */
+      const open = async (
+        columns: number,
+        rows = 30,
+        line = 'compute instances create '
+      ): Promise<Mounted> => {
         const shell = await mount(root, { columns, rows });
-        await shell.type('compute instances create ');
-        await shell.until((s) => pane(s.split('\n')).includes('compute instances'), 'the pane');
+        await shell.type(line);
+        // the pane is what holds the place the help is about
+        await shell.until((s) => pane(s.split('\n')).includes('compute'), 'the pane');
         await shell.press('\u001bOP');
-        await shell.until((s) => s.includes('help: compute instances create'), 'help');
+        await shell.until((s) => s.includes(`help: ${line.trim()}`), 'help');
         return shell;
       };
 
@@ -379,7 +387,7 @@ for (const [syntax, root] of [
         return bottom - title + 2;
       };
 
-      for (const rows of [16, 24]) {
+      for (const rows of [16, 20]) {
         it(`should fit a terminal of ${rows} rows, with its Close button on the screen`, async () => {
           const shell = await open(80, rows);
 
@@ -388,15 +396,98 @@ for (const [syntax, root] of [
         });
       }
 
-      it('should use more rows on a taller terminal, up to the most it is drawn', async () => {
-        const short = dialogHeight((await open(80, 24)).rows());
-        const tall = dialogHeight((await open(80, 34)).rows());
-        const taller = dialogHeight((await open(80, 34 + 40)).rows());
+      it('should use more rows on a taller terminal, up to what the help needs', async () => {
+        const short = dialogHeight((await open(80, 16)).rows());
+        const tall = dialogHeight((await open(80, 22)).rows());
+        const taller = dialogHeight((await open(80, 34)).rows());
+        const tallest = dialogHeight((await open(80, 34 + 40)).rows());
 
         expect(tall).toBeGreaterThan(short);
-        expect(tall).toBe(34);
-        // the dialog is the scroll box and five rows of its own
-        expect(taller).toBe(HELP_MAX_HEIGHT + 5);
+        expect(taller).toBeGreaterThan(tall);
+        // the whole of it, and no more however tall the terminal is: the help is 18 rows, and the
+        // dialog is those and five rows of its own, which is under the most it is drawn
+        expect(taller).toBe(23);
+        expect(tallest).toBe(taller);
+        expect(tallest).toBeLessThanOrEqual(HELP_MAX_HEIGHT + 5);
+      });
+
+      it('should be only as tall as a short help is, however many rows the terminal has', async () => {
+        // `compute` has a screen of help that is shorter than the scroll box could be (SIG-878)
+        const short = await open(80, 24, 'compute ');
+        const tall = await open(80, 74, 'compute ');
+        const long = await open(80, 74);
+
+        expect(dialogHeight(short.rows())).toBeLessThan(20);
+        expect(dialogHeight(tall.rows())).toBe(dialogHeight(short.rows()));
+        expect(dialogHeight(tall.rows())).toBeLessThan(dialogHeight(long.rows()));
+        // no blank rows between the last of the help and the buttons: the row above the blank one
+        // that the dialog leaves there has words in it
+        const rows = tall.rows();
+        const close = rows.findIndex((row) => row.includes('Close'));
+        expect(rows[close - 1]?.replaceAll(/[│|\s]/g, '')).toBe('');
+        expect(rows[close - 2]?.replaceAll(/[│|█\s]/g, '')).not.toBe('');
+      });
+
+      describe('when the terminal is resized under it (SIG-879)', () => {
+        it('should keep the Close button on the screen as the terminal shrinks', async () => {
+          const shell = await open(80, 40);
+          expect(dialogHeight(shell.rows())).toBe(23);
+
+          shell.term.resize(80, 16);
+          await shell.until((s) => dialogHeight(s.split('\n')) === 16, 'the dialog to shrink');
+
+          expect(shell.rows()[16 - 2]).toContain('Close');
+        });
+
+        it('should grow with the terminal, up to the most it is drawn', async () => {
+          const shell = await open(80, 16);
+          expect(dialogHeight(shell.rows())).toBe(16);
+
+          shell.term.resize(80, 20);
+          await shell.until((s) => dialogHeight(s.split('\n')) === 20, 'the dialog to grow');
+          expect(shell.rows()[20 - 2]).toContain('Close');
+          // and stops at the help, which is shorter than the most it is drawn
+          shell.term.resize(80, 74);
+          await shell.until((s) => dialogHeight(s.split('\n')) === 23, 'the dialog to stop');
+        });
+
+        it('should follow the width too, and wrap the help to it', async () => {
+          const shell = await open(80);
+
+          shell.term.resize(60, 30);
+          await shell.until((s) => dialogWidth(s.split('\n')) === 60, 'the dialog to narrow');
+          shell.term.resize(HELP_MAX_WIDTH + 60, 30);
+          await shell.until(
+            (s) => dialogWidth(s.split('\n')) === HELP_MAX_WIDTH,
+            'the dialog to widen'
+          );
+        });
+
+        it('should keep the help where it was scrolled to', async () => {
+          const shell = await open(80, 16);
+          await shell.press(KEYS.pageDown, KEYS.pageDown);
+          expect(shell.screen()).not.toContain('Usage: cloud compute instances create');
+
+          shell.term.resize(80, 18);
+          await shell.until((s) => dialogHeight(s.split('\n')) === 18, 'the dialog to grow');
+
+          expect(shell.screen()).not.toContain('Usage: cloud compute instances create');
+        });
+
+        it('should not come back after it is closed', async () => {
+          const shell = await open(80, 24);
+          await shell.press(KEYS.escape);
+          await shell.until((s) => !s.includes('help: compute'), 'the dialog to close');
+
+          shell.term.resize(80, 30);
+          await shell.settle();
+          await shell.settle();
+
+          expect(shell.screen()).not.toContain('help: compute');
+          // and the line still has the keys
+          await shell.type('list');
+          expect(shell.screen()).toContain('cloud> compute instances create list');
+        });
       });
     });
 

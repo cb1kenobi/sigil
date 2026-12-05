@@ -24,13 +24,14 @@ import {
   commandLine,
   createHistory,
   type History,
+  type ModalHandle,
   openModal,
   replHistoryFile,
   ScrollBox,
   scrollControl,
 } from '@ttylabs/sigil/components';
 import { type Element, scrollBy } from '@ttylabs/sigil/element';
-import { helpView } from '@ttylabs/sigil/help';
+import { helpView, renderHelp } from '@ttylabs/sigil/help';
 import type { InputRouter } from '@ttylabs/sigil/input';
 import { type Context, createContext, onCleanup, useContext } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';
@@ -157,12 +158,14 @@ export const HELP_MIN_HEIGHT = 4;
 const HELP_CHROME_ROWS = 5;
 
 /**
- * How tall the help's scroll box is: what the terminal leaves once the dialog's own rows are
- * taken, between `HELP_MIN_HEIGHT` and `HELP_MAX_HEIGHT`. The dialog is as tall as a terminal of
- * `HELP_MIN_HEIGHT` plus five to `HELP_MAX_HEIGHT` plus five rows, and is centered on a taller one.
+ * The most the help's scroll box is drawn at: what the terminal leaves once the dialog's own rows
+ * are taken, between `HELP_MIN_HEIGHT` and `HELP_MAX_HEIGHT`. A help shorter than that is
+ * drawn at its own height, which `showHelp()` asks for, so the dialog is as tall as a terminal of
+ * `HELP_MIN_HEIGHT` plus five to `HELP_MAX_HEIGHT` plus five rows at the most, and is centered
+ * on a taller one.
  *
  * @param rows - The terminal's height.
- * @returns The scroll box's height.
+ * @returns The scroll box's tallest height.
  */
 function helpHeight(rows: number): number {
   return Math.max(HELP_MIN_HEIGHT, Math.min(HELP_MAX_HEIGHT, rows - HELP_CHROME_ROWS));
@@ -327,30 +330,78 @@ export function useShell(): Shell {
   // process when it finishes -- whether or not it fails first
   void app.exited.then((code) => reader?.end(code));
 
-  const openHelp = (): void => {
-    const place = last;
-    if (place === undefined) {
-      return;
-    }
+  /** The help dialog that is drawn now, and how far its body is scrolled. */
+  let shown: { handle: ModalHandle; scrolled(): number } | undefined;
+  /** Stops following the terminal's size, for as long as a help dialog is open. */
+  let offResize: (() => void) | undefined;
+
+  /**
+   * Draws the help dialog for the terminal as it is now.
+   *
+   * @param place - Where the line was when F1 was pressed, which the help is about.
+   * @param offset - How far the help was scrolled, for a dialog drawn again at a new size.
+   */
+  const showHelp = (place: CommandLinePlace, offset: number): void => {
     const names = [...place.contexts]
       .reverse()
       .slice(1)
       .map((c) => c.name);
-    // read when the dialog opens: a terminal resized under an open one leaves it as it was
     const width = helpWidths(app.terminal.width);
-    const height = helpHeight(app.terminal.height);
-    openModal(app.view, {
+    const target = { contexts: [...place.contexts] };
+    // as tall as the help is, up to what the terminal leaves. Asked of the help drawn as text
+    // rather than left to a `max-height` on the scroll box, which the box honours and its parents
+    // do not: a column measures the box at what its content needs as its least, so the dialog
+    // around a capped box was as tall as the uncapped one and ran off the screen
+    const height = Math.min(
+      helpHeight(app.terminal.height),
+      renderHelp(target, { name: 'cloud', width: width.body }).trimEnd().split('\n').length
+    );
+    let scroller: Element | undefined;
+    const handle = openModal(app.view, {
       actions: [{ default: true, label: 'Close' }],
-      body: () =>
-        ScrollBox({
-          children: () =>
-            helpView({ contexts: [...place.contexts] }, { name: 'cloud', width: width.body }),
+      body: () => {
+        scroller = ScrollBox({
+          children: () => helpView(target, { name: 'cloud', width: width.body }),
           props: { height },
-        }),
+        });
+        return scroller;
+      },
       initial: 'body',
       input,
       title: names.length > 0 ? `help: ${names.join(' ')}` : 'help',
       width: width.dialog,
+    });
+    const viewport = scroller === undefined ? undefined : scrollControl(scroller)?.viewport;
+    if (offset > 0) {
+      viewport?.scrollTo(0, offset);
+    }
+    const entry = { handle, scrolled: () => viewport?.scroll?.y ?? 0 };
+    shown = entry;
+    void handle.result.then(() => {
+      // a dialog drawn again has been replaced by the time this settles, and is not the end of the help
+      if (shown === entry) {
+        shown = undefined;
+        offResize?.();
+        offResize = undefined;
+      }
+    });
+  };
+
+  const openHelp = (): void => {
+    const place = last;
+    if (place === undefined || shown !== undefined) {
+      return;
+    }
+    showHelp(place, 0);
+    // a `Modal` takes numbers, so a terminal resized under the dialog is the dialog drawn again at
+    // the new size, with the help scrolled to where it was (SIG-879)
+    offResize = app.terminal.onResize(() => {
+      if (shown !== undefined) {
+        const { handle, scrolled } = shown;
+        const at = scrolled();
+        handle.dispose();
+        showHelp(place, at);
+      }
     });
   };
 
@@ -370,6 +421,7 @@ export function useShell(): Shell {
     input.fallback('pagedown', () => scroll(1), { description: 'scroll down', priority: 2 }),
   ];
   onCleanup(() => {
+    offResize?.();
     for (const fn of off) {
       fn();
     }

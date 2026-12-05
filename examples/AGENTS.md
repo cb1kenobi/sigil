@@ -2194,8 +2194,8 @@ layout places as well -- and it held without a change to `Repl`.
   purpose. A release only copies when an unshifted press began it, so a stray release does not
   put an older selection on the clipboard again.
 
-- **The F1 help is as wide as the terminal, up to a limit, and is read when it opens
-  (SIG-755).** It was a dialog of 74 cells with the help drawn for 68, whatever the screen
+- **The F1 help is as wide as the terminal, up to a limit, and follows it (SIG-755,
+  SIG-879).** It was a dialog of 74 cells with the help drawn for 68, whatever the screen
   was. A `Modal` is never wider than the screen, so on a terminal of 60 columns the panel
   shrank and the help inside it did not: its lines ran to the dialog's edge and were cut
   there rather than wrapped. `helpWidths()` takes the terminal's width at the moment of F1
@@ -2204,25 +2204,43 @@ layout places as well -- and it held without a change to `Repl`.
   touch the scrollbar (measured: five would draw, and look worse) -- and
   `helpView()` wraps what it says to that. The limit is `HELP_MAX_WIDTH`, 100, because a
   line of help is something to read and a terminal of 200 columns is not a reason to make
-  one 200 cells long; on a 160-column terminal the dialog is 100 and centered. It is read
-  once and not followed: the `Modal` takes a number, so a terminal resized under an open
-  dialog leaves it at the width it opened with (the panel itself never exceeds the screen),
-  and closing and opening it again is the way to a new one. Below about 30 columns
+  one 200 cells long; on a 160-column terminal the dialog is 100 and centered. It was read
+  once and not followed, and SIG-879 followed it: the `Modal` takes numbers, so a terminal
+  resized under an open dialog is the dialog drawn again at the new size and put back where
+  it was scrolled to -- `showHelp()` closes the old one and opens the next with the same
+  rules F1 uses, and a `terminal.onResize()` subscription that lives exactly as long as the
+  dialog does is what asks. A shrink is what it is for: the dialog kept its old size and its
+  Close button went off the screen. Closing it and drawing it again happens in one turn, so it is one frame,
+  and the focus goes back to the line and into the new dialog the
+  way F1 does it. The alternative, a framework change so that `Modal` reads its size from
+  a signal, was refused as a change to a component for one example. Below about 30 columns
   `helpView()` cuts a line rather than wrapping it, which is its behaviour at a width that
   small and not this example's.
-  **The height is read the same way (SIG-877).** It was a scroll box of 12 rows whatever the
-  screen was, so the dialog did not fit a terminal of 16 rows and left most of a tall one
-  unused. `helpHeight()` takes `app.terminal.height` when F1 is pressed and returns the rows
+  **The height is the same rule (SIG-877, SIG-878, SIG-879).** It was a scroll box of 12 rows
+  whatever the screen was, so the dialog did not fit a terminal of 16 rows and left most of a
+  tall one unused. `helpHeight()` takes `app.terminal.height` and returns the rows
   the dialog leaves once its own five are taken -- the two borders, the title, the blank row
   above the buttons and the buttons, measured off the drawn dialog -- between
   `HELP_MIN_HEIGHT` (4) and `HELP_MAX_HEIGHT` (30), so the dialog fills a terminal of 9 to 35
-  rows and stops at 35 on a taller one, because help is read and not scanned. Read once and
-  not followed, like the width: a terminal resized under an open dialog leaves it as it was,
-  and closing and opening it again is the way to a new one. Below 9 rows the dialog is
+  rows and stops at 35 on a taller one, because help is read and not scanned. **That is a
+  ceiling and not the height (SIG-878):** the scroll box is as tall as the help is, up to it,
+  so a short help is a short dialog and not a screen of blank rows over the transcript -- at
+  24 rows `compute` used to cover the whole screen and is 15 now. The help's height is
+  asked of `renderHelp()`, which draws the same tree as text at the same width, rather than
+  of a `max-height` on the `ScrollBox`: the box honours one, but a column measures a
+  child's automatic minimum as its content even when the child declares `min-height: 0`
+  and a `max-height`, so the `Modal`'s panel came out as tall as the uncapped help and ran
+  off the screen (measured: a panel of 22 rows around a scroll box capped at 8, with
+  `min-height: 0` on the box). That is the engine's, the same automatic minimum the layout
+  file records as its own ticket, and a `height` computed here sidesteps it. Followed on a
+  resize like the width. Below 9 rows the dialog is
   taller than the screen, which is the minimum's doing and not a measure of anything. Tests are under `the help behind F1` in
   `test/app.test.ts`: the dialog's width read off its border at 44, 60 and 80 columns, text
-  that is cut at 44 with the old fixed width, the limit at 160, and the height read off the
-  same border at 16, 24, 34 and 74 rows.
+  that is cut at 44 with the old fixed width, the limit at 160, the height read off the
+  same border at 16, 20, 22, 34 and 74 rows, a short help (`compute`) as tall as itself at 24
+  and at 74, and the resizes of SIG-879: shrinking keeps the Close button on the screen,
+  growing stops at the help, the width follows, the scroll position is kept, and a dialog
+  that was closed does not come back.
 
 - **Not done:** the transcript is not selectable as text beyond the terminal's own (which is
   what `--mouse` costs); and the output formats are `--json` alone, since `yaml` and `csv`
