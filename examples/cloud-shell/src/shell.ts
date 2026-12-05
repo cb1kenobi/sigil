@@ -349,7 +349,7 @@ export function useShell(): Shell {
     const width = helpWidths(app.terminal.width);
     const target = { contexts: [...place.contexts] };
     // as tall as the help is, up to what the terminal leaves. Asked of the help drawn as text
-    // rather than left to a `max-height` on the scroll box, which the box honours and its parents
+    // rather than left to a `max-height` on the scroll box, which the box honours (given `min-height: 0`) and its parents
     // do not: a column measures the box at what its content needs as its least, so the dialog
     // around a capped box was as tall as the uncapped one and ran off the screen
     const height = Math.min(

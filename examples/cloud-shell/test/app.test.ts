@@ -334,7 +334,7 @@ for (const [syntax, root] of [
 
       /**
        * Opens it on `compute instances create`, which has a usage line that is 54 cells long and
-       * more help than the tallest dialog holds, or on `line`.
+       * 18 rows of help at 80 columns, or on `line`.
        */
       const open = async (
         columns: number,
@@ -395,6 +395,13 @@ for (const [syntax, root] of [
           expect(shell.rows()[rows - 2]).toContain('Close');
         });
       }
+
+      it('should stop at the most it is drawn when the help is longer than that', async () => {
+        // narrow enough that the help wraps to more than HELP_MAX_HEIGHT rows
+        const shell = await open(36, 74, 'compute instances ');
+
+        expect(dialogHeight(shell.rows())).toBe(HELP_MAX_HEIGHT + 5);
+      });
 
       it('should use more rows on a taller terminal, up to what the help needs', async () => {
         const short = dialogHeight((await open(80, 16)).rows());

@@ -2227,7 +2227,7 @@ layout places as well -- and it held without a change to `Repl`.
   so a short help is a short dialog and not a screen of blank rows over the transcript -- at
   24 rows `compute` used to cover the whole screen and is 15 now. The help's height is
   asked of `renderHelp()`, which draws the same tree as text at the same width, rather than
-  of a `max-height` on the `ScrollBox`: the box honours one, but a column measures a
+  of a `max-height` on the `ScrollBox`: the box honours one given `min-height: 0`, but a column measures a
   child's automatic minimum as its content even when the child declares `min-height: 0`
   and a `max-height`, so the `Modal`'s panel came out as tall as the uncapped help and ran
   off the screen (measured: a panel of 22 rows around a scroll box capped at 8, with
