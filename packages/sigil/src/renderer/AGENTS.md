@@ -2439,3 +2439,97 @@ elements touched, which is the form that does not depend on the machine.
   --stats` reproduces it. Medians of seven frames over three rounds on a machine
   other builders were loading: read the shape, which is linear in the tree, and not
   the digits.
+
+### The owner path on a coded diagnostic (SIG-902)
+
+A coded error (SIG-534) raised while a component is running carries a line saying
+which component, `in <App> > <Item> > effect`, between the sentence and the link.
+Solid prints the same line. What follows is what each part is, because most of it
+looks like a choice and is a constraint.
+
+- **A component now has an owner of its own, and that is the cost of the path.**
+  Before this, a component body ran under whatever owner was current -- the root,
+  a `Show` branch -- so there was no owner that stood for _a component_ and
+  nothing to hang a name on. `runComponent()` in `owner.ts` makes a child owner
+  per component call and runs the component under it, and `emitComponent()` in
+  `template/ir.ts` is the one caller: the JSX runtime and the `ui` tag both reach
+  a component there. A `render()` root takes the name directly (`nameOwner()`)
+  rather than being given a child. `runApp()` passes `render()` a wrapper, which
+  carries the app's name (`Object.defineProperty(root, 'name', ...)`), so a path
+  starts at `<App>` and not at `<anonymous>`.
+- **The scope is `provideContext()`'s scope, and it is the same code.** Both go
+  through `scoped()`, because "who ends this child owner" has one answer: inside
+  an effect body it belongs to that run and is disposed when the body runs again,
+  and elsewhere it ends with its parent. A component built by an effect is
+  therefore not left behind by each re-run, which is pinned. A component called
+  with **no owner** is called as it always was, with no scope made: nothing would
+  dispose one, and the answer for a template built outside any root (a test, a
+  `renderToString()`) is the same as before. `scoped()` also allocates no
+  disposer closure where there is no run to join, which is most components.
+- **What changed about disposal order, and what did not.** A component's cleanups
+  are on its own owner now, so on teardown they run when that child is reached --
+  before the parent's own cleanups, whatever order they were registered in. The
+  whole suite passed unchanged (16,963 tests), and the order was already
+  "children first" for every `Show`, `For` and context scope; a cleanup that
+  depends on a parent's being registered earlier and run later is the thing that
+  could notice, and nothing in the repository does.
+- **The name is a function reference, read when an error asks.** The owner stores
+  the component function and `.name` is read inside `describeOwners()`, which runs
+  only from `diagnostic()`. Nothing is built per call, so the path costs a field
+  write plus the owner. Measured, on node 26.10.0 and the stress benchmark
+  (`examples/system-monitor/stress/benchmark.js`, three runs each way, on a
+  machine other builders were loading): allocation a frame is **identical**
+  (7.9, 5.0, 3.9 and 5.9 MiB for `stress`, `table`, `charts` and `monitor`), and
+  frame p50s overlap (stress 3.34 to 3.44 ms before and 3.05 to 3.12 after;
+  table, charts and monitor inside each other's noise). That is expected rather
+  than lucky: a component's body runs once, so the benchmark's frames never call
+  one. The cost is at mount, and a micro-benchmark shows it -- 2,000 rows of
+  three components (6,000 calls) mount in **5.5 ms before and 6.5 ms after**, about
+  0.17 us a component call. Read that as the price, not as nothing. The node has a
+  `Set` and an array per owner, which is where most of it is; making them lazy is
+  a change to every site that touches either, and is a follow-up if mount time
+  ever matters.
+- **The signals layer cannot import this, so the path is registered, not
+  imported.** `diagnostic()` is in `util/` and is called from `signals/`, which
+  `owner.ts` imports. `util/diagnostic.ts` holds a slot, `setOwnerPath()`, and
+  `owner.ts` fills it when it loads. So an error raised where the renderer is
+  loaded carries a path, and one raised in an app that uses `@ttylabs/sigil/signals`
+  alone has no owner tree to describe and carries none -- which is also true of
+  every code raised outside an owner (a parser error, `useApp()` outside an app).
+  Measured with `staticGraph()` as of this change: `signals` 10,812 to 10,903 B,
+  `element` 122,835 to 122,926 B, `renderer` 193,918 to 194,583 B, `template`
+  204,067 to 204,741 B, against ceilings set about 2x over. The slot is the whole
+  of the signals entry's share, and `escapeControls()` is imported by `owner.ts`
+  and not by the helper, so it joins no entry that did not have it.
+- **The last segment is `effect` and nothing else, because that is all the owner
+  tree knows.** An effect body of this tree on the stack is `inBody > 0`, so it
+  says `effect`. A computed has no owner -- the graph knows one is being
+  evaluated and the tree does not -- so there is no `computed` segment, and a
+  `SIGIL_COMPUTED_WRITE` raised in a computed an effect read says `effect`: the
+  effect that was running, which is the one to look at. An effect with no owner
+  (a bare `effect()`, or `createEffect()` outside any root) has no path, and an
+  effect under a `createRoot()` that names no component says `in effect`. Owners
+  that are not components -- a `Show` branch, a context scope -- are not named
+  and are left out.
+- **`refuseAsync()` is called before the owner is put back**, in `createEffect()`'s
+  body wrapper. It was called after, so the one coded error whose whole subject is
+  an effect would have named the component the effect was created in and not said
+  there had been an effect. Same throw, caught by the same `catch`.
+- **Every name goes through `escapeControls()` where it is read into the
+  message** (SIG-412): a component's `name` is the app's, and a function's name
+  can be set to anything. An unnamed one is `<anonymous>`. A path is cut at the
+  nearest twelve components with `... >` for the rest, since a message that
+  names four thousand is not a path. Escaping is in `describeOwners()`, and a
+  name that cannot be read at all is swallowed in `diagnostic()`, because the
+  error being built is the one that matters.
+- **Not done: a compiled template.** `sigil build` emits `callee({...})` for a
+  component (`packages/cli/src/template/emit.ts`), which does not go through
+  `emitComponent()`, so a built app's components have no owner and its paths
+  skip them. Built apps print a crash as one generic line (SIG-602), and a test
+  runs the interpreted path, so the gap is a path that is shorter in a place
+  nobody reads. Emitting a call to `runComponent()` is the follow-up, and it
+  changes the generated output of every template.
+- **Pinned in `test/renderer/owner-path.test.ts`**: the order and names through
+  both syntaxes, `<anonymous>`, an escaped name, no line outside an owner or for
+  a bare effect, the elision, `runApp()`'s name, and a component's disposal with
+  its parent and with the run that built it.

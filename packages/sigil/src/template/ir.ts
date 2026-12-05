@@ -67,6 +67,7 @@ import {
   text,
 } from '../element/index.js';
 import { createEffect, trackedRaw } from '../renderer/index.js';
+import { runComponent } from '../renderer/owner.js';
 import { untrack } from '../signals/index.js';
 import { isKnownProperty } from '../style/index.js';
 import { escapeControls } from '../util/escape-controls.js';
@@ -887,7 +888,9 @@ function emitComponent(node: IRElement, component: ComponentRef): Element {
     props.children = children;
   }
 
-  return component(props);
+  // under an owner that records the component's name, so a coded error raised
+  // inside says `in <App> > <Item>` (SIG-902)
+  return runComponent(component, props);
 }
 
 /**

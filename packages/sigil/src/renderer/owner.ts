@@ -19,6 +19,8 @@
 import { adoptIntoRun, currentRun } from '../signals/effect.js';
 import { effect as defaultEffect, type EffectOptions, unowned, untrack } from '../signals/index.js';
 import { raise, refuseAsync } from '../signals/raise.js';
+import { setOwnerPath } from '../util/diagnostic.js';
+import { escapeControls } from '../util/escape-controls.js';
 
 /** What an owner runs when it is disposed: a function that undoes something a component set up. */
 export type Cleanup = () => void;
@@ -40,6 +42,13 @@ export type EffectFactory = (fn: () => void | Cleanup, options?: EffectOptions) 
 class OwnerNode implements Owner {
   readonly children = new Set<OwnerNode>();
   readonly cleanups: Cleanup[] = [];
+  /**
+   * The component function this owner was made for: set by `runComponent()` and
+   * `nameOwner()`, and left `undefined` on a branch, a context scope or a bare
+   * root. Kept as the function rather than its name, which is read only when an
+   * error asks for the path -- so recording one is a field write.
+   */
+  component: { readonly name: string } | undefined;
   /** Set on a root owner only; every other node walks up to find it. */
   context: Map<symbol, unknown> | undefined;
   disposed = false;
@@ -421,6 +430,15 @@ export function createEffect(fn: () => void | Cleanup): Cleanup {
     try {
       try {
         returned = fn();
+        if (typeof returned !== 'function') {
+          // the same refusal the signals layer makes, and it has to be made here
+          // too: this wrapper always returns a function, so the check downstream
+          // can no longer see what the body returned. Made before the owner is put
+          // back, so that the error says which effect it was (SIG-902): after, it
+          // would name the component the effect was created in and nothing about
+          // there having been an effect
+          refuseAsync(returned);
+        }
       } finally {
         current = previousOwner;
         runCleanups = previousCleanups;
@@ -430,11 +448,6 @@ export function createEffect(fn: () => void | Cleanup): Cleanup {
 
       if (typeof returned === 'function') {
         cleanups.push(returned);
-      } else {
-        // the same refusal the signals layer makes, and it has to be made here
-        // too: this wrapper always returns a function, so the check downstream
-        // can no longer see what the body returned
-        refuseAsync(returned);
       }
     } catch (error) {
       // a run that failed hands the signals layer no cleanup, so what it had
@@ -636,6 +649,23 @@ export function createContext<T>(defaultValue: T, name = 'context'): Context<T> 
 export function provideContext<T, R>(context: Context<T>, value: T, fn: () => R): R {
   const owner = new OwnerNode(current);
   owner.context = new Map([[context.id, value]]);
+  return scoped(owner, fn);
+}
+
+/**
+ * Runs `fn` under a child owner just made of the current one, and makes whatever
+ * disposes the current scope dispose it.
+ *
+ * What `provideContext()` does once it has built its owner, and what
+ * `runComponent()` does with one that records a component: the two are the same
+ * question -- who ends this scope -- and have to answer it the same way, which is
+ * why neither carries its own copy.
+ *
+ * @param owner - The scope, already a child of the current owner.
+ * @param fn - What to build under it.
+ * @returns Whatever `fn` returned.
+ */
+function scoped<R>(owner: OwnerNode, fn: () => R): R {
   if (current?.disposed) {
     // the scope was a live child of an owner nothing will ever walk again, so
     // its effects and cleanups lived until the process went, and it was how an
@@ -659,6 +689,12 @@ export function provideContext<T, R>(context: Context<T>, value: T, fn: () => R)
   // returned, so that a cleanup inside it that fails is reported the way the
   // run's own cleanups are: by the signals layer on a re-run, and out of
   // `dispose()` where somebody asked
+  const run = currentRun();
+  if (run === undefined && !runCleanups) {
+    // nothing to be disposed with but the parent, which the child set already
+    // does -- so no closure, and a component pays for none (SIG-902)
+    return runWithOwner(owner, fn);
+  }
   const dispose = (): void => {
     disposeOwner(owner, true);
   };
@@ -672,7 +708,6 @@ export function provideContext<T, R>(context: Context<T>, value: T, fn: () => R)
   // `unowned()` inside the run puts the signals level aside without touching
   // this list, so `undefined` is not a different run: it is the same one with
   // its parentage set down, and the list is still the innermost's
-  const run = currentRun();
   if (runCleanups && (run === undefined || run === runOf)) {
     runCleanups.push(dispose);
   } else {
@@ -680,6 +715,101 @@ export function provideContext<T, R>(context: Context<T>, value: T, fn: () => R)
   }
   return runWithOwner(owner, fn);
 }
+
+/**
+ * Calls a component under an owner of its own, which records its name (SIG-902).
+ *
+ * What the owner path in a coded error is made of: `in <App> > <Item> > effect`
+ * is the chain of these, and an effect or a body that fails under one says which
+ * component it was. Both template syntaxes reach a component through here --
+ * `emitComponent()` is the one place the JSX runtime and the `ui` tag call one.
+ *
+ * The scope is a child of the current owner and ends with it, which is the
+ * contract `provideContext()` already has and is the same code (`scoped()`):
+ * inside an effect body it belongs to *that run* and is disposed when the body
+ * runs again, so a component built by an effect is not left behind by every
+ * re-run. Called with no owner there is no tree to put it in and nothing that
+ * would ever dispose a scope, so the component is simply called, as it was.
+ *
+ * The cost is the node, and the name is not paid for: the function is stored and
+ * `.name` is read only when an error asks.
+ *
+ * @param component - The component, called with `props`.
+ * @param props - What it is handed.
+ * @returns Whatever the component built.
+ */
+export function runComponent<P, R>(component: (props: P) => R, props: P): R {
+  if (!current) {
+    return component(props);
+  }
+  const owner = new OwnerNode(current);
+  owner.component = component;
+  return scoped(owner, () => component(props));
+}
+
+/**
+ * Records a component's name on an owner that already exists.
+ *
+ * For the root: `render()` builds a root and then calls the component under it,
+ * and the root owner is the component's, so it takes the name rather than being
+ * given a child to carry it.
+ *
+ * @param owner - The owner.
+ * @param component - The component function it stands for.
+ */
+export function nameOwner(owner: Owner | undefined, component: { readonly name: string }): void {
+  if (owner) {
+    (owner as OwnerNode).component = component;
+  }
+}
+
+/** How many components an owner path names before the outermost are left out. */
+const PATH_LIMIT = 12;
+
+/**
+ * The `in <A> > <B> > effect` line for the owner whose body is running, or
+ * `undefined` where there is nothing to say (SIG-902).
+ *
+ * Built here, when an error is raised, and nowhere else: nothing is kept per
+ * owner but the component function, so a run that raises nothing pays for no
+ * string. Outermost first, the way a reader descends. A name is the app's, so it
+ * goes through `escapeControls()` where it is read into a message (SIG-412), and
+ * an unnamed function is `<anonymous>`.
+ *
+ * **The last segment is `effect`, and only where the owner tree can say so**: an
+ * effect body of this tree is on the stack. A computed has no owner -- the signals
+ * graph knows one is being evaluated and the owner tree does not -- so there is
+ * no `computed` segment, and an error a computed raises while an effect reads it
+ * says `effect`, which is the effect that was running. Owners that are not
+ * components (a `Show` branch, a context scope) are not named and so not shown.
+ *
+ * @returns The line, or `undefined` outside any owner, or under owners that name
+ *   no component and are not in an effect.
+ */
+function describeOwners(): string | undefined {
+  const names: string[] = [];
+  let more = false;
+  for (let at = current; at; at = at.parent) {
+    if (at.component) {
+      if (names.length === PATH_LIMIT) {
+        more = true;
+        break;
+      }
+      names.push(`<${at.component.name ? escapeControls(at.component.name) : 'anonymous'}>`);
+    }
+  }
+  if (inBody > 0 && current) {
+    names.unshift('effect');
+  }
+  if (names.length === 0) {
+    return undefined;
+  }
+  // `names` is innermost first, and `effect`, which is innermost of all, went on the front
+  names.reverse();
+  return `in ${more ? '... > ' : ''}${names.join(' > ')}`;
+}
+
+setOwnerPath(describeOwners);
 
 /**
  * Reads the nearest provided value for `context`.

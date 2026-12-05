@@ -668,7 +668,9 @@ what it is.
 - **The code and the guide line are in `err.message`, and nowhere that renders
   it.** An agent meets these in a vitest failure or a stack trace, where
   `renderError()` never runs. The layout is `[CODE] <the sentence the site
-  already wrote>`, a newline, and `See node_modules/@ttylabs/sigil/docs/errors.md#code`
+  already wrote>`, a newline, an `in <App> > <Item> > effect` line **when an owner
+  is current** (SIG-902; see "The owner path on a coded diagnostic" in
+  `src/renderer/AGENTS.md`), and `See node_modules/@ttylabs/sigil/docs/errors.md#code`
   with the code lower-cased. The sentence is kept whole so a message still says
   what it said, and existing tests that matched it still match. One link and
   not two, and a path into the installed package and not a URL: the site is
@@ -718,9 +720,9 @@ what it is.
 - **A value an error echoes is still escaped where it is thrown** (SIG-412):
   `readTheme()` quotes the sheet's `origin` through `escapeControls()`, because
   a sheet from plain JS can carry any string. The owner path the ticket also
-  asked for (`in <Root> > <PreviewPane> > effect`) needs owners to record a name
-  and is SIG-902; the parser's schema errors are SIG-903; templates, elements,
-  styles and components are SIG-904.
+  asked for (`in <Root> > <PreviewPane> > effect`) is SIG-902 and is done: the
+  names are escaped the same way, in the owner tree. The parser's schema errors
+  are SIG-903; templates, elements, styles and components are SIG-904.
 - **`test/diagnostics.test.ts` is the agreement.** Every code has a section in
   `docs/errors.md` that opens with its title and every section is a code; every
   code is raised somewhere in `src`, only ever as an argument of `diagnostic()`

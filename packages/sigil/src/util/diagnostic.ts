@@ -12,12 +12,42 @@ import type { DiagnosticCode } from './diagnostic-codes.js';
 const GUIDE = 'node_modules/@ttylabs/sigil/docs/errors.md';
 
 /**
+ * Says where in the component tree the code that is running sits, as the line
+ * `in <App> > <Item> > effect`, or `undefined` where it has nothing to say.
+ * Filled in by the renderer's owner tree when that module loads (SIG-902).
+ */
+let ownerPath: (() => string | undefined) | undefined;
+
+/**
+ * Hands the helper the one thing it cannot import: the owner tree.
+ *
+ * The tree lives in `renderer/owner.ts`, which imports the signals layer, and
+ * the signals layer raises coded errors through this module -- so the helper
+ * cannot reach the tree by import without `@ttylabs/sigil/signals` dragging the
+ * renderer in behind it. The renderer registers itself instead, which is the
+ * direction the dependency runs: an error raised where the owner tree is loaded
+ * carries the path, and one raised where it is not (a bare `@ttylabs/sigil/signals`
+ * app) has no tree to describe. Internal: not re-exported from any entry.
+ *
+ * @param describe - Builds the line for the owner whose body is running, called
+ *   only when an error is built. Pass `undefined` to take it away.
+ */
+export function setOwnerPath(describe: (() => string | undefined) | undefined): void {
+  ownerPath = describe;
+}
+
+/**
  * Builds the error for a misuse of sigil's own model: the class the site threw
  * before, with a `code` and a line saying where the guide is.
  *
  * The code and the line go in `message` rather than anywhere that renders it,
  * because the reader is often a test runner or a stack trace, where no renderer
  * runs. The sentence the site wrote is kept whole after the code.
+ *
+ * Raised while a component's owner is current, the message has a line between
+ * the sentence and the link, `in <App> > <Item> > effect`: the components the code
+ * is running under, outermost first, and `effect` where an effect body is on the
+ * stack. Nothing is added where there is no owner. See `setOwnerPath()`.
  *
  * The class is the caller's and is not new: a `TypeError` stays one, which is
  * Node's own convention (`ERR_INVALID_ARG_TYPE` on a `TypeError`). It may not be
@@ -37,6 +67,16 @@ export function diagnostic<E extends Error & { code?: undefined }>(
   message: string,
   options?: ErrorOptions
 ): E & { code: DiagnosticCode } {
-  const error = new Class(`[${code}] ${message}\nSee ${GUIDE}#${code.toLowerCase()}`, options);
+  let where: string | undefined;
+  try {
+    where = ownerPath?.();
+  } catch {
+    // a name that cannot be read is no reason to raise a different error than
+    // the one that was asked for
+  }
+  const error = new Class(
+    `[${code}] ${message}\n${where === undefined ? '' : `${where}\n`}See ${GUIDE}#${code.toLowerCase()}`,
+    options
+  );
   return Object.assign(error, { code });
 }
