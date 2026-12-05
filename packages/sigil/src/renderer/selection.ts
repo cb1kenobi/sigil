@@ -65,6 +65,10 @@ export interface SelectionOptions {
    * app picks is one its own editor may already read; a terminal's own "copy on select" is
    * also release, so there is nothing to learn. An app that wants a key leaves this off and
    * calls `copy()` from a binding.
+   *
+   * A drag that a scroll cut short -- a log that follows its tail appending under it -- still
+   * copies the text that was highlighted when the scroll cleared it, since that is what the
+   * person saw selected. Further motion of such a drag selects nothing.
    */
   copyOnRelease?: boolean;
   /**
@@ -118,6 +122,9 @@ export interface SelectionHandle {
   begin(x: number, y: number, mode?: SelectionMode): void;
   /**
    * Moves the focus end to a cell, keeping the anchor where it was.
+   *
+   * With no anchor to keep -- nothing selected, or the renderer dropped the selection since,
+   * as a scroll under it does -- this begins a selection at the cell instead.
    *
    * @param x - The column.
    * @param y - The row.
@@ -195,22 +202,64 @@ export function enableSelection(
   let anchor: { mode: SelectionMode; x: number; y: number } | undefined;
   let offDispose: (() => void) | undefined;
 
+  /**
+   * The selection this driver last handed the renderer, until it is cleared or found gone.
+   *
+   * Compared with `view.selection` by identity, which is how the driver learns the renderer
+   * dropped it: a scroll under it does, and that is the renderer's own clear, which tells nobody.
+   */
+  let shown: Selection | undefined;
+
+  /**
+   * What `shown` read as on a frame that was still painting it, for `copyOnRelease`.
+   *
+   * Kept because a scroll drops the selection and the text under its cells goes with it, so
+   * the release would have nothing left to read. Taken only while a press is down and only
+   * when asked for; `handle.copy()` never reads it.
+   */
+  let kept: { selection: Selection; text: string } | undefined;
+
+  /**
+   * Notices that the renderer dropped what this driver showed, and ends the gesture if so.
+   *
+   * The anchor is a cell of a screen whose text has since moved, so a drag that went on from it
+   * would select over text nobody pressed on. Only the anchor goes: the renderer already owns
+   * the selection, and a `setSelection(undefined)` here would be the second clear its own
+   * entry refuses. `pressed` stays, because the button is still down and the release is still
+   * the one that copies.
+   */
+  function reconcile(): void {
+    if (shown && view.selection !== shown) {
+      shown = undefined;
+      anchor = undefined;
+    }
+  }
+
+  /** Sends text to the clipboard, which is what `copy()` is for what is selected. */
+  function send(text: string, over?: ClipboardOptions): ClipboardCopy {
+    return copyToClipboard(view.backend.terminal, text, { ...clipboard, ...over });
+  }
+
+  /** Puts a selection up and remembers it, so that a drop can be told from a change. */
+  function show(next: Selection | undefined): void {
+    shown = next;
+    view.setSelection(next);
+  }
+
   const handle: SelectionHandle = {
     begin(x, y, mode = 'linear'): void {
       anchor = { mode, x, y };
-      view.setSelection(createSelection({ x, y }, { x, y }, mode));
+      show(createSelection({ x, y }, { x, y }, mode));
     },
 
     clear(): void {
       anchor = undefined;
-      view.setSelection(undefined);
+      kept = undefined;
+      show(undefined);
     },
 
     copy(over?: ClipboardOptions): ClipboardCopy {
-      return copyToClipboard(view.backend.terminal, view.selectionText(), {
-        ...clipboard,
-        ...over,
-      });
+      return send(view.selectionText(), over);
     },
 
     get current() {
@@ -218,6 +267,8 @@ export function enableSelection(
     },
 
     extend(x, y): void {
+      // an anchor the renderer's drop left behind is not a place to extend from
+      reconcile();
       const from = anchor ?? view.selection?.anchor;
       const mode = anchor?.mode ?? view.selection?.mode ?? 'linear';
       if (!from) {
@@ -225,11 +276,12 @@ export function enableSelection(
         return;
       }
       anchor ??= { mode, x: from.x, y: from.y };
-      view.setSelection(createSelection(from, { x, y }, mode));
+      show(createSelection(from, { x, y }, mode));
     },
 
     stop(): void {
       offDispose?.();
+      offFrame?.();
       offMouse();
       offResize();
       offKeys?.();
@@ -241,18 +293,32 @@ export function enableSelection(
   };
 
   const offMouse = input.onMouse((event) => {
+    // first, whatever the event is: a selection the renderer dropped under a scroll ends the
+    // drag it belonged to, and everything below reads the anchor
+    reconcile();
+
     // both ends of a press are read before the shift test below, whatever it says. A release
     // that shift was held for ends the press all the same, and a press that shift was held
     // for is not one of ours and ends whatever press was still standing: left set, either
     // would make the next lone release copy what an earlier gesture selected
     if (event.kind === 'mousedown' && event.button === 'left') {
       pressed = !event.shift;
+      kept = undefined;
     }
     if (event.kind === 'mouseup' && event.button === 'left') {
       const ended = pressed;
+      const text = kept?.text;
       pressed = false;
       if (copyOnRelease && ended && !event.shift) {
-        handle.copy();
+        // what the drag showed last, when a scroll dropped it before the release: it is the
+        // text that was highlighted, which is what the person means to have copied, and the
+        // cells it was read from now hold something else. A selection still standing is read
+        // as it is, which is `copy()`'s own answer
+        if (shown === undefined && text) {
+          send(text);
+        } else {
+          handle.copy();
+        }
       }
       return;
     }
@@ -276,14 +342,31 @@ export function enableSelection(
         x: event.x,
         y: event.y,
       };
-      view.setSelection(undefined);
+      show(undefined);
       return;
     }
 
     if (event.kind === 'mousemove' && anchor && event.button === 'left') {
-      view.setSelection(createSelection(anchor, { x: event.x, y: event.y }, anchor.mode));
+      show(createSelection(anchor, { x: event.x, y: event.y }, anchor.mode));
     }
   });
+
+  /**
+   * Reads the selection while a frame is still showing it, for `copyOnRelease`.
+   *
+   * At the top of a frame, which is before the flush that drains the scroll mark and drops the
+   * selection: the cells are the last frame's, with the highlight painted over them, so this is
+   * what the person saw selected. At most once per selection and only while a press is down, so
+   * an app that does not ask pays for no read, and a drag reads once per frame rather than once
+   * per motion report.
+   */
+  const offFrame = copyOnRelease
+    ? view.onFrame(() => {
+        if (pressed && shown && view.selection === shown && kept?.selection !== shown) {
+          kept = { selection: shown, text: view.selectionText() };
+        }
+      })
+    : undefined;
 
   /**
    * A resize ends the gesture, because the anchor is a cell of the old grid.

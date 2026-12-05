@@ -8814,9 +8814,9 @@ Five things about it that are decisions rather than gaps:
   marking text nobody dragged over. A box that scrolls and overlaps the selection
   drops it, which is what many terminals do when their own screen scrolls; a box that
   does not overlap it leaves it alone. A log that follows its tail therefore clears a
-  selection over it on every append. `copyOnRelease` copies what is selected at the
-  release, so a drag released just after an append, with no motion in between, copies
-  nothing.
+  selection over it on every append. `copyOnRelease` copies what the drag last showed, so
+  a drag that an append cut short still copies the text that was highlighted before it,
+  and further motion of that drag selects nothing: the next press begins a new one.
 
 ### `sigil/app`
 
