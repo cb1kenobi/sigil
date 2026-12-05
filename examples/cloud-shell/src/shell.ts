@@ -144,6 +144,30 @@ export const HELP_MAX_WIDTH = 100;
  */
 const HELP_CHROME = 6;
 
+/** The tallest the help's scroll box is drawn, in rows: the dialog is five more. */
+export const HELP_MAX_HEIGHT = 30;
+
+/** The shortest it is drawn, so that a very short terminal still has something to scroll. */
+export const HELP_MIN_HEIGHT = 4;
+
+/**
+ * What the help dialog takes beside the scroll box, in rows: the panel's top and bottom borders,
+ * its title, the blank row between the body and the buttons, and the buttons.
+ */
+const HELP_CHROME_ROWS = 5;
+
+/**
+ * How tall the help's scroll box is: what the terminal leaves once the dialog's own rows are
+ * taken, between `HELP_MIN_HEIGHT` and `HELP_MAX_HEIGHT`. The dialog is as tall as a terminal of
+ * `HELP_MIN_HEIGHT` plus five to `HELP_MAX_HEIGHT` plus five rows, and is centered on a taller one.
+ *
+ * @param rows - The terminal's height.
+ * @returns The scroll box's height.
+ */
+function helpHeight(rows: number): number {
+  return Math.max(HELP_MIN_HEIGHT, Math.min(HELP_MAX_HEIGHT, rows - HELP_CHROME_ROWS));
+}
+
 /**
  * How wide the full help's dialog is, and the width the help is drawn for inside it.
  *
@@ -314,13 +338,14 @@ export function useShell(): Shell {
       .map((c) => c.name);
     // read when the dialog opens: a terminal resized under an open one leaves it as it was
     const width = helpWidths(app.terminal.width);
+    const height = helpHeight(app.terminal.height);
     openModal(app.view, {
       actions: [{ default: true, label: 'Close' }],
       body: () =>
         ScrollBox({
           children: () =>
             helpView({ contexts: [...place.contexts] }, { name: 'cloud', width: width.body }),
-          props: { height: 12 },
+          props: { height },
         }),
       initial: 'body',
       input,

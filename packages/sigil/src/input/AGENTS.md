@@ -2421,6 +2421,57 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   all, and a deletion-based pass can see neither -- it asks whether the code that is
   there is load bearing, and all four were about code that agreed with itself.
 
+- **A scroll under a selection clears it, and the highlight is never moved with the text
+  (SIG-875).** `enableSelection()` was on in the chat and cloud shell examples, and a wheel
+  notch over their `ScrollBox` moved the text and left the highlight on the same screen
+  cells -- which then marked text the user never dragged over. What was copied stayed right,
+  because it was read when the drag ended; only the paint was wrong. The choice was between
+  clearing and anchoring the selection in content coordinates, and the second is the tree
+  reference the grid decision above refuses: it would need an element identity, an answer
+  for a box that scrolls differently from the one beside it, and one for a box that
+  unmounts. Clearing is also what a terminal commonly does when its own screen scrolls under a
+  selection (not every one: some keep it attached to the text), so it is a familiar
+  answer rather than a surprising one.
+
+  **The renderer hears it from the tree, not from the router.** The scroll box stops the
+  wheel before the router's own handlers run, so the driver never sees it -- and a driver
+  that did would still miss `scrollBy()`, a dragged thumb, a key, `scrollIntoView()` and a
+  `scrollTo()` an app writes by hand. `Element.scrollTo()` is the only writer of `scroll`, so
+  it records the element under a new `scrolled` mark, which is kept apart from `layout`
+  (a scroll marks both) because `layout` cannot say _why_: an edited text lands there too,
+  and only a scroll moves what is under a cell pair. `drainMarks()` reads it and drops the
+  selection and asks for a repaint. The renderer's own `selected` is the thing cleared,
+  with no second clear in the driver, for the reason the resize entry above gives.
+
+  **Only a box that overlaps the selection clears it.** The test is the viewport's `box`,
+  and its `clip` where an ancestor clips it, against the rows `selectionRuns()` says the
+  selection covers. A log scrolling in one pane leaves a single-row or block selection in
+  another alone; a linear selection that spans rows covers whole rows between its ends, so a
+  scroll anywhere on one of those rows clears it. The box is the one the last frame laid out,
+  which is the one the highlight was painted over. A viewport with no box has never been
+  laid out and nothing was painted under it, and one an outer viewport has scrolled out of
+  sight has an empty clip: nothing it scrolls moves a cell on screen. Deliberately not
+  asked: whether the offset ended where it started within one frame, or whether the element
+  clips at all. A wheel up and down between two frames clears, and so does a `scrollTo()`
+  on a box that does not clip -- both are cheap to say and nothing does either.
+
+  **What it costs, said plainly.** A box that scrolls on its own -- a log that follows its
+  tail, a chat that appends -- clears a selection over it on every append, so text cannot be
+  held selected in a stream. `copyOnRelease` is the answer there, with one limit: it
+  copies what is selected **at the release**, so a drag released after a scroll cleared the
+  selection and before any later motion report copies nothing -- where it used to copy
+  whatever now sat under the cells, which is text nobody dragged over. In a stream that
+  appends between the last motion and the release, that is a drag that silently copies
+  nothing. Recorded rather than guarded: the guard is a copy taken at every motion, and the
+  alternative of not clearing while a press is down brings the stale highlight back for the
+  length of the drag. The driver's `anchor` is left standing, as a resize does not and a
+  wheel in the middle of a drag does: the next motion report of that drag selects again from
+  the old anchor cell, over whatever is there now, and so does a later `extend()` an app
+  calls directly, which reads the anchor before the selection. The shift-arrow path does not,
+  since it starts from the selection's focus and begins afresh when there is none. Left alone because a held button and a turning wheel is a user
+  doing two things, and what they get is the terminal's behaviour of the same two. See
+  `a selection under a scroll box that scrolls` in `test/renderer/selection.test.ts`.
+
 - **Trailing blanks go per line, and a cell nothing may copy comes out as a
   blank.** The first is the reason `renderToString()` already gives: a region padded
   out to the pane's width is one nobody can paste anywhere useful. The second is the
@@ -2740,6 +2791,46 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   those keys from a router the app still owns, for a selection nothing would
   paint. It subscribes to `Renderer.onDispose()` last, so one wired over a
   renderer that has already gone takes nothing at all, and `stop()` unsubscribes.
+
+- **A drag inside an open modal selects, because a stop can end the tree and leave the
+  router to hear it.** SIG-876. The modal's backdrop ends every mouse event but a press
+  inside the panel, so the selection -- a router `onMouse()` handler, which runs only for
+  what the tree did not stop -- saw the press and set an anchor and then never heard the
+  move or the release: a help dialog was the one thing on screen a reader could not copy.
+  `event.stop({ router: true })` is the narrow change: it ends the walk of the tree, so the
+  root and everything above the stopper hear nothing, and the router's own handlers still
+  run. `stopped` reads `true` to them, and a router handler that calls `stop()` stops the
+  ones after it as it always did. The modal uses it for a left `mousemove` and `mouseup`
+  whose target is not the backdrop, which is the capture saying the press began inside the
+  panel: a drag that began on the backdrop has the backdrop as its target and is stopped
+  outright, so it selects nothing and a pointer moving with nothing held reaches nobody.
+  What the router hears is a drag the root cannot see, which is a wider leak than the press
+  alone and a narrower one than letting the events bubble: the press already reached the
+  root, because stopping it would suppress click-to-focus. Any router `onMouse()` handler
+  hears the drag as well as the selection, which is what a router handler is. Covered by
+  `should let a drag that began in the panel reach the router` and its neighbours in
+  `test/components/modal.test.ts`, and `stopping the tree and not the router` in
+  `test/input/mouse-router.test.ts`. Two limits, recorded rather than closed: the target
+  is the capture's, so it names the panel only for a press the router saw -- a left-held
+  move whose press was off the canvas or predates tracking is the same one a drag outside a
+  modal already is; and `stop({ router: true })` on a `mousedown` still suppresses
+  click-to-focus, and the first stop in a handler wins.
+
+  **A drag that ends on the backdrop is not a click outside** (SIG-880). The release is
+  still a click on the backdrop, because a click goes to the nearest box holding the press
+  and the release, and a `closeOnClickOutside` modal used to close on it: someone
+  selecting text who overshot the edge lost the dialog. A click now carries
+  `MouseEvent.origin`, the element the press landed on (the capture's target, set only
+  on a `click`), and the backdrop closes only when it is the backdrop itself. A first
+  attempt had the backdrop remember the last press it heard; it was dropped because a
+  child that stops the press and the release -- a scrollbar thumb -- hides both from the
+  backdrop, so a stale claim from an aborted backdrop press closed the modal on a later
+  drag out of the panel. Reading it off the click needs no state to go stale. The limit: a
+  press that began on the backdrop and is released on the panel is still a click on the
+  backdrop and still closes, since the click names no release. Covered by `should leave
+  the modal open when a drag that began in the panel is released on the backdrop`, its
+  neighbours in `test/components/modal.test.ts` and `should say where the press
+  landed` in `test/input/mouse-router.test.ts`.
 
 ### Describing a binding
 
