@@ -101,6 +101,83 @@ export function readSettings(name: string, value: string): Setting[] {
   }));
 }
 
+/** How many distinct `(name, value)` pairs `settingsFor()` keeps before it starts over. */
+export const SETTINGS_CACHE_LIMIT = 1024;
+
+/** Settled readings, by property name and then by the value as it was written. */
+const settled = new Map<string, Map<unknown, readonly Setting[]>>();
+let settledCount = 0;
+
+/**
+ * Reads one prop the way `readSettings()` does, once per `(name, value)`, and
+ * hands back the same answer every time after.
+ *
+ * What it returns is **shared**, so it is frozen -- the list and every setting
+ * in it -- and a caller reads it and does not write to it. That is safe for the
+ * value inside as well, and this is the half the ticket (SIG-454) asked about:
+ * every parsed value is a primitive or an object that is already shared and
+ * already frozen -- a `Length` (`cells()`, `percent()`, `AUTO`, `NONE`), an
+ * interned `Easing`, a `transition-property` list -- because the initial values
+ * and the interning made them so long before there was a cache. A style that holds
+ * one of them already shares it with every other style that does.
+ *
+ * It is a pure function of the two strings: no parser reads a media context, a
+ * colour level, a parent or the clock, and the shorthand lookup is filled when
+ * the module loads. So a stale answer needs a changed input, and a changed prop
+ * is a different key. A prop that does not parse throws and is not remembered,
+ * so it throws again, with the same message, every time it is asked about.
+ *
+ * Keyed by the value as the caller holds it rather than `String(value)`, so a
+ * hit builds no string; `1` and `'1'` are two entries that agree. Bounded,
+ * because a prop that carries data -- a width set from a reading, once a frame --
+ * is a stream of distinct values, and a table that kept every one would be a
+ * leak: at `SETTINGS_CACHE_LIMIT` the whole table is dropped, which costs the
+ * hot entries one parse each and needs no bookkeeping per hit.
+ *
+ * @param name - A property or shorthand, in either spelling and any case.
+ * @param value - The value, as written.
+ * @returns One setting per longhand. Frozen: do not write to it.
+ */
+export function settingsFor(name: string, value: boolean | number | string): readonly Setting[] {
+  let byValue = settled.get(name);
+  const hit = byValue?.get(value);
+  if (hit) {
+    return hit;
+  }
+
+  const read = readSettings(name, String(value));
+  for (const setting of read) {
+    Object.freeze(setting);
+  }
+  Object.freeze(read);
+
+  if (settledCount >= SETTINGS_CACHE_LIMIT) {
+    settled.clear();
+    settledCount = 0;
+    byValue = undefined;
+  }
+  if (!byValue) {
+    byValue = new Map();
+    settled.set(name, byValue);
+  }
+  byValue.set(value, read);
+  settledCount++;
+  return read;
+}
+
+/**
+ * Forgets every reading `settingsFor()` kept. For a test: nothing else needs it.
+ */
+export function clearSettingsCache(): void {
+  settled.clear();
+  settledCount = 0;
+}
+
+/** How many readings `settingsFor()` holds now. For a test, which asks it for the bound. */
+export function settingsCacheSize(): number {
+  return settledCount;
+}
+
 /**
  * What a wide keyword resolves to for one property.
  *

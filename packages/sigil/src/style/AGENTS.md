@@ -1203,6 +1203,93 @@ toolchain's one reader.
   of `cascade.ts` and `invalidate.ts` of about ten lines, which is also what
   makes it cheap to try again.
 
+- **A prop is parsed once per `(name, value)`, and what is shared is frozen
+  (SIG-454).** `applyProps()` called `readSettings()` for every prop of every
+  restyled element: `wideKeyword()` trims and lowercases the value, then the
+  expansion builds a list of pairs, a list of settings and an object per longhand.
+  SIG-381 left it as the largest single allocator in the style layer and asked
+  whether a cache would be safe, since two styles would then hold one value
+  object. It is, because **they already do**, and that is the whole of the audit.
+
+  - **Every parsed value is a primitive or an object that is already shared and
+    already frozen.** A `Length` is `cells()`, `percent()`, `AUTO` or `NONE`,
+    all frozen; an `Easing` is interned and frozen; a `transition-property` list is
+    interned and frozen; a colour is a number; the rest are numbers, booleans and
+    strings. The initial values are the same objects, so every style in the process
+    already shares `AUTO` with every other. Nothing was made immutable for this
+    change except what the cache itself holds: the list `settingsFor()` returns and
+    each `Setting` in it, which were fresh objects and are now shared.
+  - **Nothing downstream writes to one.** Read for it rather than assumed: the
+    cascade copies a setting's value onto the style and spreads the setting into a
+    new object where it adds `important`; the restyler's write-back and the
+    computed style hold the style, not the setting; interpolation builds a new
+    value (`cells()`, `percent()`, a quantized colour) and never edits either end;
+    degradation rewrites the colour properties of a style it was handed. A write to
+    a shared value would throw in an ES module, since it is frozen, rather than
+    move another element's style, and `should hand back a result that cannot be
+    changed through one of its holders` holds that.
+  - **It is a function of two strings and nothing else.** No parser reads the media
+    context, the colour level (degradation is a later step, over the style), the
+    parent or the clock, and the one hook, `registerShorthandLookup()`, is filled
+    when the module loads. So a stale answer would need a changed input, and a
+    changed prop is a different key. A prop that does not parse throws and is not
+    remembered, so it throws again with the same message.
+  - **One table, keyed by name and then by the value as written, rather than a
+    parse kept per element.** A thousand rows write `flex-grow: 1`, and a table
+    answers all of them with one entry; per-element storage would hold a thousand
+    and need dropping when the element goes. Keyed by the value itself rather than
+    `String(value)` so that a hit builds no string -- `1` and `'1'` are two
+    entries that agree. The value is **not** lowercased for the key: an
+    `animation-name` is read in its own case, and the test for a changed prop
+    includes `Spin` and `spin`.
+  - **Bounded, and the bound is 1,024 pairs.** A prop that carries data, a width
+    set from a reading once a frame, is a stream of distinct values, and a table
+    that kept each would be a leak. An entry is about 171 bytes (1,000 of them, on
+    node 26.10.0 after a collection), so the table is at most about 175 KB. At the
+    limit the whole table is dropped, which costs the entries in use one parse each
+    and needs no bookkeeping on a hit -- an eviction order would put work on the
+    path the cache exists to make cheap. `SETTINGS_CACHE_LIMIT` is exported for
+    the test that asks for the bound.
+  - **The freeze is paid on a miss and never on a hit**, so there was nothing to
+    choose between: reading a frozen object costs what reading any other does.
+  - **`readSettings()` still hands back an array of its own.** It is exported from
+    `@ttylabs/sigil/style`, so a caller may push to what it returns, and the
+    stylesheet parser reads each declaration once, where a table would only be
+    filled with entries nothing asks for twice. Only `applyProps()` reads through
+    `settingsFor()`, which is not exported from the barrel.
+
+  **Measured, and the premise of the ticket had moved.** The ticket was written
+  against a frame that restyled about 900 elements. Since SIG-392 it does not: on
+  `stress` a frame resolves 18 to 28 elements and changes 11 to 23 (`FrameStats`),
+  the renderer's budget entry still quotes the 900, and a sampling heap profile
+  of 300 frames puts the whole style layer at about 50 of 2,402 MiB, 2.1% of what
+  a frame allocates. So the figure the ticket asked to drop is small by
+  construction, and it did drop, by about what the count says it should:
+
+  | `applyProps()`, one element                                      | before            | after           |
+  | ---------------------------------------------------------------- | ----------------- | --------------- |
+  | two props (`flex-grow`, `min-height`)                            | 1,962 B, 470 ns   | 1,011 B, 155 ns |
+  | five props (a width, a padding, a colour, a border, a direction) | 5,215 B, 1,340 ns | 1,725 B, 313 ns |
+
+  Three runs of 200,000 calls each, the spread under 6 bytes. What is left in
+  the two-prop case is the style the spread copies, about 560 bytes, and the
+  `Object.entries()` of the props. On `stress`, `total_allocated_bytes` per frame,
+  p50 over 300 frames, six interleaved pairs on node 26.10.0, Apple M5 Pro, with
+  other agents' builds running beside it: **8,373,919 bytes on average before and
+  8,313,272 after**, 60.6 KB or 0.72% less, and the after was lower in all six
+  pairs (before 8.32 to 8.39 MB, after 8.26 to 8.35). `benchmark.js --only stress`
+  prints 8.0 MiB and 7.9 MiB. The frame is 8.0 MiB here against SIG-381's 13.9
+  because the tree moved on, so the two sets of figures are not on one baseline.
+  The frame's time is not claimed: p50 was 2.90 to 3.50 ms after and 3.00 to
+  3.59 before, which is the machine. Where it is large is a restyle that touches
+  many elements with props -- a theme or scheme change, a sheet swap, a mount --
+  at about 1 KB an element, so about 1 MB for the 1,056 elements of `stress`.
+
+  Two tests, in `test/style/settings-cache.test.ts`, each sabotaged: freezing
+  removed (fails the immutability test), the value left out of the key (fails the
+  changed-prop test and the bound test), the key lowercased (fails the changed-prop
+  test on `Spin`/`spin`), the limit removed (fails the bound test).
+
 - **The cascade hands back a plain resolved style per element; interning is the
   canvas's business.** That settles the question the ticket left open. A
   resolved `Style` is fifty-odd properties that mostly differ per element, while

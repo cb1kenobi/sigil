@@ -14,7 +14,7 @@
  */
 
 import type { ColorLevel } from '../ansi/color-support.js';
-import { readSettings, resolveKeyword } from './declaration.js';
+import { resolveKeyword, settingsFor } from './declaration.js';
 import { degradeInto } from './degrade.js';
 import {
   inheritFrom,
@@ -867,7 +867,7 @@ function applyPropsInto(
     if (raw === undefined) {
       continue;
     }
-    for (const setting of readSettings(name, String(raw))) {
+    for (const setting of settingsFor(name, raw)) {
       // an `!important` declaration outranks every prop, which is what makes a
       // component that bakes a value into its template themeable at all
       if (locked.has(setting.property)) {
