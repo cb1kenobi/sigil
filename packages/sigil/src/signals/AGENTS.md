@@ -673,8 +673,12 @@ what it is.
   what it said, and existing tests that matched it still match. One link and
   not two, and a path into the installed package and not a URL: the site is
   not hosted, and agent material points at the version that raised the error
-  (SIG-533). Nothing is stripped for a built app: it prints a crash as one
-  generic line (SIG-602), so its end user never sees the code.
+  (SIG-533). Nothing is stripped for a built app: `main()` prints a crash as one
+  generic line (SIG-602), so its end user never sees the code. The default effect
+  error handler is the exception: it prints an error's whole message whether the
+  app was built or not, so an effect outside `runApp()` that throws a coded error
+  shows it (a known gap, and `setErrorHandler()` is the answer for an app that
+  minds).
 - **Code reads the `code`, never the sentence.** The one place that matched a
   message was `TreeListView()`, which rewords the graph's refusal of a write
   inside a `Computed` for its own caller and compared `err.message` to it; it
@@ -719,9 +723,9 @@ what it is.
   styles and components are SIG-904.
 - **`test/diagnostics.test.ts` is the agreement.** Every code has a section in
   `docs/errors.md` that opens with its title and every section is a code; every
-  code is raised somewhere in `src` and only ever as an argument of
-  `diagnostic()` with a plain error class, which is also the check that no
-  `CLIError` carries one; each code is raised from its real site as the class the
+  code is raised somewhere in `src`, only ever as an argument of `diagnostic()`
+  with a plain error class (which is also the check that no `CLIError` carries
+  one) or as the right side of a `.code ===` comparison; each code is raised from its real site as the class the
   site always threw. A literal is matched by the table's own names, because
   `SIGIL_COLOR_SCHEME` and the other environment variables are `SIGIL_` strings
   too. The guide's headings are the code itself, so the anchor is the code in

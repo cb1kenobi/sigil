@@ -21,7 +21,8 @@ import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..', '..');
-const guide = readFileSync(join(here, '..', 'docs', 'errors.md'), 'utf8');
+// a checkout may have turned the guide's line endings into CRLF
+const guide = readFileSync(join(here, '..', 'docs', 'errors.md'), 'utf8').replace(/\r\n/gu, '\n');
 const codes = Object.keys(DIAGNOSTICS) as DiagnosticCode[];
 
 /**
@@ -86,6 +87,7 @@ describe('the code table and docs/errors.md', () => {
   });
 
   it("should open each section with its code's title", () => {
+    expect(sections()).toHaveLength(codes.length);
     for (const { heading, first } of sections()) {
       expect(first.startsWith(DIAGNOSTICS[heading as DiagnosticCode]), heading).toBe(true);
     }
@@ -117,6 +119,11 @@ describe('where a code is raised', () => {
     for (const { file, source } of sources()) {
       for (const hit of source.matchAll(literal)) {
         const before = source.slice(0, hit.index);
+        // a consumer may ask which code an error carries, which gives it none
+        if (/\.code\s*===\s*$/u.test(before)) {
+          raised.add(hit[1]!);
+          continue;
+        }
         const call = /\bdiagnostic\(\s*(\w+)\s*,\s*$/u.exec(before);
         // a code written anywhere but as the second argument of `diagnostic()`
         // is a `code:` on something else, which is how a `CLIError` would get one

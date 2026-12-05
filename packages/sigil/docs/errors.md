@@ -11,7 +11,7 @@ See node_modules/@ttylabs/sigil/docs/errors.md#sigil_async_effect
 
 The code is also on the error as `err.code`, with the same spelling, and the error keeps the class it always had: a `TypeError` is still a `TypeError`. Every code starts with `SIGIL_`, which keeps it apart from Node's own `ENOENT` and `ERR_INVALID_ARG_TYPE`, and from the lower-case codes of a `UsageError`. The section for a code is the heading with the code's name, lower-cased, so `SIGIL_ASYNC_EFFECT` is `#sigil_async_effect`.
 
-Nothing a user types gets a code. `Missing value for option --port` and `Unknown option` are for the person running the program, and a link to a file in `node_modules` would mean nothing to them. An app that `sigil build` built prints any of these errors as one generic line, so its users never see a code or a path.
+Nothing a user types gets a code. `Missing value for option --port` and `Unknown option` are for the person running the program, and a link to a file in `node_modules` would mean nothing to them. An app that `sigil build` built prints an error that `main()` catches as one generic line, so its users never see a code or a path there. An error thrown inside an `effect()` outside `runApp()` is reported by the effect error handler, which prints the whole message; `setErrorHandler()` replaces it.
 
 This page covers the signals and the renderer. Other developer errors, such as an invalid command declaration, are plain messages for now and will get codes of their own.
 
@@ -77,7 +77,8 @@ A `Computed` that reads itself, directly or through other computeds, has no valu
 **Fix.** Break the loop. Either the computed does not need to read itself, or what it reads is a `State` that something else updates.
 
 ```js
-const total = new Signal.Computed(() => total.get() + 1); // refused
+const total = new Signal.Computed(() => total.get() + 1);
+total.get(); // refused
 ```
 
 ## SIGIL_COMPUTED_TOO_DEEP
@@ -107,7 +108,7 @@ const doubled = new Signal.Computed(() => {
 
 Effects kept re-running and did not settle.
 
-Effects run in passes: one writes a signal another reads, and the other runs again. After 100 passes in one flush, or 100 flushes chained one after another, sigil stops and reports this instead of looping forever. This one reaches the effect error handler (`setErrorHandler()`) and is not thrown, because the flush that found it is not running under anyone's call.
+Effects run in passes: one writes a signal another reads, and the other runs again. After 100 passes in one flush, or 100 flushes chained one after another, sigil stops and reports this instead of looping forever. This one reaches the effect error handler (`setErrorHandler()`) and is delivered rather than thrown.
 
 **Fix.** Find the two effects, or the two scopes, where each writes what the other reads, and break the cycle: derive one of the values with a `Computed`, or only write when the value changed.
 
@@ -144,10 +145,10 @@ One stylesheet was given as both the theme and an app sheet.
 
 The cascade finds a sheet by identity. If the same object is both the theme and one of the app's sheets, replacing the theme would swap it out of both places.
 
-**Fix.** Give each role its own sheet. Parse the source text twice, or leave the theme to `parseTheme()` and keep the app's sheets separate.
+**Fix.** Give each role its own sheet. Parse the sheet twice, or hand the theme over as source text and keep the app's sheets separate.
 
 ```js
-const sheet = parseStylesheet('.row { color: red }');
+const sheet = parseTheme('.row { color: red }');
 runApp(app, { theme: sheet, sheets: [sheet] }); // refused
 ```
 

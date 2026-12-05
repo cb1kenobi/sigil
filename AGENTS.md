@@ -1774,8 +1774,9 @@ why rather than what: it is the record of what each round found.
   and a link to `docs/errors.md` in `err.message`. A `CLIError` or `UsageError`, which
   is addressed to the person running the program, cannot take one, and
   `packages/sigil/test/diagnostics.test.ts` holds the table, the guide and the
-  throw sites to each other. Signals and the renderer are done; the rest is
-  SIG-902, SIG-903 and SIG-904. The detail is under "Coded diagnostics for
+  throw sites to each other. Signals and the renderer are done; the owner path
+  (SIG-902), the parser's schema errors (SIG-903) and templates, elements, styles
+  and components (SIG-904) are not. The detail is under "Coded diagnostics for
   developer errors" in `packages/sigil/src/signals/AGENTS.md`.
 
 - **A helper has one definition, across packages as well as inside one.** A
