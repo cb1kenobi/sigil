@@ -83,6 +83,7 @@ import {
 } from './literals.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { invalidAlias, parseName } from '@ttylabs/sigil/internal/routes';
 import type { ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /** What a command module says about itself, read statically. */
@@ -131,6 +132,12 @@ export interface Extracted {
    * that describes itself answers them; these are about a declaration that does
    * nothing wherever the description came from, and nothing the placeholder
    * says makes the module's `alias` start to route.
+   *
+   * It also carries the one **error** a module's own declaration can earn: a
+   * literal `alias` the route-name rules refuse, which the runtime throws on when
+   * the command loads (SIG-703). Silenced by no description either, since a
+   * placeholder that describes itself does not make the module's alias any more
+   * valid.
    */
   readonly routing: readonly Diagnostic[];
 }
@@ -420,6 +427,15 @@ function spellingsOf(name: string): string[] {
  * a spelling out now, and this is the half that tells the author *why*, in the
  * file, rather than leaving them to wonder where the alias went.
  *
+ * A literal `alias` that the route-name rules refuse is an **error** and not a
+ * warning: `initCommand()` holds a module's own `alias` to them when the module
+ * loads, so the command cannot be run, and a build that said nothing would
+ * report the same failure later (SIG-703). It is asked of `invalidAlias()`, the
+ * one rule, and only of what the runtime asks: a spelling the route already
+ * carries -- a name string's own aliases, which are outside the rules -- is not,
+ * and neither is one a later spread or computed key may replace, nor one this
+ * cannot read, which are warned about as they always were.
+ *
  * Only what differs from the route is reported. A module saying `name: 'list'`
  * in `list.ts` repeats what routes it and says nothing wrong, and a warning
  * that fires on correct code teaches people to ignore warnings. A value this
@@ -487,8 +503,43 @@ function unroutable(
   const alias = declared('alias');
   if (alias) {
     const written = stringList(alias.value);
+    // the module's own `alias` is read when it loads, where `initCommand()` holds it to
+    // every rule a route's name is -- so a literal one the rules refuse is an app that
+    // throws the first time the command is run, and is said here as the placeholder's is
+    // (SIG-703, SIG-688). The spellings the route already carries are not asked again at
+    // run time, so they are not asked here; and one a later spread or computed key may
+    // replace is not known to be what runs, which is warned about below and never refused
+    const refused = new Set<string>();
+    if (written.kind === 'strings' && !spelled('alias').replaced) {
+      // what the runtime carries across and does not ask again is the aliases the route's
+      // name string parses to -- which is not its name, so a module repeating the name is
+      // asked, and is named as the runtime names the command
+      const carried = new Set<string>();
+      let named = shownRoute;
+      try {
+        const parsed = parseName(route);
+        parsed.aliases.forEach((each) => carried.add(each));
+        named = escapeControls(parsed.name);
+      } catch {
+        // a name string that names nothing is refused by whoever wrote it
+      }
+      for (const value of new Set(written.values)) {
+        const message = carried.has(value)
+          ? undefined
+          : invalidAlias(value, `in the "${named}" command`);
+        if (message !== undefined) {
+          refused.add(value);
+          diagnostics.push({ ...locate(parsed, alias.start), message, severity: 'error' });
+        }
+      }
+    }
+
+    // an alias that is refused is not one to be told to move to a `commands.json`, which
+    // would refuse it as well, so what is said about routing is said of the rest
     const extra =
-      written.kind === 'strings' ? written.values.filter((value) => !routed.has(value)) : [];
+      written.kind === 'strings'
+        ? written.values.filter((value) => !routed.has(value) && !refused.has(value))
+        : [];
     if (written.kind !== 'strings' || extra.length > 0) {
       warn(
         alias.start,

@@ -2360,7 +2360,8 @@ read it by the new name.
   placeholder throwing at dispatch for an alias its author never put in the
   property) -- as is an alias that is a sibling's name. Limits, said once: a
   module's own `alias` is read only when the module loads, so an invalid one
-  throws at dispatch and the build, which never reads a module's, cannot say so;
+  throws at dispatch; `sigil build` and `sigil check` read a module's own
+  _literal_ one statically and refuse it earlier (SIG-703, below);
   a spread or computed `alias` on a placeholder is warned about rather than
   refused, as every routing key is (SIG-430); and a schema root's own `alias`
   property, which nothing ever read, is now held to the rule too and names a
@@ -2368,6 +2369,41 @@ read it by the new name.
   Pinned by `regressions.test.ts` ("alias property"), `routing.test.ts`,
   `init-errors-echo.test.ts`, and `discover.test.ts` and `check.test.ts` in
   `packages/cli`.
+- **`sigil build` and `sigil check` refuse a module's own invalid alias; a name
+  string's aliases stay outside the rules (SIG-703).** Two questions SIG-688 left
+  open, decided by Chris on 2026-12-05. **Yes** to the first: a command module's
+  own literal `alias` is read statically and held to `invalidAlias()`, the one rule
+  in `routes.ts`, as a placeholder's is -- an **error** at the literal, in the
+  runtime's words (`Invalid alias "a b" in the "list" command: ...`) -- because
+  `initCommand()` already throws on it when the module loads, so this reports the
+  same failure earlier rather than adding a rule. It lives in `unroutable()` in
+  `packages/cli/src/build/extract.ts`, so a module a placeholder points at and a
+  module a walk found are read alike, and is never silenced by the placeholder's
+  `desc`. Only what the runtime asks is asked: a spelling the route already
+  carries (a name string's aliases, and the placeholder's own) is the `carried` set
+  and is skipped as it is at run time; one a later spread or computed key may
+  replace, and a computed one, are what a placeholder's are -- not refused, and
+  the computed one warned about ("is not a list of strings written down") as before.
+  A refused alias is also left out of the warning that says an alias in a module
+  does not route, whose advice (move it to a `commands.json`) would send it
+  somewhere that refuses it too. A package a schema key points at is unchanged:
+  `placeholderRouting()` already reads its module's alias, and `factsOf()` is
+  not told what routes it, so nothing is said twice. Not done, as it was not asked:
+  a module's alias of the wrong _type_ (`alias: 42`), or a list mixing an invalid
+  string with a non-string, is still a run-time error the build only warns about
+  ("not a list of strings written down"); a package a _walk_ found is not read for its
+  alias at all, which predates this; and a refused alias is reported at the `alias`
+  property, as a placeholder's is, not at the element. What the runtime does not ask
+  is the aliases the route's name string parses to -- not its name, so a module
+  repeating the name is asked -- and the message names the command by the name
+  string's first bare label, as the runtime does for a plain key. **No** to the second: aliases
+  inside a name string (`'build, b'`, `'build, b/c'`) are not held to the route-name
+  rules, at build time or at run time. Holding them would break apps that declare
+  one, and nobody has hit a problem with one -- a name string is a different
+  syntax from the `alias` property, which is why a loaded command's `carried` set
+  exists. Revisit if one causes a real problem, not before. Pinned by
+  `check.test.ts`, `build-command.test.ts` and `discover.test.ts` in `packages/cli`
+  (`module-alias` and `module-alias-walked` fixtures).
 - **Only a space is said to separate.** `parseName()` splits at `[, ]` and nowhere
   else, so a tab or a no-break space is refused with its own reason -- it cannot be
   typed reliably as part of one word -- and not with a claim about aliases it does

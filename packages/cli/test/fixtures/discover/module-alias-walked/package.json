@@ -1,0 +1,7 @@
+{
+  "name": "module-alias-walked",
+  "type": "module",
+  "devDependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

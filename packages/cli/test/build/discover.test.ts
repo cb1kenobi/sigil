@@ -1139,6 +1139,98 @@ export default {
       expect(at(list, 'fine').alias).toEqual(['f', 'a!b', 'a@b']);
     });
 
+    describe("a command module's own alias (SIG-703)", () => {
+      const schema = (key: string) =>
+        `export default { baseDir: import.meta.dirname, commands: { ${key}: { path: './commands/a.js' } } };\n`;
+      const errors = (diagnostics: readonly { severity: string; message: string }[]) =>
+        diagnostics.filter((d) => d.severity === 'error').map((d) => d.message);
+
+      it('should refuse a literal alias a route name could not be, in the words the runtime throws it in', async () => {
+        const module = "export default { alias: ['ok', 'a b'], run() {} };\n";
+        await withSchema(
+          schema('list'),
+          async (dir) => {
+            const { diagnostics } = readAppCommands(discoverApp(dir));
+            expect(errors(diagnostics)).toStrictEqual([
+              'Invalid alias "a b" in the "list" command: it contains whitespace, which a command name string reads as a separator between aliases. An alias is one name typed on the command line, so write it without whitespace or a ",", and list each spelling as an entry of its own.',
+            ]);
+
+            // ...which is the message the app throws when the command loads
+            await expect(
+              main({
+                argv: ['list'],
+                schema: {
+                  commands: { list: { path: join(dir, 'src', 'commands', 'a.js') } },
+                },
+                settings: { errorHandler: false },
+              })
+            ).rejects.toThrow(errors(diagnostics)[0]);
+          },
+          module
+        );
+      });
+
+      it("should say nothing of an alias that is valid, repeated, or a name string's own", async () => {
+        await withSchema(
+          schema("'build, b/c'"),
+          (dir) => {
+            const { diagnostics } = readAppCommands(discoverApp(dir));
+            expect(errors(diagnostics)).toStrictEqual([]);
+          },
+          "export default { alias: ['b/c', 'b', 'x\\u200Dy'], run() {} };\n"
+        );
+      });
+
+      it("should ask a module that repeats the route's name, and name the command as the runtime does", async () => {
+        // only a name string's aliases are carried across and not asked again; its name is not
+        // one, and '@ls, list' names the command list
+        for (const [key, alias, named] of [
+          ["'b/c'", 'b/c', 'b/c'],
+          ["'@ls, list'", 'a b', 'list'],
+        ] as const) {
+          await withSchema(
+            schema(key),
+            (dir) => {
+              const { diagnostics } = readAppCommands(discoverApp(dir));
+              expect(errors(diagnostics)).toHaveLength(1);
+              expect(errors(diagnostics)[0]).toMatch(
+                `Invalid alias "${alias}" in the "${named}" command: it `
+              );
+            },
+            `export default { alias: ['${alias}'], run() {} };\n`
+          );
+        }
+      });
+
+      it('should not refuse one a later spread may replace, or one it cannot read', async () => {
+        for (const module of [
+          "export default { alias: ['a b'], ...(await import('node:os')), run() {} };\n",
+          "const names = ['a b'];\nexport default { alias: names, run() {} };\n",
+        ]) {
+          await withSchema(
+            schema('list'),
+            (dir) => {
+              const { diagnostics } = readAppCommands(discoverApp(dir));
+              expect(errors(diagnostics)).toStrictEqual([]);
+            },
+            module
+          );
+        }
+      });
+
+      it('should say a refused alias once, and not advise moving it to a commands.json that would refuse it', async () => {
+        await withSchema(
+          schema('list'),
+          (dir) => {
+            const { diagnostics } = readAppCommands(discoverApp(dir));
+            expect(diagnostics.filter((d) => d.message.includes('"a b"'))).toHaveLength(1);
+            expect(diagnostics.filter((d) => d.message.includes('does not route'))).toHaveLength(0);
+          },
+          "export default { alias: 'a b', run() {} };\n"
+        );
+      });
+    });
+
     it('should read `undefined` as the runtime does, which is as not declared', () => {
       const app = discoverApp(join(apps, 'wrong-types'));
       const { commands, diagnostics } = readAppCommands(app);
