@@ -1263,21 +1263,67 @@ function autoShare(
 }
 
 /**
+ * Where an out-of-flow box starts inside its parent's content box, were it the
+ * parent's only item (SIG-920).
+ *
+ * That is CSS's static position for the child of a flex container: the box is
+ * placed as though it were the sole flex item, so `justify-content` decides the
+ * main axis, `align-self` (else the container's `align-items`) the cross axis, and
+ * the reversed directions swap the ends as `placeLine()` does for an item in
+ * flow. The main axis is that function's own `mainGaps()` and `flipJustify()`, so
+ * the two cannot come to disagree about what `flex-end` in a `row-reverse` means;
+ * the cross axis is the same three lines written again, because `placeLine()`
+ * has them inline. `stretch` is the start, which is where `placeLine()` leaves a
+ * box whose cross size is declared, and `wrap-reverse` does not swap it there
+ * either; a box bigger than the room starts at the start, as the flow does,
+ * rather than being centered out of both ends.
+ *
+ * @param parent - The parent's style.
+ * @param style - The out-of-flow box's own style.
+ * @param origin - The parent's content box.
+ * @param outerWidth - The box's width with its horizontal margins.
+ * @param outerHeight - The box's height with its vertical margins.
+ * @returns How far from the content box's origin the box's margin box starts.
+ */
+function staticOffset(
+  parent: Style,
+  style: Style,
+  origin: Box,
+  outerWidth: number,
+  outerHeight: number
+): { x: number; y: number } {
+  const axis = axisOf(parent);
+  const freeX = Math.max(0, origin.width - outerWidth);
+  const freeY = Math.max(0, origin.height - outerHeight);
+
+  const justify = axis.reverse ? flipJustify(parent.justifyContent) : parent.justifyContent;
+  const main = mainGaps(1, axis.column ? freeY : freeX, 0, justify)[0];
+
+  const align = style.alignSelf === 'auto' ? parent.alignItems : style.alignSelf;
+  const free = axis.column ? freeX : freeY;
+  const atEnd = axis.crossReverse ? align === 'flex-start' : align === 'flex-end';
+  const cross = atEnd ? free : align === 'center' ? Math.floor(free / 2) : 0;
+
+  return axis.column ? { x: cross, y: main } : { x: main, y: cross };
+}
+
+/**
  * Places one out-of-flow child against its containing block.
  *
  * The size comes from the declaration, else from both insets -- `left` and
  * `right` together say how wide the box is, which is the idiom `inset-0` is for
  * -- else from what it measures, which is CSS's shrink-to-fit. Its margins offset
  * it from the insets and come off what it measures against (SIG-912). Where neither
- * inset is given the box stays where the flow would have started it, which is
- * CSS's static position read as far as it is worth reading: the real rule
- * describes where the box *would* have been placed among siblings that have
- * already been laid out without it, and the useful half of that is the content
- * origin it would have started from.
+ * inset is given on an axis the box is at its static position there, which for a
+ * flex container is where the box would sit as the only item in it (SIG-920):
+ * `justify-content` along the main axis and `align-self` or the container's
+ * `align-items` across it, against the parent's content box -- not after its
+ * siblings, which CSS's flexbox does not do either.
  *
  * @param node - The out-of-flow child.
  * @param frames - The boxes it may be placed against.
- * @param origin - Where the parent's flow would have started it.
+ * @param origin - The parent's content box, which its static position is in.
+ * @param parent - The parent's style, which says where the box would be as its only item.
  * @param cache - Measurements taken so far this pass.
  * @returns The laid-out subtree.
  */
@@ -1285,6 +1331,7 @@ function layoutOutOfFlow(
   node: LayoutNode,
   frames: Frames,
   origin: Box,
+  parent: Style,
   cache: MeasureCache
 ): LayoutResult {
   const { style } = node;
@@ -1384,18 +1431,31 @@ function layoutOutOfFlow(
     margin.auto.bottom
   );
 
+  // an axis with neither inset is placed where it would be as the only item in its
+  // parent (SIG-920), which is read only for such an axis
+  const stationary =
+    (left === undefined && right === undefined) || (top === undefined && bottom === undefined)
+      ? staticOffset(
+          parent,
+          style,
+          origin,
+          width + marginLeft + marginRight,
+          height + marginTop + marginBottom
+        )
+      : { x: 0, y: 0 };
+
   // `left` wins over `right` where both are given and a width was declared too,
   // which is the over-constrained rule the relative offsets already follow
   const x =
     left === undefined
       ? right === undefined
-        ? origin.x + marginLeft
+        ? origin.x + stationary.x + marginLeft
         : block.x + block.width - right - marginRight - width
       : block.x + left + marginLeft;
   const y =
     top === undefined
       ? bottom === undefined
-        ? origin.y + marginTop
+        ? origin.y + stationary.y + marginTop
         : block.y + block.height - bottom - marginBottom - height
       : block.y + top + marginTop;
 
@@ -1502,7 +1562,7 @@ function layoutNode(
       return { box: nothing, children: [], content: { ...nothing }, node: child };
     }
     if (isOutOfFlow(child.style)) {
-      return layoutOutOfFlow(child, inner, content, cache);
+      return layoutOutOfFlow(child, inner, content, style, cache);
     }
     return placed[taken++];
   });

@@ -1359,7 +1359,7 @@ the entry it belongs to.
   same: `left: 2; margin-left: 3` is at 5, `right: 2; margin-right: 1` ends three
   cells in, and `left: 1; right: 1` with `margin-left: 2; margin-right: 3` is five
   cells narrower than the block less its insets. A box with no inset on an axis starts
-  at its margin from where the flow would have started it. The measure takes the same
+  at its margin from its static position there (below). The measure takes the same
   numbers off: the width a shrink-to-fit box wraps against and the room a wrapping
   column wraps against (`MeasureAt.room`), so a box measured for one place is not
   placed in another -- which is the disagreement SIG-900 recorded and could only
@@ -1388,13 +1388,61 @@ the entry it belongs to.
   component writes, so the bubble now sits that far from where it worked out it
   would be. That is a margin doing what it says.
 
-  Limits, written down so they are not rediscovered: a negative `auto` share is not
-  modelled (the clamp above, where CSS would pull the box out of its block), a negative
-  margin widens the room a wrapping column wraps against past the block (it is the room
-  less the margin, so `top: 0; margin-bottom: -2` in five rows wraps against seven),
-  and the
-  static position is still the parent's content origin rather than where the flow
-  would have put the box.
+  Two negative-margin cases were left as limits and are decided now (SIG-919), both
+  by keeping what the code did and saying why.
+
+  **A negative `auto` share is clamped, not shared out.** A box too big for its block
+  between two insets, with `auto` margins, is anchored at its leading inset and
+  overhangs the trailing one. The ticket read CSS as pulling it out evenly on both
+  sides; CSS 2.1 does not say that for the horizontal axis: where the margins would go
+  negative it sets `margin-left` to zero and solves for `margin-right`, which in a
+  left-to-right block is this placement exactly. (Vertically 2.1 does split it
+  evenly; the two axes are not made to disagree here, since the horizontal one is the
+  placement the clamp already gave.) What decides it is the terminal: a box centered out of both ends loses the first columns and the first rows
+  to the edge of the grid, and with them the start of every line, which is the half of a
+  too-big box a reader needs; overhanging the far end loses the tail, which a scroll or
+  a shorter box recovers. It is also what the flow already does with a negative `auto`
+  share (`placeLine()` clamps free space at zero), so the two do not differ.
+
+  **A negative margin widens the room the box wraps in, and that is kept.** The room
+  is the block less the insets and **the margins**, so `top: 0; margin-bottom: -2` in
+  five rows wraps against seven and a `left: 3; margin-left: -3` box wraps against
+  thirty cells rather than twenty-seven. It is CSS's available width, and the thing it is
+  fitting is the margin box: the box then overhangs its margin edge by exactly the
+  margin, so the margin box still ends inside the block. Clamping the room to the block
+  would fit the border box instead and make a negative margin a no-op on wrapping, which
+  is not what writing one asks for. A margin large enough to push the box past the grid
+  is the author's, and the grid clips it as it does anything else.
+
+  **The static position is where the box would sit as the parent's only item
+  (SIG-920).** With neither `left` nor `right` (or neither `top` nor `bottom`) the box is
+  at its static position on that axis. The ticket assumed that is after the siblings
+  that came before it, which is the rule for a block container and not for a flex one:
+  CSS's flexbox places the static position of a flex container's absolutely positioned
+  child as though it were the container's sole flex item, and every container here is
+  a flex container. So the main axis is `justify-content`, the cross axis is the box's
+  `align-self` or the container's `align-items`, against the parent's content box, and
+  `row-reverse`, `column-reverse` and `wrap-reverse` swap the ends as they do in flow.
+  `staticOffset()` is that, and it takes its main axis from `placeLine()`'s own
+  `mainGaps()` and `flipJustify()`. `should land where a lone item in flow lands` is the
+  oracle: it lays out the same parent with a sole in-flow box and with a sole absolute
+  one over every direction, wrap, justification and alignment (288 combinations) and asks
+  that they agree, which is how the cross axis, written again beside `placeLine()`'s
+  inline one, is kept from drifting. A box with no size is placed at the size the
+  measure gave it, so a box with no insets at all centers by that width.
+
+  What it costs and what it does not: nothing in `src/`, `examples/` or `demos/` is
+  placed by it today. Logged over the whole `sigil` and `cli` suites, which
+  run every recording and every demo, the only trees that reach a static position at all
+  are the layout tests, the fuzzer's, and one test each in `pane.test.ts` and
+  `selection.test.ts`, whose parents are the default and so give the content origin as
+  before. So no recording or demo frame moved. What changes is an app that
+  wrote an absolute box with no inset inside a centered, end-aligned or reversed parent
+  and saw it at the start: it is now where the parent's alignment says. What is left as it
+  was: the room a shrink-to-fit box wraps in is the containing block's, not what is
+  left of it after the static offset (CSS's available width shrinks by the static
+  position, which a box centered by its own width makes circular), and an `auto` margin
+  is zero on an axis with no inset, since the static position is not between two edges.
 
 - **It does not size the parent it was taken out of**, which is CSS and is the
   useful answer: a dropdown that made its panel wider could not then be placed
@@ -1404,10 +1452,9 @@ the entry it belongs to.
 - **Its size is two insets, else a declaration, else what it measures.** `left`
   and `right` together say how wide the box is, which is what `inset-0` is for;
   otherwise a declared width wins; otherwise it shrinks to fit, which is CSS.
-  Where neither inset on an axis is given, the box stays at the content origin
-  the flow would have started it from -- CSS's static position read as far as it
-  is worth reading, since the real rule describes where a box _would_ have gone
-  among siblings laid out without it.
+  Where neither inset on an axis is given, the box is at its static position
+  there: where it would sit as the parent's only item, which for a default parent is
+  the content origin and is justified and aligned otherwise (SIG-920, above).
 - **Paint order is `z-index` then document order, and a non-zero `z-index` keeps
   its subtree together.** That is CSS's rule for flex items, which is every child
   here: `display: flex` is the initial value and the only other one is `none`, so
