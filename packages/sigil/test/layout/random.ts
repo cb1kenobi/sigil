@@ -1,6 +1,4 @@
-import type { LayoutNode } from '../../src/layout/index.js';
 import type { Declarations } from '../../src/style/index.js';
-import { box, text } from './helpers.js';
 
 /**
  * Random trees for the layout engine, and a shrinker to cut a failing one down.
@@ -14,8 +12,24 @@ import { box, text } from './helpers.js';
  *
  * This lives beside the tests rather than inside one so that a triage script can
  * drive the same generator the suite does. `graph-stress.test.ts` is the same
- * idea for the reactive graph.
+ * idea for the reactive graph. `scripts/layout-measure.mjs` is that script, and
+ * it reads this file with node's own type stripping, so it carries **type-only**
+ * imports: a runtime one of a `.js` specifier would not resolve there.
  */
+
+/** The sizes every generated tree is laid out at, degenerate ones included. */
+export const CORPUS_SIZES: [number, number][] = [
+  [0, 0],
+  [1, 1],
+  [3, 2],
+  [7, 4],
+  [13, 6],
+  [40, 12],
+  [80, 24],
+];
+
+/** The shape of tree the suite and the sweeps draw. */
+export const CORPUS_SHAPE: Options = { breadth: 4, depth: 3, relative: true };
 
 /** A seeded generator, so a failure names a seed that reproduces it. */
 export function rng(seed: number): () => number {
@@ -44,14 +58,6 @@ export interface Spec {
   declarations: Declarations;
   /** Text content, for a leaf that measures rather than placing children. */
   text?: string;
-}
-
-/** Builds the tree the engine takes from the tree the generator produced. */
-export function build(spec: Spec): LayoutNode {
-  if (spec.text !== undefined) {
-    return text(spec.text, spec.declarations);
-  }
-  return box(spec.declarations, ...spec.children.map(build));
 }
 
 const DIRECTIONS = ['row', 'row-reverse', 'column', 'column-reverse'];
