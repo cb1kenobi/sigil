@@ -1,3 +1,5 @@
+import { resolveHelp } from '../../src/help/index.js';
+import main from '../../src/index.js';
 import { initOption } from '../../src/parser/option/init-option.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
@@ -27,6 +29,7 @@ export const PARSER_CLASSES: Record<string, ErrorConstructor> = {
   SIGIL_DECLARATION_TYPE: TypeError,
   SIGIL_OPTION_FORMAT_INVALID: TypeError,
   SIGIL_OUTPUT_FORMAT_INVALID: TypeError,
+  SIGIL_OUTPUT_LOSSY: TypeError,
   SIGIL_SETTINGS_INVALID: TypeError,
 };
 
@@ -38,6 +41,18 @@ async function thrown(fn: () => unknown): Promise<{ code?: string; error: Error 
     return { code: (error as { code?: string }).code, error: error as Error };
   }
   throw new Error('nothing was thrown');
+}
+
+/**
+ * Runs a command that opted into `--json` through `main()`, which rethrows what
+ * it would have printed.
+ */
+function ran(run: () => unknown): Promise<unknown> {
+  return main({
+    argv: ['list', '--json'],
+    schema: { commands: { list: { format: true, run } }, name: 'sites' } as Schema,
+    settings: { errorHandler: false },
+  });
 }
 
 /** Parses a schema with no argv, which builds it and walks nothing. */
@@ -94,11 +109,24 @@ export async function parserSites(): Promise<Record<string, { code?: string; err
   raised.SIGIL_DEFAULT_INVALID = await thrown(
     built({ options: { '--n <n>': { default: 'eight', type: 'int' } } })
   );
+  raised.SIGIL_HELP_HOOK_RECURSION = await thrown(async () => {
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        commands: {
+          build: { hooks: { help: ({ state }) => resolveHelp(state) as unknown as void } },
+        },
+      },
+    });
+    await resolveHelp(state);
+  });
   raised.SIGIL_OPTION_FORMAT_INVALID = await thrown(built({ options: { '-ws': 'x' } }));
   raised.SIGIL_OPTION_SPELLING_TAKEN = await thrown(
     built({ options: { '-v, --verbose': 'a', '-v, --volume': 'b' } })
   );
   raised.SIGIL_OUTPUT_FORMAT_INVALID = await thrown(built({ formats: 'nope' as never }));
+  raised.SIGIL_OUTPUT_LOSSY = await thrown(() => ran(() => ({ a: 10n })));
+  raised.SIGIL_OUTPUT_NO_DATA = await thrown(() => ran(() => undefined));
   raised.SIGIL_SETTINGS_INVALID = await thrown(
     built({ settings: { crashes: 'messages' as never } })
   );
