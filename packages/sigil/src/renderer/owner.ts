@@ -39,9 +39,32 @@ export interface Owner {
 /** The effect factory an owner tree runs its effects through. */
 export type EffectFactory = (fn: () => void | Cleanup, options?: EffectOptions) => Cleanup;
 
+/** What a root owner or a context scope holds, which an owner of a component does not. */
+interface OwnerData {
+  /** Set by `provideContext()`: the one value this scope provides. */
+  context?: Map<symbol, unknown>;
+  /** Set on a root owner only. */
+  effects?: EffectFactory;
+  /** Set on a root owner only: callbacks waiting for a frame to have happened. */
+  mounts?: Cleanup[];
+  /** Set on a root owner only: where an unmount's throws go. */
+  report?: (error: unknown) => void;
+}
+
 class OwnerNode implements Owner {
-  readonly children = new Set<OwnerNode>();
-  readonly cleanups: Cleanup[] = [];
+  /**
+   * The children, as a list threaded through the nodes themselves: the first, the
+   * last, and each child's neighbours. A `Set` for every owner that has a child
+   * was most of what a component owner cost to mount (SIG-902), and a list is the
+   * same operations -- append in order, remove one in constant time, walk in the
+   * order they were added -- without an allocation of its own.
+   */
+  firstChild: OwnerNode | undefined;
+  lastChild: OwnerNode | undefined;
+  nextSibling: OwnerNode | undefined;
+  prevSibling: OwnerNode | undefined;
+  /** What runs when this owner is disposed, made on the first cleanup, for the same reason. */
+  cleanups: Cleanup[] | undefined;
   /**
    * The component function this owner was made for: set by `runComponent()` and
    * `nameOwner()`, and left `undefined` on a branch, a context scope or a bare
@@ -49,20 +72,59 @@ class OwnerNode implements Owner {
    * error asks for the path -- so recording one is a field write.
    */
   component: { readonly name: string } | undefined;
-  /** Set on a root owner only; every other node walks up to find it. */
-  context: Map<symbol, unknown> | undefined;
+  /**
+   * What only a root or a context scope has, in one object a component's owner does
+   * not allocate: a node was twelve fields when four of them were nearly always
+   * empty, and every owner is held live until its component goes (SIG-902).
+   */
+  data: OwnerData | undefined;
   disposed = false;
-  /** Set on a root owner only. */
-  effects: EffectFactory | undefined;
-  /** Set on a root owner only: callbacks waiting for a frame to have happened. */
-  mounts: Cleanup[] | undefined;
   readonly parent: OwnerNode | undefined;
-  /** Set on a root owner only: where an unmount's throws go. */
-  report: ((error: unknown) => void) | undefined;
 
   constructor(parent: OwnerNode | undefined) {
     this.parent = parent;
-    parent?.children.add(this);
+    if (parent) {
+      this.prevSibling = parent.lastChild;
+      if (parent.lastChild) {
+        parent.lastChild.nextSibling = this;
+      } else {
+        parent.firstChild = this;
+      }
+      parent.lastChild = this;
+    }
+  }
+
+  /**
+   * Takes this node out of its parent's list. Once: it is called where a node is
+   * disposed, which happens once. Its own `prevSibling` is left as it was, so a
+   * walk that is standing on it can still go on to the sibling before it.
+   */
+  detach(): void {
+    const parent = this.parent;
+    if (!parent) {
+      return;
+    }
+    if (this.prevSibling) {
+      this.prevSibling.nextSibling = this.nextSibling;
+    } else {
+      parent.firstChild = this.nextSibling;
+    }
+    if (this.nextSibling) {
+      this.nextSibling.prevSibling = this.prevSibling;
+    } else {
+      parent.lastChild = this.prevSibling;
+    }
+  }
+
+  /** Registers a cleanup, in the order it will be undone in reverse. */
+  addCleanup(fn: Cleanup): void {
+    // a one-element literal on the first, because a push onto an empty array grows its
+    // storage to seventeen slots, and an owner with one cleanup is the usual one
+    if (this.cleanups) {
+      this.cleanups.push(fn);
+    } else {
+      this.cleanups = [fn];
+    }
   }
 
   root(): OwnerNode {
@@ -212,9 +274,7 @@ function buildRoot<T>(
   disposeOnThrow: boolean
 ): T {
   const owner = new OwnerNode(undefined);
-  owner.effects = effects;
-  owner.mounts = [];
-  owner.report = report;
+  owner.data = { effects, mounts: [], report };
   return untrack(() =>
     runWithOwner(owner, () => {
       try {
@@ -288,7 +348,7 @@ export function createBranch(): { dispose: Cleanup; owner: Owner } {
  * @param errors - What was thrown.
  */
 function reportTo(owner: OwnerNode, errors: readonly unknown[]): void {
-  const sink = owner.root().report;
+  const sink = owner.root().data?.report;
   if (!sink) {
     raise(errors, 'Errors while unmounting');
     return;
@@ -320,7 +380,7 @@ export function onCleanup(fn: Cleanup): void {
     return;
   }
 
-  current?.cleanups.push(fn);
+  current?.addCleanup(fn);
 }
 
 /**
@@ -349,7 +409,7 @@ export function onCleanup(fn: Cleanup): void {
  */
 export function onMount(fn: Cleanup): void {
   const owner = current;
-  owner?.root().mounts?.push(() => {
+  owner?.root().data?.mounts?.push(() => {
     if (!owner.disposed) {
       runWithOwner(owner, fn);
     }
@@ -364,7 +424,7 @@ export function onMount(fn: Cleanup): void {
  */
 export function drainMounts(owner: Owner): unknown[] {
   const root = (owner as OwnerNode).root();
-  const queued = root.mounts;
+  const queued = root.data?.mounts;
   if (!queued?.length) {
     return [];
   }
@@ -413,7 +473,7 @@ export function createEffect(fn: () => void | Cleanup): Cleanup {
     // exactly the case where the answer is to do nothing
     return () => {};
   }
-  const run = owner?.root().effects ?? defaultEffect;
+  const run = owner?.root().data?.effects ?? defaultEffect;
   const owned = inBody === 0;
 
   const body = (): void | Cleanup => {
@@ -488,7 +548,7 @@ export function createEffect(fn: () => void | Cleanup): Cleanup {
         // dispose it -- and what is kept is only kept for that owner's sake
         held();
       } else {
-        owner?.cleanups.push(held);
+        owner?.addCleanup(held);
       }
     }
     throw error;
@@ -498,7 +558,7 @@ export function createEffect(fn: () => void | Cleanup): Cleanup {
     return dispose;
   }
 
-  owner.cleanups.push(dispose);
+  owner.addCleanup(dispose);
   // handed back as a disposer that also takes itself off the owner, because the
   // entry is a closure over the computed, the body and its cleanups, and an
   // owner that lives as long as the app -- the root, borrowed through
@@ -512,9 +572,9 @@ export function createEffect(fn: () => void | Cleanup): Cleanup {
   // emptied after the walk anyway, and the second call to `dispose` is a no-op
   return () => {
     if (!owner.disposed) {
-      const at = owner.cleanups.lastIndexOf(dispose);
+      const at = owner.cleanups?.lastIndexOf(dispose) ?? -1;
       if (at !== -1) {
-        owner.cleanups.splice(at, 1);
+        owner.cleanups!.splice(at, 1);
       }
     }
     dispose();
@@ -569,35 +629,37 @@ export function disposeOwner(owner: Owner, thrown: boolean): unknown[] {
   // in it and a recursive walk gave out at about 4,000 of them (SIG-863), where layout
   // refuses the elements of that tree at about 600. A node is entered when the walk
   // first meets it and left when its children are done, and its cleanups run on the
-  // way out, which is the order the recursion had: descendants first, siblings in the
-  // order they were added
+  // way out: descendants first, and siblings last-built first (SIG-902)
   const errors: unknown[] = [];
   const nodes: OwnerNode[] = [];
-  const iterators: Iterator<OwnerNode>[] = [];
+  // the child each node on the stack visits next, read before that child is entered:
+  // disposing a child takes it out of the list but leaves its own `prevSibling`, so a
+  // cleanup that disposed the sibling the walk is about to reach leaves a node that
+  // is skipped because it is `disposed` -- and one whose neighbours go on to the rest
+  const cursors: (OwnerNode | undefined)[] = [];
   const enter = (node: OwnerNode): void => {
     node.disposed = true;
-    node.parent?.children.delete(node);
+    node.detach();
     nodes.push(node);
-    // no copy: disposing a child deletes it from this set, and a `Set` iterator
-    // handles both shapes of that -- the entry it is on, and a sibling a cleanup
-    // disposed before the walk reached it, which is one that should be skipped
-    // because it has already been disposed
-    iterators.push(node.children.values());
+    cursors.push(node.lastChild);
   };
   enter(top);
   while (nodes.length > 0) {
-    const next = iterators[iterators.length - 1]!.next();
-    if (!next.done) {
-      if (!next.value.disposed) {
-        enter(next.value);
+    const child = cursors[cursors.length - 1];
+    if (child) {
+      cursors[cursors.length - 1] = child.prevSibling;
+      if (!child.disposed) {
+        enter(child);
       }
       continue;
     }
-    iterators.pop();
+    cursors.pop();
     const node = nodes.pop()!;
-    node.children.clear();
-    errors.push(...runAll(node.cleanups));
-    node.cleanups.length = 0;
+    node.firstChild = node.lastChild = undefined;
+    if (node.cleanups) {
+      errors.push(...runAll(node.cleanups));
+      node.cleanups.length = 0;
+    }
   }
 
   if (thrown) {
@@ -648,7 +710,7 @@ export function createContext<T>(defaultValue: T, name = 'context'): Context<T> 
  */
 export function provideContext<T, R>(context: Context<T>, value: T, fn: () => R): R {
   const owner = new OwnerNode(current);
-  owner.context = new Map([[context.id, value]]);
+  owner.data = { context: new Map([[context.id, value]]) };
   return scoped(owner, fn);
 }
 
@@ -675,7 +737,7 @@ function scoped<R>(owner: OwnerNode, fn: () => R): R {
     // starts nothing and what it registers runs at once -- the answer
     // `createBranch()` gives under a disposed owner, for the same reason
     owner.disposed = true;
-    current.children.delete(owner);
+    owner.detach();
     return runWithOwner(owner, fn);
   }
   // without this the scope was a child of the component and `runWithOwner()`
@@ -819,7 +881,7 @@ setOwnerPath(describeOwners);
  */
 export function useContext<T>(context: Context<T>): T {
   for (let at = current; at; at = at.parent) {
-    const held = at.context;
+    const held = at.data?.context;
     if (held?.has(context.id)) {
       return held.get(context.id) as T;
     }

@@ -1784,7 +1784,9 @@ after the signals' and the renderer's, and a section each at the end of
   `oneLine()`, since a diagnostic's newline is escaped and the line would read
   `\x0ASee node_modules/...` mid-sentence. Its layout knowledge is the regular
   expression on the guide path, and is the one place that would move with
-  `diagnostic()`'s message.
+  `diagnostic()`'s message. It also cuts the `in <App> > <Item> > effect` line a
+  message raised under a component carries (SIG-902), and is exported so the
+  tests use it rather than a second copy of the expression.
 - **A test that compares a converted message builds its expectation with
   `diagnostic()`**, so it fails on the wrong code and the wrong class and not
   only on the wrong sentence, and holds a message that has been through

@@ -527,7 +527,7 @@ class Printer {
     // never hoisted, however static it is: a component is handed this object
     // and may keep it, add to it, or pass it on, and one shared between every
     // mount of a component is a bug nobody would look for here
-    return `${callee}({${entries.length === 0 ? '' : ` ${entries.join(', ')} `}})`;
+    return `${this.#use(this.#template, 'runComponent')}(${callee}, {${entries.length === 0 ? '' : ` ${entries.join(', ')} `}})`;
   }
 
   /**

@@ -93,19 +93,24 @@ import nodePath, { basename, dirname, isAbsolute, join, resolve } from 'node:pat
 import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /**
- * What an error says, as one line: the code and the sentence, less the line a
- * coded error ends with to say where its guide is.
+ * What an error says, as one line: the code and the sentence, less the lines a
+ * coded error carries after it -- `in <App> > <Item> > effect`, where it was raised
+ * under a component (SIG-902), and the line saying where its guide is.
  *
  * A diagnostic's message is written inside a sentence of its own and has its
  * newlines escaped, so the guide line would read as `\x0ASee node_modules/...`
  * in the middle of it. `sigil check` prints the whole message where it is the
  * diagnostic, which is where the link is of use.
  *
+ * Its layout knowledge is `diagnostic()`'s message: `[CODE] sentence`, then an
+ * optional `in ...` line, then `See <guide>#<anchor>`. The tail is read from the
+ * end, so a sentence of several lines is left whole.
+ *
  * @param err - What was thrown.
  * @returns Its message, less the guide line.
  */
-function oneLine(err: unknown): string {
-  return errorMessage(err).replace(/\nSee \S+errors\.md#\S+$/u, '');
+export function oneLine(err: unknown): string {
+  return errorMessage(err).replace(/(?:\nin [^\n]+)?\nSee \S+errors\.md#\S+$/u, '');
 }
 
 /**

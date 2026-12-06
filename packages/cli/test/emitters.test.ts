@@ -42,7 +42,7 @@ import { analyze, compile, renderImports } from '../src/template/index.js';
 import { CORPUS, type CorpusEntry, REFUSALS } from './template-corpus.js';
 import { createCanvas } from '@ttylabs/sigil/canvas';
 import { box, type Element, HANDLER_PROPS, renderToString, text } from '@ttylabs/sigil/element';
-import { createRoot, For, render, Show } from '@ttylabs/sigil/renderer';
+import { createEffect, createRoot, For, render, Show } from '@ttylabs/sigil/renderer';
 import { createEffects, flush, State } from '@ttylabs/sigil/signals';
 import { emit, Expr, type IRNode, parse, ui } from '@ttylabs/sigil/template';
 import type { Terminal } from '@ttylabs/sigil/terminal';
@@ -512,14 +512,70 @@ describe('the runtime emitter and the build emitter', () => {
 
     // every one of them aliased, because the expression is spliced into a
     // module this compiler has never seen -- the corpus has an entry that
-    // shadows all six names to prove the aliases are what make that safe
+    // shadows all seven names to prove the aliases are what make that safe
     expect(imports).toEqual([
       'import { box as $c_box, text as $c_text } from "@ttylabs/sigil/element";',
       'import { appendValue as $c_appendValue, applyProp as $c_applyProp, ' +
         'applyRef as $c_applyRef, applyText as $c_applyText, rawElement as $c_rawElement, ' +
-        'rootElement as $c_rootElement } from "@ttylabs/sigil/template";',
+        'rootElement as $c_rootElement, runComponent as $c_runComponent } from "@ttylabs/sigil/template";',
     ]);
     expect(imports.join('\n')).not.toMatch(/\b(?:emit|parse|ui)\b/);
+  });
+});
+
+describe('a component a built app calls', () => {
+  /** The owner path of the coded error a component raises, built compiled and interpreted. */
+  async function pathsOf(): Promise<{
+    compiled: string | undefined;
+    interpreted: string | undefined;
+  }> {
+    const { hoisted, imports, sources } = compile(
+      [analyze(parse(['<', ' />'], [new Expr('Boom')]))],
+      {
+        prefix: '$c_',
+      }
+    );
+    const file = resolve(out, 'owner-path-compiled.mjs');
+    writeFileSync(
+      file,
+      [
+        renderImports(imports),
+        ...hoisted,
+        `export const build = (Boom) => ${sources[0]!};`,
+        '',
+      ].join('\n'),
+      'utf-8'
+    );
+    const { build } = (await import(pathToFileURL(file).href)) as {
+      build: (component: () => Element) => Element;
+    };
+
+    const Boom = (): Element => {
+      // an async effect is refused, and the refusal is raised under whichever owner is current
+      createEffect((async () => {}) as never);
+      return box();
+    };
+    const pathOf = (make: () => Element): string | undefined => {
+      try {
+        createRoot(make);
+      } catch (error) {
+        return (error as Error).message.split('\n').find((line) => line.startsWith('in '));
+      }
+      return undefined;
+    };
+
+    return {
+      compiled: pathOf(() => build(Boom)),
+      interpreted: pathOf(() => emit(parse(['<', ' />'], [Boom]))),
+    };
+  }
+
+  it('should have an owner that records its name, as the interpreted one does (SIG-902)', async () => {
+    mkdirSync(out, { recursive: true });
+    const { compiled, interpreted } = await pathsOf();
+
+    expect(interpreted).toBe('in <Boom> > effect');
+    expect(compiled).toBe(interpreted);
   });
 });
 
@@ -661,7 +717,7 @@ describe('what the build emitter writes', () => {
     // every mount is a bug nobody would look for in generated code
     const { hoisted, source } = build(['<', ' when="yes" />'], 'Panel');
     expect(hoisted).toEqual([]);
-    expect(source).toBe('(Panel)({ "when": "yes" })');
+    expect(source).toBe('$runComponent((Panel), { "when": "yes" })');
   });
 
   it('should ask for only the names it used', () => {
