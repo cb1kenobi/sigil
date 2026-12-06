@@ -432,7 +432,6 @@ function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
           containing: opts.width,
           crossWidth: false,
           definite: true,
-          placed: false,
           // this is only reached where `opts.height` is undefined, so there is no
           // height to say
           height: undefined,
@@ -478,7 +477,6 @@ export function measureSubtree(node: LayoutNode, availableWidth: number): Measur
         crossWidth: false,
         definite: true,
         height: undefined,
-        placed: false,
       },
       newCache()
     );
@@ -555,10 +553,12 @@ interface MeasureAt {
    * What a column asks about an item once flexing has settled its main size: the item
    * is placed at that height whatever it declared, so a wrapping column in it wraps
    * against that and not against a `height: 3` it was then grown past, and its width
-   * is the lines it makes there. False everywhere else, where `height` is the room
-   * the node's parent offers.
+   * is the lines it makes there. Absent where it is false, which is nearly everywhere,
+   * and `height` is then the room the node's parent offers. Left out of the object
+   * rather than written `false`: the measure makes one of these for most nodes, and
+   * a field each of them carried was part of 0.8 MB a frame (SIG-921).
    */
-  placed: boolean;
+  placed?: boolean;
   /**
    * The room this node wraps against where it is not `height`, which is an
    * out-of-flow box whose insets take part of its containing block (SIG-900).
@@ -589,7 +589,11 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measu
     readsHeight(node, cache) ||
     (asked.placed && holdsWrappingColumn(node, cache))
       ? asked
-      : { ...asked, height: undefined, placed: false, room: undefined };
+      : // the two fields are written only where there is one to clear: a spread that
+        // adds both to every object cost 0.15 MB a frame on the stress screen (SIG-921)
+        asked.placed || asked.room !== undefined
+        ? { ...asked, height: undefined, placed: false, room: undefined }
+        : { ...asked, height: undefined };
   let taken = cache.measured.get(node);
   if (!taken) {
     taken = [];
@@ -605,7 +609,7 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measu
     if (
       earlier.crossWidth === at.crossWidth &&
       earlier.definite === at.definite &&
-      earlier.placed === at.placed &&
+      !earlier.placed === !at.placed &&
       sameWidth(earlier.room, at.room) &&
       sameWidth(earlier.available, at.available) &&
       sameWidth(earlier.containing, at.containing) &&
@@ -637,25 +641,32 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measu
  * @returns Whether the height is part of the question.
  */
 function readsHeight(node: LayoutNode, cache: MeasureCache): boolean {
-  const known = cache.reads.get(node);
-  if (known !== undefined) {
-    return known;
-  }
-
   const { style } = node;
-  let reads =
+  const own =
     (style.flexWrap !== 'nowrap' &&
       (style.flexDirection === 'column' || style.flexDirection === 'column-reverse')) ||
     style.height.type === 'percent' ||
     style.minHeight.type === 'percent' ||
     style.maxHeight.type === 'percent';
-  if (!reads && style.height.type !== 'cells' && !node.measure) {
-    reads = (node.children ?? []).some(
-      (child) =>
-        child.style.display !== 'none' &&
-        !isOutOfFlow(child.style) &&
-        (readsHeight(child, cache) || holdsWrappingColumn(child, cache))
-    );
+  const children = node.children;
+  // nothing beneath it to ask, so there is nothing to remember: most nodes are text and
+  // boxes around nothing, and a table entry for each was most of what this cost
+  if (own || style.height.type === 'cells' || node.measure || !children || children.length === 0) {
+    return own;
+  }
+
+  const known = cache.reads.get(node);
+  if (known !== undefined) {
+    return known;
+  }
+
+  let reads = false;
+  for (let i = 0; i < children.length && !reads; i++) {
+    const child = children[i] as LayoutNode;
+    reads =
+      child.style.display !== 'none' &&
+      !isOutOfFlow(child.style) &&
+      (readsHeight(child, cache) || holdsWrappingColumn(child, cache));
   }
 
   cache.reads.set(node, reads);
@@ -675,25 +686,48 @@ function readsHeight(node: LayoutNode, cache: MeasureCache): boolean {
  * @returns Whether a column that wraps is in the subtree.
  */
 function holdsWrappingColumn(node: LayoutNode, cache: MeasureCache): boolean {
+  if (node.measure) {
+    return false;
+  }
+
+  const { style } = node;
+  if (
+    style.flexWrap !== 'nowrap' &&
+    (style.flexDirection === 'column' || style.flexDirection === 'column-reverse')
+  ) {
+    return true;
+  }
+  const children = node.children;
+  if (!children || children.length === 0) {
+    return false;
+  }
+
   const known = cache.holds.get(node);
   if (known !== undefined) {
     return known;
   }
 
-  const { style } = node;
-  const holds =
-    !node.measure &&
-    ((style.flexWrap !== 'nowrap' &&
-      (style.flexDirection === 'column' || style.flexDirection === 'column-reverse')) ||
-      (node.children ?? []).some(
-        (child) =>
-          child.style.display !== 'none' &&
-          !isOutOfFlow(child.style) &&
-          holdsWrappingColumn(child, cache)
-      ));
+  let holds = false;
+  for (let i = 0; i < children.length && !holds; i++) {
+    const child = children[i] as LayoutNode;
+    holds =
+      child.style.display !== 'none' &&
+      !isOutOfFlow(child.style) &&
+      holdsWrappingColumn(child, cache);
+  }
 
   cache.holds.set(node, holds);
   return holds;
+}
+
+/** Whether any of a container's items is, or holds, a column that wraps. */
+function anyHoldsWrappingColumn(items: readonly Item[], cache: MeasureCache): boolean {
+  for (const item of items) {
+    if (holdsWrappingColumn(item.node, cache)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): Measurement {
@@ -870,9 +904,12 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   const items = children.map((child, index) => makeItem(child, axis, block, index, cache));
 
   // what the loop below found for each item across, kept so that an item that is not
-  // asked again after flexing (SIG-900) is still counted the way it always was
-  const loopCross: number[] = [];
-  const loopMinCross: number[] = [];
+  // asked again after flexing (SIG-900) is still counted the way it always was. Only
+  // where that count is taken, which is a column with a height and a wrapping column
+  // beneath it: every other node would build two lists to throw them away
+  const recount = axis.column && wrapHeight !== undefined && anyHoldsWrappingColumn(items, cache);
+  const loopCross: number[] | undefined = recount ? [] : undefined;
+  const loopMinCross: number[] | undefined = recount ? [] : undefined;
   for (const item of items) {
     const child = item.node;
     const childMargin = item.margin;
@@ -921,8 +958,8 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     minMainTotal += minMain;
     crossMax = Math.max(crossMax, crossSize, minCross);
     minCrossMax = Math.max(minCrossMax, minCross);
-    loopCross.push(Math.max(crossSize, minCross));
-    loopMinCross.push(minCross);
+    loopCross?.push(Math.max(crossSize, minCross));
+    loopMinCross?.push(minCross);
   }
 
   const gaps = gapMain * Math.max(0, children.length - 1);
@@ -1155,12 +1192,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // it -- as a row's do for its heights, and with the same caveat: the height is the
   // room this node was offered, which is the one it is placed at where it is stretched
   // or declares one, and is otherwise the overflow there is no height to avoid
-  if (
-    axis.column &&
-    !wrapped &&
-    wrapHeight !== undefined &&
-    items.some((item) => holdsWrappingColumn(item.node, cache))
-  ) {
+  if (recount && !wrapped && wrapHeight !== undefined && loopCross && loopMinCross) {
     const ordered = placementOrder(items);
     resolveFlexible(ordered, Math.max(0, wrapHeight - vertical), gapMain, axis);
     remeasureLine(ordered, axis, inner, childContaining, block.availableHeight, settled, cache);
@@ -1703,7 +1735,6 @@ function remeasureLine(
           // placed at, which is the one thing this pass exists to say
           definite,
           height: availableHeight,
-          placed: false,
         },
         cache
       );
@@ -1807,7 +1838,6 @@ function makeItem(
       // which is the half only the measure's caller knows
       definite: axis.column && block.definite,
       height: block.availableHeight,
-      placed: false,
     },
     cache
   );
