@@ -42,6 +42,7 @@ import { analyze, compile, renderImports } from '../src/template/index.js';
 import { CORPUS, type CorpusEntry, REFUSALS } from './template-corpus.js';
 import { createCanvas } from '@ttylabs/sigil/canvas';
 import { box, type Element, HANDLER_PROPS, renderToString, text } from '@ttylabs/sigil/element';
+import { splitDiagnostic } from '@ttylabs/sigil/error-handler';
 import { createEffect, createRoot, For, render, Show } from '@ttylabs/sigil/renderer';
 import { createEffects, flush, State } from '@ttylabs/sigil/signals';
 import { emit, Expr, type IRNode, parse, ui } from '@ttylabs/sigil/template';
@@ -659,7 +660,7 @@ describe('a name that is a near miss for a handler', () => {
       // spelling: `[CODE] ` in front and the guide's line behind
       for (const message of [interpreted, compiledMessage]) {
         expect(message?.startsWith(`[${entry.code}] `), message).toBe(true);
-        expect(message?.replace(/^\[\w+\] /u, '').replace(/\nSee \S+$/u, '')).toBe(entry.message);
+        expect(splitDiagnostic(message ?? '')?.sentence).toBe(entry.message);
       }
     }
   );

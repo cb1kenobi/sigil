@@ -2522,9 +2522,17 @@ looks like a choice and is a constraint.
   the bundle and cost **+10.1% on `renderer`** (196,936 to 216,923 B by
   `staticGraph()`), **+10.3% on `template`**, +13.7% on the root entry, +16.5% on
   `signals`, +9.4% on `element` and a median of +9.2% over the 130 entries, up to
-  +142% on the smallest. Reserving the thirty cost at most **+0.06%** on any entry
+  +142% on the smallest. Reserving the thirty-one cost at most **+0.06%** on any entry
   (`components` 796,499 to 796,973 B) and nothing on `signals`, `element` and the
-  root; `renderer` is +7 B. Names an app wrote are its own and are as written
+  root; `renderer` is +7 B. **That holds for the package as it ships and not for an
+  app `sigil build` made**: the toolchain bundles `@ttylabs/sigil` into the app and
+  minifies the lot (`minify: true` in `packages/cli/src/build/bundle.ts`, no
+  `reserved`), so a built app's path reads `in <tt> > <cn> > <et> > effect` for
+  `Screen`, `For` and `Item` (review round 1, measured by building one). Left, on
+  purpose: a built app prints a crash as one generic line (SIG-602), so the path is
+  read from source and from tests, where names are kept; reserving the list in the
+  toolchain would need it published from here, and reserving an app's own names is
+  the app's bundler's to decide. Names an app wrote are its own and are as written
   where its bundler keeps them. `test/dist-component-names.test.ts` imports the
   built entries, asks every component the source declares for its name, and
   builds an owner path through the built `For`; sabotaged with an empty
@@ -2605,17 +2613,29 @@ looks like a choice and is a constraint.
   leaf helpers the emitter imports. It changes the generated output of every
   component call by one wrapper and no import that app did not already have: `ir.ts`
   imported the owner module before this. `this` is no longer the receiver for a
-  `<${obj.Part} />`, which is the answer the interpreter already gave. Pinned in
+  `<${obj.Part} />`, which is the answer the interpreter already gave, and a callee
+  that is not a function fails inside `runComponent()` as `e is not a function`
+  where `(Panel)({...})` named the callee. Pinned in
   `packages/cli/test/emitters.test.ts` by the same component raising a coded
   error through both emitters and the path being equal; sabotaged by printing the
   old call.
-- **Every reader of a coded message's layout handles the line.** The layout is
-  `[CODE] sentence`, an optional `in ...` line, then `See <guide>#<anchor>`.
-  `oneLine()` in `packages/cli/src/build/discover.ts` cuts both from the end, is
-  exported, and is the reader the discover tests use rather than a second regular
-  expression; the control-character check in `tree.test.ts` excepts the extra
-  newline. `discover.test.ts` builds the message with a real component and a real
-  refused effect, so a change to the producer's layout is that test's to see.
+- **The message layout has one reader, and it is `splitDiagnostic()` (SIG-913).**
+  The layout is `[CODE] sentence`, an optional `in ...` line, then
+  `See <guide>#<anchor>`. Adding the `in` line found four places that took the
+  message apart with a pattern each -- `oneLine()` in `packages/cli/src/build/discover.ts`,
+  `GUIDE_LINE` in `compile-templates.ts`, the `sentence()` test helper and an inline
+  copy in `emitters.test.ts` -- and a reader that knew only the guide line left the
+  owner path in the middle of a sentence. The layout is now defined once, beside the
+  writer in `util/diagnostic.ts`, and published from `@ttylabs/sigil/error-handler`
+  (where `escapeControls()` already is, and the toolchain already imports from);
+  all four use it, and `sentence()` and the emitters test lost their patterns.
+  It reads from the end and by shape, so a sentence whose last line begins `in `
+  is left whole, and answers `undefined` for what is not a coded message (an
+  escaped one has no newline left to find). `test/diagnostic-layout.test.ts`
+  reads what the real writer wrote under a component and outside one;
+  `discover.test.ts` and `compile-templates.test.ts` run `oneLine()` and the build's
+  escaping over a message that carries a real owner path. A new reader asks the
+  function; a pattern of its own is how this was four.
 - **Pinned in `test/renderer/owner-path.test.ts`**: the order and names through
   both syntaxes, `<anonymous>`, an escaped name, no line outside an owner or for
   a bare effect, the elision, `runApp()`'s name, and a component's disposal with

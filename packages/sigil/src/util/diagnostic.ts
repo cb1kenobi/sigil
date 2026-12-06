@@ -74,9 +74,52 @@ export function diagnostic<E extends Error & { code?: undefined }>(
     // a name that cannot be read is no reason to raise a different error than
     // the one that was asked for
   }
+  // the layout `splitDiagnostic()` below reads: a change to one is a change to the other
   const error = new Class(
     `[${code}] ${message}\n${where === undefined ? '' : `${where}\n`}See ${GUIDE}#${code.toLowerCase()}`,
     options
   );
   return Object.assign(error, { code });
 }
+
+/** The parts of a coded error's message, as `diagnostic()` wrote them. */
+export interface DiagnosticParts {
+  /** The code, without its brackets: `SIGIL_ASYNC_EFFECT`. */
+  readonly code: string;
+  /** What the site wrote, which may be several lines. */
+  readonly sentence: string;
+  /** The `in <App> > <Item> > effect` line, where the error was raised under a component. */
+  readonly owner: string | undefined;
+  /** The guide's path and anchor, without `See `. */
+  readonly guide: string;
+}
+
+/**
+ * The one reader of the layout `diagnostic()` writes: `[CODE] sentence`, then an
+ * optional owner path line, then `See <guide>#<anchor>` (SIG-913).
+ *
+ * Every place that takes a coded message apart again asks this and not a pattern
+ * of its own -- `sigil check` and `sigil build` folding a message into a sentence
+ * of theirs, the tests that compare the sentence alone -- so a change to the
+ * layout is a change to this function and the writer above it, and a reader that
+ * knew only the guide line cannot be left behind (SIG-902 added the owner line
+ * and had four to find).
+ *
+ * Read from the end and by shape: the guide is a path and an anchor with nothing
+ * in them a terminal runs, and the owner line starts `in <`, `in effect` or
+ * `in ... >`, which is every way the owner tree can begin one -- so a sentence
+ * whose own last line happens to begin `in ` is left whole. A message that has
+ * been through `escapeControls()` has no newline left to find, so ask before.
+ *
+ * @param message - An error's `message`.
+ * @returns The parts, or `undefined` for a message that is not a coded one.
+ */
+export function splitDiagnostic(message: string): DiagnosticParts | undefined {
+  const match = LAYOUT.exec(message);
+  return match
+    ? { code: match[1]!, guide: match[4]!, owner: match[3], sentence: match[2]! }
+    : undefined;
+}
+
+const LAYOUT =
+  /^\[(SIGIL_[A-Z0-9_]+)\] (.*?)(?:\n(in (?:\.\.\. > )?(?:<|effect)[^\n]*))?\nSee ([\w@./-]+#[\w-]+)$/su;

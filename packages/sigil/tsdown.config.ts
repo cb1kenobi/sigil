@@ -148,7 +148,7 @@ function componentEntries(): Record<string, string> {
  * it is `Function.prototype.name`, which a minified build had renamed to `B`
  * (SIG-902). `keepNames` is the blunt answer and costs about ten percent on the
  * renderer and template entries, because it names every function in the bundle;
- * what is wanted is the thirty that an app calls as `<Name>`. So they are
+ * what is wanted is the thirty-one that an app calls as `<Name>`. So they are
  * `mangle.reserved`: a binding already carrying a reserved name keeps it, and a
  * declaration kept is a declaration whose `.name` is what the source says.
  *
@@ -156,7 +156,7 @@ function componentEntries(): Record<string, string> {
  * reserved without anybody remembering to: a component is an exported function
  * whose name is capitalized, which is the convention `<Name>` already relies on
  * and is exactly the set today (`Fragment` is the one that is not called).
- * `test/dist.test.ts` imports the built entries and asks each one for its name.
+ * `test/dist-component-names.test.ts` imports the built entries and asks each one for its name.
  */
 function componentNames(): string[] {
   const names = new Set<string>();

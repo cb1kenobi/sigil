@@ -3156,7 +3156,8 @@ takes a glyph.
 The `ui` tag, its parser, and the emitter's leaves -- `applyProp()`,
 `applyRef()`, `splitRefs()`, `refuseHandlerName()`, `applyText()`,
 `appendValue()`, `rawElement()`, `rootElement()`, `componentChildren()`,
-`rawParts()`, `refuseUnknownProps()`, `trackedFlag()` and `textPart()` -- which
+`rawParts()`, `refuseUnknownProps()`, `trackedFlag()`, `textPart()` and
+`runComponent()` -- which
 `sigil build`'s template compiler calls rather than restating, so a compiled
 template and an interpreted one cannot come to disagree about what a prop, a
 child or a `<raw>` means.
@@ -3337,7 +3338,11 @@ without a `main()` around it, such as a worker, a test or a script that borrows
 sigil's messages. `isSystemError()` is the question the handler asks of what it
 is about to call a crash: an `Error` with a string `code` and a string `syscall`,
 which is how Node's file system errors are told from every other error that has a
-`code`. The options are `render`, to replace the default renderer,
+`code`. `splitDiagnostic()` takes a coded developer error's message apart -- its
+code, its sentence, the `in <App> > <Item> > effect` line it carries when it was
+raised under a component, and the guide it points at -- and answers `undefined`
+for a message that is not one, for a tool that folds such a message into a
+sentence of its own. The options are `render`, to replace the default renderer,
 `stderr`, and the `ErrorContext` the renderer is given.
 
 ### `sigil/i18n`

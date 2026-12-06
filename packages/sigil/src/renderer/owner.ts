@@ -97,7 +97,11 @@ class OwnerNode implements Owner {
   /**
    * Takes this node out of its parent's list. Once: it is called where a node is
    * disposed, which happens once. Its own `prevSibling` is left as it was, so a
-   * walk that is standing on it can still go on to the sibling before it.
+   * walk that is standing on it can still go on to the sibling before it -- and its
+   * `nextSibling` is let go, which nothing reads once it is out: kept, a dead owner
+   * somebody still holds (a captured `getOwner()`) would reach every sibling
+   * disposed after it, so a list that drops its oldest row as it appends one grew
+   * without end.
    */
   detach(): void {
     const parent = this.parent;
@@ -114,6 +118,7 @@ class OwnerNode implements Owner {
     } else {
       parent.lastChild = this.prevSibling;
     }
+    this.nextSibling = undefined;
   }
 
   /** Registers a cleanup, in the order it will be undone in reverse. */

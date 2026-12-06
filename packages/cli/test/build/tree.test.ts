@@ -7,6 +7,7 @@ import {
 import { resolveCommandTree, walkTree, type ResolvedCommand } from '../../src/build/tree.js';
 import { tempDir } from '../temp.js';
 import { Internal, main, type AnyCommand, type ParseState } from '@ttylabs/sigil';
+import { splitDiagnostic } from '@ttylabs/sigil/error-handler';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1073,9 +1074,9 @@ describe('resolving a tree whose names are the file system’s', () => {
     } catch (err) {
       built = (err as Error).message;
     }
-    // the newline before the guide line a coded error ends with is its own, and so is
-    // the one before the owner path it may carry (SIG-902)
-    expect(built).not.toMatch(/(?!\n(?:in [^\n]+\n)?See \S+$)\p{Cc}/u);
+    // the newlines before the owner path and the guide line a coded error carries are
+    // its own, so what is held to the rule is the message less what `diagnostic()` added
+    expect((splitDiagnostic(built)?.sentence ?? built).match(/\p{Cc}/u)).toBeNull();
     await expect(
       main({ argv: [], schema: { commands: dir }, settings: { errorHandler: false } })
     ).rejects.toThrow(message);

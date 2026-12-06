@@ -76,7 +76,12 @@ import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
 import type { ResolvedCommand } from './tree.ts';
 import { physicalPath } from '@ttylabs/sigil/config';
-import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
+import {
+  CLIError,
+  errorMessage,
+  escapeControls,
+  splitDiagnostic,
+} from '@ttylabs/sigil/error-handler';
 import {
   defaultTypeMessage,
   descReturnMessage,
@@ -102,15 +107,16 @@ import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
  * in the middle of it. `sigil check` prints the whole message where it is the
  * diagnostic, which is where the link is of use.
  *
- * Its layout knowledge is `diagnostic()`'s message: `[CODE] sentence`, then an
- * optional `in ...` line, then `See <guide>#<anchor>`. The tail is read from the
- * end, so a sentence of several lines is left whole.
+ * Its layout knowledge is `splitDiagnostic()`'s, which `diagnostic()`'s own module
+ * defines and `escapeFailure()` in `compile-templates.ts` asks as well (SIG-913).
  *
  * @param err - What was thrown.
  * @returns Its message, less the guide line.
  */
 export function oneLine(err: unknown): string {
-  return errorMessage(err).replace(/(?:\nin [^\n]+)?\nSee \S+errors\.md#\S+$/u, '');
+  const message = errorMessage(err);
+  const parts = splitDiagnostic(message);
+  return parts ? `[${parts.code}] ${parts.sentence}` : message;
 }
 
 /**

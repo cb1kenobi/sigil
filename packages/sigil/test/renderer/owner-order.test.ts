@@ -102,3 +102,20 @@ describe('disposing an owner tree of components', () => {
     expect(runs).toBe(1);
   });
 });
+
+describe('a dead owner somebody still holds', () => {
+  it('should not keep the siblings that were disposed after it alive', () => {
+    createRoot(() => {
+      const branches = Array.from({ length: 4 }, () => createBranch());
+      for (const branch of branches) {
+        branch.dispose();
+      }
+
+      // a list that appends a row and drops the oldest, with the first row's owner
+      // captured, would otherwise reach every row ever built through these
+      for (const { owner } of branches) {
+        expect((owner as unknown as { nextSibling: unknown }).nextSibling).toBeUndefined();
+      }
+    });
+  });
+});
