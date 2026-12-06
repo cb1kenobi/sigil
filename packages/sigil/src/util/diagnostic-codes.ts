@@ -52,9 +52,12 @@ export const DIAGNOSTICS = {
   SIGIL_DEFAULT_COMMAND_CONFLICT: 'Two sibling commands were both the default.',
   SIGIL_DEFAULT_COMMAND_CYCLE: 'Default commands led back to themselves.',
   SIGIL_DEFAULT_INVALID: 'A default was a value its own declaration refuses.',
+  SIGIL_HELP_HOOK_RECURSION: 'A help hook asked for the help it was contributing to.',
   SIGIL_OPTION_FORMAT_INVALID: "An option's format, name or alias was malformed.",
   SIGIL_OPTION_SPELLING_TAKEN: 'Two options in one command declared the same spelling.',
-  SIGIL_OUTPUT_FORMAT_INVALID: 'An output format was declared wrongly.',
+  SIGIL_OUTPUT_FORMAT_INVALID: 'An output format was declared or written wrongly.',
+  SIGIL_OUTPUT_LOSSY: 'A command returned a value that JSON cannot write faithfully.',
+  SIGIL_OUTPUT_NO_DATA: 'A command that declares a format returned nothing to present.',
   SIGIL_SETTINGS_INVALID: 'A settings value was not one sigil accepts.',
 
   // templates, elements and styles (SIG-904): see "Coded diagnostics for
