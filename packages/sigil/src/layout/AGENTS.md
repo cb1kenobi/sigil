@@ -1137,6 +1137,21 @@ the entry it belongs to.
   bodies had 0.76 to 0.8 MB by hand, and all eighteen runs of `4deaf5ed` against a
   second build of itself said "no change beyond 60 KB".
 
+- **One facts record per node instead of three `WeakMap`s was measured and not taken
+  (SIG-924).** A pass makes three: the list of what a node was asked, and what
+  `readsHeight()` and `holdsWrappingColumn()` settled, the last two only for a node with
+  children. The change was one `WeakMap<LayoutNode, Facts>` with `measured`, `reads` and
+  `holds` on the record, so a container's three entries are one. Judged with the check
+  above, fifteen rounds against `4deaf5ed` (SIG-921's head): 8.331 MB (8.290 to 8.394)
+  at the base and 8.343 MB (8.291 to 8.437) with it, a median difference of **+23 KB**
+  with 9 of 15 rounds on its side, so no change beyond the 60 KB the check can see, and
+  if anything the wrong way. The likely reason is that the entries saved are only the
+  containers' two, and every node that was measured and has no children (most of the
+  tree) now pays for a record around its list that it did not have. Nothing was
+  compared for layout, since the code did not stay, and no other variant was tried: one that keeps `measured`
+  as it is and folds the two booleans into one number is not excluded, only expected to
+  be smaller still. The code is as SIG-921 left it.
+
 - **A flex factor that sums to less than one hands out that fraction of the free
   space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone
   child of a twenty-wide row is ten, as CSS §9.7 has it, where the engine gave it
