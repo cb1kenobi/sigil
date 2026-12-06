@@ -19,6 +19,7 @@ import {
   StyleError,
 } from '../../src/style/index.js';
 import { parseCount, parseFactor, parseKeyword } from '../../src/style/value.js';
+import { sentence } from '../sentence.js';
 import { describe, expect, it } from 'vitest';
 
 // Built rather than typed, so no raw control character sits in this file: an
@@ -58,7 +59,9 @@ function messageOf(run: () => unknown): string {
     run();
   } catch (err) {
     expect(err).toBeInstanceOf(Error);
-    return (err as Error).message;
+    // a coded error leads with its code and ends in a line saying where its guide is,
+    // and a newline is a control character: this file holds what the error echoes
+    return sentence((err as Error).message);
   }
   throw new Error('expected a refusal, and there was none');
 }

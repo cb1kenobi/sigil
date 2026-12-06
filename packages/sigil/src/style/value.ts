@@ -1,5 +1,7 @@
 import { hexChannels } from '../ansi/hex.js';
 import { type Color, DEFAULT_COLOR, palette, rgb } from '../canvas/style.js';
+import type { DiagnosticCode } from '../util/diagnostic-codes.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
 
 /**
@@ -147,17 +149,67 @@ export function parseBoolean(input: string, name: string): boolean {
   if (FALSE.test(text)) {
     return false;
   }
-  throw new StyleError(
+  throw valueError(
     `Invalid ${escapeControls(name)} "${escapeControls(input)}": expected true or false`
   );
 }
 
-/** Thrown when a declaration cannot be read. Carries what was wrong, for help. */
+/**
+ * Thrown when a declaration cannot be read. Carries what was wrong, for help.
+ *
+ * One this package raised has a `code` and a guide line in its `message`, and
+ * `sentence` is what it said without them -- which is what a parser that says
+ * where the fault was (the stylesheet's "line N") puts its own words around, so a
+ * code and a link are not nested inside another sentence. An error an app throws
+ * itself has no code, and its `sentence` is its message.
+ */
 export class StyleError extends Error {
+  /** What went wrong, without the code and the guide line of a coded error. */
+  declare readonly sentence: string;
+
   constructor(message: string) {
     super(message);
     this.name = 'StyleError';
+    // not enumerable, so an uncaught error does not print its sentence twice
+    Object.defineProperty(this, 'sentence', { configurable: true, value: message });
   }
+}
+
+/**
+ * Builds the coded `StyleError` for a misuse of the style model.
+ *
+ * @param code - A key of the table.
+ * @param sentence - What went wrong, with anything echoed already escaped.
+ * @returns The error to throw.
+ */
+export function styleDiagnostic(code: DiagnosticCode, sentence: string): StyleError {
+  const error = diagnostic(StyleError, code, sentence);
+  // `sentence` is readonly in the type and not on the instance this makes
+  return Object.defineProperty(error, 'sentence', { value: sentence });
+}
+
+/**
+ * A declaration's value that could not be read: a colour, a length, a time, a
+ * keyword, a shorthand that does not fit.
+ *
+ * @param sentence - What went wrong, with anything echoed already escaped.
+ * @returns The error to throw.
+ */
+export function valueError(sentence: string): StyleError {
+  return styleDiagnostic('SIGIL_STYLE_VALUE', sentence);
+}
+
+/**
+ * A property no table has, named as the app wrote it.
+ *
+ * @param name - The name, as written.
+ * @returns The error to throw.
+ */
+export function unknownPropertyError(name: string): StyleError {
+  return styleDiagnostic(
+    'SIGIL_STYLE_UNKNOWN_PROPERTY',
+    `Unknown property "${escapeControls(name)}"`
+  );
 }
 
 /**
@@ -229,7 +281,7 @@ export function parseColor(input: string): Color {
   if (fn) {
     const parts = [fn[1], fn[2], fn[3]].map(Number);
     if (parts.some((n) => n < 0 || n > 255)) {
-      throw new StyleError(
+      throw valueError(
         `Colour channel out of range in "${escapeControls(text)}": each must be 0-255`
       );
     }
@@ -240,14 +292,12 @@ export function parseColor(input: string): Color {
   if (indexed) {
     const index = Number(indexed[1]);
     if (index > 255) {
-      throw new StyleError(
-        `Palette index out of range in "${escapeControls(text)}": must be 0-255`
-      );
+      throw valueError(`Palette index out of range in "${escapeControls(text)}": must be 0-255`);
     }
     return palette(index);
   }
 
-  throw new StyleError(`Invalid colour "${escapeControls(text)}"`);
+  throw valueError(`Invalid colour "${escapeControls(text)}"`);
 }
 
 /**
@@ -277,11 +327,11 @@ export function parseLength(input: string, opts: { none?: boolean } = {}): Lengt
     // not trimmed: `50 %` is two tokens in CSS, not a percentage
     const digits = text.slice(0, -1);
     if (digits !== digits.trimEnd()) {
-      throw new StyleError(`Invalid percentage "${escapeControls(input)}"`);
+      throw valueError(`Invalid percentage "${escapeControls(input)}"`);
     }
     const share = blank(digits) ? undefined : readNumber(digits);
     if (share === undefined) {
-      throw new StyleError(`Invalid percentage "${escapeControls(input)}"`);
+      throw valueError(`Invalid percentage "${escapeControls(input)}"`);
     }
     return percent(share);
   }
@@ -289,13 +339,13 @@ export function parseLength(input: string, opts: { none?: boolean } = {}): Lengt
   const bare = text.endsWith('ch') ? text.slice(0, -2) : text;
   const value = blank(bare) ? undefined : readNumber(bare);
   if (value === undefined) {
-    throw new StyleError(`Invalid length "${escapeControls(input)}"`);
+    throw valueError(`Invalid length "${escapeControls(input)}"`);
   }
   if (!Number.isInteger(value)) {
     // refused rather than rounded: a terminal cannot draw half a cell, and
     // silently rounding is how a layout ends up a column out with nobody able
     // to say which declaration did it
-    throw new StyleError(`Length "${escapeControls(input)}" is not a whole number of cells`);
+    throw valueError(`Length "${escapeControls(input)}" is not a whole number of cells`);
   }
 
   return cells(value);
@@ -311,7 +361,7 @@ export function parseLength(input: string, opts: { none?: boolean } = {}): Lengt
 export function parseCount(input: string, name: string): number {
   const value = blank(input) ? undefined : readNumber(input);
   if (value === undefined || !Number.isInteger(value) || value < 0) {
-    throw new StyleError(
+    throw valueError(
       `Invalid ${escapeControls(name)} "${escapeControls(input)}": expected a whole number of 0 or more`
     );
   }
@@ -330,7 +380,7 @@ export function parseCount(input: string, name: string): number {
 export function parseFactor(input: string, name: string): number {
   const value = blank(input) ? undefined : readNumber(input);
   if (value === undefined || value < 0) {
-    throw new StyleError(
+    throw valueError(
       `Invalid ${escapeControls(name)} "${escapeControls(input)}": expected a number of 0 or more`
     );
   }
@@ -347,7 +397,7 @@ export function parseFactor(input: string, name: string): number {
 export function parseInteger(input: string, name: string): number {
   const value = blank(input) ? undefined : readNumber(input);
   if (value === undefined || !Number.isInteger(value)) {
-    throw new StyleError(
+    throw valueError(
       `Invalid ${escapeControls(name)} "${escapeControls(input)}": expected a whole number`
     );
   }
@@ -384,12 +434,12 @@ export function parseTime(input: string, name: string, opts: { negative?: boolea
   const value = blank(bare) ? undefined : readNumber(bare);
 
   if (value === undefined) {
-    throw new StyleError(
+    throw valueError(
       `Invalid ${escapeControls(name)} "${escapeControls(input)}": expected a time in ms or s`
     );
   }
   if (value < 0 && !opts.negative) {
-    throw new StyleError(
+    throw valueError(
       `Invalid ${escapeControls(name)} "${escapeControls(input)}": a duration cannot be negative`
     );
   }
@@ -415,7 +465,7 @@ export function parseIterations(input: string, name: string): number {
   }
   const value = blank(text) ? undefined : readNumber(text);
   if (value === undefined || value < 0) {
-    throw new StyleError(
+    throw valueError(
       `Invalid ${escapeControls(name)} "${escapeControls(input)}": expected a number of 0 or more, or infinite`
     );
   }
@@ -439,7 +489,7 @@ export function parseKeyword<T extends string>(
   if ((allowed as readonly string[]).includes(text)) {
     return text as T;
   }
-  throw new StyleError(
+  throw valueError(
     `Invalid ${escapeControls(name)} "${escapeControls(input)}": expected one of ${allowed.join(', ')}`
   );
 }

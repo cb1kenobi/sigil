@@ -1802,9 +1802,13 @@ describe('a template that cannot be compiled', () => {
     // what every other diagnostic the build prints looks like -- and every
     // template, in both modules, rather than the first one rolldown reached
     const helper = displayPath(join('src', 'helper.ts'));
-    expect(err).toContain(`${helper}:3:26: error: ${QUOTED}`);
-    expect(err).toContain(`${helper}:5:26: error: An element cannot go inside <text>`);
-    expect(err).toContain(`${displayPath(join('src', 'other.ts'))}:3:28: error: ${QUOTED}`);
+    expect(err).toContain(`${helper}:3:26: error: [SIGIL_TEMPLATE_SYNTAX] ${QUOTED}`);
+    expect(err).toContain(
+      `${helper}:5:26: error: [SIGIL_NO_CHILDREN] An element cannot go inside <text>`
+    );
+    expect(err).toContain(
+      `${displayPath(join('src', 'other.ts'))}:3:28: error: [SIGIL_TEMPLATE_SYNTAX] ${QUOTED}`
+    );
     expect(err).toContain('3 errors in templated');
 
     // and nothing of the toolchain's own: not a frame, not rolldown's wrapper,
@@ -1841,7 +1845,7 @@ describe('a template that cannot be compiled', () => {
         '',
       ].join('\n')
     );
-    const line = `${displayPath(join('src', 'commands', 'greet.ts'))}:8:41: error: ${QUOTED}`;
+    const line = `${displayPath(join('src', 'commands', 'greet.ts'))}:8:41: error: [SIGIL_TEMPLATE_SYNTAX] ${QUOTED}`;
 
     for (const argv of [
       ['check', app],
@@ -1895,11 +1899,17 @@ describe('a template that cannot be compiled', () => {
       process.exitCode = undefined;
       const { err, out } = await sigil(...argv);
 
-      expect(err, argv[0]).toContain(`${file}:8:41: error: <box> has no prop \`padddding\``);
-      expect(err, argv[0]).toContain(`${file}:9:41: error: <text> has no prop \`colour\``);
+      expect(err, argv[0]).toContain(
+        `${file}:8:41: error: [SIGIL_PROP_UNKNOWN] <box> has no prop \`padddding\``
+      );
+      expect(err, argv[0]).toContain(
+        `${file}:9:41: error: [SIGIL_PROP_UNKNOWN] <text> has no prop \`colour\``
+      );
       // a link goes on a text (SIG-633): the one on the text is taken, and the one on
       // a box is refused with the same position as any other prop nothing reads
-      expect(err, argv[0]).toContain(`${file}:11:41: error: <box> has no prop \`href\``);
+      expect(err, argv[0]).toContain(
+        `${file}:11:41: error: [SIGIL_PROP_UNKNOWN] <box> has no prop \`href\``
+      );
       expect(err, argv[0]).not.toContain(`${file}:10:`);
       expect(err, argv[0]).not.toMatch(FRAME);
       expect(out, argv[0]).not.toMatch(FRAME);

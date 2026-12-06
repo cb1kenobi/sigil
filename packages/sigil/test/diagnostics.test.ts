@@ -7,6 +7,7 @@ import { createTestTerminal } from '../src/testing/index.js';
 import { parseTheme } from '../src/theme/index.js';
 import { DIAGNOSTICS, type DiagnosticCode } from '../src/util/diagnostic-codes.js';
 import { diagnostic } from '../src/util/diagnostic.js';
+import { SITE_CLASSES, siteRaised } from './diagnostics-sites.js';
 import { PARSER_CLASSES, parserSites } from './parser/diagnostic-sites.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -125,11 +126,14 @@ describe('where a code is raised', () => {
           raised.add(hit[1]!);
           continue;
         }
-        const call = /\bdiagnostic\(\s*(\w+)\s*,\s*$/u.exec(before);
+        const call =
+          /\b(?:diagnostic\(\s*(\w+)\s*,|(templateDiagnostic|styleDiagnostic)\()\s*$/u.exec(before);
         // a code written anywhere but as the second argument of `diagnostic()`
         // is a `code:` on something else, which is how a `CLIError` would get one
         expect(call, `${file}: ${hit[1]} is not an argument of diagnostic()`).not.toBeNull();
-        expect(call![1], `${file}: ${hit[1]}`).toMatch(
+        // `templateDiagnostic()` and `styleDiagnostic()` fix the class themselves: an
+        // `Error` and a `StyleError`, neither of them a user error
+        expect(call![1] ?? 'Error', `${file}: ${hit[1]}`).toMatch(
           /^(?:Error|TypeError|RangeError|SyntaxError)$/u
         );
         raised.add(hit[1]!);
@@ -257,6 +261,8 @@ describe('where a code is raised', () => {
     raised.SIGIL_THEME_CASCADE_OPTION = code(() => handed.setTheme('.a { color: red }'));
     handed.exit();
 
+    // the templates', the elements' and the styles' sites are listed in their own file
+    Object.assign(raised, siteRaised());
     // the parser's codes, each provoked in `test/parser/diagnostic-sites.ts`
     Object.assign(raised, await parserSites());
 
@@ -269,6 +275,7 @@ describe('where a code is raised', () => {
         {
           SIGIL_ASYNC_EFFECT: TypeError,
           SIGIL_COMPUTED_TOO_DEEP: RangeError,
+          ...SITE_CLASSES,
           ...PARSER_CLASSES,
         }[name] ?? Error
       );

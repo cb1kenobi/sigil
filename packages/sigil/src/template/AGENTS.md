@@ -654,3 +654,107 @@ the entry it belongs to.
   prototype and for one whose `toString` throws -- so `onKey=${Object.create(null)}`
   reported that instead of "takes a function". It falls back to
   `Object.prototype.toString`.
+
+### Coded diagnostics for templates, elements and styles (SIG-904)
+
+SIG-534 started coded diagnostics in the signals and the renderer, and this is
+the next layer up: the `ui` tag, the IR and its emitters, the element tree, and
+the style parsers. The rules are SIG-534's and are in "Coded diagnostics for
+developer errors" in `src/signals/AGENTS.md`; this entry is what applying them
+here decided. The throw sites were sorted by reading every one -- 18 in
+`src/template/`, 10 in `src/element/`, 67 in `src/style/` -- rather than by a
+grep for `new Error`.
+
+- **Sixteen codes, grouped by what the mistake is and not by which file threw it.**
+  Templates: `SIGIL_TEMPLATE_SYNTAX` (the tag's markup does not parse, fifteen
+  sites), `SIGIL_TEMPLATE_ROOT` (not exactly one element at the root: the tag
+  producing none or two, a slot that is not an element, and `Fragment()` -- one
+  mistake, "there is no fragment", met three ways), `SIGIL_TEMPLATE_UNKNOWN_ELEMENT`.
+  Props, which are one family met from a template and from `setProp()` alike:
+  `SIGIL_PROP_UNKNOWN` (a prop nothing reads, and `href` on a box or a raw),
+  `SIGIL_PROP_HANDLER` (a near miss for one of the seven, or an `on...` name that
+  is none), `SIGIL_PROP_VALUE` (a handler or `ref` that is not a function, a `<raw>`
+  without its `measure` and `paint`, a `tracked` that is not a flag, an `href` with
+  a control character). Elements: `SIGIL_NO_CHILDREN` (an element inside `<text>`,
+  children on a `<raw>`, `insertBefore()` on anything but a box),
+  `SIGIL_ELEMENT_TREE` (an element inside itself, a root moved, a `before` that is
+  not a child), `SIGIL_SET_STATE_FOCUS` and `SIGIL_FOCUS_UNSETTLED`.
+  Components: `SIGIL_OWNED_HOOK`. Styles: `SIGIL_STYLESHEET_SYNTAX` (structure,
+  at-rules, keyframes, layers and media queries), `SIGIL_SELECTOR_SYNTAX`,
+  `SIGIL_STYLE_VALUE` (every value parser, the shorthands and the easings -- about
+  fifty sites, one code, because the sentence already says which property and what
+  was expected), `SIGIL_STYLE_UNKNOWN_PROPERTY` and `SIGIL_CASCADE_SHEET_MISSING`.
+  A reader looks a code up from the message in front of them, so the test for a
+  code was whether its guide could say something the sentence does not; a code per
+  sentence would have been a hundred headings that each repeat the line above them.
+- **Two helpers beside `diagnostic()`, because the class is fixed and the code is
+  not.** `templateDiagnostic(code, message, loc)` in `ir.ts` is `diagnostic(Error,
+  ...)` with `templateError()`'s `(at line N)`, and `styleDiagnostic(code, sentence)`
+  in `value.ts` is `diagnostic(StyleError, ...)`. `templateError()` stays, uncoded,
+  for the toolchain's one build-only refusal. `test/diagnostics.test.ts` accepts a
+  code written as the first argument of either, the same as it accepts one as the
+  second of `diagnostic()`: the helper fixes the class, so it is still a code that
+  is never on a `CLIError`. The sites that raise each of the new codes are in
+  `test/diagnostics-sites.ts`, a table of its own, so that the file listing the
+  signals' sites does not grow by every layer's codes and four builders adding
+  codes at once do not edit one list.
+- **What stays plain, and why.** A function checking its own argument, by the
+  SIG-534 rule: `Element.setText()` on a box (a receiver check, whose sentence is
+  the whole of its guide), `gradient.ts`'s four `TypeError`s over its stops, a
+  length, a padding and a border name, and `output.ts`'s `Expected ... to be a
+  boolean`. An invariant that cannot be reached: `insertBefore()`'s second `The
+  element to insert before is not a child`, which the first check has already
+  made impossible and which says the same sentence. A frontend handing the emitter
+  something it cannot print: `refuseExpr()`'s `is source text rather than a value`
+  and `applyProp()`'s `A ref is applied by applyRef()`, which are bugs in a
+  frontend, and the build emitter's `is a function rather than an expression`,
+  which only the toolchain can raise. These are the toolchain's own internals,
+  which SIG-602 put with "bugs when they fire".
+- **`TemplateCompileError` stays a `CLIError` with no code of its own, and a
+  runtime refusal the build also raises shares its code.** `refuseUnknownProps()`,
+  `refuseHandlerName()` and the other leaves both emitters ask are one function
+  with one sentence, so they raise one code on both paths: `sigil build` and an
+  app that ran unbuilt say the same words under the same code, which is what the
+  `REFUSALS` table in `packages/cli/test/template-corpus.ts` already held them to
+  and now holds the code of as well. The sites in `packages/cli/src/template/emit.ts`
+  that restate a runtime refusal (an unknown element, `ref`, a handler, a `raw`
+  without its callbacks) take the runtime's code for the same reason. The error the
+  build throws is a report to the person running it, and a `CLIError` never carries
+  a `SIGIL_` code, so it has none: the code is in the failure's **message**, as
+  `[CODE] sentence`.
+- **The build prints the code and not the guide's line, because a diagnostic is one
+  line.** `failureAt()` escaped a whole message (SIG-412), which wrote the newline
+  `diagnostic()` puts before the guide as `\x0A` -- the guide drawn as part of the
+  sentence -- and keeping that newline raw would have made every coded diagnostic
+  two printed lines, the second with no position, which is what `diagnostic-escape.test.ts`
+  holds a diagnostic from being (`file:line:column: severity: message` is what an
+  editor and a CI matcher read). So `escapeFailure()` sets the last line aside by
+  its shape (`\nSee <path>#<anchor>`, a character class that holds nothing a terminal
+  runs), drops it, and escapes the rest; `[CODE] sentence` is what the build
+  prints, and the code is what to look up in `docs/errors.md`. It asks only of an
+  error that has a string `code`, and nothing a template echoes can be at the end
+  of the message: the helper wrote that. Pinned by `should keep a refusal's code on
+  one line` in `test/build/compile-templates.test.ts`, which fails when the message
+  is escaped whole. The first version kept the line and was caught by the escape
+  test above.
+
+- **A test about a sentence asks for the sentence.** Seven test files compared a
+  converted message exactly, or anchored a pattern at its end. `test/sentence.ts`
+  strips the code in front and the guide line behind, so those tests do not change
+  when a code is added or the guide moves, and the code is asserted where it is the
+  subject: `diagnostics-sites.ts` for each code from its real site, and the
+  `REFUSALS` table for the shared refusals. The style escape test reads the
+  sentence for a second reason: it holds a message to containing no control
+  character, and the newline before a guide is one.
+- **Entry sizes, as of this change.** `/style` went from 82,634 B to 83,005 B,
+  `/element` from 122,835 B to 123,390 B, `/template` from 204,067 B to 205,140 B,
+  `/renderer` from 193,918 B to 194,512 B and `/components` from 793,516 B to
+  794,172 B, each read with `staticGraph()` and `graphBytes()` from
+  `test/static-graph.ts` over a build of `origin/main` and a build of this branch.
+  `/renderer` and `/components` contain the others, so their growth is the same
+  bytes seen through a larger entry. What grew is the call sites and the three
+  helpers, and no title is shipped (`diagnostic-codes.ts` is imported as a type, and
+  a grep of the `.mjs` bundles for a title finds nothing; the `.d.mts` for `/template`
+  does carry the table, as a type, because `templateDiagnostic()` is public and takes
+  a `DiagnosticCode`). Every one is well inside the SIG-635
+  ceilings.

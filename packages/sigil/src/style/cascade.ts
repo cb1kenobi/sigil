@@ -14,6 +14,7 @@
  */
 
 import type { ColorLevel } from '../ansi/color-support.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { resolveKeyword, settingsFor } from './declaration.js';
 import { degradeInto } from './degrade.js';
 import {
@@ -394,7 +395,11 @@ export class Cascade {
       }
     }
     if (!found) {
-      throw new Error('Cannot replace a stylesheet that is not in the cascade');
+      throw diagnostic(
+        Error,
+        'SIGIL_CASCADE_SHEET_MISSING',
+        'Cannot replace a stylesheet that is not in the cascade'
+      );
     }
     this.#changed();
     return this;
