@@ -272,7 +272,9 @@ export function handOver(
   slot?: RunSlot
 ): void {
   const outer = delivering;
-  delivering = slot;
+  // a call with no slot of its own is one a wrapper made from inside a delivery, and it
+  // inherits that delivery's answer rather than clearing it
+  delivering = slot ?? outer;
   try {
     handler(error);
   } catch (thrown) {

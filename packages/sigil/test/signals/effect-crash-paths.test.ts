@@ -21,6 +21,7 @@ import { createInput } from '../../src/input/index.js';
 import {
   captureSlot,
   createEffect,
+  handOver,
   onCleanup,
   render,
   trackedRaw,
@@ -319,6 +320,7 @@ describe('a handler that wraps the one setErrorHandler() returned', () => {
   async function wrapped(crashes: 'message' | 'stack', layers = 1) {
     const emitter = new EventEmitter();
     const heard: unknown[] = [];
+    let outermost: ((error: unknown) => void) | undefined;
     await main({
       argv: ['go'],
       schema: app(() => {
@@ -327,6 +329,7 @@ describe('a handler that wraps the one setErrorHandler() returned', () => {
             heard.push(error);
             previous(error);
           });
+          outermost = previous;
         }
         const count = new State(0);
         effect(() => {
@@ -339,7 +342,7 @@ describe('a handler that wraps the one setErrorHandler() returned', () => {
     });
     emitter.emit('data');
     await settle();
-    return heard;
+    return Object.assign(heard, { previous: outermost });
   }
 
   it('should keep the call it was made in, for the default it calls', async () => {
@@ -362,22 +365,35 @@ describe('a handler that wraps the one setErrorHandler() returned', () => {
     expect(stderr.join('')).toBe(`Error in effect: ${SECRET}\n`);
   });
 
-  it("should not leak one effect's slot to the next error", async () => {
-    // the first error's slot is gone once its handler returns, so an error with no call
-    // anywhere near it is answered by the running one, which is none
-    await wrapped('message');
+  it('should not leave the slot behind once the handler has returned', async () => {
+    // the default report, called by hand after the delivery that set the slot is over,
+    // has no call anywhere near it and is answered by the running one, which is none
+    const heard = await wrapped('message');
     stderr.length = 0;
-    setErrorHandler(undefined);
-    const count = new State(0);
-    effect(() => {
-      if (count.get() > 0) {
-        throw boom();
-      }
-    });
-    count.set(1);
-    await settle();
+    heard.previous?.(boom());
 
     expect(stderr.join('')).toBe(`Error in effect: ${SECRET}\n`);
+  });
+
+  it('should keep the slot through a handOver() the wrapper makes without one', async () => {
+    const emitter = new EventEmitter();
+    await main({
+      argv: ['go'],
+      schema: app(() => {
+        const previous = setErrorHandler((error) => handOver(previous, error, 'Error in mine'));
+        const count = new State(0);
+        effect(() => {
+          if (count.get() > 0) {
+            throw boom();
+          }
+        });
+        emitter.on('data', () => count.set(1));
+      }, 'message'),
+    });
+    emitter.emit('data');
+    await settle();
+
+    expect(stderr.join('')).toBe(GENERIC);
   });
 });
 

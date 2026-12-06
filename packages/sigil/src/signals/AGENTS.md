@@ -319,7 +319,9 @@ the entry it belongs to.
       given `lastSlot`: the slot of the effect the scope ran last, which in a cycle is one
       the cycle was going round. Held until the next effect runs, one object. A scope that
       has run no effect has none and asks the running call.
-      The decrypt path and the chain case have no test of their own: they pass the same slot
+      A wrapper's own `handOver()` without a slot inherits the delivery's rather than clearing
+      it (`slot ?? outer`). The decrypt path, the chain case and `runLine()`'s capture (the
+      prompt's line form) have no test of their own: they pass the same slot
       through the same functions, and the cases that do are in
       `test/signals/effect-crash-paths.test.ts` and, built, in `crashes-build.test.ts`.
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
