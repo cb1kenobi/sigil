@@ -112,14 +112,19 @@ function genericCrashLine(): string {
  * `main()`'s own path: an effect threw. A `CLIError` and a system error are
  * reports and keep their message, and a crash in a call that prints crashes as
  * one generic line is that line, with the whole error logged to `DEBUG=sigil:error`
- * as `errorHandler()` logs it. Read from the running call's slot, so a nested call
+ * as `errorHandler()` logs it. Read from the slot the effect captured, so a nested call
  * that says otherwise is answered for.
  *
  * @param err - What the effect threw.
+ * @param crashes - The slot's `crashes`, which the effect captured with the slot
+ * rather than reading from the running call (SIG-906).
  * @returns The line, or `undefined` for the message to be printed whole.
  */
-export function effectCrashLine(err: unknown): string | undefined {
-  if (isCLIError(err) || isSystemError(err) || crashMode(undefined) !== 'message') {
+export function effectCrashLine(
+  err: unknown,
+  crashes: 'message' | 'stack' | undefined
+): string | undefined {
+  if (isCLIError(err) || isSystemError(err) || crashes !== 'message') {
     return undefined;
   }
   safeLog(err);

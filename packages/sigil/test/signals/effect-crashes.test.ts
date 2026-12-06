@@ -17,6 +17,7 @@ import { CLIError } from '../../src/error-handler.js';
 import { main } from '../../src/index.js';
 import { effect, setErrorHandler, State } from '../../src/signals/index.js';
 import type { Schema } from '../../src/types.js';
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -230,5 +231,166 @@ describe('an effect that threw, from source or outside any call', () => {
     await settle();
 
     expect(stderr.join('')).toBe(`Error in effect: ${SECRET}\n`);
+  });
+});
+
+describe('an effect flushed from an event listener, which the call has left behind', () => {
+  /** An emitter made outside any call, as a stream or a signal is: its listeners run in its context. */
+  function listening(crashes: 'message' | 'stack' | undefined): {
+    emitter: EventEmitter;
+    ran: Promise<unknown>;
+  } {
+    const emitter = new EventEmitter();
+    const ran = main({
+      argv: ['go'],
+      schema: app(() => {
+        const count = new State(0);
+        effect(() => {
+          if (count.get() > 0) {
+            throw new TypeError(SECRET);
+          }
+        });
+        emitter.on('data', () => count.set(1));
+      }, crashes && { crashes }),
+    });
+    return { emitter, ran };
+  }
+
+  it('should print the generic line, from the slot the effect was created in', async () => {
+    const { emitter, ran } = listening('message');
+    await ran;
+    emitter.emit('data');
+    await settle();
+
+    expect(stderr.join('')).toBe(GENERIC);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('should print the whole message where that call said stack', async () => {
+    const { emitter, ran } = listening('stack');
+    await ran;
+    emitter.emit('data');
+    await settle();
+
+    expect(stderr.join('')).toBe(`Error in effect: ${SECRET}\n`);
+  });
+
+  it('should print the generic line for an effect its parent made when the parent re-ran', async () => {
+    const emitter = new EventEmitter();
+    const regen = new State(0);
+    const boom = new State(0);
+    await main({
+      argv: ['go'],
+      schema: app(
+        () => {
+          effect(() => {
+            regen.get();
+            effect(() => {
+              if (boom.get() > 0) {
+                throw new TypeError(SECRET);
+              }
+            });
+          });
+          emitter.on('data', () => regen.set(1));
+          emitter.on('boom', () => boom.set(1));
+        },
+        { crashes: 'message' }
+      ),
+    });
+    emitter.emit('data');
+    await settle();
+    emitter.emit('boom');
+    await settle();
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the generic line for a cleanup that threw on a re-run', async () => {
+    const emitter = new EventEmitter();
+    await main({
+      argv: ['go'],
+      schema: app(
+        () => {
+          const count = new State(0);
+          effect(() => {
+            count.get();
+            return () => {
+              throw new TypeError(SECRET);
+            };
+          });
+          emitter.on('data', () => count.set(1));
+        },
+        { crashes: 'message' }
+      ),
+    });
+    emitter.emit('data');
+    await settle();
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the generic line for a handler that threw as well', async () => {
+    const emitter = new EventEmitter();
+    await main({
+      argv: ['go'],
+      schema: app(
+        () => {
+          const count = new State(0);
+          setErrorHandler(() => {
+            throw new TypeError('handler broke');
+          });
+          effect(() => {
+            if (count.get() > 0) {
+              throw new TypeError(SECRET);
+            }
+          });
+          emitter.on('data', () => count.set(1));
+        },
+        { crashes: 'message' }
+      ),
+    });
+    emitter.emit('data');
+    await settle();
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+});
+
+describe('an effect that threw a system error', () => {
+  const ESC = String.fromCharCode(0x1b);
+
+  /** What a failed `open()` says: the path is the person's, and it has an escape in it. */
+  function missing(): Error {
+    return Object.assign(new Error(`ENOENT: no such file or directory, open '/tmp/a${ESC}[31mb'`), {
+      code: 'ENOENT',
+      syscall: 'open',
+    });
+  }
+
+  it.each(['message', 'stack'] as const)(
+    'should escape its message where crashes is %s',
+    async (crashes) => {
+      await main({ argv: ['go'], schema: app(() => throwing(missing()), { crashes }) });
+      await settle();
+
+      expect(stderr.join('')).toBe(
+        "Error in effect: ENOENT: no such file or directory, open '/tmp/a\\x1B[31mb'\n"
+      );
+    }
+  );
+
+  it('should escape it outside any call, too', async () => {
+    throwing(missing());
+    await settle();
+
+    expect(stderr.join('')).not.toContain(ESC);
+    expect(stderr.join('')).toContain('\\x1B[31mb');
+  });
+
+  it("should leave a CLIError unescaped, which is the program's own text", async () => {
+    await main({ argv: ['go'], schema: app(() => throwing(new CLIError(`bold ${ESC}[1m`))) });
+    await settle();
+
+    expect(stderr.join('')).toContain(ESC);
   });
 });

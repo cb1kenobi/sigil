@@ -64,10 +64,11 @@ export interface RunOutput {
    * What the default effect error handler prints for an error, when it is not the
    * error's whole message (SIG-905): `main()` puts the error handler's answer here
    * so that `@ttylabs/sigil/signals`, which cannot import the error renderer, asks
-   * it through the slot. It reads `crashes` when asked and not when it is put here,
-   * so a nested call that says otherwise is answered for.
+   * it through the slot. It is told the slot's `crashes` when asked and not when it is
+   * put here, so a nested call that says otherwise is answered for, and the slot
+   * is the one the effect captured when it was created (SIG-906).
    */
-  crashLine?: (error: unknown) => string | undefined;
+  crashLine?: (error: unknown, crashes: 'message' | 'stack' | undefined) => string | undefined;
   /**
    * Told each exit code the call sets, which is how a host learns the code of its own
    * call while others run (SIG-772). Not a `main()` option: see {@link withExitReport}.
@@ -185,7 +186,9 @@ export function useCrashes(crashes: 'message' | 'stack' | undefined): void {
  * @param crashLine - The error handler's own: the generic line for a crash in a call
  * that prints crashes as one, and `undefined` for everything else.
  */
-export function useCrashLine(crashLine: (error: unknown) => string | undefined): void {
+export function useCrashLine(
+  crashLine: (error: unknown, crashes: 'message' | 'stack' | undefined) => string | undefined
+): void {
   const slot = slots.getStore();
   if (slot !== undefined) {
     slot.crashLine = crashLine;

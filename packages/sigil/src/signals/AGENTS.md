@@ -238,8 +238,8 @@ the entry it belongs to.
   (SIG-683): `report()` is where a prompt's `onError` runs with nothing to catch it.
   The input router's `failed()` imports it from `effect.js` directly, since it is
   not a registry component and sits below the renderer (SIG-693).
-- **The default report prints a crash as `crashes` says, by asking the running
-  `main()` call (SIG-905).** `main()` and `runApp()` printed a built app's crash as
+- **The default report prints a crash as `crashes` says, by asking the `main()`
+  call's slot (SIG-905, SIG-906).** `main()` and `runApp()` printed a built app's crash as
   one generic line, and the default report printed `${what}: ${message}` whether
   the app was built or not -- so an effect outside `runApp()` that threw showed an
   end user the author's message, and since SIG-534 its `[SIGIL_...]` code and a
@@ -257,8 +257,9 @@ the entry it belongs to.
   with no `node:fs` and no `output.mjs`. What it decides, and does not:
   - **Same rule as `main()`'s printing for what is a crash.** A `CLIError` or a Node
     system error is a report and keeps its message (`Error in effect: <message>`),
-    as it did -- a system error's message is not escaped here, as `main()` escapes
-    it, which predates this; anything else, a thrown string included, is a crash
+    and a system error's message is escaped as `main()` escapes it, since it quotes
+    the person's own path (SIG-906: it was not, and a control character in a path
+    reached the terminal raw, from source and built alike); anything else, a thrown string included, is a crash
     and is `Error: Something went wrong...` when the call's `crashes` is
     `'message'`. The lead `Error in effect` is dropped for the generic line, which
     names no error and no place. The same `write()` is behind `Error in frame` and
@@ -267,17 +268,34 @@ the entry it belongs to.
   - **Outside a `main()` call, and from source, the whole message, as before.** A
     script that uses signals and never calls `main()` has no slot and no answer, and
     nothing at run time can say it was built: the build says so, through `main()`.
-  - **The call's `crashes`, read when the error arrives.** `effectCrashLine()` asks
-    `runCrashes()` then and does not capture it, so a nested `main()` is answered
-    for by itself when it says otherwise and inherits its caller's when it does not.
-    The slot is the async context the **flush** runs in, which a `queueMicrotask`, a
-    timer and an `await` started inside the call all keep. An event listener does
-    not carry the context it was added in: it runs in the emitter's, so an effect
-    flushed from a `process.stdin` or signal listener, or from an emitter created
-    outside the call, prints the whole message (measured; whether a stdin listener
-    is inside depends on who touched the stream first). Narrowed rather than
-    fixed: the fix is `effect()` capturing the slot where it is created, which
-    puts the slot into the effect's own state for one line of output.
+  - **The call's slot, captured when the effect is created (SIG-906).** The slot
+    is an async context, which a flush inherits from a `queueMicrotask`, a timer or
+    an `await` started inside the call, and does **not** inherit from an event
+    listener: a listener runs in its emitter's context, so an effect flushed from a
+    `process.stdin` or signal listener, or from an emitter created outside the call,
+    asked a call that had gone and printed a built app's whole message (SIG-905
+    narrowed this and left it; measured then, and again over a real built app in
+    `crashes-build.test.ts`). `effect()` now takes `runSlot()` where it is made,
+    keeps it beside the effect's computed in a `WeakMap` the drain reads, and hands
+    it to the report, which asks that slot: `crashLine(error, slot.crashes)`. It is
+    the slot **object** and not what it said, so `crashes` is still read when the
+    error arrives and a nested call that says otherwise is answered for by its own
+    slot, which it inherits from when it says nothing. An effect made inside another
+    effect's body takes its parent's when the call's is gone, so a parent that re-runs
+    from a listener does not hand its children none. An effect created outside any
+    call, and not inside one that has a slot, has none and asks the running call when
+    it errors, as before -- which includes one first created inside a listener; one created
+    in a call that has finished prints what that call said, which is the app's own
+    answer and is right for a long-lived effect. The scope's own errors -- an
+    unsettled flush -- belong to no effect and ask the running call. What this costs
+    is one `globalThis` lookup and a `WeakMap` entry per effect, and the entry is
+    8 modules and 12,388 B as of SIG-906, 865 B of it the two leaves the escape
+    uses; the ceiling row in `dist.test.ts` had said 9,268 since SIG-635 and says
+    12,388 now. `handOver()` and `reportBoth()` take the slot as an optional last argument,
+    for the renderer's own fallbacks to pass when they have one; none does today, so
+    `Error in frame`, `Error in input` and `Error in prompt` still ask the running call, and
+    from a stdin listener print the whole message. So does a handler that wraps what
+    `setErrorHandler()` returned, which is the module's slotless `report`. Narrowed, not fixed.
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and
     the slot is deliberately not filled from it. So a built app whose `settings` is

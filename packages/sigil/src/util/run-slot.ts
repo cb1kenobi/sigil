@@ -15,7 +15,7 @@
 /** What the slot may hold, each field as `run-output.ts` declares it. */
 export interface RunSlot {
   crashes?: 'message' | 'stack';
-  crashLine?: (error: unknown) => string | undefined;
+  crashLine?: (error: unknown, crashes: 'message' | 'stack' | undefined) => string | undefined;
   exit?: (code: number) => void;
   stderr?: { write(text: string): unknown };
   stdout?: { write(text: string): unknown };
@@ -46,10 +46,18 @@ export function runSlot(): RunSlot | undefined {
  * line in a built app. `main()` puts the renderer's answer in the call's slot and
  * this asks it, which keeps the signals entry free of both the renderer and `__`.
  *
+ * It is asked of a slot rather than of the running call, because an effect that is
+ * flushed from an event listener runs in the emitter's async context and the
+ * call's slot is gone from it (SIG-906): the effect captured the slot when it was
+ * created and hands it back here.
+ *
  * @param error - What the effect threw.
+ * @param slot - The slot to ask, as the effect captured it; the running call's when
+ * it was created outside one.
  * @returns The line to print, or `undefined` outside a `main()` call and for an
  * error whose whole message is what a person should read, which is today's report.
  */
-export function runCrashLine(error: unknown): string | undefined {
-  return runSlot()?.crashLine?.(error);
+export function runCrashLine(error: unknown, slot: RunSlot | undefined): string | undefined {
+  const from = slot ?? runSlot();
+  return from?.crashLine?.(error, from.crashes);
 }
