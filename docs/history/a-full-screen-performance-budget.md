@@ -619,3 +619,114 @@ console.log(
 );
 process.exit(0);
 ```
+
+## Ink and OpenTUI again (SIG-923)
+
+SIG-907 re-measured sigil and left this comparison marked as SIG-290's, since the
+stress frame it was taken against restyled 88% of its tree. It was run again on
+2026-12-06 against sigil at `8d643bd7`, which has `8c260977`'s source (SIG-907
+changed no code, only documentation): node 26.10.0, the same Apple M5 Pro, Ink 8.0.0
+with React 19.3.1, react-reconciler 0.34.0 and yoga-layout 3.2.1, and `@opentui/core`
+0.8.3, installed with `npm install --save-exact` into a directory in the scratch area
+with its own npm cache, so no workspace manifest or lockfile saw them. The three
+scripts above are used as printed, unchanged. Each ran under the same
+`node 26.10.0`, with `bun` not involved: OpenTUI runs through node's FFI as it did
+for SIG-290.
+
+Six rounds, each running the sigil stress workload and the monitor (`benchmark.js
+--only`), then Ink, Ink incremental, OpenTUI on the test renderer and OpenTUI on the
+CLI renderer, in that order. Other agents were building and testing on the machine
+throughout. The load average (1 minute) at the start of each round was 8.3, 8.5, 22.9,
+58.1, 82.8 and 48.8, so the first two rounds are the quiet ones and the rest are not.
+
+Frame p50, in ms, per round:
+
+| round | sigil stress | sigil monitor | Ink   | Ink incremental | OpenTUI test | OpenTUI CLI |
+| ----- | ------------ | ------------- | ----- | --------------- | ------------ | ----------- |
+| 1     | 3.77         | 3.94          | 7.94  | 9.34            | 2.72         | 2.63        |
+| 2     | 3.02         | 3.15          | 14.49 | 17.66           | 5.98         | 6.19        |
+| 3     | 6.62         | 2.82          | 7.22  | 9.25            | 2.86         | 3.12        |
+| 4     | 7.34         | 5.31          | 27.46 | 23.59           | 7.21         | 8.46        |
+| 5     | 5.77         | 2.74          | 7.51  | 9.46            | 2.82         | 2.75        |
+| 6     | 3.54         | 2.62          | 7.26  | 9.82            | 2.90         | 2.80        |
+
+What did not move between rounds: sigil stress 3.9 KiB a frame and 8.6 to 8.7 MiB;
+the monitor 6.0 KiB and 6.4 to 6.5 MiB; Ink 15,955 B and 15.2 to 15.4 MiB; Ink
+incremental 11,265 B and 20.5 to 20.6 MiB; OpenTUI 16,376 B on the CLI renderer and
+5.6 MiB. Sigil's own tree in the last frame was 1,056 elements with 13 restyled, as
+SIG-907 recorded.
+
+The SIG-290 figures for Ink and OpenTUI are not comparable with these, and the first
+check that says so is the allocation. Both scripts build their charts with
+`packages/sigil/dist/components.mjs`, so the charts are whatever sigil's were. A
+control was run: SIG-290's merge commit (`8ef43a29`) extracted with `git archive`
+into the scratch area, `pnpm install --frozen-lockfile --offline`, built, and the three
+scripts pointed at it with `SIGIL=`. Three rounds, load 50 to 62:
+
+| script, over SIG-290's `dist/` | frame p50         | bytes a frame | allocated        | SIG-290 said             |
+| ------------------------------ | ----------------- | ------------- | ---------------- | ------------------------ |
+| Ink                            | 11.69 to 16.66 ms | 15,955 B      | 18.5 MiB         | 41.4 MiB                 |
+| Ink incremental                | 11.94 to 23.46 ms | 11,265 B      | 23.8 to 24.0 MiB | 46.7 MiB                 |
+| OpenTUI test                   | 4.46 to 7.51 ms   | (none)        | 9.0 MiB          | 8.9 to 9.0 MiB           |
+| OpenTUI CLI                    | 4.45 to 7.54 ms   | 16,356 B      | 9.0 MiB          | 16,356 B, 8.9 to 9.0 MiB |
+
+OpenTUI reproduces to the byte and Ink's bytes do, but Ink's allocation does not,
+by a factor of two. It was not chased further: the versions, including every
+transitive one SIG-290 named, are the same, and the difference is Ink's own. What
+does explain the movement from there to the current figures is the charts. The four
+of them, drawn alone at level 3 (`charts-only.mjs` below), allocate 8.8 MiB a frame
+over `8ef43a29`'s `dist/` and 5.4 MiB over the current one (level 0, 8.7 and 5.3).
+Subtracting them, Ink's and OpenTUI's own parts are the same in both builds: Ink about
+9.7 to 9.8 MiB, OpenTUI about 0.2.
+
+`charts-only.mjs`, beside `common.mjs`:
+
+```js
+import { createAnsi, createFeed, drawCharts, percentile, FRAMES, WARMUP } from './common.mjs';
+import { getHeapStatistics } from 'node:v8';
+for (const level of [3, 0]) {
+  const ansi = createAnsi({ level });
+  const step = createFeed();
+  const out = [];
+  for (let i = 0; i < WARMUP + FRAMES; i++) {
+    const d = step();
+    const a = getHeapStatistics().total_allocated_bytes;
+    const t = performance.now();
+    drawCharts(d, ansi);
+    const ms = performance.now() - t;
+    const b = getHeapStatistics().total_allocated_bytes;
+    if (i >= WARMUP) out.push({ ms, a: b - a });
+  }
+  console.log(
+    `charts only, level ${level}: p50 ${percentile(
+      out.map((o) => o.ms),
+      50
+    ).toFixed(2)} ms, ${(
+      percentile(
+        out.map((o) => o.a),
+        50
+      ) /
+      2 ** 20
+    ).toFixed(1)} MiB`
+  );
+}
+```
+
+`run.sh`, three rounds, which ran twice to make the six:
+
+```sh
+#!/bin/zsh
+export SIGIL=<this repository> PATH="$HOME/.nvm/versions/node/v26.10.0/bin:$PATH"
+cd <the directory the scripts are in>
+for round in 1 2 3; do
+  echo "=== round $round, $(uptime | sed 's/.*load averages: //')"
+  for w in stress monitor; do
+    echo "--- sigil $w"; node $SIGIL/examples/system-monitor/stress/benchmark.js --only $w 2>&1 | grep -E "frame after|frame  |bytes  |allocated|tree"
+  done
+  echo "--- ink"; node ink-stress.mjs 2>&1 | grep -E "^ink"
+  echo "--- ink incremental"; node ink-stress.mjs --incremental 2>&1 | grep -E "^ink"
+  echo "--- opentui test"; node --no-warnings ot-stress.mjs 2>&1 | grep -E "^opentui"
+  echo "--- opentui cli"; node --no-warnings ot-stress.mjs --cli 2>&1 | grep -E "^opentui"
+  echo "=== end round $round, $(uptime | sed 's/.*load averages: //')"
+done
+```

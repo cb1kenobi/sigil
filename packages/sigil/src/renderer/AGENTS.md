@@ -2270,29 +2270,63 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   machine and the same sort, at 200 by 60. Each draws the rows that fit, since
   neither has a windowed table, and the charts are sigil's own string charts set
   in a text node. The cpu chart there is the one-row `sparkline()`, against the
-  stress workload's fourteen rows. Run interleaved with the stress workload, three
-  times each:
+  stress workload's fourteen rows. Re-run for SIG-923 against the frame SIG-907
+  measured: node 26.10.0 on the M5 Pro, sigil at `8d643bd7` (which is `8c260977`'s
+  source, since SIG-907 changed no code), Ink 8.0.0 and `@opentui/core` 0.8.3 as
+  SIG-290 ran them, the scripts as the history file prints them. Six rounds, each
+  running all six in turn, on a machine other agents were building on: the load
+  average was 8 at the start of the first round and 83 at the start of the fifth,
+  and every time here is that machine's. So the times are ranges, and the figures to
+  trust are the bytes and the allocation, which hardly moved between rounds.
 
-  | renderer, version                       | frame p50         | bytes a frame | allocated |
-  | --------------------------------------- | ----------------- | ------------- | --------- |
-  | sigil, stress workload                  | 9.75 to 10.31 ms  | 3.9 KiB       | 21.5 MiB  |
-  | sigil, the monitor's stand-ins          | 3.44 to 3.65 ms   | 6.0 KiB       | 7.0 MiB   |
-  | Ink 8.0.0, React 19.3.1                 | 12.53 to 12.95 ms | 15.6 KiB      | 41.4 MiB  |
-  | Ink 8.0.0, `incrementalRendering`       | 15.15 to 16.02 ms | 11.0 KiB      | 46.7 MiB  |
-  | OpenTUI `@opentui/core` 0.8.3, node FFI | 5.30 to 5.43 ms   | 16.0 KiB      | 9.0 MiB   |
+  | renderer, version                       | frame p50        | bytes a frame | allocated        |
+  | --------------------------------------- | ---------------- | ------------- | ---------------- |
+  | sigil, stress workload                  | 3.02 to 7.34 ms  | 3.9 KiB       | 8.6 to 8.7 MiB   |
+  | sigil, the monitor's stand-ins          | 2.62 to 5.31 ms  | 6.0 KiB       | 6.4 to 6.5 MiB   |
+  | Ink 8.0.0, React 19.3.1                 | 7.22 to 27.46 ms | 15.6 KiB      | 15.2 to 15.4 MiB |
+  | Ink 8.0.0, `incrementalRendering`       | 9.25 to 23.59 ms | 11.0 KiB      | 20.5 to 20.6 MiB |
+  | OpenTUI `@opentui/core` 0.8.3, node FFI | 2.72 to 7.21 ms  | 16.0 KiB      | 5.6 MiB          |
 
-  These are SIG-290's figures, as measured then, and SIG-907 did not repeat them: the
-  stress frame was 3 ms and 8.6 MiB at `8c260977`, and Ink and OpenTUI were not run
-  against it again. The comparison below is what SIG-290 found, and the stress frame has
-  fallen below OpenTUI's 5.3 ms since.
+  Paired within a round, which is the comparison a loaded machine permits, the stress
+  frame was ahead of Ink in six rounds of six (Ink took 1.1 to 4.8 times as long, a
+  median of about 2) and ahead of Ink's incremental mode in six of six. It was behind
+  OpenTUI in five of six, by 1.0 to 2.3 times with a median of 1.3, and ahead of it in
+  round 2, where the load rose from 8 to 23 between the stress run and OpenTUI's. The
+  monitor's stand-ins were level with OpenTUI, ahead in five rounds and behind in one.
+  The times above are those rounds' spread and not a measurement of either framework's
+  speed; the bytes were identical in every round and the allocation moved by 0.1 to
+  0.2 MiB.
 
-  So sigil's components were about 20% faster than Ink's frame, wrote a quarter of
-  its bytes and allocated half as much. They took about twice OpenTUI's time. OpenTUI's
-  rows are a pool rewritten in place, the shape of the monitor's stand-ins, and
-  the stand-ins, on their own screen, measured faster still. What separates the components
-  from the stand-ins is building elements, not painting them, and SIG-378 and
-  SIG-379 are filed against exactly that. sigil writes the fewest bytes of the
-  four, which is the cost this file's frame pacing was written to keep down.
+  **The comparison changed because its input did, and that is worth knowing before
+  reading the allocation column.** Both scripts draw the charts with sigil's own
+  string charts, so a change to `barChart()`, `lineChart()` and the rest moves Ink's
+  and OpenTUI's figures with no change to either. They did: the four charts alone
+  allocated 8.8 MiB a frame at `8ef43a29` (SIG-290's merge) and allocate 5.4 MiB now,
+  and that is almost all of OpenTUI's 5.6 MiB, whose own part is about 0.2. OpenTUI at
+  SIG-290 allocated 9.0 MiB, and the same script over `8ef43a29`'s `dist/` reproduces
+  exactly that, 9.0 MiB and 16,356 B, so the method repeats and the drop is the charts'.
+  Ink does not repeat: 41.4 MiB was SIG-290's and the same script over the same
+  `dist/` gave 18.5 MiB here, with its bytes exactly as they were (15,955 B and 11,265
+  B). Both Ink figures differ by about 3.3 MiB between the two builds, which is the
+  charts' share, so Ink's own part is about 9.8 MiB either way and SIG-290's 41.4 is
+  not explained. Nothing here knows why, and the old table is not used. The CLI
+  renderer's bytes moved from 16,356 to 16,376 for the same reason, the chart text. So
+  the stress frame, at 8.6 MiB, allocates more than OpenTUI, whose frame holds sigil's
+  chart strings and not much else, and about 57% of Ink's.
+
+  So sigil's components are faster than Ink's frame in every paired round (about twice
+  as fast at the median, where SIG-290 had them about 20% ahead), write about a quarter
+  of its bytes, and allocate a little over half as much. They take about 1.3 times
+  OpenTUI's time at the median, where they took about twice it. Two things moved the
+  time ratios, and one is not the frameworks': the stress frame fell from 9.75 to
+  10.31 ms to 3.0 to 7.3 on a busier machine, and Ink's and OpenTUI's frames fell too,
+  from 12.53 to 12.95 ms and 5.30 to 5.43 to 7.2 and 2.7 at the quietest, because both
+  build their charts with sigil's string charts. OpenTUI's rows are a pool rewritten in
+  place, the shape of the monitor's stand-ins, and the stand-ins, on their own screen,
+  are level with it. What separates the components from the stand-ins is building
+  elements, not painting them, and SIG-378 and SIG-379 are filed against exactly that.
+  sigil writes the fewest bytes of the four, which is the cost this file's frame
+  pacing was written to keep down.
 
 - **What the measurement found.** One fix was small and clearly correct, so it
   was made. The rest are tickets.
@@ -2315,8 +2349,8 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
     the two above built (SIG-381). That took it to 14.8 MiB and the frame's p50
     from about 8 ms to about 6.5 ms on the same machine, over a main that had
     moved to 22.1 MiB in between; the figures are under "Stylesheets and the
-    cascade" in `src/style` and "Layout" in `src/layout`, and the table above
-    is left as it was measured.
+    cascade" in `src/style` and "Layout" in `src/layout`, and the table that
+    stood here then was left as it was measured.
   - **Porting the monitor onto the components waited for SIG-378 and SIG-379**
     (SIG-383), which are both done. When this was written the port would have made it about three times
     slower per frame.
