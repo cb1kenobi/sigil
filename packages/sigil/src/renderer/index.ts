@@ -73,7 +73,14 @@ import { createFrameStats } from './frame-stats.js';
 import { createFrameTimer } from './frame-timer.js';
 import { createLayoutPass } from './layout-pass.js';
 import { createMedia } from './media.js';
-import { createHeldRoot, disposeOwner, drainMounts, getOwner, type Owner } from './owner.js';
+import {
+  createHeldRoot,
+  disposeOwner,
+  drainMounts,
+  getOwner,
+  nameOwner,
+  type Owner,
+} from './owner.js';
 import { createReporter } from './reporter.js';
 
 export { For, type ForProps, Loading, type LoadingProps, Show, type ShowProps } from './control.js';
@@ -1377,6 +1384,13 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
         // `teardown()` disposes it directly, and reporting what the cleanups
         // threw is the renderer's rather than the caller's
         owner = getOwner();
+        // the root owner is the component's own, so it takes the name rather
+        // than being given a child for it (SIG-902). An unnamed function is not
+        // recorded: `render(() => App())` is the usual spelling, and every path
+        // would start at `<anonymous>`, which says nothing
+        if (component.name) {
+          nameOwner(owner, component);
+        }
         // so a timer armed under this renderer finds the terminal's hook without
         // being handed the terminal (SIG-653)
         hearTimersOn(owner, terminal.stdin);

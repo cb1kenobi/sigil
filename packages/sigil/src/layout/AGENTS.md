@@ -527,8 +527,8 @@ the entry it belongs to.
   measured for more lines than the box was placed in. Where the height is settled before
   the measure (declared, or stretched by both insets, with its limits over either) it is
   passed as `placed` and the percentage is read once. An out-of-flow box's margins come
-  off nothing: the placement does not use them, and whether it should is a decision of
-  its own that this does not take. And a stretched box that is not the column passes its
+  off the room too, since SIG-912 made the placement honour them ("Out of flow, paint
+  order, and clipping" below). And a stretched box that is not the column passes its
   height down by the transitive rule, so an absolute `top: 0; bottom: 0` row around a
   wrapping column is as wide as its column.
 
@@ -1353,6 +1353,49 @@ the entry it belongs to.
   app has that answers to "the screen". Both frames are carried down the walk
   rather than found by climbing back up, because the walk already knows what it
   passed.
+- **An out-of-flow box's margins offset it from its insets, in both passes
+  (SIG-912).** CSS places an absolutely positioned box that far inside what `left`
+  and `top` say and shortens a stretch between two insets by them, and this does the
+  same: `left: 2; margin-left: 3` is at 5, `right: 2; margin-right: 1` ends three
+  cells in, and `left: 1; right: 1` with `margin-left: 2; margin-right: 3` is five
+  cells narrower than the block less its insets. A box with no inset on an axis starts
+  at its margin from where the flow would have started it. The measure takes the same
+  numbers off: the width a shrink-to-fit box wraps against and the room a wrapping
+  column wraps against (`MeasureAt.room`), so a box measured for one place is not
+  placed in another -- which is the disagreement SIG-900 recorded and could only
+  close by agreeing that margins count nowhere. A percentage margin resolves against
+  the containing block's width on both axes, as it does for a box in flow, while
+  `top`, `bottom` and the percentage sizes stay per axis. A declared size is the
+  border box and a margin never shrinks it.
+
+  An `auto` margin is zero everywhere except between two insets on its own axis,
+  where it takes what the box and its other margin leave, shared through
+  `distributeCells()` as the flow's are -- so `left: 0; right: 0; margin: auto`
+  centers a box, and a stretch that a `max-width` cut short is centered too, which is
+  CSS's second pass. It is clamped at zero: a box too big for its block is not pushed
+  out of it by an `auto`. With fewer than two insets there is no room to share and
+  `auto` is zero, which is also CSS.
+
+  Why honour them rather than record a refusal: the engine already borrows CSS's
+  containing-block, `z-index` and inset rules so that nobody has to learn a second
+  set, and a utility sheet that ships `m-1` and `mx-auto` beside `absolute` and
+  `inset-0` makes a dropped margin a surprise with no way to see why. It was also
+  cheap: nothing in `src/`, `examples/` or `demos/` puts a margin on an out-of-flow
+  box (checked by logging every placement that read one over the whole `sigil` and
+  `cli` suites: only the layout tests and the fuzzer's trees do), so no frame moved.
+  What it costs is a margin an app already wrote and saw ignored: a `margin` in a
+  tooltip's `props` is spread onto its `fixed` bubble, whose `left` and `top` the
+  component writes, so the bubble now sits that far from where it worked out it
+  would be. That is a margin doing what it says.
+
+  Limits, written down so they are not rediscovered: a negative `auto` share is not
+  modelled (the clamp above, where CSS would pull the box out of its block), a negative
+  margin widens the room a wrapping column wraps against past the block (it is the room
+  less the margin, so `top: 0; margin-bottom: -2` in five rows wraps against seven),
+  and the
+  static position is still the parent's content origin rather than where the flow
+  would have put the box.
+
 - **It does not size the parent it was taken out of**, which is CSS and is the
   useful answer: a dropdown that made its panel wider could not then be placed
   inside it. `measureUncached()` filters them out of the children it measures,

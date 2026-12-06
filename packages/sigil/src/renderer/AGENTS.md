@@ -2155,37 +2155,57 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   drops them. A test terminal would parse every byte into its screen model inside
   the frame that wrote it, and the parse would be timed as the frame's.
 
-- **The figures, as of this change.** Taken on node 26.10.0 on an Apple M5 Pro
-  (18 cores, macOS), with a load average of 18 to 25 from five other agents'
-  builds and suites running beside it. So these are a busy machine's figures,
-  each was taken at least three times, and the spread is given.
+- **The figures, as of SIG-907 (re-measured at `8c260977`).** Taken on node
+  26.10.0 on an Apple M5 Pro (18 cores, macOS), with a load average of 34 to 74
+  from other agents' builds and suites running beside it. So these are a busy
+  machine's figures: six runs, and the spread is given. The table that stood
+  here was SIG-290's and described a frame that is gone. That frame restyled
+  about 900 elements and allocated 21.4 MiB, and SIG-378, SIG-379, SIG-381,
+  SIG-392 and SIG-454 each took some of it away, each recorded beside its own
+  change.
 
-  | stress, after the fix below | figure                                                          |
-  | --------------------------- | --------------------------------------------------------------- |
-  | frame, p50                  | 9.56 to 10.31 ms over seven runs                                |
-  | frame, p99                  | 13.62 to 16.27 ms                                               |
-  | bytes a frame               | 3.9 KiB at p50 and 4.3 KiB at most; 16.3 KiB for the mount      |
-  | allocated a frame           | 21.4 to 21.5 MiB; the GC is 10 to 11% of the frames' time       |
-  | tree                        | about 1,060 elements, about 900 changed and restyled each frame |
-  | style table                 | 7 styles after the mount, 7 after 331 readings, no sweep        |
-  | paced at 30                 | 28.3 to 28.6 frames a second, event loop 29 to 31% busy         |
-  | paced at 60                 | 55.0 to 57.4 frames a second, event loop 60 to 68% busy         |
+  | stress, as of SIG-907 | figure                                                           |
+  | --------------------- | ---------------------------------------------------------------- |
+  | frame, p50            | 2.97 to 3.30 ms                                                  |
+  | frame, p99            | 3.98 to 4.92 ms                                                  |
+  | bytes a frame         | 3.9 KiB at p50 and 4.3 KiB at most; 16.3 KiB for the mount       |
+  | allocated a frame     | 8.6 MiB (9.01 to 9.10 MB); the GC is 4 to 5% of the frames' time |
+  | tree                  | 1,056 elements; a frame resolves 13 to 51 and changes 11 to 59   |
+  | style table           | 7 styles after the mount, 7 after 331 readings, no sweep         |
+  | paced at 30           | 29.0 to 29.2 frames a second, event loop 12 to 19% busy          |
+  | paced at 60           | 57.8 to 58.4 frames a second, event loop 22 to 29% busy          |
 
-  Before the fix, interleaved with it, the frame was 11.49 to 12.01 ms at p50 and
-  16.63 to 17.93 ms at p99. So 30 frames a second has room to spare. At 60 the
-  p50 holds with about 6 ms to spare, and the p99 is within a few milliseconds of
-  the 16.7 ms budget. Paced p99 at 60 ran from 11.92 to 14.62 ms in three runs and
-  was 23.67 ms in the fourth. That is the rate a CI machine slower than this one
-  would not hold. Both rates painted within a frame or two a second of the
-  readings that arrived. The shortfall from 30 and 60 is `setInterval` drifting
-  under load, since fewer readings arrived than the rate asked for, and not frames
-  dropped for being slow.
+  **The tree row is a distribution and not one number.** `benchmark.js` prints the
+  last frame's `FrameStats`, which is 13 resolved and 17 changed and is not typical.
+  Over the 300 measured frames, which are the same on every run because the machine is
+  seeded, resolved is 13 at the least, 35 at p50, 43 at p90 and 51 at most, and
+  changed is 11, 30, 37 and 59. That is about 3% of the tree restyled in a frame,
+  where SIG-290's was 88%. SIG-454's entry quotes 18 to 28 and 11 to 23 for the same
+  quantities, which was not reproduced here (the first 60 frames alone span 14 to 51),
+  so those two ranges are not used.
 
-  The monitor as written, stand-ins and all, on the same machine: 3.44 to 3.97 ms
-  at p50, 6.0 KiB a frame, 7.0 to 7.1 MiB allocated, and 251 elements with 92
-  changed. It is a third of the stress frame because its stand-ins rewrite text in
-  place where the components build elements. Its p99 was 5.0 to 5.8 ms in three
-  runs and 20.6 ms in a fourth, which shows the load more than the code.
+  **SIG-454 printed 8.0 MiB and 7.9, and the frame was 8.6 at `8c260977` because of
+  SIG-900.** The p50 of
+  `total_allocated_bytes` over 300 frames, two runs of each, was 8.25 to 8.28 MB at
+  `e0cbbd5b` (SIG-454's merge), 9.02 to 9.05 at `e25baa74` (SIG-900's, the next
+  commit), and 8.99 to 9.08 at the two after it, so nothing since has moved it. That
+  is about 0.8 MB a frame, 9 to 10%, and it came with a layout change. This entry
+  does not explain it, and it is a ticket for the layout side.
+
+  The frame was about a fifth of the 16.7 ms budget at 60 frames a second, and paced p99
+  ran 5.0 to 8.9 ms with the loop 22 to 29% busy. Both rates painted within a frame or
+  two a second of the readings that arrived, and what fell short of 30 and 60 is
+  `setInterval` drifting. SIG-290's run
+  had a p50 of 9.56 to 10.31 ms, a p99 of 13.62 to 16.27, and the loop 60 to 68% busy at
+  60, with a paced p99 of 23.67 ms once in four runs. The margin it described for a
+  slower machine is wider than it was.
+
+  The monitor as written, stand-ins and all, on the same machine: 2.49 to 2.63 ms
+  at p50, 3.55 to 3.78 ms at p99, 6.0 KiB a frame, 6.4 to 6.5 MiB allocated, and 251
+  elements with 92 changed and 112 restyled in the last frame, and 112 resolved on every
+  one of 300 frames, 45% of its tree where `stress` is 3%. It was four fifths of the
+  stress frame at `8c260977` where it had been a third, because the stress frame fell by
+  more than the monitor did.
 
 - **The suite holds counts, about twice over, and no time.** Six ceilings at
   about twice what was measured, the `dist.test.ts` rule:
@@ -2209,8 +2229,11 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   the same bytes, because a count that moved between runs would make its ceiling
   a guess.
 
-  The number of elements restyled has no ceiling. About 88% of the tree is
-  restyled every frame already, so twice that would allow a full re-match.
+  The number of elements restyled has no ceiling on the whole screen. It did not have
+  one because about 88% of the tree was restyled every frame, so twice that would have
+  allowed a full re-match. That reason went with SIG-392: a frame resolves 13 to 51 of
+  1,056 elements now (SIG-907), so a ceiling would mean something, and nobody has set
+  one. The table alone is held to 60 (SIG-378).
 
   **There is no time ceiling.** The suite runs its projects in parallel, CI runs on
   nine machines slower than this one, and the layout fuzzer already times out only
@@ -2245,8 +2268,13 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   | Ink 8.0.0, `incrementalRendering`       | 15.15 to 16.02 ms | 11.0 KiB      | 46.7 MiB  |
   | OpenTUI `@opentui/core` 0.8.3, node FFI | 5.30 to 5.43 ms   | 16.0 KiB      | 9.0 MiB   |
 
-  So sigil's components are about 20% faster than Ink's frame, write a quarter of
-  its bytes and allocate half as much. They take about twice OpenTUI's time. OpenTUI's
+  These are SIG-290's figures, as measured then, and SIG-907 did not repeat them: the
+  stress frame was 3 ms and 8.6 MiB at `8c260977`, and Ink and OpenTUI were not run
+  against it again. The comparison below is what SIG-290 found, and the stress frame has
+  fallen below OpenTUI's 5.3 ms since.
+
+  So sigil's components were about 20% faster than Ink's frame, wrote a quarter of
+  its bytes and allocated half as much. They took about twice OpenTUI's time. OpenTUI's
   rows are a pool rewritten in place, the shape of the monitor's stand-ins, and
   the stand-ins, on their own screen, measured faster still. What separates the components
   from the stand-ins is building elements, not painting them, and SIG-378 and
@@ -2439,3 +2467,204 @@ elements touched, which is the form that does not depend on the machine.
   --stats` reproduces it. Medians of seven frames over three rounds on a machine
   other builders were loading: read the shape, which is linear in the tree, and not
   the digits.
+
+### The owner path on a coded diagnostic (SIG-902)
+
+A coded error (SIG-534) raised while a component is running carries a line saying
+which component, `in <App> > <Item> > effect`, between the sentence and the link.
+Solid prints the same line. What follows is what each part is, because most of it
+looks like a choice and is a constraint.
+
+- **A component now has an owner of its own, and that is the cost of the path.**
+  Before this, a component body ran under whatever owner was current -- the root,
+  a `Show` branch -- so there was no owner that stood for _a component_ and
+  nothing to hang a name on. `runComponent()` in `owner.ts` makes a child owner
+  per component call and runs the component under it, and `emitComponent()` in
+  `template/ir.ts` is the one caller: the JSX runtime and the `ui` tag both reach
+  a component there. A `render()` root takes the name directly (`nameOwner()`)
+  rather than being given a child. `runApp()` passes `render()` a wrapper, which
+  carries the app's name (`Object.defineProperty(root, 'name', ...)`), so a path
+  starts at `<App>` and not at `<anonymous>`.
+- **The scope is `provideContext()`'s scope, and it is the same code.** Both go
+  through `scoped()`, because "who ends this child owner" has one answer: inside
+  an effect body it belongs to that run and is disposed when the body runs again,
+  and elsewhere it ends with its parent. A component built by an effect is
+  therefore not left behind by each re-run, which is pinned. A component called
+  with **no owner** is called as it always was, with no scope made: nothing would
+  dispose one, and the answer for a template built outside any root (a test, a
+  `renderToString()`) is the same as before. `scoped()` also allocates no
+  disposer closure where there is no run to join, which is most components.
+- **What changed about disposal order, and it is recorded as the decision rather
+  than undone.** A component's cleanups and effects used to be registered with
+  whatever owner enclosed it, so a root's own cleanups ran as one list in the
+  reverse of the order everything was registered, components interleaved with the
+  rest. They are on the component's owner now, and an owner disposes its
+  **children first, last-built first, and then its own cleanups in reverse**. The
+  same tree measured both ways -- a root with `onCleanup('root')`, a parent that
+  registers `first`, builds components `A` then `B` (each an `onCleanup` and an
+  effect cleanup), then registers `last` -- ran `root, last, B-effect, B,
+  A-effect, A, first` before and runs `B-effect, B, A-effect, A, last, first,
+  root` now. Three differences, and these are all of them: a cleanup an owner
+  registered itself runs **after** its components' however late it was
+  registered (which is the rule the walk's own comment gives, "a child's cleanup
+  may read something the parent's is about to tear down", and was only true of
+  `Show` and `For` branches); a component's own cleanups are one group and are
+  not interleaved with its parent's; and siblings are last-built first, which is
+  the order they were built in, undone, and is the order Solid's `cleanNode()`
+  uses. Sibling order was first-built-first in the first version of this change
+  and was flipped, because it made one list undo in reverse and its children
+  undo forwards; flipping it changed the order of every branch owner too
+  (`Show`, `For` rows, context scopes), and no test in the repository, the
+  examples' recordings or the demos pinned the old forward order of those.
+  `test/renderer/owner-order.test.ts` pins the new one, each case sabotaged.
+  What the walk does when a cleanup disposes a sibling it has not reached yet is
+  also pinned there: the children are a list threaded through the nodes
+  (`firstChild`, `lastChild`, `prevSibling`, `nextSibling`) and a node taken
+  out keeps its own `prevSibling`, so a walk standing on it goes on to the
+  sibling before it, and `disposed` is what skips it. Four further consequences
+  that review round 1 found, none of which a test in the repository depends on:
+  a component built under **`unowned()` inside an effect body** now dies when
+  that body re-runs, which is the rule `provideContext()` already followed and
+  which the cached row of an app that reuses a component across runs would
+  notice, and so would a `getOwner()` it captured and borrowed later with
+  `runWithOwner()` after the re-run; a **pure component called repeatedly under a
+  long-lived borrowed owner** (an app's key handler borrowing the root) leaves an
+  empty child owner on that owner each time, where it used to leave nothing --
+  build under a `createBranch()` and dispose it, as `Show`, `For`, the modal and
+  the scroll box do; and the **nesting depth** a call stack allows is about
+  halved (831 components against 1,612 on the dist, measured by bisecting for a
+  `RangeError`), still above the 600 or so where layout refuses a tree (SIG-863).
+  Detaching an owner that ended up empty was considered for the second and
+  refused: `onMount()` queues a callback that runs under the component's owner
+  after the frame, and an owner taken off its parent would not dispose what that
+  callback starts.
+- **The framework's own components keep their names in the package that ships.**
+  The build minifies, so `For` in `dist/` was `<B>` and `Show` `<R>` in a path.
+  `tsdown.config.ts` passes every capitalized exported function in `src/` -- thirty-one
+  today, `Show`, `For`, `Loading`, the components that take props, and `Fragment`,
+  which is never called -- as `mangle.reserved`: a binding that already carries a
+  reserved name keeps it, so `.name` is what the source says, and nothing else in
+  the bundle is touched. The list is read off `src/`, not written beside it, so a
+  component added tomorrow is reserved the day it is exported.
+  `keepNames: true` was measured first and refused: it names every function in
+  the bundle and cost **+10.1% on `renderer`** (196,936 to 216,923 B by
+  `staticGraph()`), **+10.3% on `template`**, +13.7% on the root entry, +16.5% on
+  `signals`, +9.4% on `element` and a median of +9.2% over the 130 entries, up to
+  +142% on the smallest. Reserving the thirty-one cost at most **+0.06%** on any entry
+  (`components` 796,499 to 796,973 B) and nothing on `signals`, `element` and the
+  root; `renderer` is +7 B. **That holds for the package as it ships and not for an
+  app `sigil build` made**: the toolchain bundles `@ttylabs/sigil` into the app and
+  minifies the lot (`minify: true` in `packages/cli/src/build/bundle.ts`, no
+  `reserved`), so a built app's path reads `in <tt> > <cn> > <et> > effect` for
+  `Screen`, `For` and `Item` (review round 1, measured by building one). Left, on
+  purpose: a built app prints a crash as one generic line (SIG-602), so the path is
+  read from source and from tests, where names are kept; reserving the list in the
+  toolchain would need it published from here, and reserving an app's own names is
+  the app's bundler's to decide. Names an app wrote are its own and are as written
+  where its bundler keeps them. `test/dist-component-names.test.ts` imports the
+  built entries, asks every component the source declares for its name, and
+  builds an owner path through the built `For`; sabotaged with an empty
+  `reserved`, both fail (`Badge is "h"`, and `<For>` not found in the path).
+- **The name is a function reference, read when an error asks.** The owner stores
+  the component function and `.name` is read inside `describeOwners()`, which runs
+  only from `diagnostic()`. Nothing is built per call, so the path costs a field
+  write plus the owner. Measured, on node 26.10.0 and the stress benchmark
+  (`examples/system-monitor/stress/benchmark.js`, three runs each way, on a
+  machine other builders were loading): allocation a frame is **identical**
+  (7.9, 5.0, 3.9 and 5.9 MiB for `stress`, `table`, `charts` and `monitor`), and
+  frame p50s overlap. That is expected rather than lucky: a component's body runs
+  once, so the benchmark's frames never call one. The cost is at mount, and a
+  micro-benchmark shows it -- 2,000 rows of three components (6,000 calls) with a
+  reactive text in each leaf, p50 of 80 mounts after 30 warm-ups, three runs each
+  way: **5.4 to 5.6 ms on main, 6.5 to 6.6 ms with the first version of this
+  change, 6.3 to 6.4 ms now**. Owners are made lean -- the children are a list
+  through the nodes and not a `Set`, a cleanup array is a one-element literal
+  where the first cleanup arrives (a push onto an empty array reserves seventeen
+  slots), and what only a root or a context scope has is one `data` field and not
+  four -- and that is where the gain came from and where it stopped. **What is
+  left is the garbage collector and not the code**: with `--max-semi-space-size=128`
+  so that no scavenge happens, main is 4.39 to 4.40 ms and this is 4.47 to 4.49
+  (+2%), and the gap at the default size is the scavenger copying one live owner
+  per component, each of which has to survive until its component goes. A fast
+  path that skips `runWithOwner()` for the ordinary case was written, measured
+  at 0.05 ms and removed, because it duplicated what that function sets aside for
+  1%. Read the remaining ~15% as the price of an owner per component and not as
+  nothing.
+- **The signals layer cannot import this, so the path is registered, not
+  imported.** `diagnostic()` is in `util/` and is called from `signals/`, which
+  `owner.ts` imports. `util/diagnostic.ts` holds a slot, `setOwnerPath()`, and
+  `owner.ts` fills it when it loads. So an error raised where the renderer is
+  loaded carries a path, and one raised in an app that uses `@ttylabs/sigil/signals`
+  alone has no owner tree to describe and carries none -- which is also true of
+  every code raised outside an owner (a parser error, `useApp()` outside an app).
+  Measured with `staticGraph()` as of this change, on every one of the 130 entries
+  against main: median +0.36%, `signals` 11,256 to 11,337 B, `element` 124,531 to
+  124,612 B, the root 29,016 to 29,097 B, `renderer` 196,234 to 197,330 B and
+  `template` 206,383 to 207,569 B (+0.56%), against ceilings set about 2x over;
+  the largest is `components/control`, 15,108 to 16,884 B (+11.8%), a small
+  entry that is mostly the owner code the three control-flow components bring The slot is the whole
+  of the signals entry's share, and `escapeControls()` is imported by `owner.ts`
+  and not by the helper, so it joins no entry that did not have it.
+- **The last segment is `effect` and nothing else, because that is all the owner
+  tree knows.** An effect body of this tree on the stack is `inBody > 0`, so it
+  says `effect`. A computed has no owner -- the graph knows one is being
+  evaluated and the tree does not -- so there is no `computed` segment, and a
+  `SIGIL_COMPUTED_WRITE` raised in a computed an effect read says `effect`: the
+  effect that was running, which is the one to look at. An effect with no owner
+  (a bare `effect()`, or `createEffect()` outside any root) has no path, and an
+  effect under a `createRoot()` that names no component says `in effect`. Owners
+  that are not components -- the branch a `Show` or `For` mounts, a context
+  scope -- are not named and are left out. **`effect` is also missing in two
+  places**: an effect created with the signals layer's bare `effect()` inside a
+  component body reports its first run as the component alone and later runs as
+  nothing, because only this file's `createEffect()` is an owner's effect; and a
+  component that an effect body builds reports as the component, with no `effect`,
+  because `runWithOwner()` puts the body's depth aside for what it builds. A name
+  is not escaped for `>`, so a component named `A> > <B>` prints as two
+  segments; it is the developer's own name and the line is a hint.
+- **`refuseAsync()` is called before the owner is put back**, in `createEffect()`'s
+  body wrapper. It was called after, so the one coded error whose whole subject is
+  an effect would have named the component the effect was created in and not said
+  there had been an effect. Same throw, caught by the same `catch`.
+- **Every name goes through `escapeControls()` where it is read into the
+  message** (SIG-412): a component's `name` is the app's, and a function's name
+  can be set to anything. An unnamed one is `<anonymous>`. A path is cut at the
+  nearest twelve components with `... >` for the rest, since a message that
+  names four thousand is not a path. Escaping is in `describeOwners()`, and a
+  name that cannot be read at all is swallowed in `diagnostic()`, because the
+  error being built is the one that matters.
+- **A compiled template calls `runComponent()` too.** `sigil build` printed
+  `callee({...})` for a component and so skipped `emitComponent()`, which left a
+  built app's components with no owner. `packages/cli/src/template/emit.ts` prints
+  `runComponent(callee, {...})` now, the same call `emitComponent()` makes, and
+  `runComponent` is exported from `@ttylabs/sigil/template` beside the other
+  leaf helpers the emitter imports. It changes the generated output of every
+  component call by one wrapper and no import that app did not already have: `ir.ts`
+  imported the owner module before this. `this` is no longer the receiver for a
+  `<${obj.Part} />`, which is the answer the interpreter already gave, and a callee
+  that is not a function fails inside `runComponent()` as `e is not a function`
+  where `(Panel)({...})` named the callee. Pinned in
+  `packages/cli/test/emitters.test.ts` by the same component raising a coded
+  error through both emitters and the path being equal; sabotaged by printing the
+  old call.
+- **The message layout has one reader, and it is `splitDiagnostic()` (SIG-913).**
+  The layout is `[CODE] sentence`, an optional `in ...` line, then
+  `See <guide>#<anchor>`. Adding the `in` line found four places that took the
+  message apart with a pattern each -- `oneLine()` in `packages/cli/src/build/discover.ts`,
+  `GUIDE_LINE` in `compile-templates.ts`, the `sentence()` test helper and an inline
+  copy in `emitters.test.ts` -- and a reader that knew only the guide line left the
+  owner path in the middle of a sentence. The layout is now defined once, beside the
+  writer in `util/diagnostic.ts`, and published from `@ttylabs/sigil/error-handler`
+  (where `escapeControls()` already is, and the toolchain already imports from);
+  all four use it, and `sentence()` and the emitters test lost their patterns.
+  It reads from the end and by shape, so a sentence whose last line begins `in `
+  is left whole, and answers `undefined` for what is not a coded message (an
+  escaped one has no newline left to find). `test/diagnostic-layout.test.ts`
+  reads what the real writer wrote under a component and outside one;
+  `discover.test.ts` and `compile-templates.test.ts` run `oneLine()` and the build's
+  escaping over a message that carries a real owner path. A new reader asks the
+  function; a pattern of its own is how this was four.
+- **Pinned in `test/renderer/owner-path.test.ts`**: the order and names through
+  both syntaxes, `<anonymous>`, an escaped name, no line outside an owner or for
+  a bare effect, the elision, `runApp()`'s name, and a component's disposal with
+  its parent and with the run that built it.

@@ -564,7 +564,7 @@ interface MeasureAt {
    * out-of-flow box whose insets take part of its containing block (SIG-900).
    *
    * `height` is the containing block's, and is what a percentage resolves against;
-   * the room is what is left of it once `top` and `bottom` have been taken off. They
+   * the room is what is left of it once `top`, `bottom` and the margins on that axis have been taken off (SIG-912). They
    * are the same number for every other node, and two numbers here so that a
    * percentage `min-height` means the same measured as it does placed.
    */
@@ -838,7 +838,8 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     } else if (at.height !== undefined) {
       // the room is the containing block's, less this node's own margins, which
       // are what `makeItem()` takes off the width for the same reason. An out-of-flow
-      // box has none to take off: it is placed against its insets alone
+      // box has none to take off here: `layoutOutOfFlow()` took them off the room it
+      // passes, and taking them off twice would wrap against too little
       const margin = isOutOfFlow(style) ? undefined : margins(style, containing);
       wrapHeight = clampSize(
         (at.room ?? at.height) - (margin ? margin.top + margin.bottom : 0),
@@ -1231,11 +1232,43 @@ export function clips(style: Style): boolean {
 }
 
 /**
+ * The two margins of one axis of an out-of-flow box, once the box is sized.
+ *
+ * A margin that is not `auto` is what it resolved to. The `auto` ones share `free`,
+ * the room between the two insets that the box and its other margin leave, and
+ * take none of it when there is none: a negative `free` is a box too big for its
+ * block, which `auto` does not make room for. Two share it through
+ * `distributeCells()`, as the flow's do, so the odd cell is the trailing one's.
+ *
+ * @param free - The room left, or zero where the axis has fewer than two insets.
+ * @param start - The leading margin, with `auto` as zero.
+ * @param end - The trailing margin, with `auto` as zero.
+ * @param autoStart - Whether the leading margin is `auto`.
+ * @param autoEnd - Whether the trailing margin is `auto`.
+ * @returns The leading and trailing margins.
+ */
+function autoShare(
+  free: number,
+  start: number,
+  end: number,
+  autoStart: boolean,
+  autoEnd: boolean
+): [number, number] {
+  const room = Math.max(0, free);
+  if (autoStart && autoEnd) {
+    const [before = 0, after = 0] = distributeCells(room, [1, 1]);
+    return [before, after];
+  }
+  return [autoStart ? room : start, autoEnd ? room : end];
+}
+
+/**
  * Places one out-of-flow child against its containing block.
  *
  * The size comes from the declaration, else from both insets -- `left` and
  * `right` together say how wide the box is, which is the idiom `inset-0` is for
- * -- else from what it measures, which is CSS's shrink-to-fit. Where neither
+ * -- else from what it measures, which is CSS's shrink-to-fit. Its margins offset
+ * it from the insets and come off what it measures against (SIG-912). Where neither
  * inset is given the box stays where the flow would have started it, which is
  * CSS's static position read as far as it is worth reading: the real rule
  * describes where the box *would* have been placed among siblings that have
@@ -1266,11 +1299,21 @@ function layoutOutOfFlow(
   const top = resolveLength(style.top, block.height);
   const bottom = resolveLength(style.bottom, block.height);
 
+  // its margins are offsets from the insets (SIG-912), which is CSS's rule for an
+  // absolutely positioned box: the box is placed that far inside what `left` and
+  // `top` say, and a stretch between two insets is that much shorter. A percentage
+  // resolves against the containing block's width on both axes, as it does for a
+  // box in flow. An `auto` margin is nothing until the box is placed, where it
+  // takes the room between two insets that the box leaves
+  const margin = margins(style, block.width);
+  const marginX = margin.left + margin.right;
+  const marginY = margin.top + margin.bottom;
+
   const declaredWidth = outerSize(style, resolveLength(style.width, block.width), horizontal);
   const declaredHeight = outerSize(style, resolveLength(style.height, block.height), vertical);
 
   const stretchedHeight =
-    top !== undefined && bottom !== undefined ? block.height - top - bottom : undefined;
+    top !== undefined && bottom !== undefined ? block.height - top - bottom - marginY : undefined;
 
   // the height it is placed at, where nothing about its content decides it: a
   // declaration, or what `top` and `bottom` stretch it to, with its limits over either.
@@ -1288,7 +1331,7 @@ function layoutOutOfFlow(
   const measured = measure(
     node,
     {
-      available: Math.max(0, block.width - (left ?? 0) - (right ?? 0)),
+      available: Math.max(0, block.width - (left ?? 0) - (right ?? 0) - marginX),
       containing: block.width,
       crossWidth: true,
       definite: true,
@@ -1301,14 +1344,14 @@ function layoutOutOfFlow(
       placed: limitedHeight !== undefined,
       room:
         limitedHeight === undefined
-          ? Math.max(0, block.height - (top ?? 0) - (bottom ?? 0))
+          ? Math.max(0, block.height - (top ?? 0) - (bottom ?? 0) - marginY)
           : undefined,
     },
     cache
   );
 
   const stretchedWidth =
-    left !== undefined && right !== undefined ? block.width - left - right : undefined;
+    left !== undefined && right !== undefined ? block.width - left - right - marginX : undefined;
 
   const width = clampSize(
     declaredWidth ?? stretchedWidth ?? measured.width,
@@ -1323,20 +1366,38 @@ function layoutOutOfFlow(
       outerSize(style, resolveLength(style.maxHeight, block.height), vertical)
     );
 
+  // between two insets, whatever the box leaves of the room is shared by its `auto`
+  // margins, which is how `left: 0; right: 0; margin: auto` centers a box. A box that
+  // fills the room leaves none, so an `auto` margin is then zero, as in CSS
+  const [marginLeft, marginRight] = autoShare(
+    left !== undefined && right !== undefined ? block.width - left - right - marginX - width : 0,
+    margin.left,
+    margin.right,
+    margin.auto.left,
+    margin.auto.right
+  );
+  const [marginTop, marginBottom] = autoShare(
+    top !== undefined && bottom !== undefined ? block.height - top - bottom - marginY - height : 0,
+    margin.top,
+    margin.bottom,
+    margin.auto.top,
+    margin.auto.bottom
+  );
+
   // `left` wins over `right` where both are given and a width was declared too,
   // which is the over-constrained rule the relative offsets already follow
   const x =
     left === undefined
       ? right === undefined
-        ? origin.x
-        : block.x + block.width - right - width
-      : block.x + left;
+        ? origin.x + marginLeft
+        : block.x + block.width - right - marginRight - width
+      : block.x + left + marginLeft;
   const y =
     top === undefined
       ? bottom === undefined
-        ? origin.y
-        : block.y + block.height - bottom - height
-      : block.y + top;
+        ? origin.y + marginTop
+        : block.y + block.height - bottom - marginBottom - height
+      : block.y + top + marginTop;
 
   return layoutNode(node, width, height, x, y, cache, {
     absolute: isPositioned(style) ? block : frames.absolute,

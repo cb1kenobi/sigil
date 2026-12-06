@@ -19,6 +19,10 @@ export { errorMessage } from './util/error-message.js';
 // and the one spelling of a value a message echoes, which the parser's own
 // messages use and `sigil add` imports from here rather than copying
 export { escapeControls } from './util/escape-controls.js';
+// and the one reader of a coded message's layout -- its code, its sentence, the owner path
+// line and the guide's -- which the toolchain and the tests ask rather than each
+// carrying a pattern of its own (SIG-913)
+export { type DiagnosticParts, splitDiagnostic } from './util/diagnostic.js';
 // and the errors a failure is reported with on purpose: the base class every one
 // extends, and the subclass for what the user typed, which a custom handler or a
 // `beforeError` hook asks `instanceof` of

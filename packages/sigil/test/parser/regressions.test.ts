@@ -20,6 +20,7 @@ import { camelCase } from '../../src/util/camel-case.js';
 import { diagnostic } from '../../src/util/diagnostic.js';
 import { daysInMonth, transformValue } from '../../src/util/transform.js';
 import { observeArrays } from '../observe-arrays.js';
+import { sentence } from '../sentence.js';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -921,7 +922,7 @@ describe('regressions', () => {
           }).then(
             () => '',
             // less the guide line, whose newline is the one control character it holds
-            (err: unknown) => (err as Error).message.replace(/\nSee \S+$/u, '')
+            (err: unknown) => sentence((err as Error).message)
           );
 
           expect(message).toContain(
