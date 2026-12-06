@@ -1779,9 +1779,11 @@ after the signals' and the renderer's, and a section each at the end of
   the repair is. The two places that fold a runtime message into a sentence of
   their own (`discover.ts`, a package a key points at) drop the guide line with
   `oneLine()`, since a diagnostic's newline is escaped and the line would read
-  `\x0ASee node_modules/...` mid-sentence. Its layout knowledge is the regular
-  expression on the guide path, and is the one place that would move with
-  `diagnostic()`'s message.
+  `\x0ASee node_modules/...` mid-sentence. Its layout knowledge is
+  `splitDiagnostic()`'s, in `util/diagnostic.ts`, beside `diagnostic()`, which
+  `oneLine()` and `compile-templates.ts` ask rather than each carrying a pattern
+  (SIG-913) -- the guide line and the `in <App> > <Item> > effect` line a message
+  raised under a component carries (SIG-902).
 - **A test that compares a converted message builds its expectation with
   `diagnostic()`**, so it fails on the wrong code and the wrong class and not
   only on the wrong sentence, and holds a message that has been through

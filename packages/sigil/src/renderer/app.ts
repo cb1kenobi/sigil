@@ -1244,41 +1244,43 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
     } else {
       cascade = opts.cascade;
     }
-    view = render(
-      () =>
-        provideContext(AppContext, app, () => {
-          host.append(component());
-          // after the body, so a key-help footer lists "quit" last, where an app
-          // puts it. In here rather than beside the router so that a spec which is
-          // not one key throws the way a body that throws does: `render()` gives
-          // the screen back, and the catch below the call stops the router
-          if (quitKey !== false) {
-            router.fallback(quitKey, () => app.exit(), { description: __`quit`, priority: 9 });
-          }
-          return host;
-        }),
-      {
-        backend:
-          opts.backend ??
-          (opts.fullscreen === false ? undefined : createFullscreenCanvas({ terminal })),
-        cascade,
-        colorLevel: opts.colorLevel,
-        // a level the app named is the app's decision, and nothing here fills one
-        // in on its behalf, so the terminal's reply may not raise it
-        pinColorLevel: opts.colorLevel !== undefined,
-        colorScheme: opts.colorScheme,
-        effects: opts.effects,
-        frameMs: opts.frameMs,
-        gatherStats: opts.gatherStats,
-        now: opts.now,
-        onError: report,
-        onReady: (made) => {
-          building = made;
-        },
-        reducedMotion: opts.reducedMotion,
-        terminal,
-      }
-    );
+    const root = (): Element =>
+      provideContext(AppContext, app, () => {
+        host.append(component());
+        // after the body, so a key-help footer lists "quit" last, where an app
+        // puts it. In here rather than beside the router so that a spec which is
+        // not one key throws the way a body that throws does: `render()` gives
+        // the screen back, and the catch below the call stops the router
+        if (quitKey !== false) {
+          router.fallback(quitKey, () => app.exit(), { description: __`quit`, priority: 9 });
+        }
+        return host;
+      });
+    // `render()` names the root owner after the function it is handed, and that is
+    // this wrapper -- which is not what the app wrote. It carries the app's name
+    // instead, so an owner path starts at `<App>` and not at `<anonymous>` (SIG-902)
+    Object.defineProperty(root, 'name', { value: component.name });
+    view = render(root, {
+      backend:
+        opts.backend ??
+        (opts.fullscreen === false ? undefined : createFullscreenCanvas({ terminal })),
+      cascade,
+      colorLevel: opts.colorLevel,
+      // a level the app named is the app's decision, and nothing here fills one
+      // in on its behalf, so the terminal's reply may not raise it
+      pinColorLevel: opts.colorLevel !== undefined,
+      colorScheme: opts.colorScheme,
+      effects: opts.effects,
+      frameMs: opts.frameMs,
+      gatherStats: opts.gatherStats,
+      now: opts.now,
+      onError: report,
+      onReady: (made) => {
+        building = made;
+      },
+      reducedMotion: opts.reducedMotion,
+      terminal,
+    });
   } catch (error) {
     // a throw from the component's body, which `render()` has answered by
     // stopping the backend and giving the terminal back -- or a sheet or a theme

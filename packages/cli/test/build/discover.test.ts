@@ -1,7 +1,15 @@
-import { discoverApp, readAppCommands, resolveSpecifier } from '../../src/build/discover.js';
+import {
+  discoverApp,
+  oneLine,
+  readAppCommands,
+  resolveSpecifier,
+} from '../../src/build/discover.js';
 import { resolveCommandTree } from '../../src/build/tree.js';
 import type { ResolvedCommand } from '../../src/build/tree.js';
 import { type AnyCommand, main } from '@ttylabs/sigil';
+import { splitDiagnostic } from '@ttylabs/sigil/error-handler';
+import { createEffect, createRoot } from '@ttylabs/sigil/renderer';
+import { runComponent } from '@ttylabs/sigil/template';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -81,10 +89,9 @@ async function runtimeRefusal(name: string, declaration: unknown): Promise<strin
     });
   } catch (err) {
     // the sentence alone: a coded error leads with its code and ends with a link
-    // to its guide, and what is compared here is the wording
-    return (err as Error).message
-      .replace(/^\[SIGIL_[A-Z_]+\] /u, '')
-      .replace(/\nSee \S+errors\.md#\S+$/u, '');
+    // to its guide, and what is compared here is the wording. Cut by the one reader
+    // of that layout, `splitDiagnostic()`
+    return splitDiagnostic((err as Error).message)?.sentence;
   } finally {
     write.mockRestore();
   }
@@ -2978,5 +2985,43 @@ describe('resolving an import specifier', () => {
   it('should ignore a bare specifier, which is a package', () => {
     // a package's commands are its own business
     expect(resolveSpecifier(from, '@ttylabs/sigil')).toBeUndefined();
+  });
+});
+
+describe('oneLine()', () => {
+  /** The coded error a component's effect raises, which is the one that carries an owner path. */
+  function underAComponent(): Error {
+    try {
+      createRoot(() =>
+        runComponent(function Probe() {
+          createEffect((async () => {}) as never);
+          return undefined;
+        }, {})
+      );
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error('nothing was thrown');
+  }
+
+  it('should cut the owner path and the guide line from a message that has both (SIG-902)', () => {
+    const error = underAComponent();
+    const lines = error.message.split('\n');
+
+    // what the producer wrote, so that a change to its layout is this test's to see
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toBe('in <Probe> > effect');
+    expect(lines[2]).toMatch(/^See \S+errors\.md#\S+$/u);
+    expect(oneLine(error)).toBe(lines[0]);
+  });
+
+  it('should cut only the guide line from a message raised outside any component', () => {
+    const lines = [
+      '[SIGIL_SETTINGS_INVALID] two lines',
+      'of a sentence',
+      'See node_modules/@ttylabs/sigil/docs/errors.md#sigil_settings_invalid',
+    ];
+
+    expect(oneLine(new Error(lines.join('\n')))).toBe(lines.slice(0, 2).join('\n'));
   });
 });
