@@ -531,9 +531,6 @@ describe('a chain of flushes between two scopes that never ended', () => {
       schema: app(() => {
         const one = createEffects();
         const two = createEffects();
-        // nothing runs while the two are being made, which a scope's own scheduler decides
-        one.setScheduler(() => {});
-        two.setScheduler(() => {});
         const go = new State(false);
         const a = new State(0);
         const b = new State(0);
@@ -547,10 +544,6 @@ describe('a chain of flushes between two scopes that never ended', () => {
             b.set(a.get() + 1);
           }
         });
-        // the default scheduler: each flush finishes before the next starts, which is what
-        // makes it a chain and not a nest
-        one.setScheduler(undefined);
-        two.setScheduler(undefined);
         emitter.on('data', () => go.set(true));
       }, crashes),
     });
@@ -568,7 +561,7 @@ describe('a chain of flushes between two scopes that never ended', () => {
     await chaining('stack');
 
     expect(stderr.join('')).toMatch(
-      /^Error in effect: .*\[SIGIL_EFFECTS_UNSETTLED\].*chained flushes/
+      /^Error in effect: \[SIGIL_EFFECTS_UNSETTLED\] [^\n]*chained flushes[^\n]*\nSee [^\n]*\n$/
     );
   });
 });

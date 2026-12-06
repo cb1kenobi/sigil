@@ -321,25 +321,32 @@ the entry it belongs to.
       has run no effect has none and asks the running call.
       A wrapper's own `handOver()` without a slot inherits the delivery's rather than clearing
       it (`slot ?? outer`). Every path above has a test of its own in
-      `test/signals/effect-crash-paths.test.ts` (SIG-930) and the built form in
-      `crashes-build.test.ts`, and each fails when its capture is replaced with `undefined`:
+      `test/signals/effect-crash-paths.test.ts` (SIG-930), the effect, the wrapped handler and
+      the flush that never settled also built in `crashes-build.test.ts`, and each fails when its capture is replaced with `undefined`:
       the decrypt's `begin()`, the `MAX_CHAIN` diagnostic's `lastSlot`, and `runLine()`'s
       capture. Four shapes are worth knowing before writing another:
       - **A decrypt is driven from an effect body a listener re-ran**, because that is where
-        `captureSlot()` is `bodySlot` and not `runSlot()`. A decrypt started directly in the
-        call was not shown to need its capture: this was measured only for the shape above.
+        `captureSlot()` is `bodySlot` and not `runSlot()`. A decrypt created and started
+        directly in the call does not need its capture, measured with it removed: a promise
+        reaction keeps the async context of the `.then()` that made it, so `runSlot()` is the call's
+        by the time the report is written. The capture only adds something where `begin()` runs with
+        a `bodySlot` and no running call. It is taken in `begin()`, which runs at `createDecrypt()`
+        and again at each `start()` after a finished run, so a decrypt made outside the call, or
+        restarted from a listener, has none.
         Its screen is made to fail with the decrypt's text a space, which has nothing to hide, so
         it finishes on its first frame and the teardown it queues is what throws.
       - **The chain case needs two scopes of its own**, made in the call with `createEffects()`,
         since the default scope settles in `MAX_PASSES` and gives up as the drain case. A scope
-        is given no scheduler while it is made and the default after, which is what makes
-        the flushes a chain and not a nest.
+        has the default microtask scheduler, under which each flush finishes before the
+        next starts, which is what makes the flushes a chain and not a nest. (Giving each scope a
+        no-op scheduler while it is made and the default after was tried and changes nothing.)
       - **The line prompt fails on the line it writes after the answer**: `select()` with
         `accessible: true` writes `Chosen: ...` once answered, through `release()`, and a write
         that throws there is a late error for `lateError()`.
       - **The cycling case disposes its effects.** The default scope is shared by every case in
         the file, and a cycle left alive there was reported again by the next case that wrote
-        anything it watched (a decrypt's frame), as a second line.
+        anything an effect of that scope watches -- the decrypt case's own `go.set(true)` --
+        as a second line. A decrypt's frame alone did not do it.
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and
     the slot is deliberately not filled from it. So a built app whose `settings` is
