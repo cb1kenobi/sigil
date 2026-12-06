@@ -26,6 +26,7 @@
 
 import { handOver, reportBoth } from '../signals/effect.js';
 import { raise } from '../signals/raise.js';
+import type { RunSlot } from '../util/run-slot.js';
 
 /** What `render()` lends it: the caller's `onError` and nothing else. */
 export type ErrorSink = (error: unknown) => void;
@@ -54,9 +55,12 @@ export interface Reporter {
  * Builds a reporter that has heard nothing.
  *
  * @param onError - Where an error goes.
+ * @param slot - The `main()` call's slot the renderer was made in, which the frame
+ * timer's fallback asks what a crash prints once the call has gone from its async
+ * context (SIG-918).
  * @returns The reporter.
  */
-export function createReporter(onError: ErrorSink): Reporter {
+export function createReporter(onError: ErrorSink, slot?: RunSlot): Reporter {
   /**
    * What `onError` threw for each error `tell()` handed it this frame, and the error.
    *
@@ -103,11 +107,11 @@ export function createReporter(onError: ErrorSink): Reporter {
    */
   function reportOnTimer(error: unknown, fromTold: boolean): void {
     if (!fromTold) {
-      handOver(onError, error, 'Error in frame');
+      handOver(onError, error, 'Error in frame', slot);
       return;
     }
     for (const each of told) {
-      reportBoth('Error in frame', each.error, each.thrown);
+      reportBoth('Error in frame', each.error, each.thrown, slot);
     }
   }
 

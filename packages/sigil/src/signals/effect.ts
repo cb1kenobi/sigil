@@ -145,8 +145,37 @@ const microtask: Scheduler = (fn) => queueMicrotask(fn);
  * @param error - What the effect threw.
  */
 const report: EffectErrorHandler = (error) => {
-  write('Error in effect', error);
+  write('Error in effect', error, delivering);
 };
+
+/**
+ * The slot of the error `handOver()` is handing to a handler right now (SIG-918).
+ *
+ * `setErrorHandler()` returns the handler that was in place, and an app that wraps
+ * it calls it from inside its own: `previous(error)`. The default report is that
+ * previous handler, and it is handed an error and nothing else, so it learned the
+ * slot from nowhere and asked the running call, which from a listener is none. It
+ * reads this instead, which `handOver()` sets around the call it makes and puts
+ * back after -- so a wrapper that calls it synchronously keeps the answer, and
+ * one that calls it later does not, which is the limit.
+ */
+let delivering: RunSlot | undefined;
+
+/**
+ * The slot to hand an error source, taken where the source is made (SIG-918).
+ *
+ * The running `main()` call's, or failing that the slot of the effect body that is
+ * running, which is what an effect made inside another takes when its parent re-ran
+ * from a listener (SIG-906). An event listener runs in its emitter's async context
+ * and the call is gone from it, so anything that reports from one -- the renderer's
+ * frame timer, the input router, a prompt -- has to take the slot when it is made, in
+ * the call, and hand it back to `handOver()` and `reportBoth()` when it reports.
+ *
+ * @returns The slot, or `undefined` outside a `main()` call.
+ */
+export function captureSlot(): RunSlot | undefined {
+  return runSlot() ?? bodySlot;
+}
 
 /**
  * Writes one line about an error and sets a non-zero exit code.
@@ -242,10 +271,16 @@ export function handOver(
   what: string,
   slot?: RunSlot
 ): void {
+  const outer = delivering;
+  // a call with no slot of its own is one a wrapper made from inside a delivery, and it
+  // inherits that delivery's answer rather than clearing it
+  delivering = slot ?? outer;
   try {
     handler(error);
   } catch (thrown) {
     reportBoth(what, error, thrown, slot);
+  } finally {
+    delivering = outer;
   }
 }
 
@@ -337,7 +372,8 @@ export function createEffects(): Effects {
    *
    * @param error - What an effect, or the scope, has to report.
    * @param slot - The slot the effect was created in, which the default report asks
-   * what a crash prints. The scope's own errors have none, and ask the running call.
+   * what a crash prints. The scope's own errors are given the one of the effect it ran
+   * last, and ask the running call when that had none.
    */
   function deliver(error: unknown, slot?: RunSlot): void {
     if (errorHandler === report) {
@@ -357,6 +393,18 @@ export function createEffects(): Effects {
    * taken where the effect is made, where the call is still running.
    */
   const slotOf = new WeakMap<Computed<void>, RunSlot | undefined>();
+
+  /**
+   * The slot of the effect this scope ran last, for the errors that belong to no effect.
+   *
+   * A drain that gave up and a chain of flushes that never ended are about the scope
+   * and not about one effect, so no slot was captured for them, and they asked the
+   * running call -- which from a listener's flush is none, and a built app printed
+   * the coded `SIGIL_EFFECTS_UNSETTLED` message whole (SIG-918). The effect that ran
+   * last is the one the cycle was going round, and its slot is the call that made it.
+   * Held until the next one runs, and it is one object.
+   */
+  let lastSlot: RunSlot | undefined;
 
   let queued = false;
   let flushing = false;
@@ -479,7 +527,8 @@ export function createEffects(): Effects {
             Error,
             'SIGIL_EFFECTS_UNSETTLED',
             `Effects did not settle after ${MAX_CHAIN} chained flushes, which usually means two scopes write what the other reads`
-          )
+          ),
+          lastSlot
         );
         return;
       }
@@ -549,10 +598,11 @@ export function createEffects(): Effects {
       }
       passes++;
       for (const computed of pending) {
+        lastSlot = slotOf.get(computed);
         try {
           computed.get();
         } catch (err) {
-          deliver(err, slotOf.get(computed));
+          deliver(err, lastSlot);
         }
       }
     }
@@ -561,7 +611,8 @@ export function createEffects(): Effects {
         Error,
         'SIGIL_EFFECTS_UNSETTLED',
         `Effects did not settle after ${MAX_PASSES} passes, which usually means two of them write what the other reads`
-      )
+      ),
+      lastSlot
     );
     return false;
   }
@@ -576,7 +627,7 @@ export function createEffects(): Effects {
     // clean them up
     const children: Owner = new Set();
     const parent = currentOwner;
-    const slot = runSlot() ?? bodySlot;
+    const slot = captureSlot();
 
     /**
      * Disposes the children and runs the pending cleanup.
