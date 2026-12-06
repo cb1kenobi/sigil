@@ -106,10 +106,13 @@ export interface DiagnosticParts {
  * and had four to find).
  *
  * Read from the end and by shape: the guide is a path and an anchor with nothing
- * in them a terminal runs, and the owner line starts `in <`, `in effect` or
- * `in ... >`, which is every way the owner tree can begin one -- so a sentence
- * whose own last line happens to begin `in ` is left whole. A message that has
- * been through `escapeControls()` has no newline left to find, so ask before.
+ * in them a terminal runs, and the owner line begins `in <`, `in effect` or
+ * `in ... >` and **ends in `>` or `effect`**, which is every shape the owner tree
+ * writes -- so a sentence whose own last line begins `in ` is left whole (`in the
+ * directory`, `in <box> at line 3`). The limit is a last line that is itself
+ * `in <...>` or `in effect` and nothing more, which is read as the owner path; no
+ * sentence is written that way. A message that has been through `escapeControls()`
+ * has no newline left to find, so ask before.
  *
  * @param message - An error's `message`.
  * @returns The parts, or `undefined` for a message that is not a coded one.
@@ -122,4 +125,4 @@ export function splitDiagnostic(message: string): DiagnosticParts | undefined {
 }
 
 const LAYOUT =
-  /^\[(SIGIL_[A-Z0-9_]+)\] (.*?)(?:\n(in (?:\.\.\. > )?(?:<|effect)[^\n]*))?\nSee ([\w@./-]+#[\w-]+)$/su;
+  /^\[(SIGIL_[A-Z]+(?:_[A-Z]+)*)\] (.*?)(?:\n(in (?:\.\.\. > )?(?:<[^\n]*>(?: > effect)?|effect)))?\nSee ([\w@./-]+#[\w-]+)$/su;

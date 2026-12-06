@@ -7,6 +7,7 @@ import {
 import { parse } from '../../src/parser/parse.js';
 import { Internal } from '../../src/types.js';
 import { escapeControls } from '../../src/util/escape-controls.js';
+import { sentence } from '../sentence.js';
 import { tempDir } from '../temp.js';
 import { type Dirent, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -454,7 +455,7 @@ describe('filesystem routing', () => {
           expect(error?.message, shown).toContain(
             `Invalid alias "${shown}" for "build" in ${escapeControls(path.join(dir, 'commands.json'))}: it contains a control or format character`
           );
-          expect(error?.message, shown).not.toMatch(/(?!\nSee \S+$)[\p{Cc}\p{Cf}]/u);
+          expect(sentence(error?.message ?? ''), shown).not.toMatch(/[\p{Cc}\p{Cf}]/u);
         }
       });
 
@@ -561,7 +562,7 @@ describe('filesystem routing', () => {
           expect(error?.message).toMatch(message);
           // one refusal: the leading `!` or `@` is not said a second time
           expect(error?.message.match(/Invalid alias/g)).toHaveLength(1);
-          expect(error?.message).not.toMatch(/(?!\nSee \S+$)[\p{Cc}\p{Cf}]/u);
+          expect(sentence(error?.message ?? '')).not.toMatch(/[\p{Cc}\p{Cf}]/u);
         }
       );
 
@@ -659,7 +660,7 @@ describe('filesystem routing', () => {
           );
 
           expect(error?.message).toMatch(expected);
-          expect(error?.message).not.toMatch(/(?!\nSee \S+$)\p{Cc}/u);
+          expect(sentence(error?.message ?? '')).not.toMatch(/\p{Cc}/u);
         }
       );
 
@@ -1184,7 +1185,7 @@ describe('filesystem routing', () => {
         expect(message).toContain('Cannot route the file "!x\\x1B]0;PWNED\\x07.mjs"');
         expect(message).toContain('nowhere\\x1B[31m');
         expect(message).toContain('starts with "!"');
-        expect(message).not.toMatch(/(?!\nSee \S+$)\p{Cc}/u);
+        expect(sentence(message)).not.toMatch(/\p{Cc}/u);
       });
 
       it('should refuse a control or format character in a name, for being one (SIG-662)', () => {
@@ -1206,7 +1207,7 @@ describe('filesystem routing', () => {
           expect(message, shown).toContain(
             'contains a control or format character, which a terminal would act on or draw as something else'
           );
-          expect(message, shown).not.toMatch(/(?!\nSee \S+$)[\p{Cc}\p{Cf}]/u);
+          expect(sentence(message), shown).not.toMatch(/[\p{Cc}\p{Cf}]/u);
         }
       });
 
@@ -1237,7 +1238,7 @@ describe('filesystem routing', () => {
         }
 
         expect(message).toContain('Cannot route the directory "!d\\x1B]0;PWNED\\x07"');
-        expect(message).not.toMatch(/(?!\nSee \S+$)\p{Cc}/u);
+        expect(sentence(message)).not.toMatch(/\p{Cc}/u);
       });
 
       it('should escape a character no route refuses in the two names a collision echoes', () => {
@@ -1257,7 +1258,7 @@ describe('filesystem routing', () => {
           'both declare a "a\\u{3164}" command: "a\\u{3164}" and "a\\u{3164}.mjs"'
         );
         expect(message).toContain('no\\x1B[31mwhere');
-        expect(message).not.toMatch(/(?!\nSee \S+$)[\p{Cc}\p{Default_Ignorable_Code_Point}]/u);
+        expect(sentence(message)).not.toMatch(/[\p{Cc}\p{Default_Ignorable_Code_Point}]/u);
       });
 
       it('should refuse a directory by the same rules, naming it', () => {
@@ -1331,7 +1332,9 @@ describe('filesystem routing', () => {
             schema: { commands: path.join(dir, '!x\x1b]0;PWNED\x07.mjs') },
           });
           await expect(refused).rejects.toThrow('!x\\x1B]0;PWNED\\x07.mjs"');
-          await expect(refused).rejects.not.toThrow(/(?!\nSee \S+$)\p{Cc}/u);
+          await expect(refused.catch((e: Error) => sentence(e.message))).resolves.not.toMatch(
+            /\p{Cc}/u
+          );
           await expect(refused).rejects.toThrow(
             /to hide a route, name the file without the "!" and add an entry with "hidden": true for that name to a commands\.json beside it\nSee /
           );
@@ -1510,7 +1513,9 @@ describe('filesystem routing', () => {
         });
         const refused = parse({ argv: [], schema: { commands: dir } });
         await expect(refused).rejects.toThrow('\\x9B2J');
-        await expect(refused).rejects.not.toThrow(/(?!\nSee \S+$)\p{Cc}/u);
+        await expect(refused.catch((e: Error) => sentence(e.message))).resolves.not.toMatch(
+          /\p{Cc}/u
+        );
       });
 
       it('should say an empty manifest name is empty', async () => {
@@ -1526,7 +1531,9 @@ describe('filesystem routing', () => {
         for (const commands of [dir, { x: path.join(dir, 'pkg') }]) {
           const refused = parse({ argv: [], schema: { commands } });
           await expect(refused).rejects.toThrow('a b\\x1B]0;PWNED\\x07');
-          await expect(refused).rejects.not.toThrow(/(?!\nSee \S+$)\p{Cc}/u);
+          await expect(refused.catch((e: Error) => sentence(e.message))).resolves.not.toMatch(
+            /\p{Cc}/u
+          );
         }
       });
 

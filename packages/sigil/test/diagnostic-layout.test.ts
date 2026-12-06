@@ -69,6 +69,16 @@ describe('splitDiagnostic()', () => {
     expect(splitDiagnostic(message)?.owner).toBeUndefined();
   });
 
+  it.each(['in <box> at line 3', 'in effect bodies', 'in <box> and then some'])(
+    'should keep a sentence whose last line is %s',
+    (last) => {
+      const parts = splitDiagnostic(`[SIGIL_X] first\n${last}\nSee ${GUIDE}`);
+
+      expect(parts?.sentence).toBe(`first\n${last}`);
+      expect(parts?.owner).toBeUndefined();
+    }
+  );
+
   it('should answer undefined for what is not a coded message', () => {
     expect(splitDiagnostic('plain')).toBeUndefined();
     expect(splitDiagnostic('[SIGIL_X] no guide')).toBeUndefined();

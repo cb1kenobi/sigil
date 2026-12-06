@@ -7,6 +7,7 @@ import {
 import { resolveCommandTree } from '../../src/build/tree.js';
 import type { ResolvedCommand } from '../../src/build/tree.js';
 import { type AnyCommand, main } from '@ttylabs/sigil';
+import { splitDiagnostic } from '@ttylabs/sigil/error-handler';
 import { createEffect, createRoot } from '@ttylabs/sigil/renderer';
 import { runComponent } from '@ttylabs/sigil/template';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -88,9 +89,9 @@ async function runtimeRefusal(name: string, declaration: unknown): Promise<strin
     });
   } catch (err) {
     // the sentence alone: a coded error leads with its code and ends with a link
-    // to its guide, and what is compared here is the wording. Cut by the reader the
-    // build has, so there is one definition of what that layout is
-    return oneLine(err).replace(/^\[SIGIL_[A-Z_]+\] /u, '');
+    // to its guide, and what is compared here is the wording. Cut by the one reader
+    // of that layout, `splitDiagnostic()`
+    return splitDiagnostic((err as Error).message)?.sentence;
   } finally {
     write.mockRestore();
   }
