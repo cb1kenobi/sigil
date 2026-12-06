@@ -954,8 +954,8 @@ the entry it belongs to.
 
   **What it cannot see, and what is done about the first.** A change can lower collisions
   by shrinking what is drawn, and a box of no area collides with nothing. The tally
-  carries `content`, the cells the leaves take between them, and a change that moves it
-  is read as such rather than as a gain. It is not a second measure and is not judged.
+  carries `content`, the cells the leaves take between them, which the report prints
+  beside the collisions, and a change that lowers it is read as such rather than as a gain. It is not a second measure and is not judged.
   The rest is not seen: blank space, a border or padding drawn over, content clipped away
   (which is overflow, not a collision), two overlays on each other, and an out-of-flow box
   whose containing block is outside a clip that its ancestors apply. Those are cases for

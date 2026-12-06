@@ -2,12 +2,14 @@ import {
   type Box,
   type LayoutNode,
   type LayoutResult,
+  borderCells,
   layoutTree,
   resolveLength,
 } from '../../src/layout/index.js';
 import { declare, type Style } from '../../src/style/index.js';
 import { stringWidth } from '../../src/width/index.js';
 import { wrap } from '../../src/wrap/index.js';
+import type { Engine } from './measure.js';
 import { type Builders, builders } from './tree.js';
 
 /**
@@ -19,6 +21,16 @@ import { type Builders, builders } from './tree.js';
  */
 
 const built = builders({ declare, stringWidth, wrap });
+
+/** This checkout's engine, in the shape `measure.ts` takes: the same one a sweep loads from `dist/`. */
+export const engine: Engine = {
+  borderCells,
+  declare,
+  layoutTree,
+  resolveLength,
+  stringWidth,
+  wrap,
+};
 
 /** Builds a node from declarations, so a test reads like a stylesheet. */
 export const box: Builders['box'] = built.box;

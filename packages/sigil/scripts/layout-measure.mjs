@@ -95,7 +95,7 @@ async function load(root) {
 /**
  * Lays one tree out with an engine, and says how long the layout alone took.
  *
- * @returns Collisions, `-1` where the engine threw, and the milliseconds.
+ * @returns Collisions, `-1` where the engine threw, the cells the leaves take, and the milliseconds.
  */
 function lay(engine, { height, spec, width }) {
   let tree;
@@ -106,9 +106,10 @@ function lay(engine, { height, spec, width }) {
     started = performance.now();
     const result = engine.layoutTree(tree, { height, width });
     ms = performance.now() - started;
-    return { collisions: tally(result, engine).collisions, ms };
+    const done = tally(result, engine);
+    return { collisions: done.collisions, content: done.content, ms };
   } catch {
-    return { collisions: -1, ms: 0 };
+    return { collisions: -1, content: 0, ms: 0 };
   }
 }
 
@@ -122,8 +123,16 @@ function lay(engine, { height, spec, width }) {
  */
 function sweep(base, head, layouts) {
   const out = {
-    base: { collisions: new Int32Array(layouts.length), ms: 0 },
-    head: { collisions: new Int32Array(layouts.length), ms: 0 },
+    base: {
+      collisions: new Int32Array(layouts.length),
+      content: new Int32Array(layouts.length),
+      ms: 0,
+    },
+    head: {
+      collisions: new Int32Array(layouts.length),
+      content: new Int32Array(layouts.length),
+      ms: 0,
+    },
   };
 
   for (const [index, layout] of layouts.entries()) {
@@ -131,6 +140,7 @@ function sweep(base, head, layouts) {
     for (const side of order) {
       const done = lay(side === 'base' ? base : head, layout);
       out[side].collisions[index] = done.collisions;
+      out[side].content[index] = done.content;
       out[side].ms += done.ms;
     }
   }
@@ -182,6 +192,20 @@ async function main() {
   console.log(
     `  collisions ${count(result.totals.base)} -> ${count(result.totals.head)}` +
       `   (net ${count(result.totals.head - result.totals.base)} cells)`
+  );
+  // what the leaves take, over the layouts both engines laid out: a change that lowers
+  // collisions by making less to draw shows here and not above
+  let contentBase = 0;
+  let contentHead = 0;
+  for (let index = 0; index < layouts.length; index++) {
+    if (before.collisions[index] >= 0 && after.collisions[index] >= 0) {
+      contentBase += before.content[index];
+      contentHead += after.content[index];
+    }
+  }
+  console.log(
+    `  content    ${count(contentBase)} -> ${count(contentHead)}` +
+      `   (${contentHead >= contentBase ? '+' : '-'}${count(Math.abs(contentHead - contentBase))} cells of leaf)`
   );
   if (result.failed > 0) {
     console.log(`  threw      ${count(result.failed)}   left out of everything above`);

@@ -1,12 +1,7 @@
-import { borderCells, layoutTree, resolveLength } from '../../src/layout/index.js';
-import { declare } from '../../src/style/index.js';
-import { stringWidth } from '../../src/width/index.js';
-import { wrap } from '../../src/wrap/index.js';
-import { box } from './helpers.js';
-import { compare, type Engine, tally } from './measure.js';
+import { layoutTree } from '../../src/layout/index.js';
+import { box, engine } from './helpers.js';
+import { compare, tally } from './measure.js';
 import { describe, expect, it } from 'vitest';
-
-const engine: Engine = { borderCells, declare, layoutTree, resolveLength, stringWidth, wrap };
 
 /** Collisions in a tree laid out at 20x6, which is room for everything below. */
 function collisions(tree: ReturnType<typeof box>): number {
