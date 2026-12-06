@@ -207,9 +207,9 @@ args: ['<out>', '<files...>']; // fine
 
 A commands.json was malformed.
 
-A routed directory may hold a `commands.json` (or `commands.jsonc`, never both) that describes its routes by name. The message names the file and the entry. It is raised when the file is not an object, when an entry is not an object, when `desc`, `hidden`, `default` or `alias` is the wrong kind, or when a directory holds both spellings of the file.
+A routed directory may hold a `commands.json` (or `commands.jsonc`, never both) that describes its routes by name. The message names the file and the entry. It is raised when the file is not JSON or JSONC (the syntax error is the `cause`), when it is not an object, when an entry is not an object, when `desc`, `hidden`, `default` or `alias` is the wrong kind, or when a directory holds both spellings of the file.
 
-**Fix.** Make the file an object keyed by route name, each entry an object with the properties the message names, and keep one of the two files.
+**Fix.** Make the file valid JSON or JSONC, an object keyed by route name, each entry an object with the properties the message names, and keep one of the two files.
 
 ```json
 {
@@ -302,7 +302,7 @@ hooks: {
 
 A declaration property had a value of the wrong kind.
 
-This is the common one: the message says `Expected <property> to be <a kind>` (or, for `run` and `load`, `Invalid run function`) and names the command, option, argument or hook. It covers every property of a schema, command, option or argument that must be a string, a boolean, an array, an object or a function and was not, such as `hooks`, `run`, `load`, `hidden`, `default`, `alias`, `choices`, `complete`, `transform`, `env`, `desc` (and what a description function returns), `group`, `args`, `commands`, `options`, a help section title, and `topicSeparator`.
+This is the common one: the message says `Expected <property> to be <a kind>` (or, for `run` and `load`, `Invalid run function`) and names the command, option, argument or hook. It covers every property of a schema, command, option or argument that must be a string, a boolean, an array, an object or a function and was not, such as `hooks`, `run`, `load`, `hidden`, `default`, `alias`, `choices`, `complete`, `transform`, `env`, `desc` (and what a description function returns), `group`, `args`, `commands`, `options`, a help section title, a help section (a `help` hook's object, and its `args`), and `topicSeparator`.
 
 **Fix.** Give the property the kind the message names. A `desc` is a string or a function returning one, and a hook is one function, not a list of them.
 
@@ -343,6 +343,23 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 { format: '--mode <m>', choices: ['fast', 'safe'], default: 'quick' } // refused
 ```
 
+## SIGIL_HELP_HOOK_RECURSION
+
+A help hook asked for the help it was contributing to.
+
+A command's `help` hook adds sections to the screen sigil is drawing for that command. It is raised when the hook, or something it calls, asks sigil to draw the help for the same command again: the screen would need the hook's sections to be complete before the hook had finished. The same call from outside the hook is fine.
+
+**Fix.** Do not call `resolveHelp()` from the hook. To read the generated screen, use `Command.help`, which is handed to a command that wants it.
+
+```js
+hooks: {
+  help: ({ state }) => resolveHelp(state);
+} // refused: it asks for itself
+hooks: {
+  help: ({ sections }) => sections.add({ title: 'Extra', options: { '--x': 'X' } });
+} // fine
+```
+
 ## SIGIL_OPTION_FORMAT_INVALID
 
 An option's format, name or alias was malformed.
@@ -369,15 +386,41 @@ options: { '-v, --verbose': 'Say more', '-v, --version': 'Print it' } // refused
 
 ## SIGIL_OUTPUT_FORMAT_INVALID
 
-An output format was declared wrongly.
+An output format was declared or written wrongly.
 
-A command opts into output formats with `format`, and the schema adds its own with `formats`. This is raised when `formats` is not an object of names and functions, a name is empty or holds a control character, a command's `format` is not `true`, `false` or a non-empty list of names, a command names a format the app does not provide, or a command declares `format` and also every spelling that would select one.
+A command opts into output formats with `format`, and the schema adds its own with `formats`. This is raised when a serializer answered with something that is not a string (a promise from an `async` function included: a serializer is synchronous, because the error path uses it too), and when `formats` is not an object of names and functions, a name is empty or holds a control character, a command's `format` is not `true`, `false` or a non-empty list of names, a command names a format the app does not provide, or a command declares `format` and also every spelling that would select one.
 
-**Fix.** Declare `formats` as an object literal of functions, list only formats it holds, and free `--format` or `--json` on a command that presents formats.
+**Fix.** Declare `formats` as an object literal of functions, list only formats it holds, free `--format` or `--json` on a command that presents formats, and make a serializer return a string.
 
 ```js
 formats: { yaml: toYaml } // a function of the value
 commands: { list: { format: ['yaml'], run() {} } }
+```
+
+## SIGIL_OUTPUT_LOSSY
+
+A command returned a value that JSON cannot write faithfully.
+
+The built-in `json` format writes what `run()` returned. It refuses what `JSON.stringify` would silently change or fail on, and names where in the value it was: a `bigint`, a function or symbol or `undefined` (which JSON drops from an object and writes as `null` in an array), `NaN` and the infinities (written as `null`), and an object with no JSON form, such as a `Map`, a `Set` or an `Error` (written as `{}`).
+
+**Fix.** Return plain data: convert the value where the message says, or write a serializer of your own with `formats` for a value that needs one.
+
+```js
+run: () => ({ size: 10n }); // refused: JSON has no bigint
+run: () => ({ size: String(10n) }); // fine
+```
+
+## SIGIL_OUTPUT_NO_DATA
+
+A command that declares a format returned nothing to present.
+
+A command that declares `format` hands what `run()` returns to a serializer when the user selects one, so it has to return the data it presents. It is raised when the command returned `undefined`.
+
+**Fix.** Return the data from `run()`, drawing on stderr or leaving the drawing to the serializer, or drop `format` from a command that has nothing to return.
+
+```js
+list: { format: true, run() { console.error('listing'); } } // refused: nothing returned
+list: { format: true, run: () => ({ items }) } // fine
 ```
 
 ## SIGIL_SETTINGS_INVALID

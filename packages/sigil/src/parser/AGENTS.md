@@ -1749,13 +1749,11 @@ after the signals' and the renderer's, and a section each at the end of
   `hooks`) are coded. What a **run** does wrong rather than what a schema
   declares -- a serializer that returns a promise or `null`, a command with
   `format` that returned nothing, `JSON` refusing a value it would lose, a help
-  hook that asks for the help it is contributing to -- is raised while the app
-  runs and not while the schema is built, and is left for the ticket that reaches
-  help and presentation. `help/sections.ts`'s own checks (`Expected a help
-  section object`, an `args` that is not an array) are the same: it is a hook's
-  declaration, read when help is drawn. A title that reaches `assertSectionTitle()`
-  is coded, though, because that function is shared with an option's `group` and
-  is `SIGIL_DECLARATION_TYPE` for both.
+  hook that asks for the help it is contributing to -- was left uncoded here
+  because it is raised while the app runs and not while the schema is built, and
+  is coded since SIG-908 (below), as are `help/sections.ts`'s own checks. A title
+  that reaches `assertSectionTitle()` is coded, because that function is shared
+  with an option's `group` and is `SIGIL_DECLARATION_TYPE` for both.
 - **A default is coded where its type refuses it, and `transformValue()` is not.**
   The question the ticket left was `transformValue()`, which is one function for
   argv, the environment, config files, the prompts and a string `default`. It
@@ -1764,9 +1762,8 @@ after the signals' and the renderer's, and a section each at the end of
   app's declaration being wrong, and it threw the bare `Invalid integer: eight`
   with nothing to say it was a default -- so `coerceDefault()` in `parse.ts` raises
   `SIGIL_DEFAULT_INVALID` over it, the sentence kept whole and the original as
-  `cause`, and the same code covers a default outside its `choices`. The message does not name the option, as `checkChoices()`'s does,
-  since `applyFallback()` is handed a declaration whose label differs by kind;
-  the stack and the `cause` say where. A value from argv or the environment is still
+  `cause`, and the same code covers a default outside its `choices`. The message names the option or the argument since SIG-908, as
+  `checkChoices()`'s does (see below). A value from argv or the environment is still
   the `UsageError` it was.
 - **`settings` is one code, whoever handed it over.** `resolveSettings()` reads
   the schema's `settings` and the call's, and both being "not an object" are the
@@ -1815,9 +1812,47 @@ after the signals' and the renderer's, and a section each at the end of
   the other rule and does refuse a space (`SIGIL_COMMAND_NAME_INVALID`), for the
   reason a command's name is not a list. It is pinned so it is not reopened. See
   `test/parser/diagnostics.test.ts`.
-- **What is left.** Templates, elements, styles and components are SIG-904; the
-  owner path is SIG-902. The help sections, the output-format run-time checks
-  above and the schema's `updates` validation are not on a ticket yet.
+- **What SIG-903 left, coded by SIG-908.** Three codes are new and the rest reuse
+  one. `SIGIL_OUTPUT_NO_DATA` is a command that declares `format` and returned
+  nothing, `SIGIL_OUTPUT_LOSSY` is the built-in `json` refusing a value it would
+  drop or rewrite (the reason and the path it names go through `escapeControls()`
+  as one string, because a key is the app's data and `JSON.stringify` leaves a C1
+  character in it alone), and `SIGIL_HELP_HOOK_RECURSION` is a `help` hook asking
+  for the help it contributes to. A serializer that answers with a promise or
+  `null` is `SIGIL_OUTPUT_FORMAT_INVALID`, whose title now says "declared or
+  written": the declaration and the answer are one format being wrong, with one
+  repair. A help section that is not an object, and one whose `args` is not a
+  list, are `SIGIL_DECLARATION_TYPE` -- the class stays `TypeError`. Each is
+  English and not a catalog key, which the run-time ones already were. A default
+  its type refuses now reads `The default for option --n: Invalid integer: eight`
+  or `...for argument <count>: ...`, from `declarationLabel()`, and the label is
+  only built when the default is refused.
+- **A `commands.json` that is not JSON is the app author's mistake, so it is a
+  code and not a `CLIError` (SIG-908).** `parseJsonc()` is shared with the config
+  stores, where a file that does not parse is a user's own config and a
+  `CLIError` is right. A routed directory's manifest ships with the app and
+  describes its commands, so the same failure there is a mistake in the
+  declaration, which the one reader that reads it (`readRouteManifest()`, and
+  `sigil check` and `sigil build` through it) raises as
+  `SIGIL_COMMANDS_MANIFEST_INVALID` -- a reader looking for "a commands.json that
+  was malformed" finds it. The sentence is kept whole, as a plain `Error`, with
+  the `CLIError` as the `cause`; a file that cannot be read at all passes
+  through as the system error it is. The sentence comes from `__` and so is
+  translated in an app that ships a catalog with it, which is the one place this
+  differs from the English-only rule above; it is not worth a second spelling of
+  the message.
+- **`Schema.updateCheck` stays uncoded, and that is a decision (SIG-908).** What
+  validates it is `check()` and the checkers' own argument checks -- library
+  functions answering their caller, which the line "Three kinds of failure" draws as
+  uncoded -- and `beginUpdateCheck()` reads the declaration inside a `try` that
+  logs and swallows, because an update notice must never fail a command. So no
+  declaration of it reaches the person who wrote it as an error, a code on one
+  would be seen only in `DEBUG` output, and making it reach them is a change to
+  what `main()` promises every app. A checker built by a function an app calls
+  (`githubChecker({ repo })`) throws at the call, in the app's own code, which is
+  where it is read.
+- **What is left.** Templates, elements, styles and components were SIG-904; the
+  owner path is SIG-902.
 
 ### `:` as a topic separator, a tokenizer alias and nothing more
 

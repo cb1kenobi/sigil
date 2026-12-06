@@ -1,6 +1,11 @@
 import { CLIError, UsageError } from '../../src/error-handler.js';
+import { createSections } from '../../src/help/sections.js';
+import main from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { transformValue } from '../../src/util/transform.js';
+import { tempDir } from '../temp.js';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -143,5 +148,95 @@ describe('a declaration the parser used to accept without saying', () => {
     });
 
     expect(result.argv.foo).toBe(true);
+  });
+});
+
+/** What `main()` rejects with, when it is told to rethrow rather than print. */
+async function ran(schema: object, argv: string[]): Promise<unknown> {
+  try {
+    await main({ argv, schema: schema as never, settings: { errorHandler: false } });
+  } catch (error) {
+    return error;
+  }
+  throw new Error('expected a rejection');
+}
+
+describe('what a run does wrong, and what a help section is', () => {
+  it('should name the option whose default its type refuses', async () => {
+    const err = await rejection({
+      argv: [],
+      schema: { options: { '--n <n>': { default: 'eight', type: 'int' } } },
+    });
+
+    expect((err as { code?: string }).code).toBe('SIGIL_DEFAULT_INVALID');
+    expect((err as Error).message).toContain('The default for option --n: Invalid integer: eight');
+  });
+
+  it('should name the argument whose default its type refuses', async () => {
+    const err = await rejection({
+      argv: [],
+      schema: { args: [{ default: 'eight', name: '[count]', type: 'int' }] },
+    });
+
+    expect((err as { code?: string }).code).toBe('SIGIL_DEFAULT_INVALID');
+    expect((err as Error).message).toContain('The default for argument <count>: Invalid integer');
+  });
+
+  it('should code a serializer that answered with something that is not text', async () => {
+    const schema = {
+      commands: { list: { format: ['bad'], run: () => ({ a: 1 }) } },
+      formats: { bad: () => Promise.resolve('x') },
+    };
+    const err = await ran(schema, ['list', '--format', 'bad']);
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_OUTPUT_FORMAT_INVALID');
+    expect((err as Error).message).toContain('got a promise');
+  });
+
+  it('should code a command that declared a format and returned nothing', async () => {
+    const err = await ran({ commands: { list: { format: true, run() {} } } }, ['list', '--json']);
+
+    expect((err as { code?: string }).code).toBe('SIGIL_OUTPUT_NO_DATA');
+    expect(err).not.toBeInstanceOf(CLIError);
+  });
+
+  it('should code a value JSON would lose, and escape the key it names', async () => {
+    const err = await ran(
+      { commands: { list: { format: true, run: () => ({ 'a\u009bb': 10n }) } } },
+      ['list', '--json']
+    );
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_OUTPUT_LOSSY');
+    expect((err as Error).message).toContain('JSON has no bigint');
+    expect((err as Error).message).not.toMatch(/(?!\nSee \S+$)\p{Cc}/u);
+  });
+
+  it('should code a help section that is not an object, and one whose arguments are not a list', async () => {
+    for (const [section, text] of [
+      [null, 'Expected a help section object'],
+      [{ args: 'x', title: 'Extra' }, 'arguments to be an array'],
+    ] as const) {
+      const err = await createSections()
+        .add(section as never)
+        .catch((error: unknown) => error);
+
+      expect(err).toBeInstanceOf(TypeError);
+      expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+      expect((err as Error).message).toContain(text);
+    }
+  });
+
+  it("should code a commands.json that is not JSON, as the app author's mistake with the syntax error as the cause", async () => {
+    const dir = tempDir('sigil-manifest-syntax-');
+    writeFileSync(join(dir, 'build.js'), 'export default { run() {} };\n');
+    writeFileSync(join(dir, 'commands.json'), '{ "build": ');
+    const err = await rejection({ argv: [], schema: { commands: dir } });
+
+    expect((err as { code?: string }).code).toBe('SIGIL_COMMANDS_MANIFEST_INVALID');
+    expect(err).not.toBeInstanceOf(CLIError);
+    expect((err as Error).message).toMatch(/Failed to parse .*commands\.json/);
+    expect((err as Error).cause).toBeInstanceOf(CLIError);
   });
 });

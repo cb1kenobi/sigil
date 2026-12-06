@@ -76,7 +76,11 @@ describe('a usage error, which is what the user got wrong', () => {
 
     expect(bad).not.toBeInstanceOf(UsageError);
     expect((bad as Error).message).toBe(
-      diagnostic(Error, 'SIGIL_DEFAULT_INVALID', 'Invalid integer: eight').message
+      diagnostic(
+        Error,
+        'SIGIL_DEFAULT_INVALID',
+        'The default for option --n: Invalid integer: eight'
+      ).message
     );
   });
 
