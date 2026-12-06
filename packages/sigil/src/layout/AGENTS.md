@@ -636,15 +636,70 @@ the entry it belongs to.
   row's height and placed at its content's, so a column holding a squeezed box can be
   measured wider than the row then places it (blank width, and it was two wide on `main`).
   A column squeezed below its sum where nothing could fit it is the price of the minimum
-  above. And the lowered minimum reaches a row that does not stretch its child, which
-  **stays open**: a row of `align-items: flex-start` takes its minimum height from how
-  short each child can be made, the child is placed at its content height, and a row
-  squeezed below that draws the child over what follows (`main` held the child at its sum,
-  so the row never was). Taking the minimum of an unstretched child as its size is the
-  right answer and changes the minimum of every row, which moved 13,994 of the fuzzer's
-  layouts worse and 1,556 better by the escape count, so it is not taken here. It is one
-  repro away for whoever wants it: a flex-start row of a column holding a wrapping column
-  and a second wrapping column, with a sibling below, in a screen one row short.
+  above. The lowered minimum used to reach a row that does not stretch its child as well,
+  which is closed (SIG-911, next).
+
+  **A row's minimum counts a child it does not stretch at the size it is placed at
+  (SIG-911).** The row's height is a question about its children's heights, and its
+  _minimum_ took each one's `minCrossSize`, how short that child can be made. A child
+  the line stretches is placed at the line's height, so it can be made that short. A child
+  it does not is placed at the cross size its content gave it whatever the line is
+  squeezed to: `align-items` (or `align-self`) other than `stretch`, or a declared
+  cross size. SIG-900's lowered column minimum made the gap wide, because a column of three
+  one-row boxes is three rows tall and has no automatic minimum at all, so a row of
+  `align-items: flex-start` around one reported zero, a parent could squeeze the row to
+  it, and the child was drawn its three rows over the box after it (`main` held the child
+  at its sum, so the row never was). `stretchesCross()` is the placement's own question
+  -- stretched by alignment and with no cross size declared -- asked in one place, and a
+  line's minimum is now the sum over its items of the child's minimum where it stretches
+  and its size where it does not, so the two cannot disagree about which it is. It is a
+  row's rule only: a column's cross size is its width, which a child derives from the room
+  it was offered, so it adapts where a row's height does not.
+
+  **It is judged by the shared measure (SIG-910), and the measure and the escape count
+  disagree about it.** SIG-900 tried the first half of this and recorded 13,994 of the
+  fuzzer's layouts worse and 1,556 better by the escape count, which is the count that
+  charges a row for being as tall as the child it holds -- exactly what this does -- so it
+  was not taken. By collisions, against `main` (`8c260977`) over the same 140,000 layouts:
+  **4,958 differ, 3,119 better (29,499 cells fewer) and 1,839 worse (15,478 cells more),
+  456,458 collisions to 442,437 (a net of 14,021 cells, 3.1%)**, 1.7 to 1 by layout and
+  1.9 to 1 by cell. The leaf cells rose 23,315,991 to 23,689,410 (1.6%) and not fell, so
+  it is not fewer collisions bought with less to draw: the taller rows are drawn. Against
+  the engine before SIG-900 (`e0cbbd5b`) it is 5,584 better and 4,152 worse, a net of
+  17,702 cells, so SIG-900 and this together are a net gain by this
+  measure, which the escape count's reading of SIG-900 alone was not. The layout time over the sweep was
+  +1.0% (+4.4% and -1.1% on two other runs of the change: it is noise).
+
+  It is two halves, and each was measured alone. Alignment alone (the first half) is
+  2,542 differ, 1,688 better (15,175 cells) and 854 worse (6,736), a net of 8,439;
+  adding the declared cross size is the rest, and ships because it is the same sentence:
+  `height: 8` is placed at eight rows however short the row is made, and the fuzzer's
+  smallest repro of a row drawn over its neighbour is that and nothing else
+  (`text('x', { height: '8' })` in a row, beside a bordered box in a column of nothing).
+  It reverses one assumption: a child with a declared height no longer lets a parent
+  squeeze its row below that height, so the parent overflows where it drew over. One
+  SIG-126 test had it as its fixture and was rebuilt to ask the same question of a child
+  that does stretch (`should keep a one-line wrapping row squeezable`). The worse layouts
+  were sampled and shrunk with `--show`: each already overflowed on `main`, a row capped
+  by a `max-height` or a column with nothing to give, and the overflow now falls across
+  a different neighbour. Where the room is short and the row is now as tall as its child,
+  the box after it is pushed past the screen instead of being drawn over -- which is
+  overflow, as CSS has it, and is the difference between a box that is not there and a
+  box that is on top of another.
+
+  The examples are the other check: every example's test suite was run with the layout
+  traced, a hash of each `layoutTree()` result, on `main` and on this. Eight are
+  identical hash for hash (`dashboard`, `disk-usage`, `editor`, `git-client`, `hello`,
+  `log-browser`, `settings`, `system-monitor`), and `chat`, `cloud-shell`,
+  `file-manager` and `ts-repl` differ by as much between two runs of `main` as between
+  `main` and this (a typewriter and a clock, and one frame more or less). The recordings
+  test passes without a recording changed.
+
+  Pinned by `test/layout/row-minimum.test.ts`: three alignments, `align-self`, a declared
+  height, a wrapping row's lines, and the child that is still squeezed where it stretches.
+  Sabotaged three ways: the row's minimum always the child's squeeze fails six of the
+  seven, dropping the declared half fails the one for a declared height, and dropping the
+  alignment half fails the other five.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no
@@ -955,7 +1010,8 @@ the entry it belongs to.
   **What it cannot see, and what is done about the first.** A change can lower collisions
   by shrinking what is drawn, and a box of no area collides with nothing. The tally
   carries `content`, the cells the leaves take between them, which the report prints
-  beside the collisions, and a change that lowers it is read as such rather than as a gain. It is not a second measure and is not judged.
+  beside the collisions, and a change that lowers it is read as such rather than as a gain
+  (SIG-911 raised it 1.6%, which is the opposite). It is not a second measure and is not judged.
   The rest is not seen: blank space, a border or padding drawn over, content clipped away
   (which is overflow, not a collision), two overlays on each other, and an out-of-flow box
   whose containing block is outside a clip that its ancestors apply. Those are cases for

@@ -1030,8 +1030,14 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // and the same sum over how short each line can be made, which is this
       // container's own minimum. Per line rather than over every item, because a
       // line cannot be shorter than its own shortest-possible tallest item and the
-      // lines stack: three one-row items on three lines cannot be one row
-      crossMin += largest(line, axis, outerMinCross);
+      // lines stack: three one-row items on three lines cannot be one row. An item
+      // the line does not stretch is as short as it is placed, which is the size its
+      // content gave it and not how short it could be made (SIG-911)
+      crossMin += largest(line, axis, (item) =>
+        stretchesCross(item, axis, style.alignItems)
+          ? outerMinCross(item, axis)
+          : outerCross(item, axis)
+      );
     }
 
     // replaced rather than taken as a floor, which is the whole of the fix: the loop
@@ -2414,7 +2420,7 @@ function placeLine(line: Item[], opts: PlaceOptions): void {
     // height a line was sized for and the height its item is placed at cannot
     // come to disagree
     let itemCross = item.crossSize;
-    if (align === 'stretch' && !crossIsDeclared(item, axis)) {
+    if (stretchesCross(item, axis, style.alignItems)) {
       // content that measures cannot be crushed below the height it wrapped
       // to, because the rows past the bottom of the box are simply lost. A
       // box can be, and its children overflow it instead. A column's cross
@@ -2498,6 +2504,26 @@ function alignToJustify(align: Style['alignContent'], axis: Axis): Style['justif
     return 'flex-start';
   }
   return align;
+}
+
+/**
+ * Whether the line stretches an item to its own cross size, which is the one
+ * question the placement and the row's minimum have to answer the same way.
+ *
+ * An item is stretched where its `align-self` (or the container's `align-items`)
+ * says `stretch` and it does not declare a cross size of its own. Every other item
+ * is placed at the cross size its content gave it, so it is no shorter than that
+ * whatever the line is squeezed to: the row's minimum height counts the child's
+ * size and not how short it could be made (SIG-911).
+ *
+ * @param item - The item.
+ * @param axis - Which way the main axis runs.
+ * @param containerAlign - The container's `align-items`.
+ * @returns Whether the item is stretched to the line.
+ */
+function stretchesCross(item: Item, axis: Axis, containerAlign: Style['alignItems']): boolean {
+  const align = item.style.alignSelf === 'auto' ? containerAlign : item.style.alignSelf;
+  return align === 'stretch' && !crossIsDeclared(item, axis);
 }
 
 /** Whether an item's cross size was asked for rather than derived. */
