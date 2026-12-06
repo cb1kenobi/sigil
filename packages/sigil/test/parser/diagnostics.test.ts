@@ -93,3 +93,55 @@ describe('the parser and its codes', () => {
     expect(err).not.toBeInstanceOf(CLIError);
   });
 });
+
+describe('a declaration the parser used to accept without saying', () => {
+  it('should refuse `hooks: 5` on a command, which no hook name was left to read from', async () => {
+    const err = await rejection({
+      argv: [],
+      schema: { commands: { x: { hooks: 5 as never, run() {} } } },
+    });
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+    expect((err as Error).message).toContain('Expected command hooks to be an object');
+  });
+
+  it('should still take a command with no hooks, or a null one', async () => {
+    for (const hooks of [undefined, null, {}]) {
+      await expect(
+        parse({ argv: [], schema: { commands: { x: { hooks: hooks as never, run() {} } } } })
+      ).resolves.toBeDefined();
+    }
+  });
+
+  it('should refuse `choices: "a"` on an argument, as an option already does', async () => {
+    const err = await rejection({
+      argv: ['b'],
+      schema: { args: [{ name: '<x>', choices: 'a' as never }] },
+    });
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+    expect((err as Error).message).toContain('Expected argument choices to be an array');
+  });
+
+  it('should still check an argument against a list of choices', async () => {
+    const err = await rejection({
+      argv: ['b'],
+      schema: { args: [{ name: '<x>', choices: ['a'] }] },
+    });
+
+    expect(err).toBeInstanceOf(UsageError);
+  });
+
+  // not a defect, pinned so that the ticket that asked for it refused is not
+  // reopened by the next reader: a string alias is a list, as in `'-f, --force'`
+  it('should read an option alias of "zz zz" as one alias written twice, not as a spelling with a space', async () => {
+    const result = await parse({
+      argv: ['--zz'],
+      schema: { options: { '--foo': { alias: 'zz zz' } } },
+    });
+
+    expect(result.argv.foo).toBe(true);
+  });
+});

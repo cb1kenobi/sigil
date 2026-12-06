@@ -1800,6 +1800,21 @@ after the signals' and the renderer's, and a section each at the end of
   entry for the first time, and a code beside each `throw`. The ceiling moved
   from 28 to 30 KiB, about 1.07x, since the old one was 28,672 against a figure
   that was already 28,233. No title is in it: the table is imported as a type.
+- **Two declarations the parser accepted without a word, and a third that was
+  never one (SIG-909).** `hooks: 5` on a command and `choices: 'a'` on an
+  argument are `SIGIL_DECLARATION_TYPE` now. The first had no hook name left to
+  read, so every hook was `undefined` -- the answer for a command that declared
+  none -- and the declaration was ignored; `null` is let through, as it always
+  was. The second was `outsideChoices()` taking a `choices` that is not a list
+  for none at all, so nothing was checked and nothing offered, where
+  `initOption()` had refused it all along. The third did not reproduce: an
+  option's `alias` **string is a list** (`'-f, --force'`, `'--bar --baz'`, see
+  `options.test.ts`), split on spaces, commas and bars before any spelling is
+  read, so `'zz zz'` is the one alias `zz` written twice and not a spelling with
+  a space in it, which no declaration here can produce. A **command's** alias is
+  the other rule and does refuse a space (`SIGIL_COMMAND_NAME_INVALID`), for the
+  reason a command's name is not a list. It is pinned so it is not reopened. See
+  `test/parser/diagnostics.test.ts`.
 - **What is left.** Templates, elements, styles and components are SIG-904; the
   owner path is SIG-902. The help sections, the output-format run-time checks
   above and the schema's `updates` validation are not on a ticket yet.

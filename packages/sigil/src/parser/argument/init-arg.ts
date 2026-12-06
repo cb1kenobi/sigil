@@ -66,6 +66,17 @@ export function initArg(it: string | Argument | InternalArgument): InternalArgum
 
   const envs = envNames(arg.env, 'argument');
 
+  // what `initOption()` does for an option. `outsideChoices()` takes a `choices`
+  // that is not a list for none at all, so `choices: 'a'` accepted every value
+  // and offered nothing, with nothing said
+  if (arg.choices !== undefined && !Array.isArray(arg.choices)) {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      'Expected argument choices to be an array'
+    );
+  }
+
   if (arg.type !== undefined && !DATA_TYPES.has(arg.type)) {
     throw diagnostic(
       Error,
