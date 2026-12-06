@@ -16,6 +16,7 @@ import {
   Schema,
 } from '../types.js';
 import { camelCase } from '../util/camel-case.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { envValue } from '../util/env-value.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { splitTopic, topicSeparator } from '../util/topic.js';
@@ -101,15 +102,27 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
     }
 
     if (schema.name !== undefined && (!schema.name || typeof schema.name !== 'string')) {
-      throw new TypeError('Expected schema name to be a non-empty string');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected schema name to be a non-empty string'
+      );
     }
 
     if (schema.hooks && typeof schema.hooks !== 'object') {
-      throw new TypeError('Expected hooks to be an object of hook names and callbacks');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected hooks to be an object of hook names and callbacks'
+      );
     }
     for (const [name, hook] of Object.entries(schema.hooks ?? {})) {
       if (hook !== undefined && typeof hook !== 'function') {
-        throw new TypeError(`Expected "${escapeControls(name)}" hook to be a function`);
+        throw diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          `Expected "${escapeControls(name)}" hook to be a function`
+        );
       }
     }
 
@@ -635,7 +648,9 @@ function checkChoices(
     if (outside) {
       // untagged (SIG-677): a declaration the app wrote wrongly, which nobody at
       // the terminal can answer, so the maintainer reads it in English
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_DEFAULT_INVALID',
         `The default "${escapeControls(outside.value)}" for ${escapeControls(label)} is not one of its choices`
       );
     }
@@ -786,7 +801,7 @@ function applyFallback(
 
   if (typeof value === 'string') {
     const text = value;
-    value = fromEnv ? fromArgv(() => transformValue(text, type)) : transformValue(text, type);
+    value = fromEnv ? fromArgv(() => transformValue(text, type)) : coerceDefault(text, type);
     if (negated) {
       value = !value;
     }
@@ -811,6 +826,36 @@ function applyFallback(
       defaults.set(state, (map = new Map()));
     }
     map.set(dest, state.argv[dest]);
+  }
+}
+
+/**
+ * Coerces a `default` the schema wrote as a string, and codes what the type
+ * refuses.
+ *
+ * `transformValue()` is shared with the prompts and config files and throws a
+ * plain error with no code of its own, which is right for a value somebody typed.
+ * A `default` is the app's declaration, so what its type rejects is a mistake in
+ * the schema and is raised as `SIGIL_DEFAULT_INVALID`, the sentence kept whole
+ * and the original as the `cause`.
+ *
+ * @param text - The default, as the declaration wrote it.
+ * @param type - The declared data type.
+ * @returns The typed value.
+ * @throws A coded error wrapping what `transformValue()` threw.
+ */
+function coerceDefault(text: string, type: Parameters<typeof transformValue>[1]): unknown {
+  try {
+    return transformValue(text, type);
+  } catch (err) {
+    throw diagnostic(
+      Error,
+      'SIGIL_DEFAULT_INVALID',
+      err instanceof Error ? err.message : String(err),
+      {
+        cause: err,
+      }
+    );
   }
 }
 
@@ -967,7 +1012,9 @@ function adoptDefault(adopted: Map<unknown, string>, cmd: InternalCommand): void
       (n) => `"${escapeControls(n)}"`
     );
     const again = first === cmd.name ? '' : `, which is "${escapeControls(first)}" again`;
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_DEFAULT_COMMAND_CYCLE',
       `Default commands form a cycle: ${chain.join(' -> ')}${again}. A default command cannot lead back to itself, so remove "default" from one of them`
     );
   }

@@ -82,6 +82,7 @@ import {
   type ParseState,
   type ParsedOption,
 } from '../types.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { UsageError } from '../util/usage-error.js';
 import type { OptionRegistry } from './option/option-registry.js';
@@ -138,12 +139,16 @@ export async function registerFormats(
   // the silent reading
   if (accepts !== true) {
     if (!Array.isArray(accepts) || accepts.some((it) => !it || typeof it !== 'string')) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OUTPUT_FORMAT_INVALID',
         `Expected format in "${escapeControls(name)}" command to be true, false, or a non-empty list of format names`
       );
     }
     if (accepts.length === 0) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OUTPUT_FORMAT_INVALID',
         `Expected format in "${escapeControls(name)}" command to name at least one format: a command that presents none should not declare one`
       );
     }
@@ -181,7 +186,9 @@ export async function registerFormats(
   // half graceful: an app that claimed `--format` keeps it and still selects
   // with `--json`, exactly as one that claimed `-q` keeps `--quiet`
   if (!added) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_OUTPUT_FORMAT_INVALID',
       `The "${escapeControls(name)}" command declares "format" and also declares every spelling that would select one, so no format can be asked for. Drop "format", or free "--format"${takesJson ? ' or "--json"' : ''}.`
     );
   }
@@ -422,7 +429,9 @@ function assertDeclared(
 
   for (const name of accepts) {
     if (!formats.has(name)) {
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_OUTPUT_FORMAT_INVALID',
         `The "${escapeControls(cmd.name)}" command declares the "${escapeControls(name)}" output format, which this app does not provide. Add it to "formats" on the schema.`
       );
     }

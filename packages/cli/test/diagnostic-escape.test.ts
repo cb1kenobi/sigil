@@ -318,7 +318,9 @@ export default {
     expect(message).toContain(
       'Invalid alias "y\\x0Asrc/forged.ts:1:1: error: FORGED-3" for "list"'
     );
-    expect(message.split('\n'), message).toHaveLength(1);
+    // the message and the line a coded error ends with, and nothing a name could add
+    expect(message.split('\n'), message).toHaveLength(2);
+    expect(message.split('\n')[1]).toMatch(/^See \S+errors\.md#\S+$/u);
   });
 
   it('should not let a locale forge one', () => {
@@ -391,7 +393,9 @@ export default {
       }
 
       expect(message, json).not.toBe('');
-      expect(message.split('\n'), message).toHaveLength(1);
+      // the message and the line a coded error ends with, and nothing a name could add
+      expect(message.split('\n'), message).toHaveLength(2);
+      expect(message.split('\n')[1]).toMatch(/^See \S+errors\.md#\S+$/u);
     }
   });
 

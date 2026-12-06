@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostic.js';
 /**
  * Makes the properties an `init*()` already consumed read-only.
  *
@@ -42,7 +43,7 @@ export function lockDerived(
       enumerable,
       get: () => value,
       set() {
-        throw new Error(message(prop));
+        throw diagnostic(Error, 'SIGIL_DECLARATION_LOCKED', message(prop));
       },
     });
   }

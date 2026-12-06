@@ -1,4 +1,5 @@
 import { Internal, InternalOption, Option } from '../../types.js';
+import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { initOption } from './init-option.js';
 
@@ -33,7 +34,11 @@ export class OptionRegistry extends Map<string, InternalOption> {
     const { name } = opt;
 
     if (!name || typeof name !== 'string') {
-      throw new TypeError(`Invalid option name: ${escapeControls(JSON.stringify(it.name))}`);
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OPTION_FORMAT_INVALID',
+        `Invalid option name: ${escapeControls(JSON.stringify(it.name))}`
+      );
     }
 
     const negate = !!opt.negate;
@@ -117,7 +122,9 @@ export class OptionRegistry extends Map<string, InternalOption> {
       if (spelling === positive && !opt.negate && other.negate && other.name === opt.name) {
         return;
       }
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_OPTION_SPELLING_TAKEN',
         `Options "${escapeControls(other.format)}" and "${escapeControls(opt.format)}" both declare ${escapeControls(spelling)}: an option's spelling must be its own`
       );
     };

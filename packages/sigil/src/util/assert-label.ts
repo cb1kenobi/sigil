@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostic.js';
 /**
  * The characters a heading may not contain: C0, C1, and the two Unicode line
  * separators.
@@ -50,17 +51,27 @@ export function isLabel(value: unknown): boolean {
  */
 export function assertSectionTitle(value: unknown, what: string): string {
   if (typeof value !== 'string' || !value.trim()) {
-    throw new TypeError(`Expected ${what} to be a non-empty string`);
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected ${what} to be a non-empty string`
+    );
   }
 
   const label = value.trim();
 
   if (controls.test(label)) {
-    throw new TypeError(`Expected ${what} to be a single line with no control characters`);
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected ${what} to be a single line with no control characters`
+    );
   }
 
   if (taken.has(label.toLowerCase())) {
-    throw new TypeError(
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
       `Expected ${what} not to be "${label}": help writes "Global options" itself, and two headings of one name on a screen describe options in different scopes`
     );
   }

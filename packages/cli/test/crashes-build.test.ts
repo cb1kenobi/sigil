@@ -91,6 +91,36 @@ describe('a crash, from source and built', () => {
     expect(ran.code).toBe(1);
   });
 
+  // SIG-905: the default effect error handler did not follow `crashes`, so an effect
+  // outside `runApp()` showed a built app's user the message of the author's error
+  it('should print one generic line built for an effect that threw, and nothing it said', async () => {
+    const ran = await spawnNode(built, app, ['effect']);
+
+    expect(ran.stderr).toBe(GENERIC);
+    expect(ran.stderr).not.toContain('SIGIL_SECRET');
+    expect(ran.code).toBe(1);
+  });
+
+  it('should print the whole message of an effect that threw, from source', async () => {
+    const ran = await spawnNode(source, app, ['effect']);
+
+    expect(ran.stderr).toBe('Error in effect: [SIGIL_SECRET] an effect of the app author broke\n');
+    expect(ran.code).toBe(1);
+  });
+
+  it("should let the schema's own settings.crashes beat the build for an effect too", async () => {
+    const ran = await spawnNode(built, app, ['effect'], { CRASHES: 'stack' });
+
+    expect(ran.stderr).toBe('Error in effect: [SIGIL_SECRET] an effect of the app author broke\n');
+  });
+
+  it('should print a CLIError an effect threw by its message alone, built', async () => {
+    const ran = await spawnNode(built, app, ['effect-refuse']);
+
+    expect(ran.stderr).toBe('Error in effect: No project called "demo"\n');
+    expect(ran.code).toBe(1);
+  });
+
   it('should leave a command that works alone, built', async () => {
     const ran = await spawnNode(built, app, ['fine']);
 

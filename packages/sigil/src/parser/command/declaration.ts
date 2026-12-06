@@ -11,6 +11,7 @@
  * copy named the command by its raw key where the runtime parses it.
  */
 
+import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 
 /** The pieces of a command's name string. */
@@ -88,7 +89,11 @@ export function parseName(unparsedName: string): ParsedName {
   name ??= fallbackName;
 
   if (!name) {
-    throw new Error(`Unable to determine command name from "${escapeControls(unparsedName)}"`);
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_NAME_INVALID',
+      `Unable to determine command name from "${escapeControls(unparsedName)}"`
+    );
   }
 
   return {

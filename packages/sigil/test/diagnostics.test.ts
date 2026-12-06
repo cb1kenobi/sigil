@@ -8,6 +8,7 @@ import { parseTheme } from '../src/theme/index.js';
 import { DIAGNOSTICS, type DiagnosticCode } from '../src/util/diagnostic-codes.js';
 import { diagnostic } from '../src/util/diagnostic.js';
 import { SITE_CLASSES, siteRaised } from './diagnostics-sites.js';
+import { PARSER_CLASSES, parserSites } from './parser/diagnostic-sites.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,7 +154,7 @@ describe('where a code is raised', () => {
     expect(typeof refusedInType).toBe('function');
   });
 
-  it('should raise each code from its site, as the class the site always threw', () => {
+  it('should raise each code from its site, as the class the site always threw', async () => {
     const code = (fn: () => unknown): { code?: string; error: Error } => {
       try {
         fn();
@@ -262,6 +263,8 @@ describe('where a code is raised', () => {
 
     // the templates', the elements' and the styles' sites are listed in their own file
     Object.assign(raised, siteRaised());
+    // the parser's codes, each provoked in `test/parser/diagnostic-sites.ts`
+    Object.assign(raised, await parserSites());
 
     expect(Object.keys(raised).toSorted()).toEqual([...codes].toSorted());
     for (const [name, { code: got, error }] of Object.entries(raised)) {
@@ -273,6 +276,7 @@ describe('where a code is raised', () => {
           SIGIL_ASYNC_EFFECT: TypeError,
           SIGIL_COMPUTED_TOO_DEEP: RangeError,
           ...SITE_CLASSES,
+          ...PARSER_CLASSES,
         }[name] ?? Error
       );
     }

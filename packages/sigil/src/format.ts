@@ -76,6 +76,7 @@
 import { __ } from './i18n/index.js';
 import type { OutputFormat, Schema } from './types.js';
 import { isArrayIndex } from './util/array-index.js';
+import { diagnostic } from './util/diagnostic.js';
 import { escapeControls } from './util/escape-controls.js';
 import { UsageError } from './util/usage-error.js';
 
@@ -427,7 +428,9 @@ export function outputFormats(schema: Schema | undefined): Map<string, OutputFor
   // declared yaml. And a class instance is the same silent no-op one step
   // along. Found by review
   if (!isRecord(declared)) {
-    throw new TypeError(
+    throw diagnostic(
+      TypeError,
+      'SIGIL_OUTPUT_FORMAT_INVALID',
       'Expected schema formats to be an object of names and functions, written as an object literal'
     );
   }
@@ -437,7 +440,9 @@ export function outputFormats(schema: Schema | undefined): Map<string, OutputFor
     // one: `{ '': fn }` made `--format=` -- the one way argv says "deliberately
     // empty" -- select a format, which is a spelling nobody would document
     if (!name) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OUTPUT_FORMAT_INVALID',
         'Expected every schema format to have a name: the empty string is not one a user can type'
       );
     }
@@ -449,13 +454,19 @@ export function outputFormats(schema: Schema | undefined): Map<string, OutputFor
     // names the set rather than enumerating it, which is the spelling the escape
     // pass already settled on
     if (CONTROL.test(name)) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OUTPUT_FORMAT_INVALID',
         `Expected the schema format named ${escapeControls(JSON.stringify(name))} to have no control or format character in its name`
       );
     }
 
     if (typeof serialize !== 'function') {
-      throw new TypeError(`Expected the "${name}" schema format to be a function`);
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OUTPUT_FORMAT_INVALID',
+        `Expected the "${name}" schema format to be a function`
+      );
     }
 
     formats.set(name, serialize);

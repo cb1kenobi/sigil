@@ -45,13 +45,15 @@ const HOSTILE = [
  * The message of what a call throws, or of the rejection of what it returns.
  *
  * @param fn - The call.
- * @returns The message, which fails the test when nothing was thrown.
+ * @returns The message, less the guide line a coded error ends with: its newline
+ * is the one control character it holds, and what is held to is what the site
+ * quotes. Fails the test when nothing was thrown.
  */
 async function messageOf(fn: () => unknown): Promise<string> {
   try {
     await fn();
   } catch (err) {
-    return (err as Error).message;
+    return (err as Error).message.replace(/\nSee node_modules\/\S+$/u, '');
   }
   throw new Error('expected a throw and nothing was thrown');
 }
@@ -381,7 +383,9 @@ describe('a name `\\s` lets through and a name nothing validates', () => {
   it('should escape a line separator padding an argument name, beside its data type', async () => {
     const message = await messageOf(() => initArg({ name: `[a]${LS}`, type: 't' as never }));
 
-    expect(message).toBe('Argument "[a]\\u{2028}" has unsupported data type "t"');
+    expect(message).toBe(
+      '[SIGIL_DATA_TYPE_UNSUPPORTED] Argument "[a]\\u{2028}" has unsupported data type "t"'
+    );
   });
 
   it('should escape a line separator padding an argument name, beside its description', async () => {
@@ -564,6 +568,9 @@ describe('what `sigil reference` and the surface snapshot print of a refused sch
       schema: { options: { '--x': { alias: [`--al${ESC}ias`] } }, run() {} },
     });
 
-    expect(ran.err).toMatch(/^TypeError: Invalid option alias "--al\\x1Bias"\n {4}at /);
+    // the code and the guide line are in the message, so the stack follows them
+    expect(ran.err).toMatch(
+      /^TypeError: \[SIGIL_OPTION_FORMAT_INVALID\] Invalid option alias "--al\\x1Bias"\nSee \S+\n {4}at /
+    );
   });
 });

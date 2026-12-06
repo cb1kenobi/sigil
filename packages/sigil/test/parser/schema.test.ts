@@ -3,6 +3,7 @@ import { initCommand } from '../../src/parser/command/init-command.js';
 import { loadCommand } from '../../src/parser/command/load-command.js';
 import { parse } from '../../src/parser/parse.js';
 import { Command, CommandHookData, Internal, Schema } from '../../src/types.js';
+import { diagnostic } from '../../src/util/diagnostic.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -355,7 +356,9 @@ describe('schema', () => {
         };
 
         await expect(parse({ argv: ['build'], schema })).rejects.toThrow(
-          new Error(
+          diagnostic(
+            Error,
+            'SIGIL_DECLARATION_LOCKED',
             `Cannot set "${prop}" on the initialized "build" command: the parser reads cmd[Internal].${prop}, so change that instead`
           )
         );

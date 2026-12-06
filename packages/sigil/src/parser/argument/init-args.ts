@@ -1,4 +1,5 @@
 import { type Argument, type InternalArgument } from '../../types.js';
+import { diagnostic } from '../../util/diagnostic.js';
 import { initArg } from './init-arg.js';
 import { argSpelling } from './spelling.js';
 
@@ -44,7 +45,9 @@ export function normalizeArgs(args: InternalArgument[], where: string): Internal
   // rejected list is not left half promoted.
   for (let i = 0; i < args.length - 1; i++) {
     if (args[i]!.multiple) {
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_ARGUMENT_INVALID',
         `Only the last argument can be variadic: ${argSpelling(args[i]!)} is followed by ${argSpelling(args[i + 1]!)} in ${where}`
       );
     }

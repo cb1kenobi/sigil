@@ -1,5 +1,5 @@
 import debug from './debug/index.js';
-import { errorHandler, errorMessage } from './error-handler.js';
+import { effectCrashLine, errorHandler, errorMessage } from './error-handler.js';
 import { fireBeforeError, stateFromError } from './error-hooks.js';
 import { assertSerialized, formatFor } from './format.js';
 import { loadCatalog } from './i18n/index.js';
@@ -8,7 +8,7 @@ import { guardOutput, runCrashes, setRunExitCode, writeOut } from './output.js';
 import { useModuleImporter, withModuleImports } from './parser/command/import-module.js';
 import { resolveSettings, salvagedErrorHandler, salvagedSetting } from './parser/settings.js';
 import { fireAfterRun } from './run-hooks.js';
-import { useCrashes, useOutput, withOutput } from './run-output.js';
+import { useCrashes, useCrashLine, useOutput, withOutput } from './run-output.js';
 import {
   type AppOptions,
   type InternalCommand,
@@ -98,6 +98,8 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
 
     // what a crash prints, for the renderers that are handed no settings (SIG-602)
     useCrashes(settings.crashes);
+    // and for the effect error handler, which cannot import the renderer (SIG-905)
+    useCrashLine(effectCrashLine);
 
     // read here rather than where the slot is opened, so that a value that is
     // not a function is refused through the error path like any other option

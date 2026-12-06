@@ -92,6 +92,37 @@ function genericCrashMessage(): string {
 }
 
 /**
+ * The line a crash is printed as when it may not say what it was.
+ *
+ * @returns `Error: ` and the generic sentence, translated.
+ */
+function genericCrashLine(): string {
+  return __`Error: ${genericCrashMessage()}`;
+}
+
+/**
+ * What the default effect error handler prints for an error, if not its message
+ * (SIG-905).
+ *
+ * The same rule `humanText()` applies, asked by an error that did not come through
+ * `main()`'s own path: an effect threw. A `CLIError` and a system error are
+ * reports and keep their message, and a crash in a call that prints crashes as
+ * one generic line is that line, with the whole error logged to `DEBUG=sigil:error`
+ * as `errorHandler()` logs it. Read from the running call's slot, so a nested call
+ * that says otherwise is answered for.
+ *
+ * @param err - What the effect threw.
+ * @returns The line, or `undefined` for the message to be printed whole.
+ */
+export function effectCrashLine(err: unknown): string | undefined {
+  if (isCLIError(err) || isSystemError(err) || crashMode(undefined) !== 'message') {
+    return undefined;
+  }
+  safeLog(err);
+  return genericCrashLine();
+}
+
+/**
  * What a crash prints, as the context resolved it.
  *
  * `crashes` on the context is what `main()` resolved from the call's settings and
@@ -208,7 +239,7 @@ function humanText(err: unknown, ctx: ErrorContext | undefined): string {
   }
 
   if (crashMode(ctx) === 'message') {
-    return __`Error: ${genericCrashMessage()}`;
+    return genericCrashLine();
   }
 
   if (!(err instanceof Error)) {

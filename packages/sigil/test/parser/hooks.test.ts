@@ -7,6 +7,7 @@ import {
   type ParseOptions,
   type ParseState,
 } from '../../src/types.js';
+import { diagnostic } from '../../src/util/diagnostic.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
@@ -33,7 +34,13 @@ describe('hooks', () => {
           hooks: 123 as any,
         },
       })
-    ).rejects.toThrow(new TypeError('Expected hooks to be an object of hook names and callbacks'));
+    ).rejects.toThrow(
+      diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected hooks to be an object of hook names and callbacks'
+      )
+    );
 
     await expect(
       parse({
@@ -43,7 +50,13 @@ describe('hooks', () => {
           },
         },
       })
-    ).rejects.toThrow(new TypeError('Expected "beforeParse" hook to be a function'));
+    ).rejects.toThrow(
+      diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected "beforeParse" hook to be a function'
+      )
+    );
 
     // an array is what a hook used to be, so it is the wrong shape somebody is
     // most likely to write -- and a list that silently never fires is the worst
@@ -56,7 +69,13 @@ describe('hooks', () => {
           },
         },
       })
-    ).rejects.toThrow(new TypeError('Expected "beforeParse" hook to be a function'));
+    ).rejects.toThrow(
+      diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected "beforeParse" hook to be a function'
+      )
+    );
   });
 
   it('should fire hooks during parsing', async () => {
@@ -142,7 +161,13 @@ describe('hooks', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected "beforeError" hook to be a function'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected "beforeError" hook to be a function'
+        )
+      );
 
       await expect(
         parse({
@@ -152,7 +177,13 @@ describe('hooks', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected "beforeError" hook to be a function'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected "beforeError" hook to be a function'
+        )
+      );
     });
 
     it('should error if a command beforeError hook is invalid', async () => {
@@ -170,7 +201,13 @@ describe('hooks', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected command beforeError hook to be a function'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected command beforeError hook to be a function'
+        )
+      );
     });
 
     it('should not fire when parsing succeeds', async () => {

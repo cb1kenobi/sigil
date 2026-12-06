@@ -3,6 +3,7 @@ import { parse } from '../src/parser/parse.js';
 import { resolveSettings } from '../src/parser/settings.js';
 import { runCommand } from '../src/testing/command.js';
 import type { ParseState, Schema, Settings } from '../src/types.js';
+import { diagnostic } from '../src/util/diagnostic.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -366,7 +367,9 @@ describe("the schema's handler when the call's settings are the bad half", () =>
       settings: null as unknown as Settings,
     });
 
-    expect(seen).toEqual(['Expected settings to be an object']);
+    expect(seen).toEqual([
+      diagnostic(TypeError, 'SIGIL_SETTINGS_INVALID', 'Expected settings to be an object').message,
+    ]);
     expect(ran.err).toBe('');
   });
 
@@ -394,7 +397,9 @@ describe("the schema's handler when the call's settings are the bad half", () =>
       settings: null as unknown as Settings,
     });
 
-    expect(fired).toEqual(['Expected settings to be an object']);
+    expect(fired).toEqual([
+      diagnostic(TypeError, 'SIGIL_SETTINGS_INVALID', 'Expected settings to be an object').message,
+    ]);
   });
 });
 

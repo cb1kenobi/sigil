@@ -212,7 +212,7 @@ describe('sigil build', () => {
       const { err } = await sigil('build', app, '--out', out);
 
       expect(err).toContain('Cannot route the file');
-      expect(err).toContain('c\\x1B]0;T\\x07d: error: Cannot route');
+      expect(err).toContain('c\\x1B]0;T\\x07d: error: [SIGIL_COMMAND_NAME_INVALID] Cannot route');
       // every character a terminal would act on, newline aside
       expect(err.replaceAll('\n', '')).not.toMatch(/\p{Cc}/u);
       expect(err).toContain('\\x1B]0;T\\x07');

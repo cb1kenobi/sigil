@@ -47,6 +47,7 @@ export {
   type ParsedName,
   parseName,
 } from './declaration.js';
+import { diagnostic } from '../../util/diagnostic.js';
 
 /**
  * A module file, which is any of the six extensions a route may have.
@@ -327,7 +328,9 @@ export function indexEntry(dir: string, entries: Dirent[]): string | undefined {
   // somebody edits the file that is not being loaded
   if (found.length > 1) {
     const names = found.map((entry) => `"${entry.name}"`).sort();
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_NAME_TAKEN',
       `Directory "${escapeControls(dir)}" has more than one index module: ${escapeControls(names.join(', '))}`
     );
   }
@@ -416,7 +419,9 @@ export function readPackage(dir: string): PackageRoute | undefined {
   try {
     pkgJson = JSON.parse(json);
   } catch (err) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_MODULE_UNUSABLE',
       `Failed to JSON parse ${escapeControls(pkgFile)}: ${escapeControls(errorMessage(err))}`,
       {
         cause: err,
@@ -452,7 +457,9 @@ export function readPackage(dir: string): PackageRoute | undefined {
   }
 
   if (!entryFile) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_MODULE_UNUSABLE',
       `Command package does not have a valid ${type === 'module' ? 'export' : 'main'}: ${escapeControls(dir)}`
     );
   }
@@ -499,7 +506,9 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
   // two answers to one question, which is what two routes claiming one name and
   // two `index` modules already are
   if (found.length > 1) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMANDS_MANIFEST_INVALID',
       `Directory "${escapeControls(dir)}" has more than one commands manifest: ${found.map((name) => `"${name}"`).join(', ')}`
     );
   }
@@ -508,7 +517,9 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
   const { value } = parseJsonc(readFileSync(file, 'utf-8'), file);
 
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(
+    throw diagnostic(
+      TypeError,
+      'SIGIL_COMMANDS_MANIFEST_INVALID',
       `Expected ${escapeControls(file)} to be an object of commands, keyed by route name`
     );
   }
@@ -519,7 +530,9 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
 
   for (const [name, declared] of Object.entries(value as Record<string, unknown>)) {
     if (!declared || typeof declared !== 'object' || Array.isArray(declared)) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMANDS_MANIFEST_INVALID',
         `Expected "${escapeControls(name)}" in ${escapeControls(file)} to be an object`
       );
     }
@@ -533,19 +546,25 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
     }
 
     if (desc !== undefined && typeof desc !== 'string') {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMANDS_MANIFEST_INVALID',
         `Expected desc for "${escapeControls(name)}" in ${escapeControls(file)} to be a string`
       );
     }
 
     if (hidden !== undefined && typeof hidden !== 'boolean') {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMANDS_MANIFEST_INVALID',
         `Expected hidden for "${escapeControls(name)}" in ${escapeControls(file)} to be a boolean`
       );
     }
 
     if (isDefault !== undefined && typeof isDefault !== 'boolean') {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMANDS_MANIFEST_INVALID',
         `Expected default for "${escapeControls(name)}" in ${escapeControls(file)} to be a boolean`
       );
     }
@@ -555,7 +574,9 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
       aliases !== undefined &&
       (!Array.isArray(aliases) || aliases.some((each) => typeof each !== 'string'))
     ) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMANDS_MANIFEST_INVALID',
         `Expected alias for "${escapeControls(name)}" in ${escapeControls(file)} to be a string or list of strings`
       );
     }
@@ -573,7 +594,7 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
         `for "${escapeControls(name)}" in ${escapeControls(file)}`
       );
       if (message !== undefined) {
-        throw new Error(message);
+        throw diagnostic(Error, 'SIGIL_COMMAND_NAME_INVALID', message);
       }
     }
 
@@ -583,7 +604,9 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
     if (isDefault === true) {
       if (fallback !== undefined) {
         const [a, b] = [fallback, name].sort(byCodeUnit);
-        throw new Error(
+        throw diagnostic(
+          Error,
+          'SIGIL_DEFAULT_COMMAND_CONFLICT',
           `Only one default command is allowed: "${escapeControls(a)}" and "${escapeControls(b)}" are both default in ${escapeControls(file)}`
         );
       }
@@ -796,7 +819,9 @@ function unscoped(name: string): string {
 export function assertRouteName(name: string, source: string): string {
   const problem = routeNameProblem(name);
   if (problem !== undefined) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_NAME_INVALID',
       `Cannot route ${source}: the command name "${escapeControls(name)}" ${problem}. ` +
         "A route is named exactly as its file, directory or package is, with none of a name string's " +
         `syntax, so ${advice(name)}`
@@ -922,7 +947,9 @@ export function packageRouteName(pkg: PackageRoute, dir: string): string | undef
  */
 function assertManifestName(name: unknown, dir: string): asserts name is string | undefined {
   if (name !== undefined && typeof name !== 'string') {
-    throw new TypeError(
+    throw diagnostic(
+      TypeError,
+      'SIGIL_COMMAND_MODULE_UNUSABLE',
       `Cannot route the package "${escapeControls(dir)}": its package.json name is ` +
         `${escapeControls(JSON.stringify(name))}, which is not a string, so remove it to ` +
         'be named by the directory or make it one'
@@ -1027,7 +1054,9 @@ export function resolveRoutes(
       // silently keeping one of them would keep whichever `readdir` handed
       // over second, which is the file system's order deciding which command
       // an app has
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_COMMAND_NAME_TAKEN',
         `Two entries in "${escapeControls(dir)}" both declare a "${escapeControls(route.name)}" command: ` +
           `"${escapeControls(previous)}" and "${escapeControls(entry.name)}"`
       );
