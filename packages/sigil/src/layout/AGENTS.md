@@ -707,6 +707,19 @@ the entry it belongs to.
   can now be wider than it was and push that sibling past the edge, where it used to
   overflow below. Strictly better when the sibling can be pushed, a trade when it cannot.
 
+  **What it moved (SIG-914).** Judged by the SIG-910 measure, `scripts/layout-measure.mjs`
+  from its own branch and not merged into this one, against `main` over the default
+  140,000 layouts: **43 differ, 29 better (139 cells fewer) and 14 worse (92 cells
+  more)**, collisions 456,458 to 456,411, a net of 47 cells. The leaf cells drawn fell
+  from 23,315,991 to 23,313,000, which the measure says to read as such and not as a
+  gain, and was not traced to a cause here. Layout time was +1.7% and -0.3% over two
+  runs, which is noise. The fuzzer's trees do not declare `flex-shrink: 0` on a box
+  around a wrapping column among fixed siblings often, which is the case this fixes, so
+  the sweep says the change does little else and not that it does much; the 14 worse are
+  random trees of a few cells each. Review round 2's own sweep (28,000 layouts, escape
+  and overlap counts) read 200 better against 36 worse by cells outside the parent and
+  21 against 29 by shared cells, and agrees that it is small.
+
   What it does not do: a **wrapping** container (which siblings share a line is
   `wrapIntoLines()`'s answer after the sizes are known), a box that declares a height (it
   does not read the room), a container with no settled height (there is no room), and a
