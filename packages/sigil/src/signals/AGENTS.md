@@ -353,11 +353,17 @@ the entry it belongs to.
     call for one asks the running call as it did before -- from a listener, in a built app,
     its message is printed whole, which is the cost of not widening a public type;
     and an error handed to `previous` that is a different object (`new Error(..., { cause })`)
-    is a different error and has no entry. The same error object handed over under two
-    calls' slots is answered for by the later one. Not covered by `delivering` either way,
-    since `slotOf()` comes first: a synchronous `previous(newError)` still inherits the
-    delivery's. Covered by `test/signals/effect-deferred-previous.test.ts`, a timer, a promise
-    and a listener, with a frozen error and the string limit pinned.
+    is a different error and has no entry; a synchronous `previous(newError)` is still
+    covered, by `delivering`. The slot recorded is `delivering ?? runSlot()`: the effect's
+    captured one, else the call running when the error is handed over, so an effect made
+    outside any call and a reused error object (a module-level singleton) are answered for
+    by the latest delivery that had a call and not by an older one. A delivery with no call
+    anywhere records nothing and leaves an older entry for that object standing, since
+    clearing it would take the answer away from a deferred slot-less `handOver(previous,
+    ...)` of the same error. The same error object handed over under two calls' slots is
+    answered for by the later one. Covered by
+    `test/signals/effect-deferred-previous.test.ts`: a timer, a promise and a listener, a
+    frozen error, an effect made outside any call, a reused error, and the string limit.
 
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and

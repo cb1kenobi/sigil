@@ -151,4 +151,45 @@ describe('a wrapper that calls the previous handler after the delivery', () => {
 
     expect(stderr.join('')).toBe(`Error in effect: ${SECRET}\n`);
   });
+
+  /**
+   * An effect and a handler made before any `main()`, so the effect has no slot of its own,
+   * thrown inside one, and handed on from a listener the test emits on from outside it.
+   */
+  async function outside(thrown: unknown, crashes: 'message' | 'stack') {
+    const later = new EventEmitter();
+    const count = new State(0);
+    let hold!: () => void;
+    const held = new Promise<void>((resolve) => (hold = resolve));
+    const previous = setErrorHandler((error) => {
+      later.once('later', () => previous(error));
+      hold();
+    });
+    const stop = effect(() => {
+      if (count.get() > 0) {
+        throw thrown;
+      }
+    });
+    await main({ argv: ['go'], schema: app(() => count.set(1), crashes) });
+    await held;
+    later.emit('later');
+    stop();
+  }
+
+  it('should keep the running call for an effect made outside any call', async () => {
+    await outside(new TypeError(SECRET), 'message');
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should answer a reused error for the latest call and not an earlier one', async () => {
+    const shared = new TypeError(SECRET);
+    await outside(shared, 'stack');
+    stderr.length = 0;
+    // a second wrapper would be wrapped around the first, which is another test
+    setErrorHandler(undefined);
+    await outside(shared, 'message');
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
 });

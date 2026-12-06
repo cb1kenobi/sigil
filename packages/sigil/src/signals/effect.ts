@@ -108,6 +108,10 @@ export interface Effects {
    * A handler that throws is skipped, and the default report writes both its
    * throw and the error it was given.
    *
+   * The handler that was in place can be wrapped and called later, from a timer, a
+   * promise or a listener, and still prints what the `main()` call the error came from
+   * says (SIG-931) -- for an error that is an object, handed on as it was given.
+   *
    * @param next - The handler, or `undefined` for the default.
    * @returns The handler that was in place.
    */
@@ -309,9 +313,13 @@ export function handOver(
   // a call with no slot of its own is one a wrapper made from inside a delivery, and it
   // inherits that delivery's answer rather than clearing it
   delivering = slot ?? outer;
-  if (delivering && isObject(error)) {
+  // the running call's when the source had none: a wrapper that calls the previous
+  // handler later has no call to ask from a listener, and a stale answer from an earlier
+  // delivery of the same object must not outlast this one
+  const recorded = delivering ?? runSlot();
+  if (recorded && isObject(error)) {
     // so that a wrapper calling the previous handler after this returns keeps it too
-    slots.set(error, delivering);
+    slots.set(error, recorded);
   }
   try {
     handler(error);
