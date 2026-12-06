@@ -1034,9 +1034,9 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // the line does not stretch is as short as it is placed, which is the size its
       // content gave it and not how short it could be made (SIG-911)
       crossMin += largest(line, axis, (item) =>
-        stretchesCross(item, axis, style.alignItems)
-          ? outerMinCross(item, axis)
-          : outerCross(item, axis)
+        heldAtOwnCross(item, axis, style.alignItems)
+          ? outerCross(item, axis)
+          : outerMinCross(item, axis)
       );
     }
 
@@ -2524,6 +2524,24 @@ function alignToJustify(align: Style['alignContent'], axis: Axis): Style['justif
 function stretchesCross(item: Item, axis: Axis, containerAlign: Style['alignItems']): boolean {
   const align = item.style.alignSelf === 'auto' ? containerAlign : item.style.alignSelf;
   return align === 'stretch' && !crossIsDeclared(item, axis);
+}
+
+/**
+ * Whether an item is placed at a cross size of its own, however far its line is
+ * squeezed, which is what a container's minimum has to count it at (SIG-911).
+ *
+ * That is every item the line does not stretch, except one whose cross size is a
+ * percentage: that is read against the line's final size and so follows it down,
+ * where the measure only ever sees it as `auto`.
+ *
+ * @param item - The item.
+ * @param axis - Which way the main axis runs.
+ * @param containerAlign - The container's `align-items`.
+ * @returns Whether the item keeps its size when the line is squeezed.
+ */
+function heldAtOwnCross(item: Item, axis: Axis, containerAlign: Style['alignItems']): boolean {
+  const length = axis.column ? item.style.width : item.style.height;
+  return length.type !== 'percent' && !stretchesCross(item, axis, containerAlign);
 }
 
 /** Whether an item's cross size was asked for rather than derived. */

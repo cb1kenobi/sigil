@@ -1,5 +1,5 @@
 import { layoutTree } from '../../src/layout/index.js';
-import { box, boxes, engine, text } from './helpers.js';
+import { box, engine, text } from './helpers.js';
 import { tally } from './measure.js';
 import { describe, expect, it } from 'vitest';
 
@@ -71,13 +71,12 @@ describe('a row that does not stretch its child (SIG-911)', () => {
   it('should still be squeezed to what a stretched child can be made', () => {
     // the guard for what stays: a child the row stretches takes the row's height,
     // so the row can be as short as that child can be made
-    const { result, tops } = around(box({ 'flex-direction': 'row' }, stack()), 2);
+    const { tops } = around(box({ 'flex-direction': 'row' }, stack()), 2);
 
     expect(tops).toEqual([
       [0, 1],
       [1, 1],
     ]);
-    expect(boxes(result)).toBeDefined();
   });
 
   it('should be as tall as the line it is on, for every line of a wrapping row', () => {
@@ -91,5 +90,28 @@ describe('a row that does not stretch its child (SIG-911)', () => {
     );
 
     expect(tops[0]).toEqual([0, 6]);
+  });
+
+  it('should still be squeezed around a child whose height is a percentage of the row', () => {
+    // a percentage is read against the height the row ends up at, so it follows the
+    // row down where a number of cells does not: holding the row open at what it
+    // measured as would push the box after it off the screen for nothing
+    const { tops } = around(box({ 'flex-direction': 'row' }, stack({ height: '100%' })), 2);
+
+    expect(tops).toEqual([
+      [0, 1],
+      [1, 1],
+    ]);
+  });
+
+  it('should leave a row its own max-height no matter what the child is, as min beats max', () => {
+    // the automatic minimum is not capped by a max-height (SIG-896), and a child the
+    // row does not stretch is its content's size: the row is as tall as the child
+    const { tops } = around(
+      box({ 'align-items': 'flex-start', 'flex-direction': 'row', 'max-height': '1' }, stack()),
+      10
+    );
+
+    expect(tops[0]).toEqual([0, 3]);
   });
 });

@@ -98,19 +98,20 @@ async function load(root) {
  * @returns Collisions, `-1` where the engine threw, the cells the leaves take, and the milliseconds.
  */
 function lay(engine, { height, spec, width }) {
-  let tree;
-  let started;
+  let result;
   let ms;
   try {
-    tree = engine.build(spec);
-    started = performance.now();
-    const result = engine.layoutTree(tree, { height, width });
+    const tree = engine.build(spec);
+    const started = performance.now();
+    result = engine.layoutTree(tree, { height, width });
     ms = performance.now() - started;
-    const done = tally(result, engine);
-    return { collisions: done.collisions, content: done.content, ms };
   } catch {
+    // an engine that threw is a layout left out; a throw in the measure below is
+    // this script's own fault and is let through rather than reported as that
     return { collisions: -1, content: 0, ms: 0 };
   }
+  const done = tally(result, engine);
+  return { collisions: done.collisions, content: done.content, ms };
 }
 
 /**
@@ -212,7 +213,7 @@ async function main() {
   }
   console.log(
     `  time       ${(before.ms / 1000).toFixed(2)}s -> ${(after.ms / 1000).toFixed(2)}s ` +
-      `(${(((after.ms - before.ms) / before.ms) * 100).toFixed(1)}%)`
+      `(${before.ms === 0 ? 0 : (((after.ms - before.ms) / before.ms) * 100).toFixed(1)}%)`
   );
 
   let shown = 0;
