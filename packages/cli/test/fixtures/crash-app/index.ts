@@ -15,7 +15,13 @@ import { EventEmitter } from 'node:events';
 if (process.env.LISTENER) {
   const emitter = new EventEmitter();
   Object.assign(globalThis, { crashAppEmitter: emitter });
-  setTimeout(() => emitter.emit('data'), 200);
+  // once the command has a listener, however long the app took to get that far
+  const poll = setInterval(() => {
+    if (emitter.listenerCount('data') > 0) {
+      clearInterval(poll);
+      emitter.emit('data');
+    }
+  }, 20);
 }
 
 const schema: Schema = {

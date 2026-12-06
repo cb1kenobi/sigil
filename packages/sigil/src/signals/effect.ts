@@ -307,6 +307,15 @@ let flushesRunning = 0;
 let flushChain = 0;
 
 /**
+ * The slot of the effect body running right now, for an effect made inside it.
+ *
+ * A parent that re-runs from an event listener re-creates its children in the
+ * emitter's context, where the call's slot is gone, so a child takes its parent's
+ * (SIG-906). Set around a body and put back after it.
+ */
+let bodySlot: RunSlot | undefined;
+
+/**
  * Builds an independent set of effects.
  *
  * @returns The effect scope.
@@ -567,7 +576,7 @@ export function createEffects(): Effects {
     // clean them up
     const children: Owner = new Set();
     const parent = currentOwner;
-    const slot = runSlot();
+    const slot = runSlot() ?? bodySlot;
 
     /**
      * Disposes the children and runs the pending cleanup.
@@ -637,12 +646,15 @@ export function createEffects(): Effects {
         }
         runCleanups((error) => deliver(error, slot));
         const outer = currentOwner;
+        const outerSlot = bodySlot;
         currentOwner = children;
+        bodySlot = slot;
         bodies++;
         try {
           cleanup = asCleanup(fn());
         } finally {
           currentOwner = outer;
+          bodySlot = outerSlot;
           bodies--;
           // the body may have disposed this very effect, and `dispose()` cut
           // the edges of a computed that was still running: every read the

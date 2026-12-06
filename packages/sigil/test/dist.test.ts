@@ -483,7 +483,7 @@ describe('what importing the package costs', () => {
   });
 
   it('should keep the signals entry off the output module, and off node:fs', () => {
-    // SIG-905: the default effect error handler asks the running call's slot what a
+    // SIG-905: the default effect error handler asks a `main()` call's slot what a
     // crash prints, and it asks through the leaf that holds the slot's key -- not
     // through `output.ts`, which would put `node:fs` and the write helpers in an
     // entry that has nothing to write but one line

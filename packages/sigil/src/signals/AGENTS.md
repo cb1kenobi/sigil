@@ -238,8 +238,8 @@ the entry it belongs to.
   (SIG-683): `report()` is where a prompt's `onError` runs with nothing to catch it.
   The input router's `failed()` imports it from `effect.js` directly, since it is
   not a registry component and sits below the renderer (SIG-693).
-- **The default report prints a crash as `crashes` says, by asking the running
-  `main()` call (SIG-905).** `main()` and `runApp()` printed a built app's crash as
+- **The default report prints a crash as `crashes` says, by asking the `main()`
+  call's slot (SIG-905, SIG-906).** `main()` and `runApp()` printed a built app's crash as
   one generic line, and the default report printed `${what}: ${message}` whether
   the app was built or not -- so an effect outside `runApp()` that threw showed an
   end user the author's message, and since SIG-534 its `[SIGIL_...]` code and a
@@ -280,8 +280,11 @@ the entry it belongs to.
     it to the report, which asks that slot: `crashLine(error, slot.crashes)`. It is
     the slot **object** and not what it said, so `crashes` is still read when the
     error arrives and a nested call that says otherwise is answered for by its own
-    slot, which it inherits from when it says nothing. An effect created outside any
-    call has no slot and asks the running one when it errors, as before; one created
+    slot, which it inherits from when it says nothing. An effect made inside another
+    effect's body takes its parent's when the call's is gone, so a parent that re-runs
+    from a listener does not hand its children none. An effect created outside any
+    call, and not inside one that has a slot, has none and asks the running call when
+    it errors, as before -- which includes one first created inside a listener; one created
     in a call that has finished prints what that call said, which is the app's own
     answer and is right for a long-lived effect. The scope's own errors -- an
     unsettled flush -- belong to no effect and ask the running call. What this costs
@@ -289,7 +292,10 @@ the entry it belongs to.
     8 modules and 12,388 B as of SIG-906, 865 B of it the two leaves the escape
     uses; the ceiling row in `dist.test.ts` had said 9,268 since SIG-635 and says
     12,388 now. `handOver()` and `reportBoth()` take the slot as an optional last argument,
-    for the renderer's own fallbacks to pass when they have one; none does today.
+    for the renderer's own fallbacks to pass when they have one; none does today, so
+    `Error in frame`, `Error in input` and `Error in prompt` still ask the running call, and
+    from a stdin listener print the whole message. So does a handler that wraps what
+    `setErrorHandler()` returned, which is the module's slotless `report`. Narrowed, not fixed.
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and
     the slot is deliberately not filled from it. So a built app whose `settings` is

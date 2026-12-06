@@ -275,6 +275,60 @@ describe('an effect flushed from an event listener, which the call has left behi
     expect(stderr.join('')).toBe(`Error in effect: ${SECRET}\n`);
   });
 
+  it('should print the generic line for an effect its parent made when the parent re-ran', async () => {
+    const emitter = new EventEmitter();
+    const regen = new State(0);
+    const boom = new State(0);
+    await main({
+      argv: ['go'],
+      schema: app(
+        () => {
+          effect(() => {
+            regen.get();
+            effect(() => {
+              if (boom.get() > 0) {
+                throw new TypeError(SECRET);
+              }
+            });
+          });
+          emitter.on('data', () => regen.set(1));
+          emitter.on('boom', () => boom.set(1));
+        },
+        { crashes: 'message' }
+      ),
+    });
+    emitter.emit('data');
+    await settle();
+    emitter.emit('boom');
+    await settle();
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the generic line for a cleanup that threw on a re-run', async () => {
+    const emitter = new EventEmitter();
+    await main({
+      argv: ['go'],
+      schema: app(
+        () => {
+          const count = new State(0);
+          effect(() => {
+            count.get();
+            return () => {
+              throw new TypeError(SECRET);
+            };
+          });
+          emitter.on('data', () => count.set(1));
+        },
+        { crashes: 'message' }
+      ),
+    });
+    emitter.emit('data');
+    await settle();
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
   it('should print the generic line for a handler that threw as well', async () => {
     const emitter = new EventEmitter();
     await main({
