@@ -19,7 +19,7 @@ import {
   type Key,
 } from '../input/index.js';
 import { isAbort } from '../input/index.js';
-import { handOver } from '../renderer/index.js';
+import { captureSlot, handOver } from '../renderer/index.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { TOKEN_ROLE } from '../theme/index.js';
 import {
@@ -729,12 +729,18 @@ interface Handlers<T> {
  *
  * @param opts - What the caller handed in.
  * @param error - What was thrown.
+ * @param slot - The `main()` call's slot the prompt was made in, which `handOver()`'s
+ * fallback asks what a built app prints for a crash: this runs from a stdin listener,
+ * which has lost the call's async context (SIG-918).
  */
-function lateError(opts: PromptOptions, error: unknown): void {
+function lateError(opts: PromptOptions, error: unknown, slot: Slot): void {
   if (opts.onError !== undefined) {
-    handOver(opts.onError, error, 'Error in prompt');
+    handOver(opts.onError, error, 'Error in prompt', slot);
   }
 }
+
+/** What `captureSlot()` answers, spelled so that an ejected copy names no internal module. */
+type Slot = ReturnType<typeof captureSlot>;
 
 /**
  * Runs one step of giving a prompt up, and keeps what it throws from the
@@ -754,12 +760,13 @@ function lateError(opts: PromptOptions, error: unknown): void {
  *
  * @param opts - What the caller handed in.
  * @param step - What to run.
+ * @param slot - The call's slot, for `lateError()`.
  */
-function release(opts: PromptOptions, step: (() => void) | undefined): void {
+function release(opts: PromptOptions, step: (() => void) | undefined, slot: Slot): void {
   try {
     step?.();
   } catch (error) {
-    lateError(opts, error);
+    lateError(opts, error, slot);
   }
 }
 
@@ -783,6 +790,8 @@ function release(opts: PromptOptions, step: (() => void) | undefined): void {
  * @returns The answer.
  */
 function run<T>(opts: PromptOptions, make: () => Handlers<T>): Promise<T> {
+  // taken here, in the call: what a late error writes runs from a stdin listener (SIG-918)
+  const slot = captureSlot();
   const terminal = opts.terminal ?? defaultTerminal;
   const stdin = opts.stdin ?? (terminal.stdin as InputStream | undefined);
 
@@ -814,8 +823,8 @@ function run<T>(opts: PromptOptions, make: () => Handlers<T>): Promise<T> {
       const input = stopInput;
       stopListening = undefined;
       stopInput = undefined;
-      release(opts, listening);
-      release(opts, input);
+      release(opts, listening, slot);
+      release(opts, input, slot);
     }
 
     function fail(error: unknown): void {
@@ -824,7 +833,7 @@ function run<T>(opts: PromptOptions, make: () => Handlers<T>): Promise<T> {
       }
       settled = true;
       detach();
-      release(opts, () => mounted?.stop());
+      release(opts, () => mounted?.stop(), slot);
       reject(error);
     }
 
@@ -847,7 +856,7 @@ function run<T>(opts: PromptOptions, make: () => Handlers<T>): Promise<T> {
      */
     function report(error: unknown): void {
       if (settled) {
-        lateError(opts, error);
+        lateError(opts, error, slot);
         return;
       }
       fail(error);
@@ -877,7 +886,7 @@ function run<T>(opts: PromptOptions, make: () => Handlers<T>): Promise<T> {
       } finally {
         // guarded for the same reason `detach()` is: a `finally` that throws
         // before `resolve()` is the hang this is written to prevent
-        release(opts, () => mounted?.done());
+        release(opts, () => mounted?.done(), slot);
         resolve(value);
       }
     }
@@ -3510,6 +3519,8 @@ function runLine<T>(
   first: LineForm<T> | (() => LineForm<T> | Promise<LineForm<T>>),
   lead: readonly string[] = []
 ): Promise<T> {
+  // taken here, in the call: what a late error writes runs from a stdin listener (SIG-918)
+  const slot = captureSlot();
   const terminal = opts.terminal ?? defaultTerminal;
   const stdin = opts.stdin ?? (terminal.stdin as InputStream | undefined);
 
@@ -3556,7 +3567,7 @@ function runLine<T>(
       settled = true;
       // a router that cannot be given back is reported and not raised, so what
       // settled the prompt still reaches the caller (SIG-692)
-      release(opts, stop);
+      release(opts, stop, slot);
     }
 
     function fail(error: unknown): void {
@@ -3567,7 +3578,7 @@ function runLine<T>(
       // what was written stays where it is, the question and whatever was typed
       // after it, and the next output starts under it: taking nothing back is the
       // whole of this form, and it holds for a cancel as much as for an answer
-      release(opts, () => write(NEWLINE));
+      release(opts, () => write(NEWLINE), slot);
       reject(error);
     }
 
@@ -3586,7 +3597,7 @@ function runLine<T>(
      */
     function report(error: unknown): void {
       if (settled) {
-        lateError(opts, error);
+        lateError(opts, error, slot);
         return;
       }
       fail(error);
@@ -3667,7 +3678,7 @@ function runLine<T>(
       }
       end();
       // the answer is the answer whatever the last line does (SIG-692)
-      release(opts, read.said ? () => sayLine(read.said!) : undefined);
+      release(opts, read.said ? () => sayLine(read.said!) : undefined, slot);
       resolve(read.value);
     }
 
@@ -3843,7 +3854,7 @@ function runLine<T>(
       if (settled) {
         // it ended the prompt and then threw: the prompt has its outcome, and
         // the throw is a late one (SIG-700)
-        lateError(opts, error);
+        lateError(opts, error, slot);
         return;
       }
       // nothing has been written yet, so there is nothing to finish the line of
@@ -3860,7 +3871,7 @@ function runLine<T>(
       // rejection is one nobody catches: it is the loader's, late, so `onError`
       // hears it and the prompt's own outcome stands
       if (ready instanceof Promise) {
-        ready.catch((error: unknown) => lateError(opts, error));
+        ready.catch((error: unknown) => lateError(opts, error, slot));
       }
       return;
     }

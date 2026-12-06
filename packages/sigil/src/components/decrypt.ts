@@ -35,6 +35,7 @@ import { box, cellStyle, type Element, type RawPaint, toDisplayText } from '../e
 import {
   createEffect,
   getOwner,
+  captureSlot,
   handOver,
   onCleanup,
   timed,
@@ -1352,6 +1353,8 @@ export function createDecrypt(opts: DecryptOptions = {}): Decrypt {
    */
   function begin(): Promise<void> {
     const mine = ++run;
+    // taken here, where `start()` runs in the call, for a report written from a listener (SIG-918)
+    const slot = captureSlot();
     let resolveOut!: () => void;
     let rejectOut!: (reason: unknown) => void;
     const out = new Heard((resolve, reject) => {
@@ -1381,7 +1384,8 @@ export function createDecrypt(opts: DecryptOptions = {}): Decrypt {
                   throw thrown;
                 },
                 each,
-                'Error in decrypt'
+                'Error in decrypt',
+                slot
               );
             } catch {
               // a stderr that throws is gone, and there is nowhere left to say
