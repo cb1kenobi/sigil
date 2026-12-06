@@ -1286,6 +1286,55 @@ the entry it belongs to.
   `MeasureAt` literal per call is left for the same reason the cache now keeps
   it: it is the record of what was asked.
 
+- **What SIG-900 allocated, and what it bought, were two different things (SIG-921).**
+  SIG-900's merge added about 0.8 MB to every frame of the system monitor's stress
+  workload: `total_allocated_bytes` p50 over 300 frames was 8.25 to 8.28 MB at
+  `e0cbbd5b` and 9.02 to 9.05 at `e25baa74`, and it stayed there. None of what it
+  buys needed the allocation, and all of it came out with every layout unchanged --
+  `layout-measure.mjs` over its 140,000 layouts finds 0 that differ from `49e7c05d`, and
+  9,726 that differ from the same tree with `e0cbbd5b`'s engine, so the comparison can
+  fail. Measured by interleaving builds on node 26.10.0 (nine rounds of `e0cbbd5b`,
+  `49e7c05d` and this, medians): 8.27 MB, 9.18 MB, 8.44 MB, so 0.74 MB of the 0.91
+  came out. At `8c260977`, before SIG-911, SIG-912 and SIG-914 landed, it was 8.26,
+  9.02 and 8.31, which is 0.71 of 0.76 and 50 KB left over: the 0.17 MB left now,
+  0.12 more, is what those three added (the room a wrapping column among siblings is
+  handed, a margin read in `layoutOutOfFlow()`, the row minimum), which the same
+  profile cannot separate from noise below about 0.1 MB. Two of their allocations are
+  the patterns below and are fixed here: `makeItem()`'s literal wrote `room` on every
+  item (0.08 MB) and the row minimum's `largest()` took a closure per line, which is
+  `largestMinCross()` now. The spread of the nine rounds is 70 to 90 KB for each
+  build. No time is claimed: on a loaded machine it is not measurable. The heap profiler (`HeapProfiler.startSampling`, with objects collected
+  by minor GC included, over an unminified build of each) is what attributed it, and
+  the figures for the steps are the profiler's attribution, one after another rather than
+  separate trials, and add to a little more than the measured 0.71:
+
+  - **`placed` and `room` are left off a `MeasureAt` that does not have them**, which
+    is about 0.19 MB of the 0.8, the last step. The measure builds one of these
+    for most nodes, and the literals at four call sites each carried `placed: false`,
+    while the spread that strips a height off a node that does not read one wrote
+    `placed: false, room: undefined` onto a copy of every one of them. Isolated: the
+    optional literals with that spread restored to seven fields is +0.15 MB, so it is
+    the spread and not the field count of the literals that costs. Why a seven-field
+    spread allocates so much more than a one-field one was not established and is not
+    needed: the `at` is kept in the cache for the pass. `placed` is compared as
+    `!a === !b` so that absent and `false` are one question, and the spread names the
+    two only where `asked` has one to clear.
+  - **`readsHeight()` and `holdsWrappingColumn()` keep nothing for a node with no
+    children**, about 0.38 MB, the first step. They were a `WeakMap` entry for every node,
+    so for every text and every box around nothing, and the answer for those is the
+    style read and nothing to remember. Only a node with children, whose answer is a walk, is remembered, so
+    the walk is still taken once per node. The `.some()` closures (and the `?? []`
+    behind them) are loops now.
+  - **The first-pass lists of what each item found across are built only where they
+    are read**, which is a column with a height that has a wrapping column beneath it
+    (`recount`). Every other container built two arrays and dropped them, which is
+    about 0.21 MB. `anyHoldsWrappingColumn()` is a loop for the closure `.some()` made.
+
+  `remeasureLine`'s column branch only runs where an item holds a wrapping column, so it
+  does not run on this screen, and the profile's figure for it moved between runs. The stress screen has no wrapping column,
+  so what SIG-900 added here was the cost of asking, never the cost of an answer; a
+  screen that does have one still pays for the recount, which is what it is for.
+
 - **A flex factor that sums to less than one hands out that fraction of the free
   space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone
   child of a twenty-wide row is ten, as CSS §9.7 has it, where the engine gave it
