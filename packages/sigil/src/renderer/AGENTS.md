@@ -2309,7 +2309,7 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   string charts, so a change to `barChart()`, `lineChart()` and the rest moves Ink's
   and OpenTUI's figures with no change to either. They did: the four charts alone
   allocated 8.8 MiB a frame at `8ef43a29` (SIG-290's merge) and allocate 5.4 MiB now,
-  and that is almost all of OpenTUI's 5.6 MiB, whose own part is about 0.2. OpenTUI at
+  and that is almost all of OpenTUI's 5.6 MiB, whose own part is about 0.2 by subtraction (0.3 to 0.4, measured, below). OpenTUI at
   SIG-290 allocated 9.0 MiB, and the same script over `8ef43a29`'s `dist/` reproduces
   exactly that, 9.0 MiB and 16,356 B, so the method repeats and the drop is the charts'.
   The CLI renderer's bytes moved from 16,356 to 16,376 for the same reason, the chart
@@ -2329,7 +2329,7 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   frame in each. SIG-290's Ink figures were right for the Ink it had; a re-run today
   is on 0.3.2, so the install line takes `@alcalzone/ansi-tokenize@0.3.2` beside the
   other three to hold it. React's development build, which `NODE_ENV` unset selects, was
-  the other lead, and it is 1.5 MiB (13.6 against 15.2) and not 22.9. The scripts
+  the other lead, and it is 1.5 to 1.6 MiB (13.6 against 15.2) and not 22.9. The scripts
   never switched it off, in SIG-290 or since, so it is in both.
 
   **Pinning the charts leaves the frameworks, and it moves the conclusion (SIG-927).**
@@ -2338,23 +2338,24 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   sigil's charts does is in a frame, and the strings are the same text. Run over
   `8ef43a29`'s `dist/` and over the current one, Ink is 10.0 MiB and OpenTUI 0.3 to
   0.4 both times, with the charts drawn live or read back from a file written once, so
-  a re-run compares the frameworks and not sigil's charts. Three rounds with the
-  unpinned scripts in each, on a quiet machine (load 4.7 to 8.9), the stress frame at
-  3.21 to 3.36 ms and 8.7 to 8.8 MiB beside them:
+  a re-run compares the frameworks and not sigil's charts. Two sets of three rounds with the
+  unpinned scripts in each (the first on a quiet machine at load 5, the second with
+  the load falling from 56), the stress frame at 3.21 to 3.36 ms and 8.7 to 8.8 MiB beside
+  them in five of the six, and 6.54 in the one that started at load 56:
 
-  | frame p50 and allocation    | charts drawn in the frame  | charts pinned             |
-  | --------------------------- | -------------------------- | ------------------------- |
-  | Ink                         | 7.46 to 9.04 ms, 15.1 MiB  | 5.10 to 6.01 ms, 10.0 MiB |
-  | Ink, `incrementalRendering` | 9.56 to 10.10 ms, 20.4 MiB | 7.28 to 7.92 ms, 15.3 MiB |
-  | OpenTUI, test renderer      | 2.80 to 3.10 ms, 5.5 MiB   | 0.72 to 0.74 ms, 0.4 MiB  |
-  | OpenTUI, CLI renderer       | 2.72 to 2.99 ms, 5.5 MiB   | 1.83 to 1.86 ms, 0.4 MiB  |
+  | frame p50 and allocation    | charts drawn in the frame          | charts pinned                     |
+  | --------------------------- | ---------------------------------- | --------------------------------- |
+  | Ink                         | 7.38 to 9.04 ms, 15.1 to 15.2 MiB  | 5.07 to 6.01 ms, 10.0 MiB         |
+  | Ink, `incrementalRendering` | 9.41 to 10.10 ms, 20.4 to 20.5 MiB | 7.20 to 7.92 ms, 15.2 to 15.3 MiB |
+  | OpenTUI, test renderer      | 2.76 to 3.10 ms, 5.5 to 5.6 MiB    | 0.72 to 0.74 ms, 0.3 to 0.4 MiB   |
+  | OpenTUI, CLI renderer       | 2.69 to 2.99 ms, 5.5 to 5.6 MiB    | 1.83 to 1.86 ms, 0.3 to 0.4 MiB   |
 
-  The bytes did not move, 15,955, 11,265 and 16,376. So the charts were 5.1 of
-  OpenTUI's 5.5 MiB, about nine tenths, and about 2.2 of its test renderer's 2.9 ms;
-  for Ink they were 5.2 MiB and about 2.5 ms. What that does to SIG-923's conclusion is
+  The bytes did not move, 15,955, 11,265 and 16,376. So the charts were about 5.2 of
+  OpenTUI's 5.5 to 5.6 MiB, nine tenths, and 2.0 to 2.3 of its test renderer's 2.8 to 3.0
+  ms; for Ink they were 5.2 MiB and 2.3 to 2.5 ms. What that does to SIG-923's conclusion is
   the part worth reading twice. Paired within a round, the stress frame is 1.5 to 1.8
-  times faster than Ink, as before, and allocates 87% of what Ink's does where it was
-  57%; but against OpenTUI's test renderer it is **4.3 to 4.7 times slower** where
+  times faster than Ink, where it was 2.2 to 2.8 times with the charts in Ink's frame (SIG-923's
+  median was about 2), and allocates 87% of what Ink's does where it was 57%; but against OpenTUI's test renderer it is **4.3 to 4.7 times slower** where
   SIG-923 had it about 1.3 times, and against the CLI renderer about 1.8 times. The
   charts were hiding OpenTUI's frame, which is a pool of text renderables rewritten in
   place and a frame whose own cost is 0.7 ms. This is still not a like-for-like frame:
@@ -2367,7 +2368,8 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   as fast at the median, where SIG-290 had them about 20% ahead, and 1.5 to 1.8 times
   with the charts pinned), write about a quarter of its bytes, and allocate a little
   over half as much with the charts in Ink's frame and 87% of it without them. Against
-  OpenTUI they were about level with the charts in the frame, and are not with them out.
+  OpenTUI they were 1.0 to 1.2 times its test renderer's frame with the charts in it
+  (SIG-923's six rounds had a median of 1.3), and are not with them out.
   Two things moved the time ratios, and one is not the frameworks': the stress frame
   fell from 9.75 to 10.31 ms to 3.0 to 7.3 on a busier machine, and Ink's and OpenTUI's
   frames fell too, from 12.53 to 12.95 ms and 5.30 to 5.43 to 7.2 and 2.7 at the

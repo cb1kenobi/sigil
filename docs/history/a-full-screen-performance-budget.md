@@ -758,7 +758,7 @@ empty), so it was not them. The checks, in the order they were made:
   with carets, and the tree installed now is not the one installed on 2026-11-10.
   `npm install --before=2026-11-10T00:00:00Z ink@8.0.0 react@19.3.1 @opentui/core@0.8.3`
   resolves the tree as it stood before SIG-290 merged, and its `package-lock.json` differs
-  from a fresh install's in one line: `@alcalzone/ansi-tokenize` is 0.3.1 and not 0.3.2.
+  from a fresh install's in one package: `@alcalzone/ansi-tokenize` is 0.3.1 and not 0.3.2.
   Ink's own, React's, react-reconciler's (0.34.0) and yoga's (3.2.1) are identical.
   0.3.2 was published on 2026-11-16, five days after SIG-290's merge, and its changelog
   begins "Perf: avoid repeated style allocations and diffs within character runs".
@@ -780,11 +780,14 @@ empty), so it was not them. The checks, in the order they were made:
   The bytes were 15,955 and 11,265 in every row. So SIG-290's Ink figures were right for
   the Ink it installed, 0.3.1 under it; they reproduce to the digit, and the difference
   between the two builds is the charts', as SIG-923 said. The tokenizer
-  is 22.8 MiB a frame in each build and each mode, which is the constant, and about 1.2
-  ms at p50 (7.5 against 9.0 ms over the current `dist/`, unset). A re-run today is on
-  0.3.2, so the install line above wants `@alcalzone/ansi-tokenize@0.3.2` added to it for
-  a figure that holds: Ink pins nothing beneath it, and 0.4.0 (published the same day)
-  is outside its `^0.3.1`.
+  is 22.8 MiB a frame in each build and each mode, which is the constant, and about 1.4 to
+  1.5 ms at p50 (7.5 and 7.6 against 9.0 over the current `dist/`, unset, two runs each; the
+  time moves with the load where the allocation does not). A re-run today is on 0.3.2, so
+  the install line above wants `@alcalzone/ansi-tokenize@0.3.2` added to it for a figure
+  that holds. That holds one package and not the tree: Ink pins nothing beneath it, and
+  every other caret under it can drift the same way, so the surer record of a run is its
+  `package-lock.json`, or an install with `--before` and the date of the run. 0.4.0
+  (published the same day) is outside Ink's `^0.3.1`.
 
 ### The charts pinned
 
@@ -799,7 +802,8 @@ the pre-pass already says everything the file did. `createFeed()` takes the colo
 the framework gets its strings at, 3 for Ink and 0 for OpenTUI as before, and is no
 longer given `drawCharts()`.
 
-The changes to the three scripts. `charts-only.mjs` passes its `level` to
+The changes to the three scripts, hunk headers as `diff -u` printed them and the unchanged lines
+between hunks left out, so it reads as a patch and does not apply as one. `charts-only.mjs` passes its `level` to
 `createFeed()` and is otherwise as it was:
 
 ```diff
@@ -815,7 +819,7 @@ The changes to the three scripts. `charts-only.mjs` passes its `level` to
  /** A reading a frame: the machine moved, the rows sorted by CPU, the history pushed. */
 -export function createFeed() {
 +function createReadings() {
-@@ -87,3 +89,22 @@
+@@ -87,3 +89,25 @@
      p.name,
    ];
  }
@@ -884,38 +888,53 @@ The changes to the three scripts. `charts-only.mjs` passes its `level` to
 +  data.charts.forEach((chart, i) => (chartTexts[i].content = chart));
 ```
 
-Three rounds, each running the sigil stress workload and the monitor, then the four
-scripts as printed above, then the four pinned, in that order, over the current build.
-Load at the start of each round 5.4, 4.7 and 4.9. Frame p50, and what was allocated:
+Two sets of three rounds, each round running the sigil stress workload and the monitor,
+then the four scripts as printed above, then the four pinned, in that order, over the
+current build. Frame p50 in ms, and what was allocated. Set A ran first, with the load at
+the start of its rounds 5.4, 4.7 and 4.9, and with a variant of `common.mjs` that read
+the pinned strings back from a file written once, which the scripts above do not; set B is
+the scripts as printed, after the merge of #882 into this branch and a rebuild, with the
+load at 55.7, 28.5 and 15.6 and falling, the machine being busy with other builds.
 
-| script                  | round 1 | round 2 | round 3 | allocated        |
-| ----------------------- | ------- | ------- | ------- | ---------------- |
-| sigil stress            | 3.36 ms | 3.35    | 3.21    | 8.7 to 8.8 MiB   |
-| sigil monitor           | 2.63 ms | 2.66    | 2.57    | 6.4 MiB          |
-| Ink                     | 7.92 ms | 7.46    | 9.04    | 15.1 to 15.2 MiB |
-| Ink, pinned             | 6.01 ms | 5.10    | 5.63    | 10.0 MiB         |
-| Ink incremental         | 9.92 ms | 9.56    | 10.10   | 20.4 to 20.5 MiB |
-| Ink incremental, pinned | 7.39 ms | 7.28    | 7.92    | 15.3 MiB         |
-| OpenTUI test            | 3.02 ms | 2.80    | 3.10    | 5.5 to 5.6 MiB   |
-| OpenTUI test, pinned    | 0.72 ms | 0.72    | 0.74    | 0.4 MiB          |
-| OpenTUI CLI             | 2.86 ms | 2.72    | 2.99    | 5.5 to 5.6 MiB   |
-| OpenTUI CLI, pinned     | 1.83 ms | 1.84    | 1.86    | 0.4 MiB          |
+| script                  | A1   | A2   | A3    | B1   | B2   | B3   | allocated        |
+| ----------------------- | ---- | ---- | ----- | ---- | ---- | ---- | ---------------- |
+| sigil stress            | 3.36 | 3.35 | 3.21  | 6.54 | 3.26 | 3.26 | 8.7 to 8.8 MiB   |
+| sigil monitor           | 2.63 | 2.66 | 2.57  | 2.89 | 2.57 | 2.57 | 6.4 MiB          |
+| Ink                     | 7.92 | 7.46 | 9.04  | 7.52 | 7.40 | 7.38 | 15.1 to 15.2 MiB |
+| Ink, pinned             | 6.01 | 5.10 | 5.63  | 5.09 | 5.07 | 5.13 | 10.0 MiB         |
+| Ink incremental         | 9.92 | 9.56 | 10.10 | 9.66 | 9.41 | 9.44 | 20.4 to 20.5 MiB |
+| Ink incremental, pinned | 7.39 | 7.28 | 7.92  | 7.34 | 7.20 | 7.33 | 15.2 to 15.3 MiB |
+| OpenTUI test            | 3.02 | 2.80 | 3.10  | 2.84 | 2.76 | 2.78 | 5.5 to 5.6 MiB   |
+| OpenTUI test, pinned    | 0.72 | 0.72 | 0.74  | 0.72 | 0.72 | 0.72 | 0.3 to 0.4 MiB   |
+| OpenTUI CLI             | 2.86 | 2.72 | 2.99  | 2.81 | 2.70 | 2.69 | 5.5 to 5.6 MiB   |
+| OpenTUI CLI, pinned     | 1.83 | 1.84 | 1.86  | 1.85 | 1.83 | 1.84 | 0.3 to 0.4 MiB   |
+
+The 0.3 against 0.4 is the one thing the two sets disagree about, and it is a rounding:
+OpenTUI's pinned frame allocated 0.26 to 0.34 MiB with the scripts as printed, and A's
+variant, which also held the file's strings in memory, read a little higher. The stress
+frame in B1 is 6.54 ms because the load was 56 when it ran, with a p99 of 25 ms, and it
+is left in; the frameworks beside it did not move, which is the argument for pairing
+within a round that SIG-923 made.
 
 The bytes were 15,955, 11,265 and 16,376, the same pinned and not. How much of
-SIG-923's gap to OpenTUI was the charts: 5.1 of OpenTUI's 5.5 MiB, and about 2.2 of
-its test renderer's 2.9 ms, where the CLI renderer, which has a write path of its own
-to pay for, had about 1 ms of it. For Ink they were 5.2 MiB and about 2.5 ms. All of
-that was sigil's string charts and none of it either framework's, and it hid OpenTUI's
-frame: paired within each round the stress frame is 4.3 to 4.7 times OpenTUI's test
-renderer and 1.7 to 1.8 times its CLI renderer, where SIG-923 had 1.0 to 2.3 and a
-median of 1.3 for the test renderer. Against Ink it is 1.5 to 1.8 times faster and
-allocates 87% of what Ink does. The two frames are still not
-alike: sigil's draws the charts as live elements and holds a windowed thousand-row
-table, and the other two are handed strings and a pool of rows.
+SIG-923's gap to OpenTUI was the charts: about 5.2 of OpenTUI's 5.5 to 5.6 MiB, and 2.0 to
+2.3 of its test renderer's 2.8 to 3.0 ms, where the CLI renderer, which has a write path of
+its own to pay for, had about 1 ms of it. For Ink they were 5.2 MiB and 2.3 to 2.5 ms. All
+of that was sigil's string charts and none of it either framework's, and it hid
+OpenTUI's frame: paired within each round (leaving out B1) the stress frame is 4.3 to 4.7
+times OpenTUI's test renderer and 1.7 to 1.8 times its CLI renderer, where SIG-923 had
+1.0 to 2.3 and a median of 1.3 for the test renderer, and 1.0 to 1.2 over these rounds'
+unpinned scripts. Against Ink it is 1.5 to 1.8 times faster pinned, and 2.2 to 2.8
+unpinned, and allocates 87% of what Ink does pinned, where it was 57%. The two frames
+are still not alike: sigil's draws the charts as live elements and holds a windowed
+thousand-row table, and the other two are handed strings and a pool of rows.
 
-The load at the start of the rounds was 4.7 to 5.4 and the controls above ran at 7 to 9,
-so these are a quiet machine's times, and the spread within a row was under 20% but for
-Ink's, which was 7.5 to 9.0 ms unpinned. One control run, Ink pinned over `8ef43a29` with
-the charts drawn live, read a p99 of 49 ms and a p50 of 6.2, against 5.2 to 5.9 in the other
-seven: a stall from something else on the machine, kept because dropping the one
-that looks wrong is how a table comes to look better than its runs.
+`charts-only.mjs`, which draws the four charts alone, prints 0.1 to 0.2 MiB less over
+the pinned `common.mjs` than the 8.8, 8.7, 5.4 and 5.3 recorded above (5.2 to 5.4 on the
+current build, 8.5 and 8.7 on `8ef43a29`'s), from the pre-pass having run the chart code
+first. The figures above are the unpinned ones and are not corrected.
+
+One control run, Ink pinned over `8ef43a29` with the charts drawn live, read a p99 of 49 ms
+and a p50 of 6.2, against 5.2 to 5.9 in the other seven: a stall from something else on the
+machine, kept because dropping the one that looks wrong is how a table comes to look
+better than its runs.
