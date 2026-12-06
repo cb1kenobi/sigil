@@ -1209,12 +1209,14 @@ toolchain's one reader.
   SIG-454's `settingsFor()`. A frame of `stress` resolves 13 to 51 elements now,
   35 at p50, and not 930, so the most the 50 bytes can save is about 1.8 KB of a
   frame of 9.0 MB, 0.02%. Measured on that workload, `total_allocated_bytes` per
-  frame, p50 over 300 frames, twelve interleaved rounds of three builds each on node
-  26.10.0, Apple M5 Pro, with other builders running beside it (a load average of
-  30 to 120): 9,058,044 bytes at the median with the `for...in` loop the SIG-454 entry below describes and 9,045,372 with the
-  reuse, 14.7 KB lower, in 8 of 12 pairs, against runs that differ from one another
-  by 80 to 95 KB (9.01 to 9.12 MB). Against the unchanged build it was 4.3 KB lower
-  in 7 of 12. A difference a tenth of the spread and a coin toss in sign is not one,
+  frame, p50 over 300 frames, twelve interleaved rounds of three builds each (the
+  unchanged code, the `for...in` loop the SIG-454 entry below describes, and that loop
+  with the reuse) on node 26.10.0, Apple M5 Pro, with other builders running beside it
+  (a load average of 30 to 120): medians of 9,058,044 bytes for the loop and 9,045,372
+  for the loop with the reuse, and a paired median of 14.7 KB lower with the reuse, in
+  8 of 12 pairs, against runs that differ from one another by 80 to 95 KB (9.01 to
+  9.12 MB). Against the unchanged build it was 4.3 KB lower (paired median) in 7 of 12.
+  A difference a sixth of the spread or less and a coin toss in sign is not one,
   so the object is kept as it was and the contract is not widened. What the entry
   said would change the answer did not happen: the prop path got cheaper, but the
   resolve still builds a style of about 560 bytes beside the 50.
@@ -1290,7 +1292,7 @@ toolchain's one reader.
   **Measured, and the premise of the ticket had moved.** The ticket was written
   against a frame that restyled about 900 elements. Since SIG-392 it does not: on
   `stress` a frame resolves 18 to 28 elements and changes 11 to 23 (`FrameStats`),
-  the renderer's budget entry still quotes the 900, and a sampling heap profile
+  the renderer's budget entry quoted the 900 until SIG-907, and a sampling heap profile
   of 300 frames puts the whole style layer at about 50 of 2,402 MiB, 2.1% of what
   a frame allocates. So the figure the ticket asked to drop is small by
   construction, and it did drop, by about what the count says it should:
@@ -1335,12 +1337,12 @@ toolchain's one reader.
   sign is noise. The ticket asked for the change if the stress benchmark showed
   the difference, and it does not, so the code is as SIG-454 left it. It is a
   three-line change if a workload that restyles many elements with props, a theme
-  change or a mount, makes it worth having: that is where the 190 bytes is a
-  megabyte.
-  The "18 to 28 resolved and 11 to 23 changed" above is a short sample: over the
-  300 frames of `benchmark.js` it is 13 to 51 resolved (35 at p50) and 11 to 59
-  changed (30), and the frame is 8.6 MiB at `8c260977`, not 8.0, because SIG-900
-  moved it (see the figures in `src/renderer`).
+  change or a mount, makes it worth having: a full restyle of `stress`'s 1,056
+  elements is 0.2 to 0.4 MB of it.
+  The "18 to 28 resolved and 11 to 23 changed" above was not reproduced in SIG-907:
+  over the 300 frames of `benchmark.js` it was 13 to 51 resolved (35 at p50) and 11 to 59
+  changed (30), and the frame was 8.6 MiB at `8c260977` against the 8.0 printed
+  above, because SIG-900 moved it (see the figures in `src/renderer`).
 
 - **The cascade hands back a plain resolved style per element; interning is the
   canvas's business.** That settles the question the ticket left open. A
