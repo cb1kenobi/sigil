@@ -2164,16 +2164,16 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   SIG-392 and SIG-454 each took some of it away, each recorded beside its own
   change.
 
-  | stress, as of SIG-907 | figure                                                           |
-  | --------------------- | ---------------------------------------------------------------- |
-  | frame, p50            | 2.97 to 3.30 ms                                                  |
-  | frame, p99            | 3.98 to 4.92 ms                                                  |
-  | bytes a frame         | 3.9 KiB at p50 and 4.3 KiB at most; 16.3 KiB for the mount       |
-  | allocated a frame     | 8.6 MiB (9.01 to 9.10 MB); the GC is 4 to 5% of the frames' time |
-  | tree                  | 1,056 elements; a frame resolves 13 to 51 and changes 11 to 59   |
-  | style table           | 7 styles after the mount, 7 after 331 readings, no sweep         |
-  | paced at 30           | 29.0 to 29.2 frames a second, event loop 12 to 19% busy          |
-  | paced at 60           | 57.8 to 58.4 frames a second, event loop 22 to 29% busy          |
+  | stress, as of SIG-907 | figure                                                                  |
+  | --------------------- | ----------------------------------------------------------------------- |
+  | frame, p50            | 2.97 to 3.30 ms                                                         |
+  | frame, p99            | 3.98 to 4.92 ms                                                         |
+  | bytes a frame         | 3.9 KiB at p50 and 4.3 KiB at most; 16.3 KiB for the mount              |
+  | allocated a frame     | 8.6 MiB (9.01 to 9.10 MB); the GC is 4 to 5% of the frames' time        |
+  | tree                  | 1,047 to 1,071 elements; a frame resolves 13 to 51 and changes 11 to 59 |
+  | style table           | 7 styles after the mount, 7 after 331 readings, no sweep                |
+  | paced at 30           | 29.0 to 29.2 frames a second, event loop 12 to 19% busy                 |
+  | paced at 60           | 57.8 to 58.4 frames a second, event loop 22 to 29% busy                 |
 
   **The tree row is a distribution and not one number.** `benchmark.js` prints the
   last frame's `FrameStats`, which is 13 resolved and 17 changed and is not typical.
@@ -2249,8 +2249,9 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   that is not a regression this ceiling can see. The table alone is held to 60
   (SIG-378). The ticket also called the test's element count of 1,059 stale against
   the tree's 1,056, and it is left at 1,059: the tree is 1,056 in the benchmark's last
-  frame and between 1,043 and 1,059 over the test's frames, so 1,059 is what the test
-  measures.
+  frame, 1,047 to 1,071 over its 300 measured frames (the table's row) and 1,043 to 1,059
+  over the test's 60, so 1,059 is what the test measures. The table said 1,056, which is
+  one frame of the range and not the range (SIG-927).
 
   **There is no time ceiling.** The suite runs its projects in parallel, CI runs on
   nine machines slower than this one, and the layout fuzzer already times out only
@@ -2311,29 +2312,71 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   and that is almost all of OpenTUI's 5.6 MiB, whose own part is about 0.2. OpenTUI at
   SIG-290 allocated 9.0 MiB, and the same script over `8ef43a29`'s `dist/` reproduces
   exactly that, 9.0 MiB and 16,356 B, so the method repeats and the drop is the charts'.
-  Ink does not repeat: 41.4 MiB was SIG-290's and the same script over the same
-  `dist/` gave 18.5 MiB here, with its bytes exactly as they were (15,955 B and 11,265
-  B). Both Ink figures differ by about 3.3 MiB between the two builds, which is the
-  charts' share, so Ink's own part is about 9.7 to 10 MiB either way and SIG-290's
-  41.4 is not explained. Its gap to this run is 22.9 MiB for Ink and 22.7 to 22.9 for
-  Ink incremental, the same amount in both modes, which reads as one fixed cost in
-  that run and not as a ratio. Nothing here knows what it was (React's development
-  build, which the script never switches off, is a candidate nobody ran), and the old table is not used. The CLI
-  renderer's bytes moved from 16,356 to 16,376 for the same reason, the chart text. So
-  the stress frame, at 8.6 MiB, allocates more than OpenTUI, whose frame holds sigil's
-  chart strings and not much else, and about 57% of Ink's.
+  The CLI renderer's bytes moved from 16,356 to 16,376 for the same reason, the chart
+  text.
+
+  **SIG-290's 41.4 MiB for Ink was a dependency of Ink's, and not Ink or the charts
+  (SIG-926).** The same script over the same `dist/` gave 18.5 MiB in SIG-923, with
+  Ink's bytes exactly as they were, and the gap was the same 22.9 MiB in both of Ink's
+  modes. Ink 8.0.0 and React 19.3.1 pin nothing below them: Ink asks for
+  `@alcalzone/ansi-tokenize` as `^0.3.1`, and 0.3.2 was published on 2026-11-16, five days
+  after SIG-290 merged ("avoid repeated style allocations and diffs within character
+  runs"). `npm install --before=2026-11-10` gave the tree SIG-290 had and differed from a
+  fresh one in that package alone, and installing 0.3.1 beside a fresh Ink reproduces
+  SIG-290 to the digit: over `8ef43a29`'s `dist/` Ink is 41.3 to 41.4 MiB and
+  incremental 46.6 to 46.7, where 0.3.2 gives 18.5 and 23.8 to 23.9. Over today's `dist/`
+  it is 38.0 against 15.1 to 15.2, and 43.2 against 20.4, so the tokenizer is 22.8 MiB a
+  frame in each. SIG-290's Ink figures were right for the Ink it had; a re-run today
+  is on 0.3.2, so the install line takes `@alcalzone/ansi-tokenize@0.3.2` beside the
+  other three to hold it. React's development build, which `NODE_ENV` unset selects, was
+  the other lead, and it is 1.5 MiB (13.6 against 15.2) and not 22.9. The scripts
+  never switched it off, in SIG-290 or since, so it is in both.
+
+  **Pinning the charts leaves the frameworks, and it moves the conclusion (SIG-927).**
+  The scripts now draw each frame's four charts once, before anything is timed, from
+  a machine of their own, and the frame writes those strings in; nothing a build of
+  sigil's charts does is in a frame, and the strings are the same text. Run over
+  `8ef43a29`'s `dist/` and over the current one, Ink is 10.0 MiB and OpenTUI 0.3 to
+  0.4 both times, with the charts drawn live or read back from a file written once, so
+  a re-run compares the frameworks and not sigil's charts. Three rounds with the
+  unpinned scripts in each, on a quiet machine (load 4.7 to 8.9), the stress frame at
+  3.21 to 3.36 ms and 8.7 to 8.8 MiB beside them:
+
+  | frame p50 and allocation    | charts drawn in the frame  | charts pinned             |
+  | --------------------------- | -------------------------- | ------------------------- |
+  | Ink                         | 7.46 to 9.04 ms, 15.1 MiB  | 5.10 to 6.01 ms, 10.0 MiB |
+  | Ink, `incrementalRendering` | 9.56 to 10.10 ms, 20.4 MiB | 7.28 to 7.92 ms, 15.3 MiB |
+  | OpenTUI, test renderer      | 2.80 to 3.10 ms, 5.5 MiB   | 0.72 to 0.74 ms, 0.4 MiB  |
+  | OpenTUI, CLI renderer       | 2.72 to 2.99 ms, 5.5 MiB   | 1.83 to 1.86 ms, 0.4 MiB  |
+
+  The bytes did not move, 15,955, 11,265 and 16,376. So the charts were 5.1 of
+  OpenTUI's 5.5 MiB, about nine tenths, and about 2.2 of its test renderer's 2.9 ms;
+  for Ink they were 5.2 MiB and about 2.5 ms. What that does to SIG-923's conclusion is
+  the part worth reading twice. Paired within a round, the stress frame is 1.5 to 1.8
+  times faster than Ink, as before, and allocates 87% of what Ink's does where it was
+  57%; but against OpenTUI's test renderer it is **4.3 to 4.7 times slower** where
+  SIG-923 had it about 1.3 times, and against the CLI renderer about 1.8 times. The
+  charts were hiding OpenTUI's frame, which is a pool of text renderables rewritten in
+  place and a frame whose own cost is 0.7 ms. This is still not a like-for-like frame:
+  sigil's draws the charts as live elements, with a windowed table of a thousand rows
+  behind it, and OpenTUI's is handed the strings. The unpinned figures are what an app
+  sees when it uses sigil's string charts in either framework, and the pinned ones are
+  what each framework costs; neither is the other's.
 
   So sigil's components are faster than Ink's frame in every paired round (about twice
-  as fast at the median, where SIG-290 had them about 20% ahead), write about a quarter
-  of its bytes, and allocate a little over half as much. They take about 1.3 times
-  OpenTUI's time at the median, where they took about twice it. Two things moved the
-  time ratios, and one is not the frameworks': the stress frame fell from 9.75 to
-  10.31 ms to 3.0 to 7.3 on a busier machine, and Ink's and OpenTUI's frames fell too,
-  from 12.53 to 12.95 ms and 5.30 to 5.43 to 7.2 and 2.7 at the fastest, which is
-  probably because both build their charts with sigil's string charts: the allocation
-  says so and the times were not isolated. OpenTUI's rows are a pool rewritten in
+  as fast at the median, where SIG-290 had them about 20% ahead, and 1.5 to 1.8 times
+  with the charts pinned), write about a quarter of its bytes, and allocate a little
+  over half as much with the charts in Ink's frame and 87% of it without them. Against
+  OpenTUI they were about level with the charts in the frame, and are not with them out.
+  Two things moved the time ratios, and one is not the frameworks': the stress frame
+  fell from 9.75 to 10.31 ms to 3.0 to 7.3 on a busier machine, and Ink's and OpenTUI's
+  frames fell too, from 12.53 to 12.95 ms and 5.30 to 5.43 to 7.2 and 2.7 at the
+  fastest, which was probably because both build their charts with sigil's string
+  charts. That is what the pinned run measured: the charts are not in the frame, and
+  the allocation says so too. OpenTUI's rows are a pool rewritten in
   place, the shape of the monitor's stand-ins, and the stand-ins, on their own screen,
-  are level with it. What separates the components from the stand-ins is building
+  were level with it unpinned and are 3.5 to 3.7 times its test renderer's frame
+  pinned. What separates the components from the stand-ins is building
   elements, not painting them, and SIG-378 and SIG-379 are filed against exactly that.
   sigil writes the fewest bytes of the four, which is the cost this file's frame
   pacing was written to keep down.
