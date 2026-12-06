@@ -2986,6 +2986,46 @@ describe('a wrapping column among siblings (SIG-914)', () => {
     expect(result.children[1]?.box).toMatchObject({ height: 5, width: 4, y: 5 });
   });
 
+  it('should keep the column it had where the siblings leave no room at all', () => {
+    // six rows that cannot give any up in a screen of six: no room is left, and eight
+    // words in no rows are eight lines side by side, sixteen wide in a twelve-wide
+    // parent. The column overflows below the screen instead, which a scroll box scrolls
+    const result = layoutTree(box(stack, fixed({ height: '6' }), around(8)), {
+      height: 6,
+      width: 12,
+    });
+
+    expect(result.children[1]?.box).toMatchObject({ height: 6, width: 4, y: 6 });
+  });
+
+  it('should not wrap against more than the parent is wide', () => {
+    // one row is left, and eight words in one row are eight lines: sixteen wide
+    const result = layoutTree(box(stack, fixed({ height: '5' }), around(8)), {
+      height: 6,
+      width: 12,
+    });
+
+    expect(result.children[1]?.box).toMatchObject({ height: 6, width: 4 });
+  });
+
+  it('should not count a sibling that holds a wrapping column against the room', () => {
+    // two boxes that cannot be squeezed, each as tall as the screen as one line: each
+    // was offered the screen less the other and was drawn one row tall and ten wide,
+    // two of six rows used. Neither sibling is a size to subtract, so both keep what
+    // `main` gave them
+    const result = layoutTree(box(stack, around(), around()), { height: 6, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2, y: 0 });
+    expect(result.children[1]?.box).toMatchObject({ height: 5, width: 2, y: 5 });
+  });
+
+  it('should ask again only where the siblings squeeze the column', () => {
+    // five rows in a screen of nine beside four: the column has the rows it needs
+    const result = layoutTree(box(stack, around(), fixed()), { height: 9, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2 });
+  });
+
   it('should keep to a height of its own', () => {
     const result = layoutTree(box(stack, around(5, { height: '3' }), fixed()), {
       height: 6,

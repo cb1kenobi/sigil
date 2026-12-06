@@ -1742,18 +1742,28 @@ function outerMinCross(item: Item, axis: Axis): number {
  * the room its container offers, which is the whole of the container's height -- and
  * in a column the siblings beside it take some of that, so it wrapped its column
  * against more than the box would be placed at, and the placement then wrapped it
- * again. Where there is more than one child, the ones that hold a wrapping column are
- * measured a second time against what is left once every other child has been
- * counted at the least it can be squeezed to, `minimumMain()`: a sibling that cannot
- * shrink takes the whole of what it asks for and one that can takes only its floor.
- * It is the floor and not the size it asked for because two boxes that can each give
- * room up are each offered the screen less the other's floor and the placement then
- * splits it, where taking the size each asked for left each box a fraction of the
- * room and drew it as wide as its items.
+ * again. Where there is more than one child, such a child is measured a second time
+ * against what is left once every other child has been counted.
  *
- * One round, from the first measure: a sibling that holds a wrapping column is read
- * at the size it had against the whole room, so the answer does not depend on the
- * order the children are in.
+ * What a sibling is counted at is `minimumMain()`: a sibling that cannot shrink takes
+ * the whole of what it asks for and one that can takes only its floor, which is the
+ * room it could be made to give up. A sibling that is itself such a child is not
+ * counted at all, because its size is what is being worked out: counting it at the
+ * size it measured against the whole room offered each of two boxes the container
+ * less the other's whole height, and both were drawn one row tall and as wide as
+ * their items. They keep what `main` gave them, which is the circularity CSS has.
+ *
+ * Two cases keep the first measure. The child already fits: measured as one line or
+ * lines no taller than the room it would get, wrapping against less room breaks it
+ * where it already broke, so there is nothing to ask again, and that is most children
+ * of most trees -- the second measure is paid for only where the siblings really do
+ * squeeze it. And the answer is wider than the container and than the first was: a
+ * room the siblings have used up, or nearly, wraps a column into one line per item
+ * and draws it across and out of its parent, where the first measure overflowed
+ * downwards and a scroll box scrolls that.
+ *
+ * One round, from the first measure, so the answer does not depend on the order the
+ * children are in.
  *
  * @param children - The children to resolve, in tree order.
  * @param axis - Which way the container runs.
@@ -1773,25 +1783,43 @@ function makeItems(
   cache: MeasureCache
 ): Item[] {
   const items = children.map((child, index) => makeItem(child, axis, block, index, cache));
-  if (!axis.column || wraps || items.length < 2 || block.availableHeight === undefined) {
+  const { availableHeight } = block;
+  if (!axis.column || wraps || items.length < 2 || availableHeight === undefined) {
     return items;
   }
 
-  const sizes = items.map((item) => minimumMain(item, axis));
-  const total = sizes.reduce((a, b) => a + b, 0) + gap * (items.length - 1);
-  for (const [i, item] of items.entries()) {
+  // the children whose size is the room's to decide: a wrapping column somewhere
+  // beneath them, and no height of their own to say otherwise
+  const asks = items.map((item) => {
     const { height } = item.style;
-    if (
-      !holdsWrappingColumn(item.node, cache) ||
-      (height.type !== 'auto' && height.type !== 'none')
-    ) {
+    return (
+      holdsWrappingColumn(item.node, cache) && (height.type === 'auto' || height.type === 'none')
+    );
+  });
+  if (!asks.includes(true)) {
+    return items;
+  }
+
+  let taken = gap * (items.length - 1);
+  for (const [i, item] of items.entries()) {
+    taken += asks[i] ? 0 : minimumMain(item, axis);
+  }
+  const room = Math.max(0, availableHeight - taken);
+  if (room >= availableHeight) {
+    return items;
+  }
+
+  for (const [i, item] of items.entries()) {
+    const { margin } = item;
+    if (!asks[i] || item.measured.height + margin.top + margin.bottom <= room) {
       continue;
     }
-    const room = Math.max(0, block.availableHeight - (total - (sizes[i] as number)));
-    if (room >= block.availableHeight) {
+    const narrower = makeItem(item.node, axis, block, i, cache, room);
+    const across = narrower.measured.width + margin.left + margin.right;
+    if (across > block.width && narrower.measured.width > item.measured.width) {
       continue;
     }
-    items[i] = makeItem(item.node, axis, block, i, cache, room);
+    items[i] = narrower;
   }
   return items;
 }
