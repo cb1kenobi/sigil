@@ -625,13 +625,13 @@ the entry it belongs to.
   node is measured with one room in a pass; it is there so that a node asked twice cannot
   be handed the answer for the other.
 
-  **What is still open, and is a limit rather than a case.** The room an auto-height box
-  hands down is its parent's whole content height, which is also what a wrapping column
-  directly in a column is given: a sibling that takes some of it is not subtracted, so a
-  box among siblings in a column wraps its column against more than the box will get, and
-  the placement then wraps it again at the height it was given. That is the circularity
-  CSS has, and the width counted after flexing is what keeps it from being drawn wrong
-  rather than from being measured a little wrong. The measure flexes a column that does
+  **What is still open, and is a limit rather than a case.** SIG-914 took the first half of
+  this one away -- see the entry below. A box that can be squeezed among siblings that can
+  be too is still offered the whole of its parent's content height less what they cannot
+  give up, so it wraps its column against more than it will get, and the placement then
+  wraps it again at the height it was given. That is the circularity CSS has, and the
+  width counted after flexing is what keeps it from being drawn wrong rather than from
+  being measured a little wrong. The measure flexes a column that does
   not wrap as one line. A box that is not stretched in a row is measured against the
   row's height and placed at its content's, so a column holding a squeezed box can be
   measured wider than the row then places it (blank width, and it was two wide on `main`).
@@ -645,6 +645,40 @@ the entry it belongs to.
   layouts worse and 1,556 better by the escape count, so it is not taken here. It is one
   repro away for whoever wants it: a flex-start row of a column holding a wrapping column
   and a second wrapping column, with a sibling below, in a screen one row short.
+
+  **A wrapping column among siblings is handed what they leave (SIG-914).** The first
+  half of the limit above. In a column that does not wrap, a child that holds a wrapping
+  column and has no height of its own is measured a second time against the container's
+  content height less what every other child cannot give up -- `makeItems()`, which
+  `measureUncached()` and `layoutChildren()` both call, and `MeasureAt.room`, the field
+  SIG-900 added for an out-of-flow box's insets. Rigid siblings are the case it closes:
+  a box that cannot shrink, around five rows of words, in a screen of six beside a
+  sibling of four, was measured at all six, so it was one line five tall and two wide,
+  and was placed five tall with the sibling below the screen. It is two tall and six
+  wide now (`should wrap against what its siblings leave`).
+
+  **What a sibling is counted at is `minimumMain()`, and that is the decision.** The
+  first version took every sibling at the size it asked for (`hypotheticalMain()`),
+  which is also the more literal reading of "subtract the siblings' room", and it is
+  wrong for two boxes that can each shrink: each is then offered the container less the
+  other's whole size, which with two boxes of eight rows in a screen of ten is two rows
+  each, so each is drawn four lines of two eight wide where `main` draws two lines of
+  five four wide. The floor is the room the box could be given, which is what a sibling
+  that can give room up leaves, and `minimumMain()` is the hypothetical size for one
+  that cannot, so a rigid sibling is still counted whole. That also means a
+  shrinkable sibling changes nothing against `main`, which is a limit and not a
+  case: the box is still offered more than it will get and the placement wraps it again,
+  as the paragraph above says. `should leave a sibling that can give room up out of the
+  count` pins it.
+
+  What it does not do: a **wrapping** container (its siblings may not share a line, and
+  which do is `wrapIntoLines()`'s answer after the sizes are known), a box that declares
+  a height (it does not read the room), a container with no settled height (there is
+  no room), and a sibling that grows -- the leftover is not asked of `flex-grow`, so a
+  box beside a grower is counted as though the grower took only its floor. One round and
+  not a fixed point: a sibling that also holds a wrapping column is counted at what it
+  measured against the whole room, so the answer does not depend on which comes first
+  (`should not depend on which side of its sibling it is on`).
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no

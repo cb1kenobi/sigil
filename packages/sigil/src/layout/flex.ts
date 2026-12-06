@@ -560,8 +560,9 @@ interface MeasureAt {
    */
   placed: boolean;
   /**
-   * The room this node wraps against where it is not `height`, which is an
-   * out-of-flow box whose insets take part of its containing block (SIG-900).
+   * The room this node wraps against where it is not `height`: an out-of-flow box
+   * whose insets take part of its containing block (SIG-900), or a child of a column
+   * whose siblings take part of the container's height (SIG-914).
    *
    * `height` is the containing block's, and is what a percentage resolves against;
    * the room is what is left of it once `top` and `bottom` have been taken off. They
@@ -867,7 +868,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // until `resolveFlexible()` has run; what matters is that the measure and the
   // placement now ask the same question, and the cross pass below is where the placed
   // width gets asked
-  const items = children.map((child, index) => makeItem(child, axis, block, index, cache));
+  const items = makeItems(children, axis, block, gapMain, wrapping || wrapsColumn, cache);
 
   // what the loop below found for each item across, kept so that an item that is not
   // asked again after flexing (SIG-900) is still counted the way it always was
@@ -1515,7 +1516,7 @@ function layoutChildren(
     height: content.height,
     width: content.width,
   };
-  const items = children.map((child, index) => makeItem(child, axis, block, index, cache));
+  const items = makeItems(children, axis, block, gap, style.flexWrap !== 'nowrap', cache);
   const ordered = placementOrder(items);
   const lines =
     style.flexWrap === 'nowrap' ? [ordered] : wrapIntoLines(ordered, mainSpace, gap, axis);
@@ -1734,6 +1735,68 @@ function outerMinCross(item: Item, axis: Axis): number {
 }
 
 /**
+ * Resolves every child of a container, and hands a wrapping column the room its
+ * siblings leave (SIG-914).
+ *
+ * A child that holds a wrapping column and has no height of its own is measured at
+ * the room its container offers, which is the whole of the container's height -- and
+ * in a column the siblings beside it take some of that, so it wrapped its column
+ * against more than the box would be placed at, and the placement then wrapped it
+ * again. Where there is more than one child, the ones that hold a wrapping column are
+ * measured a second time against what is left once every other child has been
+ * counted at the least it can be squeezed to, `minimumMain()`: a sibling that cannot
+ * shrink takes the whole of what it asks for and one that can takes only its floor.
+ * It is the floor and not the size it asked for because two boxes that can each give
+ * room up are each offered the screen less the other's floor and the placement then
+ * splits it, where taking the size each asked for left each box a fraction of the
+ * room and drew it as wide as its items.
+ *
+ * One round, from the first measure: a sibling that holds a wrapping column is read
+ * at the size it had against the whole room, so the answer does not depend on the
+ * order the children are in.
+ *
+ * @param children - The children to resolve, in tree order.
+ * @param axis - Which way the container runs.
+ * @param block - The containing block, and what is settled about it.
+ * @param gap - The container's gap along its main axis.
+ * @param wraps - Whether the container breaks into lines, which the siblings then do
+ * not share.
+ * @param cache - Measurements taken so far this pass.
+ * @returns The items, in the order of `children`.
+ */
+function makeItems(
+  children: LayoutNode[],
+  axis: Axis,
+  block: Block,
+  gap: number,
+  wraps: boolean,
+  cache: MeasureCache
+): Item[] {
+  const items = children.map((child, index) => makeItem(child, axis, block, index, cache));
+  if (!axis.column || wraps || items.length < 2 || block.availableHeight === undefined) {
+    return items;
+  }
+
+  const sizes = items.map((item) => minimumMain(item, axis));
+  const total = sizes.reduce((a, b) => a + b, 0) + gap * (items.length - 1);
+  for (const [i, item] of items.entries()) {
+    const { height } = item.style;
+    if (
+      !holdsWrappingColumn(item.node, cache) ||
+      (height.type !== 'auto' && height.type !== 'none')
+    ) {
+      continue;
+    }
+    const room = Math.max(0, block.availableHeight - (total - (sizes[i] as number)));
+    if (room >= block.availableHeight) {
+      continue;
+    }
+    items[i] = makeItem(item.node, axis, block, i, cache, room);
+  }
+  return items;
+}
+
+/**
  * Resolves a child's sizes before any flexing.
  *
  * Reached from `layoutChildren()`, which is placing these children, and from
@@ -1747,6 +1810,8 @@ function outerMinCross(item: Item, axis: Axis): number {
  * @param block - The containing block, and what is settled about it.
  * @param index - Where the child sits in the tree.
  * @param cache - Measurements taken so far this pass.
+ * @param room - The height a wrapping column inside it wraps against where that is
+ * not the whole of `block.availableHeight` (SIG-914), which `makeItems()` works out.
  * @returns The item, unplaced and unflexed.
  */
 function makeItem(
@@ -1754,7 +1819,8 @@ function makeItem(
   axis: Axis,
   block: Block,
   index: number,
-  cache: MeasureCache
+  cache: MeasureCache,
+  room?: number
 ): Item {
   const style = node.style;
   // against the width, whichever axis this is: that is what CSS does, and
@@ -1790,7 +1856,7 @@ function makeItem(
   // re-measured by `remeasureLine()` at the width flexing gave it. Measured at the
   // container's width regardless, a `max-width: 6` text in a twenty-wide column
   // was two rows tall and placed six wide, where it needs six
-  const room = Math.max(0, block.width - margin.left - margin.right);
+  const roomAcross = Math.max(0, block.width - margin.left - margin.right);
   // the room is what is left after this child's own margins; the containing
   // block is the whole content box, which is what every other percentage in this
   // function resolves against. They used to be one argument, so a `width: 50%`
@@ -1798,7 +1864,7 @@ function makeItem(
   const measured = measure(
     node,
     {
-      available: room,
+      available: roomAcross,
       containing: block.containing,
       crossWidth: axis.column,
       // a column's child is placed at the width handed in; a row's child gets a
@@ -1808,6 +1874,7 @@ function makeItem(
       definite: axis.column && block.definite,
       height: block.availableHeight,
       placed: false,
+      room,
     },
     cache
   );
