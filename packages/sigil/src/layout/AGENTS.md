@@ -1366,16 +1366,42 @@ the entry it belongs to.
   That rule alone did not do it: at a threshold of 30 KB one of the first eight
   comparisons came out "changed" (+38 KB, 8 of 9 rounds), which is what moved the
   threshold. What it cannot see is smaller than that. SIG-921's last 50 KB is at its
-  edge, and `--rounds 21` is the way to look closer (about 11 KB of standard deviation
-  by the same arithmetic, which is not measured). It prints and exits 0: it reads a
-  difference, it does not gate one.
+  edge, and `--rounds 21` is the way to look closer, with a threshold of its own
+  (SIG-928, below). It prints and exits 0: it reads a difference, it does not gate one.
+
+  **The threshold is a property of the round count, and 21 rounds is 40 KB (SIG-928).**
+  The 11 KB the entry above guessed for 21 rounds was arithmetic, so it was measured the
+  way the 18 KB was: twenty-two comparisons of one commit against a copy of its `dist/`,
+  at each of 21 and 9 rounds of 300 frames, on a machine other work was running on. At
+  **21 rounds** the median difference was -24 to +20 KB, mean 0.4 and a standard
+  deviation of **12 KB**, so the guess was right; the head was on one side in 11 to 18
+  of 21 rounds and in none of the twenty-two did the 19 the sign rule asks for come up,
+  with or without a threshold. At **9 rounds**, today, -51 to +28 KB and **21 KB**
+  (18 on the first measurement), 5 to 7 of 9 on one side and none at the 8 asked for.
+  So the defaults are 40 KB for 21 rounds or more and 60 KB below that, which is a
+  little over three standard deviations of each (and over the largest of the
+  twenty-two, 24 and 51 KB), and the script prints which of the two it used and what
+  it was measured at; `--threshold` overrides it and says so. Between 9 and 21 the
+  60 KB is conservative, since more rounds only narrow it. What 40 KB does not tell is
+  the check's power: no change of a known size smaller than SIG-900's 0.8 MB was run
+  through it, so it is a bound on what the same commit reads as, which is the claim the
+  script makes ("no change beyond"), and not a promise to find a 45 KB one.
 
   It can fail, which is the claim worth checking. `e0cbbd5b` against `e25baa74`
   (SIG-900, #869) gave +719 to +767 KB with every round on its side, where the PR
   bodies had 0.76 to 0.8 MB by hand, and none of the twenty-two medians of `4deaf5ed` against a
-  second build of itself reaches 60 KB. **The threshold is for the defaults**: below 9 rounds
-  or 300 frames the sign rule is vacuous and the same commit read as changed (-253 KB over two
-  rounds of 60 frames), so the script prints a note when either is lowered.
+  second build of itself reaches 60 KB. **The thresholds are for 9 rounds or more of 300
+  frames**: below either the sign rule is vacuous and the same commit read as changed
+  (-253 KB over two rounds of 60 frames), so the script prints a note when either is lowered.
+
+  The script's arguments are read by `scripts/arguments.mjs`, which `layout-measure.mjs`
+  uses too, so the two take them one way (SIG-928): `--name value` and `--name=value`
+  are one thing, an option with no value is named rather than read as `undefined`,
+  `-h` and `--help` print the usage and exit 0, and a dash-led word that is not a
+  declared option is refused rather than taken as a checkout. Neither script handled
+  `-h` or `=` before, and `stress-allocation.mjs` crashed on a bare `--child` (its
+  own flag, for the process it spawns per run), where `layout-measure.mjs` had no such
+  flag; the shared reader is `test/scripts/arguments.test.ts`.
 
 - **One facts record per node instead of three `WeakMap`s was measured and not taken
   (SIG-924).** A pass makes three: the list of what a node was asked, and what
@@ -1388,9 +1414,23 @@ the entry it belongs to.
   if anything the wrong way. The likely reason is that the entries saved are only the
   containers' two, and every node that was measured and has no children (most of the
   tree) now pays for a record around its list that it did not have. Nothing was
-  compared for layout, since the code did not stay, and no other variant was tried: one that keeps `measured`
-  as it is and folds the two booleans into one number is not excluded, only expected to
-  be smaller still. The code is as SIG-921 left it.
+  compared for layout, since the code did not stay. The code is as SIG-921 left it.
+
+  **The variant that was not tried was, and it did not show either (SIG-929).** The
+  maps stay as they are and the two booleans become one small number in one `WeakMap`:
+  bits for "`readsHeight()` is settled", its answer, and the same two for
+  `holdsWrappingColumn()`, so a container pays for one entry where it paid for two. A
+  number that small is not an allocation, which is what the record was. Measured with
+  the check at 21 rounds against SIG-921's head (this branch's own, before the change),
+  three times over: median differences of **-9, -31 and -23 KB**, with 11, 15 and 13 of
+  21 rounds on their side, base 8.371 to 8.394 MB and head 8.356 to 8.376 MB -- every
+  one under the 40 KB the check can see, and short of the 19 rounds it asks for. The
+  sign is the right one and the size is of the order of the same-commit noise (12 KB),
+  so it may be a few KB of real saving and cannot be told from none. It was not kept:
+  a second map's worth of bookkeeping bits in `flex.ts` for something the check cannot
+  see is the cost without the claim. No layout comparison was made, since the code
+  did not stay. With the record (SIG-924) that is both ways of folding the three
+  caches measured, and the allocation left in them is not a place to look further.
 
 - **A flex factor that sums to less than one hands out that fraction of the free
   space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone
