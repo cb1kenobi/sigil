@@ -5,6 +5,7 @@ import { OptionRegistry } from '../../src/parser/option/option-registry.js';
 import { parse } from '../../src/parser/parse.js';
 import { runCommand } from '../../src/testing/command.js';
 import type { Schema } from '../../src/types.js';
+import { splitDiagnostic } from '../../src/util/diagnostic.js';
 import { tempDir } from '../temp.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -53,7 +54,10 @@ async function messageOf(fn: () => unknown): Promise<string> {
   try {
     await fn();
   } catch (err) {
-    return (err as Error).message.replace(/\nSee node_modules\/\S+$/u, '');
+    // the code and the sentence, less the owner path and the guide's line
+    const message = (err as Error).message;
+    const parts = splitDiagnostic(message);
+    return parts ? `[${parts.code}] ${parts.sentence}` : message;
   }
   throw new Error('expected a throw and nothing was thrown');
 }

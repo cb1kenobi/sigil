@@ -728,9 +728,10 @@ grep for `new Error`.
   sentence -- and keeping that newline raw would have made every coded diagnostic
   two printed lines, the second with no position, which is what `diagnostic-escape.test.ts`
   holds a diagnostic from being (`file:line:column: severity: message` is what an
-  editor and a CI matcher read). So `escapeFailure()` sets the last line aside by
-  its shape (`\nSee <path>#<anchor>`, a character class that holds nothing a terminal
-  runs), drops it, and escapes the rest; `[CODE] sentence` is what the build
+  editor and a CI matcher read). So `escapeFailure()` asks `splitDiagnostic()` (SIG-913) for the sentence, which
+  sets the guide's line (`\nSee <path>#<anchor>`, a character class that holds nothing a
+  terminal runs) and an owner path before it aside by their shape, and escapes
+  what is left; `[CODE] sentence` is what the build
   prints, and the code is what to look up in `docs/errors.md`. It asks only of an
   error that has a string `code`, and nothing a template echoes can be at the end
   of the message: the helper wrote that. Pinned by `should keep a refusal's code on

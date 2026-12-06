@@ -6,7 +6,7 @@ import { Cascade, parseStylesheet } from '../src/style/index.js';
 import { createTestTerminal } from '../src/testing/index.js';
 import { parseTheme } from '../src/theme/index.js';
 import { DIAGNOSTICS, type DiagnosticCode } from '../src/util/diagnostic-codes.js';
-import { diagnostic } from '../src/util/diagnostic.js';
+import { diagnostic, splitDiagnostic } from '../src/util/diagnostic.js';
 import { SITE_CLASSES, siteRaised } from './diagnostics-sites.js';
 import { PARSER_CLASSES, parserSites } from './parser/diagnostic-sites.js';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -106,7 +106,7 @@ describe('the code table and docs/errors.md', () => {
   it('should hold the anchor each error links to in the guide', () => {
     for (const code of codes) {
       const error = diagnostic(Error, code, 'x');
-      const anchor = /errors\.md#(\S+)$/u.exec(error.message)?.[1];
+      const anchor = splitDiagnostic(error.message)?.guide.split('#')[1];
       expect(
         sections().some((s) => s.heading.toLowerCase() === anchor),
         code
