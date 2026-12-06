@@ -1753,14 +1753,17 @@ function outerMinCross(item: Item, axis: Axis): number {
  * less the other's whole height, and both were drawn one row tall and as wide as
  * their items. They keep what `main` gave them, which is the circularity CSS has.
  *
- * Two cases keep the first measure. The child already fits: measured as one line or
- * lines no taller than the room it would get, wrapping against less room breaks it
- * where it already broke, so there is nothing to ask again, and that is most children
- * of most trees -- the second measure is paid for only where the siblings really do
- * squeeze it. And the answer is wider than the container and than the first was: a
- * room the siblings have used up, or nearly, wraps a column into one line per item
+ * Three cases keep the first measure. The child already fits: measured as lines no
+ * taller than the room it would get, wrapping against less room breaks it where it
+ * already broke -- unless something beneath it has a percentage height, which is a
+ * share of the room and moves with it -- so there is nothing to ask again, and that is
+ * most children of most trees: the second measure is paid for only where the siblings
+ * really do squeeze it. The answer is wider than the container and than the first was:
+ * a room the siblings have used up, or nearly, wraps a column into one line per item
  * and draws it across and out of its parent, where the first measure overflowed
- * downwards and a scroll box scrolls that.
+ * downwards and a scroll box scrolls that. And the child declares a width, which hides
+ * how wide its column is from that comparison: it is measured as the width it
+ * declared, so the guard above could not see an escape inside it.
  *
  * One round, from the first measure, so the answer does not depend on the order the
  * children are in.
@@ -1811,7 +1814,12 @@ function makeItems(
 
   for (const [i, item] of items.entries()) {
     const { margin } = item;
-    if (!asks[i] || item.measured.height + margin.top + margin.bottom <= room) {
+    const { width } = item.style;
+    if (
+      !asks[i] ||
+      item.measured.height + margin.top + margin.bottom <= room ||
+      (width.type !== 'auto' && width.type !== 'none')
+    ) {
       continue;
     }
     const narrower = makeItem(item.node, axis, block, i, cache, room);
