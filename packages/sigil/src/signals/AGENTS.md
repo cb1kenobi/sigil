@@ -320,10 +320,26 @@ the entry it belongs to.
       the cycle was going round. Held until the next effect runs, one object. A scope that
       has run no effect has none and asks the running call.
       A wrapper's own `handOver()` without a slot inherits the delivery's rather than clearing
-      it (`slot ?? outer`). The decrypt path, the chain case and `runLine()`'s capture (the
-      prompt's line form) have no test of their own: they pass the same slot
-      through the same functions, and the cases that do are in
-      `test/signals/effect-crash-paths.test.ts` and, built, in `crashes-build.test.ts`.
+      it (`slot ?? outer`). Every path above has a test of its own in
+      `test/signals/effect-crash-paths.test.ts` (SIG-930) and the built form in
+      `crashes-build.test.ts`, and each fails when its capture is replaced with `undefined`:
+      the decrypt's `begin()`, the `MAX_CHAIN` diagnostic's `lastSlot`, and `runLine()`'s
+      capture. Four shapes are worth knowing before writing another:
+      - **A decrypt is driven from an effect body a listener re-ran**, because that is where
+        `captureSlot()` is `bodySlot` and not `runSlot()`. A decrypt started directly in the
+        call was not shown to need its capture: this was measured only for the shape above.
+        Its screen is made to fail with the decrypt's text a space, which has nothing to hide, so
+        it finishes on its first frame and the teardown it queues is what throws.
+      - **The chain case needs two scopes of its own**, made in the call with `createEffects()`,
+        since the default scope settles in `MAX_PASSES` and gives up as the drain case. A scope
+        is given no scheduler while it is made and the default after, which is what makes
+        the flushes a chain and not a nest.
+      - **The line prompt fails on the line it writes after the answer**: `select()` with
+        `accessible: true` writes `Chosen: ...` once answered, through `release()`, and a write
+        that throws there is a late error for `lateError()`.
+      - **The cycling case disposes its effects.** The default scope is shared by every case in
+        the file, and a cycle left alive there was reported again by the next case that wrote
+        anything it watched (a decrypt's frame), as a second line.
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and
     the slot is deliberately not filled from it. So a built app whose `settings` is

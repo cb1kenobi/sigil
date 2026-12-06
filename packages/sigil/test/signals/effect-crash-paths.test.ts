@@ -6,7 +6,8 @@
  * paths still asked whichever call was running when the error arrived, and from a
  * listener that is none: the fallbacks of the renderer, the input router and the
  * prompts; a handler that wraps what `setErrorHandler()` returned; and the scope's
- * own diagnostics for a flush that never settled.
+ * own diagnostics for a flush that never settled. SIG-930 added the decrypt's fallback, the
+ * diagnostic for a chain of flushes and the line form of a prompt, which had no case of their own.
  *
  * Each case makes the thing inside a call and drives it from outside one -- a stream
  * or an emitter the test writes to after `main()` has returned, which is what a stdin
@@ -14,7 +15,8 @@
  * load.
  */
 
-import { text as ask } from '../../src/components/index.js';
+import { createDecrypt } from '../../src/components/decrypt.js';
+import { select, text as ask } from '../../src/components/index.js';
 import { box, text as label } from '../../src/element/index.js';
 import { main } from '../../src/index.js';
 import { createInput } from '../../src/input/index.js';
@@ -26,7 +28,7 @@ import {
   render,
   trackedRaw,
 } from '../../src/renderer/index.js';
-import { effect, setErrorHandler, State } from '../../src/signals/index.js';
+import { createEffects, effect, setErrorHandler, State } from '../../src/signals/index.js';
 import { createTestTerminal } from '../../src/testing/index.js';
 import type { Schema } from '../../src/types.js';
 import { setup, tick } from '../components/helpers.js';
@@ -401,27 +403,35 @@ describe("the scope's own diagnostics, for a flush that never settled", () => {
   /** Two effects made in the call that write what the other reads once a listener says go. */
   async function cycling(crashes: 'message' | 'stack') {
     const emitter = new EventEmitter();
+    const stops: Array<() => void> = [];
     await main({
       argv: ['go'],
       schema: app(() => {
         const go = new State(false);
         const a = new State(0);
         const b = new State(0);
-        effect(() => {
-          if (go.get()) {
-            b.set(a.get() + 1);
-          }
-        });
-        effect(() => {
-          if (go.get()) {
-            a.set(b.get() + 1);
-          }
-        });
+        stops.push(
+          effect(() => {
+            if (go.get()) {
+              b.set(a.get() + 1);
+            }
+          }),
+          effect(() => {
+            if (go.get()) {
+              a.set(b.get() + 1);
+            }
+          })
+        );
         emitter.on('data', () => go.set(true));
       }, crashes),
     });
     emitter.emit('data');
     await settle();
+    // the default scope is shared by every case after this one, and a cycle left in it
+    // would be reported again the next time anything in it is written
+    for (const stop of stops) {
+      stop();
+    }
   }
 
   it('should print the generic line where the call said message', async () => {
@@ -445,5 +455,167 @@ describe('captureSlot()', () => {
 
     expect(inside).toBeDefined();
     expect(captureSlot()).toBeUndefined();
+  });
+});
+
+describe('a decrypt started by an effect a listener re-ran, whose screen then fails', () => {
+  /**
+   * A decrypt started inside an effect body that a listener's write re-runs, over a
+   * screen that breaks straight after.
+   *
+   * What is claimed is only the capture in `begin()`: the report is written from a
+   * microtask, and a decrypt made inside an effect body that a listener re-ran has
+   * `bodySlot` and nothing else to go on, which is cleared once the body returns.
+   */
+  async function decrypted(crashes: 'message' | 'stack') {
+    const emitter = new EventEmitter();
+    const ui = setup({ columns: 40 });
+    const write = ui.stdout.write.bind(ui.stdout);
+    let failing = false;
+    ui.stdout.write = (chunk: string): boolean => {
+      if (failing) {
+        throw new Error('pipe broke');
+      }
+      return write(chunk);
+    };
+    await main({
+      argv: ['go'],
+      schema: app(() => {
+        const go = new State(false);
+        effect(() => {
+          if (go.get()) {
+            // nothing to hide, so it finishes on its first frame and queues its teardown
+            createDecrypt({
+              onError: (error) => {
+                throw error;
+              },
+              terminal: ui.terminal,
+              text: ' ',
+            }).start();
+            failing = true;
+          }
+        });
+        emitter.on('data', () => go.set(true));
+      }, crashes),
+    });
+    emitter.emit('data');
+    await settle();
+    await tick(3);
+  }
+
+  it('should print the generic line where the call said message', async () => {
+    await decrypted('message');
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the whole message where the call said stack', async () => {
+    await decrypted('stack');
+
+    expect(stderr.join('')).toBe('Error in decrypt: pipe broke\n');
+  });
+});
+
+describe('a chain of flushes between two scopes that never ended', () => {
+  /**
+   * Two scopes made in the call, each writing what the other reads once a listener says go.
+   *
+   * Their effects are the ones the chain runs, so `lastSlot` is the only thing that knows
+   * the call: the give-up belongs to neither scope's effect and is raised from a microtask
+   * the listener's write queued, which the call's async context is gone from.
+   */
+  async function chaining(crashes: 'message' | 'stack') {
+    const emitter = new EventEmitter();
+    await main({
+      argv: ['go'],
+      schema: app(() => {
+        const one = createEffects();
+        const two = createEffects();
+        // nothing runs while the two are being made, which a scope's own scheduler decides
+        one.setScheduler(() => {});
+        two.setScheduler(() => {});
+        const go = new State(false);
+        const a = new State(0);
+        const b = new State(0);
+        one.effect(() => {
+          if (go.get()) {
+            a.set(b.get() + 1);
+          }
+        });
+        two.effect(() => {
+          if (go.get()) {
+            b.set(a.get() + 1);
+          }
+        });
+        // the default scheduler: each flush finishes before the next starts, which is what
+        // makes it a chain and not a nest
+        one.setScheduler(undefined);
+        two.setScheduler(undefined);
+        emitter.on('data', () => go.set(true));
+      }, crashes),
+    });
+    emitter.emit('data');
+    await settle();
+  }
+
+  it('should print the generic line where the call said message', async () => {
+    await chaining('message');
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the whole coded message where the call said stack', async () => {
+    await chaining('stack');
+
+    expect(stderr.join('')).toMatch(
+      /^Error in effect: .*\[SIGIL_EFFECTS_UNSETTLED\].*chained flushes/
+    );
+  });
+});
+
+describe('a prompt asked as lines, whose last line fails after the answer', () => {
+  /** A `select()` asked as lines in the call, whose "Chosen" line is written to a pipe that broke. */
+  async function asked(crashes: 'message' | 'stack') {
+    const ui = setup({ columns: 40 });
+    const write = ui.stdout.write.bind(ui.stdout);
+    ui.stdout.write = (chunk: string): boolean => {
+      if (chunk.includes('Chosen')) {
+        throw boom();
+      }
+      return write(chunk);
+    };
+    let answer: Promise<string> | undefined;
+    await main({
+      argv: ['go'],
+      schema: app(() => {
+        answer = select({
+          accessible: true,
+          choices: ['a', 'b'],
+          message: 'pick?',
+          onError: (error) => {
+            throw error;
+          },
+          terminal: ui.terminal,
+        });
+      }, crashes),
+    });
+    await tick();
+    ui.stdin.send('1');
+    await tick();
+    ui.stdin.send('\r');
+    await expect(answer).resolves.toBe('a');
+    await tick(3);
+  }
+
+  it('should print the generic line where the call said message', async () => {
+    await asked('message');
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the whole message where the call said stack', async () => {
+    await asked('stack');
+
+    expect(stderr.join('')).toBe(`Error in prompt: ${SECRET}\n`);
   });
 });
