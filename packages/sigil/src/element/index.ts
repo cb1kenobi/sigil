@@ -50,6 +50,7 @@ import type { Box, LayoutNode, Measurement } from '../layout/index.js';
 import { raise } from '../signals/raise.js';
 import type { PropValues, Style, StyleState } from '../style/index.js';
 import { declare } from '../style/index.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { maxOf, stringWidth } from '../width/index.js';
 import { words as wordsOf } from '../wrap/breaks.js';
 import { wrap } from '../wrap/index.js';
@@ -713,16 +714,20 @@ export class Element implements LayoutNode {
     // `this` -- one step per ancestor, which made building a tree one level at a
     // time quadratic (SIG-776) -- is only asked for a child that has children
     if (child === this || (child.#children.length > 0 && child.contains(this))) {
-      throw new Error('An element cannot contain itself');
+      throw diagnostic(Error, 'SIGIL_ELEMENT_TREE', 'An element cannot contain itself');
     }
     if (this.type !== 'box') {
-      throw new Error(`A ${this.type} element cannot have children`);
+      throw diagnostic(Error, 'SIGIL_NO_CHILDREN', `A ${this.type} element cannot have children`);
     }
     // a tree's root is what the tree is built around, and nothing tells the tree
     // it lost it: the move told only the gaining tree, so the old one went on
     // naming an element that is now another tree's
     if (child.#tree?.root === child) {
-      throw new Error("A tree's root element cannot be moved into another element");
+      throw diagnostic(
+        Error,
+        'SIGIL_ELEMENT_TREE',
+        "A tree's root element cannot be moved into another element"
+      );
     }
     // every check is made before anything is detached, so a call that throws
     // leaves the tree as it found it -- the child taken out of its old parent
@@ -737,7 +742,11 @@ export class Element implements LayoutNode {
         before.#parent === this
       )
     ) {
-      throw new Error('The element to insert before is not a child of this element');
+      throw diagnostic(
+        Error,
+        'SIGIL_ELEMENT_TREE',
+        'The element to insert before is not a child of this element'
+      );
     }
     // already where it was asked to go: this ends where the DOM's does, without
     // recording the removal and re-insertion the DOM would
@@ -935,7 +944,9 @@ export class Element implements LayoutNode {
    */
   setState(state: Exclude<StyleState, 'focus-within'>, on = true): this {
     if ((state as StyleState) === 'focus-within') {
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_SET_STATE_FOCUS',
         "Cannot setState('focus-within'): an element is in it while it or a descendant has the focus, so move the focus instead"
       );
     }
@@ -1406,7 +1417,11 @@ export class Element implements LayoutNode {
         // ends it early and the rest reaches the terminal as commands -- and a
         // link built out of somebody's input is the ordinary case
         if (/\p{Cc}/u.test(next)) {
-          throw new TypeError('Invalid href: control characters would end the link early');
+          throw diagnostic(
+            TypeError,
+            'SIGIL_PROP_VALUE',
+            'Invalid href: control characters would end the link early'
+          );
         }
         if (next !== this.#href) {
           this.#href = next;
@@ -1419,7 +1434,11 @@ export class Element implements LayoutNode {
         // it. Nothing is marked, since no layer reads a hook off a mark -- the
         // router and the frame read the field when an event or a layout arrives
         if (value !== undefined && typeof value !== 'function') {
-          throw new TypeError(`Invalid ${name}: expected a function, got ${typeof value}`);
+          throw diagnostic(
+            TypeError,
+            'SIGIL_PROP_VALUE',
+            `Invalid ${name}: expected a function, got ${typeof value}`
+          );
         }
         (this as unknown as Record<string, unknown>)[name] = value;
       } else if (name === 'tabindex') {

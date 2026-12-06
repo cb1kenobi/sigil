@@ -44,6 +44,7 @@ export {
   rootElement,
   type SourceLocation,
   splitRefs,
+  templateDiagnostic,
   templateError,
   textPart,
   textValue,

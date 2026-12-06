@@ -45,6 +45,7 @@
  */
 
 import type { Element } from '../element/index.js';
+import { diagnostic } from '../util/diagnostic.js';
 import {
   type ComponentRef,
   emit,
@@ -54,6 +55,15 @@ import {
   isContent,
   type SourceLocation,
 } from './ir.js';
+
+/**
+ * The error for markup the parser cannot read, which is every refusal in this
+ * file but the count of roots: one code, since the repair is the same -- the
+ * sentence says where and what.
+ */
+function syntaxError(message: string): Error {
+  return diagnostic(Error, 'SIGIL_TEMPLATE_SYNTAX', message);
+}
 
 /** Names a tag or an attribute may use, kebab included, since style props are kebab. */
 const NAME_RE = /[A-Za-z_]/;
@@ -102,7 +112,9 @@ export function parse(strings: readonly string[], values: readonly unknown[]): I
   // what the indentation of a multi-line template is
   const roots = nodes.filter(isContent);
   if (roots.length !== 1) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_TEMPLATE_ROOT',
       `A template produces exactly one element; this one produced ${roots.length}. ` +
         'There is no fragment -- wrap the group in <box>.'
     );
@@ -192,7 +204,7 @@ class Parser {
    */
   #expect(char: string): void {
     if (this.#peek() !== char) {
-      throw new Error(`Expected "${char}"${this.#where()}`);
+      throw syntaxError(`Expected "${char}"${this.#where()}`);
     }
     this.#ci += 1;
   }
@@ -288,7 +300,7 @@ class Parser {
   /** Throws unless everything has been read. */
   expectEnd(): void {
     if (!this.#done()) {
-      throw new Error(`Unexpected "${this.#peek()}"${this.#where()}`);
+      throw syntaxError(`Unexpected "${this.#peek()}"${this.#where()}`);
     }
   }
 
@@ -353,7 +365,7 @@ class Parser {
 
     for (;;) {
       if (this.#done()) {
-        throw new Error('Unterminated comment');
+        throw syntaxError('Unterminated comment');
       }
       if (this.#atSlot()) {
         this.#takeSlot();
@@ -384,7 +396,7 @@ class Parser {
       // cannot know that `${Counter}` names a function, and refusing it would
       // leave the toolchain to parse the syntax itself
       if (typeof value !== 'function' && !(value instanceof Expr)) {
-        throw new Error(
+        throw syntaxError(
           `An interpolated tag must be a component function, got ${typeof value}${this.#where()}`
         );
       }
@@ -392,10 +404,10 @@ class Parser {
     } else {
       const name = this.#readName();
       if (name === '') {
-        throw new Error(`Expected a tag name after "<"${this.#where()}`);
+        throw syntaxError(`Expected a tag name after "<"${this.#where()}`);
       }
       if (/^[A-Z]/.test(name)) {
-        throw new Error(
+        throw syntaxError(
           `<${name}> names a component, and a tag function has no scope to look a name up in. ` +
             `Interpolate it instead: <\${${name}} />`
         );
@@ -410,7 +422,7 @@ class Parser {
       this.#skipSpace();
 
       if (this.#atSlot()) {
-        throw new Error(`A spread attribute is not supported${this.#where()}`);
+        throw syntaxError(`A spread attribute is not supported${this.#where()}`);
       }
 
       const char = this.#peek();
@@ -428,12 +440,12 @@ class Parser {
       }
 
       if (char === '') {
-        throw new Error(`Unclosed tag <${label(type)}>: reached the end of the template`);
+        throw syntaxError(`Unclosed tag <${label(type)}>: reached the end of the template`);
       }
 
       const name = this.#readName();
       if (name === '') {
-        throw new Error(`Unexpected "${char}" in <${label(type)}>${this.#where()}`);
+        throw syntaxError(`Unexpected "${char}" in <${label(type)}>${this.#where()}`);
       }
 
       this.#skipSpace();
@@ -480,14 +492,14 @@ class Parser {
       let value = '';
       for (;;) {
         if (this.#atSlot()) {
-          throw new Error(
+          throw syntaxError(
             `An interpolation inside a quoted value is not supported${this.#where()}; ` +
               'write the whole value as one interpolation'
           );
         }
         const char = this.#peek();
         if (char === '') {
-          throw new Error(`Unterminated attribute value${this.#where()}`);
+          throw syntaxError(`Unterminated attribute value${this.#where()}`);
         }
         this.#ci += 1;
         if (char === quote) {
@@ -517,7 +529,7 @@ class Parser {
       return;
     }
     if (!/[\s/>]/.test(this.#peek())) {
-      throw new Error(
+      throw syntaxError(
         `An interpolated value is the whole value, so "${this.#peek()}" cannot follow it` +
           `${this.#where()}; quote the value or interpolate all of it`
       );
@@ -534,7 +546,7 @@ class Parser {
     const children = this.parseNodes();
 
     if (this.#done()) {
-      throw new Error(`Unclosed tag <${label(type)}>`);
+      throw syntaxError(`Unclosed tag <${label(type)}>`);
     }
 
     this.#expect('<');
@@ -551,14 +563,16 @@ class Parser {
           ? closing.source === type.source
           : closing === type;
       if (!matches) {
-        throw new Error(`<${label(type)}> is closed by <${label(closing as ComponentRef | Expr)}>`);
+        throw syntaxError(
+          `<${label(type)}> is closed by <${label(closing as ComponentRef | Expr)}>`
+        );
       }
     } else {
       const name = this.#readName();
       // `</>` closes whatever is open, which is htm's shorthand and is worth
       // having where the opening tag was interpolated
       if (name !== '' && name !== type) {
-        throw new Error(`<${label(type)}> is closed by </${name}>`);
+        throw syntaxError(`<${label(type)}> is closed by </${name}>`);
       }
     }
 

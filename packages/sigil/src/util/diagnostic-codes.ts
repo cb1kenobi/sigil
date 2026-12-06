@@ -56,6 +56,25 @@ export const DIAGNOSTICS = {
   SIGIL_OPTION_SPELLING_TAKEN: 'Two options in one command declared the same spelling.',
   SIGIL_OUTPUT_FORMAT_INVALID: 'An output format was declared wrongly.',
   SIGIL_SETTINGS_INVALID: 'A settings value was not one sigil accepts.',
+
+  // templates, elements and styles (SIG-904): see "Coded diagnostics for
+  // templates, elements and styles" in `src/template/AGENTS.md`
+  SIGIL_CASCADE_SHEET_MISSING: 'A stylesheet that is not in the cascade was replaced.',
+  SIGIL_ELEMENT_TREE: 'An element was put where the tree does not allow it.',
+  SIGIL_FOCUS_UNSETTLED: 'Focus kept moving and did not settle.',
+  SIGIL_NO_CHILDREN: 'A child was put inside an element that cannot hold one.',
+  SIGIL_OWNED_HOOK: 'A component was given a hook that it sets itself.',
+  SIGIL_PROP_HANDLER: 'A handler prop is not one of the seven.',
+  SIGIL_PROP_UNKNOWN: 'An element was given a prop it does not take.',
+  SIGIL_PROP_VALUE: 'A prop was given a value it cannot take.',
+  SIGIL_SELECTOR_SYNTAX: 'A selector did not parse.',
+  SIGIL_SET_STATE_FOCUS: 'setState() was asked to set a focus state that is not its to set.',
+  SIGIL_STYLE_UNKNOWN_PROPERTY: 'A style property does not exist.',
+  SIGIL_STYLE_VALUE: 'A style value could not be read.',
+  SIGIL_STYLESHEET_SYNTAX: 'A stylesheet did not parse.',
+  SIGIL_TEMPLATE_ROOT: 'A template did not have exactly one element at its root.',
+  SIGIL_TEMPLATE_SYNTAX: 'A ui template did not parse.',
+  SIGIL_TEMPLATE_UNKNOWN_ELEMENT: 'A template named an element type that does not exist.',
 } as const;
 
 /** A key of `DIAGNOSTICS`: the only thing `diagnostic()` accepts as a code. */

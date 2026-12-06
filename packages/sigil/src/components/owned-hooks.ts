@@ -17,6 +17,7 @@
  */
 
 import type { HandlerProp } from '../element/index.js';
+import { diagnostic } from '../util/diagnostic.js';
 
 /**
  * Throws if a component's `props` carry a hook the component owns.
@@ -39,7 +40,9 @@ export function refuseOwnedHooks(
   }
   for (const hook of owned) {
     if ((props as Record<string, unknown>)[hook] !== undefined) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OWNED_HOOK',
         `${who} sets ${hook} itself, so an ${hook} in its props would be replaced: put the handler on an element around it`
       );
     }

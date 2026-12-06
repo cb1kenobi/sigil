@@ -70,6 +70,8 @@ import { createEffect, trackedRaw } from '../renderer/index.js';
 import { runComponent } from '../renderer/owner.js';
 import { untrack } from '../signals/index.js';
 import { isKnownProperty } from '../style/index.js';
+import type { DiagnosticCode } from '../util/diagnostic-codes.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
 
 /**
@@ -180,11 +182,37 @@ export function isHost(name: string): boolean {
  * @returns The error to throw.
  */
 export function templateError(message: string, loc: SourceLocation | undefined): Error {
+  return new Error(located(message, loc));
+}
+
+/**
+ * A coded error about a template, pointed at the template.
+ *
+ * What `templateError()` is for a mistake with a guide in `docs/errors.md`: the
+ * same sentence and the same `(at ...)`, led by the code. The toolchain asks it
+ * for the refusals it shares with the run, so `sigil build` and an app that ran
+ * unbuilt say the same words with the same code.
+ *
+ * @param code - A key of the table.
+ * @param message - What is wrong.
+ * @param loc - Where it was written, if the frontend carried it.
+ * @returns The error to throw.
+ */
+export function templateDiagnostic(
+  code: DiagnosticCode,
+  message: string,
+  loc: SourceLocation | undefined
+): Error {
+  return diagnostic(Error, code, located(message, loc));
+}
+
+/** A message with where the template was written, when the frontend carried it. */
+function located(message: string, loc: SourceLocation | undefined): string {
   if (!loc) {
-    return new Error(message);
+    return message;
   }
   const where = loc.file ? `${loc.file}:${loc.line}:${loc.column}` : `line ${loc.line}`;
-  return new Error(`${message} (at ${where})`);
+  return `${message} (at ${where})`;
 }
 
 /**
@@ -232,7 +260,8 @@ export function emit(node: IRNode): Element {
     case 'text':
       return emitText(node);
     default:
-      throw templateError(
+      throw templateDiagnostic(
+        'SIGIL_TEMPLATE_UNKNOWN_ELEMENT',
         `Unknown element <${String(node.type)}>. The host types are <box>, <text> and <raw>; ` +
           'a component is interpolated rather than named.',
         node.loc
@@ -252,7 +281,7 @@ export function rootElement(value: unknown, loc?: SourceLocation): Element {
   if (value instanceof Element) {
     return value;
   }
-  throw templateError('A template root must be an element', loc);
+  throw templateDiagnostic('SIGIL_TEMPLATE_ROOT', 'A template root must be an element', loc);
 }
 
 /**
@@ -294,7 +323,11 @@ export function applyProp(
 
   if (isHandlerProp(name)) {
     if (value !== undefined && typeof value !== 'function') {
-      throw templateError(`\`${name}\` takes a function, and was given ${describe(value)}`, loc);
+      throw templateDiagnostic(
+        'SIGIL_PROP_VALUE',
+        `\`${name}\` takes a function, and was given ${describe(value)}`,
+        loc
+      );
     }
     element.setProp(name, value as PropValue);
     return;
@@ -349,7 +382,8 @@ export function refuseHandlerName(name: string, value: unknown, loc?: SourceLoca
   const folded = name.replaceAll('-', '').toLowerCase();
   const right = HANDLER_PROPS.find((hook) => hook.toLowerCase() === folded);
   if (right !== undefined) {
-    throw templateError(
+    throw templateDiagnostic(
+      'SIGIL_PROP_HANDLER',
       `\`${name}\` is not a handler name: write \`${right}\`. There is one spelling, ` +
         'and it is the camelCase one in both frontends',
       loc
@@ -362,7 +396,8 @@ export function refuseHandlerName(name: string, value: unknown, loc?: SourceLoca
 
 /** The refusal of an `on*` name that is none of the seven handlers. */
 function refusedEvent(name: string, loc?: SourceLocation): Error {
-  return templateError(
+  return templateDiagnostic(
+    'SIGIL_PROP_HANDLER',
     `\`${escapeControls(name)}\` is not an event this element has. The handlers are ` +
       `${HANDLER_PROPS.join(', ')}`,
     loc
@@ -395,7 +430,11 @@ export function applyRef(element: Element, value: unknown, loc?: SourceLocation)
     return;
   }
   if (typeof value !== 'function') {
-    throw templateError(`\`ref\` takes a function, and was given ${describe(value)}`, loc);
+    throw templateDiagnostic(
+      'SIGIL_PROP_VALUE',
+      `\`ref\` takes a function, and was given ${describe(value)}`,
+      loc
+    );
   }
   untrack(() => (value as (element: Element) => void)(element));
 }
@@ -473,7 +512,11 @@ export function applyText(element: Element, parts: readonly unknown[], loc?: Sou
   for (const part of parts) {
     refuseExpr(part, loc);
     if (part instanceof Element) {
-      throw templateError('An element cannot go inside <text>; there is no inline layout', loc);
+      throw templateDiagnostic(
+        'SIGIL_NO_CHILDREN',
+        'An element cannot go inside <text>; there is no inline layout',
+        loc
+      );
     }
   }
 
@@ -523,7 +566,7 @@ export function rawElement(
   refuseExpr(tracked, loc);
 
   if (typeof measure !== 'function' || typeof paint !== 'function') {
-    throw templateError('<raw> needs a measure and a paint', loc);
+    throw templateDiagnostic('SIGIL_PROP_VALUE', '<raw> needs a measure and a paint', loc);
   }
 
   const options = { measure, paint } as RawOptions;
@@ -554,7 +597,8 @@ export function trackedFlag(value: unknown, loc?: SourceLocation): boolean | Exp
   if (typeof value === 'boolean' || value instanceof Expr) {
     return value;
   }
-  throw templateError(
+  throw templateDiagnostic(
+    'SIGIL_PROP_VALUE',
     '<raw tracked> is a flag, written bare or as true or false: it is read once, when the ' +
       'element is built, so a function or a string cannot follow a signal',
     loc
@@ -623,7 +667,11 @@ export function textValue(value: unknown): string {
     // `String(element)` is `[object Object]`, which is what got painted. The
     // check in `applyText()` cannot see this one: a thunk's value is not known
     // until the effect runs, and by then the element is whatever it produced
-    throw new Error('An element cannot go inside <text>; there is no inline layout');
+    throw diagnostic(
+      Error,
+      'SIGIL_NO_CHILDREN',
+      'An element cannot go inside <text>; there is no inline layout'
+    );
   }
   return String(value);
 }
@@ -688,7 +736,11 @@ export function textPart(child: IRNode): unknown {
     return child.value;
   }
   if (child.kind === 'element') {
-    throw templateError('An element cannot go inside <text>; there is no inline layout', child.loc);
+    throw templateDiagnostic(
+      'SIGIL_NO_CHILDREN',
+      'An element cannot go inside <text>; there is no inline layout',
+      child.loc
+    );
   }
   return child.value;
 }
@@ -722,7 +774,11 @@ export function rawParts(node: IRElement): {
   readonly tracked: unknown;
 } {
   if (node.children.length > 0) {
-    throw templateError('<raw> paints its own cells, so it cannot have children', node.loc);
+    throw templateDiagnostic(
+      'SIGIL_NO_CHILDREN',
+      '<raw> paints its own cells, so it cannot have children',
+      node.loc
+    );
   }
 
   refuseUnknownProps(node);
@@ -794,7 +850,8 @@ function refuseHostProp(type: string, name: string, loc?: SourceLocation): void 
   // would be a prop nothing reads, which is what this function is for. `href`
   // is reserved for the text's sake (SIG-633) and the type says the same
   if (name === 'href' && type !== 'text') {
-    throw templateError(
+    throw templateDiagnostic(
+      'SIGIL_PROP_UNKNOWN',
       `<${type}> has no prop \`href\`: a link goes on a <text>, the words it covers`,
       loc
     );
@@ -813,7 +870,8 @@ function refuseHostProp(type: string, name: string, loc?: SourceLocation): void 
   const folded = name.replaceAll('-', '').toLowerCase();
   const option = options.find((candidate) => candidate === folded);
   const takes = [...options, '`ref`'];
-  throw templateError(
+  throw templateDiagnostic(
+    'SIGIL_PROP_UNKNOWN',
     `<${type}> has no prop \`${escapeControls(name)}\`` +
       (option === undefined
         ? `. It takes ${takes.slice(0, -1).join(', ')}${takes.length > 1 ? ', ' : ''}${takes.at(-1)}, ` +

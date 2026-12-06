@@ -655,8 +655,12 @@ describe('a name that is a near miss for a handler', () => {
         compiledMessage = (error as Error).message;
       }
 
-      expect(interpreted).toBe(entry.message);
-      expect(compiledMessage).toBe(entry.message);
+      // the same sentence under the same code, which is read off the error's own
+      // spelling: `[CODE] ` in front and the guide's line behind
+      for (const message of [interpreted, compiledMessage]) {
+        expect(message?.startsWith(`[${entry.code}] `), message).toBe(true);
+        expect(message?.replace(/^\[\w+\] /u, '').replace(/\nSee \S+$/u, '')).toBe(entry.message);
+      }
     }
   );
 
@@ -819,6 +823,15 @@ describe('what the build emitter writes', () => {
     );
     expect(hoisted.join('\n')).toContain('"padding": "1"');
     expect(source).toContain('$applyProp($e0, "width", (3))');
+  });
+
+  it("should raise the runtime's code for each refusal the emitter restates", () => {
+    // four sites in `emit.ts` say what the interpreter says, because a build that
+    // fails beats an app that throws; each takes the code the interpreter's does
+    expect(() => build(['<widget />'])).toThrow(/^\[SIGIL_TEMPLATE_UNKNOWN_ELEMENT\] /);
+    expect(() => build(['<box onKey="x" />'])).toThrow(/^\[SIGIL_PROP_VALUE\] /);
+    expect(() => build(['<box ref="x" />'])).toThrow(/^\[SIGIL_PROP_VALUE\] /);
+    expect(() => build(['<raw paint=', ' />'], '() => {}')).toThrow(/^\[SIGIL_PROP_VALUE\] /);
   });
 
   it('should refuse a ref written as a value', () => {

@@ -53,13 +53,13 @@ media queries
 
 what it refuses, and what it says
   .button { colour: red }
-    Invalid stylesheet (line 1): Unknown property "colour"
+    [SIGIL_STYLE_UNKNOWN_PROPERTY] Invalid stylesheet (line 1): Unknown property "colour"
   .button { padding: 1 nonsense }
-    Invalid stylesheet (line 1): Invalid padding-right "nonsense": expected a whole number of 0 or more
+    [SIGIL_STYLE_VALUE] Invalid stylesheet (line 1): Invalid padding-right "nonsense": expected a whole number of 0 or more
   box[disabled] { color: red }
-    Invalid stylesheet (line 1): Invalid selector "box[disabled]": attribute selectors are deliberately out -- a rule that can match on a prop makes a prop write restyle other elements; use a class or a state pseudo-class at "[disabled] "
+    [SIGIL_SELECTOR_SYNTAX] Invalid stylesheet (line 1): Invalid selector "box[disabled]": attribute selectors are deliberately out -- a rule that can match on a prop makes a prop write restyle other elements; use a class or a state pseudo-class at "[disabled] "
   @layer mine { .a { color: red } }
-    Invalid stylesheet (line 1): unknown layer "mine": the layers are fixed, and they are base, components, utilities
+    [SIGIL_STYLESHEET_SYNTAX] Invalid stylesheet (line 1): unknown layer "mine": the layers are fixed, and they are base, components, utilities
   @media (orientation: landscape) { .a { color: red } }
-    Invalid stylesheet (line 1): Unknown media feature "orientation" in "(orientation: landscape)": there is color-level, height, prefers-color-scheme, prefers-reduced-motion, width
+    [SIGIL_STYLESHEET_SYNTAX] Invalid stylesheet (line 1): Unknown media feature "orientation" in "(orientation: landscape)": there is color-level, height, prefers-color-scheme, prefers-reduced-motion, width
 

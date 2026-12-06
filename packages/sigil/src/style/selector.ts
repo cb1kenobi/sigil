@@ -17,7 +17,7 @@
  */
 
 import { escapeControls } from '../util/escape-controls.js';
-import { StyleError } from './value.js';
+import { type StyleError, styleDiagnostic } from './value.js';
 
 /**
  * The states an element can report being in, as pseudo-classes.
@@ -122,6 +122,11 @@ export interface Selector {
 const START = /[-_a-zA-Z]/;
 const PART = /[-_a-zA-Z0-9]/;
 
+/** The error for a selector that does not parse, with its sentence escaped by whoever built it. */
+function selectorError(sentence: string): StyleError {
+  return styleDiagnostic('SIGIL_SELECTOR_SYNTAX', sentence);
+}
+
 /**
  * A cursor over selector source.
  *
@@ -204,7 +209,7 @@ class Cursor {
     const where = this.done
       ? 'end of selector'
       : `"${escapeControls(this.text.slice(this.at, this.at + 12))}"`;
-    return new StyleError(
+    return selectorError(
       `Invalid selector "${escapeControls(this.text.trim())}": ${why} at ${where}`
     );
   }
@@ -242,7 +247,7 @@ export function parseSelectorList(source: string): Selector[] {
 export function parseSelector(source: string): Selector {
   const list = parseSelectorList(source);
   if (list.length !== 1) {
-    throw new StyleError(
+    throw selectorError(
       `Expected one selector, got ${list.length}: "${escapeControls(source.trim())}"`
     );
   }
@@ -355,7 +360,7 @@ function readPseudo(cursor: Cursor): Simple {
     return readNot(cursor);
   }
 
-  throw new StyleError(
+  throw selectorError(
     `Unknown pseudo-class ":${escapeControls(name)}" in "${escapeControls(cursor.text.trim())}": there is ${[
       ...STATES,
     ]
@@ -381,7 +386,7 @@ function readNthChild(cursor: Cursor): Simple {
 
   const match = NTH.exec(argument);
   if (!match) {
-    throw new StyleError(
+    throw selectorError(
       `Invalid :nth-child("${escapeControls(argument)}"): expected odd, even, or an+b`
     );
   }
@@ -406,12 +411,12 @@ function readNot(cursor: Cursor): Simple {
   const selectors = argument.split(',').map((part) => {
     const inner = new Cursor(part.trim());
     if (inner.done) {
-      throw new StyleError(`Invalid :not("${escapeControls(argument)}"): empty`);
+      throw selectorError(`Invalid :not("${escapeControls(argument)}"): empty`);
     }
     const compound = readCompound(inner);
     inner.space();
     if (!inner.done) {
-      throw new StyleError(
+      throw selectorError(
         `Invalid :not("${escapeControls(argument)}"): combinators are not allowed inside :not()`
       );
     }
