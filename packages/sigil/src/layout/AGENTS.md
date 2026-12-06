@@ -1063,15 +1063,17 @@ the entry it belongs to.
   byte-identical to `8c260977` as JSON, where the same comparison against `e0cbbd5b`
   finds 3,211 of 7,000 different, so the comparison can fail. Measured by interleaving
   builds on node 26.10.0 (nine rounds of `base`, `8c260977`, this, medians): 8.26 MB,
-  9.02 MB, 8.31 MB. What is left, 56 KB or 0.7%, is inside the run-to-run spread of
-  80 to 95 KB that SIG-907 recorded. No time is claimed: on a loaded machine it is not
+  9.02 MB, 8.31 MB, so 0.71 MB of the 0.76 came out. What is left, about 50 KB or
+  0.6%, is inside the run-to-run spread of those nine rounds (70 to 80 KB from lowest to
+  highest for each build). No time is claimed: on a loaded machine it is not
   measurable. The heap profiler (`HeapProfiler.startSampling`, with objects collected
   by minor GC included, over an unminified build of each) is what attributed it, and
-  the steps are one after another rather than separate trials:
+  the figures for the steps are the profiler's attribution, one after another rather than
+  separate trials, and add to a little more than the measured 0.71:
 
   - **`placed` and `room` are left off a `MeasureAt` that does not have them**, which
     is about 0.19 MB of the 0.8, the last step. The measure builds one of these
-    for most nodes, and the literals at five call sites each carried `placed: false`,
+    for most nodes, and the literals at four call sites each carried `placed: false`,
     while the spread that strips a height off a node that does not read one wrote
     `placed: false, room: undefined` onto a copy of every one of them. Isolated: the
     optional literals with that spread restored to seven fields is +0.15 MB, so it is
