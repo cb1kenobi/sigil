@@ -1846,12 +1846,15 @@ describe('a row is as tall as the widths flexing hands out', () => {
     // children, whether or not they land on two lines -- so the wrapping branch
     // used to overwrite the minimum with the flexed cross size even for a row that
     // packed onto one line, and a column parent could no longer squeeze it. The
-    // inner box declares five rows around two rows of content, so its own minimum
-    // is two: that is what this row can be squeezed to, and reporting five refuses
-    // a squeeze the placement allows
+    // inner box is five rows around two rows of text and a box that can give its
+    // three up, so its own minimum is two: that is what this row can be squeezed
+    // to, and reporting five refuses a squeeze the placement allows. It is built
+    // from content and not given a `height` of five, because a child the row does
+    // not stretch is held at the size it is placed at (SIG-911) and that fixture
+    // would then be five either way
     const tree = box(
       { 'flex-direction': 'row', 'flex-wrap': 'wrap' },
-      box({ 'flex-direction': 'column', height: '5' }, text('a'), text('b')),
+      box({ 'flex-direction': 'column' }, box({ height: '3' }), text('a'), text('b')),
       text('c')
     );
 

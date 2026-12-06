@@ -636,15 +636,84 @@ the entry it belongs to.
   row's height and placed at its content's, so a column holding a squeezed box can be
   measured wider than the row then places it (blank width, and it was two wide on `main`).
   A column squeezed below its sum where nothing could fit it is the price of the minimum
-  above. And the lowered minimum reaches a row that does not stretch its child, which
-  **stays open**: a row of `align-items: flex-start` takes its minimum height from how
-  short each child can be made, the child is placed at its content height, and a row
-  squeezed below that draws the child over what follows (`main` held the child at its sum,
-  so the row never was). Taking the minimum of an unstretched child as its size is the
-  right answer and changes the minimum of every row, which moved 13,994 of the fuzzer's
-  layouts worse and 1,556 better by the escape count, so it is not taken here. It is one
-  repro away for whoever wants it: a flex-start row of a column holding a wrapping column
-  and a second wrapping column, with a sibling below, in a screen one row short.
+  above. The lowered minimum used to reach a row that does not stretch its child as well,
+  which is closed (SIG-911, next).
+
+  **A row's minimum counts a child it does not stretch at the size it is placed at
+  (SIG-911).** The row's height is a question about its children's heights, and its
+  _minimum_ took each one's `minCrossSize`, how short that child can be made. A child
+  the line stretches is placed at the line's height, so it can be made that short. A child
+  it does not is placed at the cross size its content gave it whatever the line is
+  squeezed to: `align-items` (or `align-self`) other than `stretch`, or a cross size
+  declared in cells. A percentage is the exception, and was found by the first review: it
+  is read against the line's final height, so it follows the line down, while the measure
+  only ever sees it as `auto` -- holding the row at what it measured as pushed the box
+  after it off the screen for nothing, so `heldAtOwnCross()` leaves it out. SIG-900's lowered column minimum made the gap wide, because a column of three
+  one-row boxes is three rows tall and has no automatic minimum at all, so a row of
+  `align-items: flex-start` around one reported zero, a parent could squeeze the row to
+  it, and the child was drawn its three rows over the box after it (`main` held the child
+  at its sum, so the row never was). `stretchesCross()` is the placement's own question
+  -- stretched by alignment and with no cross size declared -- asked in one place, and a
+  line's minimum is now the child's minimum where it stretches and its size where it does
+  not (`heldAtOwnCross()`), so the two cannot disagree about which it is. It is a
+  row's rule only: a column's cross size is its width, which a child derives from the room
+  it was offered, so it adapts where a row's height does not.
+
+  **It is judged by the shared measure (SIG-910), and the measure and the escape count
+  disagree about it.** SIG-900 tried the first half of this and recorded 13,994 of the
+  fuzzer's layouts worse and 1,556 better by the escape count, which is the count that
+  charges a row for being as tall as the child it holds -- exactly what this does -- so it
+  was not taken. By collisions, against `main` (`8c260977`) over the same 140,000 layouts:
+  **4,879 differ, 3,082 better (29,075 cells fewer) and 1,797 worse (15,113 cells more),
+  456,458 collisions to 442,496 (a net of 13,962 cells, 3.1%)**, 1.7 to 1 by layout and
+  1.9 to 1 by cell. The leaf cells rose 23,315,991 to 23,676,408 (1.5%) and not fell, so
+  it is not fewer collisions bought with less to draw: the taller rows are drawn. Against
+  the engine before SIG-900 (`e0cbbd5b`) it is 5,556 better and 4,123 worse, a net of
+  17,643 cells, so SIG-900 and this together are a net gain by this
+  measure, which the escape count's reading of SIG-900 alone was not. The layout time over the sweep was
+  +1.0% (+4.4% and -1.1% on two other runs of the change: it is noise).
+
+  It is two halves, and each was measured alone. Alignment alone (the first half) is
+  2,542 differ, 1,688 better (15,175 cells) and 854 worse (6,736), a net of 8,439;
+  adding the declared cross size is the rest, and ships because it is the same sentence:
+  `height: 8` is placed at eight rows however short the row is made, and the fuzzer's
+  smallest repro of a row drawn over its neighbour is that and nothing else
+  (`text('x', { height: '8' })` in a row, beside a bordered box in a column of nothing).
+  It reverses one assumption: a child with a declared height no longer lets a parent
+  squeeze its row below that height, so the parent overflows where it drew over. One
+  SIG-126 test had it as its fixture and was rebuilt to ask the same question of a child
+  that does stretch (`should keep a one-line wrapping row squeezable`). The worse layouts
+  were sampled and shrunk with `--show`: each already overflowed on `main`, a row held
+  under its child by a `max-height` or a column with nothing to give, and the overflow now
+  falls across a different neighbour. Where the room is short and the row is now as tall as its child,
+  the box after it is pushed past the screen instead of being drawn over -- which is
+  overflow, as CSS has it, and is the difference between a box that is not there and a
+  box that is on top of another.
+
+  The examples are the other check: every example's test suite was run with the layout
+  traced, a hash of each `layoutTree()` result, on `main` and on this. Eight are
+  identical hash for hash (`dashboard`, `disk-usage`, `editor`, `git-client`, `hello`,
+  `log-browser`, `settings`, `system-monitor`), and `chat`, `cloud-shell`,
+  `file-manager` and `ts-repl` differ by as much between two runs of `main` as between
+  `main` and this (a typewriter and a clock, and one frame more or less). The recordings
+  test passes without a recording changed.
+
+  **A row's own `max-height` does not cap it under such a child**, which the first review
+  found and is the SIG-896 rule again: the automatic minimum is not capped by `max-height`
+  and `min` wins, so a row of `max-height: 1` around three rows it will not squeeze is
+  three tall, where on `main` it was one and the child was drawn out of it over the next
+  box. `min-height: 0` on the row is how it opts in to being squeezed, as it is for any
+  box. A multi-line wrapping row of stretched children is still not squeezable below its
+  lines, which was true before this and is not touched: a line's height is its tallest
+  item's size, not how short it could be made.
+
+  Pinned by `test/layout/row-minimum.test.ts`: three alignments, `align-self`, a declared
+  height, a wrapping row's lines, the row's `max-height`, and the two children that are
+  still squeezed: one the row stretches and one whose height is a percentage.
+  Sabotaged four ways: the row's minimum always the child's squeeze fails seven of the
+  nine, dropping the declared half fails the one for a declared height, dropping the
+  alignment half fails six, and dropping the percentage exception fails the
+  one for a percentage.
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
@@ -1005,6 +1074,84 @@ the entry it belongs to.
   loosening the rule to match the intuition would have hidden all four. They were
   one bug, the entry below, rather than the harness artifact they looked like.
   Once it was fixed the strict rule fired zero times in 70,000 layouts.
+- **A layout change is judged by what it draws over, which is one number, and
+  `scripts/layout-measure.mjs` computes it (SIG-910).** SIG-895 and SIG-900 each judged
+  a change by laying the fuzzer's trees out on `main` and on the branch, each with a
+  counting script of its own, and SIG-900's two counts disagreed: the **escape** count
+  (cells outside the parent, or shared with a sibling) said 27,313 layouts better and
+  4,618 worse, the **overlap** count (cells shared by any two leaves) 3,658 and 3,667.
+  Neither script was kept, so the next ticket would have argued about which to write.
+
+  **What it counts is collisions: the cells that two or more leaves occupy at once.** A
+  leaf is a node with no children, which is where the painter puts content, and its
+  cover is its border box less what a box above it clips (the padding box of anything
+  whose `overflow` is not `visible`). Cousins count, and so does a parent's sibling's
+  child -- which is what the sibling check in `checkInvariants()` cannot see. A node that
+  is out of flow (`absolute`, `fixed`, or `relative` and moved by its insets) starts a
+  group of its own, so its leaves are checked against each other and not against the
+  flow it floats over, which is what it is for; two overlays are not charged against each
+  other either. A box with no area holds no cell. A layout is better when its collisions
+  fall and worse when they rise, and it is read by cells as well as by layout, because
+  one says how often and the other how much: a change better by one cell in a thousand
+  layouts and worse by a hundred in ten is not a good change.
+
+  **Why that is the defect, and escape is not.** `render()` paints later nodes over
+  earlier ones, so two leaves in one cell look like one, and the one underneath is gone:
+  nothing a reader can do recovers it. A box wider than its parent is a different thing --
+  CSS calls it overflow and produces it on purpose, everything in it is still drawn
+  somewhere, and the fuzzer's own docblock records that 41,038 of 42,000 random layouts
+  escape something legitimately. The escape count charges a box for being honestly as wide
+  as its content, so a change that makes a measure agree with its placement scores worse by
+  it for moving content out of a box that was too small and into one that holds it. That
+  is the reason it was the count the two disagreed on, and it is not what this number
+  is for. Escape is not reported.
+
+  **What it cannot see, and what is done about the first.** A change can lower collisions
+  by shrinking what is drawn, and a box of no area collides with nothing. The tally
+  carries `content`, the cells the leaves take between them, which the report prints
+  beside the collisions, and a change that lowers it is read as such rather than as a gain
+  (SIG-911 raised it 1.5%, which is the opposite). It is not a second measure and is not judged.
+  The rest is not seen: blank space, a border or padding drawn over, content clipped away
+  (which is overflow, not a collision), two overlays on each other, and an out-of-flow box
+  whose containing block is outside a clip that its ancestors apply. Those are cases for
+  a picture test.
+
+  **The command.** Build both checkouts, then
+  `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
+  [--trees N] [--show N]`. `<head>` is the checkout the script is in where it is left
+  out. Each side is laid out by its own `dist/` over trees generated once, so they differ
+  in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
+  trees, 140,000 layouts, in about a minute. `--show N` prints the first N layouts the
+  head is worse in, each cut down by the shrinker to a tree that still is, as the `box()`
+  calls that build it. The report gives layouts better and worse with the cells each
+  way, the net, and the time. The time is the layout calls alone with the two engines
+  taking turns on every layout, and it is still a ratio and not a figure: two runs of
+  this pair on a busy machine read +7.1% and -2.4%, so read it across several. It is
+  `test/layout/measure.ts` that counts (type-only imports, so that node reads it as it
+  is, and so are `random.ts` and `tree.ts`), `tree.ts` that builds a tree from whichever
+  checkout's `declare()`, `stringWidth()` and `wrap()` it is handed -- `helpers.ts` binds
+  the same builders to `src/`, so the two sides cannot measure a text differently --
+  and `packages/cli/test/layout-measure.test.ts` that runs the script against a stand-in
+  checkout whose boxes are all on the origin, in both directions, to show that it sees a
+  difference and in which direction.
+
+  **How a change is judged by it.** Net collisions fall and the cells made worse are
+  fewer than the cells made better is an improvement; either of those failing is a
+  change that needs a reason, and the worse layouts are sampled with `--show` and read,
+  as SIG-900's were, because a count says how many and not whether they are the
+  price of something. There is no threshold: a change
+  that trades a few cells of collision for a layout that is right in the common case
+  says so in its entry, with the figures.
+
+  **Run on SIG-900's own change (`e25baa74` against `e0cbbd5b`), to see that it says
+  something definite:** 5,619 of 140,000 layouts differ, **2,881 better (22,925 cells
+  fewer) and 2,738 worse (19,244 cells more)**, 460,139 collisions to 456,458 -- a wash
+  by count and a net gain of 3,681 cells, 0.8% of the collisions there are. That is the
+  overlap count's own reading of it (a wash by count, a small gain by cells) and not
+  the escape count's, which is the point. The figures are not SIG-900's 3,658 and 3,667,
+  because its script is gone and this one clips and groups where that did not say;
+  the recorded numbers stand as what they were measured with.
+
 - **A line's cross size is taken after its text has been re-measured, not
   before.** The two rules above -- a line is as tall as its largest clamped item,
   and a text is re-measured at the width it actually got -- were true in the

@@ -2,12 +2,15 @@ import {
   type Box,
   type LayoutNode,
   type LayoutResult,
+  borderCells,
   layoutTree,
   resolveLength,
 } from '../../src/layout/index.js';
-import { declare, type Declarations, type Style } from '../../src/style/index.js';
+import { declare, type Style } from '../../src/style/index.js';
 import { stringWidth } from '../../src/width/index.js';
 import { wrap } from '../../src/wrap/index.js';
+import type { Engine } from './measure.js';
+import { type Builders, builders } from './tree.js';
 
 /**
  * Layout is the one layer in the stack that needs no terminal, no renderer, and
@@ -17,10 +20,20 @@ import { wrap } from '../../src/wrap/index.js';
  * and this engine has enough arithmetic in it that the difference matters.
  */
 
+const built = builders({ declare, stringWidth, wrap });
+
+/** This checkout's engine, in the shape `measure.ts` takes: the same one a sweep loads from `dist/`. */
+export const engine: Engine = {
+  borderCells,
+  declare,
+  layoutTree,
+  resolveLength,
+  stringWidth,
+  wrap,
+};
+
 /** Builds a node from declarations, so a test reads like a stylesheet. */
-export function box(declarations: Declarations, ...children: LayoutNode[]): LayoutNode {
-  return { children, style: declare(declarations) };
-}
+export const box: Builders['box'] = built.box;
 
 /**
  * A text node that measures the way the real one will: through `stringWidth()`
@@ -30,36 +43,10 @@ export function box(declarations: Declarations, ...children: LayoutNode[]): Layo
  * @param declarations - Any style it carries.
  * @returns The node.
  */
-export function text(content: string, declarations: Declarations = {}): LayoutNode {
-  const style: Style = declare(declarations);
-  return {
-    measure(availableWidth: number) {
-      const longestWord = Math.max(
-        0,
-        ...content
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((word) => stringWidth(word))
-      );
+export const text: Builders['text'] = built.text;
 
-      if (style.whiteSpace === 'nowrap' || availableWidth <= 0) {
-        return { height: 1, minHeight: 1, minWidth: longestWord, width: stringWidth(content) };
-      }
-
-      const wrapped = wrap(content, { width: availableWidth });
-      const lines = wrapped.split('\n');
-      return {
-        height: lines.length,
-        // text is as short as it can be at the width it was given: wrapping
-        // it narrower makes it taller, not shorter
-        minHeight: lines.length,
-        minWidth: longestWord,
-        width: Math.max(0, ...lines.map((line) => stringWidth(line))),
-      };
-    },
-    style,
-  };
-}
+/** Builds the tree the engine takes from the tree the generator produced. */
+export const build: Builders['build'] = built.build;
 
 /**
  * Renders a laid-out tree to a grid of characters.
