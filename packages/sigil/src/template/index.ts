@@ -8,8 +8,8 @@
  *
  * What is also here, and reads oddly until you know why, is the handful of
  * functions `emit()` uses for its leaves: `applyProp()`, `applyProps()`,
- * `applyRef()`, `splitRefs()`, `applyText()`, `appendValue()`, `rawElement()`
- * and `rootElement()`. They are exported because the *build* emitter in
+ * `applyRef()`, `splitRefs()`, `applyText()`, `appendValue()`, `rawElement()`,
+ * `rootElement()` and `runComponent()`. They are exported because the *build* emitter in
  * `@ttylabs/cli` calls exactly those -- generated code is a call to each of them
  * wherever the compiler could not settle the answer at build time. So the two
  * emitters share every leaf decision rather than agreeing about it, which is
@@ -50,4 +50,5 @@ export {
   textValue,
   trackedFlag,
 } from './ir.js';
+export { runComponent } from '../renderer/owner.js';
 export { parse, ui } from './tag.js';

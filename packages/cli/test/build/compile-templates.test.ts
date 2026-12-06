@@ -7,7 +7,8 @@ import {
 import { MODULE_RE } from '../../src/build/index.js';
 import { renderToString } from '@ttylabs/sigil/element';
 import { CLIError } from '@ttylabs/sigil/error-handler';
-import { ui } from '@ttylabs/sigil/template';
+import { createRoot } from '@ttylabs/sigil/renderer';
+import { runComponent, ui } from '@ttylabs/sigil/template';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -320,6 +321,34 @@ export const view = () => ui\`<box ${ESC} />\`;
       // the toolchain's own error is a report to the person running it: no code
       expect(thrown).toBeInstanceOf(CLIError);
       expect((thrown as { code?: unknown }).code).toBeUndefined();
+    });
+
+    it('should leave the owner path off a refusal raised under a component (SIG-902)', () => {
+      // a coded error carries `in <Build>` between its sentence and its guide where a
+      // component is running, and a build run from inside one is the one way to make
+      // the template's own refusal say so: the line is a second one with no position
+      const ESC = String.fromCharCode(0x1b);
+      const source = `import { ui } from '@ttylabs/sigil/template';
+
+export const view = () => ui\`<box ${ESC} />\`;
+`;
+      let thrown: unknown;
+      createRoot(() =>
+        runComponent(function Build() {
+          try {
+            compileTemplates('/app/bad.ts', source);
+          } catch (e: unknown) {
+            thrown = e;
+          }
+          return undefined;
+        }, {})
+      );
+      const [failure] = (thrown as TemplateCompileError).failures;
+
+      expect(failure?.message.startsWith('[SIGIL_TEMPLATE_SYNTAX] ')).toBe(true);
+      expect(failure?.message).not.toContain('in <Build>');
+      expect(failure?.message).not.toContain('See ');
+      expect(failure?.message).not.toContain('\\x0A');
     });
 
     it('should rewrite nothing when any template in the module fails', () => {
