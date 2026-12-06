@@ -2,12 +2,15 @@
 
 This guide lists the coded errors that sigil raises when an app misuses its signals, its renderer, its templates, its elements or its styles, and says what each one means and how to fix it.
 
-A coded error is one that the person building the app reads, never the person running it. Its message starts with a code in square brackets and ends with a link to this file:
+A coded error is one that the person building the app reads, never the person running it. Its message starts with a code in square brackets and ends with a link to this file. Between the two, when the error is raised while a component is running, is a line saying which one:
 
 ```
 TypeError: [SIGIL_ASYNC_EFFECT] An effect may not be async: tracking stops at the first await, so nothing read after it is a dependency
+in <App> > <Item> > effect
 See node_modules/@ttylabs/sigil/docs/errors.md#sigil_async_effect
 ```
+
+The `in` line is the components the code was running under, outermost first, and ends with `effect` where one of the last component's own effects was running: here the effect `<Item>` created. A component that an effect builds shows as the component alone. An unnamed component function shows as `<anonymous>`, so name the functions you write as components and the path reads. The line is left out when no component is running, such as an error raised from a bare `effect()` or at start-up, and in an app that uses `@ttylabs/sigil/signals` without the renderer. A path longer than twelve components keeps the twelve nearest and starts with `...`. A computed has no place in the path: an error raised in a computed that an effect read says `effect`. A component in an app `sigil build` compiled is in it too. The framework's own components (`For`, `Show`, `Panel` and the rest) keep their names in the package that ships, so they read as written wherever you load it unbundled, in tests and in an app run from source. `sigil build` minifies the whole bundle, the framework included, so in a built app every name in the line is the minifier's; a built app prints a crash as one generic line, so nobody reads it there.
 
 The code is also on the error as `err.code`, with the same spelling, and the error keeps the class it always had: a `TypeError` is still a `TypeError`. Every code starts with `SIGIL_`, which keeps it apart from Node's own `ENOENT` and `ERR_INVALID_ARG_TYPE`, and from the lower-case codes of a `UsageError`. The section for a code is the heading with the code's name, lower-cased, so `SIGIL_ASYNC_EFFECT` is `#sigil_async_effect`.
 

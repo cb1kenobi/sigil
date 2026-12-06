@@ -483,7 +483,7 @@ describe('what importing the package costs', () => {
   });
 
   it('should keep the signals entry off the output module, and off node:fs', () => {
-    // SIG-905: the default effect error handler asks the running call's slot what a
+    // SIG-905: the default effect error handler asks a `main()` call's slot what a
     // crash prints, and it asks through the leaf that holds the slot's key -- not
     // through `output.ts`, which would put `node:fs` and the write helpers in an
     // entry that has nothing to write but one line
@@ -1357,7 +1357,10 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   paths: [4, 1_855],
   reference: [101, 51_401],
   renderer: [346, 176_845],
-  signals: [19, 9_268],
+  // 12,388 B over 8 modules as of SIG-906, from 9,268 as of SIG-635: the effect error handler
+  // asks the running call's slot what a crash prints (SIG-905), and escapes a system error's
+  // message with the two leaves `main()` escapes it with -- 865 B of that, and still no `node:fs`
+  signals: [25, 12_388],
   style: [157, 79_993],
   template: [366, 186_942],
   terminal: [34, 16_905],

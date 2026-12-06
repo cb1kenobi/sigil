@@ -68,7 +68,7 @@ import { compile, renderImports } from '../template/emit.ts';
 import { byLocation, type Diagnostic } from './diagnostic.ts';
 import { parseModule } from './parse-module.ts';
 import { TAG_MODULE, templatesIn, type FoundTemplate, type TemplatesOptions } from './templates.ts';
-import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls, splitDiagnostic } from '@ttylabs/sigil/error-handler';
 import { CLIError } from '@ttylabs/sigil/error-handler';
 import { Expr, parse, type IRNode } from '@ttylabs/sigil/template';
 import MagicString from 'magic-string';
@@ -315,14 +315,6 @@ function failureAt(file: string, template: FoundTemplate, error: Error): Templat
 }
 
 /**
- * The line `diagnostic()` puts at the end of a coded error: where its guide is.
- *
- * Matched by its shape and not by the path it spells, which is the runtime's to
- * say. A character class with nothing in it that could reach a terminal.
- */
-const GUIDE_LINE = /\nSee [\w@./-]+#[\w-]+$/u;
-
-/**
  * An error's message as a diagnostic carries it: escaped, and without the guide's
  * line a coded error ends in.
  *
@@ -330,7 +322,8 @@ const GUIDE_LINE = /\nSee [\w@./-]+#[\w-]+$/u;
  * an editor and a CI matcher read, and the line `diagnostic()` writes before its
  * guide would be a second one with no position -- the shape SIG-412's tests hold
  * a diagnostic from having. So the code stays, in front of the sentence, and the
- * guide's line is set aside by its shape and dropped; the code is what to look up
+ * guide's line, and the owner path before it where there is one (SIG-902), are set aside by
+ * their shape by `splitDiagnostic()` and dropped; the code is what to look up
  * in `docs/errors.md`. It asks only of an error that has a string `code`.
  *
  * @param error - What reading or compiling a template threw.
@@ -338,8 +331,8 @@ const GUIDE_LINE = /\nSee [\w@./-]+#[\w-]+$/u;
  */
 function escapeFailure(error: Error): string {
   const coded = typeof (error as { code?: unknown }).code === 'string';
-  const guide = coded ? GUIDE_LINE.exec(error.message) : null;
-  return escapeControls(guide ? error.message.slice(0, guide.index) : error.message);
+  const parts = coded ? splitDiagnostic(error.message) : undefined;
+  return escapeControls(parts ? `[${parts.code}] ${parts.sentence}` : error.message);
 }
 
 /**
