@@ -121,6 +121,22 @@ describe('a crash, from source and built', () => {
     expect(ran.code).toBe(1);
   });
 
+  // SIG-906: a listener runs in its emitter's async context, which is not the call's, so
+  // the effect has to carry the call's slot from where it was made
+  it('should print one generic line built for an effect an event listener flushed', async () => {
+    const ran = await spawnNode(built, app, ['effect-listener'], { LISTENER: '1' });
+
+    expect(ran.stderr).toBe(GENERIC);
+    expect(ran.stderr).not.toContain('SIGIL_SECRET');
+    expect(ran.code).toBe(1);
+  });
+
+  it('should print the whole message of an effect a listener flushed, from source', async () => {
+    const ran = await spawnNode(source, app, ['effect-listener'], { LISTENER: '1' });
+
+    expect(ran.stderr).toBe('Error in effect: [SIGIL_SECRET] an effect of the app author broke\n');
+  });
+
   it('should leave a command that works alone, built', async () => {
     const ran = await spawnNode(built, app, ['fine']);
 

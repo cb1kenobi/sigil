@@ -1,6 +1,8 @@
 import { diagnostic } from '../util/diagnostic.js';
 import { errorMessage } from '../util/error-message.js';
-import { runCrashLine } from '../util/run-slot.js';
+import { escapeControls } from '../util/escape-controls.js';
+import { runCrashLine, runSlot, type RunSlot } from '../util/run-slot.js';
+import { isSystemError } from '../util/system-error.js';
 import { Computed, effectBody, outsideNotify, untrack, Watcher } from './graph.js';
 import { refuseAsync } from './raise.js';
 
@@ -151,21 +153,30 @@ const report: EffectErrorHandler = (error) => {
  *
  * @param what - What it is an error in, as the line's lead.
  * @param error - What was thrown.
+ * @param slot - The `main()` call's slot the effect was created in, if it was (SIG-906).
  */
-function write(what: string, error: unknown): void {
-  writeLines([lineOf(what, error)]);
+function write(what: string, error: unknown, slot?: RunSlot): void {
+  writeLines([lineOf(what, error, slot)]);
 }
 
 /**
  * The line to write for one error: the generic one where a built app prints a crash as
  * one, else the lead and the message.
  *
+ * A Node system error's message quotes the person's own path, so it is escaped
+ * here as `main()` escapes it before printing: a directory named with an escape
+ * sequence in it must not put one on this terminal (SIG-906).
+ *
  * @param what - What it is an error in, as the line's lead.
  * @param error - What was thrown.
+ * @param slot - The `main()` call's slot the effect was created in, if it was.
  * @returns The line, without its newline.
  */
-function lineOf(what: string, error: unknown): string {
-  return crashLine(error) ?? `${what}: ${errorMessage(error)}`;
+function lineOf(what: string, error: unknown, slot?: RunSlot): string {
+  const message = errorMessage(error);
+  return (
+    crashLine(error, slot) ?? `${what}: ${isSystemError(error) ? escapeControls(message) : message}`
+  );
 }
 
 /**
@@ -193,11 +204,14 @@ function writeLines(lines: readonly string[]): void {
  * It is asked on the error path, so what it throws is not allowed to cost the report.
  *
  * @param error - What was thrown.
+ * @param slot - The slot the effect captured when it was created, which an event
+ * listener's flush still has although the call's async context is gone from it
+ * (SIG-906); the running call's when there is none.
  * @returns The line to print instead of the message, if there is one.
  */
-function crashLine(error: unknown): string | undefined {
+function crashLine(error: unknown, slot: RunSlot | undefined): string | undefined {
   try {
-    return runCrashLine(error);
+    return runCrashLine(error, slot);
   } catch {
     return undefined;
   }
@@ -219,12 +233,19 @@ function crashLine(error: unknown): string | undefined {
  * @param handler - Where the error goes.
  * @param error - What there is to report.
  * @param what - What it is an error in, as the lead of each line written.
+ * @param slot - The `main()` call's slot the error's source was created in, for the
+ * report to ask what a crash prints (SIG-906).
  */
-export function handOver(handler: EffectErrorHandler, error: unknown, what: string): void {
+export function handOver(
+  handler: EffectErrorHandler,
+  error: unknown,
+  what: string,
+  slot?: RunSlot
+): void {
   try {
     handler(error);
   } catch (thrown) {
-    reportBoth(what, error, thrown);
+    reportBoth(what, error, thrown, slot);
   }
 }
 
@@ -237,14 +258,15 @@ export function handOver(handler: EffectErrorHandler, error: unknown, what: stri
  * @param what - What it is an error in, as the lead of each line written.
  * @param error - What the handler was given.
  * @param thrown - What it threw.
+ * @param slot - The `main()` call's slot the error's source was created in (SIG-906).
  */
-export function reportBoth(what: string, error: unknown, thrown: unknown): void {
-  const lines = [lineOf(what, error)];
+export function reportBoth(what: string, error: unknown, thrown: unknown, slot?: RunSlot): void {
+  const lines = [lineOf(what, error, slot)];
   if (!Object.is(thrown, error)) {
     // the renderer's handler raises several reports as one `AggregateError`,
     // whose own message says only that they were several
     for (const each of thrown instanceof AggregateError ? thrown.errors : [thrown]) {
-      lines.push(lineOf(`${what} error handler`, each));
+      lines.push(lineOf(`${what} error handler`, each, slot));
     }
   }
   // a built app prints every crash as the same generic line, which said once is what
@@ -305,14 +327,27 @@ export function createEffects(): Effects {
    * rethrows what it was given is one error and says so once (SIG-660).
    *
    * @param error - What an effect, or the scope, has to report.
+   * @param slot - The slot the effect was created in, which the default report asks
+   * what a crash prints. The scope's own errors have none, and ask the running call.
    */
-  function deliver(error: unknown): void {
+  function deliver(error: unknown, slot?: RunSlot): void {
     if (errorHandler === report) {
-      report(error);
+      write('Error in effect', error, slot);
       return;
     }
-    handOver(errorHandler, error, 'Error in effect');
+    handOver(errorHandler, error, 'Error in effect', slot);
   }
+
+  /**
+   * The slot each effect was created in, for the error its flush reports.
+   *
+   * An effect is flushed from a microtask, which keeps the async context it was
+   * scheduled in, or from an event listener, which runs in the emitter's and has
+   * lost the call's. Asking the running call at flush time answered the first and
+   * printed a built app's whole message for the second (SIG-906), so the slot is
+   * taken where the effect is made, where the call is still running.
+   */
+  const slotOf = new WeakMap<Computed<void>, RunSlot | undefined>();
 
   let queued = false;
   let flushing = false;
@@ -508,7 +543,7 @@ export function createEffects(): Effects {
         try {
           computed.get();
         } catch (err) {
-          deliver(err);
+          deliver(err, slotOf.get(computed));
         }
       }
     }
@@ -532,6 +567,7 @@ export function createEffects(): Effects {
     // clean them up
     const children: Owner = new Set();
     const parent = currentOwner;
+    const slot = runSlot();
 
     /**
      * Disposes the children and runs the pending cleanup.
@@ -599,7 +635,7 @@ export function createEffects(): Effects {
         if (disposed) {
           return;
         }
-        runCleanups(deliver);
+        runCleanups((error) => deliver(error, slot));
         const outer = currentOwner;
         currentOwner = children;
         bodies++;
@@ -629,6 +665,7 @@ export function createEffects(): Effects {
       },
       { [effectBody]: true }
     );
+    slotOf.set(computed, slot);
 
     const dispose = (): void => {
       if (disposed) {
