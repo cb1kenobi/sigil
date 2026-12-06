@@ -10,6 +10,7 @@ import {
   type InternalOption,
 } from '../types.js';
 import { assertSectionTitle, isLabel } from '../util/assert-label.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { escapeControls } from '../util/escape-controls.js';
 
 /**
@@ -44,7 +45,7 @@ export function createSections(): HelpSections & { list: BuiltSection[] } {
 
     async add(section: HelpSection): Promise<void> {
       if (!section || typeof section !== 'object') {
-        throw new TypeError('Expected a help section object');
+        throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Expected a help section object');
       }
 
       const { args, options } = section;
@@ -62,7 +63,9 @@ export function createSections(): HelpSections & { list: BuiltSection[] } {
 
       if (args !== undefined) {
         if (!Array.isArray(args)) {
-          throw new TypeError(
+          throw diagnostic(
+            TypeError,
+            'SIGIL_DECLARATION_TYPE',
             `Expected help section "${escapeControls(title)}" arguments to be an array`
           );
         }

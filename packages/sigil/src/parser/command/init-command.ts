@@ -391,6 +391,20 @@ export async function initCommand(
   // declaration is refused, which is not a thing to take inside a ticket about
   // this one. The schema side of all six is covered either way, because
   // `parse()` walks `Object.entries(schema.hooks)` and is generic over the name
+  //
+  // The object itself is checked first, which is what the loop cannot do:
+  // `hooks: 5` has no `afterRun` to read, so every hook came back `undefined`,
+  // the answer for a command that declared none, and the whole declaration was
+  // ignored without a word. Only a truthy one is refused, as the schema's own check
+  // is: `hooks: cond && {...}` is `false` when it is off, and was always taken
+  // for no hooks
+  if (decl.hooks && typeof decl.hooks !== 'object') {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      'Expected command hooks to be an object of hook names and callbacks'
+    );
+  }
   for (const name of ['afterRun', 'beforeError', 'help', 'init', 'parse'] as const) {
     const hook = decl.hooks?.[name];
     if (hook !== undefined && typeof hook !== 'function') {

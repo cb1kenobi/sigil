@@ -777,7 +777,7 @@ function validates(
  * name, and so means the opposite of what it coerces to.
  * @param fromEnv - Whether the value is somebody's environment variable, which
  * a value the type rejects is a mistake of theirs. A `default` the type rejects
- * is the app's own, and stays the plain error it has always been.
+ * is the app's own, and is coded and named by `coerceDefault()`.
  */
 function applyFallback(
   state: ParseState,
@@ -801,7 +801,7 @@ function applyFallback(
 
   if (typeof value === 'string') {
     const text = value;
-    value = fromEnv ? fromArgv(() => transformValue(text, type)) : coerceDefault(text, type);
+    value = fromEnv ? fromArgv(() => transformValue(text, type)) : coerceDefault(text, type, it);
     if (negated) {
       value = !value;
     }
@@ -839,24 +839,46 @@ function applyFallback(
  * the schema and is raised as `SIGIL_DEFAULT_INVALID`, the sentence kept whole
  * and the original as the `cause`.
  *
+ * It names the declaration, as the `choices` variant does: the sentence
+ * `transformValue()` wrote says what was wrong with a value and not whose it was,
+ * and a schema holds many defaults.
+ *
  * @param text - The default, as the declaration wrote it.
  * @param type - The declared data type.
+ * @param it - The declaration, for its name, read only if the default is refused.
  * @returns The typed value.
  * @throws A coded error wrapping what `transformValue()` threw.
  */
-function coerceDefault(text: string, type: Parameters<typeof transformValue>[1]): unknown {
+function coerceDefault(
+  text: string,
+  type: Parameters<typeof transformValue>[1],
+  it: InternalOption | InternalArgument
+): unknown {
   try {
     return transformValue(text, type);
   } catch (err) {
     throw diagnostic(
       Error,
       'SIGIL_DEFAULT_INVALID',
-      err instanceof Error ? err.message : String(err),
-      {
-        cause: err,
-      }
+      `The default for ${declarationLabel(it)}: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err }
     );
   }
+}
+
+/**
+ * What a developer error calls an option or an argument: `option --n` or
+ * `argument <count>`, escaped. English and not a catalog key, for the reason the
+ * sentence it goes in is: it is addressed to the app's author.
+ *
+ * @param it - The declaration.
+ * @returns Its label.
+ */
+function declarationLabel(it: InternalOption | InternalArgument): string {
+  const internal = it[Internal];
+  return 'label' in internal
+    ? `option ${escapeControls(internal.label)}`
+    : `argument <${escapeControls(it.name)}>`;
 }
 
 /**

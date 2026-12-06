@@ -23,6 +23,8 @@ import {
   type Schema,
 } from '../types.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
+import { diagnostic } from '../util/diagnostic.js';
+import { escapeControls } from '../util/escape-controls.js';
 import { programName } from '../util/program-name.js';
 import { topicSeparator } from '../util/topic.js';
 import { terminalWidth } from '../wrap/index.js';
@@ -698,8 +700,10 @@ async function contributedSections(
   // a poor way to find out. What a hook wanting the generated screen is looking
   // for is `Command.help`, which is handed it.
   if (rendering.has(cmd)) {
-    throw new Error(
-      `A help hook for "${cmd.name}" asked for the help it is contributing to; use Command.help to read the generated screen`
+    throw diagnostic(
+      Error,
+      'SIGIL_HELP_HOOK_RECURSION',
+      `A help hook for "${escapeControls(cmd.name)}" asked for the help it is contributing to; use Command.help to read the generated screen`
     );
   }
 
