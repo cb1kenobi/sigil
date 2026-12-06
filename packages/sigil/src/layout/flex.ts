@@ -564,7 +564,7 @@ interface MeasureAt {
    * out-of-flow box whose insets take part of its containing block (SIG-900).
    *
    * `height` is the containing block's, and is what a percentage resolves against;
-   * the room is what is left of it once `top` and `bottom` have been taken off. They
+   * the room is what is left of it once `top`, `bottom` and the margins on that axis have been taken off (SIG-912). They
    * are the same number for every other node, and two numbers here so that a
    * percentage `min-height` means the same measured as it does placed.
    */
@@ -838,7 +838,8 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     } else if (at.height !== undefined) {
       // the room is the containing block's, less this node's own margins, which
       // are what `makeItem()` takes off the width for the same reason. An out-of-flow
-      // box has none to take off: it is placed against its insets alone
+      // box has none to take off here: `layoutOutOfFlow()` took them off the room it
+      // passes, and taking them off twice would wrap against too little
       const margin = isOutOfFlow(style) ? undefined : margins(style, containing);
       wrapHeight = clampSize(
         (at.room ?? at.height) - (margin ? margin.top + margin.bottom : 0),
@@ -1266,7 +1267,8 @@ function autoShare(
  *
  * The size comes from the declaration, else from both insets -- `left` and
  * `right` together say how wide the box is, which is the idiom `inset-0` is for
- * -- else from what it measures, which is CSS's shrink-to-fit. Where neither
+ * -- else from what it measures, which is CSS's shrink-to-fit. Its margins offset
+ * it from the insets and come off what it measures against (SIG-912). Where neither
  * inset is given the box stays where the flow would have started it, which is
  * CSS's static position read as far as it is worth reading: the real rule
  * describes where the box *would* have been placed among siblings that have

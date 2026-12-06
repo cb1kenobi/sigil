@@ -1438,7 +1438,7 @@ describe('position: relative', () => {
     );
 
     const result = layoutTree(tree, { height: 3, width: 10 });
-    expect(result.children[0].box).toMatchObject({ x: 3, y: 1 });
+    expect(result.children[0].box).toMatchObject({ x: 5, y: 1 });
     expect(result.children[1].box).toMatchObject({ x: 2, y: 0 });
   });
 
@@ -3004,7 +3004,7 @@ describe('what a wrapping column left open (SIG-900)', () => {
             box({
               height: '1',
               left: '1',
-              'margin-left': '2',
+              'margin-left': '10%',
               position: 'fixed',
               top: '1',
               width: '1',
@@ -3013,7 +3013,7 @@ describe('what a wrapping column left open (SIG-900)', () => {
         );
         const result = layoutTree(tree, { height: 10, width: 40 });
 
-        expect(result.children[0]?.children[0]?.box).toMatchObject({ x: 3, y: 1 });
+        expect(result.children[0]?.children[0]?.box).toMatchObject({ x: 5, y: 1 });
       });
 
       it('should center a box between two insets that has auto margins', () => {
@@ -3052,9 +3052,42 @@ describe('what a wrapping column left open (SIG-900)', () => {
       });
 
       it('should give an auto margin nothing where the box does not have two insets', () => {
+        // anchored to the right alone: 30 - 3 - 2 - 10, with the auto margin as zero
         expect(
-          at({ left: '0', 'margin-left': 'auto' }, { height: '1', width: '10' })
-        ).toMatchObject({ x: 0 });
+          at(
+            { 'margin-left': 'auto', 'margin-right': '2', right: '3' },
+            { height: '1', width: '10' }
+          )
+        ).toMatchObject({ x: 15 });
+      });
+
+      it('should take a fixed margin off what an auto margin beside it shares', () => {
+        // thirty less ten less four: sixteen, all of it before the box. Down: five less
+        // one less one is three
+        expect(
+          at(
+            {
+              bottom: '0',
+              left: '0',
+              'margin-left': 'auto',
+              'margin-bottom': '1',
+              'margin-right': '4',
+              'margin-top': 'auto',
+              right: '0',
+              top: '0',
+            },
+            { height: '1', width: '10' }
+          )
+        ).toMatchObject({ x: 16, y: 3 });
+      });
+
+      it('should not push a box that is too big for its block out of it with an auto margin', () => {
+        expect(
+          at(
+            { left: '0', 'margin-left': 'auto', 'margin-right': 'auto', right: '0' },
+            { height: '1', width: '40' }
+          )
+        ).toMatchObject({ width: 40, x: 0 });
       });
 
       it('should center a box that two insets stretched and a maximum cut short', () => {
@@ -3073,15 +3106,10 @@ describe('what a wrapping column left open (SIG-900)', () => {
       });
 
       it('should give an auto margin nothing where the box fills the room', () => {
+        // two insets and no size: it takes the whole room less the fixed margin
         expect(
-          at(
-            { left: '0', 'margin-left': 'auto', 'margin-right': 'auto', right: '0' },
-            {
-              height: '1',
-              width: '30',
-            }
-          )
-        ).toMatchObject({ width: 30, x: 0 });
+          at({ left: '0', 'margin-left': 'auto', 'margin-right': '2', right: '0' }, { height: '1' })
+        ).toMatchObject({ width: 28, x: 0 });
       });
     });
   });

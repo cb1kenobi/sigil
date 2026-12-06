@@ -1389,7 +1389,10 @@ the entry it belongs to.
   would be. That is a margin doing what it says.
 
   Limits, written down so they are not rediscovered: a negative `auto` share is not
-  modelled (the clamp above, where CSS would pull the box out of its block), and the
+  modelled (the clamp above, where CSS would pull the box out of its block), a negative
+  margin widens the room a wrapping column wraps against past the block (it is the room
+  less the margin, so `top: 0; margin-bottom: -2` in five rows wraps against seven),
+  and the
   static position is still the parent's content origin rather than where the flow
   would have put the box.
 
