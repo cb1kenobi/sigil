@@ -2155,37 +2155,54 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   drops them. A test terminal would parse every byte into its screen model inside
   the frame that wrote it, and the parse would be timed as the frame's.
 
-- **The figures, as of this change.** Taken on node 26.10.0 on an Apple M5 Pro
-  (18 cores, macOS), with a load average of 18 to 25 from five other agents'
-  builds and suites running beside it. So these are a busy machine's figures,
-  each was taken at least three times, and the spread is given.
+- **The figures, as of SIG-907 (re-measured at `8c260977`).** Taken on node
+  26.10.0 on an Apple M5 Pro (18 cores, macOS), with a load average of 34 to 74
+  from other agents' builds and suites running beside it. So these are a busy
+  machine's figures: six runs, and the spread is given. The table that stood
+  here was SIG-290's and described a frame that is gone. That frame restyled
+  about 900 elements and allocated 21.4 MiB, and SIG-378, SIG-379, SIG-381,
+  SIG-392 and SIG-454 each took some of it away, each recorded beside its own
+  change.
 
-  | stress, after the fix below | figure                                                          |
-  | --------------------------- | --------------------------------------------------------------- |
-  | frame, p50                  | 9.56 to 10.31 ms over seven runs                                |
-  | frame, p99                  | 13.62 to 16.27 ms                                               |
-  | bytes a frame               | 3.9 KiB at p50 and 4.3 KiB at most; 16.3 KiB for the mount      |
-  | allocated a frame           | 21.4 to 21.5 MiB; the GC is 10 to 11% of the frames' time       |
-  | tree                        | about 1,060 elements, about 900 changed and restyled each frame |
-  | style table                 | 7 styles after the mount, 7 after 331 readings, no sweep        |
-  | paced at 30                 | 28.3 to 28.6 frames a second, event loop 29 to 31% busy         |
-  | paced at 60                 | 55.0 to 57.4 frames a second, event loop 60 to 68% busy         |
+  | stress, as of SIG-907 | figure                                                           |
+  | --------------------- | ---------------------------------------------------------------- |
+  | frame, p50            | 2.97 to 3.30 ms                                                  |
+  | frame, p99            | 3.98 to 4.92 ms                                                  |
+  | bytes a frame         | 3.9 KiB at p50 and 4.3 KiB at most; 16.3 KiB for the mount       |
+  | allocated a frame     | 8.6 MiB (9.01 to 9.10 MB); the GC is 4 to 5% of the frames' time |
+  | tree                  | 1,056 elements; a frame resolves 13 to 51 and changes 11 to 59   |
+  | style table           | 7 styles after the mount, 7 after 331 readings, no sweep         |
+  | paced at 30           | 29.0 to 29.2 frames a second, event loop 12 to 19% busy          |
+  | paced at 60           | 57.8 to 58.4 frames a second, event loop 22 to 29% busy          |
 
-  Before the fix, interleaved with it, the frame was 11.49 to 12.01 ms at p50 and
-  16.63 to 17.93 ms at p99. So 30 frames a second has room to spare. At 60 the
-  p50 holds with about 6 ms to spare, and the p99 is within a few milliseconds of
-  the 16.7 ms budget. Paced p99 at 60 ran from 11.92 to 14.62 ms in three runs and
-  was 23.67 ms in the fourth. That is the rate a CI machine slower than this one
-  would not hold. Both rates painted within a frame or two a second of the
-  readings that arrived. The shortfall from 30 and 60 is `setInterval` drifting
-  under load, since fewer readings arrived than the rate asked for, and not frames
-  dropped for being slow.
+  **The tree row is a distribution and not one number.** `benchmark.js` prints the
+  last frame's `FrameStats`, which is 13 resolved and 17 changed and is not typical.
+  Over the 300 measured frames, which are the same on every run because the machine is
+  seeded, resolved is 13 at the least, 35 at p50, 43 at p90 and 51 at most, and
+  changed is 11, 30, 37 and 59. That is about 3% of the tree restyled in a frame,
+  where SIG-290's was 88%. SIG-454's entry quotes 18 to 28 and 11 to 23, which was a
+  shorter sample.
 
-  The monitor as written, stand-ins and all, on the same machine: 3.44 to 3.97 ms
-  at p50, 6.0 KiB a frame, 7.0 to 7.1 MiB allocated, and 251 elements with 92
-  changed. It is a third of the stress frame because its stand-ins rewrite text in
-  place where the components build elements. Its p99 was 5.0 to 5.8 ms in three
-  runs and 20.6 ms in a fourth, which shows the load more than the code.
+  **SIG-454 measured 8.0 MiB, and it is 8.6 now because of SIG-900.** The p50 of
+  `total_allocated_bytes` over 300 frames, two runs of each, was 8.25 to 8.28 MB at
+  `e0cbbd5b` (SIG-454's merge), 9.02 to 9.05 at `e25baa74` (SIG-900's, the next
+  commit), and 8.99 to 9.08 at the two after it, so nothing since has moved it. That
+  is about 0.8 MB a frame, 9 to 10%, and it came with a layout change. This entry
+  does not explain it, and it is a ticket for the layout side.
+
+  The frame is about a fifth of the 16.7 ms budget at 60 frames a second, and paced p99
+  ran 5.0 to 8.3 ms with the loop 22 to 29% busy. Both rates painted every reading that
+  arrived, and what fell short of 30 and 60 is `setInterval` drifting. SIG-290's run
+  had a p50 of 9.56 to 10.31 ms, a p99 of 13.62 to 16.27, and the loop 60 to 68% busy at
+  60, with a paced p99 of 23.67 ms once in four runs. The margin it described for a
+  slower machine is wider than it was.
+
+  The monitor as written, stand-ins and all, on the same machine: 2.49 to 2.63 ms
+  at p50, 3.55 to 3.78 ms at p99, 6.0 KiB a frame, 6.4 to 6.5 MiB allocated, and 251
+  elements with 92 changed and 112 restyled in the last frame. It is four fifths of the
+  stress frame now where it was a third, because the stress frame fell by more than the
+  monitor did: its stand-ins rewrite text in place where the components build elements,
+  and both restyle a small part of their tree.
 
 - **The suite holds counts, about twice over, and no time.** Six ceilings at
   about twice what was measured, the `dist.test.ts` rule:
@@ -2209,8 +2226,11 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   the same bytes, because a count that moved between runs would make its ceiling
   a guess.
 
-  The number of elements restyled has no ceiling. About 88% of the tree is
-  restyled every frame already, so twice that would allow a full re-match.
+  The number of elements restyled has no ceiling on the whole screen. It did not have
+  one because about 88% of the tree was restyled every frame, so twice that would have
+  allowed a full re-match. That reason went with SIG-392: a frame resolves 13 to 51 of
+  1,056 elements now (SIG-907), so a ceiling would mean something, and nobody has set
+  one. The table alone is held to 60 (SIG-378).
 
   **There is no time ceiling.** The suite runs its projects in parallel, CI runs on
   nine machines slower than this one, and the layout fuzzer already times out only
@@ -2244,6 +2264,9 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   | Ink 8.0.0, React 19.3.1                 | 12.53 to 12.95 ms | 15.6 KiB      | 41.4 MiB  |
   | Ink 8.0.0, `incrementalRendering`       | 15.15 to 16.02 ms | 11.0 KiB      | 46.7 MiB  |
   | OpenTUI `@opentui/core` 0.8.3, node FFI | 5.30 to 5.43 ms   | 16.0 KiB      | 9.0 MiB   |
+
+  These are SIG-290's figures, as measured then, and are not repeated: the stress frame
+  is 3 ms and 8.6 MiB now (SIG-907), and Ink and OpenTUI were not run against it again.
 
   So sigil's components are about 20% faster than Ink's frame, write a quarter of
   its bytes and allocate half as much. They take about twice OpenTUI's time. OpenTUI's

@@ -1203,6 +1203,22 @@ toolchain's one reader.
   of `cascade.ts` and `invalidate.ts` of about ten lines, which is also what
   makes it cheap to try again.
 
+  **Measured again after SIG-454, as it asked (SIG-907), and the answer is the
+  same.** The same prototype, a third `into` parameter on `resolveSheets()` that
+  `Restyler.#resolve()` filled from the element's own previous result, built over
+  SIG-454's `settingsFor()`. A frame of `stress` resolves 13 to 51 elements now,
+  35 at p50, and not 930, so the most the 50 bytes can save is about 1.8 KB of a
+  frame of 9.0 MB, 0.02%. Measured on that workload, `total_allocated_bytes` per
+  frame, p50 over 300 frames, twelve interleaved rounds of three builds each on node
+  26.10.0, Apple M5 Pro, with other builders running beside it (a load average of
+  30 to 120): 9,058,044 bytes at the median with the `for...in` loop the SIG-454 entry below describes and 9,045,372 with the
+  reuse, 14.7 KB lower, in 8 of 12 pairs, against runs that differ from one another
+  by 80 to 95 KB (9.01 to 9.12 MB). Against the unchanged build it was 4.3 KB lower
+  in 7 of 12. A difference a tenth of the spread and a coin toss in sign is not one,
+  so the object is kept as it was and the contract is not widened. What the entry
+  said would change the answer did not happen: the prop path got cheaper, but the
+  resolve still builds a style of about 560 bytes beside the 50.
+
 - **A prop is parsed once per `(name, value)`, and what is shared is frozen
   (SIG-454).** `applyProps()` called `readSettings()` for every prop of every
   restyled element: `wideKeyword()` trims and lowercases the value, then the
@@ -1303,6 +1319,28 @@ toolchain's one reader.
   changed-prop test and the bound test), the key lowercased (fails the changed-prop
   test on `Spin`/`spin`), the limit removed (fails the bound test), the named easing's tuple shared again and
   the non-primitive guard removed (each fails its own test).
+
+  **`Object.entries()` in `applyPropsInto()` was left, and the stress frame cannot
+  see it (SIG-907).** It builds an array of pairs per element per restyle, and a
+  `for...in` that skips what is not an own property (the same set `Object.entries()`
+  reads) does not. Measured both ways. On one element, 500,000 calls after 200,000
+  to warm up, five interleaved runs on node 26.10.0: **two props 1,003 B before and
+  812 B after, five props 1,721 B before and 1,313 B after**, the spread under 3 B.
+  That is a real 190 to 410 bytes a call, 19 and 24%, and the time was not claimed,
+  since runs of the same build ranged from 262 to 696 ns on a loaded machine.
+  On `stress`, though, a frame calls it for about 35 elements, which is 7 to 14 KB of
+  9.0 MB or 0.1%, and the frame's own run-to-run spread is 80 to 95 KB. Twenty
+  interleaved pairs over two batches gave a paired median of 17.7 KB lower in the
+  first (7 of 8 pairs) and 17.5 KB higher in the second (5 of 12 pairs lower), so the
+  sign is noise. The ticket asked for the change if the stress benchmark showed
+  the difference, and it does not, so the code is as SIG-454 left it. It is a
+  three-line change if a workload that restyles many elements with props, a theme
+  change or a mount, makes it worth having: that is where the 190 bytes is a
+  megabyte.
+  The "18 to 28 resolved and 11 to 23 changed" above is a short sample: over the
+  300 frames of `benchmark.js` it is 13 to 51 resolved (35 at p50) and 11 to 59
+  changed (30), and the frame is 8.6 MiB at `8c260977`, not 8.0, because SIG-900
+  moved it (see the figures in `src/renderer`).
 
 - **The cascade hands back a plain resolved style per element; interning is the
   canvas's business.** That settles the question the ticket left open. A
