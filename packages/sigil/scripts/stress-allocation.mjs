@@ -62,7 +62,8 @@ const WORKLOADS = ['stress', 'monitor'];
  * The threshold in KB, by the fewest rounds it was measured at: twenty-two comparisons
  * of one commit against itself at each, 300 frames a round. The standard deviation of
  * the median difference was 12 KB at 21 rounds (the largest of the twenty-two, 24 KB)
- * and 18 to 21 KB at 9 (the largest 51 KB), so each is a little over three of them.
+ * and 18 to 21 KB at 9 (the largest 51 KB), so each is about three of them (2.9 to 3.3)
+ * and above the largest difference seen.
  */
 const THRESHOLDS = [
   [21, 40],

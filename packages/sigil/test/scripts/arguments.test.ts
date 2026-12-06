@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest';
  * How the by-hand scripts read their command line.
  *
  * `layout-measure.mjs` and `stress-allocation.mjs` share one reader, so what they
- * accept cannot come apart: `-h`, a missing value and the `--name=value` spelling
- * were refused by one of them as an unknown option and by the other as a crash.
+ * accept cannot come apart: `-h` was taken for a checkout path by both, `--name=value`
+ * was an unknown option in both, and a bare `--child` was a `TypeError` about a path.
  */
 
 const scripts = resolve(import.meta.dirname, '../../scripts');
@@ -89,7 +89,7 @@ describe('stress-allocation.mjs', () => {
     expect(result.stderr.trim()).toBe('--child needs a value');
   });
 
-  it('should take --rounds=N and refuse --rounds=0', () => {
+  it('should refuse --rounds=0 written with an equals sign', () => {
     const result = spawnSync(
       process.execPath,
       [join(scripts, 'stress-allocation.mjs'), 'base', '--rounds=0'],

@@ -1378,9 +1378,9 @@ the entry it belongs to.
   of 21 rounds and in none of the twenty-two did the 19 the sign rule asks for come up,
   with or without a threshold. At **9 rounds**, today, -51 to +28 KB and **21 KB**
   (18 on the first measurement), 5 to 7 of 9 on one side and none at the 8 asked for.
-  So the defaults are 40 KB for 21 rounds or more and 60 KB below that, which is a
-  little over three standard deviations of each (and over the largest of the
-  twenty-two, 24 and 51 KB), and the script prints which of the two it used and what
+  So the defaults are 40 KB for 21 rounds or more and 60 KB below that, which is about
+  three standard deviations of each (2.9 to 3.3, by 12, 18 and 21 KB) and above the
+  largest of the twenty-two (24 and 51 KB), and the script prints which of the two it used and what
   it was measured at; `--threshold` overrides it and says so. Between 9 and 21 the
   60 KB is conservative, since more rounds only narrow it. What 40 KB does not tell is
   the check's power: no change of a known size smaller than SIG-900's 0.8 MB was run
@@ -1399,9 +1399,8 @@ the entry it belongs to.
   are one thing, an option with no value is named rather than read as `undefined`,
   `-h` and `--help` print the usage and exit 0, and a dash-led word that is not a
   declared option is refused rather than taken as a checkout. Neither script handled
-  `-h` or `=` before, and `stress-allocation.mjs` crashed on a bare `--child` (its
-  own flag, for the process it spawns per run), where `layout-measure.mjs` had no such
-  flag; the shared reader is `test/scripts/arguments.test.ts`.
+  `-h` or `=` before, and `stress-allocation.mjs` answered a bare `--child` (its
+  own flag, for the process it spawns per run) with a `TypeError` about a path; the shared reader is `test/scripts/arguments.test.ts`.
 
 - **One facts record per node instead of three `WeakMap`s was measured and not taken
   (SIG-924).** A pass makes three: the list of what a node was asked, and what
