@@ -14,9 +14,9 @@ The `in` line is the components the code was running under, outermost first, and
 
 The code is also on the error as `err.code`, with the same spelling, and the error keeps the class it always had: a `TypeError` is still a `TypeError`. Every code starts with `SIGIL_`, which keeps it apart from Node's own `ENOENT` and `ERR_INVALID_ARG_TYPE`, and from the lower-case codes of a `UsageError`. The section for a code is the heading with the code's name, lower-cased, so `SIGIL_ASYNC_EFFECT` is `#sigil_async_effect`.
 
-Nothing a user types gets a code. `Missing value for option --port` and `Unknown option` are for the person running the program, and a link to a file in `node_modules` would mean nothing to them. An app that `sigil build` built prints an error that `main()` catches as one generic line, so its users never see a code or a path there. An error thrown inside an `effect()` outside `runApp()` is reported by the effect error handler, which prints the whole message; `setErrorHandler()` replaces it.
+Nothing a user types gets a code. `Missing value for option --port` and `Unknown option` are for the person running the program, and a link to a file in `node_modules` would mean nothing to them. An app that `sigil build` built prints an error that `main()` catches as one generic line, so its users never see a code or a path there. An error thrown inside an `effect()` outside `runApp()` is reported by the effect error handler, which follows the same rule inside a `main()` call: the one generic line in a built app, with the whole error in `DEBUG=sigil:error`, and the whole message from source or in a script that never called `main()`. `setErrorHandler()` replaces it.
 
-This page covers the signals and the renderer. Other developer errors, such as an invalid command declaration, are plain messages for now and will get codes of their own.
+This page covers the signals and the renderer, and, after them, the invalid declarations the parser finds while a schema is built: a command, an option, an argument or a setting that is wrong. Other developer errors are plain messages for now and will get codes of their own.
 
 ## SIGIL_APP_CASCADE_UNAVAILABLE
 
@@ -191,4 +191,207 @@ runApp(() => {
   const app = useApp(); // fine
   return box();
 });
+```
+
+## SIGIL_ARGUMENT_INVALID
+
+An argument declaration was malformed.
+
+An argument is declared as a name string (`'<file>'`, `'[out]'`, `'<files...>'`) or as an object with a `name`. This is raised when there is no name, when the name does not read as one, when a declaration is neither a string nor an object, or when an argument that is not the last is variadic: a `...` argument takes every remaining value, so nothing declared after it could be given one.
+
+**Fix.** Give each argument a name in the form the message quotes, and move a variadic argument to the end of the list.
+
+```js
+args: ['<files...>', '<out>']; // refused: <out> could never be given a value
+args: ['<out>', '<files...>']; // fine
+```
+
+## SIGIL_COMMANDS_MANIFEST_INVALID
+
+A commands.json was malformed.
+
+A routed directory may hold a `commands.json` (or `commands.jsonc`, never both) that describes its routes by name. The message names the file and the entry. It is raised when the file is not an object, when an entry is not an object, when `desc`, `hidden`, `default` or `alias` is the wrong kind, or when a directory holds both spellings of the file.
+
+**Fix.** Make the file an object keyed by route name, each entry an object with the properties the message names, and keep one of the two files.
+
+```json
+{
+  "deploy": { "desc": "Ship it", "alias": ["d"], "hidden": false }
+}
+```
+
+## SIGIL_COMMAND_MODULE_UNUSABLE
+
+A command module could not be found, loaded or read as a command.
+
+A command is a module at a `path`, a `load` function, a directory of routes or a package, and sigil reads it when argv matches the command. This is raised when the file is not there, when importing it threw (the original error is the `cause`), when a path is neither a module nor a directory holding routes, when a directory is missing, when a package has no usable `main` or `exports` an unreadable `package.json` or a `name` in it that is not a string, and when the module's default export is not a plain object.
+
+**Fix.** Read the message for the path, then the `cause` for why. A command module's default export is the command: an object, not `null`, an array or a function.
+
+```js
+// build.js
+export default { desc: 'Build it', run() {} }; // fine
+export default 'build'; // refused
+```
+
+## SIGIL_COMMAND_NAME_INVALID
+
+A command name or alias was empty, malformed or one a route cannot have.
+
+A command's name and aliases are words typed at a prompt. This is raised for an empty name, for a name string that holds no name, for an alias that holds whitespace, a `,` or a leading `!` or `@`, or is empty, and for a route whose file, directory or package name would be read as one of those: a route is named exactly as the file system names it, with none of a name string's syntax.
+
+**Fix.** Rename the file or directory, or declare the command with a `name`. To alias or hide a route, use `commands.json` rather than the file name.
+
+```js
+commands: { 'build, b': './build.js' } // fine: a name string
+// commands/build, b.js is refused: a route name has no name string syntax
+```
+
+## SIGIL_COMMAND_NAME_TAKEN
+
+Two commands, or two files for one command, claimed the same name.
+
+Registering a command that would leave a sibling with no spelling that reaches it is refused rather than letting the later one win. It is raised when an alias is a sibling's name, when a loaded module renames its command onto a sibling's name, when a routed directory holds two entries for one command (`config.js` beside `config/`, or a `.ts` beside a `.js`), and when it holds more than one `index` module.
+
+**Fix.** Rename one of the two, remove the alias, or delete the stale file. The message names both.
+
+```js
+commands: { ship: {}, other: { alias: 'ship' } }; // refused: nothing could reach "ship"
+```
+
+## SIGIL_CONTRADICTORY_DECLARATION
+
+A declaration combined properties that contradict each other.
+
+Each of these asks for two things with no right answer to pick between, so it is refused where the schema is built rather than resolved silently: a command with `path` and `run`, `load` and `run`, or `load` and `path`; a command with inline arguments in its name and an `args` list; `readOnly` and `destructive` together; a `subcommandLoaded` replacement that names a `path` or `load`; an option that is a flag with a value type, a counter that takes a value or collects (`multiple`), or a hint ending in `...`.
+
+**Fix.** Keep the one the message says you meant. An option never takes several values in one use: use `multiple` for repeated uses and a variadic argument for a list of loose values.
+
+```js
+{ name: 'build', path: './build.js', run() {} } // refused: the module is the command
+{ options: { '--tag <t...>': 'Tags' } } // refused: use multiple: true
+```
+
+## SIGIL_DATA_TYPE_UNSUPPORTED
+
+A declaration named a data type sigil does not have.
+
+An option's or argument's `type` is one of the names sigil coerces: `auto`, `bool`, `date`, `int`, `json`, `number`, `string` and `yesno`, and an option that is a flag may also be `count`.
+
+**Fix.** Use a type that exists. `integer` and `boolean` are the two usually typed: they are `int` and `bool`.
+
+```js
+{ format: '--port <n>', type: 'integer' } // refused
+{ format: '--port <n>', type: 'int' } // fine
+```
+
+## SIGIL_DECLARATION_LOCKED
+
+A property of an initialized declaration was assigned.
+
+Once `init*()` has built a command, an option or an argument, the properties it read once to build the spellings, the destination and the environment fallbacks are fixed, and so are the `args`, `commands` and `options` containers. Assigning to one would only appear to reconfigure it.
+
+**Fix.** Change a command through the registries a hook is handed: declare another option and add it with `options.add()`, push an argument with `args.push(initArg(...))`, or add a command with `commands.add(await initCommand(...))`. `choices`, `default`, `multiple`, `required`, `transform` and `type` stay editable.
+
+```js
+hooks: {
+  init({ cmd }) {
+    cmd.options = {}; // refused
+  }
+}
+```
+
+## SIGIL_DECLARATION_TYPE
+
+A declaration property had a value of the wrong kind.
+
+This is the common one: the message says `Expected <property> to be <a kind>` (or, for `run` and `load`, `Invalid run function`) and names the command, option, argument or hook. It covers every property of a schema, command, option or argument that must be a string, a boolean, an array, an object or a function and was not, such as `hooks`, `run`, `load`, `hidden`, `default`, `alias`, `choices`, `complete`, `transform`, `env`, `desc` (and what a description function returns), `group`, `args`, `commands`, `options`, a help section title, and `topicSeparator`.
+
+**Fix.** Give the property the kind the message names. A `desc` is a string or a function returning one, and a hook is one function, not a list of them.
+
+```js
+const refused = { hooks: { afterRun: [log] } }; // a hook is one function
+const fine = { hooks: { afterRun: log } };
+```
+
+## SIGIL_DEFAULT_COMMAND_CONFLICT
+
+Two sibling commands were both the default.
+
+`default` means the command is implied when argv names none. Two siblings cannot both be it, and picking one would pick it by registration order, which for a directory of modules is the file system's order. This is also raised for two entries marked `default` in one `commands.json`.
+
+**Fix.** Remove `default` from one of them.
+
+```js
+commands: { build: { default: true }, test: { default: true } } // refused
+```
+
+## SIGIL_DEFAULT_COMMAND_CYCLE
+
+Default commands led back to themselves.
+
+A default command may itself have a default subcommand, and that one another, but a chain that arrives at a command already in it would never end.
+
+**Fix.** Remove `default` from one command in the chain the message prints.
+
+## SIGIL_DEFAULT_INVALID
+
+A default was a value its own declaration refuses.
+
+A `default` is the app's own, so a mistake in it is a mistake in the schema and is not the usage error that the same value from argv would be. It is raised when a string `default` is not a value its `type` takes (`default: 'black'` on a flag, `default: 'x'` on an `int`; the original error is the `cause`), and when a `default` is not one of the `choices`.
+
+**Fix.** Make the default a value of the declared type, and one of the `choices`.
+
+```js
+{ format: '--mode <m>', choices: ['fast', 'safe'], default: 'quick' } // refused
+```
+
+## SIGIL_OPTION_FORMAT_INVALID
+
+An option's format, name or alias was malformed.
+
+An option is declared by a format string such as `'-p, --port <n>'` or `'--no-color'`. This is raised for an empty or non-string format, a part that is none of a long name, a short name, a hint or a bare name (`-ws`, `---triple`), a format with no name in it, and an alias that is not a short or long spelling.
+
+**Fix.** Write each part as one of `-x`, `--name`, `<hint>`, `[hint]` or a bare word.
+
+```js
+options: { '-ws': 'refused: a short name is one letter' }
+```
+
+## SIGIL_OPTION_SPELLING_TAKEN
+
+Two options in one command declared the same spelling.
+
+Each of an option's spellings, long or short, must reach it alone. The one allowed overlap is a flag and its `--no-` twin, which share a destination.
+
+**Fix.** Rename or drop one of the two. The message quotes both formats.
+
+```js
+options: { '-v, --verbose': 'Say more', '-v, --version': 'Print it' } // refused: -v
+```
+
+## SIGIL_OUTPUT_FORMAT_INVALID
+
+An output format was declared wrongly.
+
+A command opts into output formats with `format`, and the schema adds its own with `formats`. This is raised when `formats` is not an object of names and functions, a name is empty or holds a control character, a command's `format` is not `true`, `false` or a non-empty list of names, a command names a format the app does not provide, or a command declares `format` and also every spelling that would select one.
+
+**Fix.** Declare `formats` as an object literal of functions, list only formats it holds, and free `--format` or `--json` on a command that presents formats.
+
+```js
+formats: { yaml: toYaml } // a function of the value
+commands: { list: { format: ['yaml'], run() {} } }
+```
+
+## SIGIL_SETTINGS_INVALID
+
+A settings value was not one sigil accepts.
+
+`settings` on the schema, and the `settings` given to `main()`, must be objects, and `crashes` is `'message'` or `'stack'`. A typo in `crashes` would print stacks to the people running a built app, so it is refused.
+
+**Fix.** Pass an object and a value from the message.
+
+```js
+const refused = { settings: { crashes: 'messages' } };
+const fine = { settings: { crashes: 'message' } };
 ```

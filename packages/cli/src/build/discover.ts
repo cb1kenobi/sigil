@@ -93,6 +93,22 @@ import nodePath, { basename, dirname, isAbsolute, join, resolve } from 'node:pat
 import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /**
+ * What an error says, as one line: the code and the sentence, less the line a
+ * coded error ends with to say where its guide is.
+ *
+ * A diagnostic's message is written inside a sentence of its own and has its
+ * newlines escaped, so the guide line would read as `\x0ASee node_modules/...`
+ * in the middle of it. `sigil check` prints the whole message where it is the
+ * diagnostic, which is where the link is of use.
+ *
+ * @param err - What was thrown.
+ * @returns Its message, less the guide line.
+ */
+function oneLine(err: unknown): string {
+  return errorMessage(err).replace(/\nSee \S+errors\.md#\S+$/u, '');
+}
+
+/**
  * What makes a directory an app this can check.
  *
  * Exported because two other places name the same package and each had its own
@@ -1877,7 +1893,7 @@ function keyedPackage(
     // the runtime raises the same error when the schema is built
     diagnostics.push({
       ...locate(parsed, at.start),
-      message: `the "${escapeControls(key)}" command is a package the app cannot load: ${escapeControls(errorMessage(err))}`,
+      message: `the "${escapeControls(key)}" command is a package the app cannot load: ${escapeControls(oneLine(err))}`,
       severity: 'error',
     });
     return refused;
@@ -2005,7 +2021,7 @@ function packageName(
     } catch (err) {
       diagnostics.push({
         file: join(dir, 'package.json'),
-        message: `the "${escapeControls(key)}" command is a package the app cannot name: ${escapeControls(errorMessage(err))}`,
+        message: `the "${escapeControls(key)}" command is a package the app cannot name: ${escapeControls(oneLine(err))}`,
         severity: 'error',
       });
       return undefined;

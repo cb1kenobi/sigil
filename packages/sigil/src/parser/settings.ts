@@ -1,4 +1,5 @@
 import type { Schema, Settings } from '../types.js';
+import { diagnostic } from '../util/diagnostic.js';
 
 /**
  * Every key of `Settings`, which is what the merge is made over.
@@ -83,11 +84,15 @@ export function resolveSettings(schema: Schema | undefined, call?: Settings): Se
   const declared = schema?.settings;
 
   if (declared !== undefined && !isObject(declared)) {
-    throw new TypeError('Expected schema settings to be an object');
+    throw diagnostic(
+      TypeError,
+      'SIGIL_SETTINGS_INVALID',
+      'Expected schema settings to be an object'
+    );
   }
 
   if (call !== undefined && !isObject(call)) {
-    throw new TypeError('Expected settings to be an object');
+    throw diagnostic(TypeError, 'SIGIL_SETTINGS_INVALID', 'Expected settings to be an object');
   }
 
   const merged: Record<string, unknown> = {};
@@ -99,7 +104,11 @@ export function resolveSettings(schema: Schema | undefined, call?: Settings): Se
     // a typo here is a stack printed to the people running a built app, or a
     // generic line for the person writing it, so it is refused rather than guessed at
     if (key === 'crashes' && value !== undefined && value !== 'message' && value !== 'stack') {
-      throw new TypeError('Expected settings.crashes to be "message" or "stack"');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_SETTINGS_INVALID',
+        'Expected settings.crashes to be "message" or "stack"'
+      );
     }
 
     if (value !== undefined) {

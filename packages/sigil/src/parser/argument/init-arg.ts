@@ -1,6 +1,7 @@
 import { Argument, InternalState, Internal, InternalArgument } from '../../types.js';
 import { camelCase } from '../../util/camel-case.js';
 import { copyDeclaration } from '../../util/copy-declaration.js';
+import { diagnostic } from '../../util/diagnostic.js';
 import { envNames } from '../../util/env-names.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
@@ -33,7 +34,11 @@ export function initArg(it: string | Argument | InternalArgument): InternalArgum
   }
 
   if (typeof it !== 'string' && (!it || typeof it !== 'object')) {
-    throw new TypeError(`Invalid argument definition: ${escapeControls(it)}`);
+    throw diagnostic(
+      TypeError,
+      'SIGIL_ARGUMENT_INVALID',
+      `Invalid argument definition: ${escapeControls(it)}`
+    );
   }
 
   // copy the declaration instead of decorating it so the caller's object is
@@ -46,29 +51,43 @@ export function initArg(it: string | Argument | InternalArgument): InternalArgum
     if (typeof name === 'number') {
       name = String(name);
     } else {
-      throw new Error('Expected argument to have a name');
+      throw diagnostic(Error, 'SIGIL_ARGUMENT_INVALID', 'Expected argument to have a name');
     }
   }
 
   const m = name.match(argRequiredRE);
   if (!m) {
-    throw new Error(`Invalid argument name: ${escapeControls(JSON.stringify(arg.name))}`);
+    throw diagnostic(
+      Error,
+      'SIGIL_ARGUMENT_INVALID',
+      `Invalid argument name: ${escapeControls(JSON.stringify(arg.name))}`
+    );
   }
 
   const envs = envNames(arg.env, 'argument');
 
   if (arg.type !== undefined && !DATA_TYPES.has(arg.type)) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_DATA_TYPE_UNSUPPORTED',
       `Argument "${escapeControls(arg.name)}" has unsupported data type "${escapeControls(arg.type)}"`
     );
   }
 
   if (arg.complete !== undefined && typeof arg.complete !== 'function') {
-    throw new TypeError('Expected argument complete to be a function');
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      'Expected argument complete to be a function'
+    );
   }
 
   if (arg.transform && typeof arg.transform !== 'function') {
-    throw new TypeError('Expected argument transform function to be a function');
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      'Expected argument transform function to be a function'
+    );
   }
 
   // a description may have been written as a thunk; see `DescThunk`. Guarded

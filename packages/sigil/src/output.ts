@@ -23,6 +23,7 @@
  */
 
 import { CLIError } from './util/cli-error.js';
+import { runSlot } from './util/run-slot.js';
 import { fstatSync, writeSync } from 'node:fs';
 
 /**
@@ -252,13 +253,6 @@ export function writeOut(text: string): void {
 }
 
 /**
- * The key `run-output.ts` publishes the running call's sinks under. A symbol on
- * `globalThis` rather than an import, because this module is a subpath held to
- * `node:fs` alone and the slot is an `AsyncLocalStorage` (SIG-745).
- */
-const RUN_OUTPUT = Symbol.for('@ttylabs/sigil.runOutput');
-
-/**
  * What a crash prints for the `main()` call this runs inside, which is how a
  * renderer handed no settings -- `runApp()` reporting a failed frame -- prints it
  * the way `main()` would.
@@ -267,10 +261,7 @@ const RUN_OUTPUT = Symbol.for('@ttylabs/sigil.runOutput');
  * `undefined` outside one, which is the renderer's own default.
  */
 export function runCrashes(): 'message' | 'stack' | undefined {
-  const lookup = (globalThis as unknown as Record<symbol, unknown>)[RUN_OUTPUT] as
-    | (() => { crashes?: 'message' | 'stack' } | undefined)
-    | undefined;
-  return lookup?.()?.crashes;
+  return runSlot()?.crashes;
 }
 
 /**
@@ -288,10 +279,7 @@ export function runCrashes(): 'message' | 'stack' | undefined {
  */
 export function setRunExitCode(code: number): void {
   process.exitCode = code;
-  const lookup = (globalThis as unknown as Record<symbol, unknown>)[RUN_OUTPUT] as
-    | (() => { exit?: (code: number) => void } | undefined)
-    | undefined;
-  lookup?.()?.exit?.(code);
+  runSlot()?.exit?.(code);
 }
 
 /**
@@ -310,12 +298,7 @@ export function runStream(name: 'stderr' | 'stdout'): {
   readonly fd?: unknown;
   write(text: string): unknown;
 } {
-  const lookup = (globalThis as unknown as Record<symbol, unknown>)[RUN_OUTPUT] as
-    | (() =>
-        | { stderr?: { write(text: string): unknown }; stdout?: { write(text: string): unknown } }
-        | undefined)
-    | undefined;
-  return lookup?.()?.[name] ?? process[name];
+  return runSlot()?.[name] ?? process[name];
 }
 
 /**

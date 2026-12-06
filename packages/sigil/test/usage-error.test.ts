@@ -3,6 +3,7 @@ import { errorExitCode, errorHandler, main, UsageError } from '../src/index.js';
 import { parse } from '../src/parser/parse.js';
 import { runCommand } from '../src/testing/index.js';
 import type { Schema } from '../src/types.js';
+import { diagnostic } from '../src/util/diagnostic.js';
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -74,7 +75,9 @@ describe('a usage error, which is what the user got wrong', () => {
     });
 
     expect(bad).not.toBeInstanceOf(UsageError);
-    expect((bad as Error).message).toBe('Invalid integer: eight');
+    expect((bad as Error).message).toBe(
+      diagnostic(Error, 'SIGIL_DEFAULT_INVALID', 'Invalid integer: eight').message
+    );
   });
 
   describe('a value outside its choices, by where it came from', () => {
@@ -116,7 +119,11 @@ describe('a usage error, which is what the user got wrong', () => {
 
       expect(err).not.toBeInstanceOf(UsageError);
       expect((err as Error).message).toBe(
-        'The default "z" for option --mode is not one of its choices'
+        diagnostic(
+          Error,
+          'SIGIL_DEFAULT_INVALID',
+          'The default "z" for option --mode is not one of its choices'
+        ).message
       );
       expect(errorExitCode(err)).toBe(1);
     });
@@ -129,7 +136,11 @@ describe('a usage error, which is what the user got wrong', () => {
 
       expect(err).not.toBeInstanceOf(UsageError);
       expect((err as Error).message).toBe(
-        'The default "never" for argument <when> is not one of its choices'
+        diagnostic(
+          Error,
+          'SIGIL_DEFAULT_INVALID',
+          'The default "never" for argument <when> is not one of its choices'
+        ).message
       );
     });
 
@@ -141,7 +152,11 @@ describe('a usage error, which is what the user got wrong', () => {
 
       expect(err).not.toBeInstanceOf(UsageError);
       expect((err as Error).message).toBe(
-        'The default "z" for option --mode is not one of its choices'
+        diagnostic(
+          Error,
+          'SIGIL_DEFAULT_INVALID',
+          'The default "z" for option --mode is not one of its choices'
+        ).message
       );
     });
 
@@ -186,7 +201,11 @@ describe('a usage error, which is what the user got wrong', () => {
 
       expect(err).not.toBeInstanceOf(UsageError);
       expect((err as Error).message).toBe(
-        'The default "z" for option --mode is not one of its choices'
+        diagnostic(
+          Error,
+          'SIGIL_DEFAULT_INVALID',
+          'The default "z" for option --mode is not one of its choices'
+        ).message
       );
     });
 
@@ -194,7 +213,11 @@ describe('a usage error, which is what the user got wrong', () => {
       const err = await thrown(['x'], schema({ choices: ['a'], default: '' }));
 
       expect((err as Error).message).toBe(
-        'The default "" for option --mode is not one of its choices'
+        diagnostic(
+          Error,
+          'SIGIL_DEFAULT_INVALID',
+          'The default "" for option --mode is not one of its choices'
+        ).message
       );
     });
 

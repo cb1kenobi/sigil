@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostic.js';
 /**
  * Reads a declaration's `env` -- one variable name or a list of them -- as the
  * set of names to look up.
@@ -19,7 +20,9 @@ export function envNames(env: unknown, what: 'argument' | 'option'): Set<string>
     const list = typeof env === 'string' ? [env] : env;
 
     if (!Array.isArray(list)) {
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
         `Expected ${what} environment variable to be a string or array of strings`
       );
     }

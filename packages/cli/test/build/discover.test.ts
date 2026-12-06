@@ -80,7 +80,11 @@ async function runtimeRefusal(name: string, declaration: unknown): Promise<strin
       settings: { errorHandler: false },
     });
   } catch (err) {
-    return (err as Error).message;
+    // the sentence alone: a coded error leads with its code and ends with a link
+    // to its guide, and what is compared here is the wording
+    return (err as Error).message
+      .replace(/^\[SIGIL_[A-Z_]+\] /u, '')
+      .replace(/\nSee \S+errors\.md#\S+$/u, '');
   } finally {
     write.mockRestore();
   }
@@ -983,7 +987,7 @@ export default {
           const errors = diagnostics.filter((d) => d.severity === 'error');
           expect(errors).toHaveLength(1);
           expect(errors[0]!.message).toMatch(
-            /^the "x" command is a package the app cannot name: Cannot route the package ".*pkg" \(its package\.json name is "@acme\/my pkg"\): the command name "my pkg" contains whitespace/
+            /^the "x" command is a package the app cannot name: \[SIGIL_COMMAND_NAME_INVALID\] Cannot route the package ".*pkg" \(its package\.json name is "@acme\/my pkg"\): the command name "my pkg" contains whitespace/
           );
           expect(errors[0]!.message).toContain('commands.json');
 
@@ -1088,7 +1092,7 @@ export default {
         'the "getter" command is a package whose default export declares "name" as an accessor or a method rather than a value, so it cannot be read at build time',
         'the "bracketed" command is a package whose default export has a computed key, which may be a "name", "alias" or "default" this cannot read',
         'Expected command name to be a non-empty string in the "unnamed" command',
-        'the "broken" command is a package the app cannot load: Command package does not have a valid export: ' +
+        'the "broken" command is a package the app cannot load: [SIGIL_COMMAND_MODULE_UNUSABLE] Command package does not have a valid export: ' +
           join(apps, 'package-names', 'src', 'broken'),
       ]);
       // the refusal says why, where it is about the names

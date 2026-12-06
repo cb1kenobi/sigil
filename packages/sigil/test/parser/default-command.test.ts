@@ -2,6 +2,7 @@ import { CLIError } from '../../src/error-handler.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { ErrorState, type ParseState, type Schema } from '../../src/types.js';
+import { diagnostic } from '../../src/util/diagnostic.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -495,7 +496,11 @@ describe('default command', () => {
           },
         })
       ).rejects.toThrow(
-        new Error('Only one default command is allowed: "build" and "test" are both default')
+        diagnostic(
+          Error,
+          'SIGIL_DEFAULT_COMMAND_CONFLICT',
+          'Only one default command is allowed: "build" and "test" are both default'
+        )
       );
     });
 
@@ -515,7 +520,11 @@ describe('default command', () => {
           },
         })
       ).rejects.toThrow(
-        new Error('Only one default command is allowed: "all" and "one" are both default')
+        diagnostic(
+          Error,
+          'SIGIL_DEFAULT_COMMAND_CONFLICT',
+          'Only one default command is allowed: "all" and "one" are both default'
+        )
       );
     });
 
@@ -574,7 +583,9 @@ describe('default command', () => {
             schema: { commands: { root: { default: true, path: cycle('a.js') } } },
           })
         ).rejects.toThrow(
-          new Error(
+          diagnostic(
+            Error,
+            'SIGIL_DEFAULT_COMMAND_CYCLE',
             'Default commands form a cycle: "root" -> "b" -> "a", which is "root" again. A default command cannot lead back to itself, so remove "default" from one of them'
           )
         );
@@ -589,7 +600,9 @@ describe('default command', () => {
             },
           })
         ).rejects.toThrow(
-          new Error(
+          diagnostic(
+            Error,
+            'SIGIL_DEFAULT_COMMAND_CYCLE',
             'Default commands form a cycle: "again" -> "again". A default command cannot lead back to itself, so remove "default" from one of them'
           )
         );
@@ -612,7 +625,9 @@ describe('default command', () => {
             },
           })
         ).rejects.toThrow(
-          new Error(
+          diagnostic(
+            Error,
+            'SIGIL_DEFAULT_COMMAND_CYCLE',
             'Default commands form a cycle: "a" -> "b" -> "a". A default command cannot lead back to itself, so remove "default" from one of them'
           )
         );
@@ -660,7 +675,13 @@ describe('default command', () => {
           argv: [],
           schema: { commands: { build: { default: 'yes' as any } } },
         })
-      ).rejects.toThrow(new TypeError('Expected default in "build" command to be a boolean'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected default in "build" command to be a boolean'
+        )
+      );
     });
   });
 
@@ -748,7 +769,9 @@ describe('default command', () => {
         },
       }).catch((e: unknown) => e);
 
-      expect((err as Error).message).toMatch(/^Command module not found:/);
+      expect((err as Error).message).toMatch(
+        /^\[SIGIL_COMMAND_MODULE_UNUSABLE\] Command module not found:/
+      );
       expect(fired).toStrictEqual(['gone']);
 
       const state = (err as { [ErrorState]?: ParseState })[ErrorState];
