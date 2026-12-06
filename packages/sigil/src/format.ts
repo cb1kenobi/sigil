@@ -388,8 +388,12 @@ function json(value: unknown): string {
 
       const lost = lossyAs(it);
       if (lost !== undefined) {
-        throw new TypeError(
-          where.length === 0 ? lost : `${lost} (at ${JSON.stringify(where.join('.'))})`
+        throw diagnostic(
+          TypeError,
+          'SIGIL_OUTPUT_LOSSY',
+          escapeControls(
+            where.length === 0 ? lost : `${lost} (at ${JSON.stringify(where.join('.'))})`
+          )
         );
       }
 
@@ -564,12 +568,16 @@ export function assertSerialized(text: unknown, name: string): string {
 
   if (thenable) {
     void Promise.resolve(text).catch(() => {});
-    throw new TypeError(
-      `Expected the "${name}" output format to return a string, got a promise: a serializer is synchronous, because the error path that uses it is`
+    throw diagnostic(
+      TypeError,
+      'SIGIL_OUTPUT_FORMAT_INVALID',
+      `Expected the "${escapeControls(name)}" output format to return a string, got a promise: a serializer is synchronous, because the error path that uses it is`
     );
   }
 
-  throw new TypeError(
-    `Expected the "${name}" output format to return a string, got ${text === null ? 'null' : typeof text}`
+  throw diagnostic(
+    TypeError,
+    'SIGIL_OUTPUT_FORMAT_INVALID',
+    `Expected the "${escapeControls(name)}" output format to return a string, got ${text === null ? 'null' : typeof text}`
   );
 }

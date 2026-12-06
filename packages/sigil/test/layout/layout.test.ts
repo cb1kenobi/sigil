@@ -4,7 +4,7 @@ import {
   type LayoutNode,
   measureSubtree,
 } from '../../src/layout/index.js';
-import { declare } from '../../src/style/index.js';
+import { declare, type Declarations } from '../../src/style/index.js';
 import { box, boxes, checkInvariants, picture, text } from './helpers.js';
 import { describe, expect, it } from 'vitest';
 
@@ -1846,12 +1846,15 @@ describe('a row is as tall as the widths flexing hands out', () => {
     // children, whether or not they land on two lines -- so the wrapping branch
     // used to overwrite the minimum with the flexed cross size even for a row that
     // packed onto one line, and a column parent could no longer squeeze it. The
-    // inner box declares five rows around two rows of content, so its own minimum
-    // is two: that is what this row can be squeezed to, and reporting five refuses
-    // a squeeze the placement allows
+    // inner box is five rows around two rows of text and a box that can give its
+    // three up, so its own minimum is two: that is what this row can be squeezed
+    // to, and reporting five refuses a squeeze the placement allows. It is built
+    // from content and not given a `height` of five, because a child the row does
+    // not stretch is held at the size it is placed at (SIG-911) and that fixture
+    // would then be five either way
     const tree = box(
       { 'flex-direction': 'row', 'flex-wrap': 'wrap' },
-      box({ 'flex-direction': 'column', height: '5' }, text('a'), text('b')),
+      box({ 'flex-direction': 'column' }, box({ height: '3' }), text('a'), text('b')),
       text('c')
     );
 
@@ -3332,5 +3335,176 @@ describe('what a wrapping column left open (SIG-900)', () => {
         expect(mismatches).toEqual([]);
       });
     });
+  });
+});
+
+describe('a wrapping column among siblings (SIG-914)', () => {
+  const wrapping = { 'flex-direction': 'column', 'flex-wrap': 'wrap' } as const;
+  const words = (n = 5): LayoutNode[] => Array.from({ length: n }, (_, i) => text(`w${i}`));
+  /** A box that cannot be squeezed, around a column that wraps against what it is given. */
+  const around = (n = 5, declarations: Declarations = {}): LayoutNode =>
+    box({ 'flex-shrink': '0', ...declarations }, box(wrapping, ...words(n)));
+  const fixed = (declarations: Declarations = {}): LayoutNode =>
+    box({ 'flex-shrink': '0', height: '4', width: '2', ...declarations });
+  const stack = { 'align-items': 'flex-start', 'flex-direction': 'column' } as const;
+
+  it('should wrap against what its siblings leave, not the whole of the parent', () => {
+    // five rows of words in six, beside four that cannot give any up: two rows are left.
+    // The box was measured at all six, so it was one line five tall, and it cannot be
+    // squeezed, so it was placed five tall and its sibling below the screen
+    const result = layoutTree(box(stack, around(), fixed()), { height: 6, width: 12 });
+    const [column, sibling] = result.children;
+
+    expect(column?.box).toMatchObject({ height: 2, width: 6, y: 0 });
+    expect(sibling?.box).toMatchObject({ height: 4, y: 2 });
+  });
+
+  it('should be as wide as the lines it wraps into where a row sizes itself around it', () => {
+    const result = layoutTree(
+      box(
+        { 'flex-direction': 'row' },
+        box({ 'flex-direction': 'column', 'flex-shrink': '0' }, around(), fixed()),
+        box({ width: '3' })
+      ),
+      { height: 6, width: 12 }
+    );
+    const [holder, beside] = result.children;
+
+    expect(holder?.box).toMatchObject({ height: 6, width: 6 });
+    expect(beside?.box.x).toBe(6);
+  });
+
+  it('should count the gaps between its siblings', () => {
+    const result = layoutTree(box({ ...stack, 'row-gap': '1' }, around(), fixed()), {
+      height: 7,
+      width: 12,
+    });
+    const [column, sibling] = result.children;
+
+    expect(column?.box).toMatchObject({ height: 2, width: 6 });
+    expect(sibling?.box.y).toBe(3);
+  });
+
+  it('should count the margins of its siblings', () => {
+    const result = layoutTree(box(stack, around(), fixed({ height: '3', 'margin-top': '1' })), {
+      height: 6,
+      width: 12,
+    });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 2, width: 6 });
+  });
+
+  it('should not depend on which side of its sibling it is on', () => {
+    const result = layoutTree(box(stack, fixed(), around()), { height: 6, width: 12 });
+
+    expect(result.children[1]?.box).toMatchObject({ height: 2, width: 6, y: 4 });
+  });
+
+  it('should leave two boxes that can both shrink as they were', () => {
+    // two boxes that can each shrink: either can be given the whole screen less the
+    // other's floor, and the placement splits it, so five rows each as on `main`.
+    // Counting the other at the size it asked for took four of the eight words' room
+    // away and drew each one eight wide
+    const result = layoutTree(
+      box(stack, box({}, box(wrapping, ...words(8))), box({}, box(wrapping, ...words(8)))),
+      { height: 10, width: 20 }
+    );
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 4 });
+    expect(result.children[1]?.box).toMatchObject({ height: 5, width: 4, y: 5 });
+  });
+
+  it('should count a sibling that can give room up at its floor', () => {
+    // a sibling of four rows that may shrink to none leaves the box all of the screen:
+    // five rows fit in six, and the placement takes one row from the sibling. Counted
+    // at its four rows the box was offered two and was drawn six wide
+    const result = layoutTree(
+      box(stack, around(), box({ height: '4', 'min-height': '0', width: '2' })),
+      { height: 6, width: 12 }
+    );
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2 });
+    expect(result.children[1]?.box).toMatchObject({ height: 1, y: 5 });
+  });
+
+  it('should count the margins of the box when it asks whether it fits', () => {
+    // five rows and a margin above are six, in the five a fixed row leaves: it asks
+    // again at four, the room less its own margin, and is two lines of four and three
+    const result = layoutTree(
+      box(stack, around(5, { 'margin-top': '1' }), fixed({ height: '1' })),
+      { height: 6, width: 12 }
+    );
+
+    expect(result.children[0]?.box).toMatchObject({ height: 4, width: 4, y: 1 });
+  });
+
+  it('should keep a box that declares a width, which hides how wide its column is', () => {
+    // four wide, with one row left: the column's eight lines are sixteen wide inside it
+    // and outside the parent, where `main` overflowed below and kept it four
+    const result = layoutTree(box(stack, fixed({ height: '5' }), around(8, { width: '4' })), {
+      height: 6,
+      width: 12,
+    });
+
+    expect(result.children[1]?.box).toMatchObject({ height: 6, width: 4, y: 5 });
+  });
+
+  it('should keep the column it had where the siblings leave no room at all', () => {
+    // six rows that cannot give any up in a screen of six: no room is left, and eight
+    // words in no rows are eight lines side by side, sixteen wide in a twelve-wide
+    // parent. The column overflows below the screen instead, which a scroll box scrolls
+    const result = layoutTree(box(stack, fixed({ height: '6' }), around(8)), {
+      height: 6,
+      width: 12,
+    });
+
+    expect(result.children[1]?.box).toMatchObject({ height: 6, width: 4, y: 6 });
+  });
+
+  it('should not wrap against more than the parent is wide', () => {
+    // one row is left, and eight words in one row are eight lines: sixteen wide
+    const result = layoutTree(box(stack, fixed({ height: '5' }), around(8)), {
+      height: 6,
+      width: 12,
+    });
+
+    expect(result.children[1]?.box).toMatchObject({ height: 6, width: 4 });
+  });
+
+  it('should not count a sibling that holds a wrapping column against the room', () => {
+    // two boxes that cannot be squeezed, each as tall as the screen as one line: each
+    // was offered the screen less the other and was drawn one row tall and ten wide,
+    // two of six rows used. Neither sibling is a size to subtract, so both keep what
+    // `main` gave them
+    const result = layoutTree(box(stack, around(), around()), { height: 6, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2, y: 0 });
+    expect(result.children[1]?.box).toMatchObject({ height: 5, width: 2, y: 5 });
+  });
+
+  it('should ask again only where the siblings squeeze the column', () => {
+    // five rows in a screen of nine beside four: the column has the rows it needs
+    const result = layoutTree(box(stack, around(), fixed()), { height: 9, width: 12 });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2 });
+  });
+
+  it('should keep to a height of its own', () => {
+    const result = layoutTree(box(stack, around(5, { height: '3' }), fixed()), {
+      height: 6,
+      width: 12,
+    });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should not take siblings off the room of a line they are not on', () => {
+    // a wrapping parent puts the box on a line of its own: nothing shares its room
+    const result = layoutTree(box({ ...stack, 'flex-wrap': 'wrap' }, around(), fixed()), {
+      height: 6,
+      width: 12,
+    });
+
+    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2 });
   });
 });

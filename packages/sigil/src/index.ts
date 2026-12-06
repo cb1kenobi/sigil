@@ -17,6 +17,8 @@ import {
   type Schema,
   type Settings,
 } from './types.js';
+import { diagnostic } from './util/diagnostic.js';
+import { escapeControls } from './util/escape-controls.js';
 import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
 
 export * from './types.js';
@@ -384,8 +386,10 @@ function writeFormatted(state: ParseState, cmd: InternalCommand, value: unknown)
   const name = state.format!;
 
   if (value === undefined) {
-    throw new Error(
-      `The "${cmd.name}" command returned nothing to present as "${name}". A command that declares "format" has to return the data it presents.`
+    throw diagnostic(
+      Error,
+      'SIGIL_OUTPUT_NO_DATA',
+      `The "${escapeControls(cmd.name)}" command returned nothing to present as "${escapeControls(name)}". A command that declares "format" has to return the data it presents.`
     );
   }
 

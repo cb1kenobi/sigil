@@ -602,14 +602,18 @@ describe('slotsFor()', () => {
   });
 
   it('should ignore a `choices` that is not a list, as the parser does', async () => {
-    // `initArg()` does not validate an argument's `choices` and
-    // `assertChoices()` ignores a non-array, so projecting one through would
-    // make `checkSlotValue()` refuse every value for a declaration the parse
-    // is perfectly happy with
-    const found = await slots({
-      args: [{ choices: 'nope' as unknown as readonly unknown[], name: '<x>' }],
+    // `initArg()` refuses one at declaration (SIG-909), but `choices` stays
+    // editable after init and `assertChoices()` ignores a non-array, so
+    // projecting one through would make `checkSlotValue()` refuse every value
+    // for a declaration the parse is perfectly happy with
+    const parsed = await state({
+      commands: { build: { args: [{ choices: ['a'], name: '<x>' }] } },
     });
-    expect(found[0]?.choices).toBeUndefined();
+    const root = parsed.contexts[0] as InternalCommand;
+    const build = root[Internal].commands.get('build') as InternalCommand;
+    (build[Internal].args[0] as { choices?: unknown }).choices = 'nope';
+
+    expect(slotsFor([build, root])[0]?.choices).toBeUndefined();
   });
 
   it('should answer nothing for a command that needs nothing', async () => {

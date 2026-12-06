@@ -1,6 +1,14 @@
 import { layoutTree } from '../../src/layout/index.js';
-import { checkInvariants } from './helpers.js';
-import { build, generate, type Options, rng, shrink, source, type Spec } from './random.js';
+import { build, checkInvariants } from './helpers.js';
+import {
+  CORPUS_SHAPE as SHAPE,
+  CORPUS_SIZES as SIZES,
+  generate,
+  rng,
+  shrink,
+  source,
+  type Spec,
+} from './random.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -38,19 +46,6 @@ import { describe, expect, it } from 'vitest';
  * four. Once the engine was fixed the strict rule fired zero times in 70,000
  * layouts.
  */
-
-/** The sizes every generated tree is laid out at, degenerate ones included. */
-const SIZES: [number, number][] = [
-  [0, 0],
-  [1, 1],
-  [3, 2],
-  [7, 4],
-  [13, 6],
-  [40, 12],
-  [80, 24],
-];
-
-const SHAPE: Options = { breadth: 4, depth: 3, relative: true };
 
 /**
  * Trees per seed.
