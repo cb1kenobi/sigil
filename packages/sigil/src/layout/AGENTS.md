@@ -1098,6 +1098,45 @@ the entry it belongs to.
   so what SIG-900 added here was the cost of asking, never the cost of an answer; a
   screen that does have one still pays for the recount, which is what it is for.
 
+- **A change to what a frame allocates is judged by two checkouts, not by a number
+  (SIG-925).** SIG-900 added 0.8 MB to every stress frame and nothing noticed until a
+  re-measure for another ticket. SIG-921 declined a ceiling for the reason that is
+  still right -- a byte figure is one machine's and one build's, and the frame's
+  allocation varies by 70 to 80 KB between runs -- and a ceiling loose enough not to
+  flake would have passed SIG-900's 0.8 MB with room to spare. So the check is a
+  **comparison**: `node packages/sigil/scripts/stress-allocation.mjs <base> [<head>]`,
+  each the root of a checkout with `packages/sigil/dist/` built, on node 26 (which
+  reports `total_allocated_bytes`; the script refuses on a node that does not).
+  **Run it for any change under `src/layout`, `src/renderer`, `src/style` or
+  `src/element`, against `main`, before saying a change costs nothing.**
+
+  It is a script run by hand and not a test, and reliability is not the whole reason: a
+  test runs in one checkout, so the only thing it could compare to is a number, which is
+  the ceiling again. Nine rounds, each a process of its own (the JIT's and the heap's
+  state from one run is what moves the next), the two checkouts taking turns within a
+  round in an order that alternates, each round the median frame of 300, and the answer
+  the median of the nine differences. The workload is the head's own
+  `examples/system-monitor/stress/` run over **each checkout's** `dist/`, by
+  `module.registerHooks()` sending `@ttylabs/sigil` to the checkout being measured, so a
+  change to the workload is not mistaken for one to the engine and an older base needs
+  no `examples/` of its own. `--workload monitor` runs the example itself.
+
+  **The threshold is 60 KB, and it is a measurement.** Eighteen comparisons of one
+  commit built twice (nine rounds each, on a loaded machine) gave a median difference of
+  -24 to +38 KB with a standard deviation of 17 KB, so 60 KB is more than three of them.
+  The check also asks for the head to be on the same side of the base in 8 rounds of 9.
+  That rule alone did not do it: at a threshold of 30 KB one of the first eight
+  comparisons came out "changed" (+38 KB, 8 of 9 rounds), which is what moved the
+  threshold. What it cannot see is smaller than that. SIG-921's last 50 KB is at its
+  edge, and `--rounds 21` is the way to look closer (about 11 KB of standard deviation
+  by the same arithmetic, which is not measured). It prints and exits 0: it reads a
+  difference, it does not gate one.
+
+  It can fail, which is the claim worth checking. `e0cbbd5b` against `e25baa74`
+  (SIG-900, #869) gave +719 to +767 KB with every round on its side, where the PR
+  bodies had 0.76 to 0.8 MB by hand, and all eighteen runs of `4deaf5ed` against a
+  second build of itself said "no change beyond 60 KB".
+
 - **A flex factor that sums to less than one hands out that fraction of the free
   space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone
   child of a twenty-wide row is ten, as CSS §9.7 has it, where the engine gave it
