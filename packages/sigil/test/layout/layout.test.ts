@@ -2874,8 +2874,10 @@ describe('what a wrapping column left open (SIG-900)', () => {
       expect(result.children[0]?.box).toMatchObject({ height: 4, width: 4 });
     });
 
-    it('should not take its own margins off a room the placement does not', () => {
-      // the placement ignores an out-of-flow box's margins, so five rows are five rows
+    it('should take its own margins off the room it wraps against, as the placement does', () => {
+      // five rows less a row above and a row below is three, so the column wraps into two
+      // lines, and it is placed one row down. Measured against the five, it was one line
+      // two wide, and the placement took no margin off either
       const result = layoutTree(
         block(
           box(
@@ -2892,7 +2894,7 @@ describe('what a wrapping column left open (SIG-900)', () => {
         { height: 5, width: 30 }
       );
 
-      expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2 });
+      expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4, y: 1 });
     });
 
     it('should pass its stretched height to a column inside a row that is not the column', () => {
@@ -2906,6 +2908,181 @@ describe('what a wrapping column left open (SIG-900)', () => {
       );
 
       expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4 });
+    });
+
+    describe('margins (SIG-912)', () => {
+      const at = (
+        style: Record<string, string>,
+        size: Record<string, string> = { height: '2', width: '4' }
+      ) =>
+        layoutTree(block(box({ position: 'absolute', ...size, ...style })), {
+          height: 5,
+          width: 30,
+        }).children[0]?.box;
+
+      it('should place the box that far inside the insets it is anchored to', () => {
+        expect(at({ left: '2', 'margin-left': '3', 'margin-top': '1', top: '1' })).toMatchObject({
+          x: 5,
+          y: 2,
+        });
+      });
+
+      it('should place a box anchored to the right and the bottom that far inside them', () => {
+        // 30 - 2 - 1 - 4 across, 5 - 1 - 1 - 2 down
+        expect(
+          at({ bottom: '1', 'margin-bottom': '1', 'margin-right': '1', right: '2' })
+        ).toMatchObject({ x: 23, y: 1 });
+      });
+
+      it('should shorten what two insets stretch it to by its margins', () => {
+        const placed = layoutTree(
+          block(
+            box({
+              bottom: '1',
+              left: '1',
+              'margin-bottom': '1',
+              'margin-left': '2',
+              'margin-right': '3',
+              'margin-top': '0',
+              position: 'absolute',
+              right: '1',
+              top: '0',
+            })
+          ),
+          { height: 5, width: 30 }
+        ).children[0]?.box;
+
+        // 30 less two insets and five of margin; 5 less one inset and one margin
+        expect(placed).toMatchObject({ height: 3, width: 23, x: 3, y: 0 });
+      });
+
+      it('should wrap what it shrinks to fit against the width its margins leave', () => {
+        // four ten-wide items in thirty less four of margin: two to a line, not three
+        const cell = () => box({ height: '1', width: '10' });
+        const result = layoutTree(
+          block(
+            box(
+              {
+                'flex-direction': 'row',
+                'flex-wrap': 'wrap',
+                left: '0',
+                'margin-left': '2',
+                'margin-right': '2',
+                position: 'absolute',
+              },
+              cell(),
+              cell(),
+              cell(),
+              cell()
+            )
+          ),
+          { height: 5, width: 30 }
+        );
+
+        expect(result.children[0]?.box).toMatchObject({ height: 2, width: 20, x: 2 });
+      });
+
+      it('should start a box with no inset at its margin, from where the flow would have', () => {
+        expect(at({ 'margin-left': '2', 'margin-top': '1' })).toMatchObject({ x: 2, y: 1 });
+      });
+
+      it('should resolve a percentage margin against the width on both axes', () => {
+        // ten percent of thirty is three, down as well as across
+        expect(
+          at({ left: '0', 'margin-left': '10%', 'margin-top': '10%', top: '0' })
+        ).toMatchObject({
+          x: 3,
+          y: 3,
+        });
+      });
+
+      it('should take a fixed box margins from the root, not from a positioned ancestor', () => {
+        const tree = box(
+          { height: '10', width: '40' },
+          box(
+            { height: '5', left: '4', position: 'relative', top: '2', width: '30' },
+            box({
+              height: '1',
+              left: '1',
+              'margin-left': '2',
+              position: 'fixed',
+              top: '1',
+              width: '1',
+            })
+          )
+        );
+        const result = layoutTree(tree, { height: 10, width: 40 });
+
+        expect(result.children[0]?.children[0]?.box).toMatchObject({ x: 3, y: 1 });
+      });
+
+      it('should center a box between two insets that has auto margins', () => {
+        // thirty less ten leaves twenty, ten on each side; five less one leaves four, two each
+        expect(
+          at(
+            {
+              bottom: '0',
+              left: '0',
+              'margin-bottom': 'auto',
+              'margin-left': 'auto',
+              'margin-right': 'auto',
+              'margin-top': 'auto',
+              right: '0',
+              top: '0',
+            },
+            { height: '1', width: '10' }
+          )
+        ).toMatchObject({ x: 10, y: 2 });
+      });
+
+      it('should hand the odd cell of an auto pair to the trailing margin, as the flow does', () => {
+        const result = at(
+          { left: '0', 'margin-left': 'auto', 'margin-right': 'auto', right: '0' },
+          { height: '1', width: '9' }
+        );
+
+        // 30 - 9 = 21: ten before, eleven after
+        expect(result).toMatchObject({ width: 9, x: 10 });
+      });
+
+      it('should give one auto margin all of the room, which pushes the box to the far inset', () => {
+        expect(
+          at({ left: '0', 'margin-left': 'auto', right: '0' }, { height: '1', width: '10' })
+        ).toMatchObject({ x: 20 });
+      });
+
+      it('should give an auto margin nothing where the box does not have two insets', () => {
+        expect(
+          at({ left: '0', 'margin-left': 'auto' }, { height: '1', width: '10' })
+        ).toMatchObject({ x: 0 });
+      });
+
+      it('should center a box that two insets stretched and a maximum cut short', () => {
+        expect(
+          at(
+            {
+              left: '0',
+              'margin-left': 'auto',
+              'margin-right': 'auto',
+              'max-width': '10',
+              right: '0',
+            },
+            { height: '2' }
+          )
+        ).toMatchObject({ width: 10, x: 10 });
+      });
+
+      it('should give an auto margin nothing where the box fills the room', () => {
+        expect(
+          at(
+            { left: '0', 'margin-left': 'auto', 'margin-right': 'auto', right: '0' },
+            {
+              height: '1',
+              width: '30',
+            }
+          )
+        ).toMatchObject({ width: 30, x: 0 });
+      });
     });
   });
 });
