@@ -621,17 +621,17 @@ the entry it belongs to.
   strip in `measure()`, the minimum and its basis condition, `placed`, the measure's
   flexing, each line's flexing, the width kept for an item not asked again, the wrapping
   row's minimum, the out-of-flow room, margins and settled height, and the cache's
-  `placed` key. The cache's `room` key has no test that fails without it, because one
-  node is measured with one room in a pass; it is there so that a node asked twice cannot
-  be handed the answer for the other.
+  `placed` key. The cache's `room` key had no test that failed without it, because one
+  node was measured with one room in a pass; SIG-914 asks a node twice, with and without
+  one, and its tests fail without the key.
 
-  **What is still open, and is a limit rather than a case.** The room an auto-height box
-  hands down is its parent's whole content height, which is also what a wrapping column
-  directly in a column is given: a sibling that takes some of it is not subtracted, so a
-  box among siblings in a column wraps its column against more than the box will get, and
-  the placement then wraps it again at the height it was given. That is the circularity
-  CSS has, and the width counted after flexing is what keeps it from being drawn wrong
-  rather than from being measured a little wrong. The measure flexes a column that does
+  **What is still open, and is a limit rather than a case.** SIG-914 took the first half of
+  this one away -- see the entry below. A box that can be squeezed among siblings that can
+  be too is still offered the whole of its parent's content height less what they cannot
+  give up, so it wraps its column against more than it will get, and the placement then
+  wraps it again at the height it was given. That is the circularity CSS has, and the
+  width counted after flexing is what keeps it from being drawn wrong rather than from
+  being measured a little wrong. The measure flexes a column that does
   not wrap as one line. A box that is not stretched in a row is measured against the
   row's height and placed at its content's, so a column holding a squeezed box can be
   measured wider than the row then places it (blank width, and it was two wide on `main`).
@@ -645,6 +645,91 @@ the entry it belongs to.
   layouts worse and 1,556 better by the escape count, so it is not taken here. It is one
   repro away for whoever wants it: a flex-start row of a column holding a wrapping column
   and a second wrapping column, with a sibling below, in a screen one row short.
+
+  **A wrapping column among siblings is handed what they leave (SIG-914).** The first
+  half of the limit above. In a column that does not wrap, a child that holds a wrapping
+  column and has no height of its own is measured a second time against the container's
+  content height less what every other child cannot give up -- `makeItems()`, which
+  `measureUncached()` and `layoutChildren()` both call, and `MeasureAt.room`, the field
+  SIG-900 added for an out-of-flow box's insets. Rigid siblings are the case it closes:
+  a box that cannot shrink, around five rows of words, in a screen of six beside a
+  sibling of four, was measured at all six, so it was one line five tall and two wide,
+  and was placed five tall with the sibling below the screen. It is two tall and six
+  wide now (`should wrap against what its siblings leave`).
+
+  **What a sibling is counted at is the decision, and review round 1 took it further.**
+  The first version took every sibling at the size it asked for (`hypotheticalMain()`),
+  which is the literal reading of "subtract the siblings' room", and it was wrong
+  twice. For two boxes that can each shrink it offered each the container less the
+  other's whole size, which with two boxes of eight rows in a screen of ten is two rows
+  each, so each was drawn four lines of two, eight wide, where `main` draws two lines
+  of five, four wide. And **a sibling that holds a wrapping column is the circular
+  case**: its size is what is being worked out, so it was read at the height it had
+  against the whole room and two such boxes that cannot shrink each lost the other's
+  whole height -- two boxes of five rows in a screen of six were drawn one row tall and
+  ten wide, two of six rows used. So a sibling is counted at `minimumMain()`, the whole
+  size for one that cannot shrink and its floor for one that can, and one that is itself
+  a child asking for the room is **not counted at all**: both keep what `main` gave
+  them, which is the circularity CSS has and the limit that stays. It also means a
+  shrinkable sibling changes nothing against `main`, which is a limit and not a case:
+  the box is still offered more than it will get and the placement wraps it again.
+  `should count a sibling that can give room up at its floor` pins the floor (swapping
+  `hypotheticalMain()` in fails it), `should leave two boxes that can both shrink as they
+  were` and `should not count a sibling that holds a wrapping column against the room` the
+  boxes that are not counted.
+
+  **A column is asked again only where it is squeezed, and kept where narrower is
+  worse.** Round 1 found two more, and round 2 a third. A column whose lines are already
+  no taller than the room it would get breaks where it already broke, so there is
+  nothing to ask a second time, and that is nearly every child of nearly every tree --
+  the second measure is paid for only where siblings really do take the room. The one
+  exception is a percentage height beneath it, which is a share of the room and moves
+  with it; the skip keeps `main`'s answer there and nothing escapes. Measured on a binary
+  tree of columns with a fixed row at each level, asking every holder again was 650ms at
+  depth ten against 29 on `main`, and asking only where it is squeezed is 66, a ratio
+  that is about 2.3 and does not grow with the depth (review round 2 measured 2.1 to 2.5
+  from depth eight to twelve). It is a cost where the siblings really do squeeze: a chain
+  with a fixed sibling at each level over a forty-item column is level with `main` where
+  the column fits (0.213ms against 0.205 at twenty levels) and about 1.7 times it where
+  it is squeezed (1.32 against 0.79), which is the case the change is for and costs the
+  same as asking every holder again. And where the siblings leave no room, or nearly
+  none, the lines are one per item: eight words in no rows were sixteen wide in a
+  twelve-wide parent, below a screen that a scroll box would have scrolled. The answer is
+  kept only if it is not wider than the container or not wider than the first one was --
+  the first overflowed downwards, which is the overflow a scroll box scrolls, and this is
+  the other one (`should keep the column it had where the siblings leave no room at
+  all`, `should not wrap against more than the parent is wide`). That comparison is
+  between the widths the measure reports, and a box that declares a width reports it
+  whatever its column is, so such a box is not asked again at all (`should keep a box
+  that declares a width`); **a declared width further down is not seen**, and is a limit.
+  A row parent has the same limit from the other side: the container's width is what is
+  compared, so a column container in a row, beside a sibling that cannot give up room,
+  can now be wider than it was and push that sibling past the edge, where it used to
+  overflow below. Strictly better when the sibling can be pushed, a trade when it cannot.
+
+  **What it moved (SIG-914).** Judged by the SIG-910 measure, `scripts/layout-measure.mjs`
+  from its own branch and not merged into this one, against `main` over the default
+  140,000 layouts: **43 differ, 29 better (139 cells fewer) and 14 worse (92 cells
+  more)**, collisions 456,458 to 456,411, a net of 47 cells. The leaf cells drawn fell
+  from 23,315,991 to 23,313,000, which the measure says to read as such and not as a
+  gain, and was not traced to a cause here. Layout time was +1.7% and -0.3% over two
+  runs, which is noise. The fuzzer's trees do not declare `flex-shrink: 0` on a box
+  around a wrapping column among fixed siblings often, which is the case this fixes, so
+  the sweep says the change does little else and not that it does much; the 14 worse are
+  random trees of a few cells each. Review round 2's own sweep (28,000 layouts, escape
+  and overlap counts) read 200 better against 36 worse by cells outside the parent and
+  21 against 29 by shared cells, and agrees that it is small.
+
+  What it does not do: a **wrapping** container (which siblings share a line is
+  `wrapIntoLines()`'s answer after the sizes are known), a box that declares a height (it
+  does not read the room), a container with no settled height (there is no room), and a
+  sibling that grows -- the leftover is not asked of `flex-grow`, so a box beside a grower
+  is counted as though the grower took only its floor. A sibling with a `flex-shrink`
+  below one is counted at its floor though a line cannot be squeezed that far
+  (`minimumTotal()` knows and `minimumMain()` does not); that is only ever too much room
+  offered, which is the old answer. One round and not a fixed point, and the result does
+  not depend on which side of a sibling the box is on (`should not depend on which side
+  of its sibling it is on`).
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no
