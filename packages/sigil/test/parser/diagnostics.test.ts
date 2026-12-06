@@ -3,6 +3,7 @@ import { createSections } from '../../src/help/sections.js';
 import main from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { transformValue } from '../../src/util/transform.js';
+import { sentence } from '../sentence.js';
 import { tempDir } from '../temp.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -210,7 +211,7 @@ describe('what a run does wrong, and what a help section is', () => {
     expect(err).toBeInstanceOf(TypeError);
     expect((err as { code?: string }).code).toBe('SIGIL_OUTPUT_LOSSY');
     expect((err as Error).message).toContain('JSON has no bigint');
-    expect((err as Error).message).not.toMatch(/(?!\nSee \S+$)\p{Cc}/u);
+    expect(sentence((err as Error).message)).not.toMatch(/\p{Cc}/u);
   });
 
   it('should code a help section that is not an object, and one whose arguments are not a list', async () => {
