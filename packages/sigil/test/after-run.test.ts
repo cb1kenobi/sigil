@@ -1323,7 +1323,9 @@ describe('afterRun', () => {
       // a declaration the app got wrong is a crash from source, so it is the
       // stack and not just the line -- see "A usage error is a class, and a
       // crash is whatever was thrown" in `src/parser/AGENTS.md`
-      expect(stderr.text).toMatch(/^TypeError: Invalid run function in "noop" command\n {4}at /);
+      expect(stderr.text).toMatch(
+        /^TypeError: \[SIGIL_DECLARATION_TYPE\] Invalid run function in "noop" command\nSee \S+\n {4}at /
+      );
     });
 
     it('should fire nothing for a command whose run was left out', async () => {

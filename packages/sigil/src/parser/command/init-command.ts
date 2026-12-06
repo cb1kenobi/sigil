@@ -8,6 +8,7 @@ import {
   Schema,
 } from '../../types.js';
 import { copyDeclaration } from '../../util/copy-declaration.js';
+import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
 import { resolveDesc } from '../../util/resolve-desc.js';
@@ -95,7 +96,11 @@ export async function initCommand(
   const prior = Internal in it ? (it as InternalCommand)[Internal].aliases : undefined;
 
   if (!decl.name || typeof decl.name !== 'string') {
-    throw new TypeError('Expected command name to be a non-empty string');
+    throw diagnostic(
+      TypeError,
+      'SIGIL_COMMAND_NAME_INVALID',
+      'Expected command name to be a non-empty string'
+    );
   }
 
   log(`Initializing command "${decl.name}"`);
@@ -106,7 +111,11 @@ export async function initCommand(
   const options = new OptionRegistry();
 
   if (decl.run !== undefined && typeof decl.run !== 'function') {
-    throw new TypeError(`Invalid run function in "${escapeControls(decl.name)}" command`);
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Invalid run function in "${escapeControls(decl.name)}" command`
+    );
   }
 
   // the module at `path` *is* the command -- `loadCommand()` builds the merge
@@ -118,13 +127,19 @@ export async function initCommand(
   // there is no right answer to pick and picking one silently is what makes it
   // a trapdoor
   if (decl.path !== undefined && decl.run !== undefined) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_CONTRADICTORY_DECLARATION',
       `Cannot combine "path" with "run" in the "${escapeControls(decl.name)}" command: the module at "path" is the command, so an inline run would never be reached`
     );
   }
 
   if (decl.load !== undefined && typeof decl.load !== 'function') {
-    throw new TypeError(`Invalid load function in "${escapeControls(decl.name)}" command`);
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Invalid load function in "${escapeControls(decl.name)}" command`
+    );
   }
 
   // `load` is `path` said as a function rather than as a file, so it is the
@@ -134,23 +149,27 @@ export async function initCommand(
   // trapdoor -- and refused against `path` as well, since a command with both
   // would fetch its module twice by two mechanisms and merge whichever won
   if (decl.load !== undefined && decl.run !== undefined) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_CONTRADICTORY_DECLARATION',
       `Cannot combine "load" with "run" in the "${escapeControls(decl.name)}" command: the module "load" imports is the command, so an inline run would never be reached`
     );
   }
 
   if (decl.load !== undefined && decl.path !== undefined) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_CONTRADICTORY_DECLARATION',
       `Cannot combine "load" with "path" in the "${escapeControls(decl.name)}" command: both name the module that is the command, so only one of them can be it`
     );
   }
 
   if (decl.hidden !== undefined && typeof decl.hidden !== 'boolean') {
-    throw new TypeError(hiddenTypeMessage(decl.name));
+    throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', hiddenTypeMessage(decl.name));
   }
 
   if (decl.default !== undefined && typeof decl.default !== 'boolean') {
-    throw new TypeError(defaultTypeMessage(decl.name));
+    throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', defaultTypeMessage(decl.name));
   }
 
   // what running the command does, as its author says (SIG-718). Asked of
@@ -160,11 +179,15 @@ export async function initCommand(
   // loads
   for (const key of ANNOTATIONS) {
     if (decl[key] !== undefined && typeof decl[key] !== 'boolean') {
-      throw new TypeError(annotationTypeMessage(key, decl.name));
+      throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', annotationTypeMessage(key, decl.name));
     }
   }
   if (decl.readOnly === true && decl.destructive === true) {
-    throw new Error(annotationConflictMessage(decl.name));
+    throw diagnostic(
+      Error,
+      'SIGIL_CONTRADICTORY_DECLARATION',
+      annotationConflictMessage(decl.name)
+    );
   }
 
   const parsed = parseName(decl.name);
@@ -178,7 +201,11 @@ export async function initCommand(
     if (Array.isArray(aliasList)) {
       for (const alias of aliasList) {
         if (typeof alias !== 'string') {
-          throw new TypeError('Expected command alias to be a string or list of strings');
+          throw diagnostic(
+            TypeError,
+            'SIGIL_DECLARATION_TYPE',
+            'Expected command alias to be a string or list of strings'
+          );
         }
         // the property is a list of names rather than a name string, and an alias is
         // a name typed on the command line as much as a route's is, so it is held to
@@ -193,12 +220,16 @@ export async function initCommand(
             ? undefined
             : invalidAlias(alias, `in the "${escapeControls(decl.name)}" command`);
         if (message !== undefined) {
-          throw new Error(message);
+          throw diagnostic(Error, 'SIGIL_COMMAND_NAME_INVALID', message);
         }
         aliases.add(alias);
       }
     } else {
-      throw new TypeError('Expected command alias to be a string or list of strings');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected command alias to be a string or list of strings'
+      );
     }
   }
 
@@ -206,7 +237,9 @@ export async function initCommand(
   let argDecls = decl.args;
   if (parsed.args.length) {
     if (decl.args?.length) {
-      throw new Error(
+      throw diagnostic(
+        Error,
+        'SIGIL_CONTRADICTORY_DECLARATION',
         `Cannot combine command arguments with inline arguments "${escapeControls(decl.name)}"`
       );
     }
@@ -215,7 +248,7 @@ export async function initCommand(
 
   if (argDecls !== undefined) {
     if (!Array.isArray(argDecls)) {
-      throw new TypeError('Expected arguments to be an array');
+      throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Expected arguments to be an array');
     }
 
     args.push(...initArgs(argDecls, `the "${escapeControls(parsed.name)}" command`));
@@ -274,7 +307,11 @@ export async function initCommand(
         )
       );
     } else {
-      throw new TypeError('Expected commands to be one or more paths or an object');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected commands to be one or more paths or an object'
+      );
     }
 
     for (const sibling of built.flat()) {
@@ -357,7 +394,11 @@ export async function initCommand(
   for (const name of ['afterRun', 'beforeError', 'help', 'init', 'parse'] as const) {
     const hook = decl.hooks?.[name];
     if (hook !== undefined && typeof hook !== 'function') {
-      throw new TypeError(`Expected command ${name} hook to be a function`);
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        `Expected command ${name} hook to be a function`
+      );
     }
   }
 
@@ -495,7 +536,11 @@ async function resolveCommand({
     ];
   }
 
-  throw new TypeError('Expected commands to be one or more paths or an object');
+  throw diagnostic(
+    TypeError,
+    'SIGIL_DECLARATION_TYPE',
+    'Expected commands to be one or more paths or an object'
+  );
 }
 
 /**
@@ -548,7 +593,11 @@ async function resolveCommandPath({
   const filename = moduleName(modulePath);
 
   if (!filename) {
-    throw new Error(`Unsupported command module "${escapeControls(modulePath)}"`);
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_MODULE_UNUSABLE',
+      `Unsupported command module "${escapeControls(modulePath)}"`
+    );
   }
 
   // named by the file, which is a name the file system gave
@@ -585,7 +634,11 @@ async function commandAtPath(modulePath: string, name: string): Promise<Internal
     // either: it would register a name that matches, runs nothing, and lists
     // nothing, which is a worse answer than saying the path is unusable
     if (!entries.some((entry) => routeName(entry, modulePath) !== undefined)) {
-      throw new Error(`Unsupported command module "${escapeControls(modulePath)}"`);
+      throw diagnostic(
+        Error,
+        'SIGIL_COMMAND_MODULE_UNUSABLE',
+        `Unsupported command module "${escapeControls(modulePath)}"`
+      );
     }
     // described by the declaration that named it, which is the schema rather
     // than a `commands.json`: the one a directory holds describes what is
@@ -594,7 +647,11 @@ async function commandAtPath(modulePath: string, name: string): Promise<Internal
   }
 
   if (!moduleName(modulePath)) {
-    throw new Error(`Unsupported command module "${escapeControls(modulePath)}"`);
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_MODULE_UNUSABLE',
+      `Unsupported command module "${escapeControls(modulePath)}"`
+    );
   }
 
   return initCommand({ name }, modulePath);
@@ -699,7 +756,11 @@ export async function loadCommandDir(cmd: InternalCommand): Promise<void> {
 
   const level = readRoutes(dir);
   if (!level) {
-    throw new Error(`Command directory not found: ${escapeControls(dir)}`);
+    throw diagnostic(
+      Error,
+      'SIGIL_COMMAND_MODULE_UNUSABLE',
+      `Command directory not found: ${escapeControls(dir)}`
+    );
   }
 
   for (const route of level.routes) {
@@ -741,7 +802,9 @@ async function registerCommandPackage(dir: string): Promise<InternalCommand | un
   };
 
   if (!cmd || typeof cmd !== 'object') {
-    throw new TypeError(
+    throw diagnostic(
+      TypeError,
+      'SIGIL_COMMAND_MODULE_UNUSABLE',
       `Expected command package to default export an object: ${escapeControls(entryFile)}`
     );
   }

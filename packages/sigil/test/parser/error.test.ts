@@ -1,5 +1,6 @@
 import { parse } from '../../src/parser/parse.js';
 import { ErrorState, type ParseState } from '../../src/types.js';
+import { diagnostic } from '../../src/util/diagnostic.js';
 import { describe, it, expect } from 'vitest';
 
 describe('error handling', () => {
@@ -109,6 +110,12 @@ describe('error handling', () => {
           name: 123 as any,
         },
       })
-    ).rejects.toThrow(new TypeError('Expected schema name to be a non-empty string'));
+    ).rejects.toThrow(
+      diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected schema name to be a non-empty string'
+      )
+    );
   });
 });

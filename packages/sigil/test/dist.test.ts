@@ -547,7 +547,14 @@ describe('what importing the package costs', () => {
     // and a color decision are written out, which keeps `ansi/index`, `style` and
     // `strip` off this graph; only the 1,182 B `color-support`, the 868 B `codes`
     // and the 356 B `cli-error` come with it.
-    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(28 * 1024);
+    //
+    // 28,708 B over twenty-one modules as of SIG-903, from 28,233 over twenty
+    // (measured with `staticGraph()` on both sides of the change), which raised
+    // the ceiling to 30 KiB. The 475 B is what coding the parser's schema errors
+    // costs: the 355 B `diagnostic` module the root entry now reaches, and a code
+    // beside each `throw`. The titles are not in it, since the table is imported
+    // as a type only.
+    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(30 * 1024);
   });
 
   it('should not drag grapheme segmentation in to suggest a command', () => {

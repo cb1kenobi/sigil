@@ -7,6 +7,7 @@ import {
   type Schema,
   type Transformer,
 } from '../../src/types.js';
+import { diagnostic } from '../../src/util/diagnostic.js';
 import { describe, it, expect } from 'vitest';
 
 describe('options', () => {
@@ -18,7 +19,9 @@ describe('options', () => {
             options: 123 as any,
           },
         })
-      ).rejects.toThrow(new TypeError('Expected options to be an object'));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Expected options to be an object')
+      );
 
       await expect(
         parse({
@@ -26,7 +29,9 @@ describe('options', () => {
             options: null as any,
           },
         })
-      ).rejects.toThrow(new TypeError('Expected options to be an object'));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Expected options to be an object')
+      );
     });
 
     it('should error if option is invalid', async () => {
@@ -38,7 +43,9 @@ describe('options', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected option to be an object'));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', 'Expected option to be an object')
+      );
     });
 
     it('should error if format is invalid', async () => {
@@ -50,7 +57,13 @@ describe('options', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected option format to be a non-empty string'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_OPTION_FORMAT_INVALID',
+          'Expected option format to be a non-empty string'
+        )
+      );
 
       await expect(
         parse({
@@ -60,7 +73,9 @@ describe('options', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Invalid option format: --f('));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_OPTION_FORMAT_INVALID', 'Invalid option format: --f(')
+      );
 
       await expect(
         parse({
@@ -70,7 +85,9 @@ describe('options', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Invalid option format: --f"'));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_OPTION_FORMAT_INVALID', 'Invalid option format: --f"')
+      );
 
       await expect(
         parse({
@@ -80,11 +97,15 @@ describe('options', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError("Invalid option format: --f'"));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_OPTION_FORMAT_INVALID', "Invalid option format: --f'")
+      );
     });
 
     it('should error if the hint is variadic', async () => {
-      const err = new TypeError(
+      const err = diagnostic(
+        TypeError,
+        'SIGIL_CONTRADICTORY_DECLARATION',
         'Option "files" hint cannot be variadic; use `multiple: true` to collect repeated uses into an array'
       );
 
@@ -135,7 +156,11 @@ describe('options', () => {
           },
         })
       ).rejects.toThrow(
-        new TypeError('Expected option environment variable to be a string or array of strings')
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected option environment variable to be a string or array of strings'
+        )
       );
     });
   });
@@ -1491,7 +1516,9 @@ describe('options', () => {
     // by code paths that disagreed: `-v -v` counted to 2 while an unused `-v`
     // came back as `[0]`, so the value changed shape depending on argv
     it("should error if a counter also declares 'multiple'", async () => {
-      const err = new TypeError(
+      const err = diagnostic(
+        TypeError,
+        'SIGIL_CONTRADICTORY_DECLARATION',
         'Option "verbose" cannot be a counter and collect; `type: \'count\'` already counts repeated uses'
       );
 
@@ -1634,7 +1661,7 @@ describe('options', () => {
           parse({ argv: ['-a'], schema: { options } }),
           JSON.stringify(options)
         ).rejects.toThrow(
-          /^Options ".+" and ".+" both declare -[ac]: an option's spelling must be its own$/
+          /^\[SIGIL_OPTION_SPELLING_TAKEN\] Options ".+" and ".+" both declare -[ac]: an option's spelling must be its own\nSee /
         );
       }
     });
@@ -1785,7 +1812,13 @@ describe('options', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected option alias to be a string or list of strings'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected option alias to be a string or list of strings'
+        )
+      );
 
       await expect(
         parse({
@@ -1797,7 +1830,13 @@ describe('options', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Expected option alias to be a string or list of strings'));
+      ).rejects.toThrow(
+        diagnostic(
+          TypeError,
+          'SIGIL_DECLARATION_TYPE',
+          'Expected option alias to be a string or list of strings'
+        )
+      );
 
       await expect(
         parse({
@@ -1809,7 +1848,9 @@ describe('options', () => {
             },
           },
         })
-      ).rejects.toThrow(new TypeError('Invalid option alias "-"'));
+      ).rejects.toThrow(
+        diagnostic(TypeError, 'SIGIL_OPTION_FORMAT_INVALID', 'Invalid option alias "-"')
+      );
     });
   });
 

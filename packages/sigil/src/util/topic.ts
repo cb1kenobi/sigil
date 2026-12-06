@@ -13,6 +13,7 @@
  */
 
 import type { Schema, TopicSeparator } from '../types.js';
+import { diagnostic } from './diagnostic.js';
 import { escapeControls } from './escape-controls.js';
 
 /** The separator a schema that said nothing is read with. */
@@ -44,7 +45,9 @@ export function topicSeparator(schema: Schema | undefined): TopicSeparator {
   }
 
   if (sep !== SPACE && sep !== ':') {
-    throw new TypeError(
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
       `Expected topicSeparator to be " " or ":", not ${escapeControls(JSON.stringify(sep))}`
     );
   }

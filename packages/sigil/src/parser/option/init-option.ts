@@ -2,6 +2,7 @@ import { Internal, InternalOption, InternalState, Option } from '../../types.js'
 import { assertSectionTitle } from '../../util/assert-label.js';
 import { camelCase } from '../../util/camel-case.js';
 import { copyDeclaration } from '../../util/copy-declaration.js';
+import { diagnostic } from '../../util/diagnostic.js';
 import { envNames } from '../../util/env-names.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
@@ -54,7 +55,11 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
     const parts =
       opt.format && typeof opt.format === 'string' && new Set(opt.format.split(optionSplitRE));
     if (!parts) {
-      throw new TypeError('Expected option format to be a non-empty string');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OPTION_FORMAT_INVALID',
+        'Expected option format to be a non-empty string'
+      );
     }
 
     for (const p of parts) {
@@ -62,7 +67,11 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
       if (m) {
         m = p.match(optionLongRE);
         if (!m) {
-          throw new TypeError(`Invalid option format: ${escapeControls(p)}`);
+          throw diagnostic(
+            TypeError,
+            'SIGIL_OPTION_FORMAT_INVALID',
+            `Invalid option format: ${escapeControls(p)}`
+          );
         }
         long.add(p);
         opt.name ??= m[1];
@@ -85,7 +94,11 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
           // not a long name, a short name, or a hint, so the only thing
           // left it can be is a bare name; anything else is malformed
           // and would otherwise become an untypable option
-          throw new TypeError(`Invalid option format: ${escapeControls(p)}`);
+          throw diagnostic(
+            TypeError,
+            'SIGIL_OPTION_FORMAT_INVALID',
+            `Invalid option format: ${escapeControls(p)}`
+          );
         } else if (!opt.name) {
           opt.name = p;
           long.add(`--${opt.negate ? 'no-' : ''}${opt.name}`);
@@ -99,19 +112,27 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
   }
 
   if (!opt.name) {
-    throw new TypeError('Expected option name to be a non-empty string');
+    throw diagnostic(
+      TypeError,
+      'SIGIL_OPTION_FORMAT_INVALID',
+      'Expected option name to be a non-empty string'
+    );
   }
 
   if (opt.hint?.endsWith('...')) {
     // a variadic hint promises `--tag a b c`, which an option never does;
     // only a positional argument can consume consecutive values
-    throw new TypeError(
+    throw diagnostic(
+      TypeError,
+      'SIGIL_CONTRADICTORY_DECLARATION',
       `Option "${escapeControls(opt.name)}" hint cannot be variadic; use \`multiple: true\` to collect repeated uses into an array`
     );
   }
 
   if (opt.type && !OPTION_DATA_TYPES.has(opt.type)) {
-    throw new Error(
+    throw diagnostic(
+      Error,
+      'SIGIL_DATA_TYPE_UNSUPPORTED',
       `Option "${escapeControls(opt.name)}" has unsupported data type "${escapeControls(opt.type)}"`
     );
   }
@@ -145,7 +166,11 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
     if (opt.type === 'auto' || opt.type === 'yesno') {
       opt.type = 'bool';
     } else if (opt.type !== 'bool' && opt.type !== 'count') {
-      throw new Error("Option flags must have type of 'auto', 'bool', 'count', or 'yesno'");
+      throw diagnostic(
+        Error,
+        'SIGIL_CONTRADICTORY_DECLARATION',
+        "Option flags must have type of 'auto', 'bool', 'count', or 'yesno'"
+      );
     }
     if (opt.type === 'count' && opt.multiple) {
       // a counter already collects repeated uses -- into a number rather than an
@@ -153,7 +178,9 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
       // read by different code paths that disagree: the counting path ignores
       // `multiple` when the flag is used, and the fallback wraps the default in
       // an array when it is not, so the value changes shape depending on argv
-      throw new TypeError(
+      throw diagnostic(
+        TypeError,
+        'SIGIL_CONTRADICTORY_DECLARATION',
         `Option "${escapeControls(opt.name)}" cannot be a counter and collect; \`type: 'count'\` already counts repeated uses`
       );
     }
@@ -162,7 +189,7 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
       impliedDefault = true;
     }
   } else if (opt.type === 'count') {
-    throw new Error('Only flags can be of type "count"');
+    throw diagnostic(Error, 'SIGIL_CONTRADICTORY_DECLARATION', 'Only flags can be of type "count"');
   }
 
   if (opt.alias !== undefined) {
@@ -173,13 +200,21 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
       aliases = new Set(
         opt.alias.flatMap((a) => {
           if (typeof a !== 'string') {
-            throw new TypeError('Expected option alias to be a string or list of strings');
+            throw diagnostic(
+              TypeError,
+              'SIGIL_DECLARATION_TYPE',
+              'Expected option alias to be a string or list of strings'
+            );
           }
           return a.split(optionAliasSplitRE);
         })
       );
     } else {
-      throw new TypeError('Expected option alias to be a string or list of strings');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected option alias to be a string or list of strings'
+      );
     }
 
     for (const alias of aliases) {
@@ -195,7 +230,11 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
         continue;
       }
 
-      throw new TypeError(`Invalid option alias "${escapeControls(alias)}"`);
+      throw diagnostic(
+        TypeError,
+        'SIGIL_OPTION_FORMAT_INVALID',
+        `Invalid option alias "${escapeControls(alias)}"`
+      );
     }
   }
 
@@ -203,7 +242,11 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
 
   if (opt.choices !== undefined) {
     if (!Array.isArray(opt.choices)) {
-      throw new TypeError('Expected option choices to be an array');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected option choices to be an array'
+      );
     }
     opt.hint ??= 'value';
   }
@@ -211,13 +254,21 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
   // like `choices`, a source says the option has a value to suggest
   if (opt.complete !== undefined) {
     if (typeof opt.complete !== 'function') {
-      throw new TypeError('Expected option complete to be a function');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_DECLARATION_TYPE',
+        'Expected option complete to be a function'
+      );
     }
     opt.hint ??= 'value';
   }
 
   if (opt.transform && typeof opt.transform !== 'function') {
-    throw new TypeError('Expected option transform function to be a function');
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      'Expected option transform function to be a function'
+    );
   }
 
   // the group becomes a heading of its own, so it is checked here rather than
