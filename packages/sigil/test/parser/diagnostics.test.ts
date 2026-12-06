@@ -112,7 +112,7 @@ describe('a declaration the parser used to accept without saying', () => {
   });
 
   it('should still take a command with no hooks, or a null one', async () => {
-    for (const hooks of [undefined, null, {}]) {
+    for (const hooks of [undefined, null, false, {}]) {
       await expect(
         parse({ argv: [], schema: { commands: { x: { hooks: hooks as never, run() {} } } } })
       ).resolves.toBeDefined();

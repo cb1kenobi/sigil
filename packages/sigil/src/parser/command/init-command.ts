@@ -395,8 +395,10 @@ export async function initCommand(
   // The object itself is checked first, which is what the loop cannot do:
   // `hooks: 5` has no `afterRun` to read, so every hook came back `undefined`,
   // the answer for a command that declared none, and the whole declaration was
-  // ignored without a word. `null` is let through, as it always was
-  if (decl.hooks != null && typeof decl.hooks !== 'object') {
+  // ignored without a word. Only a truthy one is refused, as the schema's own check
+  // is: `hooks: cond && {...}` is `false` when it is off, and was always taken
+  // for no hooks
+  if (decl.hooks && typeof decl.hooks !== 'object') {
     throw diagnostic(
       TypeError,
       'SIGIL_DECLARATION_TYPE',

@@ -1801,8 +1801,8 @@ after the signals' and the renderer's, and a section each at the end of
   never one (SIG-909).** `hooks: 5` on a command and `choices: 'a'` on an
   argument are `SIGIL_DECLARATION_TYPE` now. The first had no hook name left to
   read, so every hook was `undefined` -- the answer for a command that declared
-  none -- and the declaration was ignored; `null` is let through, as it always
-  was. The second was `outsideChoices()` taking a `choices` that is not a list
+  none -- and the declaration was ignored; only a truthy one is refused, as the schema's own check is, so a
+  falsy `hooks` (`cond && {...}` when off) is let through as it always was. The second was `outsideChoices()` taking a `choices` that is not a list
   for none at all, so nothing was checked and nothing offered, where
   `initOption()` had refused it all along. The third did not reproduce: an
   option's `alias` **string is a list** (`'-f, --force'`, `'--bar --baz'`, see

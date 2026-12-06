@@ -35,7 +35,7 @@
 
 import { parseJsonc } from '../../config/jsonc.js';
 import { byCodeUnit } from '../../util/by-code-unit.js';
-import { CLIError } from '../../util/cli-error.js';
+import { isCLIError } from '../../util/cli-error.js';
 import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { type Dirent, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -525,7 +525,7 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
     // in the schema: coded like the rest of the manifest's, with the sentence
     // kept and the original as the `cause`. A file that cannot be read at all
     // is not that and passes through as the system error it is
-    if (!(err instanceof CLIError)) {
+    if (!isCLIError(err)) {
       throw err;
     }
     throw diagnostic(Error, 'SIGIL_COMMANDS_MANIFEST_INVALID', err.message, { cause: err });

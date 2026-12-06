@@ -777,7 +777,7 @@ function validates(
  * name, and so means the opposite of what it coerces to.
  * @param fromEnv - Whether the value is somebody's environment variable, which
  * a value the type rejects is a mistake of theirs. A `default` the type rejects
- * is the app's own, and stays the plain error it has always been.
+ * is the app's own, and is coded and named by `coerceDefault()`.
  */
 function applyFallback(
   state: ParseState,
