@@ -55,7 +55,7 @@ import { errorHandler as defaultErrorHandler } from '../error-handler.js';
 import type { Capabilities, DetectOptions } from '../input/capabilities.js';
 import type { InputRouter } from '../input/index.js';
 import type { Box } from '../layout/index.js';
-import { handOver } from '../signals/effect.js';
+import { captureSlot, handOver } from '../signals/effect.js';
 import { createEffects, type Effects, untrack } from '../signals/index.js';
 import {
   type AnimationFrame,
@@ -78,7 +78,7 @@ import { createReporter } from './reporter.js';
 
 export { For, type ForProps, Loading, type LoadingProps, Show, type ShowProps } from './control.js';
 export { timed } from '../util/timed.js';
-export { handOver } from '../signals/effect.js';
+export { captureSlot, handOver } from '../signals/effect.js';
 export { MAX_TIMER_DELAY } from '../util/timer.js';
 export { createResource } from './resource.js';
 export { trackedRaw } from './raw.js';
@@ -867,7 +867,9 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
     return thrown;
   }
 
-  const reporter = createReporter(onError);
+  // taken here, in the call, for the fallbacks the frame timer writes from outside it (SIG-918)
+  const slot = captureSlot();
+  const reporter = createReporter(onError, slot);
   const { raiseThrown, reportOnTimer, report, tell, thrownBy, failTold } = reporter;
 
   /**
@@ -897,7 +899,7 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       return;
     }
     for (const each of errors) {
-      handOver(onError, each, 'Error in frame');
+      handOver(onError, each, 'Error in frame', slot);
     }
     reportOnTimer(error, fromTold);
   }
