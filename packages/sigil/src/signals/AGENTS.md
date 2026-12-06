@@ -291,11 +291,39 @@ the entry it belongs to.
     is one `globalThis` lookup and a `WeakMap` entry per effect, and the entry is
     8 modules and 12,388 B as of SIG-906, 865 B of it the two leaves the escape
     uses; the ceiling row in `dist.test.ts` had said 9,268 since SIG-635 and says
-    12,388 now. `handOver()` and `reportBoth()` take the slot as an optional last argument,
-    for the renderer's own fallbacks to pass when they have one; none does today, so
-    `Error in frame`, `Error in input` and `Error in prompt` still ask the running call, and
-    from a stdin listener print the whole message. So does a handler that wraps what
-    `setErrorHandler()` returned, which is the module's slotless `report`. Narrowed, not fixed.
+    12,388 now.
+  - **The other error paths keep it too (SIG-918).** SIG-906 gave `handOver()` and
+    `reportBoth()` an optional trailing slot and nothing passed one, so three paths still
+    asked whichever call was running when the error arrived -- none, from a listener:
+    - **The fallbacks of the renderer, the input router and the prompts.** `Error in frame`,
+      `Error in input`, `Error in prompt` and `Error in decrypt` are written from a stdin
+      listener or a frame timer a listener asked for. Each takes `captureSlot()` where it is
+      made, in the call -- `render()`, `createInput()`, the prompt's `run()` and
+      `runLine()`, and a decrypt's `begin()` -- and hands it back when it reports.
+      `captureSlot()` is `runSlot() ?? bodySlot`, the one definition the effect's own
+      capture uses now, and is exported from `effect.ts` and from
+      `@ttylabs/sigil/renderer` beside `handOver()` for the same reason (a prompt is a
+      registry component and may import only what the package publishes). The prompt
+      names the type as `ReturnType<typeof captureSlot>` so an ejected copy imports no
+      internal module. A router or a prompt made outside any call has no slot and asks the
+      running one, as an effect does.
+    - **A handler that wraps the previous one.** `setErrorHandler()` returns the handler
+      that was in place, and the default report is handed an error and nothing else. So
+      `handOver()` puts the slot in a module variable (`delivering`) around the handler
+      call and puts the outer one back, and `report` reads it: `previous(error)` called
+      from inside a wrapper keeps the answer, through any number of wrappers. **Limit:**
+      only a call made while the handler runs. A wrapper that keeps `previous` and calls it
+      later, from a timer or a promise, is asked of the running call, as it always was.
+    - **The scope's own diagnostics.** `SIGIL_EFFECTS_UNSETTLED`, from a drain that gave up
+      or a chain of flushes that never ended, belongs to no effect, so it had no slot. It is
+      given `lastSlot`: the slot of the effect the scope ran last, which in a cycle is one
+      the cycle was going round. Held until the next effect runs, one object. A scope that
+      has run no effect has none and asks the running call.
+      A wrapper's own `handOver()` without a slot inherits the delivery's rather than clearing
+      it (`slot ?? outer`). The decrypt path, the chain case and `runLine()`'s capture (the
+      prompt's line form) have no test of their own: they pass the same slot
+      through the same functions, and the cases that do are in
+      `test/signals/effect-crash-paths.test.ts` and, built, in `crashes-build.test.ts`.
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and
     the slot is deliberately not filled from it. So a built app whose `settings` is

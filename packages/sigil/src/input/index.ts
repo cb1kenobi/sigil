@@ -45,7 +45,7 @@
 
 import { decodeKeys, type Key } from '../components/keys.js';
 import type { Element } from '../element/index.js';
-import { handOver } from '../signals/effect.js';
+import { captureSlot, handOver } from '../signals/effect.js';
 import { State, untrack } from '../signals/index.js';
 import { raise } from '../signals/raise.js';
 // a type, which erases: the router asks a cascade one question and never imports one
@@ -797,6 +797,15 @@ export function createInput(opts: InputOptions = {}): InputRouter {
 
   const root = opts.root;
   const bindings = new Set<KeyHandler>();
+  /**
+   * The `main()` call's slot, taken where the router is made.
+   *
+   * The two fallbacks below write from a stream's listener, which runs in the
+   * stream's async context and not the call's, so what a built app prints for a
+   * crash has to be asked of the slot the router was made in (SIG-918).
+   */
+  const slot = captureSlot();
+
   /** The fallbacks, by the canonical spelling of their key: a lookup, like the trie's. */
   const fallbacks = new Map<string, Set<FallbackHandler>>();
   const pasters = new Set<PasteHandler>();
@@ -820,7 +829,7 @@ export function createInput(opts: InputOptions = {}): InputRouter {
     // `handOver()` rather than a bare call: every caller is an entry with nothing on
     // the stack to catch what a handler that throws raises, and a `runApp()` that
     // wraps its own is not the only caller of `createInput()` (SIG-693)
-    handOver(opts.onError, error, 'Error in input');
+    handOver(opts.onError, error, 'Error in input', slot);
   };
 
   /**
@@ -1236,7 +1245,8 @@ export function createInput(opts: InputOptions = {}): InputRouter {
             throw rethrown;
           }),
         error,
-        'Error in input'
+        'Error in input',
+        slot
       );
     }
   };
