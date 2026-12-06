@@ -955,7 +955,7 @@ describe('provideContext() where nothing would ever dispose its scope (SIG-425)'
     expect(runs).toBe(0);
     expect(sinkCount(tick)).toBe(0);
     // and the dead owner holds nothing it would never walk again
-    expect((deadOwner as unknown as { children: Set<unknown> }).children.size).toBe(0);
+    expect((deadOwner as unknown as { firstChild: unknown }).firstChild).toBeUndefined();
     // run at once, as an `onCleanup()` is under a disposed owner: nothing else will
     expect(cleanups).toBe(5);
     // `fn` still runs and still reads the value, which is what a branch handed

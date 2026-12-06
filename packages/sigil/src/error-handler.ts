@@ -19,6 +19,10 @@ export { errorMessage } from './util/error-message.js';
 // and the one spelling of a value a message echoes, which the parser's own
 // messages use and `sigil add` imports from here rather than copying
 export { escapeControls } from './util/escape-controls.js';
+// and the one reader of a coded message's layout -- its code, its sentence, the owner path
+// line and the guide's -- which the toolchain and the tests ask rather than each
+// carrying a pattern of its own (SIG-913)
+export { type DiagnosticParts, splitDiagnostic } from './util/diagnostic.js';
 // and the errors a failure is reported with on purpose: the base class every one
 // extends, and the subclass for what the user typed, which a custom handler or a
 // `beforeError` hook asks `instanceof` of
@@ -108,14 +112,19 @@ function genericCrashLine(): string {
  * `main()`'s own path: an effect threw. A `CLIError` and a system error are
  * reports and keep their message, and a crash in a call that prints crashes as
  * one generic line is that line, with the whole error logged to `DEBUG=sigil:error`
- * as `errorHandler()` logs it. Read from the running call's slot, so a nested call
+ * as `errorHandler()` logs it. Read from the slot the effect captured, so a nested call
  * that says otherwise is answered for.
  *
  * @param err - What the effect threw.
+ * @param crashes - The slot's `crashes`, which the effect captured with the slot
+ * rather than reading from the running call (SIG-906).
  * @returns The line, or `undefined` for the message to be printed whole.
  */
-export function effectCrashLine(err: unknown): string | undefined {
-  if (isCLIError(err) || isSystemError(err) || crashMode(undefined) !== 'message') {
+export function effectCrashLine(
+  err: unknown,
+  crashes: 'message' | 'stack' | undefined
+): string | undefined {
+  if (isCLIError(err) || isSystemError(err) || crashes !== 'message') {
     return undefined;
   }
   safeLog(err);
