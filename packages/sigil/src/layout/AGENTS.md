@@ -1115,15 +1115,16 @@ the entry it belongs to.
   the ceiling again. Nine rounds, each a process of its own (the JIT's and the heap's
   state from one run is what moves the next), the two checkouts taking turns within a
   round in an order that alternates, each round the median frame of 300, and the answer
-  the median of the nine differences. The workload is the head's own
-  `examples/system-monitor/stress/` run over **each checkout's** `dist/`, by
+  the median of the nine differences. The workload is the script's own
+  checkout's `examples/system-monitor/stress/` (the head, when it is run from there) run over **each checkout's** `dist/`, by
   `module.registerHooks()` sending `@ttylabs/sigil` to the checkout being measured, so a
   change to the workload is not mistaken for one to the engine and an older base needs
   no `examples/` of its own. `--workload monitor` runs the example itself.
 
-  **The threshold is 60 KB, and it is a measurement.** Eighteen comparisons of one
-  commit built twice (nine rounds each, on a loaded machine) gave a median difference of
-  -24 to +38 KB with a standard deviation of 17 KB, so 60 KB is more than three of them.
+  **The threshold is 60 KB, and it is a measurement.** Twenty-two comparisons of
+  one commit built twice (nine rounds each, on a loaded machine) gave a median difference
+  of -42 to +38 KB with a standard deviation of 18 KB, so 60 KB is more than three of them
+  (the last four, from the review, included the -42).
   The check also asks for the head to be on the same side of the base in 8 rounds of 9.
   That rule alone did not do it: at a threshold of 30 KB one of the first eight
   comparisons came out "changed" (+38 KB, 8 of 9 rounds), which is what moved the
@@ -1134,8 +1135,10 @@ the entry it belongs to.
 
   It can fail, which is the claim worth checking. `e0cbbd5b` against `e25baa74`
   (SIG-900, #869) gave +719 to +767 KB with every round on its side, where the PR
-  bodies had 0.76 to 0.8 MB by hand, and all eighteen runs of `4deaf5ed` against a
-  second build of itself said "no change beyond 60 KB".
+  bodies had 0.76 to 0.8 MB by hand, and none of the twenty-two medians of `4deaf5ed` against a
+  second build of itself reaches 60 KB. **The threshold is for the defaults**: below 9 rounds
+  or 300 frames the sign rule is vacuous and the same commit read as changed (-253 KB over two
+  rounds of 60 frames), so the script prints a note when either is lowered.
 
 - **One facts record per node instead of three `WeakMap`s was measured and not taken
   (SIG-924).** A pass makes three: the list of what a node was asked, and what

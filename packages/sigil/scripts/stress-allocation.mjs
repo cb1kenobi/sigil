@@ -19,17 +19,19 @@
  *   --threshold N  the smallest change worth reporting, in KB, default 60
  *
  * What it prints is the median of each checkout's rounds (each round is the median
- * frame of 300), the lowest and highest of them, and the head minus the base for
+ * frame of `--frames`), the lowest and highest of them, and the head minus the base for
  * each round: the two take turns within a round, in an order that alternates, so
  * what else the machine is doing lands on both. It says "changed" only when the
  * median difference is at least the threshold **and** the head is on the same side
  * of the base in at least 8 rounds of every 9, and says "no change" otherwise --
  * so a change smaller than the threshold is reported as none, which is the claim.
- * The exit code is 0 either way: this reads a difference, it does not gate one.
+ * The threshold and the 8 of 9 are calibrated for the defaults, 9 rounds of 300 frames: fewer
+ * of either and the same commit against itself can be reported as changed, so the
+ * script says so in its output rather than refusing. The exit code is 0 either way: this reads a difference, it does not gate one.
  *
  * Why this and not a ceiling, and what the threshold is, are under "A change to
  * what a frame allocates is judged by two checkouts, not by a number (SIG-925)" in
- * `src/layout/AGENTS.md`. The workload is the head's own `stress/` files run over
+ * `src/layout/AGENTS.md`. The workload is this checkout's own `stress/` files run over
  * **each checkout's** `dist/`, by a resolve hook that sends `@ttylabs/sigil` to the
  * checkout being measured, so a change to the workload cannot be mistaken for a
  * change to the engine; and every run is a process of its own, because the JIT's
@@ -44,6 +46,7 @@ import { spawnSync } from 'node:child_process';
 import { registerHooks } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { getHeapStatistics } from 'node:v8';
 
 const HERE = resolve(import.meta.dirname, '../../..');
 
@@ -133,10 +136,11 @@ function measureThere(root, options) {
     ],
     { encoding: 'utf8', maxBuffer: 1 << 24 }
   );
+  if (run.error) {
+    throw run.error;
+  }
   if (run.status !== 0) {
-    throw new Error(
-      `measuring ${root} failed (is packages/sigil/dist built there?)\n${run.stderr || run.stdout}`
-    );
+    throw new Error(`measuring ${root} failed\n${run.stderr || run.stdout}`);
   }
   return Number(run.stdout.trim().split('\n').at(-1));
 }
@@ -147,7 +151,11 @@ const median = (values) => {
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 
-const kb = (bytes) => `${bytes >= 0 ? '+' : '-'}${(Math.abs(bytes) / 1000).toFixed(0)} KB`;
+const kb = (bytes) => {
+  const rounded = Math.round(bytes / 1000);
+  return `${rounded >= 0 ? '+' : '-'}${Math.abs(rounded)} KB`;
+};
+const absKb = (bytes) => `${Math.round(Math.abs(bytes) / 1000)} KB`;
 const mb = (bytes) => `${(bytes / 1e6).toFixed(3)} MB`;
 
 async function main() {
@@ -156,6 +164,12 @@ async function main() {
   if (child !== undefined) {
     console.log(await measureHere(child, options));
     return;
+  }
+
+  if (getHeapStatistics().total_allocated_bytes === undefined) {
+    throw new Error(
+      `node ${process.version} does not report total_allocated_bytes; use node 26 or later`
+    );
   }
 
   const runs = { base: [], head: [] };
@@ -199,9 +213,14 @@ async function main() {
       `(${needed} needed, and at least ${options.threshold} KB)`
   );
   console.log('');
+  if (options.rounds < 9 || options.frames < 300) {
+    console.log(
+      'note: the threshold is calibrated for 9 rounds of 300 frames; below that the same commit can read as changed'
+    );
+  }
   console.log(
     changed
-      ? `changed: the head allocates ${kb(middle)} a frame ${middle > 0 ? 'more' : 'less'}`
+      ? `changed: the head allocates ${absKb(middle)} a frame ${middle > 0 ? 'more' : 'less'}`
       : `no change beyond ${options.threshold} KB`
   );
 }
