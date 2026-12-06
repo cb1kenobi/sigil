@@ -3115,6 +3115,226 @@ describe('what a wrapping column left open (SIG-900)', () => {
         ).toMatchObject({ width: 28, x: 0 });
       });
     });
+
+    describe('negative margins (SIG-919)', () => {
+      const cell = () => box({ height: '1', width: '11' });
+      const tenCell = () => box({ height: '1', width: '10' });
+      const row = { 'flex-direction': 'row', 'flex-wrap': 'wrap' } as const;
+
+      it('should fit its margin box in the block, so a negative margin widens what it wraps against', () => {
+        // three eleven-wide cells are thirty-three: two to a line in thirty, three in the
+        // thirty-three that a margin of -3 leaves once the margin box is what fits
+        const result = layoutTree(
+          block(
+            box(
+              { ...row, left: '0', 'margin-right': '-3', position: 'absolute' },
+              cell(),
+              cell(),
+              cell()
+            )
+          ),
+          { height: 5, width: 30 }
+        );
+
+        expect(result.children[0]?.box).toMatchObject({ height: 1, width: 33, x: 0 });
+      });
+
+      it('should start before its inset by a negative margin on the leading side', () => {
+        const result = layoutTree(
+          block(
+            box(
+              { ...row, left: '3', 'margin-left': '-3', position: 'absolute' },
+              tenCell(),
+              tenCell(),
+              tenCell()
+            )
+          ),
+          { height: 5, width: 30 }
+        );
+
+        // the margin box is the twenty-seven cells from the inset to the block, and a box of
+        // thirty that starts three cells before it ends there: three ten-wide cells fit,
+        // where twenty-seven holds two
+        expect(result.children[0]?.box).toMatchObject({ height: 1, width: 30, x: 0 });
+      });
+
+      it('should widen the room a wrapping column wraps against by a negative margin', () => {
+        // seven words in five rows are two lines; in the seven that a margin of -2 leaves
+        // they are one, and the box overhangs the block by the margin
+        const result = layoutTree(
+          block(
+            box(
+              { ...wrapping, left: '0', 'margin-bottom': '-2', position: 'absolute', top: '0' },
+              ...words(7)
+            )
+          ),
+          { height: 5, width: 30 }
+        );
+
+        expect(result.children[0]?.box).toMatchObject({ height: 7, width: 2, y: 0 });
+      });
+
+      it('should anchor a box too big for its block at its start, whatever its auto margins', () => {
+        // CSS 2.1 (10.3.7, across) sets the leading auto margin to zero where
+        // the share is negative, and the clamp is that, and is applied down as well: the box overhangs the trailing edge and its start stays readable
+        expect(
+          layoutTree(
+            block(
+              box({
+                bottom: '0',
+                height: '8',
+                left: '0',
+                'margin-bottom': 'auto',
+                'margin-left': 'auto',
+                'margin-right': 'auto',
+                'margin-top': 'auto',
+                position: 'absolute',
+                right: '0',
+                top: '0',
+                width: '40',
+              })
+            ),
+            { height: 5, width: 30 }
+          ).children[0]?.box
+        ).toMatchObject({ height: 8, width: 40, x: 0, y: 0 });
+      });
+    });
+
+    describe('a static position (SIG-920)', () => {
+      const parentStyle = {
+        height: '9',
+        padding: '1',
+        width: '20',
+      };
+      const placed = (parent: Record<string, string>, own: Record<string, string> = {}) =>
+        layoutTree(
+          box(
+            { ...parentStyle, ...parent },
+            box({ height: '2', position: 'absolute', width: '4', ...own })
+          ),
+          { height: 9, width: 20 }
+        ).children[0]?.box;
+
+      it('should start where the flow would, with no justification and no alignment', () => {
+        expect(placed({})).toMatchObject({ x: 1, y: 1 });
+      });
+
+      it('should sit as the only item of its parent, which centers it where the parent does', () => {
+        // eighteen by seven of content, four by two of box
+        expect(placed({ 'align-items': 'center', 'justify-content': 'center' })).toMatchObject({
+          x: 8,
+          y: 3,
+        });
+      });
+
+      it('should sit after none of its siblings, which CSS does not place it after either', () => {
+        const result = layoutTree(
+          box(
+            { ...parentStyle, 'flex-direction': 'column' },
+            box({ height: '2', width: '3' }),
+            box({ height: '2', width: '3' }),
+            box({ height: '2', position: 'absolute', width: '4' })
+          ),
+          { height: 9, width: 20 }
+        );
+
+        expect(result.children[2]?.box).toMatchObject({ x: 1, y: 1 });
+      });
+
+      it('should align itself by its own align-self over the parent align-items', () => {
+        expect(placed({ 'align-items': 'flex-start' }, { 'align-self': 'flex-end' })).toMatchObject(
+          { y: 6 }
+        );
+      });
+
+      it('should end at the far edge of a reversed axis for flex-start, as an item in flow does', () => {
+        expect(placed({ 'flex-direction': 'row-reverse' })).toMatchObject({ x: 15, y: 1 });
+        expect(placed({ 'flex-direction': 'column-reverse' })).toMatchObject({ x: 1, y: 6 });
+      });
+
+      it('should read the static position only on an axis with no inset', () => {
+        // `left` is given, so across it is the inset; down is still centered
+        expect(
+          placed({ 'align-items': 'center', 'justify-content': 'flex-end' }, { left: '2' })
+        ).toMatchObject({ x: 2, y: 3 });
+        // `top` is given, so down it is the inset; across is still at the end
+        expect(
+          placed({ 'align-items': 'center', 'justify-content': 'flex-end' }, { top: '2' })
+        ).toMatchObject({ x: 15, y: 2 });
+      });
+
+      it('should add its margin to the static position', () => {
+        expect(
+          placed(
+            { 'align-items': 'center', 'justify-content': 'center' },
+            { 'margin-left': '2', 'margin-top': '1' }
+          )
+        ).toMatchObject({ x: 9, y: 4 });
+      });
+
+      it('should start at the start where the box is bigger than the room', () => {
+        expect(placed({ 'justify-content': 'center' }, { width: '30' })).toMatchObject({ x: 1 });
+      });
+
+      it('should land where a lone item in flow lands, for every justification and alignment', () => {
+        const directions = ['row', 'row-reverse', 'column', 'column-reverse'];
+        const wraps = ['nowrap', 'wrap', 'wrap-reverse'];
+        const justifies = [
+          'flex-start',
+          'flex-end',
+          'center',
+          'space-between',
+          'space-around',
+          'space-evenly',
+        ];
+        const aligns = ['flex-start', 'flex-end', 'center', 'stretch'];
+        const mismatches: string[] = [];
+        // one that fits, and one that is too tall and too wide for the room on each axis,
+        // which the main axis clamps and the cross axis does not
+        const sizes = [
+          { height: '2', width: '4' },
+          { height: '12', width: '25' },
+        ];
+
+        for (const size of sizes) {
+          for (const direction of directions) {
+            for (const wrap of wraps) {
+              for (const justify of justifies) {
+                for (const align of aligns) {
+                  const parent = {
+                    'align-items': align,
+                    'flex-direction': direction,
+                    'flex-wrap': wrap,
+                    height: '9',
+                    'justify-content': justify,
+                    padding: '1',
+                    width: '20',
+                  };
+                  const sole = size;
+                  const inFlow = layoutTree(box(parent, box(sole)), { height: 9, width: 20 })
+                    .children[0]?.box;
+                  const outOfFlow = layoutTree(
+                    box(parent, box({ ...sole, position: 'absolute' })),
+                    {
+                      height: 9,
+                      width: 20,
+                    }
+                  ).children[0]?.box;
+                  if (inFlow?.x !== outOfFlow?.x || inFlow?.y !== outOfFlow?.y) {
+                    mismatches.push(
+                      `${size.width}x${size.height} ${direction} ${wrap} ${justify} ${align}: flow ${inFlow?.x},${inFlow?.y}` +
+                        ` static ${outOfFlow?.x},${outOfFlow?.y}`
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        expect(mismatches).toEqual([]);
+      });
+    });
   });
 });
 
