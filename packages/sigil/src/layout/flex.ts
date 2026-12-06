@@ -1275,8 +1275,8 @@ function autoShare(
  * the cross axis is the same three lines written again, because `placeLine()`
  * has them inline. `stretch` is the start, which is where `placeLine()` leaves a
  * box whose cross size is declared, and `wrap-reverse` does not swap it there
- * either; a box bigger than the room starts at the start, as the flow does,
- * rather than being centered out of both ends.
+ * either. A box bigger than the room starts at the start on the main axis and
+ * overflows on the cross axis, each as an item in flow does.
  *
  * @param parent - The parent's style.
  * @param style - The out-of-flow box's own style.
@@ -1293,11 +1293,14 @@ function staticOffset(
   outerHeight: number
 ): { x: number; y: number } {
   const axis = axisOf(parent);
-  const freeX = Math.max(0, origin.width - outerWidth);
-  const freeY = Math.max(0, origin.height - outerHeight);
+  const freeX = origin.width - outerWidth;
+  const freeY = origin.height - outerHeight;
 
+  // the main axis has no negative free space, as in `placeLine()`; the cross axis does,
+  // and a box too big for it is centered or end-aligned out of the parent as an item in
+  // flow is
   const justify = axis.reverse ? flipJustify(parent.justifyContent) : parent.justifyContent;
-  const main = mainGaps(1, axis.column ? freeY : freeX, 0, justify)[0];
+  const main = mainGaps(1, Math.max(0, axis.column ? freeY : freeX), 0, justify)[0];
 
   const align = style.alignSelf === 'auto' ? parent.alignItems : style.alignSelf;
   const free = axis.column ? freeX : freeY;

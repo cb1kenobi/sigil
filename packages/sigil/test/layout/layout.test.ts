@@ -3172,8 +3172,8 @@ describe('what a wrapping column left open (SIG-900)', () => {
       });
 
       it('should anchor a box too big for its block at its start, whatever its auto margins', () => {
-        // CSS 2.1 sets the leading auto margin to zero where the share is negative, and
-        // the clamp is that: the box overhangs the trailing edge and its start stays readable
+        // CSS 2.1 (10.3.7, across) sets the leading auto margin to zero where
+        // the share is negative, and the clamp is that, and is applied down as well: the box overhangs the trailing edge and its start stays readable
         expect(
           layoutTree(
             block(
@@ -3286,32 +3286,43 @@ describe('what a wrapping column left open (SIG-900)', () => {
         ];
         const aligns = ['flex-start', 'flex-end', 'center', 'stretch'];
         const mismatches: string[] = [];
+        // one that fits, and one that is too tall and too wide for the room on each axis,
+        // which the main axis clamps and the cross axis does not
+        const sizes = [
+          { height: '2', width: '4' },
+          { height: '12', width: '25' },
+        ];
 
-        for (const direction of directions) {
-          for (const wrap of wraps) {
-            for (const justify of justifies) {
-              for (const align of aligns) {
-                const parent = {
-                  'align-items': align,
-                  'flex-direction': direction,
-                  'flex-wrap': wrap,
-                  height: '9',
-                  'justify-content': justify,
-                  padding: '1',
-                  width: '20',
-                };
-                const sole = { height: '2', width: '4' };
-                const inFlow = layoutTree(box(parent, box(sole)), { height: 9, width: 20 })
-                  .children[0]?.box;
-                const outOfFlow = layoutTree(box(parent, box({ ...sole, position: 'absolute' })), {
-                  height: 9,
-                  width: 20,
-                }).children[0]?.box;
-                if (inFlow?.x !== outOfFlow?.x || inFlow?.y !== outOfFlow?.y) {
-                  mismatches.push(
-                    `${direction} ${wrap} ${justify} ${align}: flow ${inFlow?.x},${inFlow?.y}` +
-                      ` static ${outOfFlow?.x},${outOfFlow?.y}`
-                  );
+        for (const size of sizes) {
+          for (const direction of directions) {
+            for (const wrap of wraps) {
+              for (const justify of justifies) {
+                for (const align of aligns) {
+                  const parent = {
+                    'align-items': align,
+                    'flex-direction': direction,
+                    'flex-wrap': wrap,
+                    height: '9',
+                    'justify-content': justify,
+                    padding: '1',
+                    width: '20',
+                  };
+                  const sole = size;
+                  const inFlow = layoutTree(box(parent, box(sole)), { height: 9, width: 20 })
+                    .children[0]?.box;
+                  const outOfFlow = layoutTree(
+                    box(parent, box({ ...sole, position: 'absolute' })),
+                    {
+                      height: 9,
+                      width: 20,
+                    }
+                  ).children[0]?.box;
+                  if (inFlow?.x !== outOfFlow?.x || inFlow?.y !== outOfFlow?.y) {
+                    mismatches.push(
+                      `${size.width}x${size.height} ${direction} ${wrap} ${justify} ${align}: flow ${inFlow?.x},${inFlow?.y}` +
+                        ` static ${outOfFlow?.x},${outOfFlow?.y}`
+                    );
+                  }
                 }
               }
             }

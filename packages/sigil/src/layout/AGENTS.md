@@ -1426,8 +1426,9 @@ the entry it belongs to.
   `staticOffset()` is that, and it takes its main axis from `placeLine()`'s own
   `mainGaps()` and `flipJustify()`. `should land where a lone item in flow lands` is the
   oracle: it lays out the same parent with a sole in-flow box and with a sole absolute
-  one over every direction, wrap, justification and alignment (288 combinations) and asks
-  that they agree, which is how the cross axis, written again beside `placeLine()`'s
+  one over every direction, wrap, justification and alignment (288 combinations, each
+  with a box that fits and one too big for the room, which the main axis clamps to the
+  start and the cross axis lets overflow, as the flow does) and asks that they agree, which is how the cross axis, written again beside `placeLine()`'s
   inline one, is kept from drifting. A box with no size is placed at the size the
   measure gave it, so a box with no insets at all centers by that width.
 
