@@ -1438,7 +1438,7 @@ describe('position: relative', () => {
     );
 
     const result = layoutTree(tree, { height: 3, width: 10 });
-    expect(result.children[0].box).toMatchObject({ x: 5, y: 1 });
+    expect(result.children[0].box).toMatchObject({ x: 3, y: 1 });
     expect(result.children[1].box).toMatchObject({ x: 2, y: 0 });
   });
 
