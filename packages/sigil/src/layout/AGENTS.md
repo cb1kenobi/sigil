@@ -920,6 +920,83 @@ the entry it belongs to.
   loosening the rule to match the intuition would have hidden all four. They were
   one bug, the entry below, rather than the harness artifact they looked like.
   Once it was fixed the strict rule fired zero times in 70,000 layouts.
+- **A layout change is judged by what it draws over, which is one number, and
+  `scripts/layout-measure.mjs` computes it (SIG-910).** SIG-895 and SIG-900 each judged
+  a change by laying the fuzzer's trees out on `main` and on the branch, each with a
+  counting script of its own, and SIG-900's two counts disagreed: the **escape** count
+  (cells outside the parent, or shared with a sibling) said 27,313 layouts better and
+  4,618 worse, the **overlap** count (cells shared by any two leaves) 3,658 and 3,667.
+  Neither script was kept, so the next ticket would have argued about which to write.
+
+  **What it counts is collisions: the cells that two or more leaves occupy at once.** A
+  leaf is a node with no children, which is where the painter puts content, and its
+  cover is its border box less what a box above it clips (the padding box of anything
+  whose `overflow` is not `visible`). Cousins count, and so does a parent's sibling's
+  child -- which is what the sibling check in `checkInvariants()` cannot see. A node that
+  is out of flow (`absolute`, `fixed`, or `relative` and moved by its insets) starts a
+  group of its own, so its leaves are checked against each other and not against the
+  flow it floats over, which is what it is for; two overlays are not charged against each
+  other either. A box with no area holds no cell. A layout is better when its collisions
+  fall and worse when they rise, and it is read by cells as well as by layout, because
+  one says how often and the other how much: a change better by one cell in a thousand
+  layouts and worse by a hundred in ten is not a good change.
+
+  **Why that is the defect, and escape is not.** `render()` paints later nodes over
+  earlier ones, so two leaves in one cell look like one, and the one underneath is gone:
+  nothing a reader can do recovers it. A box wider than its parent is a different thing --
+  CSS calls it overflow and produces it on purpose, everything in it is still drawn
+  somewhere, and the fuzzer's own docblock records that 41,038 of 42,000 random layouts
+  escape something legitimately. The escape count charges a box for being honestly as wide
+  as its content, so a change that makes a measure agree with its placement scores worse by
+  it for moving content out of a box that was too small and into one that holds it. That
+  is the reason it was the count the two disagreed on, and it is not what this number
+  is for. Escape is not reported.
+
+  **What it cannot see, and what is done about the first.** A change can lower collisions
+  by shrinking what is drawn, and a box of no area collides with nothing. The tally
+  carries `content`, the cells the leaves take between them, and a change that moves it
+  is read as such rather than as a gain. It is not a second measure and is not judged.
+  The rest is not seen: blank space, a border or padding drawn over, content clipped away
+  (which is overflow, not a collision), two overlays on each other, and an out-of-flow box
+  whose containing block is outside a clip that its ancestors apply. Those are cases for
+  a picture test.
+
+  **The command.** Build both checkouts, then
+  `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
+  [--trees N] [--show N]`. `<head>` is the checkout the script is in where it is left
+  out. Each side is laid out by its own `dist/` over trees generated once, so they differ
+  in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
+  trees, 140,000 layouts, in about a minute. `--show N` prints the first N layouts the
+  head is worse in, each cut down by the shrinker to a tree that still is, as the `box()`
+  calls that build it. The report gives layouts better and worse with the cells each
+  way, the net, and the time. The time is the layout calls alone with the two engines
+  taking turns on every layout, and it is still a ratio and not a figure: two runs of
+  this pair on a busy machine read +7.1% and -2.4%, so read it across several. It is
+  `test/layout/measure.ts` that counts (type-only imports, so that node reads it as it
+  is, and so are `random.ts` and `tree.ts`), `tree.ts` that builds a tree from whichever
+  checkout's `declare()`, `stringWidth()` and `wrap()` it is handed -- `helpers.ts` binds
+  the same builders to `src/`, so the two sides cannot measure a text differently --
+  and `packages/cli/test/layout-measure.test.ts` that runs the script against a stand-in
+  checkout whose boxes are all on the origin, in both directions, to show that it sees a
+  difference and in which direction.
+
+  **How a change is judged by it.** Net collisions fall and the cells made worse are
+  fewer than the cells made better is an improvement; either of those failing is a
+  change that needs a reason, and the worse layouts are sampled with `--show` and read,
+  as SIG-900's were, because a count says how many and not whether they are the
+  price of something. There is no threshold: a change
+  that trades a few cells of collision for a layout that is right in the common case
+  says so in its entry, with the figures.
+
+  **Run on SIG-900's own change (`e25baa74` against `e0cbbd5b`), to see that it says
+  something definite:** 5,619 of 140,000 layouts differ, **2,881 better (22,925 cells
+  fewer) and 2,738 worse (19,244 cells more)**, 460,139 collisions to 456,458 -- a wash
+  by count and a net gain of 3,681 cells, 0.8% of the collisions there are. That is the
+  overlap count's own reading of it (a wash by count, a small gain by cells) and not
+  the escape count's, which is the point. The figures are not SIG-900's 3,658 and 3,667,
+  because its script is gone and this one clips and groups where that did not say;
+  the recorded numbers stand as what they were measured with.
+
 - **A line's cross size is taken after its text has been re-measured, not
   before.** The two rules above -- a line is as tall as its largest clamped item,
   and a text is re-measured at the width it actually got -- were true in the
