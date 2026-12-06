@@ -26,17 +26,25 @@ import { describe, expect, it } from 'vitest';
 const FRAMES = 60;
 
 /**
- * What the workload measured as of SIG-290, which each ceiling is about double.
- * `chartsChanged` is SIG-379's: the most elements changed in a frame by the charts
- * alone (`table: false`), where the others are the whole screen's.
+ * What the workload measured, which each ceiling is about double. Most of these are
+ * SIG-290's; `elements` is the tree as of SIG-907 (1,056, where SIG-290 had 1,059),
+ * and `restyled` is SIG-922's. `chartsChanged` is SIG-379's: the most elements
+ * changed in a frame by the charts alone (`table: false`), where the others are the
+ * whole screen's.
+ *
+ * `restyled` is the most elements a frame resolved over 300 frames of the seeded
+ * workload, which is 51 of 1,056 (the first 60 frames alone reach 41, so a measurement
+ * taken over the frames below would set it low). A frame that restyled the whole tree
+ * again, as SIG-290's did to 88% of it, is about 900.
  */
 const MEASURED = Object.freeze({
   cells: 2_114,
   chartsChanged: 35,
-  elements: 1_059,
+  elements: 1_056,
   formatted: 123,
   frameBytes: 4_142,
   mountBytes: 16_693,
+  restyled: 51,
   styles: 7,
 });
 
@@ -48,6 +56,7 @@ const CEILING = Object.freeze({
   formatted: 250,
   frameBytes: 8_500,
   mountBytes: 34_000,
+  restyled: 100,
   styles: 14,
 });
 
@@ -99,6 +108,8 @@ describe('the full-screen budget', () => {
         expect(stats[i]?.cells, at).toBeLessThanOrEqual(CEILING.cells);
         // a table that stopped windowing would be a thousand rows of elements
         expect(stats[i]?.elements, at).toBeLessThanOrEqual(CEILING.elements);
+        // a restyle that matched the whole tree again would be about 900 of them
+        expect(stats[i]?.resolved, at).toBeLessThanOrEqual(CEILING.restyled);
       }
 
       // a thousand rows cost what the rows on screen cost: three formatted columns

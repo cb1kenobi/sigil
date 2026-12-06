@@ -2207,7 +2207,7 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   stress frame at `8c260977` where it had been a third, because the stress frame fell by
   more than the monitor did.
 
-- **The suite holds counts, about twice over, and no time.** Six ceilings at
+- **The suite holds counts, about twice over, and no time.** Eight ceilings at
   about twice what was measured, the `dist.test.ts` rule:
 
   - the bytes of the mount, which paints all 12,000 cells;
@@ -2215,10 +2215,14 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
     17 KiB;
   - the cells painted each frame;
   - the elements, where a table that stopped windowing is about 11,600;
+  - the elements a frame restyles (SIG-922), where a restyle that matched the whole
+    tree again is about 900;
   - the style table's size, with no sweep;
-  - the table's `format` calls each frame.
+  - the table's `format` calls each frame;
+  - the elements the charts alone change in a frame (SIG-379), because beside the
+    table they are a share of a count it dominates.
 
-  The last is the one that says a 1,000-row table costs what its window costs. It
+  The format count is the one that says a 1,000-row table costs what its window costs. It
   was 123 a frame, three formatted columns for 41 rows, and formatting every new
   row instead is about 3,100.
 
@@ -2229,11 +2233,20 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   the same bytes, because a count that moved between runs would make its ceiling
   a guess.
 
-  The number of elements restyled has no ceiling on the whole screen. It did not have
-  one because about 88% of the tree was restyled every frame, so twice that would have
-  allowed a full re-match. That reason went with SIG-392: a frame resolves 13 to 51 of
-  1,056 elements now (SIG-907), so a ceiling would mean something, and nobody has set
-  one. The table alone is held to 60 (SIG-378).
+  **The elements restyled have a ceiling on the whole screen now (SIG-922), and it is 100.** It had none because about 88% of the tree was restyled every frame, so twice
+  that would have allowed a full re-match. That reason went with SIG-392: a frame
+  resolves 13 to 51 of 1,056 elements (SIG-907), so twice the most is 100, about a tenth
+  of the tree, and a frame that restyled it all again is about 900. The measurement is
+  the most over 300 frames and not over the 60 the test runs, which reach 41, and not
+  `benchmark.js`'s last frame, which is 13: a ceiling set from either would sit under
+  frames the workload really draws. It is asserted on every frame, as `resolved` in
+  `FrameStats`. Sabotaged by making the restyler walk the whole tree (`wanted` always
+  `undefined` in `Restyler.update()`), which fails it at 1,043 a frame and the
+  table's own ceiling at 656. Making the restyler non-incremental
+  does not move the count: it changes where the walk goes and not what it restyles, so
+  that is not a regression this ceiling can see. The table alone is held to 60
+  (SIG-378). The test file's other stale figure, the element count measured as 1,059,
+  is 1,056, the tree as of SIG-907.
 
   **There is no time ceiling.** The suite runs its projects in parallel, CI runs on
   nine machines slower than this one, and the layout fuzzer already times out only
