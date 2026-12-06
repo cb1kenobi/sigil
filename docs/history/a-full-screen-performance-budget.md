@@ -163,7 +163,9 @@ The deterministic counts of 60 and 300 frames were identical on node 24.18.0 and
 
 Over 300 frames the figures were 4,416 bytes at most, 2,227 cells, 948 restyled,
 1,043 to 1,071 elements, still 7 styles, and no sweep. The ceilings were set from
-the 60-frame figures, because that is what the test runs.
+the 60-frame figures, because that is what the test runs. SIG-922's `restyled`
+ceiling is the exception: it is twice the most over 300 frames, 51, since the 60
+reach only 41.
 
 `total_allocated_bytes` was `undefined` on 24.18.0. The benchmark prints `n/a`
 for it there.
@@ -671,7 +673,7 @@ scripts pointed at it with `SIGIL=`. Three rounds, load 50 to 62:
 | OpenTUI CLI                    | 4.45 to 7.54 ms   | 16,356 B      | 9.0 MiB          | 16,356 B, 8.9 to 9.0 MiB |
 
 OpenTUI reproduces to the byte and Ink's bytes do, but Ink's allocation does not,
-by a factor of two. It was not chased further: the versions, including every
+by about 22.9 MiB, the same amount in both Ink modes. It was not chased further: the versions, including every
 transitive one SIG-290 named, are the same, and the difference is Ink's own. What
 does explain the movement from there to the current figures is the charts. The four
 of them, drawn alone at level 3 (`charts-only.mjs` below), allocate 8.8 MiB a frame
