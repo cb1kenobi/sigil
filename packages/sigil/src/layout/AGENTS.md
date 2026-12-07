@@ -1154,8 +1154,10 @@ the entry it belongs to.
   with padding on the box around it, nine wide, puts the sibling two cells further right than
   #905 does; with the padding on the container itself and no box between, #905 draws the
   same. 3 of 30,000 random trees overflow further right than on #905 and 595 differ (259 better
-  and 167 worse by cells outside the root). Left, as a limit: the fix is the limit being known
+  and 167 worse by cells outside the root). Left, as a limit when it was written: the fix is the limit being known
   where the row is remeasured, which is a limit carried through flexing and not a hand-down.
+  SIG-969 carries it there, in the row's re-measure and the column's, so that is the limit
+  closed for an item a row handed one; this case was not run again.
 
   What it leaves, each of them a limit and not a case: **a limit does not pass a box with
   several children**, so a container in a box of two children in a row pushes its sibling as
@@ -1316,7 +1318,8 @@ the entry it belongs to.
   has fewer than two holders, which is every container of the stress workload. Pinned by
   `holders that share a room (SIG-967)` in `test/layout/layout.test.ts` and the rewritten
   `should share the room between two siblings that hold a wrapping column`: seven of the
-  nine fail without it, the other two guard holders that both fit. Sabotaged: `shareRoom()`
+  ten fail without it, the other three guard holders that both fit, one in a row and one
+  with a percentage height beneath. Sabotaged: `shareRoom()`
   not asked for (the old answer) fails the seven, and an equal share in place of the one that
   leaves what a small holder does not need fails the three that have one.
 
@@ -1368,11 +1371,18 @@ the entry it belongs to.
   with the margin box).
   It is the item's own limit, and goes further down only where `makeItems()` hands any
   limit on, through a box of one child (SIG-965, above), in the placement as in the
-  measure. Pinned by four
+  measure. Pinned by the
   tests under `a column inside that can shrink (SIG-969)`, each failing under a sabotage of
   its line: `holdOpen()` doing nothing fails the hold and the drawing, the placement not
   handed the limit fails the drawing, the `min-height` check left out fails the opt-in, and
-  holding open without a limit fails the generic one.
+  holding open without a limit fails the generic one. The limit is also written into the
+  **column** branch of `remeasureLine()`, beside the row's: a box of one child around a
+  column container hands its item the limit, the container asks that item again at the
+  height flexing gave it, and without the limit it was counted squeezed and wide and then
+  placed held open -- past the row's edge, with the box below it past the container's
+  (`should hold a column a box away that a column container squeezes`, found by review
+  round 1). The padding on the holder is taken off as the margins are, in `layoutNode()`
+  (`should take the holder's padding off the limit it holds the column to`).
 
   **What the three moved together, on `main` (SIG-967, SIG-968, SIG-969).** Every figure
   above for them is against the head of #905, which is what each was written against. Merged
@@ -1381,8 +1391,8 @@ the entry it belongs to.
   429,726 to 429,696, a net of 30 cells better, and 1,007 more leaf cells drawn. The worse
   ones are at 80x24 (6 of 15, +39 net) and the rest are a cell or two. Layout time over the
   sweep was +4.3% and +2.3% on two runs, on a machine others were using. What a frame allocates, by
-  `stress-allocation.mjs` on node 26 against `main`: **no change beyond 60 KB**, +9 KB a frame
-  on `stress` and -28 KB on `monitor`. It was **+202 KB a frame, 9 rounds of 9**, before
+  `stress-allocation.mjs` on node 26 against `main`: **no change beyond 60 KB**, -4 KB a frame
+  on `stress` and -13 KB on `monitor`. It was **+202 KB a frame, 9 rounds of 9**, before
   `remeasureLine()` wrote `limit` into its `MeasureAt` only where the item had one: the first
   version spread `...(item.limit === undefined ? {} : { limit: item.limit })` into the
   literal, which builds a second object on every call, and `#917` had not been measured

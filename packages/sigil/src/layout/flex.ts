@@ -2000,18 +2000,20 @@ function remeasureLine(
       if (!holdsWrappingColumn(item.node, cache) || crossIsDeclared(item, axis)) {
         continue;
       }
-      const measured = measure(
-        item.node,
-        {
-          available: Math.max(0, width - item.margin.left - item.margin.right),
-          containing,
-          crossWidth: true,
-          definite,
-          height: item.mainSize,
-          placed: true,
-        },
-        cache
-      );
+      const at: MeasureAt = {
+        available: Math.max(0, width - item.margin.left - item.margin.right),
+        containing,
+        crossWidth: true,
+        definite,
+        height: item.mainSize,
+        placed: true,
+      };
+      // the limit a box above handed it, which the placement holds it to (SIG-969): asked
+      // without it the column was counted squeezed and wide and then placed held open
+      if (item.limit !== undefined) {
+        at.limit = item.limit;
+      }
+      const measured = measure(item.node, at, cache);
       item.crossSize = clampSize(measured.width, item.minCross, item.maxCross);
       item.minCrossSize = clampSize(
         measured.minWidth ?? measured.width,

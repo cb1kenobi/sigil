@@ -3840,6 +3840,56 @@ describe('a wrapping column among siblings (SIG-914)', () => {
         });
       });
 
+      it("should take the holder's padding off the limit it holds the column to", () => {
+        // the margins test's twin: a cell of padding each side leaves two for the column
+        // of the four the row offered, and the holder is nine wide for another reason
+        const result = layoutTree(
+          rowOf(
+            box(
+              {
+                'flex-direction': 'column',
+                'flex-shrink': '0',
+                'padding-left': '1',
+                'padding-right': '1',
+              },
+              box({}, box(wrapping, ...words(4))),
+              fixed({ width: '9' })
+            ),
+            rigid('8')
+          ),
+          { height: 6, width: 12 }
+        );
+
+        expect(result.children[0]?.children[0]?.children[0]?.box).toMatchObject({
+          height: 4,
+          width: 2,
+        });
+      });
+
+      it('should hold a column a box away that a column container squeezes, as one beside it', () => {
+        // the box around the container hands the limit on, and the column container asks its
+        // item again at the height flexing gave it: without the limit it was counted
+        // squeezed and wide, and placed held open and tall -- past the row's edge and the
+        // fixed box below the container's own
+        const result = layoutTree(
+          rowOf(
+            box(
+              { 'flex-direction': 'column', 'flex-shrink': '0' },
+              box(
+                { 'flex-direction': 'column', 'min-height': '0' },
+                box({}, box(wrapping, ...words(5))),
+                fixed()
+              )
+            ),
+            rigid()
+          ),
+          { height: 6, width: 12 }
+        );
+
+        expect(result.children[0]?.box.width).toBe(2);
+        expect(result.children[1]?.box.x).toBe(2);
+      });
+
       it('should still squeeze a column that declares a minimum height, which is the opt-in', () => {
         const result = layoutTree(rowOf(holder({ 'min-height': '0' }), rigid()), {
           height: 6,
@@ -3988,7 +4038,7 @@ describe('holders that share a room (SIG-967)', () => {
     });
   });
 
-  describe('in a column', () => {
+  describe('in a column, beside a percentage height', () => {
     it('should leave two holders that fit as they were where a percentage height is beneath them', () => {
       // half of the screen is four rows and four words in them fit: a holder that fits is
       // offered the whole room, as it was. Offered what the other leaves it was asked at
