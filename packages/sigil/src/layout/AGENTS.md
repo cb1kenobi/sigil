@@ -734,37 +734,70 @@ the entry it belongs to.
   `height` does not cap the lines, as SIG-896 and the entry above have it; its own cell
   `height` does, as it always did.
 
-  **The limit is the width the row is measured at, and it stays (SIG-961).** The lines
-  the measure counts are the ones the row packs into at the width it was offered, and a
-  row later placed wider can pack onto fewer. Review round 1 of SIG-944 reproduced that
-  at 4x3, and it is the old limit of measuring a row at a width it may not get
-  (`MeasureAt.containing`), not a new one. SIG-961 asked for the minimum to follow the
-  lines the placement uses, and it was taken apart rather than guessed at:
+  **A row measured narrower than it is placed counted lines it did not use, and a column
+  that does not stretch it now measures it at the width it is placed at (SIG-961,
+  SIG-970).** The lines the measure counts are the ones the row packs into at the width it
+  was offered, and a row later placed wider can pack onto fewer. Review round 1 of
+  SIG-944 reproduced that at 4x3, and it is the old limit of measuring a row at a width it
+  may not get (`MeasureAt.containing`). SIG-961 took it apart, recorded it as a limit and
+  left the fix, which SIG-970 made:
 
   - **Where it happens.** A row is measured at the room its container offers, and is
     placed at that room only where the container stretches it. One that is not stretched
-    -- `align-items: flex-start` in a column, an out-of-flow box -- is placed at the width
-    it reported, which is its longest line and so can be wider than the room when one
-    item is: three rigid boxes three, two and five wide in a column four wide are three
-    lines at four, and are placed at five, where the three and the two share a line.
-    `the lines a wrapping row counts are the ones at the width it was measured at` in
-    `test/layout/row-minimum.test.ts` pins both placements. A row that is stretched, and
-    every row in a row parent, is measured again at the width it is placed at
-    (`remeasureLine()`), and agrees.
-  - **Why the two cannot be made to agree here.** The measure does not know whether the
-    row will be stretched, which is the container's `align-items` and the row's
-    `align-self`; counting at the wider width is right for the one and is the original
-    SIG-944 defect for the other (a minimum below the lines it is placed in, drawn over
-    what follows). The direction it errs in is the safe one: the row reserves a line it
-    does not use, which holds some space, and draws over nothing. (The three boxes
-    declare a height, which SIG-911 already held; the row of stretched children with none
-    reported a minimum of zero before SIG-944.)
-  - **What would close it, and is not done.** `makeItem()` measuring a column's child
-    again at the width it reported, where that is wider than the room and the container
-    does not stretch it. It needs the container's alignment passed into `makeItems()`,
-    which is the signature SIG-946 is changing in the same file, and it adds a
-    measure to every overflowing child of every column. It is a ticket of its own and
-    is listed on SIG-961's PR rather than folded in.
+    -- `align-items` or `align-self` other than `stretch` in a column, an out-of-flow box
+    -- is placed at the width it reported, which is its longest line and so can be wider
+    than the room when one item is: three rigid boxes three, two and five wide in a column
+    four wide are three lines at four, and are placed at five, where the three and the two
+    share a line. A row that is stretched, and every row in a row parent, is measured
+    again at the width it is placed at (`remeasureLine()`), and agrees.
+  - **Why the measure could not just count at the wider width.** It does not know
+    whether the row will be stretched, and counting at the wider width is right for the
+    one and is the original SIG-944 defect for the other (a minimum below the lines it is
+    placed in, drawn over what follows). So the answer has to come from whoever knows,
+    which is the container: `makeItems()` is handed its `align-items` and `makeItem()`
+    asks `stretchedBy()`, the placement's own question, so the two cannot disagree about
+    which children it is.
+  - **What closes it.** A column's child that is not stretched, declares no width, and
+    reported a width wider than the room is measured a second time with that width as
+    its room (`widerLayout()`), and so is an out-of-flow box that sizes itself to its
+    content in `layoutOutOfFlow()`. The second answer is kept **only where it reports
+    the same width again**. A width that answers to the room -- a percentage of it, a
+    `min-width: 100%` below it -- comes back wider the wider the room, so there is no
+    width such a box is placed at that it was also measured at, and the first measure
+    stands: the answer it always had, and never a wider box than `main` placed. Found by
+    the fuzzer, whose first version took the second answer unconditionally and drew a
+    box nineteen wide twenty-six. A declared width is skipped, because the measure
+    already laid the content out at it, and a node with nothing in it, which is as tall
+    at any width.
+  - **What it costs.** One more measure of the whole subtree, for each child of a column
+    that does not stretch and overflows it, and nothing for any other: a column that
+    stretches, which is the default, took none. Against the base (`4c0c7596`, #915 with
+    #905), 200 rows each a wrapping row of thirteen rigid items with one sixty wide in a
+    column that does not stretch were **2% to 12% slower** over five runs (9.1ms against 9.4ms to
+    10.3ms, the fastest of fifteen interleaved rounds of ten layouts, median 5.6%); the
+    same rows in a stretching column were 0.3% and the same rows with nothing overflowing
+    -0.1%, both noise. The fuzzer's trees overflow far more than an app does and read
+    **+5% to +8%** over nine runs, where the same checkout against itself reads -2% to +3%. A frame of the
+    stress and monitor workloads allocates **+26 KB and +8 KB**, under the 60 KB
+    threshold `stress-allocation.mjs` calls a change.
+  - **What it moved.** Over the same 140,000 layouts by the shared measure: **558 differ,
+    317 better (2,793 cells fewer) and 241 worse (1,998 more), collisions 436,857 to
+    436,062 (a net of 795 cells)**, 1.3 to 1 by layout and 1.4 to 1 by cell, and the leaf
+    cells fell by 24,435 (0.1%): rows that reserved a line they did not use are shorter,
+    not drawn less. The worse layouts shrunk with `--show` are a box wider than its column
+    that is now as tall as it is placed -- a nowrap text beside a spacer with a `10%`
+    margin, which is two rows at the width it is placed at and one at the two it was
+    measured at -- so a box that already overflowed sideways over its neighbour does so
+    on one more row. That is the measure agreeing with the placement, and the overflow it
+    shows was there; the rest are widths of zero.
+
+  Pinned by `the lines a wrapping row counts are the ones at the width it is placed at
+  (SIG-961, SIG-970)` in `test/layout/row-minimum.test.ts`: three alignments, the row's
+  own `align-self` both ways, an out-of-flow box, a declared width, the height the
+  column around it reports, and a width a wider room only widens. Sabotaged four ways:
+  dropping the stretch condition fails the two that stretch, the out-of-flow measure
+  fails its own test, dropping the column's fails five, and taking the second answer
+  whatever it reports fails the last.
 
   **CSS's answer is the same for the multi-line half, and not for the one-line half,
   which stays.** A flex container with `flex-wrap: wrap` sizes each line by its items'
