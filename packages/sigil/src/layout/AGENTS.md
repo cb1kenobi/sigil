@@ -1385,7 +1385,8 @@ the entry it belongs to.
   60 KB is conservative, since more rounds only narrow it. What 40 KB does not tell is
   the check's power: no change of a known size smaller than SIG-900's 0.8 MB was run
   through it, so it is a bound on what the same commit reads as, which is the claim the
-  script makes ("no change beyond"), and not a promise to find a 45 KB one.
+  script makes ("no change beyond"), and not a promise to find a 45 KB one. SIG-939,
+  below, put known amounts through it: it finds 150 KB every time and a 40 KB one never.
 
   It can fail, which is the claim worth checking. `e0cbbd5b` against `e25baa74`
   (SIG-900, #869) gave +719 to +767 KB with every round on its side, where the PR
@@ -1430,6 +1431,79 @@ the entry it belongs to.
   see is the cost without the claim. No layout comparison was made, since the code
   did not stay. With the record (SIG-924) that is both ways of folding the three
   caches measured, and the allocation left in them is not a place to look further.
+
+- **The check sees 150 KB a frame every time, and 100 KB or less only some of the time
+  (SIG-939).** SIG-928 set 40 KB and 60 KB from the noise side and left the other side
+  open: nothing near them had been put through the check. So it was, with a known amount
+  added to every frame. The base was a copy of `dist/` and `package.json`; the head a copy
+  with `globalThis.__sink = __mk(k)` at the top of the renderer's per-frame function
+  (`Pe()` in `renderer-*.mjs`), where `__mk(k)` builds an array of `k` objects `{ i }` of
+  40.4 bytes each and the global keeps it, so the engine cannot drop it. Sizes of 20, 40,
+  60, 100, 150, 200 and 400 KB and a control with no patch, each at 9 and at 21 rounds, run
+  with the script as it stands and no flags, repeats outermost so the sizes took turns:
+  three comparisons each, and six for 40, 60 and 100 KB and the control. That is 72
+  comparisons on node 26.10. The load average (one minute) was 4 to 84 across them, and
+  highest in the first of them, so the small sizes are not the quiet ones.
+
+  **The amount was checked three ways, because the number the patch is for is the one
+  the script's own counter gives least precisely.** (1) The function ran 332 times in a
+  300-frame run: the mount, the first frame, 30 of warm-up and 300. (2) In isolation,
+  3,000 calls in a row allocated 40.4 to 40.8 bytes an object (20,375 bytes for 500).
+  (3) In the run itself, the mean frame of 12 interleaved pairs came out **+21, +42, +67
+  and +93 KB** (standard errors 7 to 14) for 20, 40, 60 and 100, and +142, +185 and
+  +393 KB (8 to 11) for 150, 200 and 400, against +2 KB (9) for the control. A window
+  around the one call was no use: `total_allocated_bytes` moves in steps of an allocation
+  buffer, and a window around an empty call read 130 KB. It is a counter for a frame of
+  8 MB and not for a call.
+
+  | added  | 9 rounds: medians, KB (threshold 60) | changed | 21 rounds: medians, KB (threshold 40) | changed |
+  | ------ | ------------------------------------ | ------- | ------------------------------------- | ------- |
+  | 0      | -30 -26 -17 -15 -4 15                | 0 of 6  | -13 -12 8 13 13 19                    | 0 of 6  |
+  | 20 KB  | 2 10 36                              | 0 of 3  | 16 18 24                              | 0 of 3  |
+  | 40 KB  | -16 10 30 30 44 48                   | 0 of 6  | 0 15 22 42 51 52                      | 0 of 6  |
+  | 60 KB  | 9 25 50 65 65 84                     | 3 of 6  | 30 40 41 48 52 66                     | 0 of 6  |
+  | 100 KB | 53 53 61 62 64 95                    | 4 of 6  | 50 59 66 66 78 89                     | 2 of 6  |
+  | 150 KB | 145 156 176                          | 3 of 3  | 128 159 169                           | 3 of 3  |
+  | 200 KB | 187 199 214                          | 3 of 3  | 186 202 208                           | 3 of 3  |
+  | 400 KB | 368 386 415                          | 3 of 3  | 409 419 427                           | 3 of 3  |
+
+  What the table says:
+
+  - **No false positive in the control**: 0 of 12, and the largest of its medians was
+    30 KB. That is SIG-928's claim holding on another day at another load.
+  - **From 150 KB it never missed**, with every round on its side. Below that it is
+    chance: 100 KB was called changed in 4 of 6 at 9 rounds and 2 of 6 at 21; 60 KB in
+    3 of 6 and 0 of 6; 40 KB in none of twelve and 20 KB in none of six. "No change
+    beyond 40 KB" is therefore a statement about what the same commit reads as and **not
+    about what the check can see** -- which is what SIG-928 wrote in words, and the line
+    the script prints reads as the other thing. A change of SIG-921's 50 KB, or of
+    anything under 100 KB, is not one this check will find.
+  - **More rounds did not help, and at 60 KB did worse, because the sign rule is what
+    stops it.** At 21 rounds the median reached the 40 KB threshold in 5 of 6 at 60 KB
+    and 6 of 6 at 100 KB, and the 19 of 21 rounds on its side came up in none of the six
+    and two of the six. For the same commit the rounds on the median's side were 11 to
+    16 of 21, so 19 is well clear of the noise and also of a real 60 KB: one round's
+    difference has a standard deviation of about 50 KB (39 to 53 at every size), and 60
+    KB is 1.2 of them.
+  - **The median read short of what was added, between 40 and 100 KB.** Pooled over every
+    round: 25, 28, 45 and 70 KB for 20, 40, 60 and 100 (standard errors 4 to 5), against
+    157, 204 and 408 for 150, 200 and 400. The mean frame was right (above), so what was
+    added is, and the median of 300 frames under-reads a small constant by 10 to 30 KB. It
+    was not explained; the 12-pair runs show it too, with medians of +19, +33, +48 and +91
+    against means of +21, +42, +67 and +93.
+  - **SIG-924 and SIG-929 are not refuted and are not confirmed either.** Each folded
+    the caches and read a difference of a few tens of KB at most, which is below
+    anything this table finds; "no change beyond what the check can see" was true of both
+    and says nothing about a saving of 30 KB. They were not kept for other reasons.
+
+  Nothing in the script changed, and either of these moves what the check promises every
+  change, so they are for the reader of the PR. At 21 rounds the sign rule could ask for
+  15 of 21 (an even split reaches it 4% of the time) in place of 19. By this table that
+  finds 100 KB 6 of 6, 60 KB 5 of 6 and 40 KB 3 of 6 and leaves the control at 0 of 6,
+  since its medians never reached 40 KB. It is fitted to the same comparisons, so it
+  wants a second set before it is trusted. The other is the line the script prints,
+  `no change beyond 40 KB`, which could say what was measured -- a threshold and a sign
+  rule -- and not that nothing larger is there.
 
 - **A flex factor that sums to less than one hands out that fraction of the free
   space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone
