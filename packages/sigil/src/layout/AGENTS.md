@@ -846,7 +846,9 @@ the entry it belongs to.
   limit, and the item's subtree was measured at every limit above it. Handing nothing on is
   flat, x1.2 at depths ten to forty. What it costs is a container in a box in a row, which
   keeps the old answer and pushes the sibling (`should hold only the container the holder is
-  in, not one a box further up`). Three more are left. A sibling that holds a wrapping
+  in, not one a box further up`). Four more are left. A container that is wider than its limit for another reason, a child of
+  nine cells in a limit of two, still has its column held to one line, which is no narrower
+  and is taller than `main` where the row's height comes from its content. A sibling that holds a wrapping
   column is not counted, as in a column, so two such containers in a row can each be offered
   what the other leaves. A wrapping row is not asked. And a holder that can **shrink** is
   flexed in its container to the room its sibling leaves and measured again there, wrapped in
@@ -894,18 +896,19 @@ the entry it belongs to.
   `git-client` and `ts-repl` differ by as much between two runs of this as between it and
   `main`. The recordings test passes without a recording changed.
 
-  Pinned by fourteen tests in `a wrapping column among siblings (SIG-914)`: eight fail on
+  This change added fourteen tests to `a wrapping column among siblings (SIG-914)`: eight fail on
   `main`, and the rest guard what stays or record a limit as it stands. Sabotaged one
-  at a time: `escape` never written fails the three about a declared width; putting the
+  at a time: `escape` never written fails four, the three about a declared width and the one that keeps a column inside it; putting the
   exclusion back fails `should wrap a box that declares a width wide enough for its
   column`; the rule against escaping a declared box more than before fails its test;
-  `limitRowItems()` returning at once fails the three beside a sibling that cannot give up
-  room; `widest()` ignoring the limit fails the same three; the container's margins, the
+  `limitRowItems()` returning at once fails the four beside a sibling that cannot give up
+  room (the push, the gap, the padding and the margins); `widest()` ignoring the limit fails the same four; the container's margins, the
   gap and the container's padding left out of what it is held to fail one each; the
   percentage walk left out and the skip taken away fail one each; dropping `limit` from the
-  cache key fails the three row tests. Two optimisations are not pinned, because nothing
+  cache key fails the same four. Two optimisations are not pinned, because nothing
   observable changes without them: a width or basis of an item's own making it not asked,
-  and the walk stopping at a height in cells.
+  and the walk stopping at a height in cells. Nor is `reach()` in the two comparisons: the
+  rule against escaping a declared box more than before catches every tested case first.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no
