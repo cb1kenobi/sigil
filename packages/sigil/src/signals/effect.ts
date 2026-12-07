@@ -397,6 +397,12 @@ let flushChain = 0;
 let bodySlot: RunSlot | undefined;
 
 /**
+ * What disposes everything a scope holds, by scope. Not on `Effects`, which is
+ * public: a reset is a test's, and the one place that reaches it is the testing entry.
+ */
+const resets = new WeakMap<Effects, () => number>();
+
+/**
  * Builds an independent set of effects.
  *
  * @returns The effect scope.
@@ -492,6 +498,14 @@ export function createEffects(): Effects {
   let broken = false;
   /** Disposals the effect machinery is making itself, tearing children down. */
   let teardown = 0;
+  /**
+   * The effects made in this scope with no effect body around them, which is every
+   * one that nothing else will dispose, and what a reset stops (SIG-954).
+   *
+   * An effect made inside another's body is in that one's `children` and goes with it,
+   * so listing only these reaches all of them without counting a child twice.
+   */
+  const roots = new Set<() => void>();
 
   /** Asks the scheduler for a flush, if one is not already asked for. */
   function requestFlush(): void {
@@ -782,6 +796,7 @@ export function createEffects(): Effects {
       }
       disposed = true;
       parent?.delete(dispose);
+      roots.delete(dispose);
       watcher.unwatch(computed);
       // unwatching stops it being *notified*; its sources still hold it as a
       // sink, and a long-lived signal would keep it reachable forever
@@ -811,6 +826,9 @@ export function createEffects(): Effects {
     };
 
     watcher.watch(computed);
+    if (!parent) {
+      roots.add(dispose);
+    }
 
     // handed over before the first run, which is the whole point: a run that
     // throws never returns the disposer, so this is the only chance to give it
@@ -858,6 +876,7 @@ export function createEffects(): Effects {
       }
       // a throw leaves no disposer with the caller, so nothing could ever
       // unwatch it -- it would re-run on every later change, forever
+      roots.delete(dispose);
       watcher.unwatch(computed);
       computed.dispose();
       runCleanups();
@@ -869,7 +888,43 @@ export function createEffects(): Effects {
     return dispose;
   }
 
-  return {
+  /**
+   * Disposes every effect this scope holds, last made first (SIG-954).
+   *
+   * Each goes through its own `dispose()`, which is what already lifts a stall -- so a
+   * scope that gave up on a cycle, or on a chain of flushes, settles once the effects
+   * are gone and there is nothing to un-stall by hand. Safe from inside a flush: a
+   * disposed effect that is still in the drain's snapshot does not run again, which is
+   * the guard a disposal made by an error handler already relies on. One pass over what
+   * was there when it started: an effect a cleanup makes while it runs is left to the
+   * caller, as an effect made after the reset would be.
+   *
+   * @returns How many effects were disposed.
+   * @throws An `AggregateError` of what the cleanups threw, after every one has been
+   * disposed and the scope is clear.
+   */
+  function reset(): number {
+    const stops = [...roots].reverse();
+    const errors: unknown[] = [];
+    for (const stop of stops) {
+      try {
+        stop();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    roots.clear();
+    lastSlot = undefined;
+    if (errors.length > 0) {
+      throw new AggregateError(
+        errors,
+        `${errors.length} of ${stops.length} effects would not stop`
+      );
+    }
+    return stops.length;
+  }
+
+  const effects: Effects = {
     effect,
     flush,
 
@@ -901,10 +956,28 @@ export function createEffects(): Effects {
       return previous;
     },
   };
+  resets.set(effects, reset);
+  return effects;
 }
 
 /** The set of effects used unless something builds its own. */
 const defaultEffects: Effects = createEffects();
+
+/**
+ * Disposes every effect the default scope holds, and says how many there were.
+ *
+ * For a test's teardown, and exported from `@ttylabs/sigil/testing` as `resetEffects()`
+ * and nowhere an app imports: it is not on the signals entry, so app code cannot reach
+ * it by accident. The default scope is one per process and has no list a test can read,
+ * so an effect made by a helper or a component the test never saw outlives its case and
+ * reports into the next (SIG-930's cycle, twice).
+ *
+ * @returns How many top-level effects were disposed; effects made inside another's body
+ * go with it and are not counted. Zero means the case left nothing behind.
+ */
+export function resetDefaultEffects(): number {
+  return (resets.get(defaultEffects) as () => number)();
+}
 
 /**
  * Hands `dispose` to the effect whose body is running, so it is called when that

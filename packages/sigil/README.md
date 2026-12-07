@@ -80,7 +80,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Describing the app to an agent](#describing-the-app-to-an-agent) — `schema` prints each command's input as JSON Schema
 - [Translating](#translating) — `__`, `__n`, catalogs, `SIGIL_LOCALE`
 - [Typed argv](#typed-argv)
-- [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `KEYS`
+- [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `resetEffects()`, `KEYS`
 - [Config files](#config-files) — `createConfig()`, layers, a schema, dotted paths, `save()`
 - [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`
 
@@ -2184,6 +2184,10 @@ the repository's own suite.
   and `frame()` paints an app's next frame now instead of waiting for it.
   `pressEscape()` presses a lone Escape and waits for the router to have decided
   it is one, and `settleKeys()` is that wait on its own.
+- `resetEffects()` stops every effect the default scope still holds and returns how
+  many it stopped, for an `afterEach()`: an effect a component or a helper made
+  outlives its test and reports into the next. `0` means the test left nothing
+  running. It is on the testing entry only.
 - `Screen` and `screenStream()` replay what was written into a model of the
   screen, because a frame is a diff and its bytes do not say what is showing.
   `screen.mouse` is which mouse reporting modes the program has on

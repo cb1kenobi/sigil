@@ -30,6 +30,7 @@ a CLI misses something:
 | `KEYS`, `ctrl()`, `alt()`, `tick()` | The bytes a key sends are not guessable, and drawing is not synchronous     |
 | `pressEscape()`, `settleKeys()`     | A lone Escape is not a key until a timer says nothing followed it           |
 | `frame()`                           | A full-screen app draws on a clock, not once per key                        |
+| `resetEffects()`                    | An effect a test did not start outlives it and reports into the next one    |
 
 They ship inside `@ttylabs/sigil` rather than as a separate package. Your app
 depends on `@ttylabs/sigil` at an exact version, so the helpers always match
@@ -866,6 +867,60 @@ of `@ttylabs/sigil`.
 [Building a full-screen app](full-screen-apps.md) builds a larger app and
 tests it the same way.
 
+## Effects a test leaves behind
+
+An effect made with `effect()` from `@ttylabs/sigil/signals` goes into one scope
+shared by every test in a file, and it keeps running until something stops it. A
+test that made one can stop it. An effect made inside a component, or by a helper
+the test never sees, cannot be stopped that way, so it outlives its test and reacts
+to the next test's writes: an error it throws is reported in a test that did nothing
+wrong.
+
+`resetEffects()` stops every effect the scope still holds, and returns how many it
+stopped. Call it in `afterEach()`:
+
+```ts
+// test/effects.test.ts
+import { effect, State } from '@ttylabs/sigil/signals';
+import { resetEffects, tick } from '@ttylabs/sigil/testing';
+import { afterEach, expect, it } from 'vitest';
+
+const count = new State(0);
+const seen: number[] = [];
+
+/** Code a test calls, which starts an effect and hands back no way to stop it. */
+function logCount(): void {
+  effect(() => void seen.push(count.get()));
+}
+
+afterEach(() => {
+  resetEffects();
+});
+
+it('stops an effect that kept no handle', async () => {
+  logCount();
+  expect(resetEffects()).toBe(1);
+
+  count.set(1);
+  await tick();
+  expect(seen).toEqual([0]);
+});
+```
+
+- **The count is the leak report.** It is `0` when the test left nothing running, so
+  `expect(resetEffects()).toBe(0)` in `afterEach()` fails a test that left an effect
+  it was not meant to, naming that test, where the stray effect would otherwise
+  surface in the next one. Nothing is written to a stream, because your test may be
+  capturing it.
+- **Only the default scope, and only effects with nothing around them.** A scope
+  made with `createEffects()` is yours to stop. An effect made inside another
+  effect's body stops with it and is not counted.
+- **Each effect is stopped the way its own stop function stops it**, last made
+  first, so its cleanup runs. If a cleanup throws, the rest are still stopped and
+  an `AggregateError` of what was thrown follows.
+- **It does not touch the scheduler or the error handler.** `setScheduler()` and
+  `setErrorHandler()` return what they replaced, which is how to put them back.
+
 ## Running the tests
 
 `npm test` runs every test file, including the one `sigil new` wrote:
@@ -873,8 +928,8 @@ tests it the same way.
 ```console
 $ npm test
 ...
- Test Files  9 passed (9)
-      Tests  17 passed (17)
+ Test Files  10 passed (10)
+      Tests  18 passed (18)
 ```
 
 Everything except the `runOnTerminal()` tests runs in vitest's own process, so
