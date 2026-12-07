@@ -3600,17 +3600,122 @@ describe('a wrapping column among siblings (SIG-914)', () => {
       expect(sibling?.box).toMatchObject({ width: 10, x: 2 });
     });
 
-    it('should hold only the container the holder is in, not one a box further up', () => {
-      // the limit is one level deep, so that a chain of rows is not asked at every level
-      // for every limit above it: the box between the row and the container is asked and
-      // hands nothing on, and the sibling is pushed as it was. A limit that is left
+    it('should hold a container a box further down, which hands the limit on (SIG-965)', () => {
+      // the box between the row and the container has one child and is asked like the
+      // container was: the limit goes through it, and the sibling is not pushed
       const result = layoutTree(
         rowOf(box({ 'flex-direction': 'column', 'flex-shrink': '0' }, container()), rigid()),
         { height: 6, width: 12 }
       );
 
+      expect(result.children[0]?.box.width).toBe(2);
+      expect(result.children[1]?.box.x).toBe(2);
+    });
+
+    it('should hand the limit through every box that has one child (SIG-965)', () => {
+      const through = (inner: LayoutNode, i: number): LayoutNode =>
+        box({ 'flex-direction': i % 2 ? 'row' : 'column', 'flex-shrink': '0' }, inner);
+      const result = layoutTree(
+        rowOf(
+          [0, 1, 2, 3].reduce((inner, i) => through(inner, i), container()),
+          rigid()
+        ),
+        { height: 6, width: 12 }
+      );
+
+      expect(result.children[0]?.box.width).toBe(2);
+      expect(result.children[1]?.box.x).toBe(2);
+    });
+
+    it('should not hand the limit through a box that has more than one child (SIG-965)', () => {
+      // a box with two children would ask each of them, and a chain of them is what made
+      // handing the limit on cost thirteen times as much at thirty levels: it stops
+      // there, and the sibling is pushed as it was on `main`
+      const result = layoutTree(
+        rowOf(
+          box(
+            { 'flex-direction': 'column', 'flex-shrink': '0' },
+            container(),
+            box({ height: '1' })
+          ),
+          rigid()
+        ),
+        { height: 6, width: 12 }
+      );
+
       expect(result.children[0]?.box.width).toBe(6);
       expect(result.children[1]?.box.x).toBe(6);
+    });
+
+    it('should keep the width a box in between declares (SIG-965)', () => {
+      // a box that declares a width is that wide, and the column inside it wraps in it. The
+      // limit is not handed on past it, which saves a measure and changes nothing drawn: the
+      // width it declares is what the row sees whatever the container beneath it is
+      const result = layoutTree(
+        rowOf(
+          box(
+            { 'flex-direction': 'column', 'flex-shrink': '0' },
+            box({ 'flex-direction': 'column', 'flex-shrink': '0', width: '8' }, container())
+          ),
+          rigid()
+        ),
+        { height: 6, width: 12 }
+      );
+
+      expect(result.children[0]?.box.width).toBe(8);
+      expect(result.children[1]?.box.x).toBe(8);
+      expect(result.children[0]?.children[0]?.children[0]?.children[0]?.box.height).toBe(2);
+    });
+
+    it('should hand the limit through a column box whose child declares a flex-basis, a height there (SIG-965)', () => {
+      const result = layoutTree(
+        rowOf(
+          box({ 'flex-direction': 'column', 'flex-shrink': '0' }, container({ 'flex-basis': '6' })),
+          rigid()
+        ),
+        { height: 6, width: 12 }
+      );
+
+      expect(result.children[0]?.box.width).toBe(2);
+      expect(result.children[1]?.box.x).toBe(2);
+    });
+
+    it('should take the margins of a box on the way down off what its container is held to (SIG-965)', () => {
+      // eight of twelve are the sibling's and the container has a cell each side: four
+      // words in two rows are two lines of two, four wide, which is two too many
+      const result = layoutTree(
+        rowOf(
+          box(
+            { 'flex-direction': 'column', 'flex-shrink': '0' },
+            container({ 'margin-left': '1', 'margin-right': '1' }, 4)
+          ),
+          rigid('8')
+        ),
+        { height: 6, width: 12 }
+      );
+
+      expect(result.children[0]?.box.width).toBe(4);
+      expect(result.children[1]?.box.x).toBe(4);
+    });
+
+    it('should place a column at the width of a container that is wider than its limit (SIG-966)', () => {
+      // a sibling nine wide in the container, in a limit of two: the container is nine
+      // wide whatever its column does. The limit holds the column to one line in the
+      // measure, and the placement asks again at the width the container has, so it is
+      // drawn as two rows of three lines and not the five-tall line the measure had.
+      // Holding it to the container's own width in the measure as well was measured and
+      // is not done: see "A container wider than its limit for another reason" in AGENTS.md
+      const wide = box(
+        { 'flex-direction': 'column', 'flex-shrink': '0' },
+        around(5),
+        fixed({ width: '9' })
+      );
+      const result = layoutTree(rowOf(wide, rigid()), { height: 6, width: 12 });
+      const [holder] = result.children;
+
+      expect(holder?.box).toMatchObject({ height: 6, width: 9 });
+      expect(holder?.children[0]?.box.height).toBe(2);
+      expect(holder?.children[0]?.children[0]?.box).toMatchObject({ height: 2, width: 6 });
     });
 
     it('should count the gap between the items against what is left', () => {
