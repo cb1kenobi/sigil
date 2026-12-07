@@ -2642,28 +2642,30 @@ looks like a choice and is a constraint.
   callback starts.
 - **The framework's own components keep their names in the package that ships.**
   The build minifies, so `For` in `dist/` was `<B>` and `Show` `<R>` in a path.
-  `tsdown.config.ts` passes every capitalized exported function in `src/` -- thirty-one
-  today, `Show`, `For`, `Loading`, the components that take props, and `Fragment`,
-  which is never called -- as `mangle.reserved`: a binding that already carries a
-  reserved name keeps it, so `.name` is what the source says, and nothing else in
-  the bundle is touched. The list is read off `src/`, not written beside it, so a
-  component added tomorrow is reserved the day it is exported.
+  `tsdown.config.ts` passes `COMPONENT_NAMES` -- every capitalized exported function in
+  `src/`, thirty-one today, `Show`, `For`, `Loading`, the components that take props, and
+  `Fragment`, which is never called -- as `mangle.reserved`: a binding that already
+  carries a reserved name keeps it, so `.name` is what the source says, and nothing
+  else in the bundle is touched. The list is `src/renderer/component-names.ts`,
+  written out because a published package has no `src/` to scan and the toolchain
+  has to read it (SIG-940), and `test/component-names.test.ts` holds it to the
+  source both ways, so a component added tomorrow fails there until it joins.
   `keepNames: true` was measured first and refused: it names every function in
   the bundle and cost **+10.1% on `renderer`** (196,936 to 216,923 B by
   `staticGraph()`), **+10.3% on `template`**, +13.7% on the root entry, +16.5% on
   `signals`, +9.4% on `element` and a median of +9.2% over the 130 entries, up to
   +142% on the smallest. Reserving the thirty-one cost at most **+0.06%** on any entry
   (`components` 796,499 to 796,973 B) and nothing on `signals`, `element` and the
-  root; `renderer` is +7 B. **That holds for the package as it ships and not for an
+  root; `renderer` is +7 B. **That held for the package as it ships and not for an
   app `sigil build` made**: the toolchain bundles `@ttylabs/sigil` into the app and
-  minifies the lot (`minify: true` in `packages/cli/src/build/bundle.ts`, no
-  `reserved`), so a built app's path reads `in <tt> > <cn> > <et> > effect` for
-  `Screen`, `For` and `Item` (review round 1, measured by building one). Left, on
-  purpose: a built app prints a crash as one generic line (SIG-602), so the path is
-  read from source and from tests, where names are kept; reserving the list in the
-  toolchain would need it published from here, and reserving an app's own names is
-  the app's bundler's to decide. Names an app wrote are its own and are as written
-  where its bundler keeps them. `test/dist-component-names.test.ts` imports the
+  minifies the lot, so a built app's path read `in <tt> > <cn> > <et> > effect` for
+  `Screen`, `For` and `Item` (review round 1, measured by building one). SIG-940
+  fixed it: `COMPONENT_NAMES` is exported from `@ttylabs/sigil/renderer` and
+  `bundle.ts` passes it as `minify.mangle.reserved`, which cost 67 to 150 B
+  (under 0.03%) on four examples and nothing on one that uses no component. Names an
+  app wrote are its own and are as written where its bundler keeps them, which
+  `sigil build` does not -- and whether it should is recorded under "The build
+  minifies" in `packages/cli/AGENTS.md` (SIG-941). `test/dist-component-names.test.ts` imports the
   built entries, asks every component the source declares for its name, and
   builds an owner path through the built `For`; sabotaged with an empty
   `reserved`, both fail (`Badge is "h"`, and `<For>` not found in the path).

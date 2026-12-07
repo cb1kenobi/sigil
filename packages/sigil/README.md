@@ -8407,6 +8407,13 @@ there for a component you write yourself too:
   be asked to wait, 2^31 - 1 milliseconds: past it the platform fires at once.
   The toast refuses a timeout past it and the clock waits in pieces no longer
   than it.
+- `COMPONENT_NAMES`, from `@ttylabs/sigil/renderer`, is the name of every component the
+  framework exports -- `For`, `Show`, `ScrollBox` and the rest -- as a frozen array. An
+  owner path on a coded error is `in <For> > <Row> > effect`, and each name in it is
+  `Function.prototype.name`, which a minifier renames. Hand the list to the bundler
+  as `mangle.reserved` (`minify: { mangle: { reserved: [...COMPONENT_NAMES] } }` in
+  rolldown, tsdown and the like) and those names survive minification at a cost of
+  under 0.03% of a built app. `sigil build` does it for you.
 - `handOver(handler, error, what, slot?)`, from `@ttylabs/sigil/renderer`, gives an error
   to a handler and never lets the handler's own throw out: one that throws is
   skipped, and what it was given and what it threw are written to stderr, each
