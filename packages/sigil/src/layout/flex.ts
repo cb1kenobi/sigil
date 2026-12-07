@@ -2096,7 +2096,7 @@ function makeItems(
       index,
       cache,
       undefined,
-      through !== undefined && !ownWidth(child.style) && holdsWrappingColumn(child, cache)
+      through !== undefined && !ownWidth(child.style, axis) && holdsWrappingColumn(child, cache)
         ? through
         : undefined
     )
@@ -2165,12 +2165,16 @@ function widest(block: Block): number {
   return block.limit === undefined ? block.width : Math.min(block.width, block.limit);
 }
 
-/** Whether a style declares a width or a basis, which a limit is not handed to (SIG-946). */
-function ownWidth(style: Style): boolean {
+/**
+ * Whether a style declares a width, which a limit is not handed to (SIG-946): its `width`,
+ * and its `flex-basis` where the main axis is the width -- in a column the basis is a
+ * height, which says nothing about how wide the box is.
+ */
+function ownWidth(style: Style, axis: Axis): boolean {
   const { flexBasis, width } = style;
   return !(
     (width.type === 'auto' || width.type === 'none') &&
-    (flexBasis.type === 'auto' || flexBasis.type === 'none')
+    (axis.column || flexBasis.type === 'auto' || flexBasis.type === 'none')
   );
 }
 
@@ -2213,7 +2217,9 @@ function limitRowItems(
   if (items.length < 2) {
     return items;
   }
-  const asks = items.map((item) => holdsWrappingColumn(item.node, cache) && !ownWidth(item.style));
+  const asks = items.map(
+    (item) => holdsWrappingColumn(item.node, cache) && !ownWidth(item.style, axis)
+  );
   if (!asks.includes(true)) {
     return items;
   }

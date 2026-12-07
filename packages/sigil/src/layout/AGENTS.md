@@ -926,9 +926,25 @@ the entry it belongs to.
   stays: a box of two children around the container pushes the sibling as it did. Sabotaged:
   never handing on fails the first and the second and the margins one, handing on through
   any number of children fails the third, and not taking the margins off fails the margin
-  test and the container's own. What is not pinned is `ownWidth()` on the way down: a box that
-  declares a width is that wide to the row whatever is inside it, so handing the limit past it
-  changes no box and costs a measure.
+  test and the container's own. What is not pinned is `ownWidth()` on the way down, and
+  it is not free to take away: review round 1 removed it over 30,000 random trees and 40
+  layouts changed. Sixteen were a `flex-basis` on a child of a column box, which is a height
+  and is why `ownWidth()` takes the axis (`should hand the limit through a column box whose
+  child declares a flex-basis`); the other twenty-four were a real width or basis in a row
+  whose content escapes it (`Reached.escape`), roughly balanced by cells outside the root, 12
+  better and 7 worse. The check stays, as the conservative answer: a box that declares a width
+  is not handed a limit it did not ask for.
+
+  **A limit narrows a width the placement can then widen, and that is the disagreement
+  SIG-914 already records, one box further down.** A row reports its width from the limited
+  first pass and its height from `remeasureLine()`, which asks with no limit, so a row placed
+  wider than it was offered pairs a narrow width with the short height of the wide answer.
+  Found by review round 1: a column root over a row that holds a row that holds a container
+  with padding on the box around it, nine wide, puts the sibling two cells further right than
+  #905 does; with the padding on the container itself and no box between, #905 draws the
+  same. 3 of 30,000 random trees overflow further right than on #905 and 595 differ (259 better
+  and 167 worse by cells outside the root). Left, as a limit: the fix is the limit being known
+  where the row is remeasured, which is a limit carried through flexing and not a hand-down.
 
   What it leaves, each of them a limit and not a case: **a limit does not pass a box with
   several children**, so a container in a box of two children in a row pushes its sibling as
