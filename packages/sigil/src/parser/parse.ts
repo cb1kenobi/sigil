@@ -109,7 +109,8 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
       );
     }
 
-    if (schema.hooks && typeof schema.hooks !== 'object') {
+    // an array is an object and none of its entries is a hook (SIG-916)
+    if (schema.hooks && (typeof schema.hooks !== 'object' || Array.isArray(schema.hooks))) {
       throw diagnostic(
         TypeError,
         'SIGIL_DECLARATION_TYPE',
