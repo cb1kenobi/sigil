@@ -146,7 +146,7 @@ the entry it belongs to.
   than closed with a second mechanism.
 
   **A depth cap or an in-flight counter was considered for it (SIG-951) and is
-  refused, because nothing it could count tells the loop from an honest render.**
+  refused, because no count tells the loop from an honest render.**
   A hook that hands `resolveHelp()` to a timer created outside it comes in two
   shapes. If it does not wait for the result, each render has settled before the
   next starts, and that is call for call what a REPL or a server answering `help`
@@ -156,11 +156,28 @@ the entry it belongs to.
   renders of one command, which a hook that waits on I/O makes real. A cap is
   then a number with no principled value, and a render over it is refused with an
   error naming a hook that did nothing, which is SIG-915's own defect at a larger
-  `N`. What remains is the case where a hook loops on purpose through a boundary
-  built to lose its context, and the limit stays recorded for it. Pinned both
-  ways in `test/help/sections.test.ts`: six hops through a timer made outside
-  the hook all render, and a hundred concurrent renders of one command all do,
-  so a cap at either number fails one of them.
+  `N`. (`MAX_CHAIN` in the effect flush is a cap the tree does accept, and it is
+  not the same thing: the links of that chain are causally one run feeding the
+  next, where in-flight renders owe each other nothing.) What remains is the
+  case where a hook loops on purpose through a boundary built to lose its
+  context, and the limit stays recorded for it.
+
+  **Identity would tell them apart, and is refused for what it costs.** The
+  hook could be handed a per-invocation copy of `state` carrying its frame under
+  a symbol, so that the frame travels with the value and survives a lost async
+  context while an honest render passes the original untouched. Measured: about
+  six lines, and it fails only the first test below. It is not taken because the
+  hook's `state` would no longer be the caller's object, so a write to it by the
+  hook would not reach the caller; because it misses a hook that closes over an
+  outer `state` variable, which is what a loop through two commands' hooks does;
+  and because it would refuse a third party that renders from the handed `state`
+  while that hook is still waiting. It is the second mechanism SIG-915 declined,
+  at a price paid by every honest hook.
+
+  Pinned in `test/help/sections.test.ts`: six hops through a timer made outside
+  the hook all render, which fails under the old per-command set and under the
+  identity copy, and a hundred concurrent renders of one command all do, which
+  fails under any in-flight cap below a hundred.
 
   **No other guard in the tree has this shape (SIG-952).** Searched `src/` of
   every package for module-level and object-level sets, flags and counters that
@@ -171,13 +188,17 @@ the entry it belongs to.
   owner's `inBody`, a config layer's `#reloading` (a reload is `readSync()` end
   to end). The ones that do wait are per instance or per call and either queue,
   count or share rather than refuse: a config layer's `#saving` is a depth per
-  layer, the REPL's `busy` queues keys, the command REPL's `running` is a count
-  with the code saved once, the completion loader's `loads` shares one promise,
-  and `nested-call.ts` counts every `main()` in flight instead of refusing. Two
-  refuse a second caller and are right to, because what they guard is process
+  layer, the REPL's `busy` queues keys (up to `QUEUE_LIMIT`, then drops), the
+  command REPL's `running` is a count with the code saved once, the completion loader's `loads` shares one promise,
+  and `nested-call.ts` counts every `main()` in flight instead of refusing. A
+  second claimant of the live terminal evicts the first, a third behaviour
+  beside queueing and refusing, and `repl-history.ts`'s `inFlight` only tells a
+  stale-file sweep which staged files are its own. Two others refuse a second
+  caller and are right to, because what they guard is process
   global: `runCommand()` patches `process.stdout` and `process.stderr`, and
-  `captureConsole()` patches `console`; neither can be made per call because the
-  thing patched is not. `runCommand()` throws and says why, where
+  `captureConsole()` patches `console`; neither can be made per call because what
+  is patched is shared: a capture on a private object is still refused by the
+  one latch, on purpose. `runCommand()` throws and says why, where
   `captureConsole()` answers `installed: false` and the caller leaves it alone.
 
 - **A string `Command.help` builds no screen and fires no hook.** It replaces
