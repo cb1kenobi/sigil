@@ -39,25 +39,34 @@ function share(draw: (random: () => number) => Spec, trees: number): number {
   return found / trees;
 }
 
+const digest = (draw: (random: () => number) => Spec) => {
+  const hash = createHash('sha256');
+  for (const seed of [1, 2, 3, 200]) {
+    const random = rng(seed);
+    for (let tree = 0; tree < 100; tree++) {
+      hash.update(JSON.stringify(draw(random)));
+    }
+  }
+  return hash.digest('hex');
+};
+
 describe('the tree classes of the layout sweeps (SIG-987)', () => {
   it('should draw the corpus class exactly as the fuzzer always has', () => {
-    const digest = (draw: (random: () => number) => Spec) => {
-      const hash = createHash('sha256');
-      for (const seed of [1, 2, 3, 200]) {
-        const random = rng(seed);
-        for (let tree = 0; tree < 100; tree++) {
-          hash.update(JSON.stringify(draw(random)));
-        }
-      }
-      return hash.digest('hex');
-    };
-
     // taken over `generate()` before the class existed: a change to it moves every seed of
     // every figure recorded in `src/layout/AGENTS.md`, and is made on purpose or not at all
     expect(digest((random) => generate(random, CORPUS_SHAPE))).toBe(
       '4254ecee6c3afcf1854b596d79f2c5dd5e6ade4ec5d5581261a7362de66d16e9'
     );
     expect(digest(TREE_CLASSES.corpus)).toBe(digest((random) => generate(random, CORPUS_SHAPE)));
+  });
+
+  it('should draw the column class as the figures recorded for it were taken', () => {
+    // the figures under "A class of tree beside the corpus" in `src/layout/AGENTS.md` are over
+    // these trees: a change to `generateColumn()` makes them unreproducible, so it is made on
+    // purpose, with the figures taken again and this hash with them
+    expect(digest(TREE_CLASSES.column)).toBe(
+      'd4c3ca333b80687b57bb8bddb2c33388c7e8fbf8d3592181d056304a61744d51'
+    );
   });
 
   it('should draw the same column trees from the same seed, and other ones from another', () => {

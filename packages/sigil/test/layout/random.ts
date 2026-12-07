@@ -394,7 +394,7 @@ function wrappingColumn(random: () => number): Spec {
  * a wrapping column's minimum moved five of them, and an earlier reading of it was mostly
  * one degenerate tree. This draws them together in every tree.
  *
- * The root is mostly a column, and holds one to three children: one wrapping column (now
+ * The root is mostly a column, and holds two or three children: one wrapping column (now
  * and then a level down, in a box that is a column or a row), and for each of the others a
  * plain box of a size of its own, a third of which do not shrink, or now and then a second
  * wrapping column.

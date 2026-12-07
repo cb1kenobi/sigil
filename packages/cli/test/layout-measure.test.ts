@@ -254,8 +254,10 @@ describe('the layout measure script (SIG-910)', () => {
       expect(ran.code).toBe(0);
       expect(ran.stdout).toMatch(/^280 layouts: 2 seeds, 20 trees, 7 sizes, column trees$/m);
       expect(figure(ran.stdout, 'better')).toBeGreaterThan(0);
-      // other trees, and not the corpus's again
-      expect(untimed(ran.stdout)).not.toBe(untimed(corpus.stdout));
+      // other trees, and not the corpus's again: the header line is the one thing that differs
+      // whichever trees were drawn, so it is left out of the comparison
+      const body = (stdout: string) => untimed(stdout).split('\n').slice(3).join('\n');
+      expect(body(ran.stdout)).not.toBe(body(corpus.stdout));
     });
 
     it('should measure one size of the column class, as it does of the corpus', async () => {

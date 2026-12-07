@@ -1967,7 +1967,8 @@ the entry it belongs to.
   not make the question "which figure is this" harder: a default sweep draws exactly what
   it drew, so every figure in this file reproduces, and `should draw the corpus class
   exactly as the fuzzer always has` pins a hash of 400 trees so that a change to
-  `generate()` is made on purpose. Mixing the new class into the 140,000 would have moved
+  `generate()` is made on purpose. The column class's trees are pinned the same way, because the
+  figures above are over them and an edit to `generateColumn()` would make them unreproducible. Mixing the new class into the 140,000 would have moved
   every one of them and mixed a narrow class into a broad one, where a change that fixes the
   narrow one reads as a wash across both. The class is therefore **reported separately**:
   the header ends `, column trees`, where the corpus's header says nothing, so a pasted
