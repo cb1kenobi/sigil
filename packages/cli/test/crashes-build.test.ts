@@ -153,6 +153,21 @@ describe('a crash, from source and built', () => {
     expect(ran.stderr).toBe('Error in effect: [SIGIL_SECRET] an effect of the app author broke\n');
   });
 
+  // SIG-931: the same wrapper, calling the previous handler from a timer once the delivery is over
+  it('should print one generic line built for a handler that calls the previous one later', async () => {
+    const ran = await spawnNode(built, app, ['effect-deferred'], { LISTENER: '1' });
+
+    expect(ran.stdout).toBe('heard\n');
+    expect(ran.stderr).toBe(GENERIC);
+    expect(ran.code).toBe(1);
+  });
+
+  it('should print the whole message of a handler that calls the previous one later, from source', async () => {
+    const ran = await spawnNode(source, app, ['effect-deferred'], { LISTENER: '1' });
+
+    expect(ran.stderr).toBe('Error in effect: [SIGIL_SECRET] an effect of the app author broke\n');
+  });
+
   it('should print one generic line built for a flush that never settled', async () => {
     const ran = await spawnNode(built, app, ['effect-unsettled'], { LISTENER: '1' });
 

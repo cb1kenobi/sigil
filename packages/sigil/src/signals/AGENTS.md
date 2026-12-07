@@ -312,8 +312,7 @@ the entry it belongs to.
       `handOver()` puts the slot in a module variable (`delivering`) around the handler
       call and puts the outer one back, and `report` reads it: `previous(error)` called
       from inside a wrapper keeps the answer, through any number of wrappers. **Limit:**
-      only a call made while the handler runs. A wrapper that keeps `previous` and calls it
-      later, from a timer or a promise, is asked of the running call, as it always was.
+      only a call made while the handler runs, until SIG-931, whose entry follows.
     - **The scope's own diagnostics.** `SIGIL_EFFECTS_UNSETTLED`, from a drain that gave up
       or a chain of flushes that never ended, belongs to no effect, so it had no slot. It is
       given `lastSlot`: the slot of the effect the scope ran last, which in a cycle is one
@@ -347,6 +346,48 @@ the entry it belongs to.
         the file, and a cycle left alive there was reported again by the next case that wrote
         anything an effect of that scope watches -- the decrypt case's own `go.set(true)` --
         as a second line. A decrypt's frame alone did not do it.
+  - **A wrapper that calls the previous handler later keeps it too (SIG-931).** SIG-918's
+    `delivering` covers a call made while the handler runs, and a wrapper that keeps
+    `previous` and calls it from a timer, a promise or a listener is past that: the
+    `finally` has put the outer value back, and the default report asked the running call,
+    which from a listener is none -- so a built app printed the crash's whole message.
+    Measured over a real built app in `crashes-build.test.ts`, which printed
+    `Error in effect: [SIGIL_SECRET] ...` before and the generic line after. The slot has
+    to travel with the error and not with the delivery, so `handOver()` records it in a
+    `WeakMap<object, RunSlot>` keyed by the error (the effective slot, `slot ?? outer`, and
+    only when there is one), and `report` asks `slotOf(error) ?? delivering`. The error's own
+    answer comes first, so a deferred call that lands during some other error's delivery is
+    not answered for by that one. Decided over:
+    - **The handler takes the slot as a second argument, `(error, slot?)`.** Rejected: a
+      wrapper already written as `previous(error)` gets nothing from it and has to be edited,
+      and `RunSlot` is an internal type that would have to become a published name for the
+      sake of a hand-off nobody should write by hand.
+    - **A symbol property on the error, as `ErrorState` does.** Rejected for this: it writes to
+      an object the app may have frozen or shared, and a frozen error is exactly where it
+      would silently do nothing. A `WeakMap` is invisible, writes nothing, and is gone with
+      the error.
+    - **`setErrorHandler()` returns a `previous` bound per delivery.** Rejected: what is
+      returned is one function for the lifetime of the handler, and a delivery is a
+      property of one error. Binding it would mean a new function per error, which a wrapper
+      that kept the first one -- the case at hand -- never sees.
+
+    A wrapper written as `previous(error)` needs no change. **Limits**, both narrow and
+    both written in the README: a thrown primitive has no identity to key on, so a deferred
+    call for one asks the running call as it did before -- from a listener, in a built app,
+    its message is printed whole, which is the cost of not widening a public type;
+    and an error handed to `previous` that is a different object (`new Error(..., { cause })`)
+    is a different error and has no entry; a synchronous `previous(newError)` is still
+    covered, by `delivering`. The slot recorded is `delivering ?? runSlot()`: the effect's
+    captured one, else the call running when the error is handed over, so an effect made
+    outside any call and a reused error object (a module-level singleton) are answered for
+    by the latest delivery that had a call and not by an older one. A delivery with no call
+    anywhere records nothing and leaves an older entry for that object standing, since
+    clearing it would take the answer away from a deferred slot-less `handOver(previous,
+    ...)` of the same error. The same error object handed over under two calls' slots is
+    answered for by the later one. Covered by
+    `test/signals/effect-deferred-previous.test.ts`: a timer, a promise and a listener, a
+    frozen error, an effect made outside any call, a reused error, and the string limit.
+
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and
     the slot is deliberately not filled from it. So a built app whose `settings` is
