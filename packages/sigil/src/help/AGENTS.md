@@ -132,8 +132,18 @@ the entry it belongs to.
   still one chain and is refused. `help.mjs` now
   imports `node:async_hooks`, which a built-in node has loaded before any user
   code runs; its graph already held `node:console`, `node:stream` and `node:path`
-  through i18n and the element tree, and nothing holds `help` to a browser-safe
+  (through the debug logger and the program-name helper), and nothing holds `help` to a browser-safe
   graph the way `suggest` is held (measured as of SIG-915).
+
+  **The limit is the context's.** A re-entry that crosses a boundary which loses
+  the async context -- a hook handing its `resolveHelp()` to a queue drained by a
+  timer or listener created outside the hook -- is not seen as the hook's and is
+  not refused; it renders again, and a hook doing that on every render loops
+  asynchronously rather than overflowing. The old per-command set caught that and
+  also refused every honest concurrent render, which is the defect. It is the same
+  limit `run-output.ts` records for its slot ("a `main()` started from a listener
+  created outside the outer call inherits nothing"), and it is accepted rather
+  than closed with a second mechanism.
 
 - **A string `Command.help` builds no screen and fires no hook.** It replaces
   the screen outright, so a command that writes its own help cannot be stopped
