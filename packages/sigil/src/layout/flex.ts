@@ -1931,7 +1931,7 @@ function remeasureLine(
  * the lines side by side, and nothing squeezes a line to the room the column was given:
  * what is left over is never less than nothing. So an item's own minimum, which is how
  * narrow it could be made, is a squeeze the placement does not carry out -- a stretched
- * strip of three boxes that could each be no wide at all is placed three wide, and a
+ * strip of three boxes that could each be made no wider is placed three wide, and a
  * column squeezed to the sum of its minimums drew its second line over the box beside it.
  *
  * But a column's widths are not a row's heights. What an item is as wide as answers to
@@ -1949,7 +1949,7 @@ function remeasureLine(
  * @param containing - The container's content width, which a percentage is of.
  * @param availableHeight - The room the items wrap against, where there is one.
  * @param definite - Whether the width is the one the container will be placed at.
- * @param cache - The measurements taken so far, so this costs a lookup.
+ * @param cache - The measurements taken so far; one more is taken for each held item.
  * @returns The widest of the items, each as narrow as it goes on a line that holds it.
  */
 function narrowestLine(

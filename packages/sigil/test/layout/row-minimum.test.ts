@@ -206,7 +206,7 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
   }
 
   it('should be as wide as its lines where it is on several, which are not squeezed', () => {
-    // the stretched strips could each be made no wide at all, but the placement gives a
+    // the stretched strips could each be made no wider, but the placement gives a
     // line of several only its own width, so the column that was squeezed to three
     // drew its second line out of itself and over the box beside it
     const { result, lefts } = within(wrapped(2), 6);
@@ -226,7 +226,7 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
     expect(measureSubtree(wrapped(2), 20)).toMatchObject({ minWidth: 6, width: 6 });
   });
 
-  it('should still be squeezed where it holds one line', () => {
+  it('should still be squeezed where it holds one line of a column', () => {
     expect(measureSubtree(wrapped(1), 20)).toMatchObject({ minWidth: 0, width: 3 });
     expect(within(wrapped(1), 3).lefts[0]).toEqual([0, 0]);
   });
@@ -238,7 +238,11 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       strip({ 'flex-shrink': '0', height: '8', width: '25%' })
     );
 
-    expect(within(lines, 8).lefts[1]?.[0]).toBeLessThan(8);
+    // each is a quarter of the column, which the column is squeezed to five around
+    expect(within(lines, 8).lefts).toEqual([
+      [0, 5],
+      [5, 3],
+    ]);
   });
 
   it('should not hold a text at the width it was measured at, which wraps to the room it is given', () => {
@@ -252,6 +256,25 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
     );
 
     expect(measureSubtree(words, 20)).toMatchObject({ minWidth: 6, width: 14 });
+  });
+
+  it('should still draw a text line over its neighbour at the minimum, which is the limit', () => {
+    // the limit, not the fix: a text is measured here at its own minimum but placed at the
+    // whole room the column has, so two lines that wrap to the room are three wide each
+    // where the minimum counted four. Identical on the base, and recorded in AGENTS.md
+    const words = box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '1' },
+      text('a b cc'),
+      text('a b cc')
+    );
+    const result = layoutTree(box({ 'flex-direction': 'row' }, words, beside()), {
+      height: 10,
+      width: 7,
+    });
+
+    expect(measureSubtree(words, 7).minWidth).toBe(4);
+    expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([3, 3]);
+    expect(tally(result, engine).collisions).toBe(2);
   });
 
   it('should leave the lines to a min-width: 0 of its own, which is how a column opts in to giving them up', () => {

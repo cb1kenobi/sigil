@@ -756,8 +756,9 @@ the entry it belongs to.
     `align-self`; counting at the wider width is right for the one and is the original
     SIG-944 defect for the other (a minimum below the lines it is placed in, drawn over
     what follows). The direction it errs in is the safe one: the row reserves a line it
-    does not use, which holds some space, and draws over nothing. Before SIG-944 the same
-    row reported a minimum of zero.
+    does not use, which holds some space, and draws over nothing. (The three boxes
+    declare a height, which SIG-911 already held; the row of stretched children with none
+    reported a minimum of zero before SIG-944.)
   - **What would close it, and is not done.** `makeItem()` measuring a column's child
     again at the width it reported, where that is wider than the room and the container
     does not stretch it. It needs the container's alignment passed into `makeItems()`,
@@ -834,8 +835,10 @@ the entry it belongs to.
   against SIG-944's 4 to 1. A row's heights do not answer to the room a row is offered
   and a column's widths do, since a text wraps to it, so holding a text at the width it
   was measured at refuses a squeeze it takes by wrapping: a column of `a 漢字` held at
-  its unwrapped six where its longest word is four. Taking the larger of that and the
-  old minimum was no better (1.8 to 1, 783 worse). What is held now is the width the
+  its unwrapped six where its longest word is four. The variant that took the larger of
+  that and the old minimum (`outerMinCross`) per line was no better (1.8 to 1, 783 worse;
+  its net by cell, 5,894, was larger than what shipped, 4,941, which the ratio by layout
+  is why it was not kept for). What is held now is the width the
   item takes **at the room it has least of**, which is its own minimum
   (`narrowestLine()`): a text is as wide as its longest word there and is not held, and
   a strip of boxes that cannot shrink across is as wide as it was and is. It is one
@@ -849,14 +852,27 @@ the entry it belongs to.
   against +0.1% for the version that held at `outerCross()`, repeated on 42,000
   layouts for +3.8% and +4.5%: the corpus is dense in wrapping columns, which an app
   is not, and it is the price of the extra measure. The worse layouts shrunk with
-  `--show` are overflows at a screen of a few cells or none, where the column is
-  held at lines that do not fit and what follows is pushed out -- the overflow this
-  entry prefers to a box drawn over another, and the same residue SIG-944 recorded.
-  The ratio is lower than the row's because a column's lines are measured at a room
-  SIG-946 is changing (the height a wrapping column wraps against, `MeasureAt.room`),
-  so what is held is only as good as that. Pinned by `a wrapping column of stretched
+  `--show` are mostly overflows, where the column is held at lines that do not fit and
+  what follows is pushed out -- the overflow this entry prefers to a box drawn over
+  another, and the same residue SIG-944 recorded. They are not only on tiny screens:
+  105 of the 448 are at 40x12 and 80x24, and one shrunk case there is a clipping box
+  made wider, which shows more of an overlap that was already there, so a tally goes up
+  with nothing placed differently. Why the ratio is lower than the row's was not isolated;
+  the limit below is one candidate.
+
+  **The limit: a text is measured at its minimum and placed at the room.** `narrowestLine()`
+  asks an item for its width at the least room it has, and the placement
+  (`makeItem()`) measures every item at the column's whole inner width, so two texts that
+  wrap to the room are each three wide where the minimum counted a line of two words
+  as one: `a b cc` twice, in a column of height one beside a three-wide box in a row seven
+  wide, has `minWidth` 4 and is placed four wide with its lines three and three, two
+  cells drawn over the box. It is the same on the base, so this entry did not cause it
+  and does not close it; it is `MeasureAt.containing`'s limit again, for anything whose
+  width answers to the room. Pinned as a limit by `should still draw a text line over its
+  neighbour at the minimum`. Pinned by `a wrapping column of stretched
   children (SIG-959)` in `test/layout/row-minimum.test.ts`, sabotaged by holding at
-  `outerCross()` (fails the text) and by restoring `outerMinCross` (fails three).
+  `outerCross()` (fails the text) and by restoring `outerMinCross` (fails three), and
+  holding a percentage too (`heldAtOwnCross()` as `true`) fails the percentage test.
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
