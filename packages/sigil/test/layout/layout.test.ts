@@ -3471,15 +3471,16 @@ describe('a wrapping column among siblings (SIG-914)', () => {
     expect(result.children[1]?.box).toMatchObject({ height: 6, width: 4 });
   });
 
-  it('should not count a sibling that holds a wrapping column against the room', () => {
-    // two boxes that cannot be squeezed, each as tall as the screen as one line: each
-    // was offered the screen less the other and was drawn one row tall and ten wide,
-    // two of six rows used. Neither sibling is a size to subtract, so both keep what
-    // `main` gave them
+  it('should share the room between two siblings that hold a wrapping column', () => {
+    // two boxes that cannot be squeezed, each as tall as the screen as one line. Counting
+    // the other at that size took the whole of it away and drew each one row tall and ten
+    // wide (SIG-914); counting neither offered each the whole screen and drew two of five
+    // rows in a screen of six (SIG-967). Each is offered half, three rows, and wraps in two
+    // lines of three and two
     const result = layoutTree(box(stack, around(), around()), { height: 6, width: 12 });
 
-    expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2, y: 0 });
-    expect(result.children[1]?.box).toMatchObject({ height: 5, width: 2, y: 5 });
+    expect(result.children[0]?.box).toMatchObject({ height: 3, width: 4, y: 0 });
+    expect(result.children[1]?.box).toMatchObject({ height: 3, width: 4, y: 3 });
   });
 
   it('should ask again only where the siblings squeeze the column', () => {
@@ -3735,6 +3736,107 @@ describe('a wrapping column among siblings (SIG-914)', () => {
       );
 
       expect(result.children[1]?.box).toMatchObject({ height: 3, width: 4, y: 4 });
+    });
+  });
+});
+
+describe('holders that share a room (SIG-967)', () => {
+  const wrapping = { 'flex-direction': 'column', 'flex-wrap': 'wrap' } as const;
+  const words = (n = 5): LayoutNode[] => Array.from({ length: n }, (_, i) => text(`w${i}`));
+  /** A box that cannot be squeezed, around a column that wraps against what it is given. */
+  const around = (n = 5): LayoutNode => box({ 'flex-shrink': '0' }, box(wrapping, ...words(n)));
+  const fixed = (declarations: Declarations = {}): LayoutNode =>
+    box({ 'flex-shrink': '0', height: '4', width: '2', ...declarations });
+  const stack = { 'align-items': 'flex-start', 'flex-direction': 'column' } as const;
+
+  describe('in a column', () => {
+    it('should hand a holder that wants less what it wants, and divide the rest', () => {
+      // two rows and eight in a screen of eight: an equal share is four, which the first
+      // does not need, so the second is offered the six that are left, two lines of six and
+      // two. Four each would have wrapped the second into two lines of four
+      const result = layoutTree(box(stack, around(2), around(8)), { height: 8, width: 12 });
+
+      expect(result.children[0]?.box).toMatchObject({ height: 2, width: 2, y: 0 });
+      expect(result.children[1]?.box).toMatchObject({ height: 6, width: 4, y: 2 });
+    });
+
+    it('should not depend on which side of its sibling a holder is on', () => {
+      const result = layoutTree(box(stack, around(8), around(2)), { height: 8, width: 12 });
+
+      expect(result.children[0]?.box).toMatchObject({ height: 6, width: 4, y: 0 });
+      expect(result.children[1]?.box).toMatchObject({ height: 2, width: 2, y: 6 });
+    });
+
+    it('should take what the other siblings cannot give up off what the holders share', () => {
+      // two rows of a box that cannot shrink leave six, three to each
+      const result = layoutTree(box(stack, fixed({ height: '2' }), around(), around()), {
+        height: 8,
+        width: 12,
+      });
+
+      expect(result.children[1]?.box).toMatchObject({ height: 3, width: 4, y: 2 });
+      expect(result.children[2]?.box).toMatchObject({ height: 3, width: 4, y: 5 });
+    });
+
+    it('should share the room between three, and leave the one that fits alone', () => {
+      // one row, and two of six: eleven rows are left for the two, five each, wrapped in
+      // two lines of five and one
+      const result = layoutTree(box(stack, around(1), around(6), around(6)), {
+        height: 12,
+        width: 12,
+      });
+
+      expect(result.children[0]?.box).toMatchObject({ height: 1, width: 2 });
+      expect(result.children[1]?.box).toMatchObject({ height: 5, width: 4, y: 1 });
+      expect(result.children[2]?.box).toMatchObject({ height: 5, width: 4, y: 6 });
+    });
+
+    it('should leave two holders that both fit as they were', () => {
+      const result = layoutTree(box(stack, around(), around()), { height: 10, width: 12 });
+
+      expect(result.children[0]?.box).toMatchObject({ height: 5, width: 2, y: 0 });
+      expect(result.children[1]?.box).toMatchObject({ height: 5, width: 2, y: 5 });
+    });
+  });
+
+  describe('in a row', () => {
+    const rowOf = (...children: LayoutNode[]): LayoutNode =>
+      box({ 'flex-direction': 'row' }, ...children);
+    /** A container of a column, whose column wraps against what its sibling leaves. */
+    const container = (): LayoutNode =>
+      box({ 'flex-direction': 'column', 'flex-shrink': '0' }, around(), fixed());
+    const rigid = (width: string): LayoutNode => box({ 'flex-shrink': '0', width });
+
+    it('should hold two containers to a share of the row, and not push the second past it', () => {
+      // each is six wide where its column wraps in the two rows its box leaves, and twelve
+      // in ten. Each is held to five, which is less than six, so each keeps the one line
+      // it had, two wide, and the overflow goes down where `main` put it
+      const result = layoutTree(rowOf(container(), container()), { height: 6, width: 10 });
+
+      expect(result.children[0]?.box).toMatchObject({ width: 2, x: 0 });
+      expect(result.children[1]?.box).toMatchObject({ width: 2, x: 2 });
+    });
+
+    it('should leave two containers that fit side by side as they were', () => {
+      const result = layoutTree(rowOf(container(), container()), { height: 6, width: 12 });
+
+      expect(result.children[0]?.box).toMatchObject({ width: 6, x: 0 });
+      expect(result.children[1]?.box).toMatchObject({ width: 6, x: 6 });
+    });
+
+    it('should share what a sibling that cannot give up room leaves', () => {
+      // eight of twelve are left by a box of four, and each container is offered six of
+      // them: the one that was offered the eight on its own fitted, and the pair were
+      // sixteen wide with the box pushed to the edge and past it
+      const result = layoutTree(rowOf(container(), container(), rigid('4')), {
+        height: 6,
+        width: 12,
+      });
+      const [first, second, sibling] = result.children;
+
+      expect(first?.box).toMatchObject({ width: 2, x: 0 });
+      expect(second?.box).toMatchObject({ width: 2, x: 2 });
+      expect(sibling?.box).toMatchObject({ width: 4, x: 4 });
     });
   });
 });

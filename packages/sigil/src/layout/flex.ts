@@ -2042,11 +2042,12 @@ function outerMinCross(item: Item, axis: Axis): number {
  *
  * What a sibling is counted at is `minimumMain()`: a sibling that cannot shrink takes
  * the whole of what it asks for and one that can takes only its floor, which is the
- * room it could be made to give up. A sibling that is itself such a child is not
- * counted at all, because its size is what is being worked out: counting it at the
+ * room it could be made to give up. A sibling that is itself such a child is not a
+ * size to subtract, because its size is what is being worked out: counting it at the
  * size it measured against the whole room offered each of two boxes the container
  * less the other's whole height, and both were drawn one row tall and as wide as
- * their items. They keep what `main` gave them, which is the circularity CSS has.
+ * their items. Such children share what the others leave instead, through
+ * `shareRoom()` (SIG-967), so what is offered never adds up to more than there is.
  *
  * Three cases keep the first measure. The child already fits: measured as lines no
  * taller than the room it would get, wrapping against less room breaks it where it
@@ -2106,25 +2107,41 @@ function makeItems(
   }
 
   let taken = gap * (items.length - 1);
+  let holders = 0;
   for (const [i, item] of items.entries()) {
-    taken += asks[i] ? 0 : minimumMain(item, axis);
+    if (asks[i]) {
+      holders++;
+    } else {
+      taken += minimumMain(item, axis);
+    }
   }
   const room = Math.max(0, availableHeight - taken);
-  if (room >= availableHeight) {
+  // two holders share what is left, and are counted against one another (SIG-967)
+  if (room >= availableHeight && holders < 2) {
     return items;
   }
+  const offers =
+    holders < 2
+      ? undefined
+      : shareRoom(
+          items,
+          asks,
+          (item) => item.measured.height + item.margin.top + item.margin.bottom,
+          room
+        );
 
   const bound = widest(block);
   for (const [i, item] of items.entries()) {
     const { margin } = item;
+    const offer = offers === undefined ? room : (offers[i] as number);
     if (
       !asks[i] ||
-      (item.measured.height + margin.top + margin.bottom <= room &&
+      (item.measured.height + margin.top + margin.bottom <= offer &&
         !readsPercentHeight(item.node, cache))
     ) {
       continue;
     }
-    const narrower = makeItem(item.node, axis, block, i, cache, room);
+    const narrower = makeItem(item.node, axis, block, i, cache, offer);
     // how wide each reaches, which is not how wide it says where a box beneath it
     // declares a width (SIG-946)
     const wide = reach(narrower.measured);
@@ -2139,6 +2156,74 @@ function makeItems(
     items[i] = narrower;
   }
   return items;
+}
+
+/**
+ * What each of several holders is offered when they share a room (SIG-967).
+ *
+ * Every holder is measured against the whole of the room before anything is asked of
+ * it, so none of them knows what the others will take, and two of them were each
+ * offered the room the other leaves -- together they could be taller than a column or
+ * wider than a row. A holder that wants less than an equal share is counted at what it
+ * wants and the rest is divided between the others, which is how a room is shared out
+ * when nobody should be given more than they need: holders of one, six and six in a
+ * room of twelve leave five each to the two that are big, and the small one is not
+ * squeezed at all. The share is floored, so a cell that does not divide is left unused
+ * and not given to both, and it does not depend on which side of a sibling a holder is
+ * on.
+ *
+ * What a holder wants is what it measured against the whole room, which is the
+ * circular figure SIG-914 recorded as the reason a sibling holder was not counted at
+ * all: subtracting it took the whole of that size off the other, so two holders that
+ * each wanted the screen were each given none of it. A share does not -- what is
+ * offered never exceeds the room -- and it is the same whether a holder can shrink or
+ * not, because flexing decides what one that can ends up at.
+ *
+ * @param items - The container's items.
+ * @param asks - Which of them are holders.
+ * @param size - What a holder measured against the whole room, margins included.
+ * @param room - What the holders share, which is the container less what everything
+ * else cannot give up.
+ * @returns What each holder is offered, in the order of `items`: for one that does not
+ * fit its share, the share; for one that does, what is left once the others are counted
+ * at the same, so it is not asked again where it fits.
+ */
+function shareRoom(
+  items: Item[],
+  asks: boolean[],
+  size: (item: Item) => number,
+  room: number
+): number[] {
+  const wanted: number[] = [];
+  for (const [i, item] of items.entries()) {
+    if (asks[i]) {
+      wanted.push(size(item));
+    }
+  }
+  wanted.sort((a, b) => a - b);
+
+  let left = room;
+  let level = Number.POSITIVE_INFINITY;
+  for (const [position, each] of wanted.entries()) {
+    const share = Math.floor(left / (wanted.length - position));
+    if (each > share) {
+      level = share;
+      break;
+    }
+    left -= each;
+  }
+  let counted = 0;
+  for (const each of wanted) {
+    counted += Math.min(each, level);
+  }
+
+  return items.map((item, i) => {
+    if (!asks[i]) {
+      return 0;
+    }
+    const each = size(item);
+    return each > level ? level : room - (counted - each);
+  });
 }
 
 /** The widest a block's content can be: its width, and what its parent said it may be. */
@@ -2165,8 +2250,8 @@ function reach(measured: Reached): number {
  * keeps the answer it had where the second one would be wider than that.
  *
  * What a sibling is counted at, which items are asked, and the one round are the
- * column's: its `minimumMain()`, an item that holds a wrapping column not at all, and
- * no fixed point. A row that wraps is not asked, for the same reason.
+ * column's: its `minimumMain()`, a share of the room for an item that holds a wrapping
+ * column (SIG-967), and no fixed point. A row that wraps is not asked, for the same reason.
  *
  * @param items - The items, measured once.
  * @param axis - Which way the container runs, a row.
@@ -2201,21 +2286,36 @@ function limitRowItems(
   // nothing on, so the limit is one level deep and a chain of rows is not asked at
   // every level for every limit above it
   let taken = gap * (items.length - 1);
+  let holders = 0;
   for (const [i, item] of items.entries()) {
-    taken += asks[i] ? 0 : minimumMain(item, axis);
+    if (asks[i]) {
+      holders++;
+    } else {
+      taken += minimumMain(item, axis);
+    }
   }
   const room = Math.max(0, block.width - taken);
-  if (room >= block.width) {
+  if (room >= block.width && holders < 2) {
     return items;
   }
+  const offers =
+    holders < 2
+      ? undefined
+      : shareRoom(
+          items,
+          asks,
+          (item) => reach(item.measured) + item.margin.left + item.margin.right,
+          room
+        );
 
   for (const [i, item] of items.entries()) {
     const { margin } = item;
     const across = margin.left + margin.right;
-    if (!asks[i] || reach(item.measured) + across <= room) {
+    const offer = offers === undefined ? room : (offers[i] as number);
+    if (!asks[i] || reach(item.measured) + across <= offer) {
       continue;
     }
-    items[i] = makeItem(item.node, axis, block, i, cache, undefined, Math.max(0, room - across));
+    items[i] = makeItem(item.node, axis, block, i, cache, undefined, Math.max(0, offer - across));
   }
   return items;
 }

@@ -797,13 +797,15 @@ the entry it belongs to.
   ten wide, two of six rows used. So a sibling is counted at `minimumMain()`, the whole
   size for one that cannot shrink and its floor for one that can, and one that is itself
   a child asking for the room is **not counted at all**: both keep what `main` gave
-  them, which is the circularity CSS has and the limit that stays. It also means a
+  them, which is the circularity CSS has and the limit that stays -- until SIG-967,
+  which shares the room between such children instead (below). It also means a
   shrinkable sibling changes nothing against `main`, which is a limit and not a case:
   the box is still offered more than it will get and the placement wraps it again.
   `should count a sibling that can give room up at its floor` pins the floor (swapping
   `hypotheticalMain()` in fails it), `should leave two boxes that can both shrink as they
-  were` and `should not count a sibling that holds a wrapping column against the room` the
-  boxes that are not counted.
+  were` and `should share the room between two siblings that hold a wrapping column` the
+  boxes that are not counted -- the second was `should not count a sibling that holds a
+  wrapping column against the room` until SIG-967, and asserted the old answer.
 
   **A column is asked again only where it is squeezed, and kept where narrower is
   worse.** Round 1 found two more, and round 2 a third. A column whose lines are already
@@ -907,8 +909,8 @@ the entry it belongs to.
   in, not one a box further up`). Four more are left. A container that is wider than its limit for another reason, a child of
   nine cells in a limit of two, still has its column held to one line, which is no narrower
   and is taller than `main` where the row's height comes from its content. A sibling that holds a wrapping
-  column is not counted, as in a column, so two such containers in a row can each be offered
-  what the other leaves. A wrapping row is not asked. And a holder that can **shrink** is
+  column was not counted, as in a column, so two such containers in a row could each be offered
+  what the other leaves, which SIG-967 took (below). A wrapping row is not asked. And a holder that can **shrink** is
   flexed in its container to the room its sibling leaves and measured again there, wrapped in
   lines wide enough to push the row, by the width counted after flexing (SIG-900), which
   neither bound sees (`should leave a holder that can shrink to the squeeze it is placed
@@ -967,6 +969,55 @@ the entry it belongs to.
   observable changes without them: a width or basis of an item's own making it not asked,
   and the walk stopping at a height in cells. Nor is `reach()` in the two comparisons: the
   rule against escaping a declared box more than before catches every tested case first.
+
+  **Holders share a room, and are counted against one another (SIG-967).** The limit
+  above left two siblings that each hold a wrapping column offering each the room the
+  other leaves, in a column and in a row alike: two boxes of five rows in a screen of six
+  were each offered all six, and drawn five tall for ten, and two containers in a row of
+  ten were each six wide for twelve. The answer the ticket offered, counting a sibling
+  holder at its narrowest, does not work for the reason SIG-914 gave for not counting one at
+  its size: a holder that cannot shrink has no floor but the size it measured against the
+  whole room, which is the circular figure, and one that can has a floor of the tallest
+  item, so each would have been offered everything less the other's single row. What works
+  is a **share**. `shareRoom()` divides the room the other items leave between the holders
+  as a room is shared out when nobody should get more than they need: a holder that wants
+  less than an equal share is counted at what it wants, and the rest is divided between the
+  others (holders of one, six and six rows in twelve are offered five each, floored, and the
+  one-row holder is not squeezed). It is the same function for a column's height and a row's
+  width, with the size a holder measured against the whole room as what it wants, and what is
+  offered never adds up to more than there is, which the sum of everything it was offered
+  before did. A holder that fits what it is offered is not asked again, as before, and an
+  answer is kept under the same two rules (not wider than the container or the first, and
+  not escaping a box by more than it did), so a share that wraps a column wider than a row
+  has room for keeps the one line it had. Counted where there are two holders or more
+  (`holders < 2` is the old path, unchanged and allocating nothing), whether or not a holder
+  can shrink: flexing decides what one that can ends up at, and its answer is the same either
+  way.
+
+  What it is not: a fixed point. A holder is offered a share of the room as the other
+  holders measured it before any of them was asked again, so a holder that then wraps into
+  fewer rows than its share leaves cells nobody is offered, and one that cannot be wrapped
+  into its share leaves the others offered more than they will get. That is the old limit at
+  a smaller size, and the cost of one round. A holder that fits and has a percentage
+  height beneath it is asked again, as it was, at what is left once the others are counted at
+  their share; the percentage walk is what `should ask a column again that fits where a percentage height beneath it moves
+  with the room` pins, and the share of a holder that fits is not pinned beside it.
+
+  **What it moved (SIG-967).** Judged by `scripts/layout-measure.mjs` against the head
+  of #905 over the default 140,000 layouts: **6 differ, 2 better (6 cells fewer) and 4
+  worse (24 cells more)**, collisions 441,805 to 441,823, a net of 18 cells; the leaf cells
+  drawn fell by 121 and the measure says to read that as such. The fuzzer's trees almost
+  never hold two holders that share a room, so the sweep says the change does little to trees
+  that do not, and nothing about the cases; the four worse were shrunk and are a cell or two
+  in trees of nested wrapping boxes and `wrap-reverse`. Layout time over the sweep was +0.6%,
+  -0.2% and +0.6% on three runs: noise. What a frame allocates was not measured with
+  `stress-allocation.mjs`, which refuses node 24, but nothing is allocated where a container
+  has fewer than two holders, which is every container of the stress workload. Pinned by
+  `holders that share a room (SIG-967)` in `test/layout/layout.test.ts` and the rewritten
+  `should share the room between two siblings that hold a wrapping column`: seven of the
+  nine fail without it, the other two guard holders that both fit. Sabotaged: `shareRoom()`
+  not asked for (the old answer) fails the seven, and an equal share in place of the one that
+  leaves what a small holder does not need fails the three that have one.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no
