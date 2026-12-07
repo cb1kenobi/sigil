@@ -227,6 +227,70 @@ describe('a crash, from source and built', () => {
     });
   });
 
+  // SIG-934: a decrypt takes its call at each `start()`, and these are the two shapes that printed a
+  // crash's whole message built before it did
+  describe.each([
+    [
+      'a decrypt made in the call and started again from a listener',
+      'effect-decrypt-restart',
+      { LISTENER: '1' },
+    ],
+    [
+      'a decrypt made before any call and started inside one',
+      'effect-decrypt-outside',
+      { OUTSIDE_DECRYPT: '1' },
+    ],
+  ])('%s', (_shape, command, env) => {
+    it('should print one generic line built, and nothing the error said', async () => {
+      const ran = await spawnNode(built, app, [command], env);
+
+      expect(ran.stderr).toBe(GENERIC);
+      expect(ran.stderr).not.toContain('SIGIL_SECRET');
+      expect(ran.code).toBe(1);
+    });
+
+    it('should print the whole message from source', async () => {
+      const ran = await spawnNode(source, app, [command], env);
+
+      expect(ran.stderr).toBe('Error in decrypt: [SIGIL_SECRET] a pipe of the app author broke\n');
+      expect(ran.code).toBe(1);
+    });
+  });
+
+  // SIG-955: `LISTENER` polls for the command's listener and holds the process open while it does,
+  // so a command that died before attaching one used to leave the app running until the spawn
+  // helper's 30 s kill, and the test failed on the timeout with nothing of what the command said
+  it.each([
+    ['source', source],
+    ['built', built],
+  ])(
+    'should fail with its own message when a command dies before its listener, %s',
+    async (_kind, file) => {
+      // a wait longer than the test's own timeout, so that only the exit code can end it in time
+      const ran = await spawnNode(file, app, ['effect-early'], {
+        LISTENER: '1',
+        LISTENER_WAIT: '25000',
+      });
+
+      expect(ran.stderr).toBe('Error: No project called "demo"\n');
+      expect(ran.code).toBe(3);
+    }
+  );
+
+  it.each([
+    ['source', source],
+    ['built', built],
+  ])('should stop waiting for a listener a command never attached, %s', async (_kind, file) => {
+    // the deadline, for a command that finished and did not fail
+    const ran = await spawnNode(file, app, ['effect-silent'], {
+      LISTENER: '1',
+      LISTENER_WAIT: '300',
+    });
+
+    expect(ran.stderr).toBe('');
+    expect(ran.code).toBe(0);
+  });
+
   it('should print one generic line built for a chain of flushes that never ended', async () => {
     const ran = await spawnNode(built, app, ['effect-chain'], { LISTENER: '1' });
 

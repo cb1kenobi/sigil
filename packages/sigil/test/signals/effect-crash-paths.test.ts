@@ -13,6 +13,13 @@
  * or an emitter the test writes to after `main()` has returned, which is what a stdin
  * listener is. A file of its own, since `DEBUG` is read once at the debug module's
  * load.
+ *
+ * What a case makes is stopped in `afterEach`: `own()` for the effects, routers, renderers
+ * and decrypts, `ownPrompt()` for a prompt, and `resetEffects()` for whatever is left in
+ * the default scope, which has to be nothing. The local `EventEmitter`s are not registered,
+ * and cannot leak: one is referenced only by its case, its listeners write to a `State` that
+ * is the case's too, and nothing global holds either -- the effects those listeners feed are
+ * what is owned.
  */
 
 import { createDecrypt, type Decrypt } from '../../src/components/decrypt.js';
@@ -29,7 +36,7 @@ import {
   trackedRaw,
 } from '../../src/renderer/index.js';
 import { createEffects, effect, setErrorHandler, State } from '../../src/signals/index.js';
-import { createTestTerminal } from '../../src/testing/index.js';
+import { createTestTerminal, resetEffects } from '../../src/testing/index.js';
 import type { Schema } from '../../src/types.js';
 import { setup, tick } from '../components/helpers.js';
 import { EventEmitter } from 'node:events';
@@ -61,6 +68,27 @@ function own<T extends () => void>(stop: T): T {
   return stop;
 }
 
+/**
+ * A prompt asked in a case, which `afterEach` aborts if the case ended before it was answered.
+ *
+ * A prompt that is still pending when its case ends holds the `data` and `end` listeners it
+ * put on the case's input stream (measured: they are gone after the abort and nothing else
+ * is). It holds nothing in the default scope: a renderer builds a scope of its own unless it
+ * is handed one, so `resetEffects()` has nothing of a prompt's to find. The abort rejects
+ * the promise, which by then nobody is awaiting, so that rejection is taken here rather than
+ * left unhandled. A prompt that was answered is not touched by it.
+ *
+ * @param ask - Starts the prompt, given the signal that ends it.
+ * @returns What the prompt resolves with, for the case to await.
+ */
+function ownPrompt<T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const answer = ask(controller.signal);
+  answer.catch(() => {});
+  own(() => controller.abort());
+  return answer;
+}
+
 beforeEach(() => {
   cleanups = [];
   stderr = [];
@@ -76,9 +104,11 @@ beforeEach(() => {
   ];
 });
 
-afterEach(() => {
-  // last made, first stopped, and every one even if an earlier one throws
+afterEach(async () => {
+  // what the case itself wrote is its own; only what the stops write below is looked at
+  const written = stderr.length;
   const errors: unknown[] = [];
+  // last made, first stopped, and every one even if an earlier one throws
   for (const stop of cleanups.reverse()) {
     try {
       stop();
@@ -87,11 +117,29 @@ afterEach(() => {
     }
   }
   cleanups = [];
+  // whatever is still in the default scope is something the case made without saying so,
+  // and it is stopped too -- a leak the next case would have been told about
+  try {
+    const left = resetEffects();
+    if (left > 0) {
+      errors.push(new Error(`a case left ${left} effects running that it did not own()`));
+    }
+  } catch (error) {
+    errors.push(error);
+  }
   setErrorHandler(undefined);
+  // a stop that reports instead of throwing writes to stderr, possibly from the microtask
+  // its disposal queued. The spy is still installed so that it is caught here, in the case
+  // that caused it, rather than on the real stderr or in the next case's expectations
+  await settle();
+  const noise = stderr.slice(written).join('');
   for (const spy of spies) {
     spy.mockRestore();
   }
   process.exitCode = exitCode;
+  if (noise !== '') {
+    errors.push(new Error(`a stop wrote to stderr: ${JSON.stringify(noise)}`));
+  }
   if (errors.length > 0) {
     throw new AggregateError(errors, 'a case left something that would not stop');
   }
@@ -312,13 +360,16 @@ describe('a prompt, whose late error writes from a stdin listener', () => {
     await main({
       argv: ['go'],
       schema: app(() => {
-        answer = ask({
-          message: 'name?',
-          onError: (error) => {
-            throw error;
-          },
-          terminal: ui.terminal,
-        });
+        answer = ownPrompt((signal) =>
+          ask({
+            message: 'name?',
+            onError: (error) => {
+              throw error;
+            },
+            signal,
+            terminal: ui.terminal,
+          })
+        );
       }, crashes),
     });
     await tick();
@@ -752,15 +803,18 @@ describe('a prompt asked as lines, whose last line fails after the answer', () =
     await main({
       argv: ['go'],
       schema: app(() => {
-        answer = select({
-          accessible: true,
-          choices: ['a', 'b'],
-          message: 'pick?',
-          onError: (error) => {
-            throw error;
-          },
-          terminal: ui.terminal,
-        });
+        answer = ownPrompt((signal) =>
+          select({
+            accessible: true,
+            choices: ['a', 'b'],
+            message: 'pick?',
+            onError: (error) => {
+              throw error;
+            },
+            signal,
+            terminal: ui.terminal,
+          })
+        );
       }, crashes),
     });
     await tick();
