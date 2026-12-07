@@ -1,3 +1,10 @@
+import {
+  arrange,
+  box as element,
+  renderToLines,
+  resolveStyles,
+  text as words,
+} from '../../src/element/index.js';
 import { layoutTree } from '../../src/layout/index.js';
 import { box, engine } from './helpers.js';
 import { compare, tally } from './measure.js';
@@ -75,6 +82,77 @@ describe('the layout measure (SIG-910)', () => {
         )
       );
       expect(collisions(tree)).toBe(3);
+    });
+
+    // SIG-945. CSS would not clip an absolute or fixed box by an ancestor that is not its
+    // containing block, and the renderer does: `arrange()` hands every child the clip of its
+    // tree ancestors, whatever `position` it has, so a box placed against a block outside the
+    // clip is cut by it all the same. The measure follows the renderer, which is what it is
+    // counting for, and this is the test that says so by asking the renderer: the cells it
+    // draws of a fourteen-wide word are the cells `tally()` counts of the leaf
+    describe('clipping an out-of-flow box, as the renderer does', () => {
+      const WORD = 'ABCDEFGHIJKLMN';
+      const word = () => words(WORD, { 'white-space': 'nowrap' });
+      // a frame of 20x6, with a clip of 6x2 in it that the word is placed over
+      const trees: Record<string, () => ReturnType<typeof element>> = {
+        'an absolute box whose containing block is inside the clip': () =>
+          element(
+            { height: 6, width: 20 },
+            element(
+              { height: 2, overflow: 'hidden', position: 'relative', width: 6 },
+              element({ height: 1, left: 0, position: 'absolute', top: 0, width: 14 }, word())
+            )
+          ),
+        'an absolute box whose containing block is outside the clip': () =>
+          element(
+            { height: 6, position: 'relative', width: 20 },
+            element(
+              { height: 2, overflow: 'hidden', width: 6 },
+              element({ height: 1, left: 0, position: 'absolute', top: 0, width: 14 }, word())
+            )
+          ),
+        'an absolute box outside the clip, placed beyond it': () =>
+          element(
+            { height: 6, position: 'relative', width: 20 },
+            element(
+              { height: 2, overflow: 'hidden', width: 6 },
+              element({ height: 1, left: 0, position: 'absolute', top: 3, width: 14 }, word())
+            )
+          ),
+        'a fixed box, whose containing block is the screen': () =>
+          element(
+            { height: 6, width: 20 },
+            element(
+              { height: 2, overflow: 'hidden', width: 6 },
+              element({ height: 1, left: 0, position: 'fixed', top: 0, width: 14 }, word())
+            )
+          ),
+      };
+
+      it.each(Object.entries(trees))(
+        'should count the cells of %s that the renderer draws',
+        (_name, make) => {
+          const tree = make();
+          resolveStyles(tree);
+          const counted = tally(arrange(tree, { height: 6, width: 20 }), engine).content;
+
+          const drawn = renderToLines(make(), { colorLevel: 0, height: 6, width: 20 })
+            .join('')
+            .replaceAll(' ', '').length;
+
+          expect(counted).toBe(drawn);
+        }
+      );
+
+      it('should draw less than the word where the clip is in the way, so that the check is not vacuous', () => {
+        const drawn = (name: string) =>
+          renderToLines(trees[name](), { colorLevel: 0, height: 6, width: 20 })
+            .join('')
+            .replaceAll(' ', '').length;
+        expect(drawn('an absolute box whose containing block is outside the clip')).toBe(6);
+        expect(drawn('an absolute box outside the clip, placed beyond it')).toBe(0);
+        expect(drawn('a fixed box, whose containing block is the screen')).toBe(6);
+      });
     });
 
     it('should report what the leaves take, so that a change cannot hide by shrinking them', () => {
