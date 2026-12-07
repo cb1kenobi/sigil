@@ -2196,15 +2196,14 @@ function shareCross(
         continue;
       }
       item.crossSize = width;
-      item.minCrossSize = clampSize(
-        measured.minWidth ?? measured.width,
-        item.minCross,
-        item.maxCross
-      );
-      // what a column holds is as tall as it was flexed to, so only the rows a text
-      // gained from being narrower are added
+      // what a column holds is as tall as it was flexed to. A text that is taller for being
+      // narrower is as tall as the rows it needs, no less than it was flexed to (a grown
+      // item or a basis can already hold them) and no more than its own maximum
       if (!holdsWrappingColumn(item.node, cache) && measured.height > item.measured.height) {
-        item.mainSize += measured.height - item.measured.height;
+        item.mainSize = Math.max(
+          item.mainSize,
+          clampSize(measured.height, undefined, item.maxMain)
+        );
       }
     }
     // and a line is as wide as its widest item, which is more than its share where one

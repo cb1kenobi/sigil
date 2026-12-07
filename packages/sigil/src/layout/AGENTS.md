@@ -884,7 +884,10 @@ the entry it belongs to.
   give any is left alone and the column overflows, as it did. Every item wider than its
   line's new share is measured again at it (`a b cc` twice, in the room of four, is two
   wide and two wide, where it was three and three), and a text that is taller for being
-  narrower is as tall as it now is: its box grows by the rows it gained. That is the
+  narrower is as tall as it now is: its box is no shorter than the rows it needs, and no
+  taller than its own `max-height`, where flexing had not already given it them (a grown
+  text or a basis can hold them, and adding the difference on top of that was the first
+  version's defect, which the first review found). That is the
   choice the sweep disagrees with and is recorded as one below. Three things keep it from
   being worse than what it replaces. A declared width, a percentage included, is a floor
   for its line: the minimum leaves a percentage to follow the column down and here the
@@ -897,20 +900,20 @@ the entry it belongs to.
   sum over the lines' widths.
 
   **What it moved (SIG-971).** Against the base (`4c0c7596`) over the same 140,000
-  layouts by the shared measure: **2,866 differ, 1,606 better (13,975 cells fewer) and
-  1,260 worse (8,003 more), collisions 436,857 to 430,885 (net 5,972 cells)**, 1.3 to 1
-  by layout and 1.7 to 1 by cell. The leaf cells fell by 326,799 (1.4%), which is what
-  narrower lines are, not content lost. The layout time was +1.8% over the sweep, which
+  layouts by the shared measure: **2,758 differ, 1,634 better (14,301 cells fewer) and
+  1,124 worse (7,170 more), collisions 436,857 to 429,726 (net 7,131 cells)**, 1.5 to 1
+  by layout and 2.0 to 1 by cell. The leaf cells fell by 346,250 (1.5%), which is what
+  narrower lines are, not content lost. The layout time was +3.1% over the sweep (+1.8% in the first version), which
   is noise by the entry above's own reading of the corpus, and the allocation check
   (`stress-allocation.mjs`, node 26.14.0, 21 rounds) said no change beyond 40 KB for the
-  stress workload (+60 KB median, 17 of 21 rounds on its side: under the 19 needed, and
+  stress workload (+60 KB median, 16 of 21 rounds on its side: under the 19 needed, and
   the same script read +45 KB with the new function returning on its first line) and for
   the monitor (+1 KB).
 
   **The growing of a text's box is the decision to overrule, and it is where the worse
   layouts come from.** Without it (the box keeps the height it had and the rows past the
   bottom are lost) the same sweep over 35,000 layouts was 435 better and 195 worse, 2.2
-  to 1, against 392 and 311, 1.3 to 1, with it. It is kept because the rule this file
+  to 1, against 393 and 285, 1.4 to 1, with it. It is kept because the rule this file
   gives for `placeLine()` is that content that measures cannot be crushed below the height
   it wrapped to, and a plain column does the same -- its text overflows downwards when a
   parent squeezes the column. What it costs is the overflow past a wrapping column's bottom,
@@ -921,9 +924,15 @@ the entry it belongs to.
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that
   was the limit's test), the rows it gains, the proportional share twice, a held box beside
-  a text, an unstretched text, a percentage floor, lines that fit, and a room below the
-  minimum. Sabotaged by not calling `shareCross()` (fails eight of the nine), by not
-  growing the box (fails the rows), by taking `narrowestLine()` out of the floor (fails
+  a text, an unstretched text, a percentage floor, a grown text and a basis, a
+  `max-height`, lines that fit, and a room below the minimum. Two guards in
+  `shareCross()` have no test of their own -- an item that comes out wider keeps its width,
+  and a line is as wide as its widest item afterwards -- though removing either changes
+  fuzz layouts for the worse (142 and 568 of 21,000 in the review), because no
+  hand-written tree reaches them: a width that is not monotone in the room is what the
+  fuzzer is for. Sabotaged by not calling `shareCross()` (fails nine of the eleven), by adding the rows on top
+  of the box (fails the two for a grown text and a `max-height`), by not growing it at all
+  (fails the rows), by taking `narrowestLine()` out of the floor (fails
   the share where words are short, and the percentage) and by dropping the declared
   width from the floor (fails the percentage).
 

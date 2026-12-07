@@ -293,8 +293,53 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       expect(column?.children.map((child) => child.box.height)).toEqual([3, 3]);
     });
 
+    it('should not add rows to a text that was grown or given a basis that already holds them', () => {
+      // it needs three rows at two wide and had three or four: the rows are not counted
+      // twice, and the box after it stays where it was
+      const rows = (column: ReturnType<typeof box>) =>
+        placed(column, 7).column?.children.map((child) => [child.box.y, child.box.height]);
+
+      expect(
+        rows(
+          words(
+            { height: '6' },
+            text('a b cc', { 'flex-grow': '1' }),
+            box({ height: '3' }),
+            text('a b cc')
+          )
+        )
+      ).toEqual([
+        [0, 3],
+        [3, 3],
+        [0, 3],
+      ]);
+      expect(
+        rows(
+          words(
+            { height: '6' },
+            text('a b cc', { 'flex-basis': '4' }),
+            text('a b cc', { 'flex-basis': '4' })
+          )
+        )
+      ).toEqual([
+        [0, 4],
+        [0, 4],
+      ]);
+    });
+
+    it('should not grow a text past its own max-height', () => {
+      const column = words(
+        { height: '3' },
+        text('a b cc', { 'max-height': '2' }),
+        text('a b cc', { 'max-height': '2' })
+      );
+
+      expect(placed(column, 7).column?.children.map((child) => child.box.height)).toEqual([2, 2]);
+    });
+
     it('should give each line what it can give up in proportion, and no less than its minimum', () => {
-      // seven wide each at the room of ten, and three wide at the least: four from each
+      // seven wide each at the room of ten, and three wide at the least: each could give four,
+      // and four is what is over, so two come from each
       const long = [text('aaa bbb'), text('aaa bbb')];
       const { collisions, column } = placed(words({}, ...long), 13);
 
