@@ -99,3 +99,44 @@ describe('stress-allocation.mjs', () => {
     expect(result.stderr.trim()).toBe('--rounds takes a whole number above zero');
   });
 });
+
+describe('layout-measure.mjs --base-ref (SIG-943)', () => {
+  const root = resolve(scripts, '../../..');
+  const run = (...argv: string[]) =>
+    spawnSync(process.execPath, [join(scripts, 'layout-measure.mjs'), ...argv], {
+      encoding: 'utf8',
+    });
+
+  it('should name a ref that is no commit in one line, before making anything', () => {
+    const result = run('--base-ref', 'no-such-ref-for-sig-943');
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe(`no commit named "no-such-ref-for-sig-943" in ${root}`);
+    expect(result.stdout).toBe('');
+
+    const trees = spawnSync('git', ['-C', root, 'worktree', 'list', '--porcelain'], {
+      encoding: 'utf8',
+    });
+    expect(trees.stdout).not.toContain('sigil-base-');
+  });
+
+  it('should read --base-ref=value as it reads --base-ref value', () => {
+    const result = run('--base-ref=no-such-ref-for-sig-943');
+    expect(result.stderr.trim()).toContain('no commit named "no-such-ref-for-sig-943"');
+  });
+
+  it('should refuse an empty ref, and a base named beside one', () => {
+    const empty = run('--base-ref=');
+    expect(empty.status).toBe(1);
+    expect(empty.stderr.trim()).toBe('--base-ref needs a ref');
+
+    const both = run('--base-ref', 'main', 'one', 'two');
+    expect(both.status).toBe(1);
+    expect(both.stderr.trim()).toBe(
+      '--base-ref is the base, so name the head checkout alone, or none'
+    );
+  });
+
+  it('should say how to use it in the usage', () => {
+    expect(run('--help').stdout).toMatch(/--base-ref REF[\s\S]*removed/);
+  });
+});
