@@ -381,31 +381,37 @@ export async function initCommand(
   // rejecting it, so without this an `afterRun: 'nope'` would parse and then do
   // nothing at all, which is the property that parses and silently lies.
   //
-  // `subcommandLoaded` is the one it does **not** cover, and saying so is a
-  // review round's correction of a sentence here that claimed the list was
-  // every hook there is. That one is checked nowhere for a command, so
-  // `hooks: { subcommandLoaded: 'nope' }` parses, runs fine while nothing
-  // loads, and fails with a bare `hook is not a function` naming neither the
-  // hook nor the command the first time a subcommand does -- measured.
-  // Pre-existing and left alone: adding it changes when a different hook's
-  // declaration is refused, which is not a thing to take inside a ticket about
-  // this one. The schema side of all six is covered either way, because
-  // `parse()` walks `Object.entries(schema.hooks)` and is generic over the name
+  // `subcommandLoaded` is in the list too (SIG-916). It was the one the list
+  // left out, so `hooks: { subcommandLoaded: 'nope' }` parsed, ran fine while
+  // nothing loaded, and failed with a bare `hook is not a function` naming
+  // neither the hook nor the command the first time a subcommand did. The schema
+  // side of all six was covered either way, because `parse()` walks
+  // `Object.entries(schema.hooks)` and is generic over the name.
   //
   // The object itself is checked first, which is what the loop cannot do:
   // `hooks: 5` has no `afterRun` to read, so every hook came back `undefined`,
   // the answer for a command that declared none, and the whole declaration was
   // ignored without a word. Only a truthy one is refused, as the schema's own check
   // is: `hooks: cond && {...}` is `false` when it is off, and was always taken
-  // for no hooks
-  if (decl.hooks && typeof decl.hooks !== 'object') {
+  // for no hooks. An array is refused with it: it is an object, so it got past
+  // the check above, and none of its entries is a hook -- every hook is one
+  // function rather than a list, so an array is never what an author meant and
+  // `hooks: []` was as ignored as `hooks: 5` had been
+  if (decl.hooks && (typeof decl.hooks !== 'object' || Array.isArray(decl.hooks))) {
     throw diagnostic(
       TypeError,
       'SIGIL_DECLARATION_TYPE',
       'Expected command hooks to be an object of hook names and callbacks'
     );
   }
-  for (const name of ['afterRun', 'beforeError', 'help', 'init', 'parse'] as const) {
+  for (const name of [
+    'afterRun',
+    'beforeError',
+    'help',
+    'init',
+    'parse',
+    'subcommandLoaded',
+  ] as const) {
     const hook = decl.hooks?.[name];
     if (hook !== undefined && typeof hook !== 'function') {
       throw diagnostic(
