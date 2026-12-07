@@ -1295,19 +1295,25 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // would take back from SIG-891 what it gave. A column that fits keeps the sum
       // unless its basis is its content, below
       //
-      // and it is asked before anything below flexes these items, which it would leave narrowed
+      // and it is asked before anything below flexes these items, which it would leave narrowed.
+      // Held to the height of the column's one line, which `mainTotal` still is here: that is
+      // as tall as it is wherever nothing squeezes it, and a minimum above it is a height a
+      // parent that cannot shrink the column places it at over content that needs less (SIG-985)
       minMainTotal = Math.max(
         largest(items, axis, minimumMain),
-        squeezedMinimum(
-          ordered,
-          axis,
-          gapMain,
-          crossGap,
-          style.alignItems,
-          inner,
-          childContaining,
-          settled,
-          cache
+        Math.min(
+          mainTotal,
+          squeezedMinimum(
+            ordered,
+            axis,
+            gapMain,
+            crossGap,
+            style.alignItems,
+            inner,
+            childContaining,
+            settled,
+            cache
+          )
         )
       );
 

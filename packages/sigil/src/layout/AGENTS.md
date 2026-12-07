@@ -1061,7 +1061,7 @@ the entry it belongs to.
   five wide at its share needs four rows over a line of three -- and reported as it, a column
   nothing squeezes was drawn a blank row taller than its items, and a sibling that fitted was
   pushed past the screen (`should be no taller than its one line`, which fails without the
-  `Math.min`). The same overshoot exists in the wrapped branch, which this does not touch.
+  `Math.min`). The wrapped branch had the same overshoot, and SIG-985 holds it too (below).
   The corpus over SIG-977/978's head is **not evidence for the change**: 5 of 140,000
   layouts differ, 2 better and 3 worse, net 11 cells more colliding. Before the cap it was 12,
   9 and 3, net 101 fewer, and 112 of those 118 cells were one degenerate tree (a `height: 5`
@@ -1075,6 +1075,27 @@ the entry it belongs to.
   `and a column that fits one line at its room has one too (SIG-983)` in
   `test/layout/row-minimum.test.ts`, sabotaged by never asking (fails the first) and by
   asking every column (fails the held-in-a-box limit).
+
+  **The grown minimum of a column that breaks into several lines is held to its one line too
+  (SIG-985).** A text five wide at its share needs four rows over a line of three, and at a
+  screen one or two rows tall the column breaks into a line to an item at the room it is
+  offered, so its minimum was the four the texts need squeezed: more than the three it is at
+  every screen from three up, and a parent that cannot shrink it (a `flex-shrink: 0` sibling)
+  placed it four tall over content that needs three. The cap is `mainTotal` at the point the
+  minimum is asked, which is still the sum of the column's items as one line -- the same
+  number the one-line branch holds to. It is **not** the `mainTotal` the branch ends with, which
+  is held to the room: that is the lines at the room it was offered, and a minimum is for
+  exactly the room below it (the first version capped there and drew the `a b cc` column of
+  SIG-978 two or three tall and over what follows, failing four of that section's tests).
+  Pinned by `should be no taller than its one line, where the room it was offered breaks it
+  into several`, sabotaged by removing the `Math.min` (fails it alone). A fuzz of a
+  wrapping column of texts and boxes over a sibling that cannot shrink and one that can, at
+  screen heights one to fourteen (280,000 layouts, written for the ticket and not kept): 3,697
+  differ, none better or worse in collisions, and every one of them the column placed
+  shorter. The corpus of `layout-measure.mjs` against SIG-983/984's head differs in 17 of
+  140,000, all worse, by 78 cells in all; the two trees `--show` printed are columns of a
+  declared width of zero or one, which is the degenerate case the corpus has and not the
+  shape of this change, as it was for SIG-983.
 
   **What a wrapping column needs is not steady in the height it is given, and the minimum is
   not the last height that fails (SIG-984).** The minimum is the first height that holds what

@@ -685,6 +685,28 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         expect(collisions).toBe(0);
       });
 
+      it('should be no taller than its one line, where the room it was offered breaks it into several (SIG-985)', () => {
+        // a text that is five wide at its share needs four rows, over a line of three: at a
+        // screen one or two rows tall the column breaks into a line to an item, and its minimum
+        // was the four the texts need squeezed -- more than the three it is anywhere the room
+        // lets it be one line, so a parent that cannot shrink it placed it a blank row taller
+        const column = () =>
+          box(
+            { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+            text('lorem to b cc ddd'),
+            box({ height: '1', width: '3' })
+          );
+        for (const height of [1, 2, 3, 24]) {
+          const { collisions, result } = squeezed(height, 8, column());
+
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 3],
+            [3, 1],
+          ]);
+          expect(collisions).toBe(0);
+        }
+      });
+
       describe('and a column that fits one line at its room has one too (SIG-983)', () => {
         // the same column in a room it fits: six rows are its texts' one line each and the
         // two boxes, so it breaks into nothing at six and a sibling that can give up all of
