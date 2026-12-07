@@ -21,8 +21,14 @@
  * an exported function whose name is capitalized, which is the convention
  * `<Name>` already relies on, and a component added without joining this list
  * fails there and says which. `Fragment` is in it though nothing calls it.
+ *
+ * It is not `Object.freeze()`d, because a call is a statement a bundler keeps: the
+ * frozen form shipped as an expression of its own in every built app, `hello`
+ * included, where an array literal nothing reads is dropped. `readonly` is the
+ * type's word for it, and a consumer copies it (`[...COMPONENT_NAMES]`) to hand
+ * it on.
  */
-export const COMPONENT_NAMES: readonly string[] = Object.freeze([
+export const COMPONENT_NAMES: readonly string[] = [
   'Badge',
   'BarChart',
   'Button',
@@ -54,4 +60,4 @@ export const COMPONENT_NAMES: readonly string[] = Object.freeze([
   'TextField',
   'TreeListView',
   'Treemap',
-]);
+];

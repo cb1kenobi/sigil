@@ -4419,16 +4419,31 @@ other is refused with numbers.
   `COMPONENT_NAMES`, which `@ttylabs/sigil/renderer` publishes and
   `tsdown.config.ts` reads for the package as it ships, so there is one
   definition and `@ttylabs/cli` works out nothing. It is the renderer's subpath
-  and not a new one because the owner path is the renderer's, and the list is a
-  constant an app that does not read it never pays for. It is a written list held
+  and not a new one because the owner path is the renderer's, and it is a bare
+  array literal so that an app that does not read it does not carry it (an
+  `Object.freeze()` call was kept as a statement in every bundle, `hello`
+  included, and was removed). It is a written list held
   to `src/` by `test/component-names.test.ts` and not a scan, because a
   published package has no `src/`; a component added without joining it fails
   there and names itself. `keepNames` was refused for the reason
   `packages/sigil` records, and the cost of reserving measured on four examples
-  built with `--no-sourcemap`, before and after: `file-manager` 549,529 to
-  549,609 B (+0.015%), `dashboard` 524,449 to 524,599 (+0.029%), `editor`
-  552,003 to 552,145 (+0.026%), `log-browser` 481,332 to 481,399 (+0.014%), and
-  `hello`, which uses no component, identical. `owner-path-build.test.ts` builds
+  built with `--no-sourcemap`, before and after: `file-manager` 549,223 to
+  549,303 B (+0.015%), `dashboard` 524,143 to 524,293 (+0.029%), `editor`
+  551,697 to 551,839 (+0.026%), `log-browser` 481,026 to 481,093 (+0.014%), and
+  `hello`, which uses no component, identical.
+
+  **A limit, found by review round 1:** a reservation is by name and a bundle is
+  one scope, so an app's own top-level binding that shares a name with a framework
+  component (`examples/cloud-shell` declares its own `function Pane`) is
+  deconflicted by rolldown _before_ it minifies -- the framework's becomes `Pane$1`,
+  which is not reserved, and the app's keeps the name. The path then names the
+  app's component as written and the framework's by its minified name, the
+  reverse of what is wanted. Left, on purpose: fixing it means reserving the
+  deconflicted spellings or renaming on the app's side, both of which are a bundler
+  plugin over every module for a collision that costs a readable name in a path
+  nobody sees in a built app. `owner-path-build.test.ts` asks every framework name
+  of a build with no collision, so a regression in the reservation itself is
+  caught and this one is a recorded limit. `owner-path-build.test.ts` builds
   an app and reads the path out of the bundle; with the reservation dropped it
   fails with `in <gn> > <$> > effect`.
 

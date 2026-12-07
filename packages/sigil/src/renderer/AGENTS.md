@@ -2665,7 +2665,7 @@ looks like a choice and is a constraint.
   (under 0.03%) on four examples and nothing on one that uses no component. Names an
   app wrote are its own and are as written where its bundler keeps them, which
   `sigil build` does not -- and whether it should is recorded under "The build
-  minifies" in `packages/cli/AGENTS.md` (SIG-941). `test/dist-component-names.test.ts` imports the
+  keeps the framework's component names" in `packages/cli/AGENTS.md` (SIG-941). `test/dist-component-names.test.ts` imports the
   built entries, asks every component the source declares for its name, and
   builds an owner path through the built `For`; sabotaged with an empty
   `reserved`, both fail (`Badge is "h"`, and `<For>` not found in the path).

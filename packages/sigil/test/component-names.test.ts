@@ -47,8 +47,4 @@ describe('COMPONENT_NAMES', () => {
   it('should be sorted, so a merge conflict has one right answer', () => {
     expect([...COMPONENT_NAMES]).toEqual([...COMPONENT_NAMES].sort());
   });
-
-  it('should be frozen, because a bundler is handed the one list', () => {
-    expect(Object.isFrozen(COMPONENT_NAMES)).toBe(true);
-  });
 });

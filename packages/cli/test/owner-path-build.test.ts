@@ -41,17 +41,20 @@ describe('the owner path in a built app', () => {
   it('should name the framework component in what was built, not what the minifier called it', async () => {
     const ran = await spawnNode(built, app, ['path']);
 
+    // the app's own `Row` is the app's: it is minified, and a path says so (SIG-941,
+    // recorded in `packages/cli/AGENTS.md`). `[^>]+` is what lets that be a decision
+    // somebody reverses on purpose and not a thing this test trips over
     const line = ran.stdout.trimEnd();
     expect(line).toMatch(/^in <For> > <[^>]+> > effect$/);
+    expect(line).not.toContain('<Row>');
     expect(ran.code).toBe(0);
   });
 
-  // SIG-941 is recorded in `packages/cli/AGENTS.md`: the app's own components are the
-  // app's, so they are minified and a path in a built app says so. Held here so that
-  // a change to that is a decision somebody makes and not a thing that drifts
-  it("should minify the app's own component, which is the app's to keep or not", async () => {
-    const ran = await spawnNode(built, app, ['path']);
+  it('should keep every framework component name, which is the list and not one of it', async () => {
+    const ran = await spawnNode(built, app, ['names']);
 
-    expect(ran.stdout).not.toContain('<Row>');
+    // an empty list is every name right; a name the app cannot reach would be listed
+    expect(ran.stdout).toBe('[]\n');
+    expect(ran.code).toBe(0);
   });
 });
