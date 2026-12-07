@@ -986,9 +986,16 @@ the entry it belongs to.
   **The check is at the two entry points and never in the measure.** `checkSize()` is two or
   three comparisons per call, once per `layoutTree()` and once per `measureSubtree()`, which
   is a few of each per frame -- `measure()` and `layoutNode()` beneath are handed numbers the
-  engine made from whole ones and are not asked. No internal caller can reach it: `renderToString()`
-  floors its width and floors and raises its height to one, the renderer's backend sizes are
-  the terminal's, and the pane reads a box's own width. Measured with
+  engine made from whole ones and are not asked. The two callers that hand it a size that
+  was measured round it up first -- `layoutInto()` in `renderer/layout-pass.ts` and the growth
+  pass of `renderToLines()` -- because the engine does not make every number from whole ones: a
+  `raw` element's `measure` is the app's own and may answer half a row, which the callers passed
+  on unrounded and `layoutTree()` now refuses (found by review). A `NaN` from such a measure
+  reaches the error too, by the caller's name, where it was laid out as `NaN` before; it is the
+  app's bug and now says so. `renderToString()` given a non-finite width or height threw a bare
+  `Invalid array length` before and throws this now, which names `measureSubtree()` or
+  `layoutTree()` rather than the option the caller wrote -- not worse, and not a path worth a
+  second check. Otherwise the pane reads a box's own width and the renderer's backend sizes are the terminal's. Measured with
   `scripts/layout-measure.mjs --base-ref origin/sig-979-measure-height --seeds 20`, 14,000
   layouts: 0 differ in any cell, and the time was 1.85 s against 1.88 s (1.8%, which is the
   noise of one run; the layouts are the fuzzer's and include the `0x0` size).

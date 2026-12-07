@@ -441,7 +441,8 @@ function deepTreeError(error: unknown): unknown {
  * width it did not have.
  *
  * Asked once, by each entry point, and never by the measure beneath it: those are the
- * numbers the engine makes itself, from whole ones.
+ * numbers the engine makes itself, from whole ones. A caller that passes on a size it
+ * measured rounds it first, since a `raw` element's `measure` is the app's own.
  *
  * @param entry - The function that was called, for the message.
  * @param name - The argument that was wrong, for the message.

@@ -65,9 +65,13 @@ describe('measureSubtree() is given a size (SIG-981)', () => {
 
   it('should refuse before it measures, so a tree is not touched', () => {
     let asked = 0;
-    const counted = box({}, text('a'));
-    const measure = counted.measure;
-    counted.measure = measure && ((...args) => ((asked += 1), measure(...args)));
+    const leaf = text('a');
+    const measure = leaf.measure as NonNullable<typeof leaf.measure>;
+    leaf.measure = (...args) => ((asked += 1), measure(...args));
+    const counted = box({}, leaf);
+    measureSubtree(counted, 5);
+    expect(asked).toBeGreaterThan(0);
+    asked = 0;
     refused(() => measureSubtree(counted, -1));
     expect(asked).toBe(0);
   });

@@ -91,12 +91,16 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
     // is the screen's height -- two rows of content reserved twenty-three rows
     // of terminal. `measureSubtree()` is what a node would ask for if it could
     // have whatever it wanted, which is the question being asked here
+    // what a measure reports is rounded up to a whole cell before it is a size: a `raw` measure is the
+    // app's own and may answer half a row, which a canvas cannot have and `layoutTree()` refuses (SIG-981)
     const room = Math.max(1, terminal.height);
     // a canvas that follows its content is measured at the screen, since that is
     // the most it may have; one whose width is settled is measured at that
     const offered = autoWidth ? Math.max(1, terminal.width) : backend.width;
     const measured = measureSubtree(root, offered);
-    const width = autoWidth ? Math.min(offered, Math.max(1, measured.width)) : backend.width;
+    const width = autoWidth
+      ? Math.min(offered, Math.max(1, Math.ceil(measured.width)))
+      : backend.width;
 
     // and the height is asked again at the width the canvas is about to be,
     // because the two are not independent: content that fits in eighty columns
@@ -105,7 +109,9 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
     // reserve. One measure where the width did not move, since then the answer
     // above already is the answer
     const content = width === offered ? measured : measureSubtree(root, width);
-    const height = autoHeight ? Math.min(room, Math.max(1, content.height)) : backend.height;
+    const height = autoHeight
+      ? Math.min(room, Math.max(1, Math.ceil(content.height)))
+      : backend.height;
 
     if (width !== backend.width || height !== backend.height) {
       backend.resize(width, height);
@@ -125,7 +131,7 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
     // lines in the share it gets was one line in the room it was offered -- and
     // the canvas reserved one row, with the second line clipped off the bottom
     if (autoHeight) {
-      const used = Math.min(room, Math.max(1, arrangedExtent(result).height));
+      const used = Math.min(room, Math.max(1, Math.ceil(arrangedExtent(result).height)));
       if (used > backend.height) {
         backend.resize(backend.width, used);
         arrange(root, { height: backend.height, width: backend.width }, resized, shifted);
