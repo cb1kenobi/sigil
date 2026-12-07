@@ -56,7 +56,13 @@ import { type Node, parseSync } from 'oxc-parser';
  *   `this` inside a method of a module-level object are not followed.
  * - **A binding the function or one around it shadows.** A parameter or a local of
  *   the same name is the function's own, wherever in the function it is declared,
- *   and so is one the functions it is written inside declare.
+ *   and so is one the functions it is written inside declare. A `let` in a block,
+ *   a `static {}` block, a namespace or the name of a function expression is not
+ *   read as shadowing, so a module binding of the same name is reported there.
+ * - **A global.** `process.env.X = ...` is a write to a binding only where
+ *   `process` was imported.
+ * - **A write that is one expression.** `for (;;) { n++; await tick(); }` writes
+ *   once, textually, and is not found.
  *
  * Reading a file parses it, so the tree is what the tool sees and a comment or a
  * string that spells the shape is not mistaken for it.
@@ -237,7 +243,11 @@ function root(node: Anything | null | undefined): string | undefined {
         // `pending.get(key).add(x)`: the set a map keeps for a key is the map's
         const callee = at.callee.type === 'ChainExpression' ? at.callee.expression : at.callee;
 
-        if (callee.type !== 'MemberExpression' || !LOOKUPS.has(callee.property.name)) {
+        if (
+          callee.type !== 'MemberExpression' ||
+          callee.computed ||
+          !LOOKUPS.has(callee.property.name)
+        ) {
           return undefined;
         }
         at = callee.object;
@@ -269,20 +279,38 @@ interface Reading {
  * Reads one function's own body: where it waits and where it writes.
  *
  * @param fn - The function.
+ * Everything gets a place in the order it **happens**, which is not the order it
+ * is written in. An expression takes effect where it ends, and one that contains
+ * another (`x = await y`) after it, so a tie in the end is broken by the earlier
+ * start. A callback handed to `.then()` and the rest runs after everything the
+ * function does before it returns, so what is inside one is placed past the end
+ * of the source, and the `.then()` that is its wait is placed just before it. A
+ * `.then()` is therefore a wait only for the callback's own writes and never for
+ * the code that follows it.
+ *
+ * @param fn - The function.
  * @param mine - The module-level bindings it does not shadow.
- * @returns The offsets of both, in source order.
+ * @param size - The length of the source.
+ * @returns The places of both, in the order they happen.
  */
-function read(fn: Anything, mine: ReadonlySet<string>): Reading {
+function read(fn: Anything, mine: ReadonlySet<string>, size: number): Reading {
   const waits: { at: number; start: number }[] = [];
   const writes: { name: string; at: number; start: number }[] = [];
   // the callbacks handed to `.then()` and the rest, which run after the wait
   const callbacks = new Set<unknown>();
+  const spans: [number, number][] = [];
+  const later = size + 2;
+
+  const place = (node: Anything, at: number): number =>
+    at +
+    (size - node.start) / (size + 1) +
+    (spans.some(([a, b]) => node.start >= a && node.end <= b) ? later : 0);
 
   const wrote = (target: Anything | null | undefined, node: Anything): void => {
     const name = root(target);
 
     if (name !== undefined && mine.has(name)) {
-      writes.push({ at: node.end, name, start: node.start });
+      writes.push({ at: place(node, node.end), name, start: node.start });
     }
   };
 
@@ -300,16 +328,16 @@ function read(fn: Anything, mine: ReadonlySet<string>): Reading {
     switch (node.type) {
       case 'AwaitExpression':
       case 'YieldExpression':
-        waits.push({ at: node.end, start: node.start });
+        waits.push({ at: place(node, node.end), start: node.start });
         break;
       case 'VariableDeclaration':
         if (node.kind === 'await using') {
-          waits.push({ at: node.end, start: node.start });
+          waits.push({ at: place(node, node.end), start: node.start });
         }
         break;
       case 'ForOfStatement':
         if (node.await) {
-          waits.push({ at: node.start, start: node.start });
+          waits.push({ at: place(node, node.start), start: node.start });
         }
         break;
       case 'AssignmentExpression':
@@ -334,9 +362,10 @@ function read(fn: Anything, mine: ReadonlySet<string>): Reading {
             wrote(callee.object, node);
           }
           if (SETTLES.has(method)) {
-            waits.push({ at: callee.property.start, start: callee.property.start });
+            waits.push({ at: later, start: callee.property.start });
             for (const arg of node.arguments) {
               callbacks.add(arg);
+              spans.push([arg.start, arg.end]);
             }
           }
         }
@@ -440,7 +469,7 @@ export function latchesAcrossAwait(file: string, source: string): Latch[] {
       continue;
     }
 
-    const { waits, writes } = read(node, mine);
+    const { waits, writes } = read(node, mine, source.length);
     const reported = new Set<string>();
 
     for (const first of writes) {

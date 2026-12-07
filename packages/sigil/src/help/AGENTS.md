@@ -207,8 +207,11 @@ the entry it belongs to.
   assignment, an update, a `delete` or a call of `add`, `set`, `delete`, `clear`,
   `push`, `pop`, `shift`, `unshift` or `splice` on it or through it; a wait is an
   `await`, a `for await`, a `yield`, or `.then()`, `.catch()` or `.finally()`,
-  whose callback's writes count as coming after, and a write is where its
-  expression ends, so `cache = await load()` is after the wait. Measured as of SIG-964, over 975
+  whose callback's writes count as coming after everything the function does
+  before it returns (so `inflight.set(k, p.finally(() => inflight.delete(k)))` is
+  found, the release being inside the write that takes it). An expression takes
+  effect where it ends and one holding another after it, so `cache = await
+  load()` writes after the wait. Measured as of SIG-964, over 975
   files: it finds SIG-915's code as it stood at `82c56d8a^`
   (`rendering.add(cmd)` at line 712, `rendering.delete(cmd)` at 724), and in the
   tree it finds exactly three, each in an `ALLOWED` list with a reason, keyed by
@@ -237,8 +240,9 @@ the entry it belongs to.
   a second caller of another instance is untouched. Not seen either: a latch
   taken and released by `acquire()` and `release()`, one released by a named
   function, a timer, a listener or a `new Promise()` executor, one written by a
-  destructuring assignment, a computed call or an alias, and `this` inside a
-  method of a module-level object. A binding the function, or one it is written
+  destructuring assignment, a computed call or an alias, a write through a global
+  such as `process.env`, and `this` inside a method of a module-level object. A
+  `let` in a block, a `static {}` block or a namespace does not shadow either. A binding the function, or one it is written
   inside, declares is its own. The scope and the unseen spellings are pinned as
   limits in the same file, so that widening one is a decision.
 

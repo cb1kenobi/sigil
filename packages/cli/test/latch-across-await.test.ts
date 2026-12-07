@@ -371,7 +371,7 @@ describe('what counts as a latch held across an await', () => {
 
   it('should not find a binding that is not module-level, which is a limit and is the intent', () => {
     // per instance and per call, which is what a guard should be; widened to every
-    // enclosing scope the check found 57 in this tree, and none was a guard
+    // enclosing scope the check found dozens in this tree, and none was module-level
     expect(
       find(`
         function createRepl() {
@@ -518,6 +518,75 @@ describe('what counts as a latch held across an await', () => {
           busy = true;
           await using handle = open();
           busy = false;
+        }
+      `)
+    ).toHaveLength(1);
+  });
+
+  it('should find a release written inside the write that takes the latch', () => {
+    // the in-flight dedupe: the callback runs last though it ends first
+    for (const body of [
+      'inflight.set(key, work().finally(() => { inflight.delete(key); }))',
+      'inflight.set(key, work().then(use, (e) => { inflight.delete(key); throw e; }))',
+    ]) {
+      expect(
+        find(`
+          const inflight = new Map();
+          function get(key) { ${body}; }
+        `).map((each) => each.binding),
+        body
+      ).toEqual(['inflight']);
+    }
+    expect(
+      find(`
+        let running;
+        function run() { running = work().finally(() => { running = undefined; }); }
+        let runtime;
+        function load() { runtime ??= import('x').catch((e) => { runtime = undefined; throw e; }); }
+      `)
+    ).toHaveLength(2);
+  });
+
+  it('should order an expression that contains another after it', () => {
+    // `x = await y` writes after the wait it holds, and a write in the argument of
+    // an await is before it, though both end at the same place
+    expect(
+      find(`
+        let busy = false;
+        async function a() { busy = true; busy = await finish(); }
+        let n = 0;
+        async function b() { n = 0; n += await load(); }
+        function* c() { busy = true; busy = yield 2; }
+      `)
+    ).toHaveLength(3);
+    expect(
+      find(`
+        const store = new Map();
+        async function a() { await store.set(1, 1); store.delete(1); }
+        let n = 0;
+        async function b() { await n++; n--; }
+      `)
+    ).toHaveLength(2);
+  });
+
+  it('should not take a callback that is only registered as a wait for the code after it', () => {
+    expect(
+      find(`
+        let busy = false;
+        function run() { busy = true; work().then(noop); busy = false; }
+      `)
+    ).toEqual([]);
+  });
+
+  it("should read a sibling function's names as nobody's but its own", () => {
+    // `a` declares `busy` and has nothing to do with what is written in the function
+    // returned beside it
+    expect(
+      find(`
+        let busy = false;
+        function outer() {
+          function a() { let busy = 1; return busy; }
+          return async () => { busy = true; await work(); busy = false; };
         }
       `)
     ).toHaveLength(1);
