@@ -1,3 +1,4 @@
+import { main } from '../../src/index.js';
 import { initOption } from '../../src/parser/option/init-option.js';
 import { parse } from '../../src/parser/parse.js';
 import {
@@ -1038,6 +1039,207 @@ describe('hooks', () => {
           },
         })
       ).rejects.toThrow('the parent blew up');
+    });
+  });
+
+  // SIG-938: an error that leaves a nested main() was reported to the same hook
+  // again by the call around it, so a schema's telemetry saw one failure twice
+  describe('beforeError through a nested main()', () => {
+    const rethrow = { errorHandler: false } as const;
+
+    /** What a nested call can fail with, by the argv that provokes it. */
+    const failures = {
+      'a nested parse failure': { argv: ['build'], message: 'Missing required options: --target' },
+      'a nested run() throw': { argv: ['boom'], message: 'boom' },
+    };
+
+    /** A schema whose `build` fails to parse and whose `boom` throws from `run()`. */
+    function failer(hooks: { beforeError: BeforeErrorHook }, throws: unknown = new Error('boom')) {
+      return {
+        commands: {
+          boom: {
+            run() {
+              throw throws;
+            },
+          },
+          build: { options: { '--target <name>': 'Where to build to' } },
+        },
+        hooks,
+      };
+    }
+
+    /** Runs a `go` command, with `hooks` on the app around it, and returns what escaped. */
+    async function runGo(
+      go: (state: ParseState) => unknown,
+      hooks?: { beforeError: BeforeErrorHook }
+    ): Promise<unknown> {
+      try {
+        await main({
+          argv: ['go'],
+          schema: { commands: { go: { run: go } }, hooks },
+          settings: rethrow,
+        });
+      } catch (err) {
+        return err;
+      }
+      throw new Error('Expected main() to throw');
+    }
+
+    /** The app around calls itself: one schema, one hook, and a nested call that fails. */
+    async function runSelf(argv: string[], wrap: (nested: () => Promise<unknown>) => unknown) {
+      const calls: unknown[] = [];
+      const schema: any = failer({ beforeError: (e) => void calls.push(e) });
+
+      schema.commands.go = {
+        run: (state: ParseState) =>
+          wrap(() => main({ argv, schema: state.schema, settings: rethrow })),
+      };
+
+      let escaped: unknown;
+      try {
+        await main({ argv: ['go'], schema, settings: rethrow });
+      } catch (err) {
+        escaped = err;
+      }
+
+      return { calls, escaped };
+    }
+
+    for (const [label, { argv, message }] of Object.entries(failures)) {
+      describe(label, () => {
+        it('should fire the hook once when the error escapes', async () => {
+          const { calls, escaped } = await runSelf(argv, (nested) => nested());
+
+          expect((escaped as Error).message).toBe(message);
+          expect(calls).toEqual([escaped]);
+        });
+
+        it('should fire the hook once when the call around it catches and handles it', async () => {
+          const { calls, escaped } = await runSelf(argv, (nested) => nested().catch(() => {}));
+
+          expect(escaped).toBeUndefined();
+          expect(calls).toHaveLength(1);
+        });
+
+        it('should fire the hook once per error when the call around it throws its own', async () => {
+          const { calls, escaped } = await runSelf(argv, (nested) =>
+            nested().catch((cause) => {
+              throw new Error('step failed', { cause });
+            })
+          );
+
+          expect(calls).toHaveLength(2);
+          expect((calls[0] as Error).message).toBe(message);
+          expect(calls[1]).toBe(escaped);
+          expect((escaped as Error).message).toBe('step failed');
+        });
+
+        it("should still fire a different schema's hook for the same error", async () => {
+          const calls: string[] = [];
+          const seen: unknown[] = [];
+          const inner = failer({
+            beforeError: (e) => {
+              calls.push('inner');
+              seen.push(e);
+            },
+          });
+
+          const err = await runGo(() => main({ argv, schema: inner, settings: rethrow }), {
+            beforeError: (e) => {
+              calls.push('outer');
+              seen.push(e);
+            },
+          });
+
+          expect(calls).toEqual(['inner', 'outer']);
+          expect(seen).toEqual([err, err]);
+        });
+
+        it("should hand a different schema's hook the replacement, once", async () => {
+          const calls: string[] = [];
+          const replacement = new Error('nicer');
+          const inner = failer({
+            beforeError: () => {
+              calls.push('inner');
+              return replacement;
+            },
+          });
+
+          const err = await runGo(() => main({ argv, schema: inner, settings: rethrow }), {
+            beforeError: (e) => void calls.push(`outer:${(e as Error).message}`),
+          });
+
+          expect(err).toBe(replacement);
+          expect(calls).toEqual(['inner', 'outer:nicer']);
+        });
+
+        it('should not fire the hook that made a replacement on it again', async () => {
+          const calls: unknown[] = [];
+          const replacement = new Error('nicer');
+          const schema: any = failer({
+            beforeError: (e) => {
+              calls.push(e);
+              return e === replacement ? undefined : replacement;
+            },
+          });
+
+          schema.commands.go = {
+            run: (state: ParseState) => main({ argv, schema: state.schema, settings: rethrow }),
+          };
+
+          const err = await main({ argv: ['go'], schema, settings: rethrow }).catch((e) => e);
+
+          expect(err).toBe(replacement);
+          expect(calls).toHaveLength(1);
+        });
+      });
+    }
+
+    it('should fire a hook again for an error object a separate call throws again', async () => {
+      // not nested: a singleton thrown from two runs is two failures
+      const shared = new Error('always this one');
+      const calls: unknown[] = [];
+      const schema = failer({ beforeError: (e) => void calls.push(e) }, shared);
+
+      await main({ argv: ['boom'], schema, settings: rethrow }).catch(() => {});
+      await main({ argv: ['boom'], schema, settings: rethrow }).catch(() => {});
+
+      expect(calls).toEqual([shared, shared]);
+    });
+
+    it('should record a frozen error', async () => {
+      const frozen = Object.freeze(new Error('frozen'));
+      const calls: unknown[] = [];
+      const inner = failer({ beforeError: (e) => void calls.push(e) }, frozen);
+
+      const err = await runGo(() => main({ argv: ['boom'], schema: inner, settings: rethrow }), {
+        beforeError: (e) => void calls.push(e),
+      });
+
+      expect(err).toBe(frozen);
+      expect(calls).toEqual([frozen, frozen]);
+    });
+
+    it('should skip a hook the nested call shares with the outer one, on a frozen error', async () => {
+      const frozen = Object.freeze(new Error('frozen'));
+      const calls: unknown[] = [];
+      const hooks = { beforeError: (e: unknown) => void calls.push(e) };
+      const inner = failer(hooks, frozen);
+
+      await runGo(() => main({ argv: ['boom'], schema: inner, settings: rethrow }), hooks);
+
+      expect(calls).toEqual([frozen]);
+    });
+
+    it('should fire again for a thrown primitive, which has no identity to record on', async () => {
+      const calls: unknown[] = [];
+      const hooks = { beforeError: (e: unknown) => void calls.push(e) };
+      const inner = failer(hooks, 'just a string');
+
+      await runGo(() => main({ argv: ['boom'], schema: inner, settings: rethrow }), hooks);
+
+      // the documented limit, pinned so that it is a decision rather than a drift
+      expect(calls).toEqual(['just a string', 'just a string']);
     });
   });
 });
