@@ -1440,10 +1440,14 @@ the entry it belongs to.
   (`Pe()` in `renderer-*.mjs`), where `__mk(k)` builds an array of `k` objects `{ i }` of
   40.4 bytes each and the global keeps it, so the engine cannot drop it. Sizes of 20, 40,
   60, 100, 150, 200 and 400 KB and a control with no patch, each at 9 and at 21 rounds, run
-  with the script as it stands and no flags, repeats outermost so the sizes took turns:
-  three comparisons each, and six for 40, 60 and 100 KB and the control. That is 72
-  comparisons on node 26.10. The load average (one minute) was 4 to 84 across them, and
-  highest in the first of them, so the small sizes are not the quiet ones.
+  with the script as it stands (`--rounds` only), repeats outermost so the sizes took
+  turns: three comparisons each, and six for 40, 60 and 100 KB and the control. That is 72
+  comparisons on node 26.10, in three batches that were each interleaved and were not
+  interleaved with one another: 40, 60, 100 KB and the control for three repeats, then
+  150, 200 and 400 KB for three, then 40, 60, 100 KB and the control for three more. The
+  load average (one minute) was 4 to 84 across them, highest in the first batch and 4 to
+  18 in the second, so the three large sizes were never beside the control and ran in the
+  quiet. Nothing in the control's medians moves with the load.
 
   **The amount was checked three ways, because the number the patch is for is the one
   the script's own counter gives least precisely.** (1) The function ran 332 times in a
@@ -1453,8 +1457,9 @@ the entry it belongs to.
   and +93 KB** (standard errors 7 to 14) for 20, 40, 60 and 100, and +142, +185 and
   +393 KB (8 to 11) for 150, 200 and 400, against +2 KB (9) for the control. A window
   around the one call was no use: `total_allocated_bytes` moves in steps of an allocation
-  buffer, and a window around an empty call read 130 KB. It is a counter for a frame of
-  8 MB and not for a call.
+  buffer, and a window around an empty call read 126 to 130 KB. It is a counter for a
+  frame of 8 MB and not for a call. (The 40.4 is for a run of hundreds; at 3,000 objects
+  one reading was 43.6, for the same reason, and it does not touch the sizes used.)
 
   | added  | 9 rounds: medians, KB (threshold 60) | changed | 21 rounds: medians, KB (threshold 40) | changed |
   | ------ | ------------------------------------ | ------- | ------------------------------------- | ------- |
@@ -1477,31 +1482,37 @@ the entry it belongs to.
     beyond 40 KB" is therefore a statement about what the same commit reads as and **not
     about what the check can see** -- which is what SIG-928 wrote in words, and the line
     the script prints reads as the other thing. A change of SIG-921's 50 KB, or of
-    anything under 100 KB, is not one this check will find.
-  - **More rounds did not help, and at 60 KB did worse, because the sign rule is what
-    stops it.** At 21 rounds the median reached the 40 KB threshold in 5 of 6 at 60 KB
+    anything under 100 KB, is not one this check will reliably find.
+  - **More rounds did not help here, and at 60 KB did worse (0 of 6 against 3 of 6, which
+    six runs do not make a property), because the sign rule is what stops it.** At 21 rounds the median reached the 40 KB threshold in 5 of 6 at 60 KB
     and 6 of 6 at 100 KB, and the 19 of 21 rounds on its side came up in none of the six
     and two of the six. For the same commit the rounds on the median's side were 11 to
     16 of 21, so 19 is well clear of the noise and also of a real 60 KB: one round's
     difference has a standard deviation of about 50 KB (39 to 53 at every size), and 60
-    KB is 1.2 of them.
+    KB is 1.2 of them, 0.9 of them at the 45 KB the median read, so a round is on the
+    right side only about four times in five and 19 of 21 is not often reached.
   - **The median read short of what was added, between 40 and 100 KB.** Pooled over every
     round: 25, 28, 45 and 70 KB for 20, 40, 60 and 100 (standard errors 4 to 5), against
     157, 204 and 408 for 150, 200 and 400. The mean frame was right (above), so what was
     added is, and the median of 300 frames under-reads a small constant by 10 to 30 KB. It
-    was not explained; the 12-pair runs show it too, with medians of +19, +33, +48 and +91
-    against means of +21, +42, +67 and +93.
+    was not explained. The 12-pair runs show it at 60 KB and not at 100: medians of +19, +33, +48 and +91
+    against means of +21, +42, +67 and +93, and only the 60 KB gap (19, standard error 6)
+    is clear of its error, so the under-read rests on the pooled rounds.
   - **SIG-924 and SIG-929 are not refuted and are not confirmed either.** Each folded
     the caches and read a difference of a few tens of KB at most, which is below
-    anything this table finds; "no change beyond what the check can see" was true of both
-    and says nothing about a saving of 30 KB. They were not kept for other reasons.
+    anything this table finds: "the 60 KB the check can see" and "the 40 KB the check
+    can see", in those two entries and in SIG-925's "`--rounds 21` is the way to look
+    closer", name the threshold, which was never what the check sees. Both results say
+    nothing about a saving of 30 KB. They were not kept for other reasons.
 
   Nothing in the script changed, and either of these moves what the check promises every
   change, so they are for the reader of the PR. At 21 rounds the sign rule could ask for
-  15 of 21 (an even split reaches it 4% of the time) in place of 19. By this table that
-  finds 100 KB 6 of 6, 60 KB 5 of 6 and 40 KB 3 of 6 and leaves the control at 0 of 6,
-  since its medians never reached 40 KB. It is fitted to the same comparisons, so it
-  wants a second set before it is trusted. The other is the line the script prints,
+  16 of 21 in place of 19: an even split reaches 16 of 21 on one side or the other 2.7% of
+  the time, which is what 8 of 9 asks (3.9%) and 15 would not (7.8%). By this table that
+  finds 100 KB 6 of 6, 60 KB 4 of 6 and 40 KB 3 of 6 and leaves the control at 0 of 6,
+  since its medians never reached 40 KB. That is the 40 KB doing the protecting, since the
+  control reached 16 of 21 once and SIG-928 saw 18. It is fitted to the same comparisons,
+  so it wants a second set before it is trusted. The other is the line the script prints,
   `no change beyond 40 KB`, which could say what was measured -- a threshold and a sign
   rule -- and not that nothing larger is there.
 
