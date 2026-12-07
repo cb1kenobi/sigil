@@ -115,6 +115,36 @@ the entry it belongs to.
   is handed the state, which is all `resolveHelp()` needs, so it is an easy
   mistake and a stack overflow is a poor way to find it. What such a hook wants
   is `Command.help`, which is handed the generated screen.
+
+  **It is refused per call, not per command (SIG-915).** The guard was a
+  module-level `WeakSet` of commands, which says "a hook for this command is
+  running somewhere": while an async hook waited, a second and unrelated render
+  of the same command was refused and the error blamed a hook that had done
+  nothing. Recursion is a hook asking for the render it is part of, which is a
+  question about the async context the ask is made from, so each running hook is
+  a frame in an `AsyncLocalStorage` and `resolveHelp()` refuses only when a live
+  frame for the same command is among the ancestors of the call. A token passed
+  down was refused: the hook is handed `state`, and the ask arrives as
+  `resolveHelp(state)` with nothing of ours on it, and keying by the state object
+  would still refuse two concurrent renders of one state. A frame is marked dead
+  when its hook settles, so a call that captured the context and runs after the
+  hook has returned is a fresh render. A loop through two commands' hooks is
+  still one chain and is refused. `help.mjs` now
+  imports `node:async_hooks`, which a built-in node has loaded before any user
+  code runs; its graph already held `node:console`, `node:stream` and `node:path`
+  (through the debug logger and the program-name helper), and nothing holds `help` to a browser-safe
+  graph the way `suggest` is held (measured as of SIG-915).
+
+  **The limit is the context's.** A re-entry that crosses a boundary which loses
+  the async context -- a hook handing its `resolveHelp()` to a queue drained by a
+  timer or listener created outside the hook -- is not seen as the hook's and is
+  not refused; it renders again, and a hook doing that on every render loops
+  asynchronously rather than overflowing. The old per-command set caught that and
+  also refused every honest concurrent render, which is the defect. It is the same
+  limit `run-output.ts` records for its slot ("a `main()` started from a listener
+  created outside the outer call inherits nothing"), and it is accepted rather
+  than closed with a second mechanism.
+
 - **A string `Command.help` builds no screen and fires no hook.** It replaces
   the screen outright, so a command that writes its own help cannot be stopped
   by a hook failing on the way to not using the generated one.
