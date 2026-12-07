@@ -8416,7 +8416,10 @@ there for a component you write yourself too:
   rolldown, tsdown and the like) and those names survive minification at a cost of
   under 0.03% of a built app. `sigil build` does it for you. A top-level binding of your
   own with one of these names (a `function Pane` beside the framework's) makes the
-  bundler rename one of the two, and it is the framework's that gets the new name.
+  bundler rename one of the two to `Pane$1`, which is not on the list. `sigil build`
+  writes the name back on that declaration with `Object.defineProperty(Pane$1, 'name',
+  { value: 'Pane' })` after the bundler's rename and before the minifier's; a build of
+  your own has to do the same, in a `renderChunk` step, to keep it.
 - `handOver(handler, error, what, slot?)`, from `@ttylabs/sigil/renderer`, gives an error
   to a handler and never lets the handler's own throw out: one that throws is
   skipped, and what it was given and what it threw are written to stderr, each

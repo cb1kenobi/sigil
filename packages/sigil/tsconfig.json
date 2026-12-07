@@ -3,6 +3,6 @@
   "compilerOptions": {
     "outDir": "./dist"
   },
-  "include": ["./benchmark", "./src", "./test", "./vitest.config.ts"],
+  "include": ["./benchmark", "./src", "./test", "./vitest.config.ts", "./tsdown.config.ts"],
   "exclude": ["./test/parser/fixtures", "./test/template/jsx-types.tsx"]
 }

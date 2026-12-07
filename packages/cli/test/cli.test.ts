@@ -1070,6 +1070,57 @@ describe('@ttylabs/cli', () => {
   });
 
   /**
+   * Whether anything type-checks a package's build config (SIG-958).
+   *
+   * `tsdown.config.ts` was in no tsconfig's `include`, so `pnpm check` never
+   * read it: a type error in a config, and the `@ts-expect-error` SIG-940 put on
+   * its one `.ts` import, were both unchecked -- the directive would have gone on
+   * silently after the error it expects went away. Every config is in its
+   * package's `tsconfig.json` now, which is the file the `type-check` script runs
+   * and the file that task hashes, so an edit to one re-runs the check.
+   *
+   * Read off `packages/` for the reason `the root build filter` is: a sixth
+   * package with a config joins this check or fails it. The tsconfig is read as
+   * text, because it is JSONC and a comment in it is legal.
+   */
+  describe('the build configs', () => {
+    const packagesDir = resolve(root, '..');
+    const configured = readdirSync(packagesDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => resolve(packagesDir, entry.name))
+      .filter((dir) => existsSync(join(dir, 'tsdown.config.ts')));
+
+    it('should find the packages that have one, which is not none', () => {
+      // otherwise the loop below is a loop over nothing and passes
+      expect(configured.map((dir) => basename(dir)).toSorted()).toStrictEqual([
+        'config-xml',
+        'config-yaml',
+        'mcp',
+        'screenshot',
+        'sigil',
+      ]);
+    });
+
+    it('should type-check every tsdown config with its package', () => {
+      for (const dir of configured) {
+        const tsconfig = readFileSync(join(dir, 'tsconfig.json'), 'utf-8');
+
+        expect(tsconfig, basename(dir)).toMatch(/"include"\s*:\s*\[[^\]]*"\.\/tsdown\.config\.ts"/);
+      }
+    });
+
+    it('should hash the config and the tsconfig into the type-check', () => {
+      const turbo = JSON.parse(readFileSync(resolve(root, '../../turbo.json'), 'utf-8')) as {
+        tasks: Record<string, { inputs?: string[] }>;
+      };
+
+      expect(turbo.tasks['type-check']?.inputs).toStrictEqual(
+        expect.arrayContaining(['tsdown.config.ts', 'tsconfig*.json'])
+      );
+    });
+  });
+
+  /**
    * What `turbo run build` actually hashes, read off turbo rather than inferred
    * from `turbo.json`.
    *
