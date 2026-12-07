@@ -793,8 +793,9 @@ hook fires **once per error**, however many `main()` calls the error leaves
 through: an error that escapes a nested `main()` is not reported to the same hook
 again by the call around it, but still reaches the hooks of a _different_ schema.
 Catching and throwing your own error is a new error, so it is reported again, once.
-The record is kept per error object and per run, so a thrown string is the one
-value reported twice.
+"The same hook" is the same _function_ and "the same error" the same _object_: a
+schema that builds fresh hook functions for each call, and a thrown string, number
+or other non-object, are reported again.
 
 **A nested `main()` gives the locale back.** It loads its own schema's catalog
 and renders in it, and when it returns -- normally, through a handled error or

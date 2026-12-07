@@ -741,9 +741,8 @@ the one call site is inside `main()`.
   written down because a reviewer would otherwise report it as a defect.
 
 - **A nested `main()` fires it once per command rather than twice for one, and
-  that is why it does not have `beforeError`'s recorded bug.** That one is **one
-  error reported twice**, because `main()` records `hooksFired` only for its own
-  `parse()`; this is **two commands each reported once**, which is what `afterRun`
+  that is why it never had `beforeError`'s old bug.** That one was **one
+  error reported twice** and is fixed (SIG-938, below); this is **two commands each reported once**, which is what `afterRun`
   means -- the inner step finished and so did the command that ran it, and a
   telemetry hook wants both. Measured: a schema hook over a `build` that nests a
   `clean` sees `clean:ok` then `build:ok`. Where the inner call rethrows, the
@@ -3614,6 +3613,18 @@ choice below is one that could have gone another way.
   to key on, and wrapping it would change what the app threw. `throw 'text'` is
   already outside what the error rules cover, and the limit is pinned in
   `hooks.test.ts` so it is a decision and not a drift.
+- **The limits, each measured by the review.** Identity is the only test, so a
+  schema factory that builds fresh hook closures per `main()` fires again, and so
+  does a hook wrapped anew on each parse; `runCommand()` in `@ttylabs/sigil/testing`
+  wraps `beforeError` in a new function per call, so a nested `main()` given the
+  **imported** schema rather than `state.schema` reports twice under it and once in
+  production (the README's own pattern, `state.schema`, reports once under both).
+  Two top-level calls that overlap are read as nested by `nested-call.ts`, so one
+  error object thrown by both, and recorded by whichever finished first, can lose
+  the other's report -- the price that file already documents. And once an error
+  has been reported it stays reported inside the call: an outer command that
+  fails on its own with the very object a nested step already reported fires
+  nothing, since "once per error" is the rule and an error is an object.
 - **`hooksFired` stays.** It is what stops `handleError()` firing for a primitive
   `parse()` already reported, which the record cannot say.
 - **A `parse()` called directly, outside any `main()`, records with no call**, and a

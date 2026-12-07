@@ -95,7 +95,7 @@ function alreadyFired(err: unknown): Set<BeforeErrorHook> {
  * the user needs, and a broken hook must not take its place.
  *
  * Each hook fires **once per error**, however many `main()` calls the error
- * leaves through: the hooks that fired are recorded on it, including on a
+ * leaves through: the hooks that fired are recorded on it and on every
  * replacement a hook made, and a call around a nested one skips them while still
  * firing its own schema's. A hook that threw counts as having fired.
  *
@@ -111,6 +111,9 @@ export async function fireBeforeError(
 ): Promise<unknown> {
   let current = err;
   const done = alreadyFired(err);
+  // every error this call held, the original and each replacement, so a caller
+  // that unwraps a `cause` and rethrows the original is recognised too
+  const held = [err];
 
   for (const hook of collectHooks('beforeError', state, schema)) {
     if (done.has(hook)) {
@@ -131,13 +134,16 @@ export async function fireBeforeError(
 
     if (result !== undefined && result !== current) {
       current = result;
+      held.push(current);
       // the replacement has to carry the state too, otherwise swapping the
       // error out costs the renderer its usage line
       attachState(current, state);
     }
   }
 
-  record(current, done);
+  for (const error of held) {
+    record(error, done);
+  }
 
   return current;
 }

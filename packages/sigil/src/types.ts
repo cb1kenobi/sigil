@@ -1283,6 +1283,9 @@ export interface Schema {
  * value the error from there on. A hook that throws is logged under
  * `DEBUG=sigil:error` and skipped, leaving the error it was given in flight.
  *
+ * A hook fires once per error, however many nested `main()` calls the error
+ * leaves through, as long as it is an object and the hook is the same function.
+ *
  * Neither argument can be narrower than this: anything at all can be thrown,
  * and an error raised before there was a parse state -- an invalid schema, an
  * option format that will not parse -- arrives without one.

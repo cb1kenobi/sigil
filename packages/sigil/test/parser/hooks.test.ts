@@ -1207,7 +1207,7 @@ describe('hooks', () => {
       expect(calls).toEqual([shared, shared]);
     });
 
-    it('should record a frozen error', async () => {
+    it("should fire both schemas' hooks for a frozen error", async () => {
       const frozen = Object.freeze(new Error('frozen'));
       const calls: unknown[] = [];
       const inner = failer({ beforeError: (e) => void calls.push(e) }, frozen);
@@ -1229,6 +1229,59 @@ describe('hooks', () => {
       await runGo(() => main({ argv: ['boom'], schema: inner, settings: rethrow }), hooks);
 
       expect(calls).toEqual([frozen]);
+    });
+
+    it('should count a hook that threw as having fired', async () => {
+      const calls: string[] = [];
+      const hooks = {
+        beforeError: () => {
+          calls.push('hook');
+          throw new Error('hook exploded');
+        },
+      };
+      const inner = failer(hooks);
+
+      await runGo(() => main({ argv: ['boom'], schema: inner, settings: rethrow }), hooks);
+
+      expect(calls).toEqual(['hook']);
+    });
+
+    it("should skip a shared hook through three levels, and fire the middle schema's", async () => {
+      const calls: string[] = [];
+      const shared = { beforeError: () => void calls.push('shared') };
+      const inner = failer(shared);
+      const middle = {
+        commands: {
+          mid: { run: () => main({ argv: ['boom'], schema: inner, settings: rethrow }) },
+        },
+        hooks: { beforeError: () => void calls.push('middle') },
+      };
+
+      await runGo(() => main({ argv: ['mid'], schema: middle, settings: rethrow }), shared);
+
+      expect(calls).toEqual(['shared', 'middle']);
+    });
+
+    it('should not fire a hook on the original when a call around unwraps its replacement', async () => {
+      const calls: unknown[] = [];
+      const original = new Error('boom');
+      const hooks = {
+        beforeError: (e: unknown) => {
+          calls.push(e);
+          return new Error('nicer', { cause: original });
+        },
+      };
+      const inner = failer(hooks, original);
+
+      await runGo(async () => {
+        try {
+          await main({ argv: ['boom'], schema: inner, settings: rethrow });
+        } catch (err) {
+          throw (err as Error).cause;
+        }
+      }, hooks);
+
+      expect(calls).toEqual([original]);
     });
 
     it('should fire again for a thrown primitive, which has no identity to record on', async () => {
