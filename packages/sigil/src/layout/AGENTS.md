@@ -945,6 +945,20 @@ the entry it belongs to.
   optional argument, which is what `MeasureAt.height` is and what `layoutTree()` hands
   the root, so a test measures a wrapping column against a room with no parent's own
   `max-height` in front of the clamp. Left out it is `undefined`, as it always was.
+  **That height is also what a percentage `height` on the measured node is a share of
+  (SIG-980).** `layoutTree()` resolves the root's own `height: 50%` against the height it is
+  given, and the measure read it as `auto` -- 2 from `measureSubtree()` where `layoutTree()` placed
+  5 -- because a node's own percentage is its parent's to resolve, and every child reports its
+  content while `makeItem()` reads the declaration. The root of `measureSubtree()` has no
+  parent and the height it was given is its block, so `roomHeight()` resolves it there, after
+  the measure and for the root alone: a node beneath it is measured as it always was, which is
+  also why no caller of the old two arguments can move. It reports the declaration as a
+  height in cells is reported (border-box, `content-box` adding its insets, rounded the way
+  `resolveLength()` rounds), with `minHeight` at `min(content, declared)`; the limits stay the
+  parent's, so a `max-height` does not clamp it. The content had already wrapped against the
+  share -- `wrapHeight` read it for SIG-895 -- so the number beside it was the only half
+  missing. `a percentage height on the measured node resolves against the room (SIG-980)` in
+  `test/layout/row-minimum.test.ts` holds it against `layoutTree()` on the same node and room.
   `a wrapping column holds each line to the room it was offered (SIG-979)` in
   `test/layout/row-minimum.test.ts` is a text that gains rows beside two boxes, whose line
   asks five in a room of five, gains a row at its share and reports six without the hold,

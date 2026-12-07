@@ -522,9 +522,10 @@ function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
  * @param availableHeight - The height of the room the node is offered, which a
  *   wrapping column wraps against, as it does when `layoutTree()` is given a
  *   `height`. It is the room and not a size the node is placed at: the height reported
- *   is still what the node asks for. Left out, there is none: the node is measured
- *   as it is when its parent has no height to say, which is how every call without it
- *   has always measured.
+ *   is still what the node asks for -- except where the node declares its `height` as a
+ *   percentage, which is a share of this room, as it is of the `height` `layoutTree()` is
+ *   given (SIG-980). Left out, there is none: the node is measured as it is when its
+ *   parent has no height to say, which is how every call without it has always measured.
  * @returns The intrinsic size.
  * @throws A `RangeError` where the tree is nested too deeply for the call stack.
  */
@@ -534,7 +535,7 @@ export function measureSubtree(
   availableHeight?: number
 ): Measurement {
   try {
-    return measure(
+    const measured = measure(
       node,
       {
         available: availableWidth,
@@ -545,9 +546,54 @@ export function measureSubtree(
       },
       newCache()
     );
+    return roomHeight(node, measured, availableHeight);
   } catch (error) {
     throw deepTreeError(error);
   }
+}
+
+/**
+ * The height of the measured node itself where it declares one as a share of the room
+ * (SIG-980).
+ *
+ * `layoutTree()` resolves the root's percentage `height` against the height it is given,
+ * and `measure()` reads it as `auto`: a node's own percentage is its parent's to resolve,
+ * and a child's measure reports what its content asks for while the parent's `makeItem()`
+ * reads the declaration. The root of `measureSubtree()` has no parent, and the height it
+ * was given **is** the block its percentage is of, so it is resolved here, where that is
+ * known -- every node beneath it is measured as it always was. The content has already
+ * wrapped against the share, since `measureUncached()` reads it for that (SIG-895); what
+ * was missing is the number reported beside it.
+ *
+ * The declaration and nothing more, as a height in cells is reported: the limits are the
+ * parent's to apply, so a `max-height` does not clamp it here either.
+ *
+ * @param node - The node that was measured.
+ * @param measured - What `measure()` reported for it.
+ * @param room - The height `measureSubtree()` was given.
+ * @returns The measurement, with the share where there is one.
+ */
+function roomHeight(node: LayoutNode, measured: Reached, room: number | undefined): Reached {
+  const { style } = node;
+  if (room === undefined || style.height.type !== 'percent' || style.display === 'none') {
+    return measured;
+  }
+  const axis = axisOf(style);
+  const inset = insets(style, axis);
+  const declared = outerSize(
+    style,
+    resolveLength(style.height, room),
+    axis.column ? inset.main : inset.cross
+  );
+  if (declared === undefined) {
+    return measured;
+  }
+  // the minimum is `min(content-based, specified)`, as every other branch writes it
+  return {
+    ...measured,
+    height: declared,
+    minHeight: Math.min(measured.minHeight ?? measured.height, declared),
+  };
 }
 
 /**

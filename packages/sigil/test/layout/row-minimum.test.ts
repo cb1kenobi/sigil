@@ -605,3 +605,36 @@ describe('a wrapping column holds each line to the room it was offered (SIG-979)
     expect(measureSubtree(column(), 9)).toMatchObject({ height: 9, width: 3 });
   });
 });
+
+describe('a percentage height on the measured node resolves against the room (SIG-980)', () => {
+  // the node is the root of the measure, so the room is the only block it has: it is what
+  // layoutTree() resolves the root's own percentage against, and the two answers agree
+
+  const half = (declarations = {}) =>
+    box({ height: '50%', 'flex-direction': 'column', ...declarations }, text('a'), text('b'));
+
+  it('should report the share of the room, as layoutTree() places it', () => {
+    expect(measureSubtree(half(), 10, 10)).toMatchObject({ height: 5, minHeight: 2 });
+    expect(layoutTree(half(), { height: 10, width: 10 }).box.height).toBe(5);
+  });
+
+  it('should round a share the way the placement does', () => {
+    expect(measureSubtree(half(), 10, 5).height).toBe(3);
+    expect(layoutTree(half(), { height: 5, width: 10 }).box.height).toBe(3);
+  });
+
+  it('should add the insets of a content-box node to the share', () => {
+    const padded = () => half({ 'box-sizing': 'content-box', 'padding-top': '1' });
+
+    expect(measureSubtree(padded(), 10, 10).height).toBe(6);
+    expect(layoutTree(padded(), { height: 10, width: 10 }).box.height).toBe(6);
+  });
+
+  it('should be what the content asks for where there is no room to be a share of', () => {
+    expect(measureSubtree(half(), 10)).toMatchObject({ height: 2, minHeight: 2 });
+  });
+
+  it('should be the content where the height is not a percentage', () => {
+    expect(measureSubtree(half({ height: 'auto' }), 10, 10).height).toBe(2);
+  });
+});
