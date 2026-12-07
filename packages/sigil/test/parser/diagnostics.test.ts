@@ -157,6 +157,51 @@ describe('a declaration the parser used to accept without saying', () => {
     expect((err as Error).message).toContain('Expected "subcommandLoaded" hook to be a function');
   });
 
+  it('should refuse `hooks: []` on a command, which is an object with no hook in it', async () => {
+    for (const hooks of [[], [() => {}]]) {
+      const err = await rejection({
+        argv: [],
+        schema: { commands: { x: { hooks: hooks as never, run() {} } } },
+      });
+
+      expect(err).toBeInstanceOf(TypeError);
+      expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+      expect((err as Error).message).toContain('Expected command hooks to be a plain object');
+    }
+  });
+
+  it('should refuse `hooks: []` on the schema as it does on a command', async () => {
+    const err = await rejection({ argv: [], schema: { hooks: [] as never } });
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+    expect((err as Error).message).toContain('Expected hooks to be a plain object');
+  });
+
+  it('should refuse a `subcommandLoaded` that is not a function on a command, where it is declared', async () => {
+    const err = await rejection({
+      argv: [],
+      schema: { commands: { x: { hooks: { subcommandLoaded: 'nope' as never }, run() {} } } },
+    });
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+    expect((err as Error).message).toContain(
+      'Expected command subcommandLoaded hook to be a function'
+    );
+  });
+
+  it('should still refuse a `subcommandLoaded` that is not a function on the schema, which was never open', async () => {
+    const err = await rejection({
+      argv: [],
+      schema: { hooks: { subcommandLoaded: [() => {}] as never } },
+    });
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+    expect((err as Error).message).toContain('Expected "subcommandLoaded" hook to be a function');
+  });
+
   it('should still take a command with no hooks, or a null one', async () => {
     for (const hooks of [undefined, null, false, {}]) {
       await expect(
