@@ -4411,6 +4411,61 @@ other is refused with numbers.
   escape runs over the **written files** rather than in `generateBundle`, which
   is where it started: minification is an output stage that runs after the
   hooks, so the escapes were folded straight back.
+- **The build keeps the framework's component names and minifies the app's own
+  (SIG-940, SIG-941).** An owner path on a coded diagnostic (SIG-902) is
+  `Function.prototype.name`, so a minifier that renames `For` to `gn` writes
+  `in <gn> > <$> > effect`, which is what a built app said -- measured, by
+  building one. `minify` is `{ mangle: { reserved } }` with
+  `COMPONENT_NAMES`, which `@ttylabs/sigil/renderer` publishes and
+  `tsdown.config.ts` reads for the package as it ships, so there is one
+  definition and `@ttylabs/cli` works out nothing. It is the renderer's subpath
+  and not a new one because the owner path is the renderer's, and it is a bare
+  array literal so that an app that does not read it does not carry it (an
+  `Object.freeze()` call was kept as a statement in every bundle, `hello`
+  included, and was removed). It is a written list held
+  to `src/` by `test/component-names.test.ts` and not a scan, because a
+  published package has no `src/`; a component added without joining it fails
+  there and names itself. `keepNames` was refused for the reason
+  `packages/sigil` records, and the cost of reserving measured on four examples
+  built with `--no-sourcemap`, before and after: `file-manager` 549,223 to
+  549,303 B (+0.015%), `dashboard` 524,143 to 524,293 (+0.029%), `editor`
+  551,697 to 551,839 (+0.026%), `log-browser` 481,026 to 481,093 (+0.014%), and
+  `hello`, which uses no component, identical.
+
+  **A limit, found by review round 1:** a reservation is by name and a bundle is
+  one scope, so an app's own top-level binding that shares a name with a framework
+  component (`examples/cloud-shell` declares its own `function Pane`) is
+  deconflicted by rolldown _before_ it minifies -- the framework's becomes `Pane$1`,
+  which is not reserved, and the app's keeps the name. The path then names the
+  app's component as written and the framework's by its minified name, the
+  reverse of what is wanted. Left, on purpose: fixing it means reserving the
+  deconflicted spellings or renaming on the app's side, both of which are a bundler
+  plugin over every module for a collision that costs a readable name in a path
+  nobody sees in a built app. `owner-path-build.test.ts` asks every framework name
+  of a build with no collision, so a regression in the reservation itself is
+  caught and this one is a recorded limit. `owner-path-build.test.ts` builds
+  an app and reads the path out of the bundle; with the reservation dropped it
+  fails with `in <gn> > <$> > effect`.
+
+  **Whether a built app may keep _its own_ component names is decided as not now.**
+  A setting is not a few lines here, because the thing it would reserve is not
+  there to read: `COMPONENT_NAMES` is a list the framework writes down about
+  itself, while an app's components are every capitalized function in every
+  module it bundles -- most of them not exported -- so reserving them means
+  parsing each module for its declarations, a pass nothing in the build has, or
+  `keepNames`, which names every function in the bundle, the framework's own
+  included, and cost a median of 9% per entry on `@ttylabs/sigil`. Against that,
+  what it would buy is the app's part of a path **in a built app**, and a built
+  app prints a crash as one generic line (SIG-602), so the person who reads that
+  path is reading it from a source run, from `crashes: "stack"` or from a test,
+  where the names are already as written. Nobody has asked, and a setting
+  designed by guessing is the one the `which` entry above waited on a caller
+  to avoid. The shape is known when one does: `"keepNames"` in `sigil.json`,
+  read by `readSigilConfig()` and handed to the bundle as `minify.mangle.keepNames`
+  and `minify.compress.keepNames`, with the cost above in its documentation.
+  `should minify the app's own component` in `owner-path-build.test.ts` holds
+  the current answer, so reversing it is a decision somebody makes.
+
 - **The options live in `sigil.json`, because there was already a
   `sigil.json`.** `sigil add` read it for where ejected components land and
   `sigil new` writes it, so the question a build option raised was never "config
