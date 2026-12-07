@@ -1269,12 +1269,8 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     const lines = wrapIntoLines(ordered, room, gapMain, axis);
     if (lines.length > 1) {
       wrapped = true;
-      // the longest line, taken from the number that packed it. A line that is one
-      // item taller than the room is not that tall once placed, because flexing
-      // takes it back to the room as far as it can give -- so a line is what it
-      // asks for, held to the room, and no lower than its own floor
-      // what each line asks for, which is added to below where its texts wrap taller at the
-      // share of the width their line is given (SIG-975)
+      // what each line asks for, taken from the number that packed it; it is held to the
+      // room below, once the rows its texts gain at their share are added (SIG-975)
       const asked: number[] = [];
       for (const line of lines) {
         asked.push(
@@ -1331,9 +1327,11 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
         axis,
         style.alignItems,
         { height: room, width: inner, x: 0, y: 0 },
-        cache,
-        settled
+        cache
       );
+      // the longest line. A line that is one item taller than the room is not that tall once
+      // placed, because flexing takes it back to the room as far as it can give -- so a line
+      // is what it asks for, held to the room, and no lower than its own floor
       mainTotal = 0;
       for (const [index, line] of lines.entries()) {
         const grown =
@@ -2154,8 +2152,6 @@ function narrowestLine(
  * @param containerAlign - The container's `align-items`.
  * @param content - The container's content box.
  * @param cache - The measurements taken so far.
- * @param definite - Whether the width is the one the column will be placed at, which is so in
- *   the placement and is what `MeasureAt.definite` says where the measure asks (SIG-975).
  */
 function shareCross(
   lines: Item[][],
@@ -2164,8 +2160,7 @@ function shareCross(
   axis: Axis,
   containerAlign: Style['alignItems'],
   content: Box,
-  cache: MeasureCache,
-  definite = true
+  cache: MeasureCache
 ): void {
   let used = gaps;
   for (const size of sizes) {
@@ -2175,8 +2170,6 @@ function shareCross(
   if (over <= 0) {
     return;
   }
-  // a percentage resolves against the column's width only where that is the one it is placed at
-  const containing = definite ? content.width : undefined;
 
   const slack: number[] = [];
   let capacity = 0;
@@ -2185,9 +2178,9 @@ function shareCross(
       line,
       axis,
       containerAlign,
-      containing,
+      content.width,
       content.height,
-      definite,
+      true,
       cache
     );
     // a declared width is placed at what it resolves to against the column's width as
@@ -2219,9 +2212,9 @@ function shareCross(
         item.node,
         {
           available: Math.max(0, sizes[index] - item.margin.left - item.margin.right),
-          containing,
+          containing: content.width,
           crossWidth: true,
-          definite,
+          definite: true,
           height: content.height,
         },
         cache

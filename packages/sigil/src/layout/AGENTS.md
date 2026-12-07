@@ -926,26 +926,36 @@ the entry it belongs to.
   the room it was offered, so the parent sized the column for fewer rows than were drawn
   and the text overflowed downward over what followed. The wrapped-column branch of
   `measureUncached()` now runs `shareCross()` itself, over the lines it has just flexed
-  and measured, at the room it was offered (`inner`, `settled`): the same function, so the
-  two cannot come to disagree about a share, and `definite` is the one thing it was given
-  to say whether a percentage resolves. What a line asks for is its `asked` plus what its
+  and measured, at the room it was offered (`inner`): the same function, so the two cannot come to
+  disagree about a share, and it shares as though the room were definite whether or not
+  the measure's `settled` says so, which no test or fuzz layout tells apart (a
+  `definite` parameter was tried and removed for that reason). What a line asks for is its `asked` plus what its
   items' main sizes grew by, held to the room and no lower than its floor, as it was --
   so a line that was already squeezed to the room gains nothing, which is the limit above
   and not a new one. The **width** it reports is the sum before the share, because that is
   what the column asks for and the parent decides what it is given: the share narrows
   lines in a measure only to count the rows. The cost is one array of sizes and one of
   what flexing gave, per measured wrapping column of several lines, and a box for the
-  content when the lines do not fit; the allocation check read +38 KB for the stress
+  content on every such column; the allocation check read +38 KB for the stress
   workload (17 of 21 rounds, under the 19 needed) and -5 KB for the monitor, and the
-  corpus sweep moved 4 of 140,000 layouts (2 better by 26 cells, 2 worse by 6), so the
-  fuzzer hardly reaches it and the test is the evidence. Two limits stay and are not
-  fixed here. A column's **minimum** height (`minMainTotal`) is still its least
+  corpus sweep changed the collisions of 4 of 140,000 layouts (2 better by 26 cells, 2
+  worse by 6; more change in what they draw), so the fuzzer hardly reaches it and the
+  test is the evidence, as it is for the hold to the room, which only the fuzzer sees.
+  Two limits stay and are not fixed here. A column's **minimum** height (`minMainTotal`) is still its least
   squeezable item at the width it was measured at, so a parent that squeezes the
   column below the grown rows still overflows it. And the share is taken at the room the
   measure was offered, so a parent that places the column at a different width than it
-  offered, as a row that flexes it does, has a measure for another share. Pinned by
-  `a wrapping column is as tall as the rows its texts gain at their share (SIG-975)` in
-  `test/layout/row-minimum.test.ts`, which fails with the measure as it was.
+  offered has a measure for another share. The common case is a column parent that does
+  not stretch it (`align-items: flex-start` or `center`): the measure cannot know, it
+  reports the width before the share and the height after it, and the column is placed
+  at its wide width where the lines fit and no text wraps, so it is **a row taller than
+  its content** where the base was right -- a blank row that holds the space and draws
+  over nothing, against the overflow the stretched case had. The stretched column is the
+  default, which is why it is the one the measure answers for; the other is pinned as the
+  limit by `should leave a row too many`. A row parent is not affected, since it asks the
+  column again at the width it places it at. Pinned by `a wrapping column is as tall as
+  the rows its texts gain at their share (SIG-975)` in `test/layout/row-minimum.test.ts`,
+  of whose tests only the first fails with the measure as it was.
 
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that

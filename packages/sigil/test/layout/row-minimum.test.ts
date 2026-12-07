@@ -509,11 +509,26 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       ]);
     });
 
-    it('should be no taller than the room it wraps against, which a grown text can still pass', () => {
-      // the limit SIG-961 records: the lines are the ones packed at the room
-      const { result } = above(column({ 'max-height': '3' }), 7);
+    it('should leave a row too many where the column is not stretched to the room it measured at', () => {
+      // the limit: the measure shares the lines at the room it was offered, and a parent
+      // that does not stretch the column places it at the width it asked for, where the
+      // lines fit and no text wraps -- so it is a row taller than its content, which
+      // holds the space and draws over nothing
+      const result = layoutTree(
+        box(
+          { 'align-items': 'flex-start', 'flex-direction': 'column' },
+          column(),
+          box({ height: '1', 'flex-shrink': '0', width: '9' })
+        ),
+        { height: 12, width: 7 }
+      );
 
-      expect(result.children[0]?.box.height).toBe(3);
+      expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+        [0, 4],
+        [4, 1],
+      ]);
+      expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([6, 1, 1, 6]);
+      expect(tally(result, engine).collisions).toBe(0);
     });
   });
 
