@@ -1839,6 +1839,12 @@ function layoutChildren(
   const crossGap = axis.column ? style.columnGap : style.rowGap;
   const crossGaps = crossGap * Math.max(0, lines.length - 1);
 
+  // lines that do not fit the width are each given a share of it, so that a text on
+  // one wraps to the width the measure counted it at (SIG-971)
+  if (axis.column && lines.length > 1) {
+    shareCross(lines, lineCrossSizes, crossGaps, axis, style.alignItems, content, cache);
+  }
+
   if (style.flexWrap === 'wrap-reverse') {
     lines.reverse();
     lineCrossSizes.reverse();
@@ -2089,6 +2095,122 @@ function narrowestLine(
     max = Math.max(max, value);
   }
   return max;
+}
+
+/**
+ * Gives each line of a wrapping column a share of the width, where they do not fit it
+ * (SIG-971).
+ *
+ * The lines of a column are as wide as the widest item on each, measured at the whole
+ * room, and a text wraps to what it is offered: two of them were three wide each in a
+ * room of four whose minimum had counted each at two, and the second line was drawn
+ * over the box beside the column. `narrowestLine()` is what the minimum counts a line
+ * at, so it is what a line can be squeezed to here -- the same function, so the two
+ * cannot come to disagree about a line -- and what the lines are over the room is taken
+ * back from them in proportion to what each could give, never below that.
+ *
+ * Each item that is wider than its line's new share is measured again at it, as a text
+ * is wrapped to the room it is given. A text taller for being narrower is as tall as it
+ * now is: the rows past the bottom of its box are lost, where the column overflowing is
+ * not. The lines are the ones packed at the room the column was given, which is
+ * `MeasureAt.containing`'s limit and stays (SIG-961).
+ *
+ * @param lines - The lines, already flexed and re-measured.
+ * @param sizes - Each line's cross size, which is taken in where a line gives some up.
+ * @param gaps - The gaps between the lines, which are not shared.
+ * @param axis - Which way the container runs: a column.
+ * @param containerAlign - The container's `align-items`.
+ * @param content - The container's content box.
+ * @param cache - The measurements taken so far.
+ */
+function shareCross(
+  lines: Item[][],
+  sizes: number[],
+  gaps: number,
+  axis: Axis,
+  containerAlign: Style['alignItems'],
+  content: Box,
+  cache: MeasureCache
+): void {
+  let used = gaps;
+  for (const size of sizes) {
+    used += size;
+  }
+  const over = used - content.width;
+  if (over <= 0) {
+    return;
+  }
+
+  const slack: number[] = [];
+  let capacity = 0;
+  for (const [index, line] of lines.entries()) {
+    let least = narrowestLine(
+      line,
+      axis,
+      containerAlign,
+      content.width,
+      content.height,
+      true,
+      cache
+    );
+    // a declared width is placed at what it resolves to against the column's width as
+    // it is placed, and the minimum leaves a percentage to follow the column down: here
+    // the column is not going down, so the line is as wide as the item is
+    for (const item of line) {
+      if (crossIsDeclared(item, axis)) {
+        least = Math.max(least, outerCross(item, axis));
+      }
+    }
+    slack.push(Math.max(0, sizes[index] - least));
+    capacity += slack[index];
+  }
+  if (capacity === 0) {
+    return;
+  }
+
+  const taken = distributeCells(Math.min(over, capacity), slack);
+  for (const [index, line] of lines.entries()) {
+    if (taken[index] === 0) {
+      continue;
+    }
+    sizes[index] -= taken[index];
+    for (const item of line) {
+      if (outerCross(item, axis) <= sizes[index] || crossIsDeclared(item, axis)) {
+        continue;
+      }
+      const measured = measure(
+        item.node,
+        {
+          available: Math.max(0, sizes[index] - item.margin.left - item.margin.right),
+          containing: content.width,
+          crossWidth: true,
+          definite: true,
+          height: content.height,
+        },
+        cache
+      );
+      // a width is not always smaller for being offered less room, so an item that comes
+      // out wider keeps the answer it had
+      const width = clampSize(measured.width, item.minCross, item.maxCross);
+      if (width >= item.crossSize) {
+        continue;
+      }
+      item.crossSize = width;
+      item.minCrossSize = clampSize(
+        measured.minWidth ?? measured.width,
+        item.minCross,
+        item.maxCross
+      );
+      // what a column holds is as tall as it was flexed to, so only the rows a text
+      // gained from being narrower are added
+      if (!holdsWrappingColumn(item.node, cache) && measured.height > item.measured.height) {
+        item.mainSize += measured.height - item.measured.height;
+      }
+    }
+    // and a line is as wide as its widest item, which is more than its share where one
+    // would not go narrower
+    sizes[index] = Math.max(sizes[index], largest(line, axis, outerCross));
+  }
 }
 
 function outerCross(item: Item, axis: Axis): number {
