@@ -11,6 +11,7 @@ import { copyDeclaration } from '../../util/copy-declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
+import { refusedHooks } from '../../util/refused-hooks.js';
 import { resolveDesc } from '../../util/resolve-desc.js';
 import { initArgs } from '../argument/init-args.js';
 import { registerFormats } from '../format.js';
@@ -397,11 +398,17 @@ export async function initCommand(
   // `typeof`, and none of its entries is a hook -- every hook is one
   // function rather than a list, so an array is never what an author meant and
   // `hooks: []` was as ignored as `hooks: 5` had been
-  if (decl.hooks && (typeof decl.hooks !== 'object' || Array.isArray(decl.hooks))) {
+  //
+  // and so is an object that is not plain (SIG-950): a hook is read by name, which
+  // walks the prototype chain, and the copy below keeps only own properties, so
+  // one on a prototype passed this and never ran, and a `Map` was no hooks at
+  // all. `refusedHooks()` is the one definition, shared with `parse()` and the
+  // wrappers that copy a schema's hooks
+  if (refusedHooks(decl.hooks)) {
     throw diagnostic(
       TypeError,
       'SIGIL_DECLARATION_TYPE',
-      'Expected command hooks to be an object of hook names and callbacks'
+      'Expected command hooks to be a plain object of hook names and callbacks'
     );
   }
   for (const name of [

@@ -1353,8 +1353,6 @@ export function createDecrypt(opts: DecryptOptions = {}): Decrypt {
    */
   function begin(): Promise<void> {
     const mine = ++run;
-    // taken here, where `start()` runs in the call, for a report written from a listener (SIG-918)
-    const slot = captureSlot();
     let resolveOut!: () => void;
     let rejectOut!: (reason: unknown) => void;
     const out = new Heard((resolve, reject) => {
@@ -1406,6 +1404,14 @@ export function createDecrypt(opts: DecryptOptions = {}): Decrypt {
     return out;
   }
 
+  // The call this decrypt reports for, read when a report is written and not when `begin()`
+  // ran (SIG-918, SIG-934). `begin()` runs at `createDecrypt()` and at a restart, and neither
+  // is where a decrypt starts: one made outside the call and started inside it, and one made
+  // in the call and started again from a listener, are both the cases this is for. So it is
+  // taken where the decrypt is made and again at every `start()`, and a `start()` with no
+  // call anywhere near it leaves the one it has -- a listener restarting a decrypt the call
+  // made is still that call's.
+  let slot = captureSlot();
   let done = begin();
 
   /** Settles the run, once, and detaches whatever it attached. */
@@ -1468,6 +1474,7 @@ export function createDecrypt(opts: DecryptOptions = {}): Decrypt {
     },
 
     start(next?: string): Decrypt {
+      slot = captureSlot() ?? slot;
       if (settle === undefined) {
         // the run that settled gives its screen back here rather than on the
         // microtask it queued, because `mount()` below reuses whatever is

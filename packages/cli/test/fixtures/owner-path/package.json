@@ -1,0 +1,7 @@
+{
+  "name": "owner-path",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

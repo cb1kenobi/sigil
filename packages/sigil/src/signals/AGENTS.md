@@ -299,7 +299,8 @@ the entry it belongs to.
       `Error in input`, `Error in prompt` and `Error in decrypt` are written from a stdin
       listener or a frame timer a listener asked for. Each takes `captureSlot()` where it is
       made, in the call -- `render()`, `createInput()`, the prompt's `run()` and
-      `runLine()`, and a decrypt's `begin()` -- and hands it back when it reports.
+      `runLine()`, and a decrypt's `createDecrypt()` and each `start()` (SIG-934) -- and
+      hands it back when it reports.
       `captureSlot()` is `runSlot() ?? bodySlot`, the one definition the effect's own
       capture uses now, and is exported from `effect.ts` and from
       `@ttylabs/sigil/renderer` beside `handOver()` for the same reason (a prompt is a
@@ -322,18 +323,36 @@ the entry it belongs to.
       it (`slot ?? outer`). Every path above has a test of its own in
       `test/signals/effect-crash-paths.test.ts` (SIG-930), the effect, the wrapped handler and
       the flush that never settled also built in `crashes-build.test.ts`, and each fails when its capture is replaced with `undefined`:
-      the decrypt's `begin()`, the `MAX_CHAIN` diagnostic's `lastSlot`, and `runLine()`'s
+      the decrypt's two captures, the `MAX_CHAIN` diagnostic's `lastSlot`, and `runLine()`'s
       capture. Four shapes are worth knowing before writing another:
       - **A decrypt is driven from an effect body a listener re-ran**, because that is where
         `captureSlot()` is `bodySlot` and not `runSlot()`. A decrypt created and started
         directly in the call does not need its capture, measured with it removed: a promise
         reaction keeps the async context of the `.then()` that made it, so `runSlot()` is the call's
-        by the time the report is written. The capture only adds something where `begin()` runs with
-        a `bodySlot` and no running call. It is taken in `begin()`, which runs at `createDecrypt()`
-        and again at each `start()` after a finished run, so a decrypt made outside the call, or
-        restarted from a listener, has none.
+        by the time the report is written. The capture only adds something where the decrypt is made or started
+        with a `bodySlot` and no running call, or where its promise chain was made outside the
+        call that starts it.
         Its screen is made to fail with the decrypt's text a space, which has nothing to hide, so
         it finishes on its first frame and the teardown it queues is what throws.
+        **The slot is taken at `createDecrypt()` and again at every `start()`, and a `start()` with
+        no call to ask keeps the one it has (SIG-934).** It was taken in `begin()`, which runs at
+        `createDecrypt()` and at a restart after a finished run, and the comment said "where
+        `start()` runs in the call", which is not true of a first run: that never goes through
+        `begin()` at `start()`. Two shapes printed a crash's whole message in a built app for
+        it, each with a case of its own that fails with the old code: one made in the call, run to
+        the end there and started again from a listener, where `begin()` ran with no call and
+        took nothing; and one made before any call and started inside one, whose chain was made
+        outside it and which took nothing at all. The listener's `start()` finds no call and
+        keeps the one it already has -- the one an earlier `start()` took, or failing that the one
+        the decrypt was made with, which is all a decrypt made inside an effect body a listener
+        re-ran has, since a promise chain made in the call keeps its async context and a re-run
+        body's does not -- as a long-lived effect keeps its own; the
+        outside-made decrypt takes the one it is started in. The `??` is the whole rule, so
+        a decrypt made in one call and started in another reports for the later one, which is
+        what asking the running call would have said. It is read when the report is written, from
+        a variable, rather than per run (the `??`, the `start()` line and the creation capture each have a
+        case that fails when that one alone is taken out): a `start()` while a run is still going moves it for that
+        run too, which is the call the decrypt is being driven from and the same answer.
       - **The chain case needs two scopes of its own**, made in the call with `createEffects()`,
         since the default scope settles in `MAX_PASSES` and gives up as the drain case. A scope
         has the default microtask scheduler, under which each flush finishes before the
@@ -342,10 +361,48 @@ the entry it belongs to.
       - **The line prompt fails on the line it writes after the answer**: `select()` with
         `accessible: true` writes `Chosen: ...` once answered, through `release()`, and a write
         that throws there is a late error for `lateError()`.
-      - **The cycling case disposes its effects.** The default scope is shared by every case in
-        the file, and a cycle left alive there was reported again by the next case that wrote
-        anything an effect of that scope watches -- the decrypt case's own `go.set(true)` --
-        as a second line. A decrypt's frame alone did not do it.
+      - **Every case disposes what it made, in an `afterEach` (SIG-936).** The default scope is
+        shared by every case in the file, and a cycle left alive there was reported again by the
+        next case that flushed anything in that scope -- the decrypt case's own
+        `go.set(true)` -- as a second line, which SIG-930 fixed for the cycling case with a loop at
+        the end of it. That held for one helper and for a case that reached its last line. So a case
+        says what it made, `own(stop)`, the moment it makes it, and `afterEach` stops all of it, last
+        made first, whichever way the case ended: the effects, the scopes' effects (disposing what
+        a stalled scope holds is what lets it settle, so the chain case leaves none stalled), the
+        routers, the renderers and the decrypts. A stop that throws is collected and the rest still
+        run; the `afterEach` throws them together afterwards, so a case that leaves something
+        that will not stop fails rather than leaking into the next. Run shuffled and in parallel,
+        and sabotaged by taking `own()` off the cycling case's effects, which fails the file in
+        every seed tried. A decrypt's frame alone did not do it.
+  - **Every path SIG-918 gave a slot is also built, and what a built case cannot reach
+    (SIG-935).** `crashes-build.test.ts` runs a real built app and a source run of each, and
+    the unit cases of SIG-918 and SIG-930 are now there for the decrypt (`effect-decrypt`), the chain of flushes
+    (`effect-chain`), the line prompt (`effect-prompt`), the raw prompt (`effect-prompt-raw`),
+    the input router (`effect-input`) and the renderer's frame fallback (`effect-frame`), each a
+    command in `test/fixtures/crash-app/commands/`. Each is made in the command and driven from
+    the emitter `index.ts` made before `main()` opened its slot, which is what a stdin listener
+    is -- the same rule `effect-listener` follows. The five that need a terminal share
+    `fake-terminal.js`, **beside** `commands/` and not in it, since a module in `commands/` is a
+    route. It is `createTerminal()` over a `PassThrough` stdin and a stdout object whose `write`
+    can be made to throw: the only way a built app can have a screen that fails on cue, since a
+    spawned process has `stdio: ['ignore', 'pipe', 'pipe']` and so no TTY to give a renderer.
+    Sabotaged one at a time, by replacing the capture with `undefined` in `src`, rebuilding and
+    running the file: `render()`, `createInput()`, `run()`, `runLine()`, a decrypt's `begin()`
+    and the `MAX_CHAIN` diagnostic's `lastSlot` each fail their own built case and no other.
+    (Replacing the effect's own `slotOf.get()` instead fails five, the cases where an effect
+    or a scope reports from a listener.)
+    - **The frame case holds the process open itself.** The frame timer is `unref()`ed (a real
+      app is kept alive by its stdin, not by what draws for it), so a command whose only pending
+      work is a frame lets the process exit before the frame is written, and the case prints
+      nothing. It holds an interval and clears it half a second after the listener's write.
+    - **The decrypt has one shape built, the one that already worked**: started inside an
+      effect body a listener re-ran, where `captureSlot()` is `bodySlot`. The shapes a
+      decrypt taking its `crashes` at `start()` adds join it once they land.
+    - **Not built, and why.** The variants of a path that share its one capture -- an input
+      router's `onEnd` handler, a layout or a teardown that throws -- stay unit cases: a built
+      case for each would prove the same `captureSlot()` again. `runApp()` itself is not driven,
+      because it refuses without a terminal and the spawn helper gives none; its fallbacks are
+      the renderer's and the router's, which are built here over a terminal of the case's own.
   - **A wrapper that calls the previous handler later keeps it too (SIG-931).** SIG-918's
     `delivering` covers a call made while the handler runs, and a wrapper that keeps
     `previous` and calls it from a timer, a promise or a listener is past that: the
@@ -374,8 +431,8 @@ the entry it belongs to.
     A wrapper written as `previous(error)` needs no change. **Limits**, both narrow and
     both written in the README: a thrown primitive has no identity to key on, so a deferred
     call for one asks the running call as it did before -- from a listener, in a built app,
-    its message is printed whole, which is the cost of not widening a public type;
-    and an error handed to `previous` that is a different object (`new Error(..., { cause })`)
+    its message is printed whole, which is the cost of not widening a public type (SIG-937,
+    below); and an error handed to `previous` that is a different object (`new Error(..., { cause })`)
     is a different error and has no entry; a synchronous `previous(newError)` is still
     covered, by `delivering`. The slot recorded is `delivering ?? runSlot()`: the effect's
     captured one, else the call running when the error is handed over, so an effect made
@@ -387,6 +444,20 @@ the entry it belongs to.
     answered for by the later one. Covered by
     `test/signals/effect-deferred-previous.test.ts`: a timer, a promise and a listener, a
     frozen error, an effect made outside any call, a reused error, and the string limit.
+
+    **The rule is that an effect throws `Error` objects (SIG-937).** It is documented, in
+    the README's effect section and here, and the handler type stays `(error: unknown) =>
+    void`: SIG-931 rejected the second argument as its main mechanism for the reasons above,
+    and widening it only for primitives would publish `RunSlot` and ask every wrapper to pass
+    it on, for a value nobody should be throwing -- a thrown string has no `name`, `stack`,
+    `code` or `cause` to report either. What a primitive
+    gets is the other half of the rule: a deferred call for one asks the running call, and from
+    a listener in a built app that is none, so its whole message is printed where an `Error`'s
+    one generic line would have been. A call made inside the delivery is still covered, by
+    `delivering`, primitives included. The pin is `should print a thrown string's whole
+    message when its handler is called later, because the rule is to throw an Error` in
+    `effect-deferred-previous.test.ts`; if a later change makes it print the generic line,
+    the limit is gone and this paragraph and the README's should go with it.
 
   - **The one thing it does not read is `builtCrashes`.** That symbol on the schema is
     what `handleError()` falls back to when `settings` cannot be read (SIG-821), and

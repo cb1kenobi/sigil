@@ -1,5 +1,5 @@
+import { COMPONENT_NAMES } from '../src/renderer/component-names.js';
 import { dist } from './static-graph.js';
-import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -13,23 +13,6 @@ import { describe, expect, it } from 'vitest';
  * This reads `dist/` rather than `src/`, because the bundler is exactly what
  * the property can be lost in: nothing in the source changes when it is.
  */
-
-const src = join(import.meta.dirname, '..', 'src');
-
-/** Every exported function whose name is capitalized, which is what a component is. */
-function sourceComponents(): string[] {
-  const names = new Set<string>();
-  for (const file of readdirSync(src, { recursive: true, encoding: 'utf-8' })) {
-    if (file.endsWith('.ts') && !file.endsWith('.d.ts')) {
-      for (const match of readFileSync(join(src, file), 'utf-8').matchAll(
-        /^export function ([A-Z][A-Za-z0-9_]*)/gm
-      )) {
-        names.add(match[1]!);
-      }
-    }
-  }
-  return [...names].sort();
-}
 
 /** One built entry, imported by file. */
 async function entry(name: string): Promise<Record<string, unknown>> {
@@ -45,7 +28,7 @@ describe('the built components', () => {
       }
     }
 
-    const wrong = sourceComponents()
+    const wrong = [...COMPONENT_NAMES]
       .filter((name) => (built.get(name) as { name?: string } | undefined)?.name !== name)
       .map((name) => `${name} is ${JSON.stringify((built.get(name) as Function)?.name)}`);
 

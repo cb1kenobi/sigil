@@ -1,5 +1,7 @@
+import { json } from '../../src/config/stores/file.js';
 import { CLIError, UsageError } from '../../src/error-handler.js';
 import { createSections } from '../../src/help/sections.js';
+import { loadCatalog } from '../../src/i18n/index.js';
 import main from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { transformValue } from '../../src/util/transform.js';
@@ -7,7 +9,7 @@ import { sentence } from '../sentence.js';
 import { tempDir } from '../temp.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 /**
  * Which of the parser's errors carry a code, and which do not. See "Coded
@@ -26,6 +28,10 @@ async function rejection(opts: Parameters<typeof parse>[0]): Promise<unknown> {
   }
   throw new Error('expected a rejection');
 }
+
+afterEach(async () => {
+  await loadCatalog(undefined, {});
+});
 
 describe('the parser and its codes', () => {
   it('should give an invalid declaration a code, whether or not argv reached it', async () => {
@@ -109,7 +115,7 @@ describe('a declaration the parser used to accept without saying', () => {
 
     expect(err).toBeInstanceOf(TypeError);
     expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
-    expect((err as Error).message).toContain('Expected command hooks to be an object');
+    expect((err as Error).message).toContain('Expected command hooks to be a plain object');
   });
 
   it('should refuse `hooks: []` on a command, which is an object with no hook in it', async () => {
@@ -121,7 +127,7 @@ describe('a declaration the parser used to accept without saying', () => {
 
       expect(err).toBeInstanceOf(TypeError);
       expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
-      expect((err as Error).message).toContain('Expected command hooks to be an object');
+      expect((err as Error).message).toContain('Expected command hooks to be a plain object');
     }
   });
 
@@ -130,7 +136,52 @@ describe('a declaration the parser used to accept without saying', () => {
 
     expect(err).toBeInstanceOf(TypeError);
     expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
-    expect((err as Error).message).toContain('Expected hooks to be an object');
+    expect((err as Error).message).toContain('Expected hooks to be a plain object');
+  });
+
+  it('should refuse a `subcommandLoaded` that is not a function on a command, where it is declared', async () => {
+    const err = await rejection({
+      argv: [],
+      schema: { commands: { x: { hooks: { subcommandLoaded: 'nope' as never }, run() {} } } },
+    });
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+    expect((err as Error).message).toContain(
+      'Expected command subcommandLoaded hook to be a function'
+    );
+  });
+
+  it('should still refuse a `subcommandLoaded` that is not a function on the schema, which was never open', async () => {
+    const err = await rejection({
+      argv: [],
+      schema: { hooks: { subcommandLoaded: [() => {}] as never } },
+    });
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+    expect((err as Error).message).toContain('Expected "subcommandLoaded" hook to be a function');
+  });
+
+  it('should refuse `hooks: []` on a command, which is an object with no hook in it', async () => {
+    for (const hooks of [[], [() => {}]]) {
+      const err = await rejection({
+        argv: [],
+        schema: { commands: { x: { hooks: hooks as never, run() {} } } },
+      });
+
+      expect(err).toBeInstanceOf(TypeError);
+      expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+      expect((err as Error).message).toContain('Expected command hooks to be a plain object');
+    }
+  });
+
+  it('should refuse `hooks: []` on the schema as it does on a command', async () => {
+    const err = await rejection({ argv: [], schema: { hooks: [] as never } });
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+    expect((err as Error).message).toContain('Expected hooks to be a plain object');
   });
 
   it('should refuse a `subcommandLoaded` that is not a function on a command, where it is declared', async () => {
@@ -163,6 +214,51 @@ describe('a declaration the parser used to accept without saying', () => {
         parse({ argv: [], schema: { commands: { x: { hooks: hooks as never, run() {} } } } })
       ).resolves.toBeDefined();
     }
+  });
+
+  it('should refuse a hook declared on the prototype of `hooks`, which the copy would drop (SIG-950)', async () => {
+    class Hooks {
+      afterRun(): void {}
+    }
+    for (const hooks of [new Hooks(), Object.create({ afterRun() {} }), new Map()]) {
+      const onCommand = await rejection({
+        argv: [],
+        schema: { commands: { x: { hooks: hooks as never, run() {} } } },
+      });
+      expect(onCommand).toBeInstanceOf(TypeError);
+      expect((onCommand as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+      expect((onCommand as Error).message).toContain('Expected command hooks to be a plain object');
+
+      const onSchema = await rejection({ argv: [], schema: { hooks: hooks as never } });
+      expect((onSchema as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+      expect((onSchema as Error).message).toContain('Expected hooks to be a plain object');
+    }
+  });
+
+  it('should take a `hooks` that is null, empty, frozen or has no prototype, and run what it holds', async () => {
+    const calls: string[] = [];
+    const bare = (name: string): Record<string, unknown> =>
+      Object.assign(Object.create(null), { [name]: () => void calls.push(name) });
+    for (const hooks of [null, undefined, {}, Object.freeze({})]) {
+      await expect(
+        parse({
+          argv: [],
+          schema: { hooks: hooks as never, commands: { x: { hooks: hooks as never, run() {} } } },
+        })
+      ).resolves.toBeDefined();
+    }
+
+    // a hook with no prototype is read and kept, on the schema and on a command, and
+    // frozen or not. `afterParse` is the schema's and `afterRun` is not fired by a
+    // parse, so the command's is `init`, which fires as the command is built
+    await parse({ argv: [], schema: { hooks: bare('afterParse') } });
+    await parse({ argv: [], schema: { hooks: Object.freeze(bare('afterParse')) } });
+    await parse({ argv: [], schema: { commands: { x: { hooks: bare('init'), run() {} } } } });
+    await parse({
+      argv: [],
+      schema: { commands: { x: { hooks: Object.freeze(bare('init')), run() {} } } },
+    });
+    expect(calls).toEqual(['afterParse', 'afterParse', 'init', 'init']);
   });
 
   it('should refuse `choices: "a"` on an argument, as an option already does', async () => {
@@ -274,6 +370,22 @@ describe('what a run does wrong, and what a help section is', () => {
     }
   });
 
+  it('should write a default its type refuses in English whatever catalog is active', async () => {
+    await loadCatalog(
+      { de: async () => ({ 'Invalid integer: {0}': 'Keine ganze Zahl: {0}' }) },
+      {},
+      'de'
+    );
+    const err = await rejection({
+      argv: [],
+      schema: { options: { '--n <n>': { default: 'eight', type: 'int' } } },
+    });
+
+    expect((err as { code?: string }).code).toBe('SIGIL_DEFAULT_INVALID');
+    expect((err as Error).message).toContain('Invalid integer: eight');
+    expect(((err as Error).cause as Error).message).toBe('Invalid integer: eight');
+  });
+
   it("should code a commands.json that is not JSON, as the app author's mistake with the syntax error as the cause", async () => {
     const dir = tempDir('sigil-manifest-syntax-');
     writeFileSync(join(dir, 'build.js'), 'export default { run() {} };\n');
@@ -284,5 +396,40 @@ describe('what a run does wrong, and what a help section is', () => {
     expect(err).not.toBeInstanceOf(CLIError);
     expect((err as Error).message).toMatch(/Failed to parse .*commands\.json/);
     expect((err as Error).cause).toBeInstanceOf(CLIError);
+  });
+
+  it("should write a commands.json syntax error in English whatever catalog is active, while a config store's stays translated", async () => {
+    const dir = tempDir('sigil-manifest-english-');
+    writeFileSync(join(dir, 'build.js'), 'export default { run() {} };\n');
+    const manifest = join(dir, 'commands.json');
+    await loadCatalog(
+      {
+        de: async () => ({
+          'Failed to parse {0}: {1}': 'Fehler beim Lesen von {0}: {1}',
+          'Unterminated string in {0} on line {1}': 'Offene Zeichenkette in {0}, Zeile {1}',
+        }),
+      },
+      {},
+      'de'
+    );
+
+    // one failure from `JSON.parse` and one from the scan before it, because
+    // each is a sentence `parseJsonc()` builds with `__`
+    for (const [source, english, german] of [
+      ['{ "build": ', /^\[SIGIL_COMMANDS_MANIFEST_INVALID\] Failed to parse /, /Fehler beim Lesen/],
+      ['{ "build": "x', /^\[SIGIL_COMMANDS_MANIFEST_INVALID\] Unterminated string in /, /Offene/],
+    ] as const) {
+      writeFileSync(manifest, source);
+      const err = await rejection({ argv: [], schema: { commands: dir } });
+
+      expect((err as { code?: string }).code).toBe('SIGIL_COMMANDS_MANIFEST_INVALID');
+      expect((err as Error).message).toMatch(english);
+      expect((err as Error).message).not.toMatch(german);
+      expect(((err as Error).cause as Error).message).not.toMatch(german);
+
+      // the same file read as somebody's own config is still translated
+      const config = json(manifest);
+      expect(() => config.readSync()).toThrow(german);
+    }
   });
 });
