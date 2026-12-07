@@ -944,10 +944,7 @@ the entry it belongs to.
   Pinned by `a wrapping column is as tall as the rows its texts gain at their share (SIG-975)`
   in `test/layout/row-minimum.test.ts`, of whose tests only the first fails with the measure as
   it was. A row parent is not affected, since it asks the column again at the width it places
-  it at. One limit stays and is not fixed here: a column's **minimum** height (`minMainTotal`)
-  is still its least squeezable item at the width it was measured at, so a parent that squeezes
-  the column below the grown rows still overflows it.
-
+  it at.
   **The share is taken only where the column is placed at the room it was measured at
   (SIG-977).** A parent that does not stretch a column -- its `align-items`, or the child's own
   `align-self`, is anything but `stretch` -- places it at the width it asks for, which is the
@@ -965,9 +962,62 @@ the entry it belongs to.
   carries the container's `align-items` for it; `MeasureAt` is unchanged, because a field on it
   is part of the cache key and of every object the measure makes (SIG-921). The second measure
   is paid only for a wide item held by a parent that does not stretch it, which is an overflow
-  rather than a layout most frames have. A wrapping **row** is not in this: it is counted at
-  the room and placed at the width it asked for by the same arithmetic, and the row test
-  under SIG-961 below still pins it.
+  rather than a layout most frames have: the allocation check read no change for the stress
+  workload (-21 KB, 16 of 21 rounds, 19 needed) or the monitor (-8 KB). The corpus sweep
+  is not as quiet as it was for SIG-975, because an unstretched column is common in a random
+  tree: 323 of 140,000 layouts differ, 163 better and 160 worse, net 543 cells fewer
+  colliding. The worse ones read (the three first shown, the first of seed 10 at 0x0 and 13x6)
+  all have a percentage of the width in them -- a margin, `min-width: 100%` -- which is a
+  share of the width the item is measured at, so measuring it at the width it is placed at
+  makes it as tall as the placement draws it and the rows around it collide where the
+  smaller answer had not. They are the measure being right about a layout that overlaps, and
+  not a new overlap. A wrapping **row** is not in this: it is counted at the room and placed
+  at the width it asked for by the same arithmetic, and the row test under SIG-961 below
+  still pins it; it would take the same second measure, without the `holdsWrappingColumn()`
+  gate, and is a ticket of its own. Pinned by `and is not stretched by its parent (SIG-977)`
+  in `test/layout/row-minimum.test.ts`: three alignments, an `align-self` of its own, one
+  that says `stretch` against its parent (which keeps the old answer), and a box between the
+  two. Sabotaged by taking the `stretch` check out (fails four, every one a stretched
+  column) and by taking the whole second measure out (fails the five).
+
+  **A wrapping column's minimum counts the rows its texts gain too (SIG-978).** The same
+  defect on the other number. `minMainTotal` was its least squeezable item, which assumes
+  that at that height every other item can go on a line of its own and nothing is lost --
+  and those lines side by side are wider than the room, so the placement gives each a share
+  and a text wrapped to its share has more rows than it had. A parent that squeezed the
+  column to its minimum drew the text past the bottom of it, over what followed: two lines
+  of `a b cc` beside two boxes, in a screen of three rows over a box that cannot shrink,
+  drew four rows in a column two tall. `squeezedMinimum()` is the placement run at that
+  height over **copies** of the items -- the lines it packs, flexed, shared by `shareCross()`,
+  the tallest of them -- and the minimum is that where it is more. It is one round of the
+  placement, and one round is not a fixed point: at the least height the lines are four and
+  the texts three rows, at three rows the lines are two and the texts two rows beside a box
+  of two, which is four, so a height that does not hold what it draws is asked again at the
+  height it drew. Each round is taller than the last and the bound is the number of items,
+  since a round that changes anything moves where a line breaks. It is **not held to the
+  room**: a column offered less than its texts need is drawn past the room, which is
+  overflow, and held to it the minimum was the room and the column was drawn over what
+  followed again -- the room is where the column is measured against what its siblings
+  leave, so the number that needed it was the number it was clamped to.
+
+  It is asked only of a column that already breaks into several lines at the room it was
+  offered (the wrapped branch of `measureUncached()`), and not of one that fits a line
+  there. The first version asked every wrapping column with two or more items, and that is
+  **+523 KB a frame for the monitor** (21 of 21 rounds, 8%), for sixteen items over a width
+  they do not fit: the work is a packing, a copy of each item and a measure of each text at
+  its share, per column per frame. What that leaves is a limit: a column that fits one line
+  at the room it is offered is given nothing, and a parent that then squeezes it still
+  overflows it. It is rarer than it sounds, because a column parent that holds a wrapping
+  column measures it again against what its siblings leave (SIG-914), which is the room
+  the parent will give it, so it is the second measure that is asked. The check on the sum
+  of the items' widths against the width, before any line is built, is exact and costs no
+  allocation. The allocation check after it read +20 KB for the monitor and -7 KB for the
+  stress workload (neither beyond 40 KB). The corpus sweep over both tickets: 498 of 140,000
+  layouts differ, 247 better and 251 worse, net 519 cells fewer colliding and 11,035 more
+  cells of leaf drawn -- the leaf rises because a column kept at its minimum keeps content
+  a squeezed one used to lose. Pinned by `and its minimum counts them too (SIG-978)` in
+  `test/layout/row-minimum.test.ts`, which sabotaged by returning no minimum (fails the
+  first and the third) and by stopping after one round (fails the same two).
 
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that

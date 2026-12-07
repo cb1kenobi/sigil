@@ -1274,18 +1274,6 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   if (wrapsColumn && wrapHeight !== undefined) {
     const ordered = placementOrder(items);
     const room = Math.max(0, wrapHeight - vertical);
-    // asked before anything below flexes these items, which it would leave narrowed
-    const squeezed = squeezedMinimum(
-      ordered,
-      axis,
-      gapMain,
-      crossGap,
-      style.alignItems,
-      inner,
-      childContaining,
-      settled,
-      cache
-    );
     const lines = wrapIntoLines(ordered, room, gapMain, axis);
     if (lines.length > 1) {
       wrapped = true;
@@ -1306,7 +1294,21 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // can be squeezed to, and a column that held an item at the size it wanted
       // would take back from SIG-891 what it gave. A column that fits keeps the sum
       // unless its basis is its content, below
-      minMainTotal = Math.max(largest(items, axis, minimumMain), squeezed);
+      // asked before anything below flexes these items, which it would leave narrowed
+      minMainTotal = Math.max(
+        largest(items, axis, minimumMain),
+        squeezedMinimum(
+          ordered,
+          axis,
+          gapMain,
+          crossGap,
+          style.alignItems,
+          inner,
+          childContaining,
+          settled,
+          cache
+        )
+      );
 
       // each line is as wide as its widest item, and the lines sit side by side
       crossMax = crossGap * (lines.length - 1);
@@ -1370,7 +1372,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // content (SIG-900): flexing only takes room back from it when there is none to
       // spare, which is a sibling that needs its own. Its width is counted again below
       // at the height it ends up at, so the lines it wraps into are measured
-      minMainTotal = Math.max(largest(items, axis, minimumMain), squeezed);
+      minMainTotal = largest(items, axis, minimumMain);
     }
   }
 
@@ -2277,9 +2279,11 @@ function shareCross(
  * tallest of them.
  *
  * It is asked of copies of the items, since flexing and sharing write to them and the
- * caller goes on to use the originals; and only where it can matter, which is where there
- * is more than one line at that height and their widest items are over the room between
- * them. That is a few columns in a screen, and the rest cost a packing.
+ * caller goes on to use the originals; and only where it can matter, which is where the
+ * items are over the width between them. The caller asks it only of a column that already
+ * breaks into lines at the room it was offered, because that is the one a parent is
+ * squeezing: the whole of this for every wrapping column measured cost the system monitor
+ * 0.5 MB a frame (SIG-921).
  *
  * @param items - The column's items, in the order they are placed.
  * @param axis - Which way the container runs: a column.
@@ -2303,6 +2307,15 @@ function squeezedMinimum(
   definite: boolean,
   cache: MeasureCache
 ): number {
+  // nothing is shared where every item beside every other fits the width, whichever lines
+  // they are on: a sum, and no line is built to find that out
+  let across = crossGap * (items.length - 1);
+  for (const item of items) {
+    across += outerCross(item, axis);
+  }
+  if (across <= inner) {
+    return 0;
+  }
   const floor = largest(items, axis, minimumMain);
   // a height that does not hold what is drawn at it is asked again at the height that does,
   // which packs fewer lines and so shares less: each round is taller than the last, and the
