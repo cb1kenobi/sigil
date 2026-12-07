@@ -3688,6 +3688,24 @@ describe('a wrapping column among siblings (SIG-914)', () => {
         expect(box1?.children[0]?.box).toMatchObject({ height: 5, width: 2 });
       });
 
+      it('should size the row around the column it holds open, and not draw it over what follows', () => {
+        // the row's height is read after flexing, which asked the column without the limit
+        // and found it squeezable: nine for the box and its column, and what follows
+        // started at seven, under the box
+        const result = layoutTree(
+          box(
+            { 'align-items': 'flex-start', 'flex-direction': 'column' },
+            rowOf(holder(), rigid()),
+            text('after')
+          ),
+          { height: 8, width: 12 }
+        );
+        const [row, after] = result.children;
+
+        expect(row?.box.height).toBe(9);
+        expect(after?.box.y).toBe(9);
+      });
+
       it('should still squeeze a column that declares a minimum height, which is the opt-in', () => {
         const result = layoutTree(rowOf(holder({ 'min-height': '0' }), rigid()), {
           height: 6,
@@ -3836,6 +3854,20 @@ describe('holders that share a room (SIG-967)', () => {
     });
   });
 
+  describe('in a column', () => {
+    it('should leave two holders that fit as they were where a percentage height is beneath them', () => {
+      // half of the screen is four rows and four words in them fit: a holder that fits is
+      // offered the whole room, as it was. Offered what the other leaves it was asked at
+      // four of eight, and both came out half the height and twice the width
+      const percent = (): LayoutNode =>
+        box({ 'flex-shrink': '0' }, box({ ...wrapping, height: '50%' }, ...words(4)));
+      const result = layoutTree(box(stack, percent(), percent()), { height: 8, width: 6 });
+
+      expect(result.children[0]?.box).toMatchObject({ height: 4, width: 4, y: 0 });
+      expect(result.children[1]?.box).toMatchObject({ height: 4, width: 4, y: 4 });
+    });
+  });
+
   describe('in a row', () => {
     const rowOf = (...children: LayoutNode[]): LayoutNode =>
       box({ 'flex-direction': 'row' }, ...children);
@@ -3862,7 +3894,7 @@ describe('holders that share a room (SIG-967)', () => {
     });
 
     it('should share what a sibling that cannot give up room leaves', () => {
-      // eight of twelve are left by a box of four, and each container is offered six of
+      // eight of twelve are left by a box of four, and each container is offered four of
       // them: the one that was offered the eight on its own fitted, and the pair were
       // sixteen wide with the box pushed to the edge and past it
       const result = layoutTree(rowOf(container(), container(), rigid('4')), {

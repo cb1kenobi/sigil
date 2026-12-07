@@ -986,9 +986,10 @@ the entry it belongs to.
   less than an equal share is counted at what it wants, and the rest is divided between the
   others (holders of one, six and six rows in twelve are offered five each, floored, and the
   one-row holder is not squeezed). It is the same function for a column's height and a row's
-  width, with the size a holder measured against the whole room as what it wants, and what is
-  offered never adds up to more than there is, which the sum of everything it was offered
-  before did. A holder that fits what it is offered is not asked again, as before, and an
+  width, with the size a holder measured against the whole room as what it wants, and the
+  holders that do not fit are offered no more than there is between them, which the sum of
+  everything they were offered before was not. A holder that fits is offered the whole room
+  as it was, and is not asked again, and an
   answer is kept under the same two rules (not wider than the container or the first, and
   not escaping a box by more than it did), so a share that wraps a column wider than a row
   has room for keeps the one line it had. Counted where there are two holders or more
@@ -1001,9 +1002,16 @@ the entry it belongs to.
   fewer rows than its share leaves cells nobody is offered, and one that cannot be wrapped
   into its share leaves the others offered more than they will get. That is the old limit at
   a smaller size, and the cost of one round. A holder that fits and has a percentage
-  height beneath it is asked again, as it was, at what is left once the others are counted at
-  their share; the percentage walk is what `should ask a column again that fits where a percentage height beneath it moves
-  with the room` pins, and the share of a holder that fits is not pinned beside it.
+  height beneath it is asked again at the whole room, as it was, which is its first measure
+  where nothing else takes room (review round 1 found the first version of this offering it
+  what was left of the room, and two such holders came out half the height and twice the
+  width; `should leave two holders that fit as they were where a percentage height is beneath
+  them`); the percentage walk is what `should ask a column again that fits where a percentage height beneath it moves
+  with the room` pins, and the share of a holder that fits is not pinned beside it. A share that falls between
+  the widths a column can wrap to collapses every holder to its narrowest: two containers
+  in a row of eleven want six each, are offered five, and both come out two wide with seven
+  cells unused, overflowing downward where the row of twelve fits them. The row of ten is
+  pinned and it is the same trade, not a fixed point.
 
   **What it moved (SIG-967).** Judged by `scripts/layout-measure.mjs` against the head
   of #905 over the default 140,000 layouts: **6 differ, 2 better (6 cells fewer) and 4
@@ -1048,8 +1056,13 @@ the entry it belongs to.
   wider than its container where no row held it`, a limit written down as one). Under a limit
   it is **46 differ with 967 in: 32 better (187 fewer), 14 worse (106 more), a net of 81
   cells better**, and 36 differ, 26 better and 10 worse, **60 better**, on its own. The
-  leaf cells rose by 1,517, the taller columns being drawn. Layout time was +1.6% and +1.7%
+  leaf cells rose by 1,524, the taller columns being drawn. Layout time was +1.6% and +1.7%
   over the sweep, which is noise, and nothing is allocated where no row handed a limit.
+
+  The row's own re-measure after flexing hands the item the same limit (review round 1
+  found it did not: the row was sized around a column flexing could squeeze, and the column
+  was placed held open, so the box was drawn over what followed it -- a fixed box nine tall
+  in a row that said seven; `should size the row around the column it holds open`).
 
   The limit is carried to the placement for that reason: the measure and the placement run
   `makeItems()` over the same children, and one that held the column open while the other

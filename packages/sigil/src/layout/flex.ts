@@ -263,7 +263,8 @@ interface Item {
   /** Where this child sits in the tree, which is not where it is placed. */
   index: number;
   /**
-   * The most width a row said this item may be placed at, where it said one (SIG-946):
+   * The most width a row said this item may be placed at, where it said one (SIG-946,
+   * and held to by what is inside it since SIG-969):
    * the placement hands it to the item so that what is inside it holds to the same limit
    * the measure did. Left out where there is none (SIG-921).
    */
@@ -2022,6 +2023,10 @@ function remeasureLine(
           // placed at, which is the one thing this pass exists to say
           definite,
           height: availableHeight,
+          // the limit its row handed it, which the placement holds it to as well
+          // (SIG-969): measured without it the row was sized around a column that
+          // flexing could squeeze, and the column was placed held open
+          ...(item.limit === undefined ? {} : { limit: item.limit }),
         },
         cache
       );
@@ -2069,7 +2074,7 @@ function outerMinCross(item: Item, axis: Axis): number {
  * size it measured against the whole room offered each of two boxes the container
  * less the other's whole height, and both were drawn one row tall and as wide as
  * their items. Such children share what the others leave instead, through
- * `shareRoom()` (SIG-967), so what is offered never adds up to more than there is.
+ * `shareRoom()` (SIG-967), so the ones that do not fit are not offered more than there is between them.
  *
  * Three cases keep the first measure. The child already fits: measured as lines no
  * taller than the room it would get, wrapping against less room breaks it where it
@@ -2220,9 +2225,10 @@ function holdOpen(item: Item): void {
  * What a holder wants is what it measured against the whole room, which is the
  * circular figure SIG-914 recorded as the reason a sibling holder was not counted at
  * all: subtracting it took the whole of that size off the other, so two holders that
- * each wanted the screen were each given none of it. A share does not -- what is
- * offered never exceeds the room -- and it is the same whether a holder can shrink or
- * not, because flexing decides what one that can ends up at.
+ * each wanted the screen were each given none of it. A share does not -- the holders
+ * that do not fit are offered no more than their share between them -- and it is the
+ * same whether a holder can shrink or not, because flexing decides what one that can
+ * ends up at.
  *
  * @param items - The container's items.
  * @param asks - Which of them are holders.
@@ -2230,8 +2236,9 @@ function holdOpen(item: Item): void {
  * @param room - What the holders share, which is the container less what everything
  * else cannot give up.
  * @returns What each holder is offered, in the order of `items`: for one that does not
- * fit its share, the share; for one that does, what is left once the others are counted
- * at the same, so it is not asked again where it fits.
+ * fit its share, the share; for one that does, the whole room, which is what it was
+ * offered before and is not asked again except where a percentage height beneath it
+ * moves with it.
  */
 function shareRoom(
   items: Item[],
@@ -2257,17 +2264,12 @@ function shareRoom(
     }
     left -= each;
   }
-  let counted = 0;
-  for (const each of wanted) {
-    counted += Math.min(each, level);
-  }
-
   return items.map((item, i) => {
     if (!asks[i]) {
       return 0;
     }
     const each = size(item);
-    return each > level ? level : room - (counted - each);
+    return each > level ? level : room;
   });
 }
 
