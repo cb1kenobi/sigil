@@ -18,6 +18,7 @@ import { run, withBaseCheckout } from './base-checkout.mjs';
  *   node packages/sigil/scripts/layout-measure.mjs ../main-checkout ../this-branch
  *   node packages/sigil/scripts/layout-measure.mjs ../main-checkout --seeds 50 --show 3
  *   node packages/sigil/scripts/layout-measure.mjs --base-ref origin/main
+ *   node packages/sigil/scripts/layout-measure.mjs ../main-checkout --size 80x24
  *
  * The first checkout is the base and the second the head, which is the one being
  * judged and is the checkout this script is in when it is left out. Each is the
@@ -30,6 +31,7 @@ import { run, withBaseCheckout } from './base-checkout.mjs';
  *                     the smallest tree that still is, written as the code that builds it
  *   --fell N          print the first N layouts the head draws fewer leaf cells in, cut
  *                     down the same way: what a fall in `content` is made of
+ *   --size WxH        measure only this screen size, in place of the corpus's seven
  *   --base-ref REF    the base is this ref, in a temporary worktree this script makes,
  *                     installs and builds, and removes however the run ends
  *   --base-label TEXT what the report calls the base, in place of its path
@@ -65,6 +67,9 @@ const USAGE = `usage: node packages/sigil/scripts/layout-measure.mjs <base> [<he
   --trees N         trees per seed, default 100
   --show N          print the first N layouts the head is worse in, cut down
   --fell N          print the first N layouts the head draws fewer leaf cells in, cut down
+  --size WxH        measure only this screen size, such as 80x24, over the same trees. A size
+                    the corpus does not have is measured and says so. The report has a
+                    table of better and worse for each size measured
   --base-ref REF    in place of <base>: a branch, tag or commit of the repository the
                     head is in. It is checked out detached in a temporary worktree,
                     installed (pnpm install --frozen-lockfile) and built (turbo, so a
@@ -73,6 +78,21 @@ const USAGE = `usage: node packages/sigil/scripts/layout-measure.mjs <base> [<he
   --base-label TEXT what the report calls the base, which --base-ref sets itself
   -h, --help        this text`;
 
+/**
+ * A `--size` as the `[width, height]` the corpus lists its sizes in.
+ *
+ * Whole numbers on both sides of one `x`, and nothing else: `80`, `80x`, `-1x5`, `8.5x4`
+ * and `80 x 24` each name no size, so they are refused rather than read as a smaller one.
+ * A zero is a size (the corpus has `0x0`).
+ */
+function readSize(text) {
+  const match = /^(\d+)x(\d+)$/.exec(text);
+  if (match === null) {
+    throw new Error('--size takes WIDTHxHEIGHT, such as 80x24');
+  }
+  return [Number(match[1]), Number(match[2])];
+}
+
 function parse(argv) {
   const { help, positional, values } = readArguments(argv, {
     'base-label': { string: true },
@@ -80,6 +100,7 @@ function parse(argv) {
     'base-ref': { string: true },
     seeds: { min: 0 },
     show: { min: 0 },
+    size: { string: true },
     trees: { min: 0 },
   });
   if (help) {
@@ -87,8 +108,14 @@ function parse(argv) {
     process.exit(0);
   }
 
-  const { 'base-label': label, 'base-ref': ref, ...counts } = values;
+  const { 'base-label': label, 'base-ref': ref, size, ...counts } = values;
   const options = { fell: 0, seeds: 200, show: 0, trees: 100, ...counts };
+  if (size !== undefined) {
+    readSize(size);
+    // kept as the text it was typed as: the options are forwarded to the child `--base-ref`
+    // runs, which reads them the way this does
+    options.size = size;
+  }
   const roots = positional.map((root) => resolve(root));
 
   if (ref !== undefined) {
@@ -185,6 +212,92 @@ function sweep(base, head, layouts) {
 }
 
 const count = (value) => value.toLocaleString('en-US');
+const signed = (value) => (value === 0 ? '0' : `${value < 0 ? '-' : '+'}${count(Math.abs(value))}`);
+const inCorpus = ([width, height]) => CORPUS_SIZES.some(([w, h]) => w === width && h === height);
+
+/**
+ * What a sweep came to at each size, and in all of them.
+ *
+ * The total is not summed from the rows: it is `compare()` over every layout, as the lines
+ * above it are, and the rows are `compare()` over the layouts of one size, so the two are
+ * computed apart and a test reads that they agree. `layouts` leaves out the ones an engine
+ * threw on, as the lines above do. `leaf` is the change in the cells the
+ * leaves take, over the layouts both engines laid out, which is what the `content` line is
+ * made of.
+ */
+function summarize(layouts, before, after, keep) {
+  const indices = [];
+  for (let index = 0; index < layouts.length; index++) {
+    if (keep(layouts[index])) {
+      indices.push(index);
+    }
+  }
+  const at = (list) => Int32Array.from(indices, (index) => list[index]);
+  const result = compare(at(before.collisions), at(after.collisions));
+  let leaf = 0;
+  for (const index of indices) {
+    if (before.collisions[index] >= 0 && after.collisions[index] >= 0) {
+      leaf += after.content[index] - before.content[index];
+    }
+  }
+  return { leaf, result };
+}
+
+/**
+ * Prints better and worse for each size measured, then for all of them: a change that
+ * matters at 80x24 is a few layouts among the ones of the screens a few cells across, and
+ * the one total above says nothing of which it was.
+ */
+function printSizes(sizes, layouts, before, after) {
+  // wide enough for the longest name, so that a size of five digits does not push its row out
+  const name = Math.max(4, ...sizes.map(([width, height]) => `${width}x${height}`.length));
+  const columns = [
+    ['size', name, 'left'],
+    ['layouts', 9],
+    ['better', 8],
+    ['worse', 8],
+    ['cells fewer', 12],
+    ['cells more', 11],
+    ['net collisions', 15],
+    ['net leaf cells', 15],
+  ];
+  const line = (cells) =>
+    '  ' +
+    cells
+      .map((cell, index) => {
+        const [, width, side] = columns[index];
+        return side === 'left' ? cell.padEnd(width) : cell.padStart(width);
+      })
+      .join(' ')
+      .trimEnd();
+  const row = (name, { leaf, result }) =>
+    line([
+      name,
+      count(result.layouts),
+      count(result.better),
+      count(result.worse),
+      count(result.cellsBetter),
+      count(result.cellsWorse),
+      signed(result.totals.head - result.totals.base),
+      signed(leaf),
+    ]);
+
+  console.log('\nby size');
+  console.log(line(columns.map(([name]) => name)));
+  for (const [width, height] of sizes) {
+    const keep = (layout) => layout.width === width && layout.height === height;
+    console.log(row(`${width}x${height}`, summarize(layouts, before, after, keep)));
+  }
+  // one size is its own total, and a second row saying so would be noise
+  if (sizes.length > 1) {
+    console.log(
+      row(
+        'all',
+        summarize(layouts, before, after, () => true)
+      )
+    );
+  }
+}
 
 /**
  * Runs this script on a checkout of `ref`, as a child, and returns its exit code.
@@ -216,12 +329,13 @@ async function main() {
   const { base, head, label, options } = given;
   const [baseEngine, headEngine] = await Promise.all([load(base), load(head)]);
 
+  const sizes = options.size === undefined ? CORPUS_SIZES : [readSize(options.size)];
   const layouts = [];
   for (let seed = 1; seed <= options.seeds; seed++) {
     const random = rng(seed);
     for (let tree = 0; tree < options.trees; tree++) {
       const spec = generate(random, CORPUS_SHAPE);
-      for (const [width, height] of CORPUS_SIZES) {
+      for (const [width, height] of sizes) {
         layouts.push({ height, seed, spec, width });
       }
     }
@@ -238,7 +352,9 @@ async function main() {
   console.log(`head ${head}`);
   console.log(
     `${count(layouts.length)} layouts: ${options.seeds} seeds, ${options.trees} trees, ` +
-      `${CORPUS_SIZES.length} sizes`
+      (options.size === undefined
+        ? `${CORPUS_SIZES.length} sizes`
+        : `1 size, ${sizes[0].join('x')}${inCorpus(sizes[0]) ? '' : ", which is not one of the corpus's"}`)
   );
   console.log('');
   console.log(`  differ     ${count(differ).padStart(9)}   of ${count(result.layouts)}`);
@@ -284,6 +400,8 @@ async function main() {
     `  time       ${(before.ms / 1000).toFixed(2)}s -> ${(after.ms / 1000).toFixed(2)}s ` +
       `(${before.ms === 0 ? 0 : (((after.ms - before.ms) / before.ms) * 100).toFixed(1)}%)`
   );
+
+  printSizes(sizes, layouts, before, after);
 
   // the layouts the head is worse in by collisions, and the ones it draws fewer leaf
   // cells in: each is cut down to the smallest tree that still does it
