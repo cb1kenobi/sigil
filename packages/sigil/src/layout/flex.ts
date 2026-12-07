@@ -2031,23 +2031,23 @@ function remeasureLine(
     // that cannot move, which is why it is the one case skipped
     const dependsOnWidth = item.node.measure !== undefined || (item.node.children?.length ?? 0) > 0;
     if (dependsOnWidth && !crossIsDeclared(item, axis)) {
-      const measured = measure(
-        item.node,
-        {
-          available: item.mainSize,
-          containing,
-          crossWidth: false,
-          // the main size flexing settled on is the width this item is
-          // placed at, which is the one thing this pass exists to say
-          definite,
-          height: availableHeight,
-          // the limit its row handed it, which the placement holds it to as well
-          // (SIG-969): measured without it the row was sized around a column that
-          // flexing could squeeze, and the column was placed held open
-          ...(item.limit === undefined ? {} : { limit: item.limit }),
-        },
-        cache
-      );
+      const at: MeasureAt = {
+        available: item.mainSize,
+        containing,
+        crossWidth: false,
+        // the main size flexing settled on is the width this item is
+        // placed at, which is the one thing this pass exists to say
+        definite,
+        height: availableHeight,
+      };
+      // the limit its row handed it, which the placement holds it to as well (SIG-969):
+      // measured without it the row was sized around a column that flexing could squeeze,
+      // and the column was placed held open. Written only where there is one, which a
+      // spread of a conditional literal is not (SIG-921)
+      if (item.limit !== undefined) {
+        at.limit = item.limit;
+      }
+      const measured = measure(item.node, at, cache);
       item.crossSize = clampSize(measured.height, item.minCross, item.maxCross);
       // and how *short* it can be at that same width, because a parent reports
       // that as its own minimum and reading it at the pre-flex width made the
@@ -2751,8 +2751,8 @@ function makeItem(
     node,
     style,
   };
-  if (limit !== undefined) {
-    item.limit = limit;
+  if (asked.limit !== undefined) {
+    item.limit = asked.limit;
   }
   return item;
 }

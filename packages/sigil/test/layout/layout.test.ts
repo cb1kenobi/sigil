@@ -3698,13 +3698,14 @@ describe('a wrapping column among siblings (SIG-914)', () => {
       expect(result.children[1]?.box.x).toBe(4);
     });
 
-    it('should place a column at the width of a container that is wider than its limit (SIG-966)', () => {
+    it('should hold a column to its limit in a container that is wider than it (SIG-966, SIG-969)', () => {
       // a sibling nine wide in the container, in a limit of two: the container is nine
-      // wide whatever its column does. The limit holds the column to one line in the
-      // measure, and the placement asks again at the width the container has, so it is
-      // drawn as two rows of three lines and not the five-tall line the measure had.
-      // Holding it to the container's own width in the measure as well was measured and
-      // is not done: see "A container wider than its limit for another reason" in AGENTS.md
+      // wide whatever its column does. The placement used to ask the column again at the
+      // container's width, two rows of three lines; it is held to the limit it was measured
+      // at since SIG-969, so it is the one line of five, which is what the measure drew and
+      // what `should not push a sibling that cannot give up room past the row` draws. Not
+      // holding it here was measured, and is worse: see "A container wider than its limit
+      // for another reason" in AGENTS.md
       const wide = box(
         { 'flex-direction': 'column', 'flex-shrink': '0' },
         around(5),
@@ -3714,8 +3715,8 @@ describe('a wrapping column among siblings (SIG-914)', () => {
       const [holder] = result.children;
 
       expect(holder?.box).toMatchObject({ height: 6, width: 9 });
-      expect(holder?.children[0]?.box.height).toBe(2);
-      expect(holder?.children[0]?.children[0]?.box).toMatchObject({ height: 2, width: 6 });
+      expect(holder?.children[0]?.box.height).toBe(5);
+      expect(holder?.children[0]?.children[0]?.box).toMatchObject({ height: 5, width: 2 });
     });
 
     it('should count the gap between the items against what is left', () => {
@@ -3809,6 +3810,34 @@ describe('a wrapping column among siblings (SIG-914)', () => {
 
         expect(row?.box.height).toBe(9);
         expect(after?.box.y).toBe(9);
+      });
+
+      it("should take the holder's margins off the limit it holds the column to", () => {
+        // a sibling eight wide in twelve and a cell of margin each side of the holder leave
+        // two for the column, and the holder is nine wide for another reason: the column
+        // is held to the two and not to the four the row offered, margins included, which
+        // would let the squeeze through -- two lines of two, drawn over the sibling
+        const result = layoutTree(
+          rowOf(
+            box(
+              {
+                'flex-direction': 'column',
+                'flex-shrink': '0',
+                'margin-left': '1',
+                'margin-right': '1',
+              },
+              box({}, box(wrapping, ...words(4))),
+              fixed({ width: '9' })
+            ),
+            rigid('8')
+          ),
+          { height: 6, width: 12 }
+        );
+
+        expect(result.children[0]?.children[0]?.children[0]?.box).toMatchObject({
+          height: 4,
+          width: 2,
+        });
       });
 
       it('should still squeeze a column that declares a minimum height, which is the opt-in', () => {
