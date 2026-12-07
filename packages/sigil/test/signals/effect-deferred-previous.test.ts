@@ -145,8 +145,9 @@ describe('a wrapper that calls the previous handler after the delivery', () => {
     expect(stderr.join('')).toBe(`Error in effect: ${SECRET}\n`);
   });
 
-  // the limit: a thrown primitive has no identity to carry the slot on
-  it('should ask the running call for a thrown string, which has nothing to carry it', async () => {
+  // the documented rule (SIG-937): an effect throws Error objects, and a thrown primitive has no
+  // identity to carry the slot on, so a deferred call for one asks the running call
+  it("should print a thrown string's whole message when its handler is called later, because the rule is to throw an Error", async () => {
     await deferred(() => SECRET, 'message', deferrals['a timer']!);
 
     expect(stderr.join('')).toBe(`Error in effect: ${SECRET}\n`);
