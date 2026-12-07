@@ -966,12 +966,17 @@ the entry it belongs to.
   workload (-21 KB, 16 of 21 rounds, 19 needed) or the monitor (-8 KB). The corpus sweep
   is not as quiet as it was for SIG-975, because an unstretched column is common in a random
   tree: 323 of 140,000 layouts differ, 163 better and 160 worse, net 543 cells fewer
-  colliding. The worse ones read (the three first shown, the first of seed 10 at 0x0 and 13x6)
-  all have a percentage of the width in them -- a margin, `min-width: 100%` -- which is a
-  share of the width the item is measured at, so measuring it at the width it is placed at
-  makes it as tall as the placement draws it and the rows around it collide where the
-  smaller answer had not. They are the measure being right about a layout that overlaps, and
-  not a new overlap. A wrapping **row** is not in this: it is counted at the room and placed
+  colliding (before SIG-978; 507 of 140,000 with it, 249 better and 258 worse, net 420 fewer
+  and 12,107 more cells of leaf). The worse ones are not all a measure being right about
+  a layout that overlaps: the first three shown have a percentage of the width in them,
+  which is a share of the width the item is measured at, but a review found one with none.
+  A text that is wider at the wider room lets a third item onto a line, so the second
+  measure counts lines the placement does not draw -- it shares the two it was first
+  given and the text is three rows again (pinned as the limit by `should draw a text over
+  what follows where the second measure packs the lines another way`). Keeping the first
+  answer wherever the second reports another width was tried and is **worse** over the
+  corpus (305 differ, net 108 cells _more_ colliding), as is keeping it where the second
+  is wider (net 90 more), so the second measure is taken as it comes. A wrapping **row** is not in this: it is counted at the room and placed
   at the width it asked for by the same arithmetic, and the row test under SIG-961 below
   still pins it; it would take the same second measure, without the `holdsWrappingColumn()`
   gate, and is a ticket of its own. Pinned by `and is not stretched by its parent (SIG-977)`
@@ -1010,14 +1015,21 @@ the entry it belongs to.
   overflows it. It is rarer than it sounds, because a column parent that holds a wrapping
   column measures it again against what its siblings leave (SIG-914), which is the room
   the parent will give it, so it is the second measure that is asked. The check on the sum
-  of the items' widths against the width, before any line is built, is exact and costs no
-  allocation. The allocation check after it read +20 KB for the monitor and -7 KB for the
-  stress workload (neither beyond 40 KB). The corpus sweep over both tickets: 498 of 140,000
-  layouts differ, 247 better and 251 worse, net 519 cells fewer colliding and 11,035 more
-  cells of leaf drawn -- the leaf rises because a column kept at its minimum keeps content
+  of the items' widths against the width, before any line is built, costs no
+  allocation, and is a check on widths read before the lines are flexed, so it is not
+  exact where an item holds a wrapping column that is wider squeezed. The allocation check after it read +20 KB for the monitor and -7 KB for the
+  stress workload (neither beyond 40 KB). The corpus sweep over both tickets is the one above: 507 of 140,000
+  layouts differ, and 12,107 more cells of leaf are drawn -- the leaf rises because a column kept at its minimum keeps content
   a squeezed one used to lose. Pinned by `and its minimum counts them too (SIG-978)` in
-  `test/layout/row-minimum.test.ts`, which sabotaged by returning no minimum (fails the
-  first and the third) and by stopping after one round (fails the same two).
+  `test/layout/row-minimum.test.ts`, which was sabotaged by returning no minimum (fails the
+  first and the third) and by stopping after one round (fails the same two). The rows the
+  texts need are summed with their margins, as the placement advances by them (`outerMain()`):
+  the first version summed `mainSize` alone, so a text with `margin-top: 2` stopped the
+  search a round in at a height that held neither, and the column was drawn as it had been
+  (`should count the margins of the texts on the way down`). A column with a `max-height`
+  that makes it wrap is given the grown minimum over it, because a minimum wins over a
+  maximum as it does for any box: two texts of three words over two boxes in a `max-height: 3`
+  column drew three tall and over what followed, and are eight tall and one line now. Not pinned.
 
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that

@@ -573,6 +573,36 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           [3, 1],
         ]);
       });
+
+      it('should draw a text over what follows where the second measure packs the lines another way', () => {
+        // the limit: a text that is wider at the wider room lets a third item onto the first
+        // line, so the second measure counts lines the placement then does not draw -- it
+        // shares the two it was first given, and the second text is three rows again. Keeping
+        // the first answer where the width differs was tried and is worse over the corpus
+        // (net 90 cells more colliding, against 420 fewer), so the case is pinned
+        const hello = () => text('hello wide world', { 'margin-bottom': '1' });
+        const result = layoutTree(
+          box(
+            { 'align-items': 'flex-start', 'flex-direction': 'column' },
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+              hello(),
+              box({ height: '3', width: '2' }),
+              hello(),
+              box({ height: '1', width: '3' }),
+              box({ height: '1', width: '2' })
+            ),
+            box({ height: '1', 'flex-shrink': '0', width: '9' })
+          ),
+          { height: 10, width: 9 }
+        );
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 9],
+          [9, 1],
+        ]);
+        expect(tally(result, engine).collisions).toBeGreaterThan(0);
+      });
     });
 
     describe('and its minimum counts them too (SIG-978)', () => {
@@ -633,18 +663,26 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         expect(result.children[0]?.box.height).toBe(4);
       });
 
-      it('should leave a column that declares its width alone', () => {
-        // a width of its own is what it is placed at, and no line is squeezed to share it
-        const wide = box(
-          { 'flex-direction': 'column', 'flex-wrap': 'wrap', width: '12' },
-          text('a b cc'),
-          box({ height: '2', width: '1' }),
-          box({ height: '2', width: '1' }),
-          text('a b cc')
+      it('should count the margins of the texts on the way down, which the placement advances by', () => {
+        // two rows of margin above each text: the lines are no taller for it in the sum the
+        // check used, and it stopped one round in with a height that holds neither
+        const { collisions, result } = squeezed(
+          3,
+          7,
+          box(
+            { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+            text('a b cc', { 'margin-top': '2' }),
+            box({ height: '2', width: '1' }),
+            box({ height: '2', width: '1' }),
+            text('a b cc', { 'margin-top': '2' })
+          )
         );
-        const { result } = squeezed(3, 7, wide);
 
-        expect(result.children[0]?.box.height).toBe(2);
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 6],
+          [6, 1],
+        ]);
+        expect(collisions).toBe(0);
       });
     });
   });

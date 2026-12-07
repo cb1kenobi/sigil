@@ -1294,7 +1294,8 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // can be squeezed to, and a column that held an item at the size it wanted
       // would take back from SIG-891 what it gave. A column that fits keeps the sum
       // unless its basis is its content, below
-      // asked before anything below flexes these items, which it would leave narrowed
+      //
+      // and it is asked before anything below flexes these items, which it would leave narrowed
       minMainTotal = Math.max(
         largest(items, axis, minimumMain),
         squeezedMinimum(
@@ -2355,7 +2356,7 @@ function squeezedMinimum(
     for (const line of copies) {
       needed = Math.max(
         needed,
-        line.reduce((sum, item) => sum + item.mainSize, 0) + gap * (line.length - 1)
+        line.reduce((sum, item) => sum + outerMain(item, axis), 0) + gap * (line.length - 1)
       );
     }
     if (needed <= height) {
@@ -2701,6 +2702,9 @@ function makeItem(
     (style.alignSelf === 'auto' ? block.alignItems : style.alignSelf) !== 'stretch' &&
     holdsWrappingColumn(node, cache)
   ) {
+    // not always the width it was asked at: a text that is wider at the wider room lets
+    // another item onto a line, and the placement then shares the lines it was first
+    // given. A guard that kept the first answer there was tried and is worse over the corpus
     measured = measure(node, { ...asked, available: measured.width }, cache);
   }
 
