@@ -428,13 +428,13 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
   });
 });
 
-describe('the lines a wrapping row counts are the ones at the width it was measured at (SIG-961)', () => {
+describe('the lines a wrapping row counts are the ones at the width it is placed at (SIG-961, SIG-970)', () => {
   // three rigid boxes, three and two and five wide, in a column four wide: the five is
   // wider than the room and nothing packs beside it, but the three and the two fit a
   // line of five
-  const row = () =>
+  const row = (declarations = {}) =>
     box(
-      { 'flex-direction': 'row', 'flex-wrap': 'wrap' },
+      { 'flex-direction': 'row', 'flex-wrap': 'wrap', ...declarations },
       box({ height: '1', 'flex-shrink': '0', width: '3' }),
       box({ height: '1', 'flex-shrink': '0', width: '2' }),
       box({ height: '1', 'flex-shrink': '0', width: '5' })
@@ -452,14 +452,84 @@ describe('the lines a wrapping row counts are the ones at the width it was measu
     expect(kid?.children.map((child) => child.box.y)).toEqual([0, 1, 2]);
   });
 
-  it('should be placed at the width it asked for where the column does not stretch it, on two lines', () => {
-    // the limit: the measure does not know the column will not stretch the row, so it
-    // counted at four what is placed at five. The row is a line taller than it needs,
-    // which holds the space and draws over nothing
+  for (const align of ['flex-start', 'flex-end', 'center']) {
+    it(`should count the lines at the width it asked for where the column is ${align}, which is two`, () => {
+      const tree = box({ 'align-items': align, 'flex-direction': 'column' }, row());
+      const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+      expect(kid?.box).toMatchObject({ height: 2, width: 5 });
+      expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
+    });
+  }
+
+  it('should report the height it is placed at, so the column around it is no taller', () => {
     const tree = box({ 'align-items': 'flex-start', 'flex-direction': 'column' }, row());
+
+    expect(measureSubtree(tree, 4)).toMatchObject({ height: 2, minHeight: 2 });
+  });
+
+  it('should count the lines at the width it asked for where its own align-self says so', () => {
+    const tree = box({ 'flex-direction': 'column' }, row({ 'align-self': 'flex-start' }));
     const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
 
-    expect(kid?.box).toMatchObject({ height: 3, width: 5 });
+    expect(kid?.box).toMatchObject({ height: 2, width: 5 });
+  });
+
+  it('should keep the room it was offered where its own align-self stretches it', () => {
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'column' },
+      row({ 'align-self': 'stretch' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should count the lines at the width an out-of-flow box asked for', () => {
+    const tree = box(
+      { 'flex-direction': 'column', position: 'relative' },
+      row({ left: '0', position: 'absolute', top: '0' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 2, width: 5 });
+    expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
+  });
+
+  it('should keep the room two insets gave an out-of-flow box, which is the lines it counted', () => {
+    const tree = box(
+      { 'flex-direction': 'column', position: 'relative' },
+      row({ left: '0', position: 'absolute', right: '0', top: '0' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should keep the width it reported where a wider room only widens it', () => {
+    // a margin that is half the room grows with it: at four the row is twelve wide, and
+    // given twelve it is sixteen, so no room settles it and the first measure stands
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'column' },
+      box(
+        { 'flex-direction': 'row' },
+        box({ height: '1', 'flex-shrink': '0', width: '6' }),
+        box({ height: '1', 'flex-shrink': '0', 'margin-left': '50%', width: '4' })
+      )
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box.width).toBe(12);
+  });
+
+  it('should leave a width it declared alone, which the measure already laid it out at', () => {
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'column' },
+      row({ width: '5' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 2, width: 5 });
     expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
   });
 });
