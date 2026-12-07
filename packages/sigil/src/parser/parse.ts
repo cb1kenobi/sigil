@@ -1,7 +1,7 @@
 import debug from '../debug/index.js';
 import { attachState, fireBeforeError } from '../error-hooks.js';
 import { outputFormats } from '../format.js';
-import { __ } from '../i18n/index.js';
+import { __, inEnglish } from '../i18n/index.js';
 import {
   Internal,
   InternalArgument,
@@ -855,7 +855,10 @@ function coerceDefault(
   it: InternalOption | InternalArgument
 ): unknown {
   try {
-    return transformValue(text, type);
+    // English whatever catalog is active, like the sentence it is put in (SIG-917):
+    // `transformValue()` builds its message with `__`, for the person who typed a
+    // value, and a default is the app's author's
+    return inEnglish(() => transformValue(text, type));
   } catch (err) {
     throw diagnostic(
       Error,

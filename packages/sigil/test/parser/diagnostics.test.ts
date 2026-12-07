@@ -235,6 +235,22 @@ describe('what a run does wrong, and what a help section is', () => {
     }
   });
 
+  it('should write a default its type refuses in English whatever catalog is active', async () => {
+    await loadCatalog(
+      { de: async () => ({ 'Invalid integer: {0}': 'Keine ganze Zahl: {0}' }) },
+      {},
+      'de'
+    );
+    const err = await rejection({
+      argv: [],
+      schema: { options: { '--n <n>': { default: 'eight', type: 'int' } } },
+    });
+
+    expect((err as { code?: string }).code).toBe('SIGIL_DEFAULT_INVALID');
+    expect((err as Error).message).toContain('Invalid integer: eight');
+    expect(((err as Error).cause as Error).message).toBe('Invalid integer: eight');
+  });
+
   it("should code a commands.json that is not JSON, as the app author's mistake with the syntax error as the cause", async () => {
     const dir = tempDir('sigil-manifest-syntax-');
     writeFileSync(join(dir, 'build.js'), 'export default { run() {} };\n');

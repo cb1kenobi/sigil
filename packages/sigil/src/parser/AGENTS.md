@@ -1841,16 +1841,17 @@ after the signals' and the renderer's, and a section each at the end of
   the `CLIError` as the `cause`; a file that cannot be read at all passes
   through as the system error it is. The sentence is English whatever catalog is
   active (SIG-917): `parseJsonc()` builds it with `__`, which SIG-908 left
-  translated in an app that ships a catalog, the one place a coded diagnostic
-  differed from the English-only rule above -- the message goes to the app's
-  author, and the config stores, where the same sentence is for the person whose
+  translated in an app that ships a catalog, which the English-only rule above
+  does not allow -- the message goes to the app's author, and the config stores, where the same sentence is for the person whose
   file it is, keep it translated. It is one parse and one set of sentences:
   `readRouteManifest()` runs it inside `inEnglish()` from `src/i18n`, rather
   than a second spelling of each message or a parameter threaded through the
   scanner. Both the scanner's sentences (`Unterminated string in ...`) and the
   `Failed to parse ...` frame are covered, and the `cause` is English too.
   `sigil check` and `sigil build` read the file through the same function, so
-  they print the same sentence. See `test/parser/diagnostics.test.ts`.
+  they print the same sentence. `SIGIL_DEFAULT_INVALID` had the same defect,
+  its `transformValue()` sentence built with `__`, and is wrapped the same way in
+  `coerceDefault()`. See `test/parser/diagnostics.test.ts`.
 - **`Schema.updateCheck` stays uncoded, and that is a decision (SIG-908).** What
   validates it is `check()` and the checkers' own argument checks -- library
   functions answering their caller, which the line "Three kinds of failure" draws as
