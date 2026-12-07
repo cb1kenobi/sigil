@@ -1443,11 +1443,12 @@ the entry it belongs to.
   with the script as it stands (`--rounds` only), repeats outermost so the sizes took
   turns: three comparisons each, and six for 40, 60 and 100 KB and the control. That is 72
   comparisons on node 26.10, in three batches that were each interleaved and were not
-  interleaved with one another: 40, 60, 100 KB and the control for three repeats, then
-  150, 200 and 400 KB for three, then 40, 60, 100 KB and the control for three more. The
-  load average (one minute) was 4 to 84 across them, highest in the first batch and 4 to
-  18 in the second, so the three large sizes were never beside the control and ran in the
-  quiet. Nothing in the control's medians moves with the load.
+  interleaved with one another: 20, 40, 60, 100 KB and the control for three repeats (30
+  comparisons, load 4 to 84), then 150, 200 and 400 KB for three (18, load 5 to 18), then
+  40, 60, 100 KB and the control for three more (24, load 4 to 51). The load is the
+  one-minute average, read before and after each comparison. So 20 KB ran beside the
+  control, in the busiest batch, and the three large sizes were never beside the control
+  and ran in the quiet. Nothing in the control's medians moves with the load.
 
   **The amount was checked three ways, because the number the patch is for is the one
   the script's own counter gives least precisely.** (1) The function ran 332 times in a
