@@ -8,6 +8,7 @@ import {
   source,
 } from '../test/layout/random.ts';
 import { builders } from '../test/layout/tree.ts';
+import { readArguments } from './arguments.mjs';
 /**
  * Judges a layout change by one number, over the same trees on two checkouts.
  *
@@ -46,24 +47,28 @@ import { pathToFileURL } from 'node:url';
 
 const HERE = resolve(import.meta.dirname, '../../..');
 
-function parse(argv) {
-  const options = { seeds: 200, show: 0, trees: 100 };
-  const roots = [];
+const USAGE = `usage: node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [options]
 
-  for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index];
-    if (arg === '--seeds' || arg === '--trees' || arg === '--show') {
-      const value = Number(argv[++index]);
-      if (!Number.isInteger(value) || value < 0) {
-        throw new Error(`${arg} takes a whole number`);
-      }
-      options[arg.slice(2)] = value;
-    } else if (arg.startsWith('--')) {
-      throw new Error(`unknown option ${arg}`);
-    } else {
-      roots.push(resolve(arg));
-    }
+  <base>, <head>  the root of a checkout with packages/sigil/dist/ built; the head
+                  is the checkout this script is in when it is left out
+  --seeds N       seeds 1 to N, default 200
+  --trees N       trees per seed, default 100
+  --show N        print the first N layouts the head is worse in, cut down
+  -h, --help      this text`;
+
+function parse(argv) {
+  const { help, positional, values } = readArguments(argv, {
+    seeds: { min: 0 },
+    show: { min: 0 },
+    trees: { min: 0 },
+  });
+  if (help) {
+    console.log(USAGE);
+    process.exit(0);
   }
+
+  const options = { seeds: 200, show: 0, trees: 100, ...values };
+  const roots = positional.map((root) => resolve(root));
 
   if (roots.length < 1 || roots.length > 2) {
     throw new Error('name the base checkout, and optionally the head one');

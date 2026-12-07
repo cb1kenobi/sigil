@@ -1,3 +1,4 @@
+import { readArguments } from './arguments.mjs';
 /**
  * Says whether a change moved what a frame of the stress workload allocates, by
  * comparing two checkouts rather than by comparing one to a number.
@@ -16,7 +17,8 @@
  *   --rounds N     how many times each checkout is measured, default 9
  *   --frames N     frames in a run, after 30 to warm up, default 300
  *   --workload W   `stress` (default) or `monitor`, as `examples/system-monitor/stress/` names them
- *   --threshold N  the smallest change worth reporting, in KB, default 60
+ *   --threshold N  the smallest change worth reporting, in KB; by default what the
+ *                  round count was calibrated at: 40 for 21 or more, 60 below that
  *
  * What it prints is the median of each checkout's rounds (each round is the median
  * frame of `--frames`), the lowest and highest of them, and the head minus the base for
@@ -25,9 +27,13 @@
  * median difference is at least the threshold **and** the head is on the same side
  * of the base in at least 8 rounds of every 9, and says "no change" otherwise --
  * so a change smaller than the threshold is reported as none, which is the claim.
- * The threshold and the 8 of 9 are calibrated for the defaults, 9 rounds of 300 frames: fewer
- * of either and the same commit against itself can be reported as changed, so the
- * script says so in its output rather than refusing. The exit code is 0 either way: this reads a difference, it does not gate one.
+ * The threshold is a property of the round count, because the noise in a median of
+ * rounds falls with it: 60 KB at 9 rounds of 300 frames (a standard deviation of 18 to
+ * 21 KB between runs of one commit) and 40 KB at 21 (12 KB), both measured, and the
+ * output says which one it used. Fewer rounds than 9, or fewer than 300 frames, are
+ * below anything calibrated and the same commit against itself can be reported as
+ * changed, so the script says so in its output rather than refusing. The exit code is
+ * 0 either way: this reads a difference, it does not gate one.
  *
  * Why this and not a ceiling, and what the threshold is, are under "A change to
  * what a frame allocates is judged by two checkouts, not by a number (SIG-925)" in
@@ -52,37 +58,63 @@ const HERE = resolve(import.meta.dirname, '../../..');
 
 const WORKLOADS = ['stress', 'monitor'];
 
-function parse(argv) {
-  const options = { frames: 300, rounds: 9, threshold: 60, workload: 'stress' };
-  const roots = [];
-  let child;
+/**
+ * The threshold in KB, by the fewest rounds it was measured at: twenty-two comparisons
+ * of one commit against itself at each, 300 frames a round. The standard deviation of
+ * the median difference was 12 KB at 21 rounds (the largest of the twenty-two, 24 KB)
+ * and 18 to 21 KB at 9 (the largest 51 KB), so each is about three of them (2.9 to 3.3)
+ * and above the largest difference seen.
+ */
+const THRESHOLDS = [
+  [21, 40],
+  [9, 60],
+];
 
-  for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index];
-    if (arg === '--child') {
-      child = resolve(argv[++index]);
-    } else if (arg === '--workload') {
-      options.workload = argv[++index];
-      if (!WORKLOADS.includes(options.workload)) {
-        throw new Error(`--workload is one of ${WORKLOADS.join(', ')}`);
-      }
-    } else if (arg === '--rounds' || arg === '--frames' || arg === '--threshold') {
-      const value = Number(argv[++index]);
-      if (!Number.isInteger(value) || value < 1) {
-        throw new Error(`${arg} takes a whole number above zero`);
-      }
-      options[arg.slice(2)] = value;
-    } else if (arg.startsWith('--')) {
-      throw new Error(`unknown option ${arg}`);
-    } else {
-      roots.push(resolve(arg));
-    }
+/** @returns The KB a median difference has to reach, and the round count that figure was measured at. */
+function calibrated(rounds) {
+  const [measuredAt, kb] = THRESHOLDS.find(([fewest]) => rounds >= fewest) ?? THRESHOLDS.at(-1);
+  return { kb, measuredAt };
+}
+
+const USAGE = `usage: node packages/sigil/scripts/stress-allocation.mjs <base> [<head>] [options]
+
+  <base>, <head>  the root of a checkout with packages/sigil/dist/ built; the head
+                  is the checkout this script is in when it is left out
+  --rounds N      how many times each checkout is measured, default 9
+  --frames N      frames in a run, after 30 to warm up, default 300
+  --workload W    ${WORKLOADS.join(' or ')}, default stress
+  --threshold N   the smallest change worth reporting, in KB; by default what the
+                  round count was calibrated at: 40 for 21 or more, 60 below that
+  -h, --help      this text`;
+
+function parse(argv) {
+  const { help, positional, values } = readArguments(argv, {
+    child: { string: true },
+    frames: { min: 1 },
+    rounds: { min: 1 },
+    threshold: { min: 1 },
+    workload: { string: true },
+  });
+  if (help) {
+    console.log(USAGE);
+    process.exit(0);
   }
 
-  if (child === undefined && (roots.length < 1 || roots.length > 2)) {
+  const { child, ...rest } = values;
+  const options = { frames: 300, rounds: 9, workload: 'stress', ...rest };
+  if (!WORKLOADS.includes(options.workload)) {
+    throw new Error(`--workload is one of ${WORKLOADS.join(', ')}`);
+  }
+  if (positional.length > 2 || (child === undefined && positional.length < 1)) {
     throw new Error('name the base checkout, and optionally the head one');
   }
-  return { base: roots[0], child, head: roots[1] ?? HERE, options };
+  const roots = positional.map((root) => resolve(root));
+  return {
+    base: roots[0],
+    child: child === undefined ? undefined : resolve(child),
+    head: roots[1] ?? HERE,
+    options,
+  };
 }
 
 /**
@@ -192,7 +224,9 @@ async function main() {
   // takes the same side every round, and noise of that size does not
   const agreeing = differences.filter((d) => Math.sign(d) === Math.sign(middle)).length;
   const needed = Math.ceil((options.rounds * 8) / 9);
-  const changed = Math.abs(middle) >= options.threshold * 1000 && agreeing >= needed;
+  const { kb: calibratedKb, measuredAt } = calibrated(options.rounds);
+  const threshold = options.threshold ?? calibratedKb;
+  const changed = Math.abs(middle) >= threshold * 1000 && agreeing >= needed;
 
   console.log(`base ${base}`);
   console.log(`head ${head}`);
@@ -210,18 +244,23 @@ async function main() {
   console.log(`  head - base by round  ${differences.map(kb).join('  ')}`);
   console.log(
     `  median ${kb(middle)}, ${agreeing} of ${options.rounds} rounds on its side ` +
-      `(${needed} needed, and at least ${options.threshold} KB)`
+      `(${needed} needed, and at least ${threshold} KB)`
   );
   console.log('');
+  console.log(
+    options.threshold === undefined
+      ? `threshold ${threshold} KB, measured at ${measuredAt} rounds of 300 frames`
+      : `threshold ${threshold} KB, from --threshold (the calibrated figure is ${calibratedKb} KB)`
+  );
   if (options.rounds < 9 || options.frames < 300) {
     console.log(
-      'note: the threshold is calibrated for 9 rounds of 300 frames; below that the same commit can read as changed'
+      'note: below 9 rounds of 300 frames nothing here is calibrated, and the same commit can read as changed'
     );
   }
   console.log(
     changed
       ? `changed: the head allocates ${absKb(middle)} a frame ${middle > 0 ? 'more' : 'less'}`
-      : `no change beyond ${options.threshold} KB`
+      : `no change beyond ${threshold} KB`
   );
 }
 
