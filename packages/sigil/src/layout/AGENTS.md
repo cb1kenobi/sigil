@@ -874,6 +874,43 @@ the entry it belongs to.
   `outerCross()` (fails the text) and by restoring `outerMinCross` (fails three), and
   holding a percentage too (`heldAtOwnCross()` as `true`) fails the percentage test.
 
+  **`narrowestLine()` asks only the items whose answer it does not already have
+  (SIG-973).** SIG-959's extra `measure()` per held item was 4 to 5% of layout time on the
+  fuzzer's corpus, and most of those were questions with one possible answer. Two
+  are skipped, each exact: an item whose own minimum is already its width
+  (`outerMinCross()` is not below `outerCross()`) is held at that, because what the
+  measure answers is `min(outerCross, width)` and the larger of that and the minimum
+  is the minimum; and an item that declares its width in cells (`crossIsDeclared()`,
+  where `heldAtOwnCross()` has already left a percentage out) reports the declaration
+  at every room -- `declaredWidth ?? ...` in every branch of `measureUncached()`, from
+  the same `outerSize(resolveLength(width))` and the same clamp `makeItem()` took
+  `crossSize` from -- so it is held at its whole outer width without asking. A node
+  with no children and no `measure` is nearly all of the second, since it is a box that
+  declares a width. Neither needs a field on the item, which is what SIG-921 is about,
+  and caching the narrow measure on the `Item` would have bought nothing: each item is
+  visited once per `measureUncached()`, and the cache already answers the repeats.
+  What is left is a text and a box whose width answers to the room, and those are asked
+  because their answer is the question; no cheaper test of `measure.width` at the
+  minimum was found that holds for a `measure` callback written by somebody else.
+
+  Judged on the fuzzer's trees. Of 178,049 held items over 35,000 layouts, 125,947
+  (71%) were the first kind, and of the 51,258 left 22,106 (43%) were the second, so
+  29,152 (16%) are still asked. **No layout changed**: `layout-measure.mjs` against the tree before reports 0
+  differ of 140,000, and a comparison of every box of every layout, which is stricter
+  because the collision count can stay put while a box moves, found 0 of 140,000
+  different. The uncached measures over those 35,000 layouts, which does not move with
+  the machine's load, were 1,953,216 without the minimum, 2,062,600 with it (+5.6%) and
+  1,990,892 now (+1.9%). Layout time, interleaved and repeated, was +4.6% to +5.3% over
+  the version without the minimum before and +3.4% to +3.6% after, on a machine other
+  builds were using: that is a third off the cost and not all of it, and the rest is
+  the 30,000 measures of text and boxes that respond to the room. Pinned by
+  `what a wrapping column does not ask about its lines (SIG-973)` in
+  `test/layout/row-minimum.test.ts`, which counts how often a held item's children are
+  read: six with both skips out, four with them in, and an item that does respond to the
+  room is still asked. Sabotaged each way: the first skip taken out fails the rigid
+  item's test, the second the declared item's, and nothing asked fails those two and
+  the four SIG-959 tests that hold a text or a strip.
+
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
   column and has no height of its own is measured a second time against the container's

@@ -282,6 +282,62 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
   });
 });
 
+describe('what a wrapping column does not ask about its lines (SIG-973)', () => {
+  /** A strip of three one-column boxes that counts how often its children are read, which is how often it is measured. */
+  const counted = (declarations = {}, rigid = false) => {
+    const item = box(
+      { 'flex-direction': 'row', 'flex-shrink': '0', height: '8', ...declarations },
+      ...[0, 1, 2].map(() => box({ 'flex-shrink': rigid ? '0' : '1', height: '1', width: '1' }))
+    );
+    const children = item.children;
+    let reads = 0;
+    Object.defineProperty(item, 'children', {
+      get() {
+        reads++;
+        return children;
+      },
+    });
+    return { item, reads: () => reads };
+  };
+
+  /** Two lines of one strip each, and the strip that was counted. */
+  const lines = (counter: ReturnType<typeof counted>) => {
+    const column = box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '10' },
+      counter.item,
+      strip({ 'flex-shrink': '0', height: '8' })
+    );
+    return measureSubtree(column, 20);
+  };
+
+  it('should not ask an item that declares a width how narrow it goes, which is the width it declared', () => {
+    // six wide whatever the room, and a minimum of nothing: it is held at the six, which a
+    // measure at its minimum would only have said again
+    const declared = counted({ width: '6' });
+
+    expect(lines(declared)).toMatchObject({ minWidth: 9, width: 9 });
+    expect(declared.reads()).toBe(4);
+  });
+
+  it('should not ask an item that is already as narrow as it goes', () => {
+    // three boxes that cannot shrink: its minimum is the three it was measured at, and what
+    // could be asked is never wider than that
+    const rigid = counted({}, true);
+
+    expect(lines(rigid)).toMatchObject({ minWidth: 6, width: 6 });
+    expect(rigid.reads()).toBe(4);
+  });
+
+  it('should still ask an item whose width answers to the room', () => {
+    // boxes that can shrink make a strip that could be narrower than it is, and how much is
+    // a measure and not a guess: here it answers the three it was, so nothing is saved
+    const open = counted();
+
+    expect(lines(open)).toMatchObject({ minWidth: 6, width: 6 });
+    expect(open.reads()).toBe(6);
+  });
+});
+
 describe('the lines a wrapping row counts are the ones at the width it was measured at (SIG-961)', () => {
   // three rigid boxes, three and two and five wide, in a column four wide: the five is
   // wider than the room and nothing packs beside it, but the three and the two fit a
