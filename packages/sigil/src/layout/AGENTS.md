@@ -749,7 +749,12 @@ the entry it belongs to.
     than the room when one item is: three rigid boxes three, two and five wide in a column
     four wide are three lines at four, and are placed at five, where the three and the two
     share a line. A row that is stretched, and every row in a row parent, is measured
-    again at the width it is placed at (`remeasureLine()`), and agrees.
+    again at the width it is placed at (`remeasureLine()`), and agrees -- except a stretched
+    child of a column with **several lines**, which is placed at its line's width and not
+    the container's, and which `remeasureLine()`'s column branch does not reach: a
+    `flex-wrap: wrap` column four wide holding the three, two and five row beside a box
+    nine wide places the row nine wide on two lines of the three it reserved. The same on
+    `main`, and left open here; review round 1 of SIG-970 found it.
   - **Why the measure could not just count at the wider width.** It does not know
     whether the row will be stretched, and counting at the wider width is right for the
     one and is the original SIG-944 defect for the other (a minimum below the lines it is
@@ -773,8 +778,8 @@ the entry it belongs to.
     that does not stretch and overflows it, and nothing for any other: a column that
     stretches, which is the default, took none. Against the base (`4c0c7596`, #915 with
     #905), 200 rows each a wrapping row of thirteen rigid items with one sixty wide in a
-    column that does not stretch were **2% to 12% slower** over five runs (9.1ms against 9.4ms to
-    10.3ms, the fastest of fifteen interleaved rounds of ten layouts, median 5.6%); the
+    column that does not stretch were **2% to 12% slower** over five runs (the fastest of fifteen
+    interleaved rounds of ten layouts, median 5.6%, about 9ms a layout); the
     same rows in a stretching column were 0.3% and the same rows with nothing overflowing
     -0.1%, both noise. The fuzzer's trees overflow far more than an app does and read
     **+5% to +8%** over nine runs, where the same checkout against itself reads -2% to +3%. A frame of the
@@ -793,11 +798,13 @@ the entry it belongs to.
 
   Pinned by `the lines a wrapping row counts are the ones at the width it is placed at
   (SIG-961, SIG-970)` in `test/layout/row-minimum.test.ts`: three alignments, the row's
-  own `align-self` both ways, an out-of-flow box, a declared width, the height the
-  column around it reports, and a width a wider room only widens. Sabotaged four ways:
-  dropping the stretch condition fails the two that stretch, the out-of-flow measure
-  fails its own test, dropping the column's fails five, and taking the second answer
-  whatever it reports fails the last.
+  own `align-self` both ways, an out-of-flow box with one inset and with two, a declared
+  width (a guard, which also passes on `main`), the height the column around it reports,
+  and a width a wider room only widens. Sabotaged five ways: dropping the stretch
+  condition fails the two that stretch, the out-of-flow measure fails its own test,
+  dropping `stretchedWidth` from its condition fails the two-inset one, dropping the
+  column's fails five, and taking the second answer whatever it reports fails the one for
+  a width a wider room only widens.
 
   **CSS's answer is the same for the multi-line half, and not for the one-line half,
   which stays.** A flex container with `flex-wrap: wrap` sizes each line by its items'

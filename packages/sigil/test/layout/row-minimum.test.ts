@@ -350,6 +350,16 @@ describe('the lines a wrapping row counts are the ones at the width it is placed
     expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
   });
 
+  it('should keep the room two insets gave an out-of-flow box, which is the lines it counted', () => {
+    const tree = box(
+      { 'flex-direction': 'column', position: 'relative' },
+      row({ left: '0', position: 'absolute', right: '0', top: '0' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
   it('should keep the width it reported where a wider room only widens it', () => {
     // a margin that is half the room grows with it: at four the row is twelve wide, and
     // given twelve it is sixteen, so no room settles it and the first measure stands
@@ -366,7 +376,7 @@ describe('the lines a wrapping row counts are the ones at the width it is placed
     expect(kid?.box.width).toBe(12);
   });
 
-  it('should leave a width it declared alone, which was never wider than it was measured', () => {
+  it('should leave a width it declared alone, which the measure already laid it out at', () => {
     const tree = box(
       { 'align-items': 'flex-start', 'flex-direction': 'column' },
       row({ width: '5' })
