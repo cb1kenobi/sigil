@@ -509,11 +509,35 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       ]);
     });
 
+    it('should be as tall as its content where the column is not stretched to the room it measured at (SIG-988)', () => {
+      // a parent that does not stretch the column places it at the width it asked for,
+      // where the lines fit and no text wraps. This was a row too many while the measure
+      // shared the lines at the room it was offered; SIG-970's widerLayout() measures the
+      // column again at the width it reported, which is the width it is placed at, so the
+      // share is taken there and the column is as tall as what it draws
+      const result = layoutTree(
+        box(
+          { 'align-items': 'flex-start', 'flex-direction': 'column' },
+          column(),
+          box({ height: '1', 'flex-shrink': '0', width: '9' })
+        ),
+        { height: 12, width: 7 }
+      );
+
+      expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+        [0, 3],
+        [3, 1],
+      ]);
+      expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([6, 1, 1, 6]);
+      expect(tally(result, engine).collisions).toBe(0);
+    });
+
     describe('and is not stretched by its parent (SIG-977)', () => {
       // a parent that does not stretch the column places it at the width it asks for,
       // where the lines fit and no text wraps, so it is as tall as the lines at the
-      // room it was offered and not a row more: the measure takes the share only where
-      // the column is placed at the room
+      // room it was offered and not a row more. SIG-977 measured such a child again at its
+      // own width; SIG-970 landed the same second measure first, as widerLayout(), and these
+      // pin it for the alignments, an align-self and a box between the two
       const unstretched = (declarations = {}, own = {}) =>
         layoutTree(
           box(
@@ -599,13 +623,14 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
             { height: 10, width: 9 }
           );
 
-          // placed at the width its lines come to where the texts take two rows, which is
-          // the width it was measured at, and not ten with the lines packed for nine
+          // placed at the lines it was first measured in: asked at the wider width it reports a
+          // wider one again, so widerLayout() (SIG-970) keeps the first answer, and the lines
+          // drawn are the lines counted. Before SIG-970 it was nine rows and thirteen wide
           expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
-            [0, 9],
-            [9, 1],
+            [0, 7],
+            [7, 1],
           ]);
-          expect(result.children[0]?.box.width).toBe(13);
+          expect(result.children[0]?.box.width).toBe(10);
           expect(tally(result, engine).collisions).toBe(0);
         });
 
@@ -771,13 +796,69 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
   });
 });
 
-describe('the lines a wrapping row counts are the ones at the width it was measured at (SIG-961)', () => {
+describe('what a wrapping column does not ask about its lines (SIG-973)', () => {
+  /** A strip of three one-column boxes that counts how often its children are read, which is how often it is measured. */
+  const counted = (declarations = {}, rigid = false) => {
+    const item = box(
+      { 'flex-direction': 'row', 'flex-shrink': '0', height: '8', ...declarations },
+      ...[0, 1, 2].map(() => box({ 'flex-shrink': rigid ? '0' : '1', height: '1', width: '1' }))
+    );
+    const children = item.children;
+    let reads = 0;
+    Object.defineProperty(item, 'children', {
+      get() {
+        reads++;
+        return children;
+      },
+    });
+    return { item, reads: () => reads };
+  };
+
+  /** Two lines of one strip each, and the strip that was counted. */
+  const lines = (counter: ReturnType<typeof counted>) => {
+    const column = box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '10' },
+      counter.item,
+      strip({ 'flex-shrink': '0', height: '8' })
+    );
+    return measureSubtree(column, 20);
+  };
+
+  it('should not ask an item that declares a width how narrow it goes, which is the width it declared', () => {
+    // six wide whatever the room, and a minimum of nothing: it is held at the six, which a
+    // measure at its minimum would only have said again
+    const declared = counted({ width: '6' });
+
+    expect(lines(declared)).toMatchObject({ minWidth: 9, width: 9 });
+    expect(declared.reads()).toBe(4);
+  });
+
+  it('should not ask an item that is already as narrow as it goes', () => {
+    // three boxes that cannot shrink: its minimum is the three it was measured at, and what
+    // could be asked is never wider than that
+    const rigid = counted({}, true);
+
+    expect(lines(rigid)).toMatchObject({ minWidth: 6, width: 6 });
+    expect(rigid.reads()).toBe(4);
+  });
+
+  it('should still ask an item whose width answers to the room', () => {
+    // boxes that can shrink make a strip that could be narrower than it is, and how much is
+    // a measure and not a guess: here it answers the three it was, so nothing is saved
+    const open = counted();
+
+    expect(lines(open)).toMatchObject({ minWidth: 6, width: 6 });
+    expect(open.reads()).toBe(6);
+  });
+});
+
+describe('the lines a wrapping row counts are the ones at the width it is placed at (SIG-961, SIG-970)', () => {
   // three rigid boxes, three and two and five wide, in a column four wide: the five is
   // wider than the room and nothing packs beside it, but the three and the two fit a
   // line of five
-  const row = () =>
+  const row = (declarations = {}) =>
     box(
-      { 'flex-direction': 'row', 'flex-wrap': 'wrap' },
+      { 'flex-direction': 'row', 'flex-wrap': 'wrap', ...declarations },
       box({ height: '1', 'flex-shrink': '0', width: '3' }),
       box({ height: '1', 'flex-shrink': '0', width: '2' }),
       box({ height: '1', 'flex-shrink': '0', width: '5' })
@@ -795,14 +876,84 @@ describe('the lines a wrapping row counts are the ones at the width it was measu
     expect(kid?.children.map((child) => child.box.y)).toEqual([0, 1, 2]);
   });
 
-  it('should be placed at the width it asked for where the column does not stretch it, on two lines', () => {
-    // the limit: the measure does not know the column will not stretch the row, so it
-    // counted at four what is placed at five. The row is a line taller than it needs,
-    // which holds the space and draws over nothing
+  for (const align of ['flex-start', 'flex-end', 'center']) {
+    it(`should count the lines at the width it asked for where the column is ${align}, which is two`, () => {
+      const tree = box({ 'align-items': align, 'flex-direction': 'column' }, row());
+      const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+      expect(kid?.box).toMatchObject({ height: 2, width: 5 });
+      expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
+    });
+  }
+
+  it('should report the height it is placed at, so the column around it is no taller', () => {
     const tree = box({ 'align-items': 'flex-start', 'flex-direction': 'column' }, row());
+
+    expect(measureSubtree(tree, 4)).toMatchObject({ height: 2, minHeight: 2 });
+  });
+
+  it('should count the lines at the width it asked for where its own align-self says so', () => {
+    const tree = box({ 'flex-direction': 'column' }, row({ 'align-self': 'flex-start' }));
     const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
 
-    expect(kid?.box).toMatchObject({ height: 3, width: 5 });
+    expect(kid?.box).toMatchObject({ height: 2, width: 5 });
+  });
+
+  it('should keep the room it was offered where its own align-self stretches it', () => {
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'column' },
+      row({ 'align-self': 'stretch' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should count the lines at the width an out-of-flow box asked for', () => {
+    const tree = box(
+      { 'flex-direction': 'column', position: 'relative' },
+      row({ left: '0', position: 'absolute', top: '0' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 2, width: 5 });
+    expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
+  });
+
+  it('should keep the room two insets gave an out-of-flow box, which is the lines it counted', () => {
+    const tree = box(
+      { 'flex-direction': 'column', position: 'relative' },
+      row({ left: '0', position: 'absolute', right: '0', top: '0' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 3, width: 4 });
+  });
+
+  it('should keep the width it reported where a wider room only widens it', () => {
+    // a margin that is half the room grows with it: at four the row is twelve wide, and
+    // given twelve it is sixteen, so no room settles it and the first measure stands
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'column' },
+      box(
+        { 'flex-direction': 'row' },
+        box({ height: '1', 'flex-shrink': '0', width: '6' }),
+        box({ height: '1', 'flex-shrink': '0', 'margin-left': '50%', width: '4' })
+      )
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box.width).toBe(12);
+  });
+
+  it('should leave a width it declared alone, which the measure already laid it out at', () => {
+    const tree = box(
+      { 'align-items': 'flex-start', 'flex-direction': 'column' },
+      row({ width: '5' })
+    );
+    const kid = layoutTree(tree, { height: 10, width: 4 }).children[0];
+
+    expect(kid?.box).toMatchObject({ height: 2, width: 5 });
     expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
   });
 });
