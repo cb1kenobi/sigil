@@ -134,3 +134,38 @@ function settle(call: Call): void {
     settle(parent);
   }
 }
+
+/**
+ * The `main()` call this code is running in, if there is one, as something to
+ * compare and nothing to read.
+ *
+ * Asked by the `beforeError` record (SIG-938), which has to tell an error that
+ * came out of a call nested inside this one from an error that merely has the
+ * same identity -- a singleton an app throws from two separate runs.
+ *
+ * @returns An opaque token for the call in flight around this code.
+ */
+export function currentCall(): object | undefined {
+  return calls.getStore();
+}
+
+/**
+ * Whether `call` is `ancestor` or was started, at any depth, from inside it.
+ *
+ * @param call - A token from {@link currentCall}, or `undefined` for none.
+ * @param ancestor - The call that would have to contain it.
+ * @returns `true` when `ancestor` is `call` or one of its parents.
+ */
+export function startedWithin(call: object | undefined, ancestor: object | undefined): boolean {
+  if (call === undefined || ancestor === undefined) {
+    return false;
+  }
+
+  for (let c: Call | undefined = call as Call; c; c = c.parent) {
+    if (c === ancestor) {
+      return true;
+    }
+  }
+
+  return false;
+}

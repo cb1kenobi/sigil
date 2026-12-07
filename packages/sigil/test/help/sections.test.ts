@@ -828,3 +828,133 @@ describe('createSections()', () => {
     expect(args[1]?.[Internal].dest).toBe('out');
   });
 });
+
+describe('a help hook asking for its own render', () => {
+  /** A command whose hook waits on `gate` before it adds a section. */
+  async function gated(gate: Promise<void>, calls: { count: number }) {
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        completion: false,
+        schema: false,
+        quiet: false,
+        help: false,
+        name: 'mycli',
+        commands: {
+          build: {
+            desc: 'Build',
+            hooks: {
+              help: async ({ sections }) => {
+                calls.count++;
+                await gate;
+                await sections.add({ title: 'Late', options: { '--x': 'X' } });
+              },
+            },
+          },
+        },
+      },
+    });
+    return state;
+  }
+
+  it('should render the same command twice at once while an async hook waits', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const calls = { count: 0 };
+    const state = await gated(gate, calls);
+
+    const first = resolveHelp(state, { width: 72 });
+    const second = resolveHelp(state, { width: 72 });
+    open();
+
+    const [one, two] = await Promise.all([first, second]);
+    expect(calls.count).toBe(2);
+    expect(headings(one)).toContain('Late options');
+    expect(two).toBe(one);
+  });
+
+  it('should still refuse a sync hook that asks for its own render', async () => {
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        completion: false,
+        schema: false,
+        quiet: false,
+        help: false,
+        commands: {
+          build: { hooks: { help: ({ state }) => resolveHelp(state) as unknown as void } },
+        },
+      },
+    });
+    await expect(resolveHelp(state)).rejects.toThrow(/SIGIL_HELP_HOOK_RECURSION/);
+  });
+
+  it('should still refuse an async hook that asks for its own render after an await', async () => {
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        completion: false,
+        schema: false,
+        quiet: false,
+        help: false,
+        commands: {
+          build: {
+            hooks: {
+              help: async ({ state }) => {
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                await resolveHelp(state);
+              },
+            },
+          },
+        },
+      },
+    });
+    await expect(resolveHelp(state)).rejects.toThrow(/SIGIL_HELP_HOOK_RECURSION/);
+  });
+
+  it('should refuse a loop through two commands', async () => {
+    const states: Record<string, Awaited<ReturnType<typeof parse>>> = {};
+    const schema: Schema = {
+      completion: false,
+      schema: false,
+      quiet: false,
+      help: false,
+      commands: {
+        a: { hooks: { help: async () => void (await resolveHelp(states.b!)) } },
+        b: { hooks: { help: async () => void (await resolveHelp(states.a!)) } },
+      },
+    };
+    states.a = await parse({ argv: ['a', '--help'], schema });
+    states.b = await parse({ argv: ['b', '--help'], schema });
+    await expect(resolveHelp(states.a)).rejects.toThrow(/SIGIL_HELP_HOOK_RECURSION/);
+  });
+
+  it('should render again once the hook that asked has finished', async () => {
+    let attempt: Promise<unknown> | undefined;
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        completion: false,
+        schema: false,
+        quiet: false,
+        help: false,
+        commands: {
+          build: {
+            hooks: {
+              help: ({ state }) => {
+                // detached, so it runs after the hook has returned
+                attempt ??= new Promise((resolve) =>
+                  setTimeout(() => resolve(resolveHelp(state).then(() => 'ok')), 5)
+                );
+              },
+            },
+          },
+        },
+      },
+    });
+    await resolveHelp(state);
+    await expect(attempt).resolves.toBe('ok');
+  });
+});

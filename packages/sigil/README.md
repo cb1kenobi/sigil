@@ -788,13 +788,14 @@ carries on, and the message is printed by the inner call rather than by whoever
 knows what the step was for.
 
 **And `catch` it**, which is what `errorHandler: false` is asking you to do: the
-caller knows what the step was for and the outer handler does not. There is a
-reason past tidiness — an error that escapes a nested `main()` reaches the outer
-one with nothing on it to say the hooks already ran, so a schema `beforeError`
-hook sees **the same error twice**. Catching and re-throwing your own, as above,
-still fires twice, but for two _different_ errors, which is one per error and is
-the rule rather than the bug; catching and handling fires once. See "Known bugs"
-in `AGENTS.md`.
+caller knows what the step was for and the outer handler does not. A `beforeError`
+hook fires **once per error**, however many `main()` calls the error leaves
+through: an error that escapes a nested `main()` is not reported to the same hook
+again by the call around it, but still reaches the hooks of a _different_ schema.
+Catching and throwing your own error is a new error, so it is reported again, once.
+"The same hook" is the same _function_ and "the same error" the same _object_: a
+schema that builds fresh hook functions for each call, and a thrown string, number
+or other non-object, are reported again.
 
 **A nested `main()` gives the locale back.** It loads its own schema's catalog
 and renders in it, and when it returns -- normally, through a handled error or

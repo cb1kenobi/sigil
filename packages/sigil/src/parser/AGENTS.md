@@ -741,9 +741,8 @@ the one call site is inside `main()`.
   written down because a reviewer would otherwise report it as a defect.
 
 - **A nested `main()` fires it once per command rather than twice for one, and
-  that is why it does not have `beforeError`'s recorded bug.** That one is **one
-  error reported twice**, because `main()` records `hooksFired` only for its own
-  `parse()`; this is **two commands each reported once**, which is what `afterRun`
+  that is why it never had `beforeError`'s old bug.** That one was **one
+  error reported twice** and is fixed (SIG-938, below); this is **two commands each reported once**, which is what `afterRun`
   means -- the inner step finished and so did the command that ran it, and a
   telemetry hook wants both. Measured: a schema hook over a `build` that nests a
   `clean` sees `clean:ok` then `build:ok`. Where the inner call rethrows, the
@@ -1814,6 +1813,24 @@ after the signals' and the renderer's, and a section each at the end of
   the other rule and does refuse a space (`SIGIL_COMMAND_NAME_INVALID`), for the
   reason a command's name is not a list. It is pinned so it is not reopened. See
   `test/parser/diagnostics.test.ts`.
+- **`hooks: []` and a `subcommandLoaded` that is not a function (SIG-916).**
+  Both are `SIGIL_DECLARATION_TYPE`. An array is an object, so it got past
+  SIG-909's check, and none of its entries is a hook -- every hook is one
+  function, so an array is never what an author meant and `hooks: []` was
+  ignored as `hooks: 5` had been. The refusal is the same sentence, `Expected
+  command hooks to be an object of hook names and callbacks`, and the schema's
+  own check in `parse()` takes the array too: it had the same hole, since
+  `Object.entries([])` has nothing to refuse. A **non-empty** array is refused
+  alike, which is the shape a leftover list from before hooks were one function
+  would take; the repository held none (searched `examples/`, `demos/`,
+  `website/`, the docs and both packages' tests for `hooks: [`). `subcommandLoaded`
+  joined the list of hooks `initCommand()` checks by name, which had left it
+  out on the ground that it changed when a different hook's declaration was
+  refused; the schema was never affected, since `parse()` walks every name in
+  `schema.hooks`. So a command's `subcommandLoaded: 'nope'` is refused (and a falsy one, `null`
+  or `false`, as the other five hooks' are -- only `undefined` is "not declared") where the
+  schema is built and not with a bare `hook is not a function` the first time a
+  subcommand loads. See `test/parser/diagnostics.test.ts`.
 - **What SIG-903 left, coded by SIG-908.** Three codes are new and the rest reuse
   one. `SIGIL_OUTPUT_NO_DATA` is a command that declares `format` and returned
   nothing, `SIGIL_OUTPUT_LOSSY` is the built-in `json` refusing a value it would
@@ -3571,6 +3588,71 @@ notice ask it.
 - **Cost, measured with `staticGraph()` against a build of `main` beside it:** the root
   entry went from 21,638 B over 14 modules to 22,402 B over the same 14 (+764 B: the slot and `runStream()`), and `output.mjs` is still
   itself and `node:fs` alone. Re-derive rather than read these.
+
+### A `beforeError` hook fires once per error, through every `main()` it leaves by (SIG-938)
+
+A command that calls `main()` itself and lets the nested call's error escape used
+to report one failure to a schema's `beforeError` hook twice: `main()` knew the
+hooks had run only for its own `parse()` (`hooksFired`), so the error reaching the
+outer `handleError()` carried nothing to say so, and `collectHooks()` dedupes
+within one call, which a second `main()` is not. Measured over the three shapes a
+composing command takes: not caught was **2 fires of the identical error**, caught
+and handled **1**, caught and re-wrapped **2 of two different errors** -- and the
+last is one per error, the rule rather than the defect. A nested parse failure and
+a nested `run()` throw were equally affected. Chris decided to fix it, accepting
+that it changes error handling for every app.
+
+`fireBeforeError()` writes down, on the error it returns, which hook functions have
+fired on it, and the next `fireBeforeError()` skips those and fires the rest. Each
+choice below is one that could have gone another way.
+
+- **The record is a `WeakMap` keyed by the error, not a property under
+  `ErrorState`.** It writes nothing to the error, so a frozen one is recorded and
+  nothing inspecting the error can see it. `ErrorState` is a symbol property and
+  was the obvious shape; `attachState()` swallows a frozen error's refusal, which
+  would have made "once" false for exactly the errors that cannot be marked.
+- **A hook is identified by its function, the way `collectHooks()` already does.**
+  The same function declared on two schemas fires once; a different function on a
+  different schema still fires, which is the point.
+- **A replacement carries the record.** What a hook returns instead of the error
+  is recorded with every hook that has fired so far, the one that made it
+  included, so neither fires on its own replacement when it leaves a nested call.
+  A different outer schema's hook does fire on it, once, and sees the replacement.
+- **A hook that threw counts as having fired.** It was logged and skipped; running
+  it a second time on the way out would repeat whatever it did before it threw.
+- **A record is honoured only inside the call that wrote it.** It stores the
+  `main()` call that fired the hooks, and the next call reads it only if that call
+  was started within its own (`startedWithin()` in `nested-call.ts`, which is the
+  same parent chain the locale restore walks). An error object an app keeps and
+  throws from two separate runs -- a module-level singleton, a test's fixture -- is
+  a new failure each time and its hooks owe a report each time. A record left by a
+  call that is not inside this one is ignored and overwritten.
+- **A thrown primitive is not recorded and fires again.** A string has no identity
+  to key on, and wrapping it would change what the app threw. `throw 'text'` is
+  already outside what the error rules cover, and the limit is pinned in
+  `hooks.test.ts` so it is a decision and not a drift.
+- **The limits, each measured by the review.** Identity is the only test, so a
+  schema factory that builds fresh hook closures per `main()` fires again, and so
+  does a hook wrapped anew on each parse; `runCommand()` in `@ttylabs/sigil/testing`
+  wraps `beforeError` in a new function per call, so a nested `main()` given the
+  **imported** schema rather than `state.schema` reports twice under it and once in
+  production (the README's own pattern, `state.schema`, reports once under both).
+  Two top-level calls that overlap are read as nested by `nested-call.ts`, so one
+  error object thrown by both, and recorded by whichever finished first, can lose
+  the other's report -- the price that file already documents. And once an error
+  has been reported it stays reported inside the call: an outer command that
+  fails on its own with the very object a nested step already reported fires
+  nothing, since "once per error" is the rule and an error is an object.
+- **`hooksFired` stays.** It is what stops `handleError()` firing for a primitive
+  `parse()` already reported, which the record cannot say.
+- **A `parse()` called directly, outside any `main()`, records with no call**, and a
+  record with no call is never honoured. Nothing nests inside it to need one.
+
+The README's advice to catch a nested call's error stays, for its other reason:
+the caller knows what the step was for. It is no longer needed to avoid a second
+report. Covered by `beforeError through a nested main()` in
+`test/parser/hooks.test.ts`; sabotaged by dropping the record (the escaped-once
+tests fail) and by honouring it outside its call (the singleton test fails).
 
 ### Type inference
 
