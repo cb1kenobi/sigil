@@ -1,5 +1,7 @@
+import { json } from '../../src/config/stores/file.js';
 import { CLIError, UsageError } from '../../src/error-handler.js';
 import { createSections } from '../../src/help/sections.js';
+import { loadCatalog } from '../../src/i18n/index.js';
 import main from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { transformValue } from '../../src/util/transform.js';
@@ -7,7 +9,7 @@ import { sentence } from '../sentence.js';
 import { tempDir } from '../temp.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 /**
  * Which of the parser's errors carry a code, and which do not. See "Coded
@@ -26,6 +28,10 @@ async function rejection(opts: Parameters<typeof parse>[0]): Promise<unknown> {
   }
   throw new Error('expected a rejection');
 }
+
+afterEach(async () => {
+  await loadCatalog(undefined, {});
+});
 
 describe('the parser and its codes', () => {
   it('should give an invalid declaration a code, whether or not argv reached it', async () => {
@@ -364,6 +370,22 @@ describe('what a run does wrong, and what a help section is', () => {
     }
   });
 
+  it('should write a default its type refuses in English whatever catalog is active', async () => {
+    await loadCatalog(
+      { de: async () => ({ 'Invalid integer: {0}': 'Keine ganze Zahl: {0}' }) },
+      {},
+      'de'
+    );
+    const err = await rejection({
+      argv: [],
+      schema: { options: { '--n <n>': { default: 'eight', type: 'int' } } },
+    });
+
+    expect((err as { code?: string }).code).toBe('SIGIL_DEFAULT_INVALID');
+    expect((err as Error).message).toContain('Invalid integer: eight');
+    expect(((err as Error).cause as Error).message).toBe('Invalid integer: eight');
+  });
+
   it("should code a commands.json that is not JSON, as the app author's mistake with the syntax error as the cause", async () => {
     const dir = tempDir('sigil-manifest-syntax-');
     writeFileSync(join(dir, 'build.js'), 'export default { run() {} };\n');
@@ -374,5 +396,40 @@ describe('what a run does wrong, and what a help section is', () => {
     expect(err).not.toBeInstanceOf(CLIError);
     expect((err as Error).message).toMatch(/Failed to parse .*commands\.json/);
     expect((err as Error).cause).toBeInstanceOf(CLIError);
+  });
+
+  it("should write a commands.json syntax error in English whatever catalog is active, while a config store's stays translated", async () => {
+    const dir = tempDir('sigil-manifest-english-');
+    writeFileSync(join(dir, 'build.js'), 'export default { run() {} };\n');
+    const manifest = join(dir, 'commands.json');
+    await loadCatalog(
+      {
+        de: async () => ({
+          'Failed to parse {0}: {1}': 'Fehler beim Lesen von {0}: {1}',
+          'Unterminated string in {0} on line {1}': 'Offene Zeichenkette in {0}, Zeile {1}',
+        }),
+      },
+      {},
+      'de'
+    );
+
+    // one failure from `JSON.parse` and one from the scan before it, because
+    // each is a sentence `parseJsonc()` builds with `__`
+    for (const [source, english, german] of [
+      ['{ "build": ', /^\[SIGIL_COMMANDS_MANIFEST_INVALID\] Failed to parse /, /Fehler beim Lesen/],
+      ['{ "build": "x', /^\[SIGIL_COMMANDS_MANIFEST_INVALID\] Unterminated string in /, /Offene/],
+    ] as const) {
+      writeFileSync(manifest, source);
+      const err = await rejection({ argv: [], schema: { commands: dir } });
+
+      expect((err as { code?: string }).code).toBe('SIGIL_COMMANDS_MANIFEST_INVALID');
+      expect((err as Error).message).toMatch(english);
+      expect((err as Error).message).not.toMatch(german);
+      expect(((err as Error).cause as Error).message).not.toMatch(german);
+
+      // the same file read as somebody's own config is still translated
+      const config = json(manifest);
+      expect(() => config.readSync()).toThrow(german);
+    }
   });
 });

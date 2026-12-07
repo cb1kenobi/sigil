@@ -1,5 +1,7 @@
 import { createStress } from '../stress/app.js';
 import { measureFrames } from '../stress/measure.js';
+import { runApp } from '@ttylabs/sigil/app';
+import { createTestTerminal } from '@ttylabs/sigil/testing';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -163,6 +165,44 @@ describe('the full-screen budget', () => {
     };
     expect(await run()).toEqual(await run());
   }, 60_000);
+
+  it('should draw the strings it is given for the charts, whole, and the next set on a step (SIG-933)', async () => {
+    // a string as wide as a panel's inner width, which is what the comparison hands
+    // Ink and OpenTUI: a panel that padded it would wrap every row onto two
+    const width = 200 / 4 - 2;
+    const set = (mark) => [0, 1, 2, 3].map((i) => `${mark}${i}`.padEnd(width, '.'));
+    const sets = [set('first'), set('second'), set('third')];
+    const workload = createStress({ strings: sets });
+    const term = createTestTerminal({ columns: 200, rows: 60 });
+    const app = runApp(workload.App, {
+      console: false,
+      detect: false,
+      frameMs: 60_000,
+      sheets: workload.sheets,
+      terminal: term.terminal,
+    });
+    try {
+      /** The top row of the screen, which is the first row of the four panels' text. */
+      const top = () => term.screen.viewport[1];
+      for (const text of sets[0]) {
+        expect(top()).toContain(text);
+      }
+      workload.step();
+      app.view.frame();
+      for (const text of sets[1]) {
+        expect(top()).toContain(text);
+      }
+      expect(top()).not.toContain('first');
+    } finally {
+      app.exit(0);
+      await app.exited;
+    }
+  });
+
+  it('should refuse a step the strings run out at, rather than draw the last set again (SIG-933)', () => {
+    const workload = createStress({ strings: [['a', 'b', 'c', 'd']] });
+    expect(() => workload.step()).toThrow('More readings than strings were given');
+  });
 
   it('should have ceilings about twice what was measured', () => {
     // the rule the numbers above are set by, so that a ceiling raised to make a

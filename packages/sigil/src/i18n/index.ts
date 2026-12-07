@@ -969,6 +969,38 @@ export function saveLocale(): () => void {
 }
 
 /**
+ * Runs a function with no catalog in effect, so every `__` inside it answers
+ * the English it was written in.
+ *
+ * For an error that is addressed to whoever wrote the app rather than to the
+ * person running it -- a coded developer error is English only -- and whose
+ * sentence is built by code that is shared with a path where it is translated.
+ * The alternative is a second spelling of each sentence, which is how two
+ * readers of one rule come to disagree. Synchronous, so nothing else can build a
+ * string while the catalog is out, and the previous state is put back whether
+ * `fn` returns or throws. It does not wait for a promise: an async `fn` is
+ * translated again after its first `await`, and a catalog change `fn` makes
+ * itself is overwritten on the way out. A missing key is not logged, since no catalog is
+ * active to miss in.
+ *
+ * Exported for the parser's route reader and not for apps.
+ *
+ * @internal
+ * @param fn - What to run.
+ * @returns What it returned.
+ */
+export function inEnglish<T>(fn: () => T): T {
+  const was = active;
+  active = undefined;
+
+  try {
+    return fn();
+  } finally {
+    active = was;
+  }
+}
+
+/**
  * Changes the locale after the app has started, which is what a config file is
  * for.
  *
