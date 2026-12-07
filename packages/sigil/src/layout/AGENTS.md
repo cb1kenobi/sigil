@@ -839,7 +839,8 @@ the entry it belongs to.
   140,000 layouts: **43 differ, 29 better (139 cells fewer) and 14 worse (92 cells
   more)**, collisions 456,458 to 456,411, a net of 47 cells. The leaf cells drawn fell
   from 23,315,991 to 23,313,000, which the measure says to read as such and not as a
-  gain, and was not traced to a cause here. Layout time was +1.7% and -0.3% over two
+  gain, and was not traced to a cause here. **It was, afterwards (SIG-948), and it is
+  correct; see "Where the 2,991 leaf cells went" below.** Layout time was +1.7% and -0.3% over two
   runs, which is noise. The fuzzer's trees do not declare `flex-shrink: 0` on a box
   around a wrapping column among fixed siblings often, which is the case this fixes, so
   the sweep says the change does little else and not that it does much; the 14 worse are
@@ -857,6 +858,51 @@ the entry it belongs to.
   offered, which is the old answer. One round and not a fixed point, and the result does
   not depend on which side of a sibling the box is on (`should not depend on which side
   of its sibling it is on`).
+
+  **Where the 2,991 leaf cells went (SIG-948): into a wrapping column's room, and it is
+  correct.** The run above was from a copy of the measure at `76b8724b`, before SIG-910
+  merged, and was repeated with `main`'s scripts (this entry's measure) over the same
+  140,000 layouts, the base `dc80e4c2` (SIG-914's parent on `main`) and the head
+  `d778ed9f` (its squash commit), each built by `--base-ref`: **43 differ, 29 better
+  (139 cells fewer) and 14 worse (92 cells more), a net of 47 -- the same figures** -- and
+  the leaf cells fell from 23,219,779 to 23,216,803, which is 2,976 where it was 2,991.
+  It reproduces, and the totals are not the original run's because that run's base was an
+  earlier `main`, without SIG-912's margins (`35e8382b`, in `dc80e4c2` and not in
+  `8c260977`), while the deltas are what a comparison is for. The new line `leaf cells
+  fell in N layouts and rose in M` and `--fell N` (the layouts the head draws fewer
+  leaf cells in, cut down as `--show` does) are what answered it:
+
+  - **It is not forty-three layouts.** The leaf cells moved in **290** layouts: 199 fell
+    by 4,793 cells between them and 91 rose by 1,817, which is the 2,976. The collisions
+    count the cells two leaves share and a leaf that is smaller shares fewer, so most of
+    these moved no collision at all. The fall is concentrated, as it would be: ten layouts
+    hold 1,846 of the 4,793, because a leaf is its whole box and one box squeezed in a
+    80x24 screen is a hundred cells.
+  - **Every one of the 290 shrinks to a tree with a wrapping column in it**, a box that is
+    a column (or `column-reverse`) with `flex-wrap` other than `nowrap`, which is the case
+    SIG-914 changes and no other. 290 of 290, each cut down by the shrinker `--fell` uses and its source read.
+  - **What happens to the cells.** A wrapping column that used to be measured at the whole
+    container is measured at what its siblings leave. Where its items do not fit that,
+    they wrap into more lines, and each line is as wide as its own widest item: a
+    `height: 13` box with no width beside a one-cell text, two lines in a one-cell column,
+    is a line of width 0 and a line of width 1, so the box has no cells where it had
+    thirteen. And an item that can shrink is shrunk to the room it now has, where it used
+    to overflow the container -- a height-8 box in six rows is six rows. Both are CSS's
+    wrapping and shrinking, and neither is content that should have been there.
+  - **Most of the cells were never on screen.** Over the 304 layouts whose leaf area
+    differs (a leaf's whole box, with `overflow` ignored and the screen as the limit), the
+    area fell from 116,069 to 112,241 cells and the part of it **inside** the screen went
+    from 42,077 to 42,155, **up** 78: most of the fall is the overflow below and beside the screen
+    that SIG-914 exists to stop producing. It is a net, not every layout: on-screen area fell in
+    65 of them and rose in 57, and the largest single loss is 189 cells (seed 188 at 80x24,
+    the zero-width line above). `content` counts a leaf's cells wherever they are, which is
+    why it fell.
+
+  So it is **neither a defect in SIG-914 nor in the measure**: the engine does what the
+  entry above says and the measure reports what it counted. What the measure leaves out is
+  that `content` is not clipped to the screen, and a change that moved cells off the
+  screen reads as a fall in it; that is recorded under SIG-910 as a limit, and was not
+  changed here, since clipping to the screen would move every figure quoted from it.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no
@@ -1170,14 +1216,41 @@ the entry it belongs to.
   beside the collisions, and a change that lowers it is read as such rather than as a gain
   (SIG-911 raised it 1.5%, which is the opposite). It is not a second measure and is not judged.
   The rest is not seen: blank space, a border or padding drawn over, content clipped away
-  (which is overflow, not a collision), two overlays on each other, and an out-of-flow box
-  whose containing block is outside a clip that its ancestors apply. Those are cases for
+  (which is overflow, not a collision), two overlays on each other, and what is off the screen:
+  a leaf's cells are counted wherever the layout put them, so a change that moves content
+  past the edge lowers `content` and is read as that (SIG-948 below). Those are cases for
   a picture test.
+
+  **A clip is carried down the tree, and an out-of-flow box is clipped by it (SIG-945).** The
+  measure used to say it did not see "an out-of-flow box whose containing block is outside a
+  clip that its ancestors apply", which read as the measure disagreeing with the renderer.
+  It does not: `arrange()` hands every child the clip of its **tree** ancestors, whatever the
+  child's `position` is, so the renderer draws an `absolute` or `fixed` box cut by an
+  ancestor that is not its containing block, and `tally()` does the same -- the renderer was
+  asked rather than read. CSS would not clip it there, and that is the difference to know:
+  the layout is placed against the containing block (above) and **clipped by the tree**.
+  `should count the cells of an absolute box whose containing block is outside the clip that
+  the renderer draws` and its three neighbours (a containing block inside the clip, a box
+  placed beyond the clip, a `fixed` one) draw a fourteen-wide word through a six-wide clip
+  with the real renderer and compare the cells it drew with the leaf cells `tally()` counts;
+  not clipping an out-of-flow box in `tally()` fails all four. **No figure quoted from the
+  measure moves**, because nothing in it changed. What it would have been under CSS's rule
+  was measured to see what rides on the choice: the fuzzer's trees put an out-of-flow box
+  past a clip often enough that 23,372 of the 140,000 layouts count different leaf cells
+  (the base engine alone: 23.2 million cells become 24.5 million, and 91 layouts change in
+  collisions), but SIG-914's comparison does not move -- the same 43, 29 better and 14
+  worse, the same net of 47 collisions, and a net fall in leaf cells of 2,850 where it is
+  2,976. So the verdicts the measure gives are robust to the rule and the absolute totals
+  are not, and the totals are what a figure in an entry should not be compared across. If
+  the renderer should follow CSS here (a `fixed` status line inside a clipping pane is
+  cut by the pane today), that is a change to what an app draws and is the renderer's, and
+  the measure follows it by the one line this test fails on.
 
   **The command.** Build both checkouts, then
   `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
-  [--trees N] [--show N]`. `<head>` is the checkout the script is in where it is left
-  out. Each side is laid out by its own `dist/` over trees generated once, so they differ
+  [--trees N] [--show N] [--fell N]`. `<head>` is the checkout the script is in where it
+  is left out. `--fell N` is `--show` for the leaf cells: the first N layouts the head
+  draws fewer of, cut down, which is the question a fall in `content` raises. Each side is laid out by its own `dist/` over trees generated once, so they differ
   in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
   trees, 140,000 layouts, in about a minute. `--show N` prints the first N layouts the
   head is worse in, each cut down by the shrinker to a tree that still is, as the `box()`
@@ -1192,6 +1265,46 @@ the entry it belongs to.
   and `packages/cli/test/layout-measure.test.ts` that runs the script against a stand-in
   checkout whose boxes are all on the origin, in both directions, to show that it sees a
   difference and in which direction.
+
+  **`--base-ref <ref>` builds the base itself (SIG-943).** `node packages/sigil/scripts/layout-measure.mjs
+  --base-ref origin/main [<head>]` replaces the checkout made and built by hand: the ref is
+  checked out **detached** in a temporary worktree (so there is no branch to leave behind),
+  `pnpm install --frozen-lockfile --prefer-offline` and a turbo build of `@ttylabs/sigil`
+  are run in it, the script runs itself on that checkout and the head, and the worktree is
+  removed. `scripts/base-checkout.mjs` is the lifecycle. **It is removed however the run
+  ends**: the work returning, the work throwing, a failing step (whose last thirty lines
+  are in the error), a `process.exit()`, and `SIGINT`, `SIGTERM` and `SIGHUP` -- the
+  last three being why the measure runs as a **child**: it is one synchronous loop, in
+  which a process hears no signal, so a `Ctrl+C` would wait out the minute and a
+  `SIGKILL` after it leave the worktree behind. The parent is idle while the child runs,
+  stops it, removes the worktree and raises the signal again with no handler in the way, so
+  the exit status is the signal's (130 for `Ctrl+C`). A ref that names no commit is one
+  line, before anything is made. The head is not built for you: it is the checkout the
+  script is in, which is what is being changed, and `<head>` still names another.
+
+  **The build is reused, and the worktree is not, and that is the answer to "reuse it".**
+  A second run against one commit pays for an install (a few seconds with a warm store) and
+  gets its `dist/` from turbo's cache, which is keyed by what the build reads and shared by
+  every worktree of the repository: measured, a cold build took 44 s and the same
+  commit built in a second worktree was `FULL TURBO` in 108 ms, and a whole `--base-ref` run
+  with nothing to sweep took 3.4 s. A copy of `dist/` kept by the script would be a second cache beside
+  that one with its own idea of when it is stale, and a directory kept between runs is the
+  one thing the promise not to leave one behind could not be kept with. `git worktree
+  prune` is run only when `git worktree remove` could not unregister it, because it drops
+  every checkout whose directory is missing and another one on an unmounted disk is not
+  ours. `--base-label` is what the child is told to call the base, so that the report says
+  `dc80e4c2` and not a path that no longer exists. Pinned by
+  `test/scripts/base-checkout.test.ts` over a real repository with the install and build
+  swapped for a line of node: the worktree list, the branch list and the directory after a
+  return, a throw, a failing step, `SIGINT` in a step and in the work, and `SIGTERM`.
+  A clean-up that cannot remove the directory (a read-only one, as a Windows file held by
+  a stopped build may be) says so on stderr and never replaces what was in flight; a step
+  that ended because it was stopped does not report a failed build. Sabotaged: a `finally`
+  that does not clean up fails three, no signal handlers fail three (`SIGINT` in a step and
+  in the work, `SIGTERM`, `SIGHUP`), no `exit` listener fails the `process.exit()` test,
+  a clean-up that throws fails the one for a read-only directory, and a stopped step that
+  reports a failure fails the one for `SIGINT` in a step. The signal tests are skipped on Windows, where a signal is a termination and no
+  handler runs; `Ctrl+C` there is the console's and was not exercised.
 
   **How a change is judged by it.** Net collisions fall and the cells made worse are
   fewer than the cells made better is an improvement; either of those failing is a
