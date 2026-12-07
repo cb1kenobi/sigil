@@ -422,15 +422,24 @@ describe('the examples', () => {
     // files and no script, and the filtered run answered for eleven examples
     // while naming twelve. The root vitest run reads `examples/*` as projects
     // and never noticed, which is why nothing failed until somebody filtered
+    //
+    // vitest's own default include, `.test.` or `.spec.` at any depth, so a test in a
+    // subdirectory is not a way past it
     const tested = found.filter(({ dir }) => {
       const tests = join(dir, 'test');
       return (
-        existsSync(tests) && readdirSync(tests).some((file) => /\.test\.[cm]?[jt]sx?$/.test(file))
+        existsSync(tests) &&
+        readdirSync(tests, { recursive: true, encoding: 'utf8' }).some((file) =>
+          /\.(test|spec)\.[cm]?[jt]sx?$/.test(file)
+        )
       );
     });
     expect(tested.length, 'examples with a test directory').toBeGreaterThan(0);
     for (const { manifest, name } of tested) {
-      expect(manifest.scripts?.test, `${name} has tests and no "test" script`).toBe('vitest run');
+      expect(
+        manifest.scripts?.test,
+        `${name} has tests, so its "test" script is the one every other example has`
+      ).toBe('vitest run');
     }
   });
 
