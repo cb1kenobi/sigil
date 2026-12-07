@@ -913,8 +913,10 @@ the entry it belongs to.
   what the other leaves, which SIG-967 took (below). A wrapping row is not asked. And a holder that can **shrink** is
   flexed in its container to the room its sibling leaves and measured again there, wrapped in
   lines wide enough to push the row, by the width counted after flexing (SIG-900), which
-  neither bound sees (`should leave a holder that can shrink to the squeeze it is placed
-  at`): the limit holds a column before it flexes.
+  neither bound sees: the limit holds a column before it flexes. That one is closed too
+  (SIG-969, below); `should leave a holder that can shrink to the squeeze it is placed at`
+  pinned the answer before it and is `should hold the column to the limit it was measured at,
+  and not squeeze it past it` now.
 
   **The skip is exact, because it is not taken where a percentage is beneath (SIG-947).**
   The answer to the ticket was the second one it offers. Passing the room through as the
@@ -1018,6 +1020,48 @@ the entry it belongs to.
   nine fail without it, the other two guard holders that both fit. Sabotaged: `shareRoom()`
   not asked for (the old answer) fails the seven, and an equal share in place of the one that
   leaves what a small holder does not need fails the three that have one.
+
+  **A column that was kept at its lines is kept at its height, where a row held it
+  (SIG-969).** The limit refuses a narrower wrap that would be wider than a row has room
+  for, and keeps the one line the column had -- and flexing then took the refusal back: a
+  column that can shrink is squeezed to the room its siblings leave, SIG-900's re-measure
+  wraps it at that height, and it comes out in the lines that were refused, wide enough to
+  push the row. The ticket offered holding the re-measure to the limit, and that was tried
+  first and is wrong for a reason the probe made plain: the re-measure only says how wide the
+  column is, and the column is _drawn_ by its own placement, which wraps it by the height it
+  is given. A width held at two with the column squeezed to two rows drew three lines at 0, 2
+  and 4 -- over the sibling the limit was there to protect, which is worse than pushing it.
+  What agrees with the drawing is not squeezing the column, so a refusal under a limit
+  holds the item open at its basis (`holdOpen()`: its `min-height` is its basis), and the
+  column overflows the box downwards, which is the overflow the refusal chose. Not where the
+  box declares a `min-height`, which is the opt-in to being squeezed it always was
+  (`should still squeeze a column that declares a minimum height, which is the opt-in`).
+
+  **Only under a limit, which is a decision.** The refusals in `makeItems()` do not all come
+  from a limit: a container narrower than its column refuses too, and holding every one of
+  them open was written first and is the better-looking sentence and the worse layout.
+  Judged by `scripts/layout-measure.mjs` against the head of #905, over the default
+  140,000 layouts: **249 differ, 113 better (887 cells fewer) and 136 worse (1,057 more)**,
+  collisions 441,805 to 441,975, **a net of 170 cells worse**, with 14,115 more leaf cells
+  drawn. A column squeezed and wide beside what follows draws over less than a column held
+  open and tall, so the generic refusal keeps squeezing (`should leave a column squeezed
+  wider than its container where no row held it`, a limit written down as one). Under a limit
+  it is **46 differ with 967 in: 32 better (187 fewer), 14 worse (106 more), a net of 81
+  cells better**, and 36 differ, 26 better and 10 worse, **60 better**, on its own. The
+  leaf cells rose by 1,517, the taller columns being drawn. Layout time was +1.6% and +1.7%
+  over the sweep, which is noise, and nothing is allocated where no row handed a limit.
+
+  The limit is carried to the placement for that reason: the measure and the placement run
+  `makeItems()` over the same children, and one that held the column open while the other
+  squeezed it was the three-lines-over-the-sibling drawing. `Item.limit` is written only
+  where a row handed one (SIG-921), `layoutNode()` takes it as a parameter and
+  `layoutChildren()` makes it the block's, as `measureUncached()` does from `MeasureAt`.
+  It is the item's own limit and still one level deep, so a box between the row and the
+  container hands nothing on, which is the decision above and unchanged. Pinned by four
+  tests under `a column inside that can shrink (SIG-969)`, each failing under a sabotage of
+  its line: `holdOpen()` doing nothing fails the hold and the drawing, the placement not
+  handed the limit fails the drawing, the `min-height` check left out fails the opt-in, and
+  holding open without a limit fails the generic one.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no

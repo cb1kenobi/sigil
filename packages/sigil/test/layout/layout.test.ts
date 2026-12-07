@@ -3658,23 +3658,60 @@ describe('a wrapping column among siblings (SIG-914)', () => {
       expect(result.children[1]?.box.x).toBe(6);
     });
 
-    it('should leave a holder that can shrink to the squeeze it is placed at', () => {
-      // a column that may shrink is flexed to the two rows its sibling leaves and wraps
-      // again there, three lines of two: the limit is what a column is held to before
-      // it flexes, and this is after. A limit that is left
-      const result = layoutTree(
-        rowOf(
-          box(
-            { 'flex-direction': 'column', 'flex-shrink': '0' },
-            box(wrapping, ...words()),
-            fixed()
-          ),
-          rigid()
-        ),
-        { height: 6, width: 12 }
-      );
+    describe('a column inside that can shrink (SIG-969)', () => {
+      // the holder cannot shrink and the column inside it can: the limit holds the column
+      // before it flexes, and flexing squeezes it to the two rows its sibling leaves and
+      // wraps it again there, three lines of two, six wide
+      const holder = (declarations: Declarations = {}): LayoutNode =>
+        box(
+          { 'flex-direction': 'column', 'flex-shrink': '0' },
+          box(declarations, box(wrapping, ...words())),
+          fixed()
+        );
 
-      expect(result.children[0]?.box.width).toBe(6);
+      it('should hold the column to the limit it was measured at, and not squeeze it past it', () => {
+        const result = layoutTree(rowOf(holder(), rigid()), { height: 6, width: 12 });
+        const [box1, sibling] = result.children;
+
+        expect(box1?.box).toMatchObject({ width: 2, x: 0 });
+        expect(sibling?.box).toMatchObject({ width: 10, x: 2 });
+      });
+
+      it('should place the column in the lines it was held to, and not over its sibling', () => {
+        // the measure said two wide and the placement drew three lines of two, at
+        // 0, 2 and 4, so what was held was a box and not what is drawn in it
+        const result = layoutTree(rowOf(holder(), rigid()), { height: 6, width: 12 });
+        const [box1] = result.children;
+        const leaves = box1?.children[0]?.children[0]?.children ?? [];
+
+        expect(leaves.map((leaf) => leaf.box.x)).toEqual([0, 0, 0, 0, 0]);
+        expect(box1?.children[0]?.box).toMatchObject({ height: 5, width: 2 });
+      });
+
+      it('should still squeeze a column that declares a minimum height, which is the opt-in', () => {
+        const result = layoutTree(rowOf(holder({ 'min-height': '0' }), rigid()), {
+          height: 6,
+          width: 12,
+        });
+
+        expect(result.children[0]?.box.width).toBe(6);
+      });
+
+      it('should leave a column squeezed wider than its container where no row held it', () => {
+        // the limit is what holds it: with none, flexing takes the room back and the
+        // column is sixteen wide in a twelve-wide container, as it was. Holding it open
+        // here as well was measured and is worse over the fuzzer's trees
+        const result = layoutTree(
+          box(
+            stack,
+            fixed({ height: '5' }),
+            box({ 'flex-shrink': '1' }, box(wrapping, ...words(8)))
+          ),
+          { height: 6, width: 12 }
+        );
+
+        expect(result.children[1]?.box).toMatchObject({ height: 1, width: 16 });
+      });
     });
 
     it('should not hold a container to a sibling that can give up its room', () => {

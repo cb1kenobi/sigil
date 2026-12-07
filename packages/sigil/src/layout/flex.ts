@@ -262,6 +262,12 @@ interface Item {
   frozen: boolean;
   /** Where this child sits in the tree, which is not where it is placed. */
   index: number;
+  /**
+   * The most width a row said this item may be placed at, where it said one (SIG-946):
+   * the placement hands it to the item so that what is inside it holds to the same limit
+   * the measure did. Left out where there is none (SIG-921).
+   */
+  limit?: number;
   mainSize: number;
   margin: Margins;
   maxCross: number | undefined;
@@ -1671,7 +1677,8 @@ function layoutNode(
   x: number,
   y: number,
   cache: MeasureCache,
-  frames: Frames
+  frames: Frames,
+  limit?: number
 ): LayoutResult {
   const { style } = node;
 
@@ -1724,7 +1731,18 @@ function layoutNode(
     fixed: frames.fixed,
   };
 
-  const placed = inFlow.length > 0 ? layoutChildren(node, inFlow, content, axis, cache, inner) : [];
+  const placed =
+    inFlow.length > 0
+      ? layoutChildren(
+          node,
+          inFlow,
+          content,
+          axis,
+          cache,
+          inner,
+          limit === undefined ? undefined : Math.max(0, limit - horizontal)
+        )
+      : [];
 
   // a hidden child still gets a result, so `result.children[i]` answers for
   // `node.children[i]` without a caveat -- which is what everything above this
@@ -1791,7 +1809,8 @@ function layoutChildren(
   content: Box,
   axis: Axis,
   cache: MeasureCache,
-  frames: Frames
+  frames: Frames,
+  limit?: number
 ): LayoutResult[] {
   const { style } = parent;
   const mainSpace = axis.column ? content.height : content.width;
@@ -1812,6 +1831,9 @@ function layoutChildren(
     height: content.height,
     width: content.width,
   };
+  if (limit !== undefined) {
+    block.limit = limit;
+  }
   const items = makeItems(children, axis, block, gap, style.flexWrap !== 'nowrap', cache);
   const ordered = placementOrder(items);
   const lines =
@@ -2145,17 +2167,40 @@ function makeItems(
     // how wide each reaches, which is not how wide it says where a box beneath it
     // declares a width (SIG-946)
     const wide = reach(narrower.measured);
-    if (wide + margin.left + margin.right > bound && wide > reach(item.measured)) {
-      continue;
-    }
-    // and a box that declared its width is not escaped by more than it was: the
-    // container is wide enough for the column and the box around it is not
-    if ((narrower.measured.escape ?? 0) > (item.measured.escape ?? 0)) {
+    if (
+      (wide + margin.left + margin.right > bound && wide > reach(item.measured)) ||
+      // and a box that declared its width is not escaped by more than it was: the
+      // container is wide enough for the column and the box around it is not
+      (narrower.measured.escape ?? 0) > (item.measured.escape ?? 0)
+    ) {
+      if (block.limit !== undefined) {
+        holdOpen(item);
+      }
       continue;
     }
     items[i] = narrower;
   }
   return items;
+}
+
+/**
+ * Keeps a column at the height it was measured at, which is what keeping the lines it
+ * had comes to (SIG-969).
+ *
+ * The narrower wrap was refused because its lines are wider than a row has room for,
+ * and flexing is what would bring it back: a column that can shrink is squeezed to the
+ * room its siblings leave and is then wrapped at that height, in the lines that were
+ * refused. So the refusal holds only if flexing cannot take the height away, which is a
+ * minimum at its basis. Not where the box declares a `min-height`, which is the opt-in
+ * to being squeezed it has always been. And only under a limit, which is the caller's
+ * to ask: holding every refusal open measured worse.
+ *
+ * @param item - The item whose first measure is kept.
+ */
+function holdOpen(item: Item): void {
+  if (item.style.minHeight.type === 'auto') {
+    item.minMain = Math.max(item.minMain ?? 0, item.basis);
+  }
 }
 
 /**
@@ -2451,7 +2496,7 @@ function makeItem(
   );
   const contentCross = axis.column ? measured.width : measured.height;
 
-  return {
+  const item: Item = {
     basis,
     // the *hypothetical* cross size, clamped. A line's size is the largest of
     // these, and reading the unclamped value made a line too short for an item
@@ -2478,6 +2523,10 @@ function makeItem(
     node,
     style,
   };
+  if (limit !== undefined) {
+    item.limit = limit;
+  }
+  return item;
 }
 
 /**
@@ -3047,7 +3096,8 @@ function placeLine(line: Item[], opts: PlaceOptions): void {
         childX + offset.x,
         childY + offset.y,
         cache,
-        frames
+        frames,
+        item.limit
       ),
     });
 
