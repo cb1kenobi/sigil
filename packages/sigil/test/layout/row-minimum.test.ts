@@ -421,6 +421,115 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
 
       expect(column?.children.map((child) => child.box.width)).toEqual([2, 2]);
     });
+
+    it('should keep the width an item had where it comes out wider at its share', () => {
+      // a percentage margin is a share of the room an item is offered, so the row is no
+      // narrower for being offered less: measured again at the 14 its line is given it is
+      // 18 wide, where it was placed 17 wide, and the wider answer is not the one it takes
+      const row = box(
+        {},
+        box({ width: '3' }),
+        text('漢字 a éte', { 'margin-left': '50%' }),
+        box({ width: '1' })
+      );
+      const column = box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '4' },
+        box({ height: '4' }),
+        row
+      );
+      const result = layoutTree(box({}, column, box({ width: '5' })), { height: 24, width: 80 });
+
+      expect(result.children[0]?.children[1]?.box.width).toBe(17);
+    });
+
+    it('should make a line as wide as its widest item, where that is more than its share', () => {
+      // a row two wide and a box that is three quarters of the room it is offered, which
+      // is four wide where the room is two: the line is given two, the row is four, and
+      // the line after it is placed where the row ends and not where the share did
+      const column = box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '3' },
+        box(
+          { 'align-self': 'flex-start' },
+          box({ width: '2' }),
+          box({ height: '5', width: '75%' })
+        ),
+        box({ height: '2', width: '2' })
+      );
+      const result = layoutTree(box({}, column), { height: 24, width: 80 });
+      const [first, second] = result.children[0]?.children ?? [];
+
+      expect(first?.box.width).toBe(4);
+      expect(second?.box.x).toBe(4);
+      expect(tally(result, engine).collisions).toBe(0);
+    });
+  });
+
+  describe('a wrapping column is as tall as the rows its texts gain at their share (SIG-975)', () => {
+    // two lines of a text one row tall beside a box two rows tall, in a room four rows
+    // high: three rows a line, and a text that wraps to two where its line is given a
+    // share is four
+    const column = (declarations = {}) =>
+      box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', 'max-height': '4', ...declarations },
+        text('a b cc'),
+        box({ height: '2', width: '1' }),
+        box({ height: '2', width: '1' }),
+        text('a b cc')
+      );
+
+    /** The column above a box that cannot shrink, in a room `width` wide. */
+    function above(wrapping: ReturnType<typeof box>, width: number) {
+      const result = layoutTree(
+        box(
+          { 'flex-direction': 'column' },
+          wrapping,
+          box({ height: '1', 'flex-shrink': '0', width: '9' })
+        ),
+        { height: 12, width }
+      );
+      return { collisions: tally(result, engine).collisions, result };
+    }
+
+    it('should be as tall as the rows the placement draws, so what follows is not drawn over', () => {
+      const { collisions, result } = above(column(), 7);
+
+      expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+        [0, 4],
+        [4, 1],
+      ]);
+      expect(collisions).toBe(0);
+    });
+
+    it('should be as tall as it was where the lines fit the room', () => {
+      const { result } = above(column(), 20);
+
+      expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+        [0, 3],
+        [3, 1],
+      ]);
+    });
+
+    it('should leave a row too many where the column is not stretched to the room it measured at', () => {
+      // the limit: the measure shares the lines at the room it was offered, and a parent
+      // that does not stretch the column places it at the width it asked for, where the
+      // lines fit and no text wraps -- so it is a row taller than its content, which
+      // holds the space and draws over nothing
+      const result = layoutTree(
+        box(
+          { 'align-items': 'flex-start', 'flex-direction': 'column' },
+          column(),
+          box({ height: '1', 'flex-shrink': '0', width: '9' })
+        ),
+        { height: 12, width: 7 }
+      );
+
+      expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+        [0, 4],
+        [4, 1],
+      ]);
+      expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([6, 1, 1, 6]);
+      expect(tally(result, engine).collisions).toBe(0);
+    });
   });
 
   it('should leave the lines to a min-width: 0 of its own, which is how a column opts in to giving them up', () => {
