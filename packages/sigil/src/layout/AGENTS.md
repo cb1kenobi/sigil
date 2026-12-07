@@ -898,7 +898,7 @@ the entry it belongs to.
   105 of the 448 are at 40x12 and 80x24, and one shrunk case there is a clipping box
   made wider, which shows more of an overlap that was already there, so a tally goes up
   with nothing placed differently. Why the ratio is lower than the row's was not isolated;
-  the limit below is one candidate.
+  the limit below is one candidate, and SIG-972 (after SIG-973) is the account of it.
 
   **The limit: a text is measured at its minimum and placed at the room, until SIG-971
   gave each line a share.** `narrowestLine()`
@@ -985,15 +985,19 @@ the entry it belongs to.
   squeezable item at the width it was measured at, so a parent that squeezes the
   column below the grown rows still overflows it. And the share is taken at the room the
   measure was offered, so a parent that places the column at a different width than it
-  offered has a measure for another share. The common case is a column parent that does
-  not stretch it (`align-items: flex-start` or `center`): the measure cannot know, it
-  reports the width before the share and the height after it, and the column is placed
-  at its wide width where the lines fit and no text wraps, so it is **a row taller than
-  its content** where the base was right -- a blank row that holds the space and draws
-  over nothing, against the overflow the stretched case had. The stretched column is the
-  default, which is why it is the one the measure answers for; the other is pinned as the
-  limit by `should leave a row too many`. A row parent is not affected, since it asks the
-  column again at the width it places it at. Pinned by `a wrapping column is as tall as
+  offered has a measure for another share. The common case was a column parent that does
+  not stretch it (`align-items: flex-start` or `center`): the measure reports the width
+  before the share and the height after it, and the column is placed at its wide width
+  where the lines fit and no text wraps, so it was **a row taller than its content** -- a
+  blank row that held the space and drew over nothing. That is closed, by SIG-970 rather
+  than here: `widerLayout()` measures a child that a column does not stretch again at the
+  width it reported, and takes that answer where it reports the same width there, which
+  this column does -- so the share is taken at the width it is placed at. The two landed
+  separately and each was green alone; together they failed the test that pinned the
+  limit, which is `should be as tall as its content where the column is not stretched to
+  the room it measured at (SIG-988)` now. Making `widerLayout()` keep its first measure
+  brings the blank row back. A row parent is not affected, since it asks the column again
+  at the width it places it at. Pinned by `a wrapping column is as tall as
   the rows its texts gain at their share (SIG-975)` in `test/layout/row-minimum.test.ts`,
   of whose tests only the first fails with the measure as it was.
 
@@ -1019,6 +1023,95 @@ the entry it belongs to.
   (fails the rows), by taking `narrowestLine()` out of the floor (fails
   the share where words are short, and the percentage) and by dropping the declared
   width from the floor (fails the percentage).
+
+  **`narrowestLine()` asks only the items whose answer it does not already have
+  (SIG-973).** SIG-959's extra `measure()` per held item was 4 to 5% of layout time on the
+  fuzzer's corpus, and most of those were questions with one possible answer. Two
+  are skipped, each exact: an item whose own minimum is already its width
+  (`outerMinCross()` is not below `outerCross()`) is held at that, because what the
+  measure answers is `min(outerCross, width)` and the larger of that and the minimum
+  is the minimum; and an item that declares its width in cells (`crossIsDeclared()`,
+  where `heldAtOwnCross()` has already left a percentage out) reports the declaration
+  at every room -- `declaredWidth ?? ...` in every branch of `measureUncached()`, from
+  the same `outerSize(resolveLength(width))` and the same clamp `makeItem()` took
+  `crossSize` from -- so it is held at its whole outer width without asking. About two thirds of the second are a
+  box with no children and no `measure` that declares a width, and a fifth a text. Neither needs a field on the item, which is what SIG-921 is about,
+  and caching the narrow measure on the `Item` would have bought nothing: each item is
+  visited once per `measureUncached()`, and the cache already answers the repeats.
+  What is left is a text and a box whose width answers to the room, and those are asked
+  because their answer is the question; no cheaper test of `measure.width` at the
+  minimum was found that holds for a `measure` callback written by somebody else.
+
+  Judged on the fuzzer's trees. On the tree before the change, of 178,049 held items over
+  35,000 layouts, 125,947 (71%) were the first kind, and of the 52,102 left 22,569
+  (43%) were the second, so 29,533 (17%) were asked; after it the counts are a little
+  lower, since a skipped measure takes the visits nested inside it with it. **No layout changed**: `layout-measure.mjs` against the tree before reports 0
+  differ of 140,000, and a comparison of every box of every layout, which is stricter
+  because the collision count can stay put while a box moves, found 0 of 140,000
+  different. The uncached measures over those 35,000 layouts, which does not move with
+  the machine's load, were 1,953,216 without the minimum, 2,062,600 with it (+5.6%) and
+  1,990,892 now (+1.9%). Layout time, interleaved and repeated, was +4.6% to +5.3% over
+  the version without the minimum before and +3.4% to +3.6% after, on a machine other
+  builds were using: that is a third off the cost and not all of it, and the rest is
+  the 30,000 measures of text and boxes that respond to the room. Pinned by
+  `what a wrapping column does not ask about its lines (SIG-973)` in
+  `test/layout/row-minimum.test.ts`, which counts how often a held item's children are
+  read: six with both skips out, four with them in, and an item that does respond to the
+  room is still asked. Sabotaged each way: the first skip taken out fails the rigid
+  item's test, the second the declared item's, and the old `largest(line, axis, outerMinCross)`
+  in place of the whole function fails all three.
+
+  **What the 448 have in common, with #905 in, is a column that still spills, and
+  that is a limit and not a case (SIG-972).** The sweep was run again on the tree that
+  holds both #905 and SIG-959, against the same tree with `narrowestLine()` replaced
+  by the old `largest(line, axis, outerMinCross)`: **1,383 differ, 935 better (7,433
+  cells fewer) and 448 worse (2,485 more)**, which is the SIG-959 sweep without #905 to
+  the layout and to within seven cells. #905 changes the room a wrapping column is
+  handed and the hold does not read it, so the question the ticket asked is answered:
+  it does not move this.
+
+  _It is not a small-screen effect._ The ratio of better to worse by layout, at each of
+  the seven sizes over the first hundred seeds, is 2.2 at 0x0, 2.2 at 1x1, 1.9 at 3x2,
+  2.2 at 7x4, 2.1 at 13x6, 2.0 at 40x12 and 2.05 at 80x24. A tiny screen squeezes
+  everything and a big one squeezes little, and the ratio does not move, so it is a
+  property of the trees the hold applies to. The 105 at the two larger sizes are
+  23% of the 448, where two sizes of seven would be 29%.
+
+  _The hold does not contain the lines in the worse set._ A wrapping column's children
+  reaching outside its own box sideways is the thing the hold is for, and counted over
+  the sweep: of the 935 better, the cells spilled fell from 22,128 to 18,065 and 680
+  of them spill less; of the 448 worse they are 13,843 and 13,887, and 407 still spill
+  at all, from 435 before. So the column reserves more and its lines are still wider than
+  what it reserved, and the draw-over lands on whatever is beside it now where it
+  landed on nothing before (62 of the 448 had no collision at all on the old
+  minimum). That is SIG-944's account of its worse set -- the overflow falls across a
+  different neighbour -- and for the same reason: a hold that is short of the placement
+  by a cell is not a hold, and an overflow that is a cell wider than a gap is a collision.
+
+  _What makes the lines wider than the hold,_ by the cause a spilling column in the
+  new layout has, in the worse set and the better set (a layout can have several): a
+  child with a percentage width, min-width, max-width or margin 73% and 60%; a box
+  of text that is not given a width 53% and 31%; the column declaring a width or a
+  `max-width` of its own, which the lines cannot be made to fit under 48% and 43%;
+  a text placed wider than its own minimum 28% and 42%; none of those 7% and 7%. The
+  first is CSS's own answer -- a percentage is resolved against the width the column
+  ends up with, so an intrinsic size cannot hold it -- and `heldAtOwnCross()` leaves
+  it out for that reason. The third is a limit by definition: no minimum is wider than
+  the box it is the minimum of. The second and the fourth are the text limit above,
+  which is a text asked at its minimum and placed at the room, and it is what #918
+  (SIG-971) changes. Stacked on this tree, #918 turns **66 of the 448 into better and
+  27 into the same, and 355 stay worse**, so it closes a fifth of them; the rest are the
+  first and the third, and the text limit as it is left. Its other effects, which
+  are what makes its own sweep read 1.5 to 1 against the old minimum, are its ticket's
+  to account for.
+
+  _Nothing was changed for it._ The two variants SIG-959 measured, holding at `outerCross()`
+  and holding at the larger of that and the old minimum, were worse by layout than this,
+  and what remains is the spill above, which no choice of what the hold counts a line
+  at reaches: a percentage and a declared box are not the hold's to count, and the text
+  limit is the placement's, which is #918's. Expect the next sweep of this to read a worse
+  set half as large as the better one, spread evenly over the sizes, and made of columns
+  that spill anyway.
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
