@@ -575,7 +575,7 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       });
 
       describe('and the column is measured again where its lines pack another way (SIG-982)', () => {
-        // a text that is narrower at the wider room lets a third item onto the first line,
+        // a text that is shorter at the wider room lets a third item onto the first line,
         // so the lines the second measure counted are not the ones the placement draws
         // unless the placement asks again at the width it gives the column
         const hello = () => text('hello wide world', { 'margin-bottom': '1' });
@@ -606,6 +606,56 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
             [9, 1],
           ]);
           expect(result.children[0]?.box.width).toBe(13);
+          expect(tally(result, engine).collisions).toBe(0);
+        });
+
+        it('should keep the lines it had where the wider width is not one it answers again', () => {
+          // the same tree in a room two wide: asked at the wider width the column answers
+          // a wider one still (twelve, then twenty, then thirty-two), so there are no lines
+          // to count at it, and placing it at the first of those drew its texts over the
+          // box beside them where the lines it had drew over nothing
+          const result = layoutTree(
+            box(
+              { 'align-items': 'flex-start', 'flex-direction': 'column' },
+              wrapping(),
+              box({ height: '1', 'flex-shrink': '0', width: '9' })
+            ),
+            { height: 7, width: 2 }
+          );
+
+          expect(tally(result, engine).collisions).toBe(0);
+        });
+
+        it('should be placed as it was measured with a box between it and its parent', () => {
+          const result = layoutTree(
+            box(
+              { 'align-items': 'flex-start', 'flex-direction': 'column' },
+              box({ 'flex-direction': 'column' }, wrapping()),
+              box({ height: '1', 'flex-shrink': '0', width: '9' })
+            ),
+            { height: 9, width: 12 }
+          );
+
+          expect(tally(result, engine).collisions).toBe(0);
+        });
+
+        it('should be as narrow as it was at the room where a parent squeezes it', () => {
+          // the narrowest it is placed at is its answer at the room: the wider one is what
+          // it asks for, not what a column squeezed to its minimum gives it, and a row
+          // that took it for the minimum drew its sibling over the column
+          const result = layoutTree(
+            box(
+              { 'align-items': 'flex-start', 'flex-direction': 'row' },
+              box(
+                { 'align-items': 'flex-start', 'flex-direction': 'column', height: '10' },
+                wrapping(),
+                box({ height: '1', 'flex-shrink': '0', width: '9' })
+              ),
+              box({ height: '2', width: '2' })
+            ),
+            { height: 10, width: 9 }
+          );
+
           expect(tally(result, engine).collisions).toBe(0);
         });
 

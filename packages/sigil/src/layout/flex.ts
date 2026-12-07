@@ -2077,20 +2077,25 @@ function remeasureLine(
         placed: true,
       };
       let measured = measure(item.node, at, cache);
+      // how narrow it can be is the answer at the room, whatever it is placed at: a parent
+      // that squeezes it places it no narrower than that, and the wider answer below says
+      // nothing about it (SIG-982)
+      const minWidth = measured.minWidth ?? measured.width;
       // a column that does not stretch an item places it at the width it asked for, and
       // where that is wider than the room its lines are packed again at it: a text that
-      // is narrower there lets another item onto a line, and the placement shares out
-      // the lines it was given, not the ones counted at the room (SIG-982). The one
-      // round is `makeItem()`'s own, taken again at the height flexing settled
+      // is shorter there lets another item onto a line, and the placement shares out the
+      // lines it was given, not the ones counted at the room (SIG-982). Taken only where
+      // the width it answers is one it answers again at, because a column whose width
+      // keeps moving with the room it is offered has no lines to count at the wider one
       if (measured.width > at.available && !stretchesCross(item, axis, containerAlign)) {
-        measured = measure(item.node, { ...at, available: measured.width }, cache);
+        const wider = measure(item.node, { ...at, available: measured.width }, cache);
+        const settled = measure(item.node, { ...at, available: wider.width }, cache);
+        if (settled.width === wider.width) {
+          measured = settled;
+        }
       }
       item.crossSize = clampSize(measured.width, item.minCross, item.maxCross);
-      item.minCrossSize = clampSize(
-        measured.minWidth ?? measured.width,
-        item.minCross,
-        item.maxCross
-      );
+      item.minCrossSize = clampSize(minWidth, item.minCross, item.maxCross);
     }
     return;
   }
@@ -2746,11 +2751,11 @@ function makeItem(
     (style.alignSelf === 'auto' ? block.alignItems : style.alignSelf) !== 'stretch' &&
     holdsWrappingColumn(node, cache)
   ) {
-    // not always the width it was asked at: a text that is narrower at the wider room lets
+    // not always the width it was asked at: a text that is shorter at the wider room lets
     // another item onto a line. `remeasureLine()` asks again at the height flexing settles
     // and places the column at what that says, which is what keeps the lines counted here
-    // the lines drawn (SIG-982). A guard that kept this answer where the width differs was
-    // tried and is worse over the corpus
+    // the lines drawn (SIG-982), where the width it asks for is one it answers again at. A guard
+    // that kept this answer where the width differs was tried and is worse over the corpus
     measured = measure(node, { ...asked, available: measured.width }, cache);
   }
 
