@@ -1161,23 +1161,87 @@ the entry it belongs to.
   cannot give up room past the row`, `should count the margins of the container`, `the
   gap between the items` and `the container's own padding` against what is left).
 
-  **The limit is one level deep, and that is a decision and a limit.** The first version
-  handed it on, through a column to a child that could use it and through a row of one, so
-  that a box between the row and the container did not lose it. It made a chain of rows and
-  columns with a rigid sibling at each level x1.8 at depth ten, x2.6 at twenty and x13 at
-  thirty, with `limitRowItems()` the whole of it: every level asked its item again at its own
-  limit, and the item's subtree was measured at every limit above it. Handing nothing on is
-  flat, x1.2 at depths ten to forty. What it costs is a container in a box in a row, which
-  keeps the old answer and pushes the sibling (`should hold only the container the holder is
-  in, not one a box further up`). Four more are left. A container that is wider than its limit for another reason, a child of
-  nine cells in a limit of two, still has its column held to one line, which is no narrower
-  and is taller than `main` where the row's height comes from its content. A sibling that holds a wrapping
-  column is not counted, as in a column, so two such containers in a row can each be offered
-  what the other leaves. A wrapping row is not asked. And a holder that can **shrink** is
-  flexed in its container to the room its sibling leaves and measured again there, wrapped in
-  lines wide enough to push the row, by the width counted after flexing (SIG-900), which
-  neither bound sees (`should leave a holder that can shrink to the squeeze it is placed
-  at`): the limit holds a column before it flexes.
+  **The limit goes down through a box that has one child, and stops at a box that has
+  more (SIG-965).** SIG-946 left it one level deep: the row's item got it and a box between
+  the row and the container did not, so a container in a box in a row kept the old answer and
+  pushed the sibling. The first version of handing it on went through a column to a child
+  that could use it and through a row of one, and made a chain of rows and columns with a
+  rigid sibling at each level x1.8 at depth ten, x2.6 at twenty and x13 at thirty -- every
+  level asked its item again at its own limit, so the item's subtree was measured at every
+  limit above it, which is one more distinct limit per level and a subtree each. What bounds
+  it now is where it stops: `makeItems()` hands `block.limit` on only where there is **one
+  child** (`children.length === 1`), that child holds a wrapping column and declares no
+  width or basis of its own (`ownWidth()`, the row's own test for who is asked). A box with
+  several children is where it ends. It is still the box's `widest()` where it is a column
+  holding the wrapping column, and a row there asks its items against its own width as
+  before and hands them nothing, so the limit does not compound: a chain of rows has the
+  limit of the nearest one, and a node is measured at one more key than before -- the one
+  its single-child ancestors hand it -- and not one per level. A margin on the way is taken
+  off (`makeItem()` subtracts the margins of what it is handed, so `limitRowItems()` hands
+  the room of the margin box, and `should take the margins of a box on the way down off what
+  its container is held to` is the check). Measured with the chain of rows and columns with a
+  rigid sibling at each level, which has no box of one child and so is flat by
+  construction, and with one that puts a box of one child above every level, which is the
+  case this opens: x0.9 to x1.2 against #905 at depths ten to forty, over widths from the
+  whole of the row down to a few cells over what the rigid siblings take, in both. A
+  chain of boxes of one child around rows alone is x0.9 to x1.1.
+  Pinned by `should hold a container a box further down, which hands the limit on`, `should
+  hand the limit through every box that has one child` (five boxes, alternating axes) and
+  `should not hand the limit through a box that has more than one child`, the limit that
+  stays: a box of two children around the container pushes the sibling as it did. Sabotaged:
+  never handing on fails the first and the second and the margins one, handing on through
+  any number of children fails the third, and not taking the margins off fails the margin
+  test and the container's own. What is not pinned is `ownWidth()` on the way down, and
+  it is not free to take away: review round 1 removed it over 30,000 random trees and 40
+  layouts changed. Sixteen were a `flex-basis` on a child of a column box, which is a height
+  and is why `ownWidth()` takes the axis (`should hand the limit through a column box whose
+  child declares a flex-basis`); the other twenty-four were a real width or basis in a row
+  whose content escapes it (`Reached.escape`), roughly balanced by cells outside the root, 12
+  better and 7 worse. The check stays, as the conservative answer: a box that declares a width
+  is not handed a limit it did not ask for.
+
+  **A limit narrows a width the placement can then widen, and that is the disagreement
+  SIG-914 already records, one box further down.** A row reports its width from the limited
+  first pass and its height from `remeasureLine()`, which asks with no limit, so a row placed
+  wider than it was offered pairs a narrow width with the short height of the wide answer.
+  Found by review round 1: a column root over a row that holds a row that holds a container
+  with padding on the box around it, nine wide, puts the sibling two cells further right than
+  #905 does; with the padding on the container itself and no box between, #905 draws the
+  same. 3 of 30,000 random trees overflow further right than on #905 and 595 differ (259 better
+  and 167 worse by cells outside the root). Left, as a limit: the fix is the limit being known
+  where the row is remeasured, which is a limit carried through flexing and not a hand-down.
+
+  What it leaves, each of them a limit and not a case: **a limit does not pass a box with
+  several children**, so a container in a box of two children in a row pushes its sibling as
+  it did, and one in a row inside a row hands the inner row's items only what the inner row's
+  own siblings leave and not the outer row's as well -- the outer row's limit is not read by a
+  row. A sibling that holds a wrapping column is not counted, as in a column, so two such
+  containers in a row can each be offered what the other leaves. A wrapping row is not asked.
+  And a holder that can **shrink** is flexed in its container to the room its sibling leaves
+  and measured again there, wrapped in lines wide enough to push the row, by the width counted
+  after flexing (SIG-900), which neither bound sees (`should leave a holder that can shrink to
+  the squeeze it is placed at`): the limit holds a column before it flexes.
+
+  **A container wider than its limit for another reason is left as it was, because holding
+  its column to the container's own width moves nothing that is drawn (SIG-966).** A child
+  nine cells wide in a limit of two makes the container nine wide whatever its column does,
+  and its column is then held to the one line the limit allows. The ticket's reading was that
+  this is no narrower than the old answer and taller than `main` where the row's height comes
+  from its content, and the second half did not reproduce: a row's height is the height of
+  each item remeasured at the width flexing gave it (`remeasureLine()`), which asks with no
+  limit at all, so the column is wrapped against the container's own width there. In the shape
+  the ticket describes and in three more beside it (a column root with a tail, a row aligned to
+  the start, and the container in a box, each at two heights) the box tree is the same with the
+  limit raised to what the container's own minimum takes and with it left, and
+  `should place a column at the width of a container that is wider than its limit` pins that
+  placement. Where it does show, it is not better: two ways of raising the limit were
+  written and measured over 30,000 random trees of boxes, containers and rigid siblings, the
+  collisions by the SIG-910 count. Raising it to the widest sibling's reach (a sibling that
+  can shrink is not that wide) changed 148 layouts, 32 better by 248 cells and 44 worse by
+  288, and raising it to the container's own minimum, the principled one, changed 483, 73
+  better by 538 and 81 worse by 542. Neither is a gain, and a change that moves 483 layouts
+  for none is not one to carry. `layout-measure.mjs` over its 140,000 shows no difference
+  either way.
 
   **The skip is exact, because it is not taken where a percentage is beneath (SIG-947).**
   The answer to the ticket was the second one it offers. Passing the room through as the
@@ -1577,7 +1641,7 @@ the entry it belongs to.
 
   **The command.** Build both checkouts, then
   `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
-  [--trees N] [--show N] [--fell N]`. `<head>` is the checkout the script is in where it
+  [--trees N] [--show N] [--fell N] [--size WxH]`. `<head>` is the checkout the script is in where it
   is left out. `--fell N` is `--show` for the leaf cells: the first N layouts the head
   draws fewer of, cut down, which is the question a fall in `content` raises. Each side is laid out by its own `dist/` over trees generated once, so they differ
   in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
@@ -1634,6 +1698,44 @@ the entry it belongs to.
   a clean-up that throws fails the one for a read-only directory, and a stopped step that
   reports a failure fails the one for `SIGINT` in a step. The signal tests are skipped on Windows, where a signal is a termination and no
   handler runs; `Ctrl+C` there is the console's and was not exercised.
+
+  **A sweep is reported per size, and `--size WxH` measures one (SIG-976).** The corpus is
+  seven sizes, six of them from 0x0 to 40x12 and one at 80x24, so the one total at the top
+  is mostly small screens, and a change that matters at 80x24 is a few layouts in it. SIG-971
+  wrote a throwaway filter to read its sweep per size; this is that. After the lines above,
+  which are exactly what they were, the report prints a `by size` table: for each size the
+  layouts compared, better and worse, the cells each way, the net change in collisions and
+  the net change in leaf cells, and an `all` row. Both are `compare()` over a set of
+  layouts, the row over one size's and `all` over every one, so the rows are not summed into
+  the total and `should break the sweep down by size` reads that they agree with it and
+  with the `better` and `worse` lines. `--size 80x24` generates the same trees (the seed
+  and the shape draw them, and the size does not) and lays them out at that size alone, so
+  its figures are the `80x24` row of the whole sweep to the digit, which a test also reads --
+  and costs a seventh of the time. It has no `all` row, being its own total.
+
+  **A size the corpus does not have is measured, and says so; it is not an error.** The
+  corpus is what the fuzzer lays out, and the questions `--size` is for are often about a
+  size it does not hold (120x40, a terminal somebody uses), where an error would send the
+  reader to edit `CORPUS_SIZES`, which the fuzzer reads too. What it costs is that a typo
+  (`80x42`) measures something rather than failing, so the header names the size and says
+  `which is not one of the corpus's` -- and a sweep at a size off the corpus is not
+  comparable with a figure quoted above, which is a fact about where it was run. What is
+  an error is a spelling that names no size: `80`, `80x`, `-1x5`, `8.5x4`, `80 x 24`,
+  `80X24` and an empty value are each one line, before any checkout is read, rather than
+  a smaller size or a sweep of nothing. A zero is a size, as the corpus's `0x0` is. It is
+  one size and not a list: a second is a second run, and the table is how two are read side
+  by side. It is forwarded as typed to the child that `--base-ref` runs, and was checked
+  through one such run: `--base-ref HEAD --size 80x24` reports one size.
+  There is no upper bound, so a size of thousands of cells a side is a very long run, and
+  past a few tens of thousands a side the `content` figure overflows the `Int32Array` it is
+  stored in and is wrong: neither is a size a screen has, and a cap would be a number somebody
+  chose. A repeated `--size` takes the last, as every option of the script does.
+
+  Run on a sabotaged copy of `dist/` (`space-between` left to put everything at the
+  start), 140,000 layouts against this checkout: 200 better and 431 worse overall, and at
+  80x24 alone 31 better and 106 worse, 244 cells fewer and 860 more, net +616 collisions
+  of the +1,647. The sizes differ in what they say -- the net leaf cells there are +1,428
+  of +2,525 -- which the total is not able to.
 
   **How a change is judged by it.** Net collisions fall and the cells made worse are
   fewer than the cells made better is an improvement; either of those failing is a
@@ -1885,7 +1987,8 @@ the entry it belongs to.
   60 KB is conservative, since more rounds only narrow it. What 40 KB does not tell is
   the check's power: no change of a known size smaller than SIG-900's 0.8 MB was run
   through it, so it is a bound on what the same commit reads as, which is the claim the
-  script makes ("no change beyond"), and not a promise to find a 45 KB one.
+  script makes ("no change beyond"), and not a promise to find a 45 KB one. SIG-939,
+  below, put known amounts through it: it finds 150 KB every time and a 40 KB one never.
 
   It can fail, which is the claim worth checking. `e0cbbd5b` against `e25baa74`
   (SIG-900, #869) gave +719 to +767 KB with every round on its side, where the PR
@@ -1930,6 +2033,91 @@ the entry it belongs to.
   see is the cost without the claim. No layout comparison was made, since the code
   did not stay. With the record (SIG-924) that is both ways of folding the three
   caches measured, and the allocation left in them is not a place to look further.
+
+- **The check sees 150 KB a frame every time, and 100 KB or less only some of the time
+  (SIG-939).** SIG-928 set 40 KB and 60 KB from the noise side and left the other side
+  open: nothing near them had been put through the check. So it was, with a known amount
+  added to every frame. The base was a copy of `dist/` and `package.json`; the head a copy
+  with `globalThis.__sink = __mk(k)` at the top of the renderer's per-frame function
+  (`Pe()` in `renderer-*.mjs`), where `__mk(k)` builds an array of `k` objects `{ i }` of
+  40.4 bytes each and the global keeps it, so the engine cannot drop it. Sizes of 20, 40,
+  60, 100, 150, 200 and 400 KB and a control with no patch, each at 9 and at 21 rounds, run
+  with the script as it stands (`--rounds` only), repeats outermost so the sizes took
+  turns: three comparisons each, and six for 40, 60 and 100 KB and the control. That is 72
+  comparisons on node 26.10, in three batches that were each interleaved and were not
+  interleaved with one another: 20, 40, 60, 100 KB and the control for three repeats (30
+  comparisons, load 4 to 84), then 150, 200 and 400 KB for three (18, load 5 to 18), then
+  40, 60, 100 KB and the control for three more (24, load 4 to 51). The load is the
+  one-minute average, read before and after each comparison. So 20 KB ran beside the
+  control, in the busiest batch, and the three large sizes were never beside the control
+  and ran in the quiet. Nothing in the control's medians moves with the load.
+
+  **The amount was checked three ways, because the number the patch is for is the one
+  the script's own counter gives least precisely.** (1) The function ran 332 times in a
+  300-frame run: the mount, the first frame, 30 of warm-up and 300. (2) In isolation,
+  3,000 calls in a row allocated 40.4 to 40.8 bytes an object (20,375 bytes for 500).
+  (3) In the run itself, the mean frame of 12 interleaved pairs came out **+21, +42, +67
+  and +93 KB** (standard errors 7 to 14) for 20, 40, 60 and 100, and +142, +185 and
+  +393 KB (8 to 11) for 150, 200 and 400, against +2 KB (9) for the control. A window
+  around the one call was no use: `total_allocated_bytes` moves in steps of an allocation
+  buffer, and a window around an empty call read 126 to 130 KB. It is a counter for a
+  frame of 8 MB and not for a call. (The 40.4 is for a run of hundreds; at 3,000 objects
+  one reading was 43.6, for the same reason, and it does not touch the sizes used.)
+
+  | added  | 9 rounds: medians, KB (threshold 60) | changed | 21 rounds: medians, KB (threshold 40) | changed |
+  | ------ | ------------------------------------ | ------- | ------------------------------------- | ------- |
+  | 0      | -30 -26 -17 -15 -4 15                | 0 of 6  | -13 -12 8 13 13 19                    | 0 of 6  |
+  | 20 KB  | 2 10 36                              | 0 of 3  | 16 18 24                              | 0 of 3  |
+  | 40 KB  | -16 10 30 30 44 48                   | 0 of 6  | 0 15 22 42 51 52                      | 0 of 6  |
+  | 60 KB  | 9 25 50 65 65 84                     | 3 of 6  | 30 40 41 48 52 66                     | 0 of 6  |
+  | 100 KB | 53 53 61 62 64 95                    | 4 of 6  | 50 59 66 66 78 89                     | 2 of 6  |
+  | 150 KB | 145 156 176                          | 3 of 3  | 128 159 169                           | 3 of 3  |
+  | 200 KB | 187 199 214                          | 3 of 3  | 186 202 208                           | 3 of 3  |
+  | 400 KB | 368 386 415                          | 3 of 3  | 409 419 427                           | 3 of 3  |
+
+  What the table says:
+
+  - **No false positive in the control**: 0 of 12, and the largest of its medians was
+    30 KB. That is SIG-928's claim holding on another day at another load.
+  - **From 150 KB it never missed**, with every round on its side. Below that it is
+    chance: 100 KB was called changed in 4 of 6 at 9 rounds and 2 of 6 at 21; 60 KB in
+    3 of 6 and 0 of 6; 40 KB in none of twelve and 20 KB in none of six. "No change
+    beyond 40 KB" is therefore a statement about what the same commit reads as and **not
+    about what the check can see** -- which is what SIG-928 wrote in words, and the line
+    the script prints reads as the other thing. A change of SIG-921's 50 KB, or of
+    anything under 100 KB, is not one this check will reliably find.
+  - **More rounds did not help here, and at 60 KB did worse (0 of 6 against 3 of 6, which
+    six runs do not make a property), because the sign rule is what stops it.** At 21 rounds the median reached the 40 KB threshold in 5 of 6 at 60 KB
+    and 6 of 6 at 100 KB, and the 19 of 21 rounds on its side came up in none of the six
+    and two of the six. For the same commit the rounds on the median's side were 11 to
+    16 of 21, so 19 is well clear of the noise and also of a real 60 KB: one round's
+    difference has a standard deviation of about 50 KB (39 to 53 at every size), and 60
+    KB is 1.2 of them, 0.9 of them at the 45 KB the median read, so a round is on the
+    right side only about four times in five and 19 of 21 is not often reached.
+  - **The median read short of what was added, between 40 and 100 KB.** Pooled over every
+    round: 25, 28, 45 and 70 KB for 20, 40, 60 and 100 (standard errors 4 to 5), against
+    157, 204 and 408 for 150, 200 and 400. The mean frame was right (above), so what was
+    added is, and the median of 300 frames under-reads a small constant by 10 to 30 KB. It
+    was not explained. The 12-pair runs show it at 60 KB and not at 100: medians of +19, +33, +48 and +91
+    against means of +21, +42, +67 and +93, and only the 60 KB gap (19, standard error 6)
+    is clear of its error, so the under-read rests on the pooled rounds.
+  - **SIG-924 and SIG-929 are not refuted and are not confirmed either.** Each folded
+    the caches and read a difference of a few tens of KB at most, which is below
+    anything this table finds: "the 60 KB the check can see" and "the 40 KB the check
+    can see", in those two entries and in SIG-925's "`--rounds 21` is the way to look
+    closer", name the threshold, which was never what the check sees. Both results say
+    nothing about a saving of 30 KB. They were not kept for other reasons.
+
+  Nothing in the script changed, and either of these moves what the check promises every
+  change, so they are for the reader of the PR. At 21 rounds the sign rule could ask for
+  16 of 21 in place of 19: an even split reaches 16 of 21 on one side or the other 2.7% of
+  the time, which is what 8 of 9 asks (3.9%) and 15 would not (7.8%). By this table that
+  finds 100 KB 6 of 6, 60 KB 4 of 6 and 40 KB 3 of 6 and leaves the control at 0 of 6,
+  since its medians never reached 40 KB. That is the 40 KB doing the protecting, since the
+  control reached 16 of 21 once and SIG-928 saw 18. It is fitted to the same comparisons,
+  so it wants a second set before it is trusted. The other is the line the script prints,
+  `no change beyond 40 KB`, which could say what was measured -- a threshold and a sign
+  rule -- and not that nothing larger is there.
 
 - **A flex factor that sums to less than one hands out that fraction of the free
   space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone

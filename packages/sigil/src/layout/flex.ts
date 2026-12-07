@@ -636,6 +636,8 @@ interface MeasureAt {
    * and would push a sibling that cannot give up room past the row's edge. It is what
    * a column's second measure is held to, beside the container's own width, so the
    * column cannot be wider than the row has room for. Left out where there is none.
+   *
+   * A box with one child hands it on (SIG-965), and a box with several does not.
    */
   limit?: number;
 }
@@ -2418,7 +2420,24 @@ function makeItems(
   wraps: boolean,
   cache: MeasureCache
 ): Item[] {
-  const items = children.map((child, index) => makeItem(child, axis, block, index, cache));
+  // a box with one child hands on the limit it was given (SIG-965), so that the box
+  // between a row and a container does not lose it. Only through one child: a box with
+  // several would ask each of them, and every level of a chain asking its own at
+  // every limit above it is what made the first version cost x13 at depth thirty
+  const through = children.length === 1 ? block.limit : undefined;
+  const items = children.map((child, index) =>
+    makeItem(
+      child,
+      axis,
+      block,
+      index,
+      cache,
+      undefined,
+      through !== undefined && !ownWidth(child.style, axis) && holdsWrappingColumn(child, cache)
+        ? through
+        : undefined
+    )
+  );
   if (wraps) {
     return items;
   }
@@ -2483,6 +2502,19 @@ function widest(block: Block): number {
   return block.limit === undefined ? block.width : Math.min(block.width, block.limit);
 }
 
+/**
+ * Whether a style declares a width, which a limit is not handed to (SIG-946): its `width`,
+ * and its `flex-basis` where the main axis is the width -- in a column the basis is a
+ * height, which says nothing about how wide the box is.
+ */
+function ownWidth(style: Style, axis: Axis): boolean {
+  const { flexBasis, width } = style;
+  return !(
+    (width.type === 'auto' || width.type === 'none') &&
+    (axis.column || flexBasis.type === 'auto' || flexBasis.type === 'none')
+  );
+}
+
 /** How wide a measurement is where what is beneath it is counted. */
 function reach(measured: Reached): number {
   return measured.width + (measured.escape ?? 0);
@@ -2522,21 +2554,16 @@ function limitRowItems(
   if (items.length < 2) {
     return items;
   }
-  const asks = items.map((item) => {
-    const { flexBasis, width } = item.style;
-    return (
-      holdsWrappingColumn(item.node, cache) &&
-      (width.type === 'auto' || width.type === 'none') &&
-      (flexBasis.type === 'auto' || flexBasis.type === 'none')
-    );
-  });
+  const asks = items.map(
+    (item) => holdsWrappingColumn(item.node, cache) && !ownWidth(item.style, axis)
+  );
   if (!asks.includes(true)) {
     return items;
   }
 
-  // the row's own width and not a limit it was handed: an item asked again hands
-  // nothing on, so the limit is one level deep and a chain of rows is not asked at
-  // every level for every limit above it
+  // the row's own width and not a limit it was handed: a row does not read the limit
+  // above it, so a chain of rows is not asked at every level for every limit above it
+  // (SIG-965)
   let taken = gap * (items.length - 1);
   for (const [i, item] of items.entries()) {
     taken += asks[i] ? 0 : minimumMain(item, axis);
@@ -2552,7 +2579,7 @@ function limitRowItems(
     if (!asks[i] || reach(item.measured) + across <= room) {
       continue;
     }
-    items[i] = makeItem(item.node, axis, block, i, cache, undefined, Math.max(0, room - across));
+    items[i] = makeItem(item.node, axis, block, i, cache, undefined, room);
   }
   return items;
 }
@@ -2573,8 +2600,9 @@ function limitRowItems(
  * @param cache - Measurements taken so far this pass.
  * @param room - The height a wrapping column inside it wraps against where that is
  * not the whole of `block.availableHeight` (SIG-914), which `makeItems()` works out.
- * @param limit - The most width it may be where that is less than the room it was
- * offered across (SIG-946), which `limitRowItems()` works out.
+ * @param limit - The most width it may be, its margins included, where that is less than
+ * the room it was offered across (SIG-946): `limitRowItems()` works it out, and a box with
+ * one child hands on the one it was given (SIG-965).
  * @returns The item, unplaced and unflexed.
  */
 function makeItem(
@@ -2641,7 +2669,7 @@ function makeItem(
     asked.room = room;
   }
   if (limit !== undefined) {
-    asked.limit = limit;
+    asked.limit = Math.max(0, limit - margin.left - margin.right);
   }
   let measured = measure(node, asked, cache);
 
