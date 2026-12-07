@@ -734,37 +734,77 @@ the entry it belongs to.
   `height` does not cap the lines, as SIG-896 and the entry above have it; its own cell
   `height` does, as it always did.
 
-  **The limit is the width the row is measured at, and it stays (SIG-961).** The lines
-  the measure counts are the ones the row packs into at the width it was offered, and a
-  row later placed wider can pack onto fewer. Review round 1 of SIG-944 reproduced that
-  at 4x3, and it is the old limit of measuring a row at a width it may not get
-  (`MeasureAt.containing`), not a new one. SIG-961 asked for the minimum to follow the
-  lines the placement uses, and it was taken apart rather than guessed at:
+  **A row measured narrower than it is placed counted lines it did not use, and a column
+  that does not stretch it now measures it at the width it is placed at (SIG-961,
+  SIG-970).** The lines the measure counts are the ones the row packs into at the width it
+  was offered, and a row later placed wider can pack onto fewer. Review round 1 of
+  SIG-944 reproduced that at 4x3, and it is the old limit of measuring a row at a width it
+  may not get (`MeasureAt.containing`). SIG-961 took it apart, recorded it as a limit and
+  left the fix, which SIG-970 made:
 
   - **Where it happens.** A row is measured at the room its container offers, and is
     placed at that room only where the container stretches it. One that is not stretched
-    -- `align-items: flex-start` in a column, an out-of-flow box -- is placed at the width
-    it reported, which is its longest line and so can be wider than the room when one
-    item is: three rigid boxes three, two and five wide in a column four wide are three
-    lines at four, and are placed at five, where the three and the two share a line.
-    `the lines a wrapping row counts are the ones at the width it was measured at` in
-    `test/layout/row-minimum.test.ts` pins both placements. A row that is stretched, and
-    every row in a row parent, is measured again at the width it is placed at
-    (`remeasureLine()`), and agrees.
-  - **Why the two cannot be made to agree here.** The measure does not know whether the
-    row will be stretched, which is the container's `align-items` and the row's
-    `align-self`; counting at the wider width is right for the one and is the original
-    SIG-944 defect for the other (a minimum below the lines it is placed in, drawn over
-    what follows). The direction it errs in is the safe one: the row reserves a line it
-    does not use, which holds some space, and draws over nothing. (The three boxes
-    declare a height, which SIG-911 already held; the row of stretched children with none
-    reported a minimum of zero before SIG-944.)
-  - **What would close it, and is not done.** `makeItem()` measuring a column's child
-    again at the width it reported, where that is wider than the room and the container
-    does not stretch it. It needs the container's alignment passed into `makeItems()`,
-    which is the signature SIG-946 is changing in the same file, and it adds a
-    measure to every overflowing child of every column. It is a ticket of its own and
-    is listed on SIG-961's PR rather than folded in.
+    -- `align-items` or `align-self` other than `stretch` in a column, an out-of-flow box
+    -- is placed at the width it reported, which is its longest line and so can be wider
+    than the room when one item is: three rigid boxes three, two and five wide in a column
+    four wide are three lines at four, and are placed at five, where the three and the two
+    share a line. A row that is stretched, and every row in a row parent, is measured
+    again at the width it is placed at (`remeasureLine()`), and agrees -- except a stretched
+    child of a column with **several lines**, which is placed at its line's width and not
+    the container's, and which `remeasureLine()`'s column branch does not reach: a
+    `flex-wrap: wrap` column four wide holding the three, two and five row beside a box
+    nine wide places the row nine wide on two lines of the three it reserved. The same on
+    `main`, and left open here; review round 1 of SIG-970 found it.
+  - **Why the measure could not just count at the wider width.** It does not know
+    whether the row will be stretched, and counting at the wider width is right for the
+    one and is the original SIG-944 defect for the other (a minimum below the lines it is
+    placed in, drawn over what follows). So the answer has to come from whoever knows,
+    which is the container: `makeItems()` is handed its `align-items` and `makeItem()`
+    asks `stretchedBy()`, the placement's own question, so the two cannot disagree about
+    which children it is.
+  - **What closes it.** A column's child that is not stretched, declares no width, and
+    reported a width wider than the room is measured a second time with that width as
+    its room (`widerLayout()`), and so is an out-of-flow box that sizes itself to its
+    content in `layoutOutOfFlow()`. The second answer is kept **only where it reports
+    the same width again**. A width that answers to the room -- a percentage of it, a
+    `min-width: 100%` below it -- comes back wider the wider the room, so there is no
+    width such a box is placed at that it was also measured at, and the first measure
+    stands: the answer it always had, and never a wider box than `main` placed. Found by
+    the fuzzer, whose first version took the second answer unconditionally and drew a
+    box nineteen wide twenty-six. A declared width is skipped, because the measure
+    already laid the content out at it, and a node with nothing in it, which is as tall
+    at any width.
+  - **What it costs.** One more measure of the whole subtree, for each child of a column
+    that does not stretch and overflows it, and nothing for any other: a column that
+    stretches, which is the default, took none. Against the base (`4c0c7596`, #915 with
+    #905), 200 rows each a wrapping row of thirteen rigid items with one sixty wide in a
+    column that does not stretch were **2% to 12% slower** over five runs (the fastest of fifteen
+    interleaved rounds of ten layouts, median 5.6%, about 9ms a layout); the
+    same rows in a stretching column were 0.3% and the same rows with nothing overflowing
+    -0.1%, both noise. The fuzzer's trees overflow far more than an app does and read
+    **+5% to +8%** over nine runs, where the same checkout against itself reads -2% to +3%. A frame of the
+    stress and monitor workloads allocates **+26 KB and +8 KB**, under the 60 KB
+    threshold `stress-allocation.mjs` calls a change.
+  - **What it moved.** Over the same 140,000 layouts by the shared measure: **558 differ,
+    317 better (2,793 cells fewer) and 241 worse (1,998 more), collisions 436,857 to
+    436,062 (a net of 795 cells)**, 1.3 to 1 by layout and 1.4 to 1 by cell, and the leaf
+    cells fell by 24,435 (0.1%): rows that reserved a line they did not use are shorter,
+    not drawn less. The worse layouts shrunk with `--show` are a box wider than its column
+    that is now as tall as it is placed -- a nowrap text beside a spacer with a `10%`
+    margin, which is two rows at the width it is placed at and one at the two it was
+    measured at -- so a box that already overflowed sideways over its neighbour does so
+    on one more row. That is the measure agreeing with the placement, and the overflow it
+    shows was there; the rest are widths of zero.
+
+  Pinned by `the lines a wrapping row counts are the ones at the width it is placed at
+  (SIG-961, SIG-970)` in `test/layout/row-minimum.test.ts`: three alignments, the row's
+  own `align-self` both ways, an out-of-flow box with one inset and with two, a declared
+  width (a guard, which also passes on `main`), the height the column around it reports,
+  and a width a wider room only widens. Sabotaged five ways: dropping the stretch
+  condition fails the two that stretch, the out-of-flow measure fails its own test,
+  dropping `stretchedWidth` from its condition fails the two-inset one, dropping the
+  column's fails five, and taking the second answer whatever it reports fails the one for
+  a width a wider room only widens.
 
   **CSS's answer is the same for the multi-line half, and not for the one-line half,
   which stays.** A flex container with `flex-wrap: wrap` sizes each line by its items'
@@ -858,7 +898,7 @@ the entry it belongs to.
   105 of the 448 are at 40x12 and 80x24, and one shrunk case there is a clipping box
   made wider, which shows more of an overlap that was already there, so a tally goes up
   with nothing placed differently. Why the ratio is lower than the row's was not isolated;
-  the limit below is one candidate.
+  the limit below is one candidate, and SIG-972 (after SIG-973) is the account of it.
 
   **The limit: a text is measured at its minimum and placed at the room, until SIG-971
   gave each line a share.** `narrowestLine()`
@@ -959,15 +999,19 @@ the entry it belongs to.
   squeezable item at the width it was measured at, so a parent that squeezes the
   column below the grown rows still overflows it. And the share is taken at the room the
   measure was offered, so a parent that places the column at a different width than it
-  offered has a measure for another share. The common case is a column parent that does
-  not stretch it (`align-items: flex-start` or `center`): the measure cannot know, it
-  reports the width before the share and the height after it, and the column is placed
-  at its wide width where the lines fit and no text wraps, so it is **a row taller than
-  its content** where the base was right -- a blank row that holds the space and draws
-  over nothing, against the overflow the stretched case had. The stretched column is the
-  default, which is why it is the one the measure answers for; the other is pinned as the
-  limit by `should leave a row too many`. A row parent is not affected, since it asks the
-  column again at the width it places it at. Pinned by `a wrapping column is as tall as
+  offered has a measure for another share. The common case was a column parent that does
+  not stretch it (`align-items: flex-start` or `center`): the measure reports the width
+  before the share and the height after it, and the column is placed at its wide width
+  where the lines fit and no text wraps, so it was **a row taller than its content** -- a
+  blank row that held the space and drew over nothing. That is closed, by SIG-970 rather
+  than here: `widerLayout()` measures a child that a column does not stretch again at the
+  width it reported, and takes that answer where it reports the same width there, which
+  this column does -- so the share is taken at the width it is placed at. The two landed
+  separately and each was green alone; together they failed the test that pinned the
+  limit, which is `should be as tall as its content where the column is not stretched to
+  the room it measured at (SIG-988)` now. Making `widerLayout()` keep its first measure
+  brings the blank row back. A row parent is not affected, since it asks the column again
+  at the width it places it at. Pinned by `a wrapping column is as tall as
   the rows its texts gain at their share (SIG-975)` in `test/layout/row-minimum.test.ts`,
   of whose tests only the first fails with the measure as it was.
 
@@ -994,6 +1038,95 @@ the entry it belongs to.
   the share where words are short, and the percentage) and by dropping the declared
   width from the floor (fails the percentage).
 
+  **`narrowestLine()` asks only the items whose answer it does not already have
+  (SIG-973).** SIG-959's extra `measure()` per held item was 4 to 5% of layout time on the
+  fuzzer's corpus, and most of those were questions with one possible answer. Two
+  are skipped, each exact: an item whose own minimum is already its width
+  (`outerMinCross()` is not below `outerCross()`) is held at that, because what the
+  measure answers is `min(outerCross, width)` and the larger of that and the minimum
+  is the minimum; and an item that declares its width in cells (`crossIsDeclared()`,
+  where `heldAtOwnCross()` has already left a percentage out) reports the declaration
+  at every room -- `declaredWidth ?? ...` in every branch of `measureUncached()`, from
+  the same `outerSize(resolveLength(width))` and the same clamp `makeItem()` took
+  `crossSize` from -- so it is held at its whole outer width without asking. About two thirds of the second are a
+  box with no children and no `measure` that declares a width, and a fifth a text. Neither needs a field on the item, which is what SIG-921 is about,
+  and caching the narrow measure on the `Item` would have bought nothing: each item is
+  visited once per `measureUncached()`, and the cache already answers the repeats.
+  What is left is a text and a box whose width answers to the room, and those are asked
+  because their answer is the question; no cheaper test of `measure.width` at the
+  minimum was found that holds for a `measure` callback written by somebody else.
+
+  Judged on the fuzzer's trees. On the tree before the change, of 178,049 held items over
+  35,000 layouts, 125,947 (71%) were the first kind, and of the 52,102 left 22,569
+  (43%) were the second, so 29,533 (17%) were asked; after it the counts are a little
+  lower, since a skipped measure takes the visits nested inside it with it. **No layout changed**: `layout-measure.mjs` against the tree before reports 0
+  differ of 140,000, and a comparison of every box of every layout, which is stricter
+  because the collision count can stay put while a box moves, found 0 of 140,000
+  different. The uncached measures over those 35,000 layouts, which does not move with
+  the machine's load, were 1,953,216 without the minimum, 2,062,600 with it (+5.6%) and
+  1,990,892 now (+1.9%). Layout time, interleaved and repeated, was +4.6% to +5.3% over
+  the version without the minimum before and +3.4% to +3.6% after, on a machine other
+  builds were using: that is a third off the cost and not all of it, and the rest is
+  the 30,000 measures of text and boxes that respond to the room. Pinned by
+  `what a wrapping column does not ask about its lines (SIG-973)` in
+  `test/layout/row-minimum.test.ts`, which counts how often a held item's children are
+  read: six with both skips out, four with them in, and an item that does respond to the
+  room is still asked. Sabotaged each way: the first skip taken out fails the rigid
+  item's test, the second the declared item's, and the old `largest(line, axis, outerMinCross)`
+  in place of the whole function fails all three.
+
+  **What the 448 have in common, with #905 in, is a column that still spills, and
+  that is a limit and not a case (SIG-972).** The sweep was run again on the tree that
+  holds both #905 and SIG-959, against the same tree with `narrowestLine()` replaced
+  by the old `largest(line, axis, outerMinCross)`: **1,383 differ, 935 better (7,433
+  cells fewer) and 448 worse (2,485 more)**, which is the SIG-959 sweep without #905 to
+  the layout and to within seven cells. #905 changes the room a wrapping column is
+  handed and the hold does not read it, so the question the ticket asked is answered:
+  it does not move this.
+
+  _It is not a small-screen effect._ The ratio of better to worse by layout, at each of
+  the seven sizes over the first hundred seeds, is 2.2 at 0x0, 2.2 at 1x1, 1.9 at 3x2,
+  2.2 at 7x4, 2.1 at 13x6, 2.0 at 40x12 and 2.05 at 80x24. A tiny screen squeezes
+  everything and a big one squeezes little, and the ratio does not move, so it is a
+  property of the trees the hold applies to. The 105 at the two larger sizes are
+  23% of the 448, where two sizes of seven would be 29%.
+
+  _The hold does not contain the lines in the worse set._ A wrapping column's children
+  reaching outside its own box sideways is the thing the hold is for, and counted over
+  the sweep: of the 935 better, the cells spilled fell from 22,128 to 18,065 and 680
+  of them spill less; of the 448 worse they are 13,843 and 13,887, and 407 still spill
+  at all, from 435 before. So the column reserves more and its lines are still wider than
+  what it reserved, and the draw-over lands on whatever is beside it now where it
+  landed on nothing before (62 of the 448 had no collision at all on the old
+  minimum). That is SIG-944's account of its worse set -- the overflow falls across a
+  different neighbour -- and for the same reason: a hold that is short of the placement
+  by a cell is not a hold, and an overflow that is a cell wider than a gap is a collision.
+
+  _What makes the lines wider than the hold,_ by the cause a spilling column in the
+  new layout has, in the worse set and the better set (a layout can have several): a
+  child with a percentage width, min-width, max-width or margin 73% and 60%; a box
+  of text that is not given a width 53% and 31%; the column declaring a width or a
+  `max-width` of its own, which the lines cannot be made to fit under 48% and 43%;
+  a text placed wider than its own minimum 28% and 42%; none of those 7% and 7%. The
+  first is CSS's own answer -- a percentage is resolved against the width the column
+  ends up with, so an intrinsic size cannot hold it -- and `heldAtOwnCross()` leaves
+  it out for that reason. The third is a limit by definition: no minimum is wider than
+  the box it is the minimum of. The second and the fourth are the text limit above,
+  which is a text asked at its minimum and placed at the room, and it is what #918
+  (SIG-971) changes. Stacked on this tree, #918 turns **66 of the 448 into better and
+  27 into the same, and 355 stay worse**, so it closes a fifth of them; the rest are the
+  first and the third, and the text limit as it is left. Its other effects, which
+  are what makes its own sweep read 1.5 to 1 against the old minimum, are its ticket's
+  to account for.
+
+  _Nothing was changed for it._ The two variants SIG-959 measured, holding at `outerCross()`
+  and holding at the larger of that and the old minimum, were worse by layout than this,
+  and what remains is the spill above, which no choice of what the hold counts a line
+  at reaches: a percentage and a declared box are not the hold's to count, and the text
+  limit is the placement's, which is #918's. Expect the next sweep of this to read a worse
+  set half as large as the better one, spread evenly over the sizes, and made of columns
+  that spill anyway.
+
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
   column and has no height of its own is measured a second time against the container's
@@ -1018,13 +1151,15 @@ the entry it belongs to.
   ten wide, two of six rows used. So a sibling is counted at `minimumMain()`, the whole
   size for one that cannot shrink and its floor for one that can, and one that is itself
   a child asking for the room is **not counted at all**: both keep what `main` gave
-  them, which is the circularity CSS has and the limit that stays. It also means a
+  them, which is the circularity CSS has and the limit that stays -- until SIG-967,
+  which shares the room between such children instead (below). It also means a
   shrinkable sibling changes nothing against `main`, which is a limit and not a case:
   the box is still offered more than it will get and the placement wraps it again.
   `should count a sibling that can give room up at its floor` pins the floor (swapping
   `hypotheticalMain()` in fails it), `should leave two boxes that can both shrink as they
-  were` and `should not count a sibling that holds a wrapping column against the room` the
-  boxes that are not counted.
+  were` and `should share the room between two siblings that hold a wrapping column` the
+  boxes that are not counted -- the second was `should not count a sibling that holds a
+  wrapping column against the room` until SIG-967, and asserted the old answer.
 
   **A column is asked again only where it is squeezed, and kept where narrower is
   worse.** Round 1 found two more, and round 2 a third. A column whose lines are already
@@ -1210,40 +1345,62 @@ the entry it belongs to.
   with padding on the box around it, nine wide, puts the sibling two cells further right than
   #905 does; with the padding on the container itself and no box between, #905 draws the
   same. 3 of 30,000 random trees overflow further right than on #905 and 595 differ (259 better
-  and 167 worse by cells outside the root). Left, as a limit: the fix is the limit being known
+  and 167 worse by cells outside the root). Left, as a limit when it was written: the fix is the limit being known
   where the row is remeasured, which is a limit carried through flexing and not a hand-down.
+  SIG-969 carries it there, in the row's re-measure and the column's, so that is the limit
+  closed for an item a row handed one; this case was not run again.
 
   What it leaves, each of them a limit and not a case: **a limit does not pass a box with
   several children**, so a container in a box of two children in a row pushes its sibling as
   it did, and one in a row inside a row hands the inner row's items only what the inner row's
   own siblings leave and not the outer row's as well -- the outer row's limit is not read by a
-  row. A sibling that holds a wrapping column is not counted, as in a column, so two such
-  containers in a row can each be offered what the other leaves. A wrapping row is not asked.
-  And a holder that can **shrink** is flexed in its container to the room its sibling leaves
-  and measured again there, wrapped in lines wide enough to push the row, by the width counted
-  after flexing (SIG-900), which neither bound sees (`should leave a holder that can shrink to
-  the squeeze it is placed at`): the limit holds a column before it flexes.
+  row. A sibling that holds a wrapping column was not counted, as in a column, so two such
+  containers in a row could each be offered what the other leaves, which SIG-967 took
+  (below). A wrapping row is not asked, and does not need to be (SIG-968, below). And a
+  holder that can **shrink** is flexed in its container to the room its sibling leaves and
+  measured again there, wrapped in lines wide enough to push the row, by the width counted
+  after flexing (SIG-900), which neither bound sees: the limit holds a column before it
+  flexes. That one is closed too (SIG-969, below); `should leave a holder that can shrink to
+  the squeeze it is placed at` pinned the answer before it and is `should hold the column to
+  the limit it was measured at, and not squeeze it past it` now.
 
   **A container wider than its limit for another reason is left as it was, because holding
-  its column to the container's own width moves nothing that is drawn (SIG-966).** A child
-  nine cells wide in a limit of two makes the container nine wide whatever its column does,
-  and its column is then held to the one line the limit allows. The ticket's reading was that
-  this is no narrower than the old answer and taller than `main` where the row's height comes
-  from its content, and the second half did not reproduce: a row's height is the height of
-  each item remeasured at the width flexing gave it (`remeasureLine()`), which asks with no
-  limit at all, so the column is wrapped against the container's own width there. In the shape
-  the ticket describes and in three more beside it (a column root with a tail, a row aligned to
-  the start, and the container in a box, each at two heights) the box tree is the same with the
-  limit raised to what the container's own minimum takes and with it left, and
-  `should place a column at the width of a container that is wider than its limit` pins that
-  placement. Where it does show, it is not better: two ways of raising the limit were
-  written and measured over 30,000 random trees of boxes, containers and rigid siblings, the
-  collisions by the SIG-910 count. Raising it to the widest sibling's reach (a sibling that
-  can shrink is not that wide) changed 148 layouts, 32 better by 248 cells and 44 worse by
-  288, and raising it to the container's own minimum, the principled one, changed 483, 73
-  better by 538 and 81 worse by 542. Neither is a gain, and a change that moves 483 layouts
-  for none is not one to carry. `layout-measure.mjs` over its 140,000 shows no difference
-  either way.
+  its column to the container's own width moves nothing that is drawn (SIG-966) -- before
+  SIG-969, and now it is held to the limit.** A child nine cells wide in a limit of two makes
+  the container nine wide whatever its column does, and its column is then held to the one
+  line the limit allows. The ticket's reading was that this is no narrower than the old
+  answer and taller than `main` where the row's height comes from its content, and the
+  second half did not reproduce on `main`: a row's height is the height of each item
+  remeasured at the width flexing gave it (`remeasureLine()`), which asks with no limit at
+  all, so the column was wrapped against the container's own width there. In the shape the
+  ticket describes and in three more beside it (a column root with a tail, a row aligned to
+  the start, and the container in a box, each at two heights) the box tree was the same with
+  the limit raised to what the container's own minimum takes and with it left. Where it did
+  show, it was not better: two ways of raising the limit were written and measured over
+  30,000 random trees of boxes, containers and rigid siblings, the collisions by the SIG-910
+  count. Raising it to the widest sibling's reach (a sibling that can shrink is not that wide)
+  changed 148 layouts, 32 better by 248 cells and 44 worse by 288, and raising it to the
+  container's own minimum, the principled one, changed 483, 73 better by 538 and 81 worse by 542. Neither is a gain, and a change that moves 483 layouts for none is not one to carry.
+
+  **SIG-969 carries the limit to the placement, which took the second half of that back,
+  and it is left that way.** The placement asks the column again at the container's width, and
+  it now asks it under the limit as well, so the same container is drawn the way the measure
+  had it -- one line of five, five tall -- and not two rows of three lines
+  (`should hold a column to its limit in a container that is wider than it`, which pinned the
+  second drawing until the two changes met). It is the answer `should not push a sibling that
+  cannot give up room past the row` already gives where the container is not wider, and it
+  overflows downward where that one does. The alternative was written and measured: hand the
+  placement the limit only where the box is placed no wider than it, so a container wider for
+  another reason is placed as it was. Over `layout-measure.mjs`'s 140,000 layouts it is **the
+  worse one**: against holding the limit, 28 differ, 7 better (52 cells fewer) and 21 worse
+  (128 more), a net of 76 cells worse; and holding it is, against `main`, 41 differ, 26 better
+  (166 fewer) and 15 worse (136 more), a net of 30 cells better. The fuzzer holds few of
+  these shapes, so the figures say the placement is not worse over trees that mostly do not
+  have them, and the one drawing above is the shape that is. The answer that is simpler and
+  measures better is no extra rule, and the drawing is what the limit means: a row said two,
+  and the column keeps to it. Raising the limit to the container's own minimum was measured
+  before SIG-969 and not again, because it is a way of not holding the column to the limit,
+  which is what the figures above say is the worse way.
 
   **The skip is exact, because it is not taken where a percentage is beneath (SIG-947).**
   The answer to the ticket was the second one it offers. Passing the room through as the
@@ -1298,6 +1455,168 @@ the entry it belongs to.
   observable changes without them: a width or basis of an item's own making it not asked,
   and the walk stopping at a height in cells. Nor is `reach()` in the two comparisons: the
   rule against escaping a declared box more than before catches every tested case first.
+
+  **Holders share a room, and are counted against one another (SIG-967).** The limit
+  above left two siblings that each hold a wrapping column offering each the room the
+  other leaves, in a column and in a row alike: two boxes of five rows in a screen of six
+  were each offered all six, and drawn five tall for ten, and two containers in a row of
+  ten were each six wide for twelve. The answer the ticket offered, counting a sibling
+  holder at its narrowest, does not work for the reason SIG-914 gave for not counting one at
+  its size: a holder that cannot shrink has no floor but the size it measured against the
+  whole room, which is the circular figure, and one that can has a floor of the tallest
+  item, so each would have been offered everything less the other's single row. What works
+  is a **share**. `shareRoom()` divides the room the other items leave between the holders
+  as a room is shared out when nobody should get more than they need: a holder that wants
+  less than an equal share is counted at what it wants, and the rest is divided between the
+  others (holders of one, six and six rows in twelve are offered five each, floored, and the
+  one-row holder is not squeezed). It is the same function for a column's height and a row's
+  width, with the size a holder measured against the whole room as what it wants, and the
+  holders that do not fit are offered no more than there is between them, which the sum of
+  everything they were offered before was not. A holder that fits is offered the whole room
+  as it was, and is not asked again, and an
+  answer is kept under the same two rules (not wider than the container or the first, and
+  not escaping a box by more than it did), so a share that wraps a column wider than a row
+  has room for keeps the one line it had. Counted where there are two holders or more
+  (`holders < 2` is the old path, unchanged and allocating nothing), whether or not a holder
+  can shrink: flexing decides what one that can ends up at, and its answer is the same either
+  way.
+
+  What it is not: a fixed point. A holder is offered a share of the room as the other
+  holders measured it before any of them was asked again, so a holder that then wraps into
+  fewer rows than its share leaves cells nobody is offered, and one that cannot be wrapped
+  into its share leaves the others offered more than they will get. That is the old limit at
+  a smaller size, and the cost of one round. A holder that fits and has a percentage
+  height beneath it is asked again at the whole room, as it was, which is its first measure
+  where nothing else takes room (review round 1 found the first version of this offering it
+  what was left of the room, and two such holders came out half the height and twice the
+  width; `should leave two holders that fit as they were where a percentage height is beneath
+  them`); the percentage walk is what `should ask a column again that fits where a percentage height beneath it moves
+  with the room` pins, and the share of a holder that fits is not pinned beside it. A share that falls between
+  the widths a column can wrap to collapses every holder to its narrowest: two containers
+  in a row of eleven want six each, are offered five, and both come out two wide with seven
+  cells unused, overflowing downward where the row of twelve fits them. The row of ten is
+  pinned and it is the same trade, not a fixed point.
+
+  **What it moved (SIG-967).** Judged by `scripts/layout-measure.mjs` against the head
+  of #905 over the default 140,000 layouts: **6 differ, 2 better (6 cells fewer) and 4
+  worse (24 cells more)**, collisions 441,805 to 441,823, a net of 18 cells; the leaf cells
+  drawn fell by 121 and the measure says to read that as such. The fuzzer's trees almost
+  never hold two holders that share a room, so the sweep says the change does little to trees
+  that do not, and nothing about the cases; the four worse were shrunk and are a cell or two
+  in trees of nested wrapping boxes and `wrap-reverse`. Layout time over the sweep was +0.6%,
+  -0.2% and +0.6% on three runs: noise. What a frame allocates was not measured with
+  `stress-allocation.mjs`, which refuses node 24, but nothing is allocated where a container
+  has fewer than two holders, which is every container of the stress workload. Pinned by
+  `holders that share a room (SIG-967)` in `test/layout/layout.test.ts` and the rewritten
+  `should share the room between two siblings that hold a wrapping column`: seven of the
+  ten fail without it, the other three guard holders that both fit, one in a row and one
+  with a percentage height beneath. Sabotaged: `shareRoom()`
+  not asked for (the old answer) fails the seven, and an equal share in place of the one that
+  leaves what a small holder does not need fails the three that have one.
+
+  **A column that was kept at its lines is kept at its height, where a row held it
+  (SIG-969).** The limit refuses a narrower wrap that would be wider than a row has room
+  for, and keeps the one line the column had -- and flexing then took the refusal back: a
+  column that can shrink is squeezed to the room its siblings leave, SIG-900's re-measure
+  wraps it at that height, and it comes out in the lines that were refused, wide enough to
+  push the row. The ticket offered holding the re-measure to the limit, and that was tried
+  first and is wrong for a reason the probe made plain: the re-measure only says how wide the
+  column is, and the column is _drawn_ by its own placement, which wraps it by the height it
+  is given. A width held at two with the column squeezed to two rows drew three lines at 0, 2
+  and 4 -- over the sibling the limit was there to protect, which is worse than pushing it.
+  What agrees with the drawing is not squeezing the column, so a refusal under a limit
+  holds the item open at its basis (`holdOpen()`: its `min-height` is its basis), and the
+  column overflows the box downwards, which is the overflow the refusal chose. Not where the
+  box declares a `min-height`, which is the opt-in to being squeezed it always was
+  (`should still squeeze a column that declares a minimum height, which is the opt-in`).
+
+  **Only under a limit, which is a decision.** The refusals in `makeItems()` do not all come
+  from a limit: a container narrower than its column refuses too, and holding every one of
+  them open was written first and is the better-looking sentence and the worse layout.
+  Judged by `scripts/layout-measure.mjs` against the head of #905, over the default
+  140,000 layouts: **249 differ, 113 better (887 cells fewer) and 136 worse (1,057 more)**,
+  collisions 441,805 to 441,975, **a net of 170 cells worse**, with 14,115 more leaf cells
+  drawn. A column squeezed and wide beside what follows draws over less than a column held
+  open and tall, so the generic refusal keeps squeezing (`should leave a column squeezed
+  wider than its container where no row held it`, a limit written down as one). Under a limit
+  it is **46 differ with 967 in: 32 better (187 fewer), 14 worse (106 more), a net of 81
+  cells better**, and 36 differ, 26 better and 10 worse, **60 better**, on its own. The
+  leaf cells rose by 1,524, the taller columns being drawn. Layout time was +1.6% and +1.7%
+  over the sweep, which is noise, and nothing is allocated where no row handed a limit.
+
+  The row's own re-measure after flexing hands the item the same limit (review round 1
+  found it did not: the row was sized around a column flexing could squeeze, and the column
+  was placed held open, so the box was drawn over what followed it -- a fixed box nine tall
+  in a row that said seven; `should size the row around the column it holds open`).
+
+  The limit is carried to the placement for that reason: the measure and the placement run
+  `makeItems()` over the same children, and one that held the column open while the other
+  squeezed it was the three-lines-over-the-sibling drawing. `Item.limit` is written only
+  where a row handed one (SIG-921), `layoutNode()` takes it as a parameter and
+  `layoutChildren()` makes it the block's, as `measureUncached()` does from `MeasureAt`.
+  It is what the measure was held to, so the holder's own margins are off it
+  (`MeasureAt.limit`, and not what `makeItem()` was handed, which SIG-965 made the margin
+  box): on the merge with SIG-965 the first answered with the wider one, which let a
+  squeeze through that the margins did not leave room for
+  (`should take the holder's margins off the limit it holds the column to`, which fails
+  with the margin box).
+  It is the item's own limit, and goes further down only where `makeItems()` hands any
+  limit on, through a box of one child (SIG-965, above), in the placement as in the
+  measure. Pinned by the
+  tests under `a column inside that can shrink (SIG-969)`, each failing under a sabotage of
+  its line: `holdOpen()` doing nothing fails the hold and the drawing, the placement not
+  handed the limit fails the drawing, the `min-height` check left out fails the opt-in, and
+  holding open without a limit fails the generic one. The limit is also written into the
+  **column** branch of `remeasureLine()`, beside the row's: a box of one child around a
+  column container hands its item the limit, the container asks that item again at the
+  height flexing gave it, and without the limit it was counted squeezed and wide and then
+  placed held open -- past the row's edge, with the box below it past the container's
+  (`should hold a column a box away that a column container squeezes`, found by review
+  round 1). The padding on the holder is taken off as the margins are, in `layoutNode()`
+  (`should take the holder's padding off the limit it holds the column to`).
+
+  **What the three moved together, on `main` (SIG-967, SIG-968, SIG-969).** Every figure
+  above for them is against the head of #905, which is what each was written against. Merged
+  with SIG-965 and SIG-966 and measured against `main` at SIG-976 over the same 140,000
+  layouts: **41 differ, 26 better (166 cells fewer) and 15 worse (136 more)**, collisions
+  429,726 to 429,696, a net of 30 cells better, and 1,007 more leaf cells drawn. The worse
+  ones are at 80x24 (6 of 15, +39 net) and the rest are a cell or two. Layout time over the
+  sweep was +4.3% and +2.3% on two runs, on a machine others were using. What a frame allocates, by
+  `stress-allocation.mjs` on node 26 against `main`: **no change beyond 60 KB**, -4 KB a frame
+  on `stress` and -13 KB on `monitor`. It was **+202 KB a frame, 9 rounds of 9**, before
+  `remeasureLine()` wrote `limit` into its `MeasureAt` only where the item had one: the first
+  version spread `...(item.limit === undefined ? {} : { limit: item.limit })` into the
+  literal, which builds a second object on every call, and `#917` had not been measured
+  because the script refuses node 24. SIG-921's rule is a field written only where there is
+  one, and a spread of a conditional is not that.
+
+  **A wrapping row needs no limit, because an item that does not fit moves to the next
+  line (SIG-968).** The ticket asked what the row limit means where a row wraps, and the
+  answer is that it means nothing there, because it is the limit's own job already done.
+  The limit exists so that a holder that cannot be squeezed does not push a sibling past
+  the row's edge, in a row with nowhere else to put what does not fit. A wrapping row has
+  somewhere: `wrapIntoLines()` packs by each item's hypothetical size, which for a holder is
+  the width its column came to, so whatever shares a line with it fits the line, and what
+  does not fit starts the next one. That is CSS's answer as well -- an item is sized for
+  itself, and the line break is what yields -- and the holder is then measured at what it
+  needs and not at what its siblings leave, since which siblings share its line is what the
+  sizes decide and a limit would have to be known before them. Checked, not argued: over every
+  row width from six to fourteen, five heights, a sibling of every width to twelve, and a
+  container alone, in a pair and with a column that can shrink inside it, **no item that
+  shares a line with another is past the row's edge** (the test sweeps it, 1,620 layouts,
+  and a wrapping row packing one cell too many fails it); a broader sweep of 6,468 with
+  margins, a gap and a container one box down found none either.
+
+  What it costs is not nothing, and is CSS's: the sibling that moves down takes a line, and
+  in a row of a fixed height that line has none left, so `should move a sibling that does not
+  fit to the next line, which is the limit` has the sibling at `y: 6` in a row six tall,
+  where a row that does not wrap squeezes the container to two wide and keeps both on the
+  line. A wrapping row's author asked for lines, and a row that should keep a holder and a
+  rigid sibling together does not wrap. Applying the limit here was tried as the alternative
+  and fails the same two tests (it holds the container to the two the sibling leaves, which
+  is the answer for a row that cannot move it). Not a fixed point either way: a holder alone
+  on a line wider than the row is the row's overflow, which a limit would not change, and
+  is the container wider than its limit above.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no

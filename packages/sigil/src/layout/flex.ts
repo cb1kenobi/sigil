@@ -262,6 +262,13 @@ interface Item {
   frozen: boolean;
   /** Where this child sits in the tree, which is not where it is placed. */
   index: number;
+  /**
+   * The most width a row said this item may be placed at, where it said one (SIG-946,
+   * and held to by what is inside it since SIG-969):
+   * the placement hands it to the item so that what is inside it holds to the same limit
+   * the measure did. Left out where there is none (SIG-921).
+   */
+  limit?: number;
   mainSize: number;
   margin: Margins;
   maxCross: number | undefined;
@@ -1028,7 +1035,15 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // until `resolveFlexible()` has run; what matters is that the measure and the
   // placement now ask the same question, and the cross pass below is where the placed
   // width gets asked
-  const items = makeItems(children, axis, block, gapMain, wrapping || wrapsColumn, cache);
+  const items = makeItems(
+    children,
+    axis,
+    style.alignItems,
+    block,
+    gapMain,
+    wrapping || wrapsColumn,
+    cache
+  );
 
   // what the loop below found for each item across, kept so that an item that is not
   // asked again after flexing (SIG-900) is still counted the way it always was. Only
@@ -1603,30 +1618,38 @@ function layoutOutOfFlow(
           outerSize(style, resolveLength(style.maxHeight, block.height), vertical)
         );
 
-  const measured = measure(
-    node,
-    {
-      available: Math.max(0, block.width - (left ?? 0) - (right ?? 0) - marginX),
-      containing: block.width,
-      crossWidth: true,
-      definite: true,
-      // what a wrapping column wraps against (SIG-895, SIG-900). Where the height is
-      // settled it is that height, exactly, and a percentage limit is not read again
-      // against it; where it is not, it is the block less what `top` and `bottom`
-      // take off, while a percentage still resolves against the block, which is what
-      // the placement below resolves it against
-      height: limitedHeight ?? block.height,
-      placed: limitedHeight !== undefined,
-      room:
-        limitedHeight === undefined
-          ? Math.max(0, block.height - (top ?? 0) - (bottom ?? 0) - marginY)
-          : undefined,
-    },
-    cache
-  );
-
   const stretchedWidth =
     left !== undefined && right !== undefined ? block.width - left - right - marginX : undefined;
+
+  const asked: MeasureAt = {
+    available: Math.max(0, block.width - (left ?? 0) - (right ?? 0) - marginX),
+    containing: block.width,
+    crossWidth: true,
+    definite: true,
+    // what a wrapping column wraps against (SIG-895, SIG-900). Where the height is
+    // settled it is that height, exactly, and a percentage limit is not read again
+    // against it; where it is not, it is the block less what `top` and `bottom`
+    // take off, while a percentage still resolves against the block, which is what
+    // the placement below resolves it against
+    height: limitedHeight ?? block.height,
+    placed: limitedHeight !== undefined,
+    room:
+      limitedHeight === undefined
+        ? Math.max(0, block.height - (top ?? 0) - (bottom ?? 0) - marginY)
+        : undefined,
+  };
+  let measured = measure(node, asked, cache);
+  // a box that sizes itself to its content is placed at the width it reported, which is
+  // wider than the room where one thing in it is, so it is laid out at that width and
+  // not the room it was measured at (SIG-970). A declaration or two insets settle the
+  // width, and the measure has already used it
+  if (
+    declaredWidth === undefined &&
+    stretchedWidth === undefined &&
+    measured.width > asked.available
+  ) {
+    measured = widerLayout(node, asked, measured, cache);
+  }
 
   const width = clampSize(
     declaredWidth ?? stretchedWidth ?? measured.width,
@@ -1723,7 +1746,8 @@ function layoutNode(
   x: number,
   y: number,
   cache: MeasureCache,
-  frames: Frames
+  frames: Frames,
+  limit?: number
 ): LayoutResult {
   const { style } = node;
 
@@ -1776,7 +1800,18 @@ function layoutNode(
     fixed: frames.fixed,
   };
 
-  const placed = inFlow.length > 0 ? layoutChildren(node, inFlow, content, axis, cache, inner) : [];
+  const placed =
+    inFlow.length > 0
+      ? layoutChildren(
+          node,
+          inFlow,
+          content,
+          axis,
+          cache,
+          inner,
+          limit === undefined ? undefined : Math.max(0, limit - horizontal)
+        )
+      : [];
 
   // a hidden child still gets a result, so `result.children[i]` answers for
   // `node.children[i]` without a caveat -- which is what everything above this
@@ -1843,7 +1878,8 @@ function layoutChildren(
   content: Box,
   axis: Axis,
   cache: MeasureCache,
-  frames: Frames
+  frames: Frames,
+  limit?: number
 ): LayoutResult[] {
   const { style } = parent;
   const mainSpace = axis.column ? content.height : content.width;
@@ -1864,7 +1900,18 @@ function layoutChildren(
     height: content.height,
     width: content.width,
   };
-  const items = makeItems(children, axis, block, gap, style.flexWrap !== 'nowrap', cache);
+  if (limit !== undefined) {
+    block.limit = limit;
+  }
+  const items = makeItems(
+    children,
+    axis,
+    style.alignItems,
+    block,
+    gap,
+    style.flexWrap !== 'nowrap',
+    cache
+  );
   const ordered = placementOrder(items);
   const lines =
     style.flexWrap === 'nowrap' ? [ordered] : wrapIntoLines(ordered, mainSpace, gap, axis);
@@ -2017,18 +2064,20 @@ function remeasureLine(
       if (!holdsWrappingColumn(item.node, cache) || crossIsDeclared(item, axis)) {
         continue;
       }
-      const measured = measure(
-        item.node,
-        {
-          available: Math.max(0, width - item.margin.left - item.margin.right),
-          containing,
-          crossWidth: true,
-          definite,
-          height: item.mainSize,
-          placed: true,
-        },
-        cache
-      );
+      const at: MeasureAt = {
+        available: Math.max(0, width - item.margin.left - item.margin.right),
+        containing,
+        crossWidth: true,
+        definite,
+        height: item.mainSize,
+        placed: true,
+      };
+      // the limit a box above handed it, which the placement holds it to (SIG-969): asked
+      // without it the column was counted squeezed and wide and then placed held open
+      if (item.limit !== undefined) {
+        at.limit = item.limit;
+      }
+      const measured = measure(item.node, at, cache);
       item.crossSize = clampSize(measured.width, item.minCross, item.maxCross);
       item.minCrossSize = clampSize(
         measured.minWidth ?? measured.width,
@@ -2048,19 +2097,23 @@ function remeasureLine(
     // that cannot move, which is why it is the one case skipped
     const dependsOnWidth = item.node.measure !== undefined || (item.node.children?.length ?? 0) > 0;
     if (dependsOnWidth && !crossIsDeclared(item, axis)) {
-      const measured = measure(
-        item.node,
-        {
-          available: item.mainSize,
-          containing,
-          crossWidth: false,
-          // the main size flexing settled on is the width this item is
-          // placed at, which is the one thing this pass exists to say
-          definite,
-          height: availableHeight,
-        },
-        cache
-      );
+      const at: MeasureAt = {
+        available: item.mainSize,
+        containing,
+        crossWidth: false,
+        // the main size flexing settled on is the width this item is
+        // placed at, which is the one thing this pass exists to say
+        definite,
+        height: availableHeight,
+      };
+      // the limit its row handed it, which the placement holds it to as well (SIG-969):
+      // measured without it the row was sized around a column that flexing could squeeze,
+      // and the column was placed held open. Written only where there is one, which a
+      // spread of a conditional literal is not (SIG-921)
+      if (item.limit !== undefined) {
+        at.limit = item.limit;
+      }
+      const measured = measure(item.node, at, cache);
       item.crossSize = clampSize(measured.height, item.minCross, item.maxCross);
       // and how *short* it can be at that same width, because a parent reports
       // that as its own minimum and reading it at the pre-flex width made the
@@ -2116,23 +2169,34 @@ function narrowestLine(
   for (let at = 0; at < items.length; at++) {
     const item = items[at] as Item;
     let value = outerMinCross(item, axis);
-    if (heldAtOwnCross(item, axis, containerAlign, true)) {
-      const narrow = measure(
-        item.node,
-        {
-          available: item.minCrossSize,
-          containing,
-          crossWidth: true,
-          definite,
-          height: availableHeight,
-        },
-        cache
-      );
-      const width =
-        clampSize(narrow.width, item.minCross, item.maxCross) +
-        item.margin.left +
-        item.margin.right;
-      value = Math.max(value, Math.min(outerCross(item, axis), width));
+    const own = outerCross(item, axis);
+    // two answers that are known without asking (SIG-973). An item that cannot be
+    // narrower than it is already is its own minimum, and what is taken below is never
+    // wider than it is. And a width declared in cells is the width a node reports
+    // whatever the room, so the item takes it narrow as it takes it wide and is held
+    // at the whole of it -- as for a percentage, which is not held at all, there is
+    // nothing to ask. Between them they are five held items in six on the fuzzer's trees
+    if (value < own && heldAtOwnCross(item, axis, containerAlign, true)) {
+      if (crossIsDeclared(item, axis)) {
+        value = own;
+      } else {
+        const narrow = measure(
+          item.node,
+          {
+            available: item.minCrossSize,
+            containing,
+            crossWidth: true,
+            definite,
+            height: availableHeight,
+          },
+          cache
+        );
+        const width =
+          clampSize(narrow.width, item.minCross, item.maxCross) +
+          item.margin.left +
+          item.margin.right;
+        value = Math.max(value, Math.min(own, width));
+      }
     }
     max = Math.max(max, value);
   }
@@ -2280,11 +2344,12 @@ function outerMinCross(item: Item, axis: Axis): number {
  *
  * What a sibling is counted at is `minimumMain()`: a sibling that cannot shrink takes
  * the whole of what it asks for and one that can takes only its floor, which is the
- * room it could be made to give up. A sibling that is itself such a child is not
- * counted at all, because its size is what is being worked out: counting it at the
+ * room it could be made to give up. A sibling that is itself such a child is not a
+ * size to subtract, because its size is what is being worked out: counting it at the
  * size it measured against the whole room offered each of two boxes the container
  * less the other's whole height, and both were drawn one row tall and as wide as
- * their items. They keep what `main` gave them, which is the circularity CSS has.
+ * their items. Such children share what the others leave instead, through
+ * `shareRoom()` (SIG-967), so the ones that do not fit are not offered more than there is between them.
  *
  * Three cases keep the first measure. The child already fits: measured as lines no
  * taller than the room it would get, wrapping against less room breaks it where it
@@ -2304,6 +2369,8 @@ function outerMinCross(item: Item, axis: Axis): number {
  *
  * @param children - The children to resolve, in tree order.
  * @param axis - Which way the container runs.
+ * @param containerAlign - The container's `align-items`, which says whether a column
+ * stretches a child to its own width (SIG-970).
  * @param block - The containing block, and what is settled about it.
  * @param gap - The container's gap along its main axis.
  * @param wraps - Whether the container breaks into lines, which the siblings then do
@@ -2314,6 +2381,7 @@ function outerMinCross(item: Item, axis: Axis): number {
 function makeItems(
   children: LayoutNode[],
   axis: Axis,
+  containerAlign: Style['alignItems'],
   block: Block,
   gap: number,
   wraps: boolean,
@@ -2328,6 +2396,7 @@ function makeItems(
     makeItem(
       child,
       axis,
+      containerAlign,
       block,
       index,
       cache,
@@ -2341,7 +2410,7 @@ function makeItems(
     return items;
   }
   if (!axis.column) {
-    return limitRowItems(items, axis, block, gap, cache);
+    return limitRowItems(items, axis, containerAlign, block, gap, cache);
   }
   const { availableHeight } = block;
   if (items.length < 2 || availableHeight === undefined) {
@@ -2361,39 +2430,174 @@ function makeItems(
   }
 
   let taken = gap * (items.length - 1);
+  let holders = 0;
   for (const [i, item] of items.entries()) {
-    taken += asks[i] ? 0 : minimumMain(item, axis);
+    if (asks[i]) {
+      holders++;
+    } else {
+      taken += minimumMain(item, axis);
+    }
   }
   const room = Math.max(0, availableHeight - taken);
-  if (room >= availableHeight) {
+  // two holders share what is left, and are counted against one another (SIG-967)
+  if (room >= availableHeight && holders < 2) {
     return items;
   }
+  const offers =
+    holders < 2
+      ? undefined
+      : shareRoom(
+          items,
+          asks,
+          (item) => item.measured.height + item.margin.top + item.margin.bottom,
+          room
+        );
 
   const bound = widest(block);
   for (const [i, item] of items.entries()) {
     const { margin } = item;
+    const offer = offers === undefined ? room : (offers[i] as number);
     if (
       !asks[i] ||
-      (item.measured.height + margin.top + margin.bottom <= room &&
+      (item.measured.height + margin.top + margin.bottom <= offer &&
         !readsPercentHeight(item.node, cache))
     ) {
       continue;
     }
-    const narrower = makeItem(item.node, axis, block, i, cache, room);
+    const narrower = makeItem(item.node, axis, containerAlign, block, i, cache, offer);
     // how wide each reaches, which is not how wide it says where a box beneath it
     // declares a width (SIG-946)
     const wide = reach(narrower.measured);
-    if (wide + margin.left + margin.right > bound && wide > reach(item.measured)) {
-      continue;
-    }
-    // and a box that declared its width is not escaped by more than it was: the
-    // container is wide enough for the column and the box around it is not
-    if ((narrower.measured.escape ?? 0) > (item.measured.escape ?? 0)) {
+    if (
+      (wide + margin.left + margin.right > bound && wide > reach(item.measured)) ||
+      // and a box that declared its width is not escaped by more than it was: the
+      // container is wide enough for the column and the box around it is not
+      (narrower.measured.escape ?? 0) > (item.measured.escape ?? 0)
+    ) {
+      if (block.limit !== undefined) {
+        holdOpen(item);
+      }
       continue;
     }
     items[i] = narrower;
   }
   return items;
+}
+
+/**
+ * A node measured again at the width it reported, where that agrees with itself
+ * (SIG-970).
+ *
+ * A node nothing stretches is placed at the width it reported, which is wider than the
+ * room it was measured at where one thing in it is, and what it holds is then laid out
+ * at that width. This asks the measure the same question, and takes the answer only if
+ * it reports that width again: a node whose width answers to the room it is given -- a
+ * percentage of it -- reports a wider one the wider the room, so no room settles it and
+ * the first measure stands, which is the answer it had before.
+ *
+ * @param node - The node.
+ * @param asked - What it was measured at.
+ * @param measured - What that reported, wider than `asked.available`.
+ * @param cache - Measurements taken so far this pass.
+ * @returns The measure at its own width where it holds there, else `measured`.
+ */
+function widerLayout(
+  node: LayoutNode,
+  asked: MeasureAt,
+  measured: Reached,
+  cache: MeasureCache
+): Reached {
+  // a box with nothing in it is as tall at any width, which is the one case skipped
+  if (node.measure === undefined && (node.children?.length ?? 0) === 0) {
+    return measured;
+  }
+  const wider = measure(node, { ...asked, available: measured.width }, cache);
+  return wider.width === measured.width ? wider : measured;
+}
+
+/**
+ * Keeps a column at the height it was measured at, which is what keeping the lines it
+ * had comes to (SIG-969).
+ *
+ * The narrower wrap was refused because its lines are wider than a row has room for,
+ * and flexing is what would bring it back: a column that can shrink is squeezed to the
+ * room its siblings leave and is then wrapped at that height, in the lines that were
+ * refused. So the refusal holds only if flexing cannot take the height away, which is a
+ * minimum at its basis. Not where the box declares a `min-height`, which is the opt-in
+ * to being squeezed it has always been. And only under a limit, which is the caller's
+ * to ask: holding every refusal open measured worse.
+ *
+ * @param item - The item whose first measure is kept.
+ */
+function holdOpen(item: Item): void {
+  if (item.style.minHeight.type === 'auto') {
+    item.minMain = Math.max(item.minMain ?? 0, item.basis);
+  }
+}
+
+/**
+ * What each of several holders is offered when they share a room (SIG-967).
+ *
+ * Every holder is measured against the whole of the room before anything is asked of
+ * it, so none of them knows what the others will take, and two of them were each
+ * offered the room the other leaves -- together they could be taller than a column or
+ * wider than a row. A holder that wants less than an equal share is counted at what it
+ * wants and the rest is divided between the others, which is how a room is shared out
+ * when nobody should be given more than they need: holders of one, six and six in a
+ * room of twelve leave five each to the two that are big, and the small one is not
+ * squeezed at all. The share is floored, so a cell that does not divide is left unused
+ * and not given to both, and it does not depend on which side of a sibling a holder is
+ * on.
+ *
+ * What a holder wants is what it measured against the whole room, which is the
+ * circular figure SIG-914 recorded as the reason a sibling holder was not counted at
+ * all: subtracting it took the whole of that size off the other, so two holders that
+ * each wanted the screen were each given none of it. A share does not -- the holders
+ * that do not fit are offered no more than their share between them -- and it is the
+ * same whether a holder can shrink or not, because flexing decides what one that can
+ * ends up at.
+ *
+ * @param items - The container's items.
+ * @param asks - Which of them are holders.
+ * @param size - What a holder measured against the whole room, margins included.
+ * @param room - What the holders share, which is the container less what everything
+ * else cannot give up.
+ * @returns What each holder is offered, in the order of `items`: for one that does not
+ * fit its share, the share; for one that does, the whole room, which is what it was
+ * offered before and is not asked again except where a percentage height beneath it
+ * moves with it.
+ */
+function shareRoom(
+  items: Item[],
+  asks: boolean[],
+  size: (item: Item) => number,
+  room: number
+): number[] {
+  const wanted: number[] = [];
+  for (const [i, item] of items.entries()) {
+    if (asks[i]) {
+      wanted.push(size(item));
+    }
+  }
+  wanted.sort((a, b) => a - b);
+
+  let left = room;
+  let level = Number.POSITIVE_INFINITY;
+  for (const [position, each] of wanted.entries()) {
+    const share = Math.floor(left / (wanted.length - position));
+    if (each > share) {
+      level = share;
+      break;
+    }
+    left -= each;
+  }
+  return items.map((item, i) => {
+    if (!asks[i]) {
+      return 0;
+    }
+    const each = size(item);
+    return each > level ? level : room;
+  });
 }
 
 /** The widest a block's content can be: its width, and what its parent said it may be. */
@@ -2433,11 +2637,14 @@ function reach(measured: Reached): number {
  * keeps the answer it had where the second one would be wider than that.
  *
  * What a sibling is counted at, which items are asked, and the one round are the
- * column's: its `minimumMain()`, an item that holds a wrapping column not at all, and
- * no fixed point. A row that wraps is not asked, for the same reason.
+ * column's: its `minimumMain()`, a share of the room for an item that holds a wrapping
+ * column (SIG-967), and no fixed point. A row that wraps is not asked, and needs no limit
+ * (SIG-968): an item that does not fit beside its siblings goes to the next line, which
+ * is where a row that does not wrap has nowhere to put it.
  *
  * @param items - The items, measured once.
  * @param axis - Which way the container runs, a row.
+ * @param containerAlign - The container's `align-items`, passed on to `makeItem()`.
  * @param block - The containing block.
  * @param gap - The container's gap along its main axis.
  * @param cache - Measurements taken so far this pass.
@@ -2446,6 +2653,7 @@ function reach(measured: Reached): number {
 function limitRowItems(
   items: Item[],
   axis: Axis,
+  containerAlign: Style['alignItems'],
   block: Block,
   gap: number,
   cache: MeasureCache
@@ -2464,21 +2672,36 @@ function limitRowItems(
   // above it, so a chain of rows is not asked at every level for every limit above it
   // (SIG-965)
   let taken = gap * (items.length - 1);
+  let holders = 0;
   for (const [i, item] of items.entries()) {
-    taken += asks[i] ? 0 : minimumMain(item, axis);
+    if (asks[i]) {
+      holders++;
+    } else {
+      taken += minimumMain(item, axis);
+    }
   }
   const room = Math.max(0, block.width - taken);
-  if (room >= block.width) {
+  if (room >= block.width && holders < 2) {
     return items;
   }
+  const offers =
+    holders < 2
+      ? undefined
+      : shareRoom(
+          items,
+          asks,
+          (item) => reach(item.measured) + item.margin.left + item.margin.right,
+          room
+        );
 
   for (const [i, item] of items.entries()) {
     const { margin } = item;
     const across = margin.left + margin.right;
-    if (!asks[i] || reach(item.measured) + across <= room) {
+    const offer = offers === undefined ? room : (offers[i] as number);
+    if (!asks[i] || reach(item.measured) + across <= offer) {
       continue;
     }
-    items[i] = makeItem(item.node, axis, block, i, cache, undefined, room);
+    items[i] = makeItem(item.node, axis, containerAlign, block, i, cache, undefined, offer);
   }
   return items;
 }
@@ -2494,6 +2717,8 @@ function limitRowItems(
  *
  * @param node - The child.
  * @param axis - Which way the container runs.
+ * @param containerAlign - The container's `align-items`, for whether a column stretches
+ * this child (SIG-970).
  * @param block - The containing block, and what is settled about it.
  * @param index - Where the child sits in the tree.
  * @param cache - Measurements taken so far this pass.
@@ -2507,6 +2732,7 @@ function limitRowItems(
 function makeItem(
   node: LayoutNode,
   axis: Axis,
+  containerAlign: Style['alignItems'],
   block: Block,
   index: number,
   cache: MeasureCache,
@@ -2570,7 +2796,18 @@ function makeItem(
   if (limit !== undefined) {
     asked.limit = Math.max(0, limit - margin.left - margin.right);
   }
-  const measured = measure(node, asked, cache);
+  let measured = measure(node, asked, cache);
+  // a column's child that is not stretched is placed at the width it reported, which
+  // is wider than the room where one thing in it is, so what it holds is laid out at
+  // that width and not the room it was measured at (SIG-970)
+  if (
+    axis.column &&
+    measured.width > roomAcross &&
+    !stretchedBy(style, axis, containerAlign) &&
+    !declaresCross(style, axis)
+  ) {
+    measured = widerLayout(node, asked, measured, cache);
+  }
 
   const declaredMain = outerSize(
     style,
@@ -2615,7 +2852,7 @@ function makeItem(
   );
   const contentCross = axis.column ? measured.width : measured.height;
 
-  return {
+  const item: Item = {
     basis,
     // the *hypothetical* cross size, clamped. A line's size is the largest of
     // these, and reading the unclamped value made a line too short for an item
@@ -2642,6 +2879,10 @@ function makeItem(
     node,
     style,
   };
+  if (asked.limit !== undefined) {
+    item.limit = asked.limit;
+  }
+  return item;
 }
 
 /**
@@ -3211,7 +3452,8 @@ function placeLine(line: Item[], opts: PlaceOptions): void {
         childX + offset.x,
         childY + offset.y,
         cache,
-        frames
+        frames,
+        item.limit
       ),
     });
 
@@ -3276,8 +3518,13 @@ function alignToJustify(align: Style['alignContent'], axis: Axis): Style['justif
  * @returns Whether the item is stretched to the line.
  */
 function stretchesCross(item: Item, axis: Axis, containerAlign: Style['alignItems']): boolean {
-  const align = item.style.alignSelf === 'auto' ? containerAlign : item.style.alignSelf;
-  return align === 'stretch' && !crossIsDeclared(item, axis);
+  return stretchedBy(item.style, axis, containerAlign);
+}
+
+/** `stretchesCross()`, asked of a style, for `makeItem()` where there is no item yet. */
+function stretchedBy(style: Style, axis: Axis, containerAlign: Style['alignItems']): boolean {
+  const align = style.alignSelf === 'auto' ? containerAlign : style.alignSelf;
+  return align === 'stretch' && !declaresCross(style, axis);
 }
 
 /**
@@ -3308,6 +3555,11 @@ function heldAtOwnCross(
 
 /** Whether an item's cross size was asked for rather than derived. */
 function crossIsDeclared(item: Item, axis: Axis): boolean {
-  const length = axis.column ? item.style.width : item.style.height;
+  return declaresCross(item.style, axis);
+}
+
+/** `crossIsDeclared()`, asked of a style. */
+function declaresCross(style: Style, axis: Axis): boolean {
+  const length = axis.column ? style.width : style.height;
   return length.type !== 'auto' && length.type !== 'none';
 }
