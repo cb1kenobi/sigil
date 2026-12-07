@@ -1,4 +1,4 @@
-import { layoutTree } from '../../src/layout/index.js';
+import { layoutTree, measureSubtree } from '../../src/layout/index.js';
 import { box, engine, text } from './helpers.js';
 import { tally } from './measure.js';
 import { describe, expect, it } from 'vitest';
@@ -113,5 +113,53 @@ describe('a row that does not stretch its child (SIG-911)', () => {
     );
 
     expect(tops[0]).toEqual([0, 3]);
+  });
+});
+
+describe('a wrapping row of stretched children (SIG-944)', () => {
+  const wrapped = (count: number, declarations = {}) =>
+    box(
+      { 'flex-direction': 'row', 'flex-wrap': 'wrap', ...declarations },
+      ...Array.from({ length: count }, () => stack({ 'flex-shrink': '0', width: '8' }))
+    );
+
+  it('should be as tall as its lines where it is on several, which are not squeezed', () => {
+    // the stretched children could each be made one row, but the placement gives a
+    // line of several only its own height, so the row that was squeezed to a row or two
+    // drew both lines out of itself and over the box after it
+    const { result, tops } = around(wrapped(2), 2);
+
+    expect(tops).toEqual([
+      [0, 6],
+      [6, 1],
+    ]);
+    expect(tally(result, engine).collisions).toBe(0);
+  });
+
+  it('should count the gap between its lines', () => {
+    const { tops } = around(wrapped(2, { 'row-gap': '2' }), 2);
+
+    expect(tops[0]).toEqual([0, 8]);
+  });
+
+  it('should report its lines as its minimum, so a parent that squeezes it sees them', () => {
+    expect(measureSubtree(wrapped(2), 12)).toMatchObject({ height: 6, minHeight: 6 });
+  });
+
+  it('should still be squeezed where it holds one line', () => {
+    // a single line takes the whole cross space, so its stretched child is squeezed
+    // to it and the row can be as short as that child can be made
+    expect(measureSubtree(wrapped(1), 12)).toMatchObject({ height: 3, minHeight: 0 });
+    expect(around(wrapped(1), 2).tops).toEqual([
+      [0, 1],
+      [1, 1],
+    ]);
+  });
+
+  it('should leave the lines to a min-height: 0 of its own, which is how a row opts in to giving them up', () => {
+    // the row is a box like any other: a declared minimum is the row's to give up
+    const { tops } = around(wrapped(2, { 'min-height': '0' }), 2);
+
+    expect(tops[0]).toEqual([0, 1]);
   });
 });

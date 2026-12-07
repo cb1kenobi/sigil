@@ -1088,14 +1088,22 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
       // exactly what `layoutChildren()` puts in `lineCrossSizes`, which is what
       // the next line starts after
-      cross += largest(line, axis, outerCross);
+      const lineCross = largest(line, axis, outerCross);
+      cross += lineCross;
       // and the same sum over how short each line can be made, which is this
       // container's own minimum. Per line rather than over every item, because a
       // line cannot be shorter than its own shortest-possible tallest item and the
       // lines stack: three one-row items on three lines cannot be one row. An item
       // the line does not stretch is as short as it is placed, which is the size its
       // content gave it and not how short it could be made (SIG-911)
-      crossMin += largestMinCross(line, axis, style.alignItems);
+      //
+      // Where there are several lines, a line is as tall as it is and no shorter
+      // (SIG-944): the placement hands a single line the whole cross space, which is
+      // what squeezes its items, and hands several only what is left over after
+      // each took its own height -- so what a line's items could be squeezed to is
+      // never asked of them, and a minimum read from it promised a row a squeeze the
+      // placement then did not carry out, drawing the lines out of the row
+      crossMin += lines.length > 1 ? lineCross : largestMinCross(line, axis, style.alignItems);
     }
 
     // replaced rather than taken as a floor, which is the whole of the fix: the loop

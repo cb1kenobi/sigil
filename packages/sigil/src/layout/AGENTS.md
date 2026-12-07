@@ -703,9 +703,9 @@ the entry it belongs to.
   and `min` wins, so a row of `max-height: 1` around three rows it will not squeeze is
   three tall, where on `main` it was one and the child was drawn out of it over the next
   box. `min-height: 0` on the row is how it opts in to being squeezed, as it is for any
-  box. A multi-line wrapping row of stretched children is still not squeezable below its
-  lines, which was true before this and is not touched: a line's height is its tallest
-  item's size, not how short it could be made.
+  box. A multi-line wrapping row of stretched children was written down here as not
+  squeezable below its lines, which was the placement's rule and was not what the measure
+  reported: SIG-944, next.
 
   Pinned by `test/layout/row-minimum.test.ts`: three alignments, `align-self`, a declared
   height, a wrapping row's lines, the row's `max-height`, and the two children that are
@@ -714,6 +714,45 @@ the entry it belongs to.
   nine, dropping the declared half fails the one for a declared height, dropping the
   alignment half fails six, and dropping the percentage exception fails the
   one for a percentage.
+
+  **A row of several lines cannot be squeezed below them, and its minimum says so
+  (SIG-944).** The sentence above was true of the placement and false of the measure,
+  which is what the ticket was. A line of a wrapping row is as tall as its tallest item
+  `outerCross()` -- and only a row that holds **one** line hands it the whole cross
+  space, which is what squeezes a stretched item; several are handed their own heights
+  and what is left over, never less (`layoutChildren()`'s `free` is clamped at zero).
+  The minimum summed, per line, how short its stretched items could be made, which is a
+  squeeze the placement never makes: two lines of a column of three one-row boxes were
+  placed six tall and reported a minimum of zero, so a parent squeezed the row to a row
+  or two and both lines were drawn out of it, over whatever followed. Several lines now
+  report the sum of their heights, gaps included, as their minimum (`crossMin` in
+  `measureUncached()`); one line is as it was, through `largestMinCross()`.
+
+  **CSS's answer is the same for the multi-line half, and not for the one-line half,
+  which stays.** A flex container with `flex-wrap: wrap` sizes each line by its items'
+  hypothetical cross sizes (CSS Flexbox 9.4) and only a _single-line_ container -- one
+  that does not wrap -- sets its line to the container's inner cross size, so a browser
+  never squeezes the lines of a wrapping row, and as a flex item its automatic minimum is
+  its content height, which is the sum of its lines. That is what several lines do here
+  now. It is read from the specification (9.4, step 7 for the lines of a container that
+  wraps and step 8 for one that does not) and not measured in a browser, which nothing in
+  this repository runs. What CSS would also do is
+  refuse to squeeze a wrapping row that packed onto one line, since `wrap` is not
+  `nowrap`; sigil squeezes it (`should keep a one-line wrapping row squeezable`, and the
+  placement's `lines.length === 1`), which is older than this and is left, because a
+  paragraph of one-word items that happens to fit one line is a row a parent should be
+  able to shorten, and `min-height: 0` is the opt-in for several lines as it is for any
+  box.
+
+  **What it moved (SIG-944).** Against `main` (`adcf2542`) over the same 140,000 layouts
+  by the shared measure: **191 differ, 154 better (1,389 cells fewer) and 37 worse (282
+  more), collisions 442,594 to 441,487 (a net of 1,107 cells)**, 4.2 to 1 by layout and
+  4.9 to 1 by cell. The leaf cells rose by 8,920 (0.04%), so it is not bought with less
+  to draw. The worse layouts were shrunk with `--show`, and the ones sampled are
+  screens of zero to three cells holding a row whose lines are thirteen tall: the row is
+  as tall as its lines now and what follows is pushed past the screen, which is the
+  overflow the entry above prefers to a box drawn over another. Pinned by
+  `a wrapping row of stretched children (SIG-944)` in `test/layout/row-minimum.test.ts`.
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
