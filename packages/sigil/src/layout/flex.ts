@@ -254,10 +254,11 @@ function relativeOffset(
 interface Reached extends Measurement {
   escape?: number;
   /**
-   * That an item of this box is a text wider than its longest word at the width it measured at,
-   * and so is taller for being given less, or a box that says the same (SIG-986). Set on a box's
-   * measurement and never on a text's, which says it by its two widths (`isNarrower()`), and left
-   * out where false, for the reason `escape` is.
+   * That an item of this box is a text wider than the least it can be given at the width it
+   * measured at, and so is taller for being given less, or a box that says the same (SIG-986),
+   * or that this box is a row that wraps into more than one line and breaks into more for being
+   * given less (SIG-990). Set on a box's measurement and never on a text's, which says it by its
+   * two widths (`isNarrower()`), and left out where false, for the reason `escape` is.
    */
   narrower?: true;
 }
@@ -1474,13 +1475,17 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   let narrower = false;
   for (const item of items) {
     reach = Math.max(reach, item.measured.escape ?? 0);
-    narrower ||= isNarrower(item);
+    narrower ||= isNarrower(item, axis);
   }
   const escape = width + reach - result.width;
   if (escape > 0) {
     result.escape = escape;
   }
-  if (narrower) {
+  // and a row that wraps is taller for being given less width wherever it holds more than its
+  // widest item, which is the lines it breaks into, whatever is in it (SIG-990): the longest of
+  // its lines is what it asks for and the widest item is the least it can be. Said by the two
+  // numbers it is about to report, so it costs nothing, and a box that holds one carries it up
+  if (narrower || (wrapping && result.width > (result.minWidth ?? result.width))) {
     result.narrower = true;
   }
   return result;
@@ -2436,7 +2441,11 @@ function squeezedMinimum(
  */
 function hasNarrowerText(items: readonly Item[], axis: Axis): boolean {
   for (const item of items) {
-    if (item.node.measure ? outerCross(item, axis) > outerMinCross(item, axis) : isNarrower(item)) {
+    if (
+      item.node.measure
+        ? outerCross(item, axis) > outerMinCross(item, axis)
+        : isNarrower(item, axis)
+    ) {
       return true;
     }
   }
@@ -2451,13 +2460,21 @@ function hasNarrowerText(items: readonly Item[], axis: Axis): boolean {
  * already asked, and no text is asked again.
  *
  * @param item - The item.
+ * @param axis - Which way the box that holds it runs.
  * @returns Whether it is, or holds, a text that is taller for being given less width.
  */
-function isNarrower(item: Item): boolean {
+function isNarrower(item: Item, axis: Axis): boolean {
   const { measured } = item;
-  return item.node.measure
-    ? measured.width > (measured.minWidth ?? measured.width)
-    : measured.narrower === true;
+  if (!item.node.measure) {
+    return measured.narrower === true;
+  }
+  // a text in a row is squeezed along its width by the flexing, and is held there by its
+  // `min-width` where it declares one rather than by its longest word: a declared minimum
+  // below the longest word is a text that is taller for being given less than it measured, and
+  // the measured minimum does not say so (SIG-990). Across a column the declaration can only
+  // raise what it is given, so it is the measured one there
+  const least = axis.column ? measured.minWidth : (item.minMain ?? measured.minWidth);
+  return measured.width > (least ?? measured.width);
 }
 
 function outerCross(item: Item, axis: Axis): number {
