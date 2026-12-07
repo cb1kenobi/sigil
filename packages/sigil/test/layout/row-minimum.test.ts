@@ -793,28 +793,59 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           }
         });
 
-        it('should draw a text over what follows where it is held in a box, which is not asked', () => {
-          // the limit: it is asked of a column with a text of its own that could be narrower,
-          // because asking every column that fits one line was +523 KB a frame for the system
-          // monitor, whose cores are boxes. A box that holds the text is not that, so the
-          // same column is placed three tall for four rows and its text draws over what follows
+        describe('and so has a column of boxes that hold texts (SIG-986)', () => {
+          // the monitor's cores are this shape: a text in a box of its own, which the first
+          // version of SIG-983 did not ask and left squeezed and drawn over what follows
           const held = () => box({}, text('a b cc'));
-          const { collisions, result } = beside(
+          const cores = (...extra: ReturnType<typeof box>[]) =>
             box(
               { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
               held(),
               box({ height: '2', width: '1' }),
               box({ height: '2', width: '1' }),
-              held()
-            ),
-            6
-          );
+              held(),
+              ...extra
+            );
 
-          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
-            [0, 3],
-            [3, 3],
-          ]);
-          expect(collisions).toBeGreaterThan(0);
+          it('should be as tall as the rows the texts need, where the sibling is what squeezes it', () => {
+            const { collisions, result } = beside(cores(), 6);
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 4],
+              [4, 2],
+            ]);
+            expect(collisions).toBe(0);
+          });
+
+          it('should find a text however many boxes it is in', () => {
+            const deep = () => box({}, box({}, box({}, text('a b cc'))));
+            const { collisions, result } = beside(
+              box(
+                { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+                deep(),
+                box({ height: '2', width: '1' }),
+                box({ height: '2', width: '1' }),
+                deep()
+              ),
+              6
+            );
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 4],
+              [4, 2],
+            ]);
+            expect(collisions).toBe(0);
+          });
+
+          it('should still be one line, and as tall as its items, where the screen has the room', () => {
+            const { collisions, result } = beside(cores(), 14);
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 6],
+              [6, 8],
+            ]);
+            expect(collisions).toBe(0);
+          });
         });
       });
 

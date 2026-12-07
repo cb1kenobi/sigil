@@ -1050,11 +1050,9 @@ the entry it belongs to.
   did not help: skipping where no item is wider than its minimum (the monitor's cores are, at
   some widths, and +566 KB), and keeping the answer for a node across the pass
   (+421 KB, since the calls are at different rooms). The cores are boxes, which is what the
-  gate leaves out and is the limit: **a text held in a box is not asked**, so the same
-  column with each text in a box of its own is placed three tall for four rows and drawn
-  over what follows
-  (pinned by `should draw a text over what follows where it is held in a box, which is not
-  asked`, which fails when the gate is lifted). Allocation, `stress-allocation.mjs` on node
+  gate left out and was the limit: **a text held in a box was not asked**, so the same
+  column with each text in a box of its own was placed three tall for four rows and drawn
+  over what follows (SIG-986 covers it, below). Allocation, `stress-allocation.mjs` on node
   26.14 against SIG-977/978's head: monitor -8 KB, stress +9 KB, neither beyond 60 KB at 9
   rounds. **The result is held to the height of the column's one line** (a review found it):
   the grown minimum of a column that fits can be more than the column is anywhere -- a text
@@ -1096,6 +1094,34 @@ the entry it belongs to.
   140,000, all worse, by 78 cells in all; the two trees `--show` printed are columns of a
   declared width of zero or one, which is the degenerate case the corpus has and not the
   shape of this change, as it was for SIG-983.
+
+  **A text held in a box is asked too, off a flag the box's measurement carries (SIG-986).**
+  The cores of the system monitor are boxes that hold texts, so the text-only gate left them
+  squeezed below what their texts need and drawn over what follows. `Reached` has an optional
+  `narrower`, set on a box whose items include a text wider than its longest word as it
+  measured (`measured.width > measured.minWidth`) or a box that carries it, so it is the
+  answer for any depth; `hasNarrowerText()` reads it for a box and the two numbers it always
+  read for a text. It is on the box's result and **not on the text's**, and left out where
+  false, as `escape` is: a field on every text's result was **+60 KB a frame on the stress
+  workload** (a conditional add on the text and on the box was +47 KB; always present on both
+  +27 to +35), where the box alone is -28, -7 and +14 KB over three runs of nine rounds,
+  which is the noise. Walking the node or keeping the answer per node for a pass were the
+  alternatives and the second was the +421 KB SIG-983 measured. **Asking the monitor's
+  cores was still +564 KB a frame** (9 of 9 rounds), because sixteen boxes are over the width
+  they share where they are laid side by side in the sum, so the cheap check does not
+  return and a packing is built per ask. They declare `min-height: 0`, and that is what
+  their parent reads as their floor (`makeItem()` takes a declared `min-height` over the
+  reported one), so what they would report is read by nobody on the main axis: **a column
+  that declares its own `min-height` in cells is not asked.** A percentage is not skipped,
+  because it resolves to nothing where the height is unknown and falls back to the reported
+  one. Monitor: -8 and +33 KB across two runs, neither beyond 60 KB; stress, -28, -7, +14.
+  Nothing in a layout distinguishes the skip -- no tree was found whose placement differs
+  with it lifted, in a column or a row parent -- so it is guarded by
+  `stress-allocation.mjs --workload monitor` and not by a test, which is the honest
+  statement of a limit that has no layout. The two pins of the text-in-a-box limit are
+  inverted, and a third finds a text in three boxes. A text-and-boxes fuzz with every text in a
+  box of its own over a sibling that cannot shrink and one that can (280,000 layouts, not
+  kept): 16,190 differ, 9,384 better by 31,638 cells and 30 worse by 98.
 
   **What a wrapping column needs is not steady in the height it is given, and the minimum is
   not the last height that fails (SIG-984).** The minimum is the first height that holds what
