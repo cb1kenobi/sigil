@@ -25,9 +25,10 @@ const cli = resolve(here, '..');
  * What each of these tests may take before vitest gives up on it, in ms.
  *
  * Not a measure of anything: the shared 10 s default is what a quiet machine needs a few
- * times over, and a Windows runner under load blew through it twice (SIG-942) -- spawning
- * five node processes through a scanner is itself seconds, and the trim test makes twenty
- * rewrites that a loaded runner measured at 326 ms apiece. What these tests answer is
+ * times over, and a loaded Windows runner failed these tests twice (SIG-942) -- once past
+ * that default in the multi-process test, spawning five node processes through a scanner,
+ * and once on the trim's maximum. The trim test's twenty rewrites are close to it too
+ * where a rewrite costs a few hundred milliseconds. What these tests answer is
  * whether a line was lost or a lock stood too long, and a slow runner changes neither, so
  * the limit is only there to end a hang. It is over the 60 s `spawnScript()` gives a child,
  * so a child that hangs is reported by name rather than as a bare timeout.
