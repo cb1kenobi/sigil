@@ -236,6 +236,22 @@ function relativeOffset(
   };
 }
 
+/**
+ * A measurement, and how far what is beneath it reaches past the width it reports
+ * (SIG-946).
+ *
+ * A box that declares a width reports it whatever its content is, which is right for
+ * the box and hides the content from anything that asks how wide a subtree gets: a
+ * column of eight lines inside a `width: 4` is sixteen wide and the box says four.
+ * `escape` is the difference, and is left out where there is none, which is nearly
+ * everywhere -- a field every measurement carried is memory a frame (SIG-921). It
+ * is an upper bound and not a sum: a parent takes the largest of its children's,
+ * which can be more than the content reaches and is never less.
+ */
+interface Reached extends Measurement {
+  escape?: number;
+}
+
 /** An item during layout: everything resolved, nothing placed yet. */
 interface Item {
   basis: number;
@@ -258,7 +274,7 @@ interface Item {
    * child's own margins. Stale after `remeasureLine()`, which is why nothing
    * reads it past the flex resolution.
    */
-  measured: Measurement;
+  measured: Reached;
   /**
    * The shortest this item can be on the cross axis at the width it will be placed
    * at, clamped to its own limits.
@@ -312,6 +328,12 @@ interface Block {
   definite: boolean;
   /** The content height, or `undefined` when there is not one yet. */
   height: number | undefined;
+  /**
+   * The most width this block's content can have where its parent knows it is less
+   * than `width` (SIG-946), which is a row beside siblings that cannot give up
+   * theirs. Left out where there is none.
+   */
+  limit?: number;
   /** The content width, which is the room a child has across. */
   width: number;
 }
@@ -349,16 +371,23 @@ interface MeasureCache {
   reads: WeakMap<LayoutNode, boolean>;
   /** The same for whether a wrapping column is beneath a node; see `holdsWrappingColumn()`. */
   holds: WeakMap<LayoutNode, boolean>;
+  /** The same for a percentage height the room moves; see `readsPercentHeight()`. */
+  percents: WeakMap<LayoutNode, boolean>;
 }
 
 function newCache(): MeasureCache {
-  return { measured: new WeakMap(), reads: new WeakMap(), holds: new WeakMap() };
+  return {
+    holds: new WeakMap(),
+    measured: new WeakMap(),
+    percents: new WeakMap(),
+    reads: new WeakMap(),
+  };
 }
 
 /** One measurement a node has had this pass, and what it was asked. */
 interface Measured {
   readonly at: MeasureAt;
-  readonly result: Measurement;
+  readonly result: Reached;
 }
 
 /**
@@ -593,6 +622,14 @@ interface MeasureAt {
    * percentage `min-height` means the same measured as it does placed.
    */
   room?: number;
+  /**
+   * The most width this node can be placed at, where its parent knows that is less
+   * than `available` (SIG-946): a row hands it to an item that holds a wrapping column
+   * and would push a sibling that cannot give up room past the row's edge. It is what
+   * a column's second measure is held to, beside the container's own width, so the
+   * column cannot be wider than the row has room for. Left out where there is none.
+   */
+  limit?: number;
 }
 
 /**
@@ -603,7 +640,7 @@ interface MeasureAt {
  * @param cache - What this pass has measured already.
  * @returns The intrinsic size.
  */
-function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measurement {
+function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Reached {
   // a height is part of the question only for a node that reads one, and handing
   // every node the height its ancestors happened to be in would key each of them
   // by it: the cache that keeps this from being the node count times the depth
@@ -635,6 +672,7 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Measu
       earlier.definite === at.definite &&
       !earlier.placed === !at.placed &&
       sameWidth(earlier.room, at.room) &&
+      sameWidth(earlier.limit, at.limit) &&
       sameWidth(earlier.available, at.available) &&
       sameWidth(earlier.containing, at.containing) &&
       sameWidth(earlier.height, at.height)
@@ -744,6 +782,50 @@ function holdsWrappingColumn(node: LayoutNode, cache: MeasureCache): boolean {
   return holds;
 }
 
+/**
+ * Whether a percentage height beneath a node is a share of the room it was offered
+ * (SIG-947).
+ *
+ * A box with no height of its own hands what it was offered down as the base its
+ * children's percentages resolve against, so `50%` beneath it is half of one room in
+ * one measure and half of another in the next, and a column that fits the room it was
+ * measured in can break differently in a smaller one. That is what `makeItems()` skips
+ * a column it does not need to ask again for, and the skip is not exact here. The walk
+ * stops at a height in cells, which is a base that does not move with the room.
+ *
+ * @param node - The node.
+ * @param cache - What this pass has settled, so the walk below is taken once per node.
+ * @returns Whether a percentage height beneath the node, or on it, moves with the room.
+ */
+function readsPercentHeight(node: LayoutNode, cache: MeasureCache): boolean {
+  const { style } = node;
+  const own =
+    style.height.type === 'percent' ||
+    style.minHeight.type === 'percent' ||
+    style.maxHeight.type === 'percent';
+  const children = node.children;
+  if (own || style.height.type === 'cells' || node.measure || !children || children.length === 0) {
+    return own;
+  }
+
+  const known = cache.percents.get(node);
+  if (known !== undefined) {
+    return known;
+  }
+
+  let reads = false;
+  for (let i = 0; i < children.length && !reads; i++) {
+    const child = children[i] as LayoutNode;
+    reads =
+      child.style.display !== 'none' &&
+      !isOutOfFlow(child.style) &&
+      readsPercentHeight(child, cache);
+  }
+
+  cache.percents.set(node, reads);
+  return reads;
+}
+
 /** Whether any of a container's items is, or holds, a column that wraps. */
 function anyHoldsWrappingColumn(items: readonly Item[], cache: MeasureCache): boolean {
   for (const item of items) {
@@ -754,7 +836,7 @@ function anyHoldsWrappingColumn(items: readonly Item[], cache: MeasureCache): bo
   return false;
 }
 
-function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): Measurement {
+function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): Reached {
   const { available, containing, crossWidth, definite } = at;
   const { style } = node;
 
@@ -917,6 +999,11 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     height: undefined,
     width: inner,
   };
+  // a node that declares a width is that wide whatever it is told, so what a parent
+  // would hold its content to is no business of its content's
+  if (at.limit !== undefined && declaredWidth === undefined) {
+    block.limit = Math.max(0, at.limit - horizontal);
+  }
 
   // one `makeItem()` per child, and one measure with it. This loop used to take a
   // measure of its own at `inner` while `makeItem()` takes one at `inner - margins`,
@@ -1250,12 +1337,26 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // two `width: 8` panels in ten columns stayed eight wide and the second one
   // left the container. The empty case was fixed last time; this is the same bug
   // in the branch that has children, which is every real panel
-  return {
+  const result: Reached = {
     height: declaredHeight ?? height,
     minHeight: declaredHeight === undefined ? minHeight : Math.min(minHeight, declaredHeight),
     minWidth: declaredWidth === undefined ? minWidth : Math.min(minWidth, declaredWidth),
     width: declaredWidth ?? width,
   };
+
+  // how far the content reaches past what this reports (SIG-946): what the width it
+  // declared hides, and whatever a child's own declaration hid from it. The largest
+  // of the children's is added to the width they made, which is where the furthest
+  // of them can be, so it is never less than what is there
+  let reach = 0;
+  for (const item of items) {
+    reach = Math.max(reach, item.measured.escape ?? 0);
+  }
+  const escape = width + reach - result.width;
+  if (escape > 0) {
+    result.escape = escape;
+  }
+  return result;
 }
 
 /**
@@ -1966,8 +2067,14 @@ function makeItems(
   cache: MeasureCache
 ): Item[] {
   const items = children.map((child, index) => makeItem(child, axis, block, index, cache));
+  if (wraps) {
+    return items;
+  }
+  if (!axis.column) {
+    return limitRowItems(items, axis, block, gap, cache);
+  }
   const { availableHeight } = block;
-  if (!axis.column || wraps || items.length < 2 || availableHeight === undefined) {
+  if (items.length < 2 || availableHeight === undefined) {
     return items;
   }
 
@@ -1992,22 +2099,103 @@ function makeItems(
     return items;
   }
 
+  const bound = widest(block);
   for (const [i, item] of items.entries()) {
     const { margin } = item;
-    const { width } = item.style;
     if (
       !asks[i] ||
-      item.measured.height + margin.top + margin.bottom <= room ||
-      (width.type !== 'auto' && width.type !== 'none')
+      (item.measured.height + margin.top + margin.bottom <= room &&
+        !readsPercentHeight(item.node, cache))
     ) {
       continue;
     }
     const narrower = makeItem(item.node, axis, block, i, cache, room);
-    const across = narrower.measured.width + margin.left + margin.right;
-    if (across > block.width && narrower.measured.width > item.measured.width) {
+    // how wide each reaches, which is not how wide it says where a box beneath it
+    // declares a width (SIG-946)
+    const wide = reach(narrower.measured);
+    if (wide + margin.left + margin.right > bound && wide > reach(item.measured)) {
       continue;
     }
     items[i] = narrower;
+  }
+  return items;
+}
+
+/** The widest a block's content can be: its width, and what its parent said it may be. */
+function widest(block: Block): number {
+  return block.limit === undefined ? block.width : Math.min(block.width, block.limit);
+}
+
+/** How wide a measurement is where what is beneath it is counted. */
+function reach(measured: Reached): number {
+  return measured.width + (measured.escape ?? 0);
+}
+
+/**
+ * Hands an item that holds a wrapping column the width its siblings leave, in a row
+ * (SIG-946).
+ *
+ * The other half of what `makeItems()` does for a column. A column container's
+ * wrapping column is held to the width its container has, and a container that is an
+ * item of a row has the whole of the row's width until flexing says otherwise -- so it
+ * could come out wider than the row has room for once its siblings are counted, and a
+ * sibling that cannot give up room was pushed past the row's edge where it had been
+ * overflowed downwards before (SIG-914). An item that reaches wider than what its
+ * siblings leave is measured again with that as its `limit`, and the column inside it
+ * keeps the answer it had where the second one would be wider than that.
+ *
+ * What a sibling is counted at, which items are asked, and the one round are the
+ * column's: its `minimumMain()`, an item that holds a wrapping column not at all, and
+ * no fixed point. A row that wraps is not asked, for the same reason.
+ *
+ * @param items - The items, measured once.
+ * @param axis - Which way the container runs, a row.
+ * @param block - The containing block.
+ * @param gap - The container's gap along its main axis.
+ * @param cache - Measurements taken so far this pass.
+ * @returns The items, in the order they came.
+ */
+function limitRowItems(
+  items: Item[],
+  axis: Axis,
+  block: Block,
+  gap: number,
+  cache: MeasureCache
+): Item[] {
+  // a row of one has no sibling to leave room, and is still held to the width its own
+  // parent left it
+  if (items.length < 2 && block.limit === undefined) {
+    return items;
+  }
+  const asks = items.map((item) => {
+    const { flexBasis, width } = item.style;
+    return (
+      holdsWrappingColumn(item.node, cache) &&
+      (width.type === 'auto' || width.type === 'none') &&
+      (flexBasis.type === 'auto' || flexBasis.type === 'none')
+    );
+  });
+  if (!asks.includes(true)) {
+    return items;
+  }
+
+  const bound = widest(block);
+  let taken = gap * (items.length - 1);
+  for (const [i, item] of items.entries()) {
+    taken += asks[i] ? 0 : minimumMain(item, axis);
+  }
+  const room = Math.max(0, bound - taken);
+  if (room >= bound && block.limit === undefined) {
+    return items;
+  }
+
+  for (const [i, item] of items.entries()) {
+    const { margin } = item;
+    const across = margin.left + margin.right;
+    if (!asks[i] || reach(item.measured) + across <= room) {
+      continue;
+    }
+    items[i] = makeItem(item.node, axis, block, i, cache, undefined, Math.max(0, room - across));
   }
   return items;
 }
@@ -2028,6 +2216,9 @@ function makeItems(
  * @param cache - Measurements taken so far this pass.
  * @param room - The height a wrapping column inside it wraps against where that is
  * not the whole of `block.availableHeight` (SIG-914), which `makeItems()` works out.
+ * @param limit - The most width it may be where that is less than the room it was
+ * offered across (SIG-946), which `limitRowItems()` works out. A column hands on what
+ * its own block was held to, to an item that could use it.
  * @returns The item, unplaced and unflexed.
  */
 function makeItem(
@@ -2036,7 +2227,8 @@ function makeItem(
   block: Block,
   index: number,
   cache: MeasureCache,
-  room?: number
+  room?: number,
+  limit?: number
 ): Item {
   const style = node.style;
   // against the width, whichever axis this is: that is what CSS does, and
@@ -2091,6 +2283,17 @@ function makeItem(
   // written only where there is one: a field every item carries is 0.2 MB a frame (SIG-921)
   if (room !== undefined) {
     asked.room = room;
+  }
+  const held =
+    limit ??
+    (axis.column &&
+    block.limit !== undefined &&
+    (style.width.type === 'auto' || style.width.type === 'none') &&
+    holdsWrappingColumn(node, cache)
+      ? Math.max(0, block.limit - margin.left - margin.right)
+      : undefined);
+  if (held !== undefined) {
+    asked.limit = held;
   }
   const measured = measure(node, asked, cache);
 

@@ -753,7 +753,7 @@ the entry it belongs to.
   nothing to ask a second time, and that is nearly every child of nearly every tree --
   the second measure is paid for only where siblings really do take the room. The one
   exception is a percentage height beneath it, which is a share of the room and moves
-  with it; the skip keeps `main`'s answer there and nothing escapes. Measured on a binary
+  with it, so the skip is not taken there (SIG-947, below). Measured on a binary
   tree of columns with a fixed row at each level, asking every holder again was 650ms at
   depth ten against 29 on `main`, and asking only where it is squeezed is 66, a ratio
   that is about 2.3 and does not grow with the depth (review round 2 measured 2.1 to 2.5
@@ -769,12 +769,11 @@ the entry it belongs to.
   the other one (`should keep the column it had where the siblings leave no room at
   all`, `should not wrap against more than the parent is wide`). That comparison is
   between the widths the measure reports, and a box that declares a width reports it
-  whatever its column is, so such a box is not asked again at all (`should keep a box
-  that declares a width`); **a declared width further down is not seen**, and is a limit.
-  A row parent has the same limit from the other side: the container's width is what is
-  compared, so a column container in a row, beside a sibling that cannot give up room,
-  can now be wider than it was and push that sibling past the edge, where it used to
-  overflow below. Strictly better when the sibling can be pushed, a trade when it cannot.
+  whatever its column is, so the first version did not ask such a box again at all
+  (`should keep a box that declares a width`) and did not see a declared width further
+  down. It does now (SIG-946, below), and so does a column container in a row beside a
+  sibling that cannot give up room, which could be wider than it was and push that
+  sibling past the edge, where it used to overflow below.
 
   **What it moved (SIG-914).** Judged by the SIG-910 measure, `scripts/layout-measure.mjs`
   from its own branch and not merged into this one, against `main` over the default
@@ -799,6 +798,95 @@ the entry it belongs to.
   offered, which is the old answer. One round and not a fixed point, and the result does
   not depend on which side of a sibling the box is on (`should not depend on which side
   of its sibling it is on`).
+
+  **A declared width further down is seen, and a row holds the container to what its
+  siblings leave (SIG-946).** The review of SIG-914 said both needed a width the measure
+  can report for the content under a declared width, and that is `Reached.escape` in
+  `flex.ts`: how far what is beneath a node reaches past the width it reports. A box that
+  declares a width still reports it -- that is what makes it the width flexing starts from
+  -- and `escape` is what its content is wider than that, left out where there is none,
+  because a field every measurement carried is memory a frame (SIG-921). A parent takes
+  the largest of its children's and adds it to the width they made, so it is an upper bound
+  and never less than what is there; `reach()` is the width plus it, and what `makeItems()`
+  compares in place of the width. With that the exclusion of a box that declares a width
+  goes: it is asked again like any other, and kept where its column would be wider than
+  the container and than it was (`should keep a box that declares a width further
+  down`, `should reach through every box that declares a width on the way down`), and
+  asked and taken where the column fits inside the box it declared (`should wrap a box
+  that declares a width wide enough for its column`).
+
+  The row is the same comparison against a number it did not have. A container in a row is
+  measured at the row's whole width, because that is all the row knows before flexing, so
+  `across > block.width` held it to a width its siblings had already taken.
+  `limitRowItems()` is the column's loop with the axes swapped: an item that holds a
+  wrapping column and has neither a width nor a basis of its own, and reaches wider than
+  the row less what every other item cannot give up (`minimumMain()`, the column's rule and
+  its limits), is measured again with that as `MeasureAt.limit`, which becomes
+  `Block.limit` for its content and is what `widest()` holds the column to beside the
+  container's own width. A column hands the limit on to a child that could use it, less
+  that child's margins, and a row of one is held to what its own parent left it (`should
+  not push a sibling that cannot give up room past the row`, `should hold to what the
+  siblings leave through a column and a row on the way`, `should count the margins of
+  the container against what is left`). The cache keys on it, and `makeItem()` writes it
+  only where a row asked, so nearly every measure is the key it was.
+
+  What is left of it is the circularity again, and one thing the ticket did not ask for.
+  A sibling that holds a wrapping column is not counted, as in a column, so two such
+  containers in a row can each be offered what the other leaves out. An `escape` is a
+  bound and not the extent: a row of two boxes, one of which escapes, is reported as
+  escaping by the larger of the two, which can say a column reaches further than it does
+  and so keep the old answer where the new one would have fitted. That is the
+  conservative direction and is the cheaper, since it asks nothing more. And a wrapping
+  row is not asked, as a wrapping column is not.
+
+  **The skip is exact, because it is not taken where a percentage is beneath (SIG-947).**
+  The answer to the ticket was the second one it offers. Passing the room through as the
+  percentage base would mean the first measure is the second, since the first is what the
+  skip keeps and it is taken against the whole of the container by construction: making
+  it agree is making every holder's first measure a second one, which is the cost the
+  skip is there to avoid. So it is narrowed instead. `readsPercentHeight()` walks down once per node, stopping
+  at a height in cells because that base does not move with the room, and a holder with a
+  percentage height or limit beneath it is asked again where it fits, as it is where it does
+  not (`should ask a column again that fits where a percentage height beneath it moves with
+  the room`: four rows are one line, four tall, against the whole screen and two lines of
+  three and one, three tall, against the six its sibling leaves). The skip is pinned where it
+  is taken by counting how often the column's children are read, which is how often it is
+  measured: a screen the column fits in reads them fewer times than one that squeezes it
+  (`should not ask a column again that fits the room its siblings leave`).
+
+  **What it moved (SIG-946, SIG-947).** Judged by `scripts/layout-measure.mjs` against
+  `main` over the default 140,000 layouts: **9 differ, 3 better (20 cells fewer) and 6 worse
+  (9 cells more)**, collisions 442,594 to 442,583, a net of 11 cells. Switched off one at a
+  time, the row's limit and the percentage skip each leave the nine alone, and putting the
+  exclusion of a box that declares a width back leaves one, so eight of the nine are boxes
+  that declare a width being asked now and the fuzzer's trees hold almost none of the
+  other two: the sweep says the change does little to trees that do not hold these cases,
+  and nothing about the cases. The six worse are a cell or two each, in trees that
+  declare a width of one or ten percent around a wrapping column. Layout time over the sweep
+  was +5.1% on the run above, and +4.1% and +2.3% on two before it, on a machine others were
+  using. On the shapes SIG-914 timed, interleaved and the fastest of eight rounds: a binary
+  tree of depth ten with a fixed row at each level x0.99 to x1.08, a chain of twenty levels over a
+  forty-item column x1.08 to x1.10 where it fits and x1.03 where it is squeezed, a chain of
+  ten alternating rows and columns beside a rigid box x1.03 to x1.07, and a chain whose
+  column is under a declared width x1.20 to x1.24 -- those are asked now, so the cost is the
+  second measure and not a regression. A percentage height under every holder in a chain
+  of ten is x3.1, which is the skip not being taken, and is what the ticket chose: nothing
+  in `examples/`, the components or the theme sheet declares a percentage height. Every example's
+  suite was run with a hash of each `layoutTree()` result on `main` and on this, and
+  `dashboard`, `disk-usage`, `editor`, `cloud-shell`, `hello`, `log-browser`, `settings` and
+  `system-monitor` are identical hash for hash; `chat`, `file-manager`, `git-client` and
+  `ts-repl` differ by as much between two runs of this as between it and `main`.
+  The recordings test passes without a recording changed.
+
+  Pinned by ten tests in `a wrapping column among siblings (SIG-914)`, seven of which
+  fail on `main` and three of which guard what stays. Sabotaged one at a time: `escape`
+  never written fails the three about a declared width; putting the exclusion back fails
+  `should wrap a box that declares a width wide enough for its column`; `limitRowItems()`
+  returning at once fails the three beside a sibling that cannot give up room; the limit
+  not handed on through a column fails the nested one, as does a row of one not being held
+  to it; `widest()` ignoring the limit fails the same three as the loop does; the
+  container's margins left out of what it is held to fails the one for margins; the
+  percentage walk left out and the skip taken away fail one each.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no
