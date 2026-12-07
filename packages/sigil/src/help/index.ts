@@ -30,6 +30,7 @@ import { topicSeparator } from '../util/topic.js';
 import { terminalWidth } from '../wrap/index.js';
 import { type BuiltSection, byGroup, createSections, withoutTwins } from './sections.js';
 import { type Definition, hanging, heading, type ListOptions, section } from './template.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export {
   type Definition,
@@ -699,7 +700,7 @@ async function contributedSections(
   // calling it from inside one is an easy mistake to make and a stack overflow is
   // a poor way to find out. What a hook wanting the generated screen is looking
   // for is `Command.help`, which is handed it.
-  if (rendering.has(cmd)) {
+  if (isRendering(cmd)) {
     throw diagnostic(
       Error,
       'SIGIL_HELP_HOOK_RECURSION',
@@ -709,26 +710,65 @@ async function contributedSections(
 
   const internal = cmd[Internal];
   const sections = createSections();
-  rendering.add(cmd);
+  const frame: HookFrame = { cmd, live: true, parent: rendering.getStore() };
 
   try {
-    await hook({
-      args: internal.args,
-      cmd,
-      commands: internal.commands,
-      options: internal.options,
-      sections,
-      state,
-    });
+    await rendering.run(frame, () =>
+      hook({
+        args: internal.args,
+        cmd,
+        commands: internal.commands,
+        options: internal.options,
+        sections,
+        state,
+      })
+    );
   } finally {
-    rendering.delete(cmd);
+    frame.live = false;
   }
 
   return sections.list;
 }
 
 /**
- * The commands whose `help` hooks are running, so that one asking for the screen
- * it is building gets told rather than filling the stack.
+ * One `help` hook that is running, and the one it was started inside of.
+ *
+ * The guard is per call (SIG-915). It used to be a `WeakSet` of commands, which
+ * answers "is a hook for this command running anywhere" -- so while an async hook
+ * waited, a second, unrelated render of the same command was refused as recursion
+ * and the error blamed a hook that had done nothing. Recursion is a hook asking
+ * for the render it is part of, and that is a question about the async context the
+ * ask is made from, which a command cannot answer.
  */
-const rendering = new WeakSet<InternalCommand>();
+interface HookFrame {
+  cmd: InternalCommand;
+  /** Whether the hook has not yet settled; a frame outlives it in a context that was captured. */
+  live: boolean;
+  parent: HookFrame | undefined;
+}
+
+/**
+ * The `help` hook the running code was called from, if any. An
+ * `AsyncLocalStorage` rather than a module variable, so that a render started
+ * outside the hook while it is awaiting sees nothing, and one started from inside
+ * it -- after an `await`, from a timer or a listener the hook made -- sees it.
+ */
+const rendering = new AsyncLocalStorage<HookFrame>();
+
+/**
+ * Whether a `help` hook for the command is running in the context asking, which
+ * is a hook asking for the help it is contributing to rather than filling the
+ * stack. Across commands too: a hook that renders another command whose hook
+ * renders the first is the same loop.
+ *
+ * @param cmd - The command about to have its hook called.
+ * @returns `true` when one of its hooks is an ancestor of this call.
+ */
+function isRendering(cmd: InternalCommand): boolean {
+  for (let f = rendering.getStore(); f; f = f.parent) {
+    if (f.live && f.cmd === cmd) {
+      return true;
+    }
+  }
+  return false;
+}

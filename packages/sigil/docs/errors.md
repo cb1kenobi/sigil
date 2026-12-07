@@ -350,7 +350,7 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 
 A help hook asked for the help it was contributing to.
 
-A command's `help` hook adds sections to the screen sigil is drawing for that command. It is raised when the hook, or something it calls, asks sigil to draw the help for the same command again: the screen would need the hook's sections to be complete before the hook had finished.
+A command's `help` hook adds sections to the screen sigil is drawing for that command. It is raised when the hook, or something it calls, asks sigil to draw the help for the same command again: the screen would need the hook's sections to be complete before the hook had finished. Only a hook asking for its own render is refused: the same command's help asked for from outside the hook, including while the hook is still waiting on something, is rendered as usual.
 
 **Fix.** Do not call `resolveHelp()` from the hook. To read the generated screen, use `Command.help`, which is handed to a command that wants it.
 
