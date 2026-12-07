@@ -663,7 +663,7 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           // a stretched column is placed at the room it was given whatever it would ask
           // for, and the line it is on is as wide as the lines it packs there: asking
           // again at the wider width is the unstretched column's rule (SIG-977). Whether
-          // a stretched one should is a measure of its own -- it made 836 fewer cells
+          // a stretched one should is a measure of its own -- it made 151 fewer cells
           // collide over the corpus -- and not this rule's to take
           const result = layoutTree(
             box(

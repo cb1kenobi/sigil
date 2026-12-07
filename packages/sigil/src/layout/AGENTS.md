@@ -970,7 +970,7 @@ the entry it belongs to.
   and 12,107 more cells of leaf). The worse ones are not all a measure being right about
   a layout that overlaps: the first three shown have a percentage of the width in them,
   which is a share of the width the item is measured at, but a review found one with none.
-  A text that is narrower at the wider room lets a third item onto a line, so the second
+  A text that is shorter at the wider room lets a third item onto a line, so the second
   measure counted lines the placement did not draw -- it shared the two it was first given and
   the text was three rows again, which was pinned as the limit until SIG-982 below.
   Keeping the first answer wherever the second reports another width was tried and is
@@ -992,34 +992,56 @@ the entry it belongs to.
   at that height, **as placed**, and at the room, not at the wider width the first answer
   asked for. So the column was placed at what that said, the lines inside it were packed at
   that width, and the width of the second measure -- twelve where the first said ten -- was
-  one the placement never took. The lines the measure shared were not the lines drawn, in the
-  one place nothing had asked. `remeasureLine()` now takes the same second measure as
+  one the placement never took. `remeasureLine()` now takes the same second measure as
   `makeItem()`, at the width its own answer asks for and the height it has, under the same
   gate: a column the parent does not stretch, where that width is wider than the room and the
   item declares none. The `align-items` it needs reaches it as an argument from the five
   callers, which each have the container's style to hand.
 
-  Measured against SIG-978's head over the corpus (`layout-measure.mjs --base-ref`):
-  636 of 140,000 layouts differ, 371 better and 265 worse, **net 774 cells fewer colliding**,
-  and 213,257 more cells of leaf -- texts that now keep rows the share took -- where the
-  guards above made it worse. The worse ones are the same kind the entry above describes, a
-  percentage that is of the width the item is asked at. The allocation check read no change
-  (stress -15 KB, 12 of 21 rounds, 19 needed; monitor -17 KB, 15 of 21): the second measure is
-  still only paid for an unstretched column wider than its room, and the one object it
-  makes is the same one the first took inline. Pinned by `and the column is measured again
-  where its lines pack another way (SIG-982)` in `test/layout/row-minimum.test.ts`: the tree
-  that drew a text over what follows, and a stretched column, which is not asked again.
-  Sabotaged by taking the second measure out (fails the first) and by taking the stretch
-  check out (fails the second).
+  **It is taken only where the width it answers is one it answers again at.** One round is
+  not a fixed point, and the first version of this took the second answer as it came: in a
+  room two wide the pinned tree answers twelve, then twenty, then thirty-two, so there are no
+  lines to count at the wider width and placing it at twelve drew its texts over the box
+  beside them, where the lines it had drew over nothing. A review found it, and a box between
+  the column and its parent at 12 by 9, which had the same cause. So the column is measured
+  at the width the second measure answered and the answer is kept only if it is that width
+  again -- a third measure, and only for an unstretched column wider than its room. The
+  corpus says what it costs: 636 of 140,000 layouts differ with the second answer as it came
+  (371 better, 265 worse, net 774 cells fewer colliding), and 144 with the guard (91 better, 53
+  worse, net 371 fewer), so the guard gives up half the gain and the ratio of layouts better
+  to worse goes from 1.4 to 1.7. What it gives up is where a column's width keeps moving with
+  the room, which is no width the placement can lay it out at and count. `makeItem()`'s own
+  second measure is not guarded, since the guards tried there were worse (above).
 
-  **A stretched column asked again would be better still, and is not this rule's.** Taking
-  the stretch check out of `remeasureLine()` and nothing else is a further **836 cells fewer
-  colliding** (367 layouts differ, 231 better and 136 worse, net 51,205 more leaf), because
-  the line a stretched column sits in is then as wide as the column asks for. That is a
-  different claim from the one above -- a stretched column is placed at the room, and the
-  width it asks for is what its lines take where there is room for them, which is a line
-  size and not a placement -- so it was left, with its figure, rather than taken in a rule
-  written for the column a parent does not stretch. A ticket of its own.
+  **And its minimum stays the answer at the room.** `minCrossSize` is what a parent that
+  squeezes the column places it no narrower than, and read from the wider answer a row of
+  this column and a box beside it was squeezed to 8 wide while the column was placed at 13,
+  the box drawn over it. The width the line is counted at is the wider one and how narrow the
+  column goes is not: 140 of 140,000 differ with that (90 better, 50 worse, net 400 fewer, and
+  8,570 more cells of leaf), against the 144 above, so it is better on the corpus as well.
+
+  Measured against SIG-978's head over the corpus (`layout-measure.mjs --base-ref`), the
+  whole rule: those 140 layouts, **net 400 cells fewer colliding**. The worse ones are not
+  all a percentage of the width, as the entry above says of its own: a review shrank the
+  first sixty and four had none, among them a `max-width: 0` column that is now reported at
+  the width it is, which is the more accurate answer, over a sibling's own overflow. The
+  allocation check read no change with the guard (stress -11 KB, 15 of 21 rounds, 19
+  needed; monitor -5 KB, 12 of 21), which adds one measure to the same rare case, an
+  unstretched column wider than its room. Pinned by `and the
+  column is measured again where its lines pack another way (SIG-982)` in
+  `test/layout/row-minimum.test.ts`: the tree that drew a text over what follows, the same
+  in a room two wide, with a box between, a row squeezing it, and a stretched column, which
+  is not asked again. Sabotaged by taking the second measure out, the guard out, the minimum
+  back to the wider answer, and the stretch check out: each fails the tests it names and no
+  other.
+
+  **A stretched column asked again is a smaller gain than it looked, and is not this rule's.**
+  Taking the stretch check out of `remeasureLine()` and nothing else, over the guarded
+  version, is **151 cells fewer colliding** (124 layouts differ, 87 better and 37 worse): the
+  line a stretched column sits in is then as wide as the column asks for. That is a
+  different claim from the one above -- a stretched column is placed at the room, and what it
+  asks for is a line size and not a placement -- so it was left, with its figure, rather than
+  taken in a rule written for the column a parent does not stretch.
 
   **A wrapping column's minimum counts the rows its texts gain too (SIG-978).** The same
   defect on the other number. `minMainTotal` was its least squeezable item, which assumes
