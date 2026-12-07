@@ -210,7 +210,7 @@ args: ['<out>', '<files...>']; // fine
 
 A commands.json was malformed.
 
-A routed directory may hold a `commands.json` (or `commands.jsonc`, never both) that describes its routes by name. The message names the file and the entry. It is raised when the file is not JSON or JSONC (the syntax error is the `cause`), when it is not an object, when an entry is not an object, when `desc`, `hidden`, `default` or `alias` is the wrong kind, or when a directory holds both spellings of the file.
+A routed directory may hold a `commands.json` (or `commands.jsonc`, never both) that describes its routes by name. The message names the file and the entry. It is raised when the file is not JSON or JSONC (the syntax error is the `cause`, and the message is English even in an app that ships a translation catalog), when it is not an object, when an entry is not an object, when `desc`, `hidden`, `default` or `alias` is the wrong kind, or when a directory holds both spellings of the file.
 
 **Fix.** Make the file valid JSON or JSONC, an object keyed by route name, each entry an object with the properties the message names, and keep one of the two files.
 
