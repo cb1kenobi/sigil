@@ -1335,6 +1335,63 @@ the entry it belongs to.
   so what SIG-900 added here was the cost of asking, never the cost of an answer; a
   screen that does have one still pays for the recount, which is what it is for.
 
+- **A change to what a frame allocates is judged by two checkouts, not by a number
+  (SIG-925).** SIG-900 added 0.8 MB to every stress frame and nothing noticed until a
+  re-measure for another ticket. SIG-921 declined a ceiling for the reason that is
+  still right -- a byte figure is one machine's and one build's, and the frame's
+  allocation varies by 70 to 80 KB between runs -- and a ceiling loose enough not to
+  flake would have passed SIG-900's 0.8 MB with room to spare. So the check is a
+  **comparison**: `node packages/sigil/scripts/stress-allocation.mjs <base> [<head>]`,
+  each the root of a checkout with `packages/sigil/dist/` built, on node 26 (which
+  reports `total_allocated_bytes`; the script refuses on a node that does not).
+  **Run it for any change under `src/layout`, `src/renderer`, `src/style` or
+  `src/element`, against `main`, before saying a change costs nothing.**
+
+  It is a script run by hand and not a test, and reliability is not the whole reason: a
+  test runs in one checkout, so the only thing it could compare to is a number, which is
+  the ceiling again. Nine rounds, each a process of its own (the JIT's and the heap's
+  state from one run is what moves the next), the two checkouts taking turns within a
+  round in an order that alternates, each round the median frame of 300, and the answer
+  the median of the nine differences. The workload is the script's own
+  checkout's `examples/system-monitor/stress/` (the head, when it is run from there) run over **each checkout's** `dist/`, by
+  `module.registerHooks()` sending `@ttylabs/sigil` to the checkout being measured, so a
+  change to the workload is not mistaken for one to the engine and an older base needs
+  no `examples/` of its own. `--workload monitor` runs the example itself.
+
+  **The threshold is 60 KB, and it is a measurement.** Twenty-two comparisons of
+  one commit built twice (nine rounds each, on a loaded machine) gave a median difference
+  of -42 to +38 KB with a standard deviation of 18 KB, so 60 KB is more than three of them
+  (the last four, from the review, included the -42).
+  The check also asks for the head to be on the same side of the base in 8 rounds of 9.
+  That rule alone did not do it: at a threshold of 30 KB one of the first eight
+  comparisons came out "changed" (+38 KB, 8 of 9 rounds), which is what moved the
+  threshold. What it cannot see is smaller than that. SIG-921's last 50 KB is at its
+  edge, and `--rounds 21` is the way to look closer (about 11 KB of standard deviation
+  by the same arithmetic, which is not measured). It prints and exits 0: it reads a
+  difference, it does not gate one.
+
+  It can fail, which is the claim worth checking. `e0cbbd5b` against `e25baa74`
+  (SIG-900, #869) gave +719 to +767 KB with every round on its side, where the PR
+  bodies had 0.76 to 0.8 MB by hand, and none of the twenty-two medians of `4deaf5ed` against a
+  second build of itself reaches 60 KB. **The threshold is for the defaults**: below 9 rounds
+  or 300 frames the sign rule is vacuous and the same commit read as changed (-253 KB over two
+  rounds of 60 frames), so the script prints a note when either is lowered.
+
+- **One facts record per node instead of three `WeakMap`s was measured and not taken
+  (SIG-924).** A pass makes three: the list of what a node was asked, and what
+  `readsHeight()` and `holdsWrappingColumn()` settled, the last two only for a node with
+  children. The change was one `WeakMap<LayoutNode, Facts>` with `measured`, `reads` and
+  `holds` on the record, so a container's three entries are one. Judged with the check
+  above, fifteen rounds against `4deaf5ed` (SIG-921's head): 8.331 MB (8.290 to 8.394)
+  at the base and 8.343 MB (8.291 to 8.437) with it, a median difference of **+23 KB**
+  with 9 of 15 rounds on its side, so no change beyond the 60 KB the check can see, and
+  if anything the wrong way. The likely reason is that the entries saved are only the
+  containers' two, and every node that was measured and has no children (most of the
+  tree) now pays for a record around its list that it did not have. Nothing was
+  compared for layout, since the code did not stay, and no other variant was tried: one that keeps `measured`
+  as it is and folds the two booleans into one number is not excluded, only expected to
+  be smaller still. The code is as SIG-921 left it.
+
 - **A flex factor that sums to less than one hands out that fraction of the free
   space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone
   child of a twenty-wide row is ten, as CSS §9.7 has it, where the engine gave it
