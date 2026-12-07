@@ -310,6 +310,11 @@ interface Item {
  */
 interface Block {
   /**
+   * The container's `align-items`, which is what says whether a column's child is placed at
+   * the width the column has or at the width it asks for (SIG-977).
+   */
+  alignItems: Style['alignItems'];
+  /**
    * The height a child that wraps against one may wrap at: the content height
    * where this block's height is settled, or the room the block was offered where it
    * has none of its own (SIG-900), and `undefined` where neither is known.
@@ -996,6 +1001,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // room every child has and, when this node's own width is settled, the base their
   // percentages resolve against
   const block: Block = {
+    alignItems: style.alignItems,
     availableHeight: wrapHeight === undefined ? undefined : Math.max(0, wrapHeight - vertical),
     containing: childContaining,
     definite: settled,
@@ -1846,6 +1852,7 @@ function layoutChildren(
   // is the one these children will be placed in, so a percentage on one of them
   // resolves against it and the widths handed out are the widths they get
   const block: Block = {
+    alignItems: style.alignItems,
     availableHeight: content.height,
     containing: content.width,
     definite: true,
@@ -2532,7 +2539,25 @@ function makeItem(
   if (limit !== undefined) {
     asked.limit = limit;
   }
-  const measured = measure(node, asked, cache);
+  let measured = measure(node, asked, cache);
+
+  // a column that does not stretch its child places it at the width it asked for, which
+  // is wider than the room where its lines did not fit, and the lines then fit: the share
+  // the measure took to count the rows its texts gain is not one the placement takes
+  // (SIG-977). So the child is measured again at the width it will be placed at, which is
+  // what the placement does. Only where a wrapping column is beneath it, because that is
+  // the one measure that answers differently for the room it is given and the width it
+  // asks for -- and only where it asked for more than the room, which is where the two
+  // part. A declared width is the width it is placed at, and the measure was taken there.
+  if (
+    axis.column &&
+    measured.width > roomAcross &&
+    !crossDeclared(style.width) &&
+    (style.alignSelf === 'auto' ? block.alignItems : style.alignSelf) !== 'stretch' &&
+    holdsWrappingColumn(node, cache)
+  ) {
+    measured = measure(node, { ...asked, available: measured.width }, cache);
+  }
 
   const declaredMain = outerSize(
     style,
@@ -3270,6 +3295,10 @@ function heldAtOwnCross(
 
 /** Whether an item's cross size was asked for rather than derived. */
 function crossIsDeclared(item: Item, axis: Axis): boolean {
-  const length = axis.column ? item.style.width : item.style.height;
+  return crossDeclared(axis.column ? item.style.width : item.style.height);
+}
+
+/** Whether a length is a declaration rather than `auto`. */
+function crossDeclared(length: Style['width']): boolean {
   return length.type !== 'auto' && length.type !== 'none';
 }

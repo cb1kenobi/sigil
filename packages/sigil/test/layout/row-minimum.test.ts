@@ -509,26 +509,70 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       ]);
     });
 
-    it('should leave a row too many where the column is not stretched to the room it measured at', () => {
-      // the limit: the measure shares the lines at the room it was offered, and a parent
-      // that does not stretch the column places it at the width it asked for, where the
-      // lines fit and no text wraps -- so it is a row taller than its content, which
-      // holds the space and draws over nothing
-      const result = layoutTree(
-        box(
-          { 'align-items': 'flex-start', 'flex-direction': 'column' },
-          column(),
-          box({ height: '1', 'flex-shrink': '0', width: '9' })
-        ),
-        { height: 12, width: 7 }
-      );
+    describe('and is not stretched by its parent (SIG-977)', () => {
+      // a parent that does not stretch the column places it at the width it asks for,
+      // where the lines fit and no text wraps, so it is as tall as the lines at the
+      // room it was offered and not a row more: the measure takes the share only where
+      // the column is placed at the room
+      const unstretched = (declarations = {}, own = {}) =>
+        layoutTree(
+          box(
+            { 'flex-direction': 'column', ...declarations },
+            column(own),
+            box({ height: '1', 'flex-shrink': '0', width: '9' })
+          ),
+          { height: 12, width: 7 }
+        );
 
-      expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
-        [0, 4],
-        [4, 1],
-      ]);
-      expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([6, 1, 1, 6]);
-      expect(tally(result, engine).collisions).toBe(0);
+      for (const align of ['flex-start', 'center', 'flex-end']) {
+        it(`should be no taller than its content where the parent says align-items: ${align}`, () => {
+          const result = unstretched({ 'align-items': align });
+
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 3],
+            [3, 1],
+          ]);
+          expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([
+            6, 1, 1, 6,
+          ]);
+          expect(tally(result, engine).collisions).toBe(0);
+        });
+      }
+
+      it('should be no taller than its content where it says align-self: flex-start of its own', () => {
+        const result = unstretched({}, { 'align-self': 'flex-start' });
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 3],
+          [3, 1],
+        ]);
+      });
+
+      it('should still be as tall as the rows its texts gain where align-self: stretch overrides the parent', () => {
+        const result = unstretched({ 'align-items': 'flex-start' }, { 'align-self': 'stretch' });
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 4],
+          [4, 1],
+        ]);
+        expect(tally(result, engine).collisions).toBe(0);
+      });
+
+      it('should be no taller than its content where a box between the two is not stretched', () => {
+        const result = layoutTree(
+          box(
+            { 'align-items': 'flex-start', 'flex-direction': 'column' },
+            box({ 'flex-direction': 'column' }, column()),
+            box({ height: '1', 'flex-shrink': '0', width: '9' })
+          ),
+          { height: 12, width: 7 }
+        );
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 3],
+          [3, 1],
+        ]);
+      });
     });
   });
 

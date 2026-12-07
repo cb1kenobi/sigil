@@ -941,21 +941,33 @@ the entry it belongs to.
   corpus sweep changed the collisions of 4 of 140,000 layouts (2 better by 26 cells, 2
   worse by 6; more change in what they draw), so the fuzzer hardly reaches it and the
   test is the evidence, as it is for the hold to the room, which only the fuzzer sees.
-  Two limits stay and are not fixed here. A column's **minimum** height (`minMainTotal`) is still its least
-  squeezable item at the width it was measured at, so a parent that squeezes the
-  column below the grown rows still overflows it. And the share is taken at the room the
-  measure was offered, so a parent that places the column at a different width than it
-  offered has a measure for another share. The common case is a column parent that does
-  not stretch it (`align-items: flex-start` or `center`): the measure cannot know, it
-  reports the width before the share and the height after it, and the column is placed
-  at its wide width where the lines fit and no text wraps, so it is **a row taller than
-  its content** where the base was right -- a blank row that holds the space and draws
-  over nothing, against the overflow the stretched case had. The stretched column is the
-  default, which is why it is the one the measure answers for; the other is pinned as the
-  limit by `should leave a row too many`. A row parent is not affected, since it asks the
-  column again at the width it places it at. Pinned by `a wrapping column is as tall as
-  the rows its texts gain at their share (SIG-975)` in `test/layout/row-minimum.test.ts`,
-  of whose tests only the first fails with the measure as it was.
+  Pinned by `a wrapping column is as tall as the rows its texts gain at their share (SIG-975)`
+  in `test/layout/row-minimum.test.ts`, of whose tests only the first fails with the measure as
+  it was. A row parent is not affected, since it asks the column again at the width it places
+  it at. One limit stays and is not fixed here: a column's **minimum** height (`minMainTotal`)
+  is still its least squeezable item at the width it was measured at, so a parent that squeezes
+  the column below the grown rows still overflows it.
+
+  **The share is taken only where the column is placed at the room it was measured at
+  (SIG-977).** A parent that does not stretch a column -- its `align-items`, or the child's own
+  `align-self`, is anything but `stretch` -- places it at the width it asks for, which is the
+  sum of its lines and wider than the room where they did not fit. There they fit, no text
+  wraps and none gains a row, so the rows the measure counted at the room were a row more than
+  were drawn: a blank row that held space and drew over nothing, pinned as the limit by
+  `should leave a row too many` until it was fixed. The measure cannot tell the two cases
+  apart, because nothing in `MeasureAt` says which it is in, and it still cannot. What
+  changed is the caller: `makeItem()` measures a column's child **again, at the width it
+  asked for,** where that is wider than the room, the parent does not stretch it, it declares
+  no width and a wrapping column is somewhere beneath it. That is the width the placement
+  gives it, so the answer is the placement's rather than a guess at it -- and it holds through
+  a box between the two, which a flag on `MeasureAt` read by the column alone would not, since
+  the box is placed at its own width and the column inside is stretched to that. `Block`
+  carries the container's `align-items` for it; `MeasureAt` is unchanged, because a field on it
+  is part of the cache key and of every object the measure makes (SIG-921). The second measure
+  is paid only for a wide item held by a parent that does not stretch it, which is an overflow
+  rather than a layout most frames have. A wrapping **row** is not in this: it is counted at
+  the room and placed at the width it asked for by the same arithmetic, and the row test
+  under SIG-961 below still pins it.
 
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that
