@@ -266,7 +266,11 @@ describe('a crash, from source and built', () => {
   ])(
     'should fail with its own message when a command dies before its listener, %s',
     async (_kind, file) => {
-      const ran = await spawnNode(file, app, ['effect-early'], { LISTENER: '1' });
+      // a wait longer than the test's own timeout, so that only the exit code can end it in time
+      const ran = await spawnNode(file, app, ['effect-early'], {
+        LISTENER: '1',
+        LISTENER_WAIT: '25000',
+      });
 
       expect(ran.stderr).toBe('Error: No project called "demo"\n');
       expect(ran.code).toBe(3);

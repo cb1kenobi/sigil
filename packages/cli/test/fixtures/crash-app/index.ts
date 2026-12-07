@@ -23,7 +23,7 @@ if (process.env.LISTENER) {
   // kill, and the test would fail on the timeout instead of on what the command said. `main()`
   // sets the exit code of a failure, and the deadline is for a command that returned without
   // one and without a listener: either way the poll stops and the process ends on its own.
-  const deadline = Date.now() + Number(process.env.LISTENER_WAIT ?? 5000);
+  const deadline = Date.now() + (Number(process.env.LISTENER_WAIT) || 5000);
   const poll = setInterval(() => {
     if (emitter.listenerCount('data') > 0) {
       clearInterval(poll);
