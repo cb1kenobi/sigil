@@ -921,6 +921,32 @@ the entry it belongs to.
   the column was given, so a text that grew can leave a line taller than the room: that is
   `MeasureAt.containing`'s limit and SIG-961's, and stays.
 
+  **The measure counts those rows too (SIG-975).** The placement gave a text that wraps
+  narrower at its share the rows it needs and the measure reported the column's height at
+  the room it was offered, so the parent sized the column for fewer rows than were drawn
+  and the text overflowed downward over what followed. The wrapped-column branch of
+  `measureUncached()` now runs `shareCross()` itself, over the lines it has just flexed
+  and measured, at the room it was offered (`inner`, `settled`): the same function, so the
+  two cannot come to disagree about a share, and `definite` is the one thing it was given
+  to say whether a percentage resolves. What a line asks for is its `asked` plus what its
+  items' main sizes grew by, held to the room and no lower than its floor, as it was --
+  so a line that was already squeezed to the room gains nothing, which is the limit above
+  and not a new one. The **width** it reports is the sum before the share, because that is
+  what the column asks for and the parent decides what it is given: the share narrows
+  lines in a measure only to count the rows. The cost is one array of sizes and one of
+  what flexing gave, per measured wrapping column of several lines, and a box for the
+  content when the lines do not fit; the allocation check read +38 KB for the stress
+  workload (17 of 21 rounds, under the 19 needed) and -5 KB for the monitor, and the
+  corpus sweep moved 4 of 140,000 layouts (2 better by 26 cells, 2 worse by 6), so the
+  fuzzer hardly reaches it and the test is the evidence. Two limits stay and are not
+  fixed here. A column's **minimum** height (`minMainTotal`) is still its least
+  squeezable item at the width it was measured at, so a parent that squeezes the
+  column below the grown rows still overflows it. And the share is taken at the room the
+  measure was offered, so a parent that places the column at a different width than it
+  offered, as a row that flexes it does, has a measure for another share. Pinned by
+  `a wrapping column is as tall as the rows its texts gain at their share (SIG-975)` in
+  `test/layout/row-minimum.test.ts`, which fails with the measure as it was.
+
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that
   was the limit's test), the rows it gains, the proportional share twice, a held box beside

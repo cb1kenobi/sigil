@@ -464,6 +464,59 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
     });
   });
 
+  describe('a wrapping column is as tall as the rows its texts gain at their share (SIG-975)', () => {
+    // two lines of a text one row tall beside a box two rows tall, in a room four rows
+    // high: three rows a line, and a text that wraps to two where its line is given a
+    // share is four
+    const column = (declarations = {}) =>
+      box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', 'max-height': '4', ...declarations },
+        text('a b cc'),
+        box({ height: '2', width: '1' }),
+        box({ height: '2', width: '1' }),
+        text('a b cc')
+      );
+
+    /** The column above a box that cannot shrink, in a room `width` wide. */
+    function above(wrapping: ReturnType<typeof box>, width: number) {
+      const result = layoutTree(
+        box(
+          { 'flex-direction': 'column' },
+          wrapping,
+          box({ height: '1', 'flex-shrink': '0', width: '9' })
+        ),
+        { height: 12, width }
+      );
+      return { collisions: tally(result, engine).collisions, result };
+    }
+
+    it('should be as tall as the rows the placement draws, so what follows is not drawn over', () => {
+      const { collisions, result } = above(column(), 7);
+
+      expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+        [0, 4],
+        [4, 1],
+      ]);
+      expect(collisions).toBe(0);
+    });
+
+    it('should be as tall as it was where the lines fit the room', () => {
+      const { result } = above(column(), 20);
+
+      expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+        [0, 3],
+        [3, 1],
+      ]);
+    });
+
+    it('should be no taller than the room it wraps against, which a grown text can still pass', () => {
+      // the limit SIG-961 records: the lines are the ones packed at the room
+      const { result } = above(column({ 'max-height': '3' }), 7);
+
+      expect(result.children[0]?.box.height).toBe(3);
+    });
+  });
+
   it('should leave the lines to a min-width: 0 of its own, which is how a column opts in to giving them up', () => {
     expect(within(wrapped(2, { 'min-width': '0' }), 6).lefts[0]).toEqual([0, 3]);
   });

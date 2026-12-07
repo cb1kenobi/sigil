@@ -1273,14 +1273,13 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // item taller than the room is not that tall once placed, because flexing
       // takes it back to the room as far as it can give -- so a line is what it
       // asks for, held to the room, and no lower than its own floor
-      mainTotal = 0;
+      // what each line asks for, which is added to below where its texts wrap taller at the
+      // share of the width their line is given (SIG-975)
+      const asked: number[] = [];
       for (const line of lines) {
-        const asked =
+        asked.push(
           line.reduce((sum, item) => sum + hypotheticalMain(item, axis), 0) +
-          gapMain * (line.length - 1);
-        mainTotal = Math.max(
-          mainTotal,
-          Math.max(minimumTotal(line, gapMain, axis), Math.min(asked, room))
+            gapMain * (line.length - 1)
         );
       }
 
@@ -1296,12 +1295,17 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // each line is as wide as its widest item, and the lines sit side by side
       crossMax = crossGap * (lines.length - 1);
       minCrossMax = crossMax;
+      const sizes: number[] = [];
+      const flexed: number[] = [];
       for (const line of lines) {
         // each line is a flex of its own, as it is in the placement, and what an item
         // on it is as wide as depends on the height that gave it
         resolveFlexible(line, room, gapMain, axis);
         remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
-        crossMax += largest(line, axis, outerCross);
+        const widest = largest(line, axis, outerCross);
+        crossMax += widest;
+        sizes.push(widest);
+        flexed.push(line.reduce((sum, item) => sum + item.mainSize, 0));
         // held at the width it takes where it is squeezed as far as it goes, which is
         // how a wrapping row's several lines are held at their heights (SIG-959)
         minCrossMax += narrowestLine(
@@ -1312,6 +1316,34 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
           block.availableHeight,
           settled,
           cache
+        );
+      }
+
+      // lines that do not fit the width are each given a share of it in the placement, so
+      // a text on one wraps narrower there and needs the rows it gains: the column is as
+      // tall as the lines it will draw, where it was as tall as the lines at the room it
+      // was offered (SIG-975). What it reports as a width is the room it asked for and
+      // stays, as the lines' own minimum is counted at their narrowest above
+      shareCross(
+        lines,
+        sizes,
+        crossGap * (lines.length - 1),
+        axis,
+        style.alignItems,
+        { height: room, width: inner, x: 0, y: 0 },
+        cache,
+        settled
+      );
+      mainTotal = 0;
+      for (const [index, line] of lines.entries()) {
+        const grown =
+          line.reduce((sum, item) => sum + item.mainSize, 0) - (flexed[index] as number);
+        mainTotal = Math.max(
+          mainTotal,
+          Math.max(
+            minimumTotal(line, gapMain, axis),
+            Math.min((asked[index] as number) + grown, room)
+          )
         );
       }
     } else if (style.flexBasis.type === 'auto' || style.flexBasis.type === 'none') {
@@ -2122,6 +2154,8 @@ function narrowestLine(
  * @param containerAlign - The container's `align-items`.
  * @param content - The container's content box.
  * @param cache - The measurements taken so far.
+ * @param definite - Whether the width is the one the column will be placed at, which is so in
+ *   the placement and is what `MeasureAt.definite` says where the measure asks (SIG-975).
  */
 function shareCross(
   lines: Item[][],
@@ -2130,7 +2164,8 @@ function shareCross(
   axis: Axis,
   containerAlign: Style['alignItems'],
   content: Box,
-  cache: MeasureCache
+  cache: MeasureCache,
+  definite = true
 ): void {
   let used = gaps;
   for (const size of sizes) {
@@ -2140,6 +2175,8 @@ function shareCross(
   if (over <= 0) {
     return;
   }
+  // a percentage resolves against the column's width only where that is the one it is placed at
+  const containing = definite ? content.width : undefined;
 
   const slack: number[] = [];
   let capacity = 0;
@@ -2148,9 +2185,9 @@ function shareCross(
       line,
       axis,
       containerAlign,
-      content.width,
+      containing,
       content.height,
-      true,
+      definite,
       cache
     );
     // a declared width is placed at what it resolves to against the column's width as
@@ -2182,9 +2219,9 @@ function shareCross(
         item.node,
         {
           available: Math.max(0, sizes[index] - item.margin.left - item.margin.right),
-          containing: content.width,
+          containing,
           crossWidth: true,
-          definite: true,
+          definite,
           height: content.height,
         },
         cache
