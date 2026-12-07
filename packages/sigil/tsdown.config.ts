@@ -1,7 +1,9 @@
 // `.ts` and not `.js`, because tsdown loads this file with node's own import and
 // node does not map a `.js` specifier to its `.ts` source. The package's tsconfig
 // does not allow that spelling and deliberately -- `allowImportingTsExtensions`
-// is `packages/cli`'s alone -- so the one import that needs it says so here
+// is `packages/cli`'s alone -- so the one import that needs it says so here. This
+// file is in the package's tsconfig (SIG-958), so the directive is checked: it
+// fails the type-check if the error it expects ever goes away
 // @ts-expect-error TS5097
 import { COMPONENT_NAMES } from './src/renderer/component-names.ts';
 import { readFileSync } from 'node:fs';
