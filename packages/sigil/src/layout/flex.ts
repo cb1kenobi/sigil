@@ -245,8 +245,10 @@ function relativeOffset(
  * column of eight lines inside a `width: 4` is sixteen wide and the box says four.
  * `escape` is the difference, and is left out where there is none, which is nearly
  * everywhere -- a field every measurement carried is memory a frame (SIG-921). It
- * is an upper bound and not a sum: a parent takes the largest of its children's,
- * which can be more than the content reaches and is never less.
+ * is an estimate and not a sum: a parent takes the largest of its children's, which
+ * can be more than the content reaches, and it reads content as starting at the
+ * start edge, so a box that aligns its content to the end can reach further than it
+ * says.
  */
 interface Reached extends Measurement {
   escape?: number;
@@ -999,9 +1001,9 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     height: undefined,
     width: inner,
   };
-  // a node that declares a width is that wide whatever it is told, so what a parent
-  // would hold its content to is no business of its content's
-  if (at.limit !== undefined && declaredWidth === undefined) {
+  // only an item of a row that has no width of its own is handed one, so there is no
+  // declaration for it to disagree with
+  if (at.limit !== undefined) {
     block.limit = Math.max(0, at.limit - horizontal);
   }
 
@@ -1347,7 +1349,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // how far the content reaches past what this reports (SIG-946): what the width it
   // declared hides, and whatever a child's own declaration hid from it. The largest
   // of the children's is added to the width they made, which is where the furthest
-  // of them can be, so it is never less than what is there
+  // of them can be where they start at the start edge
   let reach = 0;
   for (const item of items) {
     reach = Math.max(reach, item.measured.escape ?? 0);
@@ -2037,14 +2039,15 @@ function outerMinCross(item: Item, axis: Axis): number {
  * Three cases keep the first measure. The child already fits: measured as lines no
  * taller than the room it would get, wrapping against less room breaks it where it
  * already broke -- unless something beneath it has a percentage height, which is a
- * share of the room and moves with it -- so there is nothing to ask again, and that is
- * most children of most trees: the second measure is paid for only where the siblings
- * really do squeeze it. The answer is wider than the container and than the first was:
- * a room the siblings have used up, or nearly, wraps a column into one line per item
- * and draws it across and out of its parent, where the first measure overflowed
- * downwards and a scroll box scrolls that. And the child declares a width, which hides
- * how wide its column is from that comparison: it is measured as the width it
- * declared, so the guard above could not see an escape inside it.
+ * share of the room and moves with it (SIG-947) -- so there is nothing to ask again,
+ * and that is most children of most trees: the second measure is paid for only where
+ * the siblings really do squeeze it. The answer is wider than the container and than
+ * the first was: a room the siblings have used up, or nearly, wraps a column into one
+ * line per item and draws it across and out of its parent, where the first measure
+ * overflowed downwards and a scroll box scrolls that -- counted through every box
+ * that declares a width on the way down, which report that width and not their
+ * content's (SIG-946). And the column escapes a box that declared a width by more than
+ * the first answer did, which the container being wide enough does not excuse.
  *
  * One round, from the first measure, so the answer does not depend on the order the
  * children are in.
@@ -2116,6 +2119,11 @@ function makeItems(
     if (wide + margin.left + margin.right > bound && wide > reach(item.measured)) {
       continue;
     }
+    // and a box that declared its width is not escaped by more than it was: the
+    // container is wide enough for the column and the box around it is not
+    if ((narrower.measured.escape ?? 0) > (item.measured.escape ?? 0)) {
+      continue;
+    }
     items[i] = narrower;
   }
   return items;
@@ -2162,9 +2170,7 @@ function limitRowItems(
   gap: number,
   cache: MeasureCache
 ): Item[] {
-  // a row of one has no sibling to leave room, and is still held to the width its own
-  // parent left it
-  if (items.length < 2 && block.limit === undefined) {
+  if (items.length < 2) {
     return items;
   }
   const asks = items.map((item) => {
@@ -2179,13 +2185,15 @@ function limitRowItems(
     return items;
   }
 
-  const bound = widest(block);
+  // the row's own width and not a limit it was handed: an item asked again hands
+  // nothing on, so the limit is one level deep and a chain of rows is not asked at
+  // every level for every limit above it
   let taken = gap * (items.length - 1);
   for (const [i, item] of items.entries()) {
     taken += asks[i] ? 0 : minimumMain(item, axis);
   }
-  const room = Math.max(0, bound - taken);
-  if (room >= bound && block.limit === undefined) {
+  const room = Math.max(0, block.width - taken);
+  if (room >= block.width) {
     return items;
   }
 
@@ -2217,8 +2225,7 @@ function limitRowItems(
  * @param room - The height a wrapping column inside it wraps against where that is
  * not the whole of `block.availableHeight` (SIG-914), which `makeItems()` works out.
  * @param limit - The most width it may be where that is less than the room it was
- * offered across (SIG-946), which `limitRowItems()` works out. A column hands on what
- * its own block was held to, to an item that could use it.
+ * offered across (SIG-946), which `limitRowItems()` works out.
  * @returns The item, unplaced and unflexed.
  */
 function makeItem(
@@ -2284,16 +2291,8 @@ function makeItem(
   if (room !== undefined) {
     asked.room = room;
   }
-  const held =
-    limit ??
-    (axis.column &&
-    block.limit !== undefined &&
-    (style.width.type === 'auto' || style.width.type === 'none') &&
-    holdsWrappingColumn(node, cache)
-      ? Math.max(0, block.limit - margin.left - margin.right)
-      : undefined);
-  if (held !== undefined) {
-    asked.limit = held;
+  if (limit !== undefined) {
+    asked.limit = limit;
   }
   const measured = measure(node, asked, cache);
 
