@@ -1814,6 +1814,24 @@ after the signals' and the renderer's, and a section each at the end of
   the other rule and does refuse a space (`SIGIL_COMMAND_NAME_INVALID`), for the
   reason a command's name is not a list. It is pinned so it is not reopened. See
   `test/parser/diagnostics.test.ts`.
+- **`hooks: []` and a `subcommandLoaded` that is not a function (SIG-916).**
+  Both are `SIGIL_DECLARATION_TYPE`. An array is an object, so it got past
+  SIG-909's check, and none of its entries is a hook -- every hook is one
+  function, so an array is never what an author meant and `hooks: []` was
+  ignored as `hooks: 5` had been. The refusal is the same sentence, `Expected
+  command hooks to be an object of hook names and callbacks`, and the schema's
+  own check in `parse()` takes the array too: it had the same hole, since
+  `Object.entries([])` has nothing to refuse. A **non-empty** array is refused
+  alike, which is the shape a leftover list from before hooks were one function
+  would take; the repository held none (searched `examples/`, `demos/`,
+  `website/`, the docs and both packages' tests for `hooks: [`). `subcommandLoaded`
+  joined the list of hooks `initCommand()` checks by name, which had left it
+  out on the ground that it changed when a different hook's declaration was
+  refused; the schema was never affected, since `parse()` walks every name in
+  `schema.hooks`. So a command's `subcommandLoaded: 'nope'` is refused (and a falsy one, `null`
+  or `false`, as the other five hooks' are -- only `undefined` is "not declared") where the
+  schema is built and not with a bare `hook is not a function` the first time a
+  subcommand loads. See `test/parser/diagnostics.test.ts`.
 - **What SIG-903 left, coded by SIG-908.** Three codes are new and the rest reuse
   one. `SIGIL_OUTPUT_NO_DATA` is a command that declares `format` and returned
   nothing, `SIGIL_OUTPUT_LOSSY` is the built-in `json` refusing a value it would
