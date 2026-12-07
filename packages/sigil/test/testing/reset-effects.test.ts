@@ -63,15 +63,61 @@ describe('resetEffects()', () => {
     expect(resetEffects()).toBe(1);
   });
 
-  it('should leave an effect made after it alone', async () => {
-    resetEffects();
+  it('should leave an effect a cleanup made in the set, for the next reset to find', async () => {
     const n = new State(0);
     const seen: number[] = [];
-    effect(() => void seen.push(n.get()));
+    effect(() => () => {
+      effect(() => void seen.push(n.get()));
+    });
+
+    expect(resetEffects()).toBe(1);
+    expect(resetEffects()).toBe(1);
+
     n.set(1);
     await settle();
+    expect(seen).toEqual([0]);
+  });
 
-    expect(seen).toEqual([0, 1]);
+  it('should not count an effect whose first run threw, which nothing holds', () => {
+    expect(() =>
+      effect(() => {
+        throw new Error('first run');
+      })
+    ).toThrow('first run');
+
+    expect(resetEffects()).toBe(0);
+  });
+
+  it('should count an effect whose first run threw when its adopter holds the stop', () => {
+    let held: (() => void) | undefined;
+    expect(() =>
+      effect(
+        () => {
+          throw new Error('first run');
+        },
+        { adopt: (stop) => void (held = stop) }
+      )
+    ).toThrow('first run');
+
+    expect(resetEffects()).toBe(1);
+    held?.();
+    expect(resetEffects()).toBe(0);
+  });
+
+  it("should not count an effect made inside another scope's effect, which goes with its parent", async () => {
+    const scope = createEffects();
+    const n = new State(0);
+    const seen: number[] = [];
+    const stop = scope.effect(() => {
+      n.get();
+      effect(() => void seen.push(n.get()));
+    });
+
+    expect(resetEffects()).toBe(0);
+    stop();
+    n.set(1);
+    await settle();
+    expect(seen).toEqual([0]);
   });
 
   it("should not touch a scope made with createEffects(), which is its caller's", async () => {

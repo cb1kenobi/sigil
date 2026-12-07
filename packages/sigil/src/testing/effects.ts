@@ -14,8 +14,10 @@ import { resetDefaultEffects } from '../signals/effect.js';
  * written to a stream, since a test may be capturing them.
  *
  * - Last made is stopped first, and each goes through its own disposer, so its
- *   cleanup runs. A cleanup that throws does not stop the rest: they are all stopped,
- *   and an `AggregateError` of what was thrown follows.
+ *   cleanup runs. A cleanup that throws does not stop the other effects: they are all
+ *   stopped, and an `AggregateError` of what was thrown follows. (A throw from a
+ *   cleanup of an effect made inside another's body ends that effect's teardown there,
+ *   as its own stop function does, and what is left under it keeps running.)
  * - A scope that gave up on a cycle, or on a chain of flushes, settles once its
  *   effects are gone. The scheduler and the error handler are not touched; put those
  *   back with `setScheduler()` and `setErrorHandler()`, which return what they replaced.

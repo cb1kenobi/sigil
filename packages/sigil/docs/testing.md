@@ -912,12 +912,13 @@ it('stops an effect that kept no handle', async () => {
   it was not meant to, naming that test, where the stray effect would otherwise
   surface in the next one. Nothing is written to a stream, because your test may be
   capturing it.
-- **Only the default scope, and only effects with nothing around them.** A scope
-  made with `createEffects()` is yours to stop. An effect made inside another
-  effect's body stops with it and is not counted.
+- **Only the default scope, and only effects not made inside another effect's
+  body.** A scope made with `createEffects()` is yours to stop. An effect made
+  inside another effect's body stops with it and is not counted. One a component
+  holds for as long as it is mounted is counted: nothing else was going to stop it.
 - **Each effect is stopped the way its own stop function stops it**, last made
-  first, so its cleanup runs. If a cleanup throws, the rest are still stopped and
-  an `AggregateError` of what was thrown follows.
+  first, so its cleanup runs. If a cleanup throws, the other effects are still
+  stopped and an `AggregateError` of what was thrown follows.
 - **It does not touch the scheduler or the error handler.** `setScheduler()` and
   `setErrorHandler()` return what they replaced, which is how to put them back.
 

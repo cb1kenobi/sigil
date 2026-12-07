@@ -896,12 +896,15 @@ export function createEffects(): Effects {
    * are gone and there is nothing to un-stall by hand. Safe from inside a flush: a
    * disposed effect that is still in the drain's snapshot does not run again, which is
    * the guard a disposal made by an error handler already relies on. One pass over what
-   * was there when it started: an effect a cleanup makes while it runs is left to the
-   * caller, as an effect made after the reset would be.
+   * was there when it started: an effect a cleanup makes while it runs stays in the set,
+   * so the next reset finds it (called from inside an effect body it is that body's child
+   * and goes when the body ends).
    *
-   * @returns How many effects were disposed.
-   * @throws An `AggregateError` of what the cleanups threw, after every one has been
-   * disposed and the scope is clear.
+   * @returns How many top-level effects were disposed.
+   * @throws An `AggregateError` of what the cleanups threw, after every top-level effect
+   * has been disposed. A cleanup that throws inside an effect's own children ends that
+   * effect's teardown there, as its own stop function does, so what is left under it
+   * keeps running; the guarantee is for the top level.
    */
   function reset(): number {
     const stops = [...roots].reverse();
@@ -913,13 +916,9 @@ export function createEffects(): Effects {
         errors.push(error);
       }
     }
-    roots.clear();
     lastSlot = undefined;
     if (errors.length > 0) {
-      throw new AggregateError(
-        errors,
-        `${errors.length} of ${stops.length} effects would not stop`
-      );
+      throw new AggregateError(errors, `${errors.length} cleanups threw while stopping effects`);
     }
     return stops.length;
   }
