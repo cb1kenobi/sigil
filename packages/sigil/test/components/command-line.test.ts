@@ -101,6 +101,25 @@ async function settle(): Promise<void> {
 }
 
 describe('commandLine()', () => {
+  it('should leave a hooks main() refuses for it to refuse when a line runs, and not copy it into {}', async () => {
+    // opened over a schema that is fine, then changed: the tree is built once and
+    // each line is a fresh `main()`, so this is where the value capture sees it.
+    // A spread turns `5` and `[]` into `{}`, and the line ran (SIG-949)
+    for (const hooks of [5, [], new Map()]) {
+      const schema = app();
+      const line = await commandLine({ schema });
+      (schema as { hooks?: unknown }).hooks = hooks;
+      const stderr: string[] = [];
+
+      await line.run('deploy dev', { stderr: { write: (text: string) => void stderr.push(text) } });
+
+      expect(ran).toEqual([]);
+      expect(stderr.join('')).toContain('Expected hooks to be a plain object');
+      line.dispose();
+      process.exitCode = undefined;
+    }
+  });
+
   it("should complete for a Repl() placed in a layout of the app's own", async () => {
     const line = await commandLine({ schema: app() });
     const term = createTestTerminal({ columns: 40, rows: 10 });
