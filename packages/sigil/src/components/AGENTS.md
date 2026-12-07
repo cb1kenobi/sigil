@@ -19078,6 +19078,24 @@ is where a schema meets it.
   `STALE_LOCK` and not the margin to watch. The trim's worst case, 93 ms, is three percent of it.
   One run of each, on shared runners: the shape of the cost and not a benchmark. The test
   fails if an append or a trim exceeds half of `STALE_LOCK`.
+  **The bound reads a percentile, and the timeout is only a hang guard (SIG-942).** That
+  last sentence was a maximum, and a maximum is the one reading a loaded runner moves:
+  across four CI runs of the nine jobs (the two failures included), the timed trim's
+  median was 1 to 30 ms everywhere but one Windows node 24 job, where it was **326 ms and
+  the slowest of the twenty 1,520 ms** -- twenty milliseconds over the 1,500 bound -- and
+  the multi-process test, five node processes started through a scanner, ran past vitest's
+  10 s default on that platform in a second run. Neither was the code: the reruns of both
+  passed, with a trim maximum of 14 ms. So the trim is held to **its median under half of
+  `STALE_LOCK` and its second-slowest under the whole of it**, the append to its 99th
+  percentile under half, and the maximum is printed and not asserted. What that still
+  catches is a trim that is slow _in general_ by a large fraction of the window, or often
+  enough to be a pattern: slowing every trim by 1.6 s fails on a median of 1,610 ms, 3.2 s
+  fails, one 1.6 s stall in twenty passes (it is a stall and not a trim), and an append
+  that stalls 15 times in 300 fails where 3 pass. The three describes carry a 90 s
+  `timeout`, above the 60 s `spawnScript()` gives a child, because those tests answer
+  whether a line was lost, which a slow runner does not change; the amount of work is
+  left alone for the same reason, since 150 appends against a trimmer is what makes the
+  interleaving happen.
   **The staged file lives from the call to the lock**, up to the five seconds a waiter
   waits, so a process killed while it waits -- the loop is synchronous, a signal is delivered
   after it -- leaves `<file>.<token>.tmp` behind. It holds a token and nothing else, is
