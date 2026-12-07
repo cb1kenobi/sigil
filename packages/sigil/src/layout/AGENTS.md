@@ -734,12 +734,36 @@ the entry it belongs to.
   `height` does not cap the lines, as SIG-896 and the entry above have it; its own cell
   `height` does, as it always did.
 
-  **The limit is the width the row is measured at.** The lines the measure counts are
-  the ones the row packs into at the width it was offered, and a row later placed wider
-  (a wrapping column that gives it more room than it was measured at) can pack onto one
-  line, which the placement squeezes. Review round 1 reproduced that at 4x3. It is the
-  old limit of measuring a row at a width it may not get (`MeasureAt.containing`), not
-  a new one: it overflows where the old answer drew over.
+  **The limit is the width the row is measured at, and it stays (SIG-961).** The lines
+  the measure counts are the ones the row packs into at the width it was offered, and a
+  row later placed wider can pack onto fewer. Review round 1 of SIG-944 reproduced that
+  at 4x3, and it is the old limit of measuring a row at a width it may not get
+  (`MeasureAt.containing`), not a new one. SIG-961 asked for the minimum to follow the
+  lines the placement uses, and it was taken apart rather than guessed at:
+
+  - **Where it happens.** A row is measured at the room its container offers, and is
+    placed at that room only where the container stretches it. One that is not stretched
+    -- `align-items: flex-start` in a column, an out-of-flow box -- is placed at the width
+    it reported, which is its longest line and so can be wider than the room when one
+    item is: three rigid boxes three, two and five wide in a column four wide are three
+    lines at four, and are placed at five, where the three and the two share a line.
+    `the lines a wrapping row counts are the ones at the width it was measured at` in
+    `test/layout/row-minimum.test.ts` pins both placements. A row that is stretched, and
+    every row in a row parent, is measured again at the width it is placed at
+    (`remeasureLine()`), and agrees.
+  - **Why the two cannot be made to agree here.** The measure does not know whether the
+    row will be stretched, which is the container's `align-items` and the row's
+    `align-self`; counting at the wider width is right for the one and is the original
+    SIG-944 defect for the other (a minimum below the lines it is placed in, drawn over
+    what follows). The direction it errs in is the safe one: the row reserves a line it
+    does not use, which holds some space, and draws over nothing. Before SIG-944 the same
+    row reported a minimum of zero.
+  - **What would close it, and is not done.** `makeItem()` measuring a column's child
+    again at the width it reported, where that is wider than the room and the container
+    does not stretch it. It needs the container's alignment passed into `makeItems()`,
+    which is the signature SIG-946 is changing in the same file, and it adds a
+    measure to every overflowing child of every column. It is a ticket of its own and
+    is listed on SIG-961's PR rather than folded in.
 
   **CSS's answer is the same for the multi-line half, and not for the one-line half,
   which stays.** A flex container with `flex-wrap: wrap` sizes each line by its items'
