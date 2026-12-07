@@ -1120,7 +1120,7 @@ the entry it belongs to.
   breaks into more lines the shorter the room it is offered, and its minimum width is the
   sum of those lines, so the row flexes it against one minimum in the measure (a column
   offered two rows: every item on a line of its own, ten wide) and another in the
-  placement (placed three rows tall: five wide), and the width of the first is not the
+  placement (placed three rows tall: narrower), and the width of the first is not the
   width of the second. A one-line height read at the first is short of the second's: `b b
   lorem` and `to lorem lorem a` in a nine-wide row beside a box are three rows at the ten
   the measure placed the column at and four at the eight it is given. Measuring again does
@@ -1134,17 +1134,23 @@ the entry it belongs to.
   at the minimum; `should not be held to a one line that a row measured at a width it did
   not keep` is what holds the cap out of the other direction.
 
-  **The cap on the one-line branch (SIG-983) is checked under a row and is kept.** The
-  branch is a column that fits the room it is offered, so its minimum width is its widest
-  word's at any height and the row flexes it the same in the measure and in the placement:
-  the circle above does not close on it. Over 240,000 layouts of that shape the cap was
-  never worse than none -- 18 better, none worse -- and without it the row was a blank row
-  taller in about 1,400 of every 60,000, so it is not changed to `crossWidth` only. An
-  unconstrained fuzz of nested trees, which is mostly layouts that already overlap, was 7
-  better and 6 worse by 20 and 32 cells, which is the noise of that fuzz and is where a
-  column that does break into lines is nested in a column that fits. Pinned by `should be
-  no taller than its one line in a row, which reports it too (SIG-989)`, sabotaged by
-  capping only under a column parent (fails it alone).
+  **The cap on the one-line branch (SIG-983) is checked under a row, where it does place a
+  column short once the row shrinks it, and is kept.** The measure and the placement part
+  here too, whenever the row has to flex the column narrower than the width it was measured
+  at. Four texts in a wrapping column, in a row on a screen seven wide, are ten wide in the
+  measure (one line six rows tall, so the minimum is capped at six) and eight in the
+  placement (two lines eight rows tall, drawn over what follows), where the cap under a
+  column parent only gives seven tall and draws over nothing. Over 600,000 layouts of a
+  wrapping column of texts and boxes in a row (six seeds of 100,000, a review's fuzz) the
+  cap was better than none in 92 and worse in 28, every worse one a column wider than the room its row has, and none
+  in 60,000 at a screen eight wide or more; without it the row was a blank row taller
+  in about 2,000 of every 60,000, so it is not changed to `crossWidth` only. **Gating it on
+  the row not having shrunk the column**, with a flag on the re-measure as for the wrapped
+  branch above, was measured against the cap as it stands: 761 of 100,000 differ, with the
+  cap better in 17 and worse in 1, because what the gate takes away is mostly the blank-row
+  cap. Pinned by `should be no taller than its one line in a row, which reports it too
+  (SIG-989)`, sabotaged by capping only under a column parent (fails it alone, at the screen
+  the column fits; at two rows it is the wrapped branch and shows no overshoot).
 
   **A text held in a box is asked too, off a flag the box's measurement carries (SIG-986).**
   The cores of the system monitor are boxes that hold texts, so the text-only gate left them

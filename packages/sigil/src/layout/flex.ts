@@ -1306,7 +1306,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // Held to the height of the column's one line, which `mainTotal` still is here: that is
       // as tall as it is wherever nothing squeezes it, and a minimum above it is a height a
       // parent that cannot shrink the column places it at over content that needs less (SIG-985).
-      // Only where the width is the one it is placed at (`definite`): a row's child is measured
+      // Only under a column parent (`crossWidth`): a row's child is measured
       // at a width flexing has not settled, and a text that fits one line there can need two at
       // the width it is given, so the sum is short of the real one line and capping at it placed
       // the column shorter than its content

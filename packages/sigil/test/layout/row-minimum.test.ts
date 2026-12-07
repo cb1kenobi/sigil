@@ -820,9 +820,12 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         it('should be no taller than its one line in a row, which reports it too (SIG-989)', () => {
           // the same cap, under a row parent: the row measures the column at the width flexing
           // gave it, which is a width the column may not be placed at, and the cap would then
-          // place it short. In a fuzz of a wrapping column in a row it did not (240,000 layouts, 0
-          // worse and 18 better with the cap), and without it the row was a blank row taller in
-          // about 1,400 of every 60,000. Two texts that wrap to three rows beside a box of three
+          // place it short, and it does where the row has to shrink the column (one wider than
+          // the room the row has): 92 layouts better and 28 worse than none in 600,000. Where
+          // the row holds it, as here, none was worse, and without the cap the row is a blank
+          // row taller. At two
+          // rows this is the wrapped branch, which has no cap in a row and shows no overshoot. Two
+          // texts that wrap to three rows beside a box of three
           const column = () =>
             box(
               { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
