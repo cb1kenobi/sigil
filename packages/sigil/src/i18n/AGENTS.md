@@ -104,6 +104,18 @@ and the check, and `src/i18n/keys.ts` is generated.
   It is the **cooked** parts rather than the raw ones, so a `\n` in the source is
   a newline in the key -- which is what a translator editing JSON expects to see.
 
+- **`inEnglish()` runs a function with no catalog in effect, for a coded developer
+  error whose sentence is built by code a translated path shares (SIG-917).** A
+  coded diagnostic is English only, written for the app's author, and
+  `parseJsonc()` builds its sentences with `__` because the config stores use it
+  for the person whose file it is. Two spellings of each sentence, or a flag
+  threaded through the scanner, would be two definitions of one rule; this is the
+  caller choosing the language instead. It is synchronous, so nothing else builds
+  a string while the catalog is out, and it restores in a `finally`. It is the
+  tag's own English path, so no miss is logged. Exported for `routes.ts` and
+  marked `@internal`, like `saveLocale()`. Reach for it only where a path is
+  _specified_ as English and shares a sentence with one that is not.
+
 - **A slot no value names is left exactly as it was, and `{{` is the escape.**
   So a literal `{0}` in a string with no interpolations is safe without anybody
   having to know about escaping, which is the overwhelmingly common case; the
