@@ -1030,16 +1030,18 @@ the entry it belongs to.
   (`should count the margins of the texts on the way down`). A column with a `max-height`
   that makes it wrap is given the grown minimum over it, because a minimum wins over a
   maximum as it does for any box: two texts of three words over two boxes in a `max-height: 3`
-  column drew three tall and over what followed, and are eight tall and one line now. Pinned
-  by `should let the grown minimum win over a max-height on the column` (SIG-983), sabotaged by
-  holding the minimum to the column's own `max-height` (fails it alone).
+  column drew three tall and over what followed, and are eight tall and one line now. The
+  two-box column of the tests below is pinned the same way (SIG-983): under a `max-height` of
+  two or three it is four tall and not drawn over, by `should let the grown minimum win over a
+  max-height on the column`, sabotaged by holding the minimum to the column's own `max-height`
+  (fails it alone). That test passes on SIG-978 alone; it is there because nothing pinned it.
 
   **A column that fits one line at its room is asked too, where a text of its own could be
   narrower (SIG-983).** Two texts of `a b cc` over two boxes of two rows, in a column whose
   sibling can give all of its height up and a screen of six, is one line at the room it is
-  offered (six rows, the whole screen) and was squeezed to its tallest item, two, then placed
-  four tall in lines it shared the width of: a text of two rows beside a box of two, drawn
-  one row over the sibling. SIG-914 does not cover it, because a sibling that can shrink
+  offered (six rows, the whole screen) and had its tallest item, two, as its minimum, so the
+  flexing placed it three tall in lines that share the width: a text of two rows beside a
+  box of two is four, drawn one row over the sibling. SIG-914 does not cover it, because a sibling that can shrink
   leaves nothing to subtract. `hasNarrowerText()` asks the second half of the same function
   in the `else` branch of the wrapped branch only where an item is a text (`node.measure`)
   whose width is more than its longest word, which is two numbers an item already carries
@@ -1049,14 +1051,27 @@ the entry it belongs to.
   some widths, and +566 KB), and keeping the answer for a node across the pass
   (+421 KB, since the calls are at different rooms). The cores are boxes, which is what the
   gate leaves out and is the limit: **a text held in a box is not asked**, so the same
-  column with each text in a box of its own is squeezed to two and drawn over what follows
+  column with each text in a box of its own is placed three tall for four rows and drawn
+  over what follows
   (pinned by `should draw a text over what follows where it is held in a box, which is not
   asked`, which fails when the gate is lifted). Allocation, `stress-allocation.mjs` on node
   26.14 against SIG-977/978's head: monitor -8 KB, stress +9 KB, neither beyond 60 KB at 9
-  rounds. The corpus over SIG-977/978's head: 12 of 140,000 layouts differ, 9 better and 3
-  worse, net 101 cells fewer colliding and 495 more cells of leaf; with every column asked it
-  was 14 differ, 10 and 4, net 95 fewer, so the gate gives up nothing the sweep can see. The
-  three that are worse are the second-measure packing the entry above records. Pinned by
+  rounds. **The result is held to the height of the column's one line** (a review found it):
+  the grown minimum of a column that fits can be more than the column is anywhere -- a text
+  five wide at its share needs four rows over a line of three -- and reported as it, a column
+  nothing squeezes was drawn a blank row taller than its items, and a sibling that fitted was
+  pushed past the screen (`should be no taller than its one line`, which fails without the
+  `Math.min`). The same overshoot exists in the wrapped branch, which this does not touch.
+  The corpus over SIG-977/978's head is **not evidence for the change**: 5 of 140,000
+  layouts differ, 2 better and 3 worse, net 11 cells more colliding. Before the cap it was 12,
+  9 and 3, net 101 fewer, and 112 of those 118 cells were one degenerate tree (a `height: 5`
+  column in a box with a border and a content width of 0, whose texts are drawn in boxes of
+  no width and so collide with nothing), which the cap returns to what it was. The corpus
+  has almost no wrapping column of texts beside a sibling that gives up all its height,
+  which is the shape; a fuzz of exactly that, in the review, was 174 layouts better and 10
+  worse. Of the three worse, one is not a packing at all: a column that was one row tall
+  and overflowing is two tall and one line, which moves the siblings after it down a row
+  into a child that already overflowed. Pinned by
   `and a column that fits one line at its room has one too (SIG-983)` in
   `test/layout/row-minimum.test.ts`, sabotaged by never asking (fails the first) and by
   asking every column (fails the held-in-a-box limit).
@@ -1068,15 +1083,17 @@ the entry it belongs to.
   four and **six at five**, so a
   sibling that gives up exactly one row of a screen six tall places it five tall and draws
   a row over the sibling -- before SIG-978 as well, and not reached by it. Declaring the
-  column's height shows it by itself: collisions against a box after it are 5, 2, 4, **0, 1**,
-  0, 0, 0 for one to eight rows at width seven. The packing changes only at a height at
+  column's height shows it by itself: the collisions against a box after it are **0 at four
+  rows and 1 at five** and 0 at six to eight, at width seven (the counts at one to three
+  rows depend on the box's width). The packing changes only at a height at
   which a line takes the first item of the next, so a minimum that is the height after the
-  **last** one that does not hold is one round at each of those, and was written and swept:
-  it is six here and raises the minimum of every column of this shape that has a height in
-  between that fails, which moves a sibling that could have kept its rows. 151 of 140,000
-  layouts differ from SIG-977/978's head, 79 better and 72 worse, net 13 cells fewer
-  colliding where the text-only gate above is 101 -- a trade of one overflow for another
-  and nothing the corpus can pick between, so it is refused and the limit is recorded. A
+  **last** one that does not hold is one round at each of those, and was written and swept
+  (before the cap above, over the text-only gate): it is six here and raises the minimum of
+  every column of this shape that has a height in between that fails, which moves a sibling
+  that could have kept its rows. 151 of 140,000 layouts differ from the gate alone, 79 better
+  and 72 worse, net 13 cells fewer colliding where the gate alone was 101 -- a trade of one
+  overflow for another, so it is refused and the limit is recorded. That sweep is not rerun
+  against the capped gate, and its variant is not in the tree. A
   column is as tall as its minimum or taller by its parent's own flexing, and the heights it
   can be taken to between are the parent's, which a measure cannot see. Pinned by `should draw
   a text over what follows where a height between the minimum and the room packs the lines

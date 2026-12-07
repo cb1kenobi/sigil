@@ -1377,20 +1377,25 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // and a parent can squeeze it below the room it was measured at, where it breaks into
       // the lines the minimum above leaves out (SIG-983). Asked only where a text of its own
       // could be narrower, which is the item that gains rows: asking every column that fits
-      // one line cost the system monitor 0.5 MB a frame, for cores that are boxes (SIG-921)
+      // one line cost the system monitor 0.5 MB a frame, for cores that are boxes (SIG-921).
+      // Held to the height of its one line: that is as tall as it is wherever nothing squeezes
+      // it, and a minimum above it drew a blank row under a column that needed none
       if (hasNarrowerText(items, axis)) {
         minMainTotal = Math.max(
           minMainTotal,
-          squeezedMinimum(
-            ordered,
-            axis,
-            gapMain,
-            crossGap,
-            style.alignItems,
-            inner,
-            childContaining,
-            settled,
-            cache
+          Math.min(
+            mainTotal,
+            squeezedMinimum(
+              ordered,
+              axis,
+              gapMain,
+              crossGap,
+              style.alignItems,
+              inner,
+              childContaining,
+              settled,
+              cache
+            )
           )
         );
       }

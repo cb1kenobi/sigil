@@ -748,11 +748,34 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           }
         });
 
+        it('should be no taller than its one line, where what it gains narrower is more than that', () => {
+          // a text that is five wide at its share needs four rows, over a line of three: the
+          // grown minimum is more than the column is anywhere, and was reported as it, so a
+          // column nothing squeezes was drawn a blank row taller than its items
+          const column = () =>
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+              text('lorem to b cc ddd'),
+              box({ height: '1', width: '3' })
+            );
+          for (const height of [24, 200]) {
+            const result = layoutTree(
+              box({ 'flex-direction': 'column' }, column(), box({ height: '1', width: '3' })),
+              { height, width: 8 }
+            );
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 3],
+              [3, 1],
+            ]);
+          }
+        });
+
         it('should draw a text over what follows where it is held in a box, which is not asked', () => {
           // the limit: it is asked of a column with a text of its own that could be narrower,
           // because asking every column that fits one line was +523 KB a frame for the system
           // monitor, whose cores are boxes. A box that holds the text is not that, so the
-          // same column is squeezed to its tallest item and its text draws over what follows
+          // same column is placed three tall for four rows and its text draws over what follows
           const held = () => box({}, text('a b cc'));
           const { collisions, result } = beside(
             box(
