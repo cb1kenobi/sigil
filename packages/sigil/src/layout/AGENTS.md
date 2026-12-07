@@ -985,15 +985,19 @@ the entry it belongs to.
   squeezable item at the width it was measured at, so a parent that squeezes the
   column below the grown rows still overflows it. And the share is taken at the room the
   measure was offered, so a parent that places the column at a different width than it
-  offered has a measure for another share. The common case is a column parent that does
-  not stretch it (`align-items: flex-start` or `center`): the measure cannot know, it
-  reports the width before the share and the height after it, and the column is placed
-  at its wide width where the lines fit and no text wraps, so it is **a row taller than
-  its content** where the base was right -- a blank row that holds the space and draws
-  over nothing, against the overflow the stretched case had. The stretched column is the
-  default, which is why it is the one the measure answers for; the other is pinned as the
-  limit by `should leave a row too many`. A row parent is not affected, since it asks the
-  column again at the width it places it at. Pinned by `a wrapping column is as tall as
+  offered has a measure for another share. The common case was a column parent that does
+  not stretch it (`align-items: flex-start` or `center`): the measure reports the width
+  before the share and the height after it, and the column is placed at its wide width
+  where the lines fit and no text wraps, so it was **a row taller than its content** -- a
+  blank row that held the space and drew over nothing. That is closed, by SIG-970 rather
+  than here: `widerLayout()` measures a child that a column does not stretch again at the
+  width it reported, and takes that answer where it reports the same width there, which
+  this column does -- so the share is taken at the width it is placed at. The two landed
+  separately and each was green alone; together they failed the test that pinned the
+  limit, which is `should be as tall as its content where the column is not stretched to
+  the room it measured at (SIG-988)` now. Making `widerLayout()` keep its first measure
+  brings the blank row back. A row parent is not affected, since it asks the column again
+  at the width it places it at. Pinned by `a wrapping column is as tall as
   the rows its texts gain at their share (SIG-975)` in `test/layout/row-minimum.test.ts`,
   of whose tests only the first fails with the measure as it was.
 
