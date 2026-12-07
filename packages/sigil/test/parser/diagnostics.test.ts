@@ -166,11 +166,8 @@ describe('a declaration the parser used to accept without saying', () => {
   });
 
   it('should refuse a hook declared on the prototype of `hooks`, which the copy would drop (SIG-950)', async () => {
-    let ran = false;
     class Hooks {
-      afterRun(): void {
-        ran = true;
-      }
+      afterRun(): void {}
     }
     for (const hooks of [new Hooks(), Object.create({ afterRun() {} }), new Map()]) {
       const onCommand = await rejection({
@@ -185,14 +182,13 @@ describe('a declaration the parser used to accept without saying', () => {
       expect((onSchema as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
       expect((onSchema as Error).message).toContain('Expected hooks to be a plain object');
     }
-    expect(ran).toBe(false);
   });
 
   it('should take a `hooks` that is null, empty, frozen or has no prototype, and run what it holds', async () => {
     const calls: string[] = [];
-    const bare = (): Record<string, unknown> =>
-      Object.assign(Object.create(null), { afterParse: () => void calls.push('bare') });
-    for (const hooks of [null, undefined, {}, Object.freeze({}), Object.freeze(bare()), bare()]) {
+    const bare = (name: string): Record<string, unknown> =>
+      Object.assign(Object.create(null), { [name]: () => void calls.push(name) });
+    for (const hooks of [null, undefined, {}, Object.freeze({})]) {
       await expect(
         parse({
           argv: [],
@@ -200,7 +196,18 @@ describe('a declaration the parser used to accept without saying', () => {
         })
       ).resolves.toBeDefined();
     }
-    expect(calls).toEqual(['bare', 'bare']);
+
+    // a hook with no prototype is read and kept, on the schema and on a command, and
+    // frozen or not. `afterParse` is the schema's and `afterRun` is not fired by a
+    // parse, so the command's is `init`, which fires as the command is built
+    await parse({ argv: [], schema: { hooks: bare('afterParse') } });
+    await parse({ argv: [], schema: { hooks: Object.freeze(bare('afterParse')) } });
+    await parse({ argv: [], schema: { commands: { x: { hooks: bare('init'), run() {} } } } });
+    await parse({
+      argv: [],
+      schema: { commands: { x: { hooks: Object.freeze(bare('init')), run() {} } } },
+    });
+    expect(calls).toEqual(['afterParse', 'afterParse', 'init', 'init']);
   });
 
   it('should refuse `choices: "a"` on an argument, as an option already does', async () => {

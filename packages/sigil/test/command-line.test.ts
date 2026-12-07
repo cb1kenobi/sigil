@@ -354,6 +354,7 @@ describe('withReplCommands()', () => {
       const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
       await main({ argv: ['history'], schema: copy });
       expect(String(err.mock.calls.flat().join(''))).toContain('SIGIL_DECLARATION_TYPE');
+      err.mockRestore();
       process.exitCode = undefined;
     }
   });

@@ -1819,7 +1819,7 @@ after the signals' and the renderer's, and a section each at the end of
   SIG-909's check, and none of its entries is a hook -- every hook is one
   function, so an array is never what an author meant and `hooks: []` was
   ignored as `hooks: 5` had been. The refusal is the same sentence, `Expected
-  command hooks to be an object of hook names and callbacks`, and the schema's
+  command hooks to be an object of hook names and callbacks` ("a plain object" since SIG-950), and the schema's
   own check in `parse()` takes the array too: it had the same hole, since
   `Object.entries([])` has nothing to refuse. A **non-empty** array is refused
   alike, which is the shape a leftover list from before hooks were one function
@@ -1844,17 +1844,27 @@ after the signals' and the renderer's, and a section each at the end of
     gone before the check ran: a test through `runCommand()` passed on a schema
     `main()` refuses, and the REPL took it too. Each now returns the schema as it
     found it when `refusedHooks()` says so, so one schema gets one answer however
-    it is run. `wrap()` does the same for a `afterParse` or `beforeError` that is
+    it is run. `wrap()` does the same for an `afterParse` or `beforeError` that is
     not a function, which it replaces and would otherwise have hidden or called.
     The cost is on `runCommand()`: with no hook of the wrap's to report through,
     `error` and `state` are `undefined` for such a run and `err` and `code` carry
     the refusal -- the refusal is what the test is asked to notice, and reading it
-    from stderr is the way a user sees it too.
+    from stderr is the way a user sees it too. `RanCommand.error` and
+    `docs/testing.md` say so. `withReplCommands()` hands the schema on for
+    `parse()` to refuse, but a REPL opens by building the root through
+    `initCommand()`, so the sentence there is the command's (`Expected command
+    hooks...`) for what is the schema's `hooks`; `main()` says `Expected hooks...`
+    for the same schema.
   - **Plain, and refused otherwise (SIG-950).** A hook is read by name, which
     walks the prototype chain, while the copy `initCommand()` and `parse()` keep is
     `{ ...hooks }` and holds own properties only. So a hook declared on a
     prototype -- a class instance's method, `Object.create({ afterRun })` -- passed
-    the check and never ran, and `new Map()` was accepted as no hooks at all.
+    the check and, **on a command**, never ran, and `new Map()` was accepted as no
+    hooks at all. **On the schema it did run**: the schema's hooks are read by name
+    off the caller's own object and are never copied, so refusing one there is a
+    behaviour change for a shape that worked, taken so that one declaration means
+    one thing on a command and on the schema. Nothing in the repository declared
+    one (searched).
     **Decided: refuse**, rather than copy what the check read. Plain is a prototype
     of `Object.prototype` or none, so `{}`, a null-prototype object and a frozen
     one are accepted and a `Map`, a class instance and `Object.create(proto)` are

@@ -38,7 +38,7 @@ describe('hooks', () => {
       diagnostic(
         TypeError,
         'SIGIL_DECLARATION_TYPE',
-        'Expected hooks to be an object of hook names and callbacks'
+        'Expected hooks to be a plain object of hook names and callbacks'
       )
     );
 

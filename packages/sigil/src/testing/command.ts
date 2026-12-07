@@ -69,7 +69,9 @@ export interface RanCommand {
    * was the right *kind* of failure rather than matching prose that is
    * translated. `undefined` for a run that did not fail, and for one whose
    * `settings.errorHandler` is `false` -- that one rethrows, and this rethrows
-   * with it.
+   * with it. Also `undefined` for a run whose `hooks` `parse()` refuses: the
+   * wrap leaves such a schema alone, so no hook of its own is there to report
+   * through, and `err` and `code` carry the refusal.
    */
   readonly error: unknown;
   /** Everything written to stdout: help, `--version`, and the command's own. */
