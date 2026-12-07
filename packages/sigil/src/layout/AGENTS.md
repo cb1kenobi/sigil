@@ -926,11 +926,19 @@ the entry it belongs to.
   was the limit's test), the rows it gains, the proportional share twice, a held box beside
   a text, an unstretched text, a percentage floor, a grown text and a basis, a
   `max-height`, lines that fit, and a room below the minimum. Two guards in
-  `shareCross()` have no test of their own -- an item that comes out wider keeps its width,
-  and a line is as wide as its widest item afterwards -- though removing either changes
-  fuzz layouts for the worse (142 and 568 of 21,000 in the review), because no
-  hand-written tree reaches them: a width that is not monotone in the room is what the
-  fuzzer is for. Sabotaged by not calling `shareCross()` (fails nine of the eleven), by adding the rows on top
+  `shareCross()` were reached by the fuzzer alone at first -- an item that comes out wider
+  keeps its width, and a line is as wide as its widest item afterwards; removing either
+  changes fuzz layouts for the worse (142 and 568 of 21,000 in the review) -- and have a
+  test each since SIG-974, cut down from the layouts `layout-measure.mjs --show` prints
+  for each removal over 140,000 (34 and 331 worse). The first is a text with a percentage
+  margin, which is a share of the room it is offered and so is not narrower for being
+  offered less, in a row beside a box and a line of its own: 17 wide, where removing the
+  guard makes it 18. The second is a row and a box three quarters of its room, which
+  is four wide at a share of two, beside a second line: the second line is placed where
+  the row ends, and removing the guard puts it at two, over the row. A width that is
+  not monotone in the room is why a hand-written tree took so long to find. Removing the
+  first guard fails its test alone; removing the second fails both, because a line
+  narrower than its item moves the first row too. Sabotaged by not calling `shareCross()` (fails ten of the thirteen), by adding the rows on top
   of the box (fails the two for a grown text and a `max-height`), by not growing it at all
   (fails the rows), by taking `narrowestLine()` out of the floor (fails
   the share where words are short, and the percentage) and by dropping the declared

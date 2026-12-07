@@ -421,6 +421,47 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
 
       expect(column?.children.map((child) => child.box.width)).toEqual([2, 2]);
     });
+
+    it('should keep the width an item had where it comes out wider at its share', () => {
+      // a percentage margin is a share of the room an item is offered, so the row is no
+      // narrower for being offered less: measured again at the 14 its line is given it is
+      // 18 wide, where it was placed 17 wide, and the wider answer is not the one it takes
+      const row = box(
+        {},
+        box({ width: '3' }),
+        text('漢字 a éte', { 'margin-left': '50%' }),
+        box({ width: '1' })
+      );
+      const column = box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '4' },
+        box({ height: '4' }),
+        row
+      );
+      const result = layoutTree(box({}, column, box({ width: '5' })), { height: 24, width: 80 });
+
+      expect(result.children[0]?.children[1]?.box.width).toBe(17);
+    });
+
+    it('should make a line as wide as its widest item, where that is more than its share', () => {
+      // a row two wide and a box that is three quarters of the room it is offered, which
+      // is four wide where the room is two: the line is given two, the row is four, and
+      // the line after it is placed where the row ends and not where the share did
+      const column = box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '3' },
+        box(
+          { 'align-self': 'flex-start' },
+          box({ width: '2' }),
+          box({ height: '5', width: '75%' })
+        ),
+        box({ height: '2', width: '2' })
+      );
+      const result = layoutTree(box({}, column), { height: 24, width: 80 });
+      const [first, second] = result.children[0]?.children ?? [];
+
+      expect(first?.box.width).toBe(4);
+      expect(second?.box.x).toBe(4);
+      expect(tally(result, engine).collisions).toBe(0);
+    });
   });
 
   it('should leave the lines to a min-width: 0 of its own, which is how a column opts in to giving them up', () => {
