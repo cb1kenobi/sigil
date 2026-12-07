@@ -46,7 +46,7 @@ import {
 import { isInside, landsAt, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { escapeChunks } from './escape-chunks.ts';
 import { generateBin, type GenerateBinOptions } from './generate.ts';
-import { keepNames } from './keep-names.ts';
+import { nameRestorer } from './keep-names.ts';
 import { MODULE_RE, parses, parseTree } from './parse-module.ts';
 import {
   createShaker,
@@ -405,7 +405,7 @@ export interface BundleResult {
  * @returns What it wrote.
  */
 export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
-  const restoreNames = keepNames(COMPONENT_NAMES);
+  const restoreNames = nameRestorer(COMPONENT_NAMES);
   const {
     app,
     beforeWrite,

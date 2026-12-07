@@ -58,7 +58,7 @@ export interface KeptNames {
  * @param names - The framework's component names.
  * @returns The pass, for a chunk and the name of its file.
  */
-export function keepNames(
+export function nameRestorer(
   names: readonly string[]
 ): (code: string, file: string) => KeptNames | undefined {
   const alternatives = names.map(escapeRegExp).join('|');

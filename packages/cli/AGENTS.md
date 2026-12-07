@@ -4469,11 +4469,15 @@ other is refused with numbers.
   there is nothing to deconflict -- measured, in the `esm` and the `cjs` form.
   The clash needs both in one chunk. `sigil package --runtime node` is one chunk
   by construction (`codeSplitting: false`), so every app that declares a name and
-  uses the framework's is there; an `esm` build can get it when a framework
-  module lands in the entry chunk and not a shared one (`cloud-shell`'s entry holds
-  `Button`), but no app in the repository does and an `esm` fixture whose
-  framework component raises a coded diagnostic was not found to make one, so the
-  test is the `cjs` form. Measured on ten examples built
+  uses the framework's is there; an `esm` build gets it when a framework module lands in
+  the entry chunk and not a shared one, which is the ordinary shape of a
+  single-command app with its own `function Button` (found by review round 1; a
+  framework component that raises a coded diagnostic from there was not
+  produced, so `.name` is what the `esm` test reads). Both forms are tested.
+  `sigil package --runtime bun` is not covered: it re-bundles the `esm` output with
+  `bun build --compile`, which deconflicts as `Name2` and runs after this pass --
+  in every case built the framework's kept its name, because its chunk comes first,
+  but a bun rename of the framework's would not be seen. Measured on ten examples built
   `--no-sourcemap`, before and after, in `esm`: byte-identical on all ten
   (`chat` 504,131, `cloud-shell` 477,636, `dashboard` 524,293, `disk-usage`
   511,820, `editor` 551,839, `file-manager` 549,303, `git-client` 517,790,
@@ -4489,7 +4493,9 @@ other is refused with numbers.
   `COMPONENT_NAMES` that declares every name and reads each, so a component added
   tomorrow is covered. With the pass dropped they fail with
   `in <Uv> > <Vv> > <Show> > effect` and `["For","Loading","Show"]`;
-  `keep-names.test.ts` is the pass on its own.
+  `keep-names.test.ts` is the pass on its own, and it writes after any function
+  declaration spelled that way, so a bare `if (x) function Pane$1(){} else ...` -- which
+  no bundler emits -- would be a syntax error.
 
   **Whether a built app may keep _its own_ component names is decided as not now.**
   A setting is not a few lines here, because the thing it would reserve is not

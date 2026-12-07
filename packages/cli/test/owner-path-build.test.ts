@@ -4,7 +4,7 @@ import { resolveCommandTree } from '../src/build/tree.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { run as spawnNode } from './spawned.ts';
 import { COMPONENT_NAMES } from '@ttylabs/sigil/renderer';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -130,5 +130,54 @@ describe("the owner path in a built app that declares the framework's own names"
     expect(JSON.parse(ran.stdout)).toEqual([...COMPONENT_NAMES]);
     // and the bundler did choose: a name written back is a name it had taken
     expect(readFileSync(built, 'utf8')).toMatch(/"name",\{value:[`"']Show[`"']\}/);
+  });
+});
+
+/**
+ * The same clash in the `esm` form, where it needs a framework module in the
+ * entry chunk (SIG-957).
+ *
+ * `sigil build` writes a chunk per command and the framework's components sit in
+ * chunks of their own, so a clash needs the app's entry to be the only thing that
+ * reaches them -- a single-command app with its own `function Button` is exactly
+ * that. No coded diagnostic is raised from these two, so what is read is
+ * `.name`, which is what the owner path prints and what `names.js` reads.
+ */
+describe('the framework names in a built esm app whose entry declares them', () => {
+  const app = linkedFixture(fixture, 'sigil-owner-path-esm-');
+  const out = join(app, 'dist');
+  const built = join(out, 'owner-path.mjs');
+
+  beforeAll(async () => {
+    rmSync(join(app, 'commands'), { recursive: true });
+    writeFileSync(
+      join(app, 'index.ts'),
+      `import type { Schema } from '@ttylabs/sigil';
+import { Button as FrameworkButton, Pane as FrameworkPane } from '@ttylabs/sigil/components';
+
+function Button() {}
+function Pane() {}
+
+const schema: Schema = {
+  name: 'owner-path',
+  run() {
+    console.log(JSON.stringify([FrameworkButton, FrameworkPane, Button, Pane].map((f) => f.name)));
+  },
+};
+
+export default schema;
+`
+    );
+
+    const ran = await spawnNode(cli, app, ['build', '--out', out]);
+    expect(ran.code, ran.stderr).toBe(0);
+  }, 60_000);
+
+  it('should keep the framework component names, and the entry has a clash to answer', async () => {
+    const ran = await spawnNode(built, app, []);
+
+    expect(JSON.parse(ran.stdout)).toEqual(['Button', 'Pane', 'Button', 'Pane']);
+    // and the bundler did choose, in the entry chunk
+    expect(readFileSync(built, 'utf8')).toMatch(/"name",\{value:[`"']Button[`"']\}/);
   });
 });

@@ -1,4 +1,4 @@
-import { keepNames } from '../src/build/keep-names.ts';
+import { nameRestorer } from '../src/build/keep-names.ts';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
  * gets a statement after it that sets its `name`, and nothing else is touched.
  */
 describe('writing a framework component name back', () => {
-  const keep = keepNames(['Pane', 'For']);
+  const keep = nameRestorer(['Pane', 'For']);
   const fix = (name: string, value: string): string =>
     `Object.defineProperty(${name},"name",{value:"${value}"});`;
 
