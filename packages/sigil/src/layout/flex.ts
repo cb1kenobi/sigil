@@ -1304,7 +1304,17 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
         resolveFlexible(line, room, gapMain, axis);
         remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
         crossMax += largest(line, axis, outerCross);
-        minCrossMax += largest(line, axis, outerMinCross);
+        // held at the width it takes where it is squeezed as far as it goes, which is
+        // how a wrapping row's several lines are held at their heights (SIG-959)
+        minCrossMax += narrowestLine(
+          line,
+          axis,
+          style.alignItems,
+          childContaining,
+          block.availableHeight,
+          settled,
+          cache
+        );
       }
     } else if (style.flexBasis.type === 'auto' || style.flexBasis.type === 'none') {
       // a column that fits keeps the sum where it is held open on purpose, which is a
@@ -2016,6 +2026,71 @@ function remeasureLine(
       );
     }
   }
+}
+
+/**
+ * How narrow a line of a wrapping column can be, where its lines are not squeezed
+ * (SIG-959).
+ *
+ * A column of several lines is placed with each line as wide as its widest item and
+ * the lines side by side, and nothing squeezes a line to the room the column was given:
+ * what is left over is never less than nothing. So an item's own minimum, which is how
+ * narrow it could be made, is a squeeze the placement does not carry out -- a stretched
+ * strip of three boxes that could each be made no wider is placed three wide, and a
+ * column squeezed to the sum of its minimums drew its second line over the box beside it.
+ *
+ * But a column's widths are not a row's heights. What an item is as wide as answers to
+ * the room it is offered -- a text wraps to it -- so the width it was measured at is
+ * the width of one room, and holding every line at that kept a text at its unwrapped
+ * width in a column that was never going to give it that much. The width that is held
+ * is what the item takes at the room it has least of, which is its own minimum: a text
+ * is as wide as its longest word there and is not held, and a strip is as wide as it
+ * was and is. A percentage is left to follow the column down, as it does on one line
+ * (`heldAtOwnCross()`).
+ *
+ * @param items - The items on one line, already flexed.
+ * @param axis - Which way the container runs.
+ * @param containerAlign - The container's `align-items`.
+ * @param containing - The container's content width, which a percentage is of.
+ * @param availableHeight - The room the items wrap against, where there is one.
+ * @param definite - Whether the width is the one the container will be placed at.
+ * @param cache - The measurements taken so far; one more is taken for each held item.
+ * @returns The widest of the items, each as narrow as it goes on a line that holds it.
+ */
+function narrowestLine(
+  items: readonly Item[],
+  axis: Axis,
+  containerAlign: Style['alignItems'],
+  containing: number | undefined,
+  availableHeight: number | undefined,
+  definite: boolean,
+  cache: MeasureCache
+): number {
+  let max = 0;
+  for (let at = 0; at < items.length; at++) {
+    const item = items[at] as Item;
+    let value = outerMinCross(item, axis);
+    if (heldAtOwnCross(item, axis, containerAlign, true)) {
+      const narrow = measure(
+        item.node,
+        {
+          available: item.minCrossSize,
+          containing,
+          crossWidth: true,
+          definite,
+          height: availableHeight,
+        },
+        cache
+      );
+      const width =
+        clampSize(narrow.width, item.minCross, item.maxCross) +
+        item.margin.left +
+        item.margin.right;
+      value = Math.max(value, Math.min(outerCross(item, axis), width));
+    }
+    max = Math.max(max, value);
+  }
+  return max;
 }
 
 function outerCross(item: Item, axis: Axis): number {

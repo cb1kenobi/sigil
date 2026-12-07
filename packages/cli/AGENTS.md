@@ -4432,20 +4432,70 @@ other is refused with numbers.
   551,697 to 551,839 (+0.026%), `log-browser` 481,026 to 481,093 (+0.014%), and
   `hello`, which uses no component, identical.
 
-  **A limit, found by review round 1:** a reservation is by name and a bundle is
-  one scope, so an app's own top-level binding that shares a name with a framework
-  component (`examples/cloud-shell` declares its own `function Pane`) is
-  deconflicted by rolldown _before_ it minifies -- the framework's becomes `Pane$1`,
-  which is not reserved, and the app's keeps the name. The path then names the
-  app's component as written and the framework's by its minified name, the
-  reverse of what is wanted. Left, on purpose: fixing it means reserving the
-  deconflicted spellings or renaming on the app's side, both of which are a bundler
-  plugin over every module for a collision that costs a readable name in a path
-  nobody sees in a built app. `owner-path-build.test.ts` asks every framework name
-  of a build with no collision, so a regression in the reservation itself is
-  caught and this one is a recorded limit. `owner-path-build.test.ts` builds
-  an app and reads the path out of the bundle; with the reservation dropped it
-  fails with `in <gn> > <$> > effect`.
+  **A clash with the app's own binding is written back, and that is the half
+  `mangle.reserved` could not reach (SIG-957).** A reservation is by name and a
+  chunk is one scope, so an app's top-level binding that shares a name with a
+  framework component is told apart from it before anything is minified: rolldown
+  keeps one and writes the other `Name$1`, and it was the framework's that was
+  renamed -- measured, `in <For> > <Vv> > <Show> > effect`, with the app's own
+  `Show` reading as itself. `$1` is not on the list, so it was minified.
+  `src/build/keep-names.ts` is a `renderChunk` pass, which runs after the bundler
+  has decided what to call things and before the minifier has, that finds a
+  function declaration spelled `<a framework name>$<n>` and writes
+  `Object.defineProperty(Name$1,"name",{value:"Name"})` after it. The minifier
+  renames the binding as it likes, because the statement refers to the binding
+  and not to its spelling, and `.name` is what the owner path reads.
+
+  Picked over the two the ticket named. **Reserving the `$1` spellings** keeps the
+  component, and makes the path read `<Show$1>` -- a name nobody wrote, from a
+  list that has to guess how many a bundle will need. **Renaming the app's
+  binding** wants every reference found, through a scope analysis nothing in this
+  build has, over modules written in TypeScript, JSX and `ui` templates, and it
+  changes what an app's own `.name` says. The chunk is the one place where a
+  renamed component is a plain declaration with its final spelling, so a walk over
+  it finds all of them, and a single scan for `Name$<digits>` dismisses a chunk
+  that has none before anything is parsed.
+
+  What is **not** distinguished is whose `Name$1` it is: the app's own
+  `function Show` that was the one renamed is written back as `Show` too, which
+  is what it is called in its source, and a binding the app spelled `Show$1` itself
+  would read as `Show`. Both are accepted for the same reason the reservation
+  already shows the app's `Show` as `Show`: it is a name somebody wrote. The
+  app's own components that do not share a name are still minified (SIG-941).
+
+  **Where it happens, which is narrower than the first write-up said.**
+  `examples/cloud-shell` declares its own `function Pane` and does **not** clash:
+  it never uses the framework's `Pane`, so that component is shaken out and
+  there is nothing to deconflict -- measured, in the `esm` and the `cjs` form.
+  The clash needs both in one chunk. `sigil package --runtime node` is one chunk
+  by construction (`codeSplitting: false`), so every app that declares a name and
+  uses the framework's is there; an `esm` build gets it when a framework module lands in
+  the entry chunk and not a shared one, which is the ordinary shape of a
+  single-command app with its own `function Button` (found by review round 1; a
+  framework component that raises a coded diagnostic from there was not
+  produced, so `.name` is what the `esm` test reads). Both forms are tested.
+  `sigil package --runtime bun` is not covered: it re-bundles the `esm` output with
+  `bun build --compile`, which deconflicts as `Name2` and runs after this pass --
+  in every case built the framework's kept its name, because its chunk comes first,
+  but a bun rename of the framework's would not be seen. Measured on ten examples built
+  `--no-sourcemap`, before and after, in `esm`: byte-identical on all ten
+  (`chat` 504,131, `cloud-shell` 477,636, `dashboard` 524,293, `disk-usage`
+  511,820, `editor` 551,839, `file-manager` 549,303, `git-client` 517,790,
+  `hello` 405,157, `log-browser` 481,093, `settings` 473,504), and in `cjs` on
+  three with no statement written. Where there is a clash it is about 51 B each:
+  an app declaring **all thirty-one** names went from 873,423 to 875,066 B
+  (+1,643 B, +0.19%).
+
+  `should name the framework's component, whatever the app called its own`,
+  `should keep every framework component name when the app declares each of them`
+  and `should have had a clash to answer` in `owner-path-build.test.ts` build the
+  `owner-path` fixture in the `cjs` form with a module written from
+  `COMPONENT_NAMES` that declares every name and reads each, so a component added
+  tomorrow is covered. With the pass dropped they fail with
+  `in <Uv> > <Vv> > <Show> > effect` and `["For","Loading","Show"]`;
+  `keep-names.test.ts` is the pass on its own, and it writes after any function
+  declaration spelled that way, so a bare `if (x) function Pane$1(){} else ...` -- which
+  no bundler emits -- would be a syntax error.
 
   **Whether a built app may keep _its own_ component names is decided as not now.**
   A setting is not a few lines here, because the thing it would reserve is not
@@ -4465,6 +4515,32 @@ other is refused with numbers.
   and `minify.compress.keepNames`, with the cost above in its documentation.
   `should minify the app's own component` in `owner-path-build.test.ts` holds
   the current answer, so reversing it is a decision somebody makes.
+
+- **A build config is type-checked with its package, and SIG-940's
+  `@ts-expect-error` is now one that is checked (SIG-958).** `tsdown.config.ts`
+  was in no tsconfig's `include` in any of the five packages that have one --
+  `include` was `./src`, `./test` and `./vitest.config.ts` -- so `pnpm check` never
+  read it. A type error in a config was invisible, and so was the directive on its
+  one `.ts` import: with nothing compiling the file, it would have gone on
+  silently after the error it expects went away. `./tsdown.config.ts` is in
+  each package's `tsconfig.json` `include` now, which is the file the
+  `type-check` script runs and the one that task's `inputs` already hash
+  (`tsconfig*.json` and `tsdown.config.ts` were both there), so an edit to a config
+  re-runs the check and no turbo configuration changed. A small tsconfig of its own
+  was the other shape and is not needed: the build reads `tsconfig.build.json`,
+  whose `include` is `./src` and overrides this one, so the config joins the
+  check without joining the build.
+
+  The directive stays, and it is **necessary**: `./src/renderer/component-names.ts`
+  has to be spelled with `.ts` because tsdown loads the config with node's own
+  import, which does not map `.js` to a `.ts` source, and
+  `allowImportingTsExtensions` is deliberately `packages/cli`'s alone. Measured
+  both ways: with the directive deleted the check fails on `TS5097`, and a
+  `const broken: number = 'a'` appended to each of the five configs failed that
+  package's `tsc`. `the build configs` in `test/cli.test.ts` holds the `include`
+  of every package that has a config, read off `packages/` so a sixth joins or
+  fails, and the `type-check` inputs. What is still outside every tsconfig is the
+  repository root's own `vitest.config.ts`, which is not a package's build config.
 
 - **The options live in `sigil.json`, because there was already a
   `sigil.json`.** `sigil add` read it for where ejected components land and

@@ -734,12 +734,37 @@ the entry it belongs to.
   `height` does not cap the lines, as SIG-896 and the entry above have it; its own cell
   `height` does, as it always did.
 
-  **The limit is the width the row is measured at.** The lines the measure counts are
-  the ones the row packs into at the width it was offered, and a row later placed wider
-  (a wrapping column that gives it more room than it was measured at) can pack onto one
-  line, which the placement squeezes. Review round 1 reproduced that at 4x3. It is the
-  old limit of measuring a row at a width it may not get (`MeasureAt.containing`), not
-  a new one: it overflows where the old answer drew over.
+  **The limit is the width the row is measured at, and it stays (SIG-961).** The lines
+  the measure counts are the ones the row packs into at the width it was offered, and a
+  row later placed wider can pack onto fewer. Review round 1 of SIG-944 reproduced that
+  at 4x3, and it is the old limit of measuring a row at a width it may not get
+  (`MeasureAt.containing`), not a new one. SIG-961 asked for the minimum to follow the
+  lines the placement uses, and it was taken apart rather than guessed at:
+
+  - **Where it happens.** A row is measured at the room its container offers, and is
+    placed at that room only where the container stretches it. One that is not stretched
+    -- `align-items: flex-start` in a column, an out-of-flow box -- is placed at the width
+    it reported, which is its longest line and so can be wider than the room when one
+    item is: three rigid boxes three, two and five wide in a column four wide are three
+    lines at four, and are placed at five, where the three and the two share a line.
+    `the lines a wrapping row counts are the ones at the width it was measured at` in
+    `test/layout/row-minimum.test.ts` pins both placements. A row that is stretched, and
+    every row in a row parent, is measured again at the width it is placed at
+    (`remeasureLine()`), and agrees.
+  - **Why the two cannot be made to agree here.** The measure does not know whether the
+    row will be stretched, which is the container's `align-items` and the row's
+    `align-self`; counting at the wider width is right for the one and is the original
+    SIG-944 defect for the other (a minimum below the lines it is placed in, drawn over
+    what follows). The direction it errs in is the safe one: the row reserves a line it
+    does not use, which holds some space, and draws over nothing. (The three boxes
+    declare a height, which SIG-911 already held; the row of stretched children with none
+    reported a minimum of zero before SIG-944.)
+  - **What would close it, and is not done.** `makeItem()` measuring a column's child
+    again at the width it reported, where that is wider than the room and the container
+    does not stretch it. It needs the container's alignment passed into `makeItems()`,
+    which is the signature SIG-946 is changing in the same file, and it adds a
+    measure to every overflowing child of every column. It is a ticket of its own and
+    is listed on SIG-961's PR rather than folded in.
 
   **CSS's answer is the same for the multi-line half, and not for the one-line half,
   which stays.** A flex container with `flex-wrap: wrap` sizes each line by its items'
@@ -759,6 +784,27 @@ the entry it belongs to.
   able to shorten, and `min-height: 0` is the opt-in for several lines as it is for any
   box.
 
+  **A one-line wrapping row stays squeezable, and it was measured rather than assumed
+  (SIG-960).** The ticket asked whether to follow CSS, which never squeezes a `wrap`
+  row. The reason for the divergence is not that CSS is wrong; it is that the measure
+  follows the placement, and the placement of a row that holds one line **does** hand it
+  the whole cross space, which is what squeezes a stretched item. Holding the row at its
+  height while the placement squeezes it would be this entry's defect run the other way
+  -- a minimum that promises what the placement does not do -- and a terminal has no
+  scroll to take the difference, so squeezing is the better degradation where the
+  screen is short. The change was tried: holding every wrapping row, whatever its line
+  count (the one argument of `largestMinCross()`), moved **33 of 140,000** layouts
+  against the same checkout without it, 8 better (225 cells fewer) and 25 worse (87
+  cells more), a net of 138 cells. That is the corpus saying it hardly occurs, and the
+  repository agrees: with the change in, the whole layout directory, the markdown tests
+  and `recordings.test.ts` pass and no recording is touched, and the only two
+  assertions that fail are the two that pin the answer below. The wrapping rows the
+  repository does declare (the markdown viewer's inline pieces, `row()` in
+  `src/element`) hold items one row tall, which a squeeze has nothing to take from. So
+  there was nothing to gain and one rule to give up. Pinned, as it was, by `should
+  keep a one-line wrapping row squeezable` and `should still be squeezed where it holds
+  one line`.
+
   **What it moved (SIG-944).** Against `main` (`adcf2542`) over the same 140,000 layouts
   by the shared measure: **140 differ, 112 better (947 cells fewer) and 28 worse (177
   more), collisions 442,594 to 441,824 (a net of 770 cells)**, 4.0 to 1 by layout and
@@ -772,6 +818,61 @@ the entry it belongs to.
   of a few cells, where what follows is pushed past the screen -- the overflow the entry
   above prefers to a box drawn over another. Pinned by
   `a wrapping row of stretched children (SIG-944)` in `test/layout/row-minimum.test.ts`.
+
+  **A wrapping column has the same defect, and not the same fix (SIG-959).** The
+  column's minimum width summed each line's `outerMinCross` the way the row's minimum
+  height did, and a column of several lines is placed the way a row of them is: each line
+  as wide as its widest item, side by side, with nothing squeezing a line to the room
+  the column was given. So a column of two strips of three one-column boxes, a column
+  wide, reported a minimum width of **zero** and was placed six wide; a parent that
+  squeezed it to three drew the second line over the box beside it (3 cells, and none
+  once held). The same hold applies, and a percentage width is still left to follow the
+  column down.
+
+  **What is held is not what it was measured at, and that is the difference from the
+  row.** The first version held each item at `outerCross()`, the width it measured at,
+  and the sweep said no: **2,588 differ, 1,559 better and 1,029 worse**, 1.5 to 1,
+  against SIG-944's 4 to 1. A row's heights do not answer to the room a row is offered
+  and a column's widths do, since a text wraps to it, so holding a text at the width it
+  was measured at refuses a squeeze it takes by wrapping: a column of `a 漢字` held at
+  its unwrapped six where its longest word is four. The variant that took the larger of
+  that and the old minimum (`outerMinCross`) per line was no better (1.8 to 1, 783 worse;
+  its net by cell, 5,894, was larger than what shipped, 4,941, which the ratio by layout
+  is why it was not kept for). What is held now is the width the
+  item takes **at the room it has least of**, which is its own minimum
+  (`narrowestLine()`): a text is as wide as its longest word there and is not held, and
+  a strip of boxes that cannot shrink across is as wide as it was and is. It is one
+  more `measure()` per held item, cached.
+
+  **What it moved (SIG-959).** Against the base (`06b22056`, #903's head) over the
+  same 140,000 layouts by the shared measure: **1,383 differ, 935 better (7,433 cells
+  fewer) and 448 worse (2,492 more), collisions 441,824 to 436,883 (net 4,941 cells)**,
+  2.1 to 1 by layout and 3.0 to 1 by cell. The leaf cells rose by 107,766 (0.46%), so
+  it is not bought with less to draw. The layout time was **+4 to 5%** over the sweep,
+  against +0.1% for the version that held at `outerCross()`, repeated on 42,000
+  layouts for +3.8% and +4.5%: the corpus is dense in wrapping columns, which an app
+  is not, and it is the price of the extra measure. The worse layouts shrunk with
+  `--show` are mostly overflows, where the column is held at lines that do not fit and
+  what follows is pushed out -- the overflow this entry prefers to a box drawn over
+  another, and the same residue SIG-944 recorded. They are not only on tiny screens:
+  105 of the 448 are at 40x12 and 80x24, and one shrunk case there is a clipping box
+  made wider, which shows more of an overlap that was already there, so a tally goes up
+  with nothing placed differently. Why the ratio is lower than the row's was not isolated;
+  the limit below is one candidate.
+
+  **The limit: a text is measured at its minimum and placed at the room.** `narrowestLine()`
+  asks an item for its width at the least room it has, and the placement
+  (`makeItem()`) measures every item at the column's whole inner width, so two texts that
+  wrap to the room are each three wide where the minimum counted a line of two words
+  as one: `a b cc` twice, in a column of height one beside a three-wide box in a row seven
+  wide, has `minWidth` 4 and is placed four wide with its lines three and three, two
+  cells drawn over the box. It is the same on the base, so this entry did not cause it
+  and does not close it; it is `MeasureAt.containing`'s limit again, for anything whose
+  width answers to the room. Pinned as a limit by `should still draw a text line over its
+  neighbour at the minimum`. Pinned by `a wrapping column of stretched
+  children (SIG-959)` in `test/layout/row-minimum.test.ts`, sabotaged by holding at
+  `outerCross()` (fails the text) and by restoring `outerMinCross` (fails three), and
+  holding a percentage too (`heldAtOwnCross()` as `true`) fails the percentage test.
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
@@ -838,7 +939,8 @@ the entry it belongs to.
   140,000 layouts: **43 differ, 29 better (139 cells fewer) and 14 worse (92 cells
   more)**, collisions 456,458 to 456,411, a net of 47 cells. The leaf cells drawn fell
   from 23,315,991 to 23,313,000, which the measure says to read as such and not as a
-  gain, and was not traced to a cause here. Layout time was +1.7% and -0.3% over two
+  gain, and was not traced to a cause here. **It was, afterwards (SIG-948), and it is
+  correct; see "Where the 2,991 leaf cells went" below.** Layout time was +1.7% and -0.3% over two
   runs, which is noise. The fuzzer's trees do not declare `flex-shrink: 0` on a box
   around a wrapping column among fixed siblings often, which is the case this fixes, so
   the sweep says the change does little else and not that it does much; the 14 worse are
@@ -856,6 +958,51 @@ the entry it belongs to.
   offered, which is the old answer. One round and not a fixed point, and the result does
   not depend on which side of a sibling the box is on (`should not depend on which side
   of its sibling it is on`).
+
+  **Where the 2,991 leaf cells went (SIG-948): into a wrapping column's room, and it is
+  correct.** The run above was from a copy of the measure at `76b8724b`, before SIG-910
+  merged, and was repeated with `main`'s scripts (this entry's measure) over the same
+  140,000 layouts, the base `dc80e4c2` (SIG-914's parent on `main`) and the head
+  `d778ed9f` (its squash commit), each built by `--base-ref`: **43 differ, 29 better
+  (139 cells fewer) and 14 worse (92 cells more), a net of 47 -- the same figures** -- and
+  the leaf cells fell from 23,219,779 to 23,216,803, which is 2,976 where it was 2,991.
+  It reproduces, and the totals are not the original run's because that run's base was an
+  earlier `main`, without SIG-912's margins (`35e8382b`, in `dc80e4c2` and not in
+  `8c260977`), while the deltas are what a comparison is for. The new line `leaf cells
+  fell in N layouts and rose in M` and `--fell N` (the layouts the head draws fewer
+  leaf cells in, cut down as `--show` does) are what answered it:
+
+  - **It is not forty-three layouts.** The leaf cells moved in **290** layouts: 199 fell
+    by 4,793 cells between them and 91 rose by 1,817, which is the 2,976. The collisions
+    count the cells two leaves share and a leaf that is smaller shares fewer, so most of
+    these moved no collision at all. The fall is concentrated, as it would be: ten layouts
+    hold 1,846 of the 4,793, because a leaf is its whole box and one box squeezed in a
+    80x24 screen is a hundred cells.
+  - **Every one of the 290 shrinks to a tree with a wrapping column in it**, a box that is
+    a column (or `column-reverse`) with `flex-wrap` other than `nowrap`, which is the case
+    SIG-914 changes and no other. 290 of 290, each cut down by the shrinker `--fell` uses and its source read.
+  - **What happens to the cells.** A wrapping column that used to be measured at the whole
+    container is measured at what its siblings leave. Where its items do not fit that,
+    they wrap into more lines, and each line is as wide as its own widest item: a
+    `height: 13` box with no width beside a one-cell text, two lines in a one-cell column,
+    is a line of width 0 and a line of width 1, so the box has no cells where it had
+    thirteen. And an item that can shrink is shrunk to the room it now has, where it used
+    to overflow the container -- a height-8 box in six rows is six rows. Both are CSS's
+    wrapping and shrinking, and neither is content that should have been there.
+  - **Most of the cells were never on screen.** Over the 304 layouts whose leaf area
+    differs (a leaf's whole box, with `overflow` ignored and the screen as the limit), the
+    area fell from 116,069 to 112,241 cells and the part of it **inside** the screen went
+    from 42,077 to 42,155, **up** 78: most of the fall is the overflow below and beside the screen
+    that SIG-914 exists to stop producing. It is a net, not every layout: on-screen area fell in
+    65 of them and rose in 57, and the largest single loss is 189 cells (seed 188 at 80x24,
+    the zero-width line above). `content` counts a leaf's cells wherever they are, which is
+    why it fell.
+
+  So it is **neither a defect in SIG-914 nor in the measure**: the engine does what the
+  entry above says and the measure reports what it counted. What the measure leaves out is
+  that `content` is not clipped to the screen, and a change that moved cells off the
+  screen reads as a fall in it; that is recorded under SIG-910 as a limit, and was not
+  changed here, since clipping to the screen would move every figure quoted from it.
 
   **A declared width further down is seen, and a row holds the container to what its
   siblings leave (SIG-946).** The review of SIG-914 said both needed a width the measure
@@ -1344,14 +1491,41 @@ the entry it belongs to.
   beside the collisions, and a change that lowers it is read as such rather than as a gain
   (SIG-911 raised it 1.5%, which is the opposite). It is not a second measure and is not judged.
   The rest is not seen: blank space, a border or padding drawn over, content clipped away
-  (which is overflow, not a collision), two overlays on each other, and an out-of-flow box
-  whose containing block is outside a clip that its ancestors apply. Those are cases for
+  (which is overflow, not a collision), two overlays on each other, and what is off the screen:
+  a leaf's cells are counted wherever the layout put them, so a change that moves content
+  past the edge lowers `content` and is read as that (SIG-948 below). Those are cases for
   a picture test.
+
+  **A clip is carried down the tree, and an out-of-flow box is clipped by it (SIG-945).** The
+  measure used to say it did not see "an out-of-flow box whose containing block is outside a
+  clip that its ancestors apply", which read as the measure disagreeing with the renderer.
+  It does not: `arrange()` hands every child the clip of its **tree** ancestors, whatever the
+  child's `position` is, so the renderer draws an `absolute` or `fixed` box cut by an
+  ancestor that is not its containing block, and `tally()` does the same -- the renderer was
+  asked rather than read. CSS would not clip it there, and that is the difference to know:
+  the layout is placed against the containing block (above) and **clipped by the tree**.
+  `should count the cells of an absolute box whose containing block is outside the clip that
+  the renderer draws` and its three neighbours (a containing block inside the clip, a box
+  placed beyond the clip, a `fixed` one) draw a fourteen-wide word through a six-wide clip
+  with the real renderer and compare the cells it drew with the leaf cells `tally()` counts;
+  not clipping an out-of-flow box in `tally()` fails all four. **No figure quoted from the
+  measure moves**, because nothing in it changed. What it would have been under CSS's rule
+  was measured to see what rides on the choice: the fuzzer's trees put an out-of-flow box
+  past a clip often enough that 23,372 of the 140,000 layouts count different leaf cells
+  (the base engine alone: 23.2 million cells become 24.5 million, and 91 layouts change in
+  collisions), but SIG-914's comparison does not move -- the same 43, 29 better and 14
+  worse, the same net of 47 collisions, and a net fall in leaf cells of 2,850 where it is
+  2,976. So the verdicts the measure gives are robust to the rule and the absolute totals
+  are not, and the totals are what a figure in an entry should not be compared across. If
+  the renderer should follow CSS here (a `fixed` status line inside a clipping pane is
+  cut by the pane today), that is a change to what an app draws and is the renderer's, and
+  the measure follows it by the one line this test fails on.
 
   **The command.** Build both checkouts, then
   `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
-  [--trees N] [--show N]`. `<head>` is the checkout the script is in where it is left
-  out. Each side is laid out by its own `dist/` over trees generated once, so they differ
+  [--trees N] [--show N] [--fell N]`. `<head>` is the checkout the script is in where it
+  is left out. `--fell N` is `--show` for the leaf cells: the first N layouts the head
+  draws fewer of, cut down, which is the question a fall in `content` raises. Each side is laid out by its own `dist/` over trees generated once, so they differ
   in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
   trees, 140,000 layouts, in about a minute. `--show N` prints the first N layouts the
   head is worse in, each cut down by the shrinker to a tree that still is, as the `box()`
@@ -1366,6 +1540,46 @@ the entry it belongs to.
   and `packages/cli/test/layout-measure.test.ts` that runs the script against a stand-in
   checkout whose boxes are all on the origin, in both directions, to show that it sees a
   difference and in which direction.
+
+  **`--base-ref <ref>` builds the base itself (SIG-943).** `node packages/sigil/scripts/layout-measure.mjs
+  --base-ref origin/main [<head>]` replaces the checkout made and built by hand: the ref is
+  checked out **detached** in a temporary worktree (so there is no branch to leave behind),
+  `pnpm install --frozen-lockfile --prefer-offline` and a turbo build of `@ttylabs/sigil`
+  are run in it, the script runs itself on that checkout and the head, and the worktree is
+  removed. `scripts/base-checkout.mjs` is the lifecycle. **It is removed however the run
+  ends**: the work returning, the work throwing, a failing step (whose last thirty lines
+  are in the error), a `process.exit()`, and `SIGINT`, `SIGTERM` and `SIGHUP` -- the
+  last three being why the measure runs as a **child**: it is one synchronous loop, in
+  which a process hears no signal, so a `Ctrl+C` would wait out the minute and a
+  `SIGKILL` after it leave the worktree behind. The parent is idle while the child runs,
+  stops it, removes the worktree and raises the signal again with no handler in the way, so
+  the exit status is the signal's (130 for `Ctrl+C`). A ref that names no commit is one
+  line, before anything is made. The head is not built for you: it is the checkout the
+  script is in, which is what is being changed, and `<head>` still names another.
+
+  **The build is reused, and the worktree is not, and that is the answer to "reuse it".**
+  A second run against one commit pays for an install (a few seconds with a warm store) and
+  gets its `dist/` from turbo's cache, which is keyed by what the build reads and shared by
+  every worktree of the repository: measured, a cold build took 44 s and the same
+  commit built in a second worktree was `FULL TURBO` in 108 ms, and a whole `--base-ref` run
+  with nothing to sweep took 3.4 s. A copy of `dist/` kept by the script would be a second cache beside
+  that one with its own idea of when it is stale, and a directory kept between runs is the
+  one thing the promise not to leave one behind could not be kept with. `git worktree
+  prune` is run only when `git worktree remove` could not unregister it, because it drops
+  every checkout whose directory is missing and another one on an unmounted disk is not
+  ours. `--base-label` is what the child is told to call the base, so that the report says
+  `dc80e4c2` and not a path that no longer exists. Pinned by
+  `test/scripts/base-checkout.test.ts` over a real repository with the install and build
+  swapped for a line of node: the worktree list, the branch list and the directory after a
+  return, a throw, a failing step, `SIGINT` in a step and in the work, and `SIGTERM`.
+  A clean-up that cannot remove the directory (a read-only one, as a Windows file held by
+  a stopped build may be) says so on stderr and never replaces what was in flight; a step
+  that ended because it was stopped does not report a failed build. Sabotaged: a `finally`
+  that does not clean up fails three, no signal handlers fail three (`SIGINT` in a step and
+  in the work, `SIGTERM`, `SIGHUP`), no `exit` listener fails the `process.exit()` test,
+  a clean-up that throws fails the one for a read-only directory, and a stopped step that
+  reports a failure fails the one for `SIGINT` in a step. The signal tests are skipped on Windows, where a signal is a termination and no
+  handler runs; `Ctrl+C` there is the console's and was not exercised.
 
   **How a change is judged by it.** Net collisions fall and the cells made worse are
   fewer than the cells made better is an improvement; either of those failing is a
