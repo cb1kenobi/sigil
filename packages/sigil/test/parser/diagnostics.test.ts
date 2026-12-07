@@ -146,7 +146,7 @@ describe('a declaration the parser used to accept without saying', () => {
     );
   });
 
-  it('should refuse a `subcommandLoaded` that is not a function on the schema', async () => {
+  it('should still refuse a `subcommandLoaded` that is not a function on the schema, which was never open', async () => {
     const err = await rejection({
       argv: [],
       schema: { hooks: { subcommandLoaded: [() => {}] as never } },

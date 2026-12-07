@@ -394,7 +394,7 @@ export async function initCommand(
   // ignored without a word. Only a truthy one is refused, as the schema's own check
   // is: `hooks: cond && {...}` is `false` when it is off, and was always taken
   // for no hooks. An array is refused with it: it is an object, so it got past
-  // the check above, and none of its entries is a hook -- every hook is one
+  // `typeof`, and none of its entries is a hook -- every hook is one
   // function rather than a list, so an array is never what an author meant and
   // `hooks: []` was as ignored as `hooks: 5` had been
   if (decl.hooks && (typeof decl.hooks !== 'object' || Array.isArray(decl.hooks))) {

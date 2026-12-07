@@ -1828,7 +1828,8 @@ after the signals' and the renderer's, and a section each at the end of
   joined the list of hooks `initCommand()` checks by name, which had left it
   out on the ground that it changed when a different hook's declaration was
   refused; the schema was never affected, since `parse()` walks every name in
-  `schema.hooks`. So a command's `subcommandLoaded: 'nope'` is refused where the
+  `schema.hooks`. So a command's `subcommandLoaded: 'nope'` is refused (and a falsy one, `null`
+  or `false`, as the other five hooks' are -- only `undefined` is "not declared") where the
   schema is built and not with a bare `hook is not a function` the first time a
   subcommand loads. See `test/parser/diagnostics.test.ts`.
 - **What SIG-903 left, coded by SIG-908.** Three codes are new and the rest reuse
