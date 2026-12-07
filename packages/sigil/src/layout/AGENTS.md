@@ -959,6 +959,41 @@ the entry it belongs to.
   share -- `wrapHeight` read it for SIG-895 -- so the number beside it was the only half
   missing. `a percentage height on the measured node resolves against the room (SIG-980)` in
   `test/layout/row-minimum.test.ts` holds it against `layoutTree()` on the same node and room.
+
+- **A size is a whole number of cells, `0` or more, and an entry point that is given another
+  refuses it by name (SIG-981).** `measureSubtree()` and `layoutTree()` took any number --
+  `-1`, `NaN`, `Infinity`, `10.5` -- and the arithmetic answered: `NaN` came back as a layout
+  of `NaN`s, a fraction wrapped a text at a width the box would not have, and a negative width
+  was zero with nobody having said so. What each is: **`0` is a size**, a screen no cells wide,
+  which `components/pane.ts` really asks about (`at?.width ?? 0`) and the layout fuzzer draws at
+  `0x0`; **`Infinity` is refused** although the measure happens to answer it, because
+  `no limit` already has a spelling on each axis -- a height left out, and a width that is large
+  -- and a percentage of `Infinity` is a box `Infinity` wide that nothing downstream can place;
+  a fraction and a negative are refused because a cell is not divisible and no room is not
+  negative. The error is a `RangeError` with the code `SIGIL_LAYOUT_SIZE` and a sentence that
+  names the argument -- `availableWidth`, `availableHeight`, `opts.width`, `opts.height` -- and
+  what it was, and `layoutTree()` agrees with `measureSubtree()` because both go through
+  `checkSize()`. A value that is not a number at all, from plain JavaScript, is named by its
+  type and not echoed.
+
+  **It is a coded diagnostic although a function checking its own argument is not one**
+  (`src/signals/AGENTS.md`: `runApp()`'s `quitKey` stays a plain `TypeError`). The ticket asked
+  for the code and this one has what that rule says those lack: a repair guide beyond the
+  sentence, since a size that came out of arithmetic wants rounding and one that meant
+  `no limit` wants the argument left out. It is the first and only layout code; the
+  deep-tree `RangeError` above is a limit and stays plain.
+
+  **The check is at the two entry points and never in the measure.** `checkSize()` is two or
+  three comparisons per call, once per `layoutTree()` and once per `measureSubtree()`, which
+  is a few of each per frame -- `measure()` and `layoutNode()` beneath are handed numbers the
+  engine made from whole ones and are not asked. No internal caller can reach it: `renderToString()`
+  floors its width and floors and raises its height to one, the renderer's backend sizes are
+  the terminal's, and the pane reads a box's own width. Measured with
+  `scripts/layout-measure.mjs --base-ref origin/sig-979-measure-height --seeds 20`, 14,000
+  layouts: 0 differ in any cell, and the time was 1.85 s against 1.88 s (1.8%, which is the
+  noise of one run; the layouts are the fuzzer's and include the `0x0` size).
+  `test/layout/size.test.ts` holds both entry points to each bad value and to `0`, and a
+  site in `test/diagnostics-sites.ts` holds the code to the table and the guide.
   `a wrapping column holds each line to the room it was offered (SIG-979)` in
   `test/layout/row-minimum.test.ts` is a text that gains rows beside two boxes, whose line
   asks five in a room of five, gains a row at its share and reports six without the hold,
