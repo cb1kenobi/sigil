@@ -759,6 +759,27 @@ the entry it belongs to.
   able to shorten, and `min-height: 0` is the opt-in for several lines as it is for any
   box.
 
+  **A one-line wrapping row stays squeezable, and it was measured rather than assumed
+  (SIG-960).** The ticket asked whether to follow CSS, which never squeezes a `wrap`
+  row. The reason for the divergence is not that CSS is wrong; it is that the measure
+  follows the placement, and the placement of a row that holds one line **does** hand it
+  the whole cross space, which is what squeezes a stretched item. Holding the row at its
+  height while the placement squeezes it would be this entry's defect run the other way
+  -- a minimum that promises what the placement does not do -- and a terminal has no
+  scroll to take the difference, so squeezing is the better degradation where the
+  screen is short. The change was tried: holding every wrapping row, whatever its line
+  count (the one argument of `largestMinCross()`), moved **33 of 140,000** layouts
+  against the same checkout without it, 8 better (225 cells fewer) and 25 worse (87
+  cells more), a net of 138 cells. That is the corpus saying it hardly occurs, and the
+  repository agrees: with the change in, the whole layout directory, the markdown tests
+  and `recordings.test.ts` pass and no recording is touched, and the only two
+  assertions that fail are the two that pin the answer below. The wrapping rows the
+  repository does declare (the markdown viewer's inline pieces, `row()` in
+  `src/element`) hold items one row tall, which a squeeze has nothing to take from. So
+  there was nothing to gain and one rule to give up. Pinned, as it was, by `should
+  keep a one-line wrapping row squeezable` and `should still be squeezed where it holds
+  one line`.
+
   **What it moved (SIG-944).** Against `main` (`adcf2542`) over the same 140,000 layouts
   by the shared measure: **140 differ, 112 better (947 cells fewer) and 28 worse (177
   more), collisions 442,594 to 441,824 (a net of 770 cells)**, 4.0 to 1 by layout and
