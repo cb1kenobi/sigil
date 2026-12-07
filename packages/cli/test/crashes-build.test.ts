@@ -181,6 +181,68 @@ describe('a crash, from source and built', () => {
     expect(ran.stderr).toContain('[SIGIL_EFFECTS_UNSETTLED]');
   });
 
+  // SIG-935: the other paths SIG-918 gave a slot. Each one's report is written from a
+  // listener or a timer, so each is made in the command and driven from the emitter
+  // `index.ts` made, which is what a stdin listener is
+  describe.each([
+    [
+      'the decrypt fallback',
+      'effect-decrypt',
+      'Error in decrypt: [SIGIL_SECRET] a pipe of the app author broke\n',
+    ],
+    [
+      'the input router',
+      'effect-input',
+      'Error in input: [SIGIL_SECRET] a key binding of the app author broke\n',
+    ],
+    [
+      'the renderer frame fallback',
+      'effect-frame',
+      'Error in frame: [SIGIL_SECRET] a frame handler of the app author broke\n',
+    ],
+    [
+      'the prompt, in raw mode',
+      'effect-prompt-raw',
+      'Error in prompt: [SIGIL_SECRET] a pipe of the app author broke\n',
+    ],
+    [
+      'the line prompt',
+      'effect-prompt',
+      'Error in prompt: [SIGIL_SECRET] a pipe of the app author broke\n',
+    ],
+  ])('%s', (_path, command, message) => {
+    it('should print one generic line built, and nothing the error said', async () => {
+      const ran = await spawnNode(built, app, [command], { LISTENER: '1' });
+
+      expect(ran.stderr).toBe(GENERIC);
+      expect(ran.stderr).not.toContain('SIGIL_SECRET');
+      expect(ran.code).toBe(1);
+    });
+
+    it('should print the whole message from source', async () => {
+      const ran = await spawnNode(source, app, [command], { LISTENER: '1' });
+
+      expect(ran.stderr).toBe(message);
+      expect(ran.code).toBe(1);
+    });
+  });
+
+  it('should print one generic line built for a chain of flushes that never ended', async () => {
+    const ran = await spawnNode(built, app, ['effect-chain'], { LISTENER: '1' });
+
+    expect(ran.stderr).toBe(GENERIC);
+    expect(ran.code).toBe(1);
+  });
+
+  it('should print the coded message of a chain of flushes that never ended, from source', async () => {
+    const ran = await spawnNode(source, app, ['effect-chain'], { LISTENER: '1' });
+
+    expect(ran.stderr).toMatch(
+      /^Error in effect: \[SIGIL_EFFECTS_UNSETTLED\] [^\n]*chained flushes/
+    );
+    expect(ran.code).toBe(1);
+  });
+
   it('should leave a command that works alone, built', async () => {
     const ran = await spawnNode(built, app, ['fine']);
 

@@ -210,7 +210,7 @@ args: ['<out>', '<files...>']; // fine
 
 A commands.json was malformed.
 
-A routed directory may hold a `commands.json` (or `commands.jsonc`, never both) that describes its routes by name. The message names the file and the entry. It is raised when the file is not JSON or JSONC (the syntax error is the `cause`), when it is not an object, when an entry is not an object, when `desc`, `hidden`, `default` or `alias` is the wrong kind, or when a directory holds both spellings of the file.
+A routed directory may hold a `commands.json` (or `commands.jsonc`, never both) that describes its routes by name. The message names the file and the entry. It is raised when the file is not JSON or JSONC (the syntax error is the `cause`, and the message is English even in an app that ships a translation catalog), when it is not an object, when an entry is not an object, when `desc`, `hidden`, `default` or `alias` is the wrong kind, or when a directory holds both spellings of the file.
 
 **Fix.** Make the file valid JSON or JSONC, an object keyed by route name, each entry an object with the properties the message names, and keep one of the two files.
 
@@ -311,6 +311,8 @@ This is the common one: the message says `Expected <property> to be <a kind>` (o
 
 ```js
 const refused = { hooks: { afterRun: [log] } }; // a hook is one function
+const alsoRefused = { hooks: [] }; // and `hooks` is an object of them, not a list
+const stillRefused = { hooks: new Map() }; // a plain object: no class instance, no `Map`, no hook on a prototype
 const fine = { hooks: { afterRun: log } };
 ```
 
@@ -350,7 +352,7 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 
 A help hook asked for the help it was contributing to.
 
-A command's `help` hook adds sections to the screen sigil is drawing for that command. It is raised when the hook, or something it calls, asks sigil to draw the help for the same command again: the screen would need the hook's sections to be complete before the hook had finished.
+A command's `help` hook adds sections to the screen sigil is drawing for that command. It is raised when the hook, or something it calls, asks sigil to draw the help for the same command again: the screen would need the hook's sections to be complete before the hook had finished. Only a hook asking for its own render is refused: the same command's help asked for from outside the hook, including while the hook is still waiting on something, is rendered as usual.
 
 **Fix.** Do not call `resolveHelp()` from the hook. To read the generated screen, use `Command.help`, which is handed to a command that wants it.
 

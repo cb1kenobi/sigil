@@ -828,3 +828,195 @@ describe('createSections()', () => {
     expect(args[1]?.[Internal].dest).toBe('out');
   });
 });
+
+describe('a help hook asking for its own render', () => {
+  /** A command whose hook waits on `gate` before it adds a section. */
+  async function gated(gate: Promise<void>, calls: { count: number }) {
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        completion: false,
+        schema: false,
+        quiet: false,
+        help: false,
+        name: 'mycli',
+        commands: {
+          build: {
+            desc: 'Build',
+            hooks: {
+              help: async ({ sections }) => {
+                calls.count++;
+                await gate;
+                await sections.add({ title: 'Late', options: { '--x': 'X' } });
+              },
+            },
+          },
+        },
+      },
+    });
+    return state;
+  }
+
+  it('should render the same command twice at once while an async hook waits', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const calls = { count: 0 };
+    const state = await gated(gate, calls);
+
+    const first = resolveHelp(state, { width: 72 });
+    const second = resolveHelp(state, { width: 72 });
+    open();
+
+    const [one, two] = await Promise.all([first, second]);
+    expect(calls.count).toBe(2);
+    expect(headings(one)).toContain('Late options');
+    expect(two).toBe(one);
+  });
+
+  it('should still refuse a sync hook that asks for its own render', async () => {
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        completion: false,
+        schema: false,
+        quiet: false,
+        help: false,
+        commands: {
+          build: { hooks: { help: ({ state }) => resolveHelp(state) as unknown as void } },
+        },
+      },
+    });
+    await expect(resolveHelp(state)).rejects.toThrow(/SIGIL_HELP_HOOK_RECURSION/);
+  });
+
+  it('should still refuse an async hook that asks for its own render after an await', async () => {
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        completion: false,
+        schema: false,
+        quiet: false,
+        help: false,
+        commands: {
+          build: {
+            hooks: {
+              help: async ({ state }) => {
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                await resolveHelp(state);
+              },
+            },
+          },
+        },
+      },
+    });
+    await expect(resolveHelp(state)).rejects.toThrow(/SIGIL_HELP_HOOK_RECURSION/);
+  });
+
+  it('should refuse a loop through two commands', async () => {
+    const states: Record<string, Awaited<ReturnType<typeof parse>>> = {};
+    const schema: Schema = {
+      completion: false,
+      schema: false,
+      quiet: false,
+      help: false,
+      commands: {
+        a: { hooks: { help: async () => void (await resolveHelp(states.b!)) } },
+        b: { hooks: { help: async () => void (await resolveHelp(states.a!)) } },
+      },
+    };
+    states.a = await parse({ argv: ['a', '--help'], schema });
+    states.b = await parse({ argv: ['b', '--help'], schema });
+    await expect(resolveHelp(states.a)).rejects.toThrow(/SIGIL_HELP_HOOK_RECURSION/);
+  });
+
+  it('should render again once the hook that asked has finished', async () => {
+    let attempt: Promise<unknown> | undefined;
+    const state = await parse({
+      argv: ['build', '--help'],
+      schema: {
+        completion: false,
+        schema: false,
+        quiet: false,
+        help: false,
+        commands: {
+          build: {
+            hooks: {
+              help: ({ state }) => {
+                // detached, so it runs after the hook has returned
+                attempt ??= new Promise((resolve) =>
+                  setTimeout(() => resolve(resolveHelp(state).then(() => 'ok')), 5)
+                );
+              },
+            },
+          },
+        },
+      },
+    });
+    await resolveHelp(state);
+    await expect(attempt).resolves.toBe('ok');
+  });
+
+  // SIG-951: the limit is recorded rather than closed, and these two are why. A
+  // re-entry that loses the async context cannot be told from an honest render
+  // by anything the guard can see, so what is pinned is that neither is refused:
+  // a cap on hooks in flight would refuse the second below at its own number
+  it('should not see a re-entry through a boundary that loses the async context', async () => {
+    // a timer made here, outside the hook: what it runs inherits no frame
+    const queue: (() => void)[] = [];
+    const drain = setInterval(() => queue.shift()?.(), 1);
+    const flight = { hops: 0, most: 0, now: 0 };
+    try {
+      const state = await parse({
+        argv: ['build', '--help'],
+        schema: {
+          completion: false,
+          schema: false,
+          quiet: false,
+          help: false,
+          commands: {
+            build: {
+              hooks: {
+                help: async ({ state }) => {
+                  flight.most = Math.max(flight.most, ++flight.now);
+                  try {
+                    if (++flight.hops < 6) {
+                      await new Promise<void>((resolve, reject) =>
+                        queue.push(() => resolveHelp(state).then(() => resolve(), reject))
+                      );
+                    }
+                  } finally {
+                    flight.now--;
+                  }
+                },
+              },
+            },
+          },
+        },
+      });
+      await expect(resolveHelp(state)).resolves.toContain('Usage:');
+    } finally {
+      clearInterval(drain);
+    }
+    // every hop rendered, and every one was still in flight while the next ran,
+    // which is also what an honest burst of renders looks like
+    expect(flight).toEqual({ hops: 6, most: 6, now: 0 });
+  });
+
+  it('should render a hundred of the same command at once', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const calls = { count: 0 };
+    const state = await gated(gate, calls);
+
+    const renders = Array.from({ length: 100 }, () => resolveHelp(state, { width: 72 }));
+    open();
+
+    const all = await Promise.all(renders);
+    expect(calls.count).toBe(100);
+    expect(new Set(all).size).toBe(1);
+  });
+});

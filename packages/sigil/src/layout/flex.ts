@@ -119,20 +119,21 @@ const isZero = (length: Style['marginTop']): boolean =>
  */
 /**
  * The largest cross minimum on a line, where an item held at its own cross counts as that
- * (SIG-911). A loop over the line and not a closure over `largest()`, which is one more
+ * (SIG-911, and every item but a percentage of one of several lines, SIG-944). A loop over the line and not a closure over `largest()`, which is one more
  * allocation per line per measure (SIG-921).
  */
 function largestMinCross(
   items: readonly Item[],
   axis: Axis,
-  containerAlign: Style['alignItems']
+  containerAlign: Style['alignItems'],
+  severalLines: boolean
 ): number {
   let max = 0;
   for (let at = 0; at < items.length; at++) {
     const item = items[at] as Item;
     max = Math.max(
       max,
-      heldAtOwnCross(item, axis, containerAlign)
+      heldAtOwnCross(item, axis, containerAlign, severalLines)
         ? outerCross(item, axis)
         : outerMinCross(item, axis)
     );
@@ -1088,14 +1089,24 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
       // exactly what `layoutChildren()` puts in `lineCrossSizes`, which is what
       // the next line starts after
-      cross += largest(line, axis, outerCross);
+      const lineCross = largest(line, axis, outerCross);
+      cross += lineCross;
       // and the same sum over how short each line can be made, which is this
       // container's own minimum. Per line rather than over every item, because a
       // line cannot be shorter than its own shortest-possible tallest item and the
       // lines stack: three one-row items on three lines cannot be one row. An item
       // the line does not stretch is as short as it is placed, which is the size its
       // content gave it and not how short it could be made (SIG-911)
-      crossMin += largestMinCross(line, axis, style.alignItems);
+      //
+      // Where there are several lines, a line is as tall as it is and no shorter
+      // (SIG-944): the placement hands a single line the whole cross space, which is
+      // what squeezes its items, and hands several only what is left over after
+      // each took its own height -- so what a line's items could be squeezed to is
+      // never asked of them, and a minimum read from it promised a row a squeeze the
+      // placement then did not carry out, drawing the lines out of the row. Every item
+      // is held at its own cross there, but a percentage, which follows the row down
+      // as it does on one line (`heldAtOwnCross()`)
+      crossMin += largestMinCross(line, axis, style.alignItems, lines.length > 1);
     }
 
     // replaced rather than taken as a floor, which is the whole of the fix: the loop
@@ -1116,7 +1127,8 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     // basis *up* to that minimum and squeezed the row to one row around two rows of
     // text. And read as a per-child maximum it is too small for a container whose
     // lines stack. Asking each item how short it can be *at the width it was
-    // given*, and summing that per line, answers both at once: it is `crossSize`'s
+    // given*, and summing that per line, answers both at once (for a row of one line,
+    // and a row of several is held at its lines, SIG-944): it is `crossSize`'s
     // own question with `minHeight` in place of `height`.
     //
     // Two narrower spellings were tried and each was wrong in one direction. A
@@ -2808,16 +2820,24 @@ function stretchesCross(item: Item, axis: Axis, containerAlign: Style['alignItem
  *
  * That is every item the line does not stretch, except one whose cross size is a
  * percentage: that is read against the line's final size and so follows it down,
- * where the measure only ever sees it as `auto`.
+ * where the measure only ever sees it as `auto`. Where the container has several lines
+ * the line is not squeezed to the container at all, so every item is held but that one
+ * (SIG-944).
  *
  * @param item - The item.
  * @param axis - Which way the main axis runs.
  * @param containerAlign - The container's `align-items`.
+ * @param severalLines - Whether the container wraps onto more than one line.
  * @returns Whether the item keeps its size when the line is squeezed.
  */
-function heldAtOwnCross(item: Item, axis: Axis, containerAlign: Style['alignItems']): boolean {
+function heldAtOwnCross(
+  item: Item,
+  axis: Axis,
+  containerAlign: Style['alignItems'],
+  severalLines: boolean
+): boolean {
   const length = axis.column ? item.style.width : item.style.height;
-  return length.type !== 'percent' && !stretchesCross(item, axis, containerAlign);
+  return length.type !== 'percent' && (severalLines || !stretchesCross(item, axis, containerAlign));
 }
 
 /** Whether an item's cross size was asked for rather than derived. */

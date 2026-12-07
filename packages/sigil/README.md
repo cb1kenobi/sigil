@@ -788,13 +788,14 @@ carries on, and the message is printed by the inner call rather than by whoever
 knows what the step was for.
 
 **And `catch` it**, which is what `errorHandler: false` is asking you to do: the
-caller knows what the step was for and the outer handler does not. There is a
-reason past tidiness — an error that escapes a nested `main()` reaches the outer
-one with nothing on it to say the hooks already ran, so a schema `beforeError`
-hook sees **the same error twice**. Catching and re-throwing your own, as above,
-still fires twice, but for two _different_ errors, which is one per error and is
-the rule rather than the bug; catching and handling fires once. See "Known bugs"
-in `AGENTS.md`.
+caller knows what the step was for and the outer handler does not. A `beforeError`
+hook fires **once per error**, however many `main()` calls the error leaves
+through: an error that escapes a nested `main()` is not reported to the same hook
+again by the call around it, but still reaches the hooks of a _different_ schema.
+Catching and throwing your own error is a new error, so it is reported again, once.
+"The same hook" is the same _function_ and "the same error" the same _object_: a
+schema that builds fresh hook functions for each call, and a thrown string, number
+or other non-object, are reported again.
 
 **A nested `main()` gives the locale back.** It loads its own schema's catalog
 and renders in it, and when it returns -- normally, through a handled error or
@@ -9639,9 +9640,18 @@ skipped, and the default report writes both its throw and the error it was given
 default one it returns prints what the `main()` call the error came from says, whenever
 it is called: from inside the wrapper, or later from a timer, a promise or an event
 listener. It is the error that carries the call, so hand it on as it was given. A new
-error made from it, or a thrown string, is answered for by the delivery it is handed on
-inside; handed on later, it is answered for by whichever call is running then, which from a
-listener is none.
+error made from it is answered for by the delivery it is handed on inside; handed on
+later, it is answered for by whichever call is running then, which from a listener is none.
+
+**Throw `Error` objects from an effect.** The call is remembered against the error object,
+and a thrown string or number is not an object and has no identity to remember it by. One
+handed on later is answered for by whichever call is running then, so from a listener in a
+built app its whole message is printed where an `Error` would have printed the one generic
+line. Handed on inside the handler call, it is still covered. This is
+deliberate and the handler stays `(error: unknown) => void`: the alternative was a second
+argument carrying the call, which every wrapper written as `previous(error)` would have
+needed to pass on, and would have published the type of a call's setting for a hand-off
+nobody should write by hand.
 
 The first run is the one exception to that: it happens where `effect()` is called,
 so a throw in it reaches the caller rather than the handler. The effect is kept —

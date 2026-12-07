@@ -119,7 +119,7 @@ bin configures it, and it returns:
 | `out`    | Everything written to stdout: help, `--version`, and the command's own output |
 | `err`    | Everything written to stderr, which is where an error message goes            |
 | `argv`   | The parsed values, which is what the command's `run()` received               |
-| `error`  | The error object, for a run that failed                                       |
+| `error`  | The error object, for a run that failed (not one whose `hooks` are refused)   |
 | `result` | What `main()` returned, which is the command's return value if it had one     |
 | `state`  | The whole parse state, where the parse got far enough to make one             |
 

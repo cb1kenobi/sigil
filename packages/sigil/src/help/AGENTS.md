@@ -115,6 +115,92 @@ the entry it belongs to.
   is handed the state, which is all `resolveHelp()` needs, so it is an easy
   mistake and a stack overflow is a poor way to find it. What such a hook wants
   is `Command.help`, which is handed the generated screen.
+
+  **It is refused per call, not per command (SIG-915).** The guard was a
+  module-level `WeakSet` of commands, which says "a hook for this command is
+  running somewhere": while an async hook waited, a second and unrelated render
+  of the same command was refused and the error blamed a hook that had done
+  nothing. Recursion is a hook asking for the render it is part of, which is a
+  question about the async context the ask is made from, so each running hook is
+  a frame in an `AsyncLocalStorage` and `resolveHelp()` refuses only when a live
+  frame for the same command is among the ancestors of the call. A token passed
+  down was refused: the hook is handed `state`, and the ask arrives as
+  `resolveHelp(state)` with nothing of ours on it, and keying by the state object
+  would still refuse two concurrent renders of one state. A frame is marked dead
+  when its hook settles, so a call that captured the context and runs after the
+  hook has returned is a fresh render. A loop through two commands' hooks is
+  still one chain and is refused. `help.mjs` now
+  imports `node:async_hooks`, which a built-in node has loaded before any user
+  code runs; its graph already held `node:console`, `node:stream` and `node:path`
+  (through the debug logger and the program-name helper), and nothing holds `help` to a browser-safe
+  graph the way `suggest` is held (measured as of SIG-915).
+
+  **The limit is the context's.** A re-entry that crosses a boundary which loses
+  the async context -- a hook handing its `resolveHelp()` to a queue drained by a
+  timer or listener created outside the hook -- is not seen as the hook's and is
+  not refused; it renders again, and a hook doing that on every render loops
+  asynchronously rather than overflowing. The old per-command set caught that and
+  also refused every honest concurrent render, which is the defect. It is the same
+  limit `run-output.ts` records for its slot ("a `main()` started from a listener
+  created outside the outer call inherits nothing"), and it is accepted rather
+  than closed with a second mechanism.
+
+  **A depth cap or an in-flight counter was considered for it (SIG-951) and is
+  refused, because no count tells the loop from an honest render.**
+  A hook that hands `resolveHelp()` to a timer created outside it comes in two
+  shapes. If it does not wait for the result, each render has settled before the
+  next starts, and that is call for call what a REPL or a server answering `help`
+  twice does: there is no count, depth or in-flight figure to separate them, so
+  refusing it refuses normal use. If it waits, the hooks in flight grow by one a
+  hop -- measured as six in flight for six hops -- and so does an honest burst of
+  renders of one command, which a hook that waits on I/O makes real. A cap is
+  then a number with no principled value, and a render over it is refused with an
+  error naming a hook that did nothing, which is SIG-915's own defect at a larger
+  `N`. (`MAX_CHAIN` in the effect flush is a cap the tree does accept, and it is
+  not the same thing: the links of that chain are causally one run feeding the
+  next, where in-flight renders owe each other nothing.) What remains is the
+  case where a hook loops on purpose through a boundary built to lose its
+  context, and the limit stays recorded for it.
+
+  **Identity would tell them apart, and is refused for what it costs.** The
+  hook could be handed a per-invocation copy of `state` carrying its frame under
+  a symbol, so that the frame travels with the value and survives a lost async
+  context while an honest render passes the original untouched. Measured: about
+  six lines, and it fails only the first test below. It is not taken because the
+  hook's `state` would no longer be the caller's object, so a write to it by the
+  hook would not reach the caller; because it misses a hook that closes over an
+  outer `state` variable, which is what a loop through two commands' hooks does;
+  and because it would refuse a third party that renders from the handed `state`
+  while that hook is still waiting. It is the second mechanism SIG-915 declined,
+  at a price paid by every honest hook.
+
+  Pinned in `test/help/sections.test.ts`: six hops through a timer made outside
+  the hook all render, which fails under the old per-command set and under the
+  identity copy, and a hundred concurrent renders of one command all do, which
+  fails under any in-flight cap below a hundred.
+
+  **No other guard in the tree has this shape (SIG-952).** Searched `src/` of
+  every package for module-level and object-level sets, flags and counters that
+  refuse or skip a second entry, and for each asked whether an `await` falls
+  between setting and clearing it. The ones that do not wait are synchronous by
+  construction and cannot refuse an honest second caller: the signal graph's
+  `notifying` and `computing`, the effect flush, `runFrame()`'s `settling`, the
+  owner's `inBody`, a config layer's `#reloading` (a reload is `readSync()` end
+  to end). The ones that do wait are per instance or per call and either queue,
+  count or share rather than refuse: a config layer's `#saving` is a depth per
+  layer, the REPL's `busy` queues keys (up to `QUEUE_LIMIT`, then drops), the
+  command REPL's `running` is a count with the code saved once, the completion loader's `loads` shares one promise,
+  and `nested-call.ts` counts every `main()` in flight instead of refusing. A
+  second claimant of the live terminal evicts the first, a third behaviour
+  beside queueing and refusing, and `repl-history.ts`'s `inFlight` only tells a
+  stale-file sweep which staged files are its own. Two others refuse a second
+  caller and are right to, because what they guard is process
+  global: `runCommand()` patches `process.stdout` and `process.stderr`, and
+  `captureConsole()` patches `console`; neither can be made per call because what
+  is patched is shared: a capture on a private object is still refused by the
+  one latch, on purpose. `runCommand()` throws and says why, where
+  `captureConsole()` answers `installed: false` and the caller leaves it alone.
+
 - **A string `Command.help` builds no screen and fires no hook.** It replaces
   the screen outright, so a command that writes its own help cannot be stopped
   by a hook failing on the way to not using the generated one.
