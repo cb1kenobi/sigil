@@ -5,7 +5,8 @@
   "description": "A system monitor in the shape of btop and htop, written with the ui tag",
   "type": "module",
   "scripts": {
-    "start": "node src/ui.js"
+    "start": "node src/ui.js",
+    "test": "vitest run"
   },
   "dependencies": {
     "@ttylabs/sigil": "workspace:*"

@@ -139,6 +139,10 @@ describe('writing an executable', () => {
       count: 3,
       why: 'the mode a mocked `mkdirSync` was asked for',
     },
+    'packages/sigil/test/scripts/base-checkout.test.ts': {
+      count: 2,
+      why: 'a directory made unremovable so that a clean-up fails, and given its mode back',
+    },
     'packages/sigil/test/trash-restore.test.ts': {
       count: 1,
       why: 'a sticky `.Trash` at the top of a mount, as an administrator makes one',

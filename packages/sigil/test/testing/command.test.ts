@@ -373,7 +373,10 @@ describe('runCommand()', () => {
     });
 
     expect(inner).toBeInstanceOf(Error);
+    // the message says what to do instead, not only what went wrong
     expect((inner as Error).message).toContain('already running');
+    expect((inner as Error).message).toContain('it.concurrent');
+    expect((inner as Error).message).toContain('runOnTerminal()');
   });
 
   it('should be runnable again after a run that threw', async () => {
