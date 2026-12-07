@@ -34,6 +34,7 @@
  */
 
 import { parseJsonc } from '../../config/jsonc.js';
+import { inEnglish } from '../../i18n/index.js';
 import { byCodeUnit } from '../../util/by-code-unit.js';
 import { isCLIError } from '../../util/cli-error.js';
 import { errorMessage } from '../../util/error-message.js';
@@ -517,14 +518,17 @@ export function readRouteManifest(dir: string, entries: Dirent[]): RouteManifest
   const file = join(dir, found[0]!);
   let value: unknown;
   try {
-    ({ value } = parseJsonc(readFileSync(file, 'utf-8'), file));
+    ({ value } = inEnglish(() => parseJsonc(readFileSync(file, 'utf-8'), file)));
   } catch (err) {
     // `parseJsonc()` is the config module's, where a file that does not parse is
     // somebody's own config and a `CLIError` says so. Here the file ships with
     // the app and is the author's declaration, so the same failure is a mistake
     // in the schema: coded like the rest of the manifest's, with the sentence
     // kept and the original as the `cause`. A file that cannot be read at all
-    // is not that and passes through as the system error it is
+    // is not that and passes through as the system error it is. The sentence is
+    // built in English whatever catalog is active: a coded diagnostic is written
+    // for the app's author and is English only (SIG-917), while the same
+    // sentence in the config stores is translated for the person whose file it is
     if (!isCLIError(err)) {
       throw err;
     }

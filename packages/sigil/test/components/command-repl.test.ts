@@ -252,6 +252,17 @@ describe('commandRepl()', () => {
     await until(() => expect(seen).toEqual([true, false]));
   });
 
+  it('should refuse a schema whose hooks main() refuses, when it opens', async () => {
+    // `withReplCommands()` copied `hooks` with a spread, which turns `5` and `[]`
+    // into `{}` and hid it from the check the root is built through (SIG-949)
+    for (const hooks of [5, [], new Map()]) {
+      const term = createTestTerminal({ columns: 60, rows: 16 });
+      await expect(
+        commandRepl({ schema: { ...app(), hooks } as never, terminal: term.terminal })
+      ).rejects.toThrow('Expected command hooks to be a plain object');
+    }
+  });
+
   it('should run piped lines with no editing', async () => {
     const term = createTestTerminal({ columns: 60, rows: 16 });
     const stdin = new PassThrough();

@@ -45,6 +45,7 @@ import type {
 import { errorMessage } from '../util/error-message.js';
 import { assertExitCode } from '../util/exit-code.js';
 import { programName } from '../util/program-name.js';
+import { refusedHooks } from '../util/refused-hooks.js';
 import type { AutocompleteRange, AutocompleteRangeSource } from './autocomplete.js';
 import { rankBy } from './fuzzy.js';
 import { createHistory } from './repl-history.js';
@@ -610,9 +611,13 @@ function usageView(usage: Usage): Element {
  */
 function withValueCapture(schema: Schema, ran: { format?: string; value?: unknown }): Schema {
   const { hooks } = schema;
+  // refused where `main()` reads the hook, and not this function's to hide: a
+  // spread turns `hooks: 5` and `hooks: []` into `{}` (SIG-949)
+  if (refusedHooks(hooks)) {
+    return schema;
+  }
   const own = hooks?.afterRun;
-  if ((hooks && typeof hooks !== 'object') || (own !== undefined && typeof own !== 'function')) {
-    // refused where `main()` reads the hook, and not this function's to hide
+  if (own !== undefined && typeof own !== 'function') {
     return schema;
   }
   const afterRun: AfterRunHook = async (data) => {

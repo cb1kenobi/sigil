@@ -1,6 +1,10 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// `.ts` and not `.js`, because tsdown loads this file with node's own import and
+// node does not map a `.js` specifier to its `.ts` source. The package's tsconfig
+// does not allow that spelling and deliberately -- `allowImportingTsExtensions`
+// is `packages/cli`'s alone -- so the one import that needs it says so here
+// @ts-expect-error TS5097
+import { COMPONENT_NAMES } from './src/renderer/component-names.ts';
+import { readFileSync } from 'node:fs';
 import { defineConfig, type UserConfig } from 'tsdown';
 
 /**
@@ -141,37 +145,6 @@ function componentEntries(): Record<string, string> {
   return entries;
 }
 
-/**
- * The names of the framework's own components, which the minifier must leave be.
- *
- * An owner path in a coded error is `in <App> > <For> > effect`, and the `For` in
- * it is `Function.prototype.name`, which a minified build had renamed to `B`
- * (SIG-902). `keepNames` is the blunt answer and costs about ten percent on the
- * renderer and template entries, because it names every function in the bundle;
- * what is wanted is the thirty-one that an app calls as `<Name>`. So they are
- * `mangle.reserved`: a binding already carrying a reserved name keeps it, and a
- * declaration kept is a declaration whose `.name` is what the source says.
- *
- * Read off the source rather than listed, so a component added tomorrow is
- * reserved without anybody remembering to: a component is an exported function
- * whose name is capitalized, which is the convention `<Name>` already relies on
- * and is exactly the set today (`Fragment` is the one that is not called).
- * `test/dist-component-names.test.ts` imports the built entries and asks each one for its name.
- */
-function componentNames(): string[] {
-  const names = new Set<string>();
-  const dir = fileURLToPath(new URL('./src/', import.meta.url));
-  for (const file of readdirSync(dir, { recursive: true, encoding: 'utf-8' })) {
-    if (file.endsWith('.ts') && !file.endsWith('.d.ts')) {
-      const source = readFileSync(join(dir, file), 'utf-8');
-      for (const match of source.matchAll(/^export function ([A-Z][A-Za-z0-9_]*)/gm)) {
-        names.add(match[1]!);
-      }
-    }
-  }
-  return [...names].sort();
-}
-
 const config: UserConfig = defineConfig({
   // Every entry here must have a matching subpath in the package's `exports`
   // map, and vice versa; `test/exports.test.ts` asserts they stay in sync.
@@ -216,7 +189,7 @@ const config: UserConfig = defineConfig({
     wrap: './src/wrap/index.ts',
   },
   format: ['es'],
-  minify: { mangle: { reserved: componentNames() } },
+  minify: { mangle: { reserved: [...COMPONENT_NAMES] } },
   platform: 'node',
   plugins: [inlineWorker, escapeControls],
   tsconfig: './tsconfig.build.json',
