@@ -109,7 +109,7 @@ describe('a declaration the parser used to accept without saying', () => {
 
     expect(err).toBeInstanceOf(TypeError);
     expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
-    expect((err as Error).message).toContain('Expected command hooks to be an object');
+    expect((err as Error).message).toContain('Expected command hooks to be a plain object');
   });
 
   it('should refuse `hooks: []` on a command, which is an object with no hook in it', async () => {
@@ -121,7 +121,7 @@ describe('a declaration the parser used to accept without saying', () => {
 
       expect(err).toBeInstanceOf(TypeError);
       expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
-      expect((err as Error).message).toContain('Expected command hooks to be an object');
+      expect((err as Error).message).toContain('Expected command hooks to be a plain object');
     }
   });
 
@@ -130,7 +130,7 @@ describe('a declaration the parser used to accept without saying', () => {
 
     expect(err).toBeInstanceOf(TypeError);
     expect((err as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
-    expect((err as Error).message).toContain('Expected hooks to be an object');
+    expect((err as Error).message).toContain('Expected hooks to be a plain object');
   });
 
   it('should refuse a `subcommandLoaded` that is not a function on a command, where it is declared', async () => {
@@ -163,6 +163,44 @@ describe('a declaration the parser used to accept without saying', () => {
         parse({ argv: [], schema: { commands: { x: { hooks: hooks as never, run() {} } } } })
       ).resolves.toBeDefined();
     }
+  });
+
+  it('should refuse a hook declared on the prototype of `hooks`, which the copy would drop (SIG-950)', async () => {
+    let ran = false;
+    class Hooks {
+      afterRun(): void {
+        ran = true;
+      }
+    }
+    for (const hooks of [new Hooks(), Object.create({ afterRun() {} }), new Map()]) {
+      const onCommand = await rejection({
+        argv: [],
+        schema: { commands: { x: { hooks: hooks as never, run() {} } } },
+      });
+      expect(onCommand).toBeInstanceOf(TypeError);
+      expect((onCommand as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+      expect((onCommand as Error).message).toContain('Expected command hooks to be a plain object');
+
+      const onSchema = await rejection({ argv: [], schema: { hooks: hooks as never } });
+      expect((onSchema as { code?: string }).code).toBe('SIGIL_DECLARATION_TYPE');
+      expect((onSchema as Error).message).toContain('Expected hooks to be a plain object');
+    }
+    expect(ran).toBe(false);
+  });
+
+  it('should take a `hooks` that is null, empty, frozen or has no prototype, and run what it holds', async () => {
+    const calls: string[] = [];
+    const bare = (): Record<string, unknown> =>
+      Object.assign(Object.create(null), { afterParse: () => void calls.push('bare') });
+    for (const hooks of [null, undefined, {}, Object.freeze({}), Object.freeze(bare()), bare()]) {
+      await expect(
+        parse({
+          argv: [],
+          schema: { hooks: hooks as never, commands: { x: { hooks: hooks as never, run() {} } } },
+        })
+      ).resolves.toBeDefined();
+    }
+    expect(calls).toEqual(['bare', 'bare']);
   });
 
   it('should refuse `choices: "a"` on an argument, as an option already does', async () => {

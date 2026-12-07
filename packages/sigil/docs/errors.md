@@ -312,6 +312,7 @@ This is the common one: the message says `Expected <property> to be <a kind>` (o
 ```js
 const refused = { hooks: { afterRun: [log] } }; // a hook is one function
 const alsoRefused = { hooks: [] }; // and `hooks` is an object of them, not a list
+const stillRefused = { hooks: new Map() }; // a plain object: no class instance, no `Map`, no hook on a prototype
 const fine = { hooks: { afterRun: log } };
 ```
 

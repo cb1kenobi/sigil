@@ -343,6 +343,21 @@ describe('withReplCommands()', () => {
     expect(exit).toHaveBeenCalledTimes(1);
   });
 
+  it('should leave a hooks that main() refuses for parse() to refuse, and not copy it into {}', async () => {
+    // a spread turns `5` and `[]` into `{}`, which hid the declaration from the
+    // check `main()` runs (SIG-949)
+    for (const hooks of [5, [], new Map()]) {
+      const schema = { ...inline(), hooks } as unknown as Schema;
+      const copy = withReplCommands(schema, session);
+      expect(copy).toBe(schema);
+
+      const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      await main({ argv: ['history'], schema: copy });
+      expect(String(err.mock.calls.flat().join(''))).toContain('SIGIL_DECLARATION_TYPE');
+      process.exitCode = undefined;
+    }
+  });
+
   it("should run the app's own beforeParse first", async () => {
     const order: string[] = [];
     const schema: Schema = {

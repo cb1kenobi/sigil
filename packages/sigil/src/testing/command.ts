@@ -1,6 +1,7 @@
 import { hosted } from '../completion/hosted.js';
 import main from '../index.js';
 import type { AppOptions, ParseState, Schema } from '../types.js';
+import { refusedHooks } from '../util/refused-hooks.js';
 
 /**
  * Running a command the way a user does, and reading back what they would see.
@@ -319,6 +320,21 @@ function wrap(
   report: { onError(err: unknown): void; onState(state: ParseState): void }
 ): Schema {
   const hooks = schema?.hooks;
+
+  // An invalid `hooks` is handed to `main()` as it is, for `parse()` to refuse in
+  // its own words: the spread below turns `5` and `[]` into `{}`, so a schema
+  // `main()` refuses would pass here and a test would go green over an app that
+  // does not start (SIG-949). The same goes for the two hooks this wrap
+  // replaces, which it would otherwise call -- or hide -- whatever they were.
+  // The run then has no hook to report the error through, so `error` and
+  // `state` are `undefined` and `err` and `code` say what happened
+  if (
+    refusedHooks(hooks) ||
+    (hooks?.afterParse !== undefined && typeof hooks.afterParse !== 'function') ||
+    (hooks?.beforeError !== undefined && typeof hooks.beforeError !== 'function')
+  ) {
+    return schema as Schema;
+  }
 
   return {
     ...schema,

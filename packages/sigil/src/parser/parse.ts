@@ -19,6 +19,7 @@ import { camelCase } from '../util/camel-case.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { envValue } from '../util/env-value.js';
 import { escapeControls } from '../util/escape-controls.js';
+import { refusedHooks } from '../util/refused-hooks.js';
 import { splitTopic, topicSeparator } from '../util/topic.js';
 import { assertChoices, checkValue, outsideChoices, transformValue } from '../util/transform.js';
 import { asUsageError, UsageError } from '../util/usage-error.js';
@@ -109,12 +110,13 @@ export async function parse(opts: ParseOptions = {}): Promise<ParseState> {
       );
     }
 
-    // an array is an object and none of its entries is a hook (SIG-916)
-    if (schema.hooks && (typeof schema.hooks !== 'object' || Array.isArray(schema.hooks))) {
+    // an array is an object and none of its entries is a hook (SIG-916), and a
+    // hook on a prototype is read by name and then dropped by the copy (SIG-950)
+    if (refusedHooks(schema.hooks)) {
       throw diagnostic(
         TypeError,
         'SIGIL_DECLARATION_TYPE',
-        'Expected hooks to be an object of hook names and callbacks'
+        'Expected hooks to be a plain object of hook names and callbacks'
       );
     }
     for (const [name, hook] of Object.entries(schema.hooks ?? {})) {
