@@ -20,7 +20,7 @@
  * what happened.
  *
  * Not reused between runs, and that is deliberate: the build is. The second run against a
- * commit pays for an install (about a second with a warm store) and gets its `dist/` from
+ * commit pays for an install (a few seconds with a warm store) and gets its `dist/` from
  * turbo's cache, which is keyed by what the build reads and shared by every worktree of
  * this repository -- so a copy of `dist/` kept here would be a second cache over the first,
  * with its own idea of when it is stale. A directory kept between runs is also the one
@@ -167,7 +167,14 @@ export async function withBaseCheckout(repo, ref, use, options = {}) {
     }
     cleaned = true;
     const removed = added ? git(repo, ['worktree', 'remove', '--force', dir]) : undefined;
-    rmSync(dir, { force: true, maxRetries: 3, recursive: true });
+    try {
+      rmSync(dir, { force: true, maxRetries: 3, recursive: true });
+    } catch (error) {
+      // what is in flight is the news, and a cleanup that throws would replace it (or, in
+      // a signal handler or an `exit` listener, be the news instead); the directory is
+      // named so that somebody can remove it
+      console.error(`could not remove ${dir}: ${error instanceof Error ? error.message : error}`);
+    }
     // only when git could not unregister it itself: `prune` drops **every** worktree whose
     // directory is missing, and another checkout's that is on an unmounted disk is not ours
     if (removed !== undefined && removed.status !== 0) {
@@ -175,12 +182,20 @@ export async function withBaseCheckout(repo, ref, use, options = {}) {
     }
   };
 
+  let stopping = false;
   const stop = async (signal) => {
-    await stopRunning();
-    cleanup();
-    detach();
-    // with nothing listening, so that the status is the signal's own
-    process.kill(process.pid, signal);
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    try {
+      await stopRunning();
+      cleanup();
+    } finally {
+      detach();
+      // with nothing listening, so that the status is the signal's own
+      process.kill(process.pid, signal);
+    }
   };
   const handlers = SIGNALS.map((signal) => [signal, () => void stop(signal)]);
   const detach = () => {
@@ -206,6 +221,11 @@ export async function withBaseCheckout(repo, ref, use, options = {}) {
       log(`${label} ${ref}`);
       const { code, output } = await run(command, args, { cwd: dir });
       if (code !== 0) {
+        if (stopping) {
+          // the step ended because it was stopped: the signal is being answered, and a
+          // failure line in front of it would say the build broke
+          await new Promise(() => {});
+        }
         const tail = output.trimEnd().split('\n').slice(-TAIL).join('\n');
         throw new Error(`${command} ${args.join(' ')} failed in ${ref} (${code})\n${tail}`);
       }

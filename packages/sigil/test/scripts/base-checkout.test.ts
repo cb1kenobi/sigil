@@ -1,6 +1,6 @@
 import { commitOf, run, withBaseCheckout } from '../../scripts/base-checkout.mjs';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -93,7 +93,7 @@ describe('withBaseCheckout()', () => {
           registered: worktrees(repo).length,
           sha: commit,
         };
-        // a file the way a build leaves one: ignored, so that `remove` has to be forced
+        // a file the way a build leaves one: untracked, so that `remove` has to be forced
         writeFileSync(join(root, 'dist.mjs'), 'built');
         return root;
       },
@@ -190,6 +190,56 @@ describe('withBaseCheckout()', () => {
     expect(output).toContain('err');
   });
 
+  it('should remove the checkout when the process exits from inside the work', async () => {
+    const { repo } = repository();
+    const before = leftover(repo);
+    const program = `
+      import { withBaseCheckout } from ${JSON.stringify(MODULE)};
+      await withBaseCheckout(${JSON.stringify(repo)}, 'trunk', async () => process.exit(7), {
+        log: () => {},
+        steps: [],
+      });
+    `;
+    const ran = spawnSync(process.execPath, ['--input-type=module', '-e', program], {
+      encoding: 'utf8',
+    });
+    expect(ran.status, ran.stderr).toBe(7);
+    expect(leftover(repo)).toEqual(before);
+  });
+
+  // a read-only directory cannot be emptied, except by root and except on Windows
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'should report what the work threw, and not what the clean-up could not do',
+    async () => {
+      const { repo } = repository();
+      let root = '';
+      const locked = (dir: string) => join(dir, 'locked');
+
+      await expect(
+        withBaseCheckout(
+          repo,
+          'trunk',
+          async (dir) => {
+            root = dir;
+            throw new Error('the measure failed');
+          },
+          {
+            log: quiet,
+            steps: [
+              node(
+                "const fs = require('node:fs'); fs.mkdirSync('locked/inner', { recursive: true }); fs.chmodSync('locked', 0o555)"
+              ),
+            ],
+          }
+        )
+      ).rejects.toThrow('the measure failed');
+
+      // what it could not remove is left for somebody to, and is made removable here
+      chmodSync(locked(root), 0o755);
+      rmSync(root, { force: true, recursive: true });
+    }
+  );
+
   // a signal cannot be sent on Windows, where a kill is a termination and no handler runs
   describe.skipIf(process.platform === 'win32')('when it is told to stop', () => {
     /**
@@ -203,15 +253,22 @@ describe('withBaseCheckout()', () => {
       const program = `
         import { run, withBaseCheckout } from ${JSON.stringify(MODULE)};
         const steps = ${where === 'step'} ? [{ args: ['-e', ${JSON.stringify(forever)}], command: process.execPath, label: 'waiting' }] : [];
-        await withBaseCheckout(${JSON.stringify(repo)}, 'trunk', async (root) => {
-          console.log('ready ' + root);
-          await run(process.execPath, ['-e', ${JSON.stringify(forever)}]);
-        }, { log: (line) => console.log('log ' + line), steps });
+        try {
+          await withBaseCheckout(${JSON.stringify(repo)}, 'trunk', async (root) => {
+            console.log('ready ' + root);
+            await run(process.execPath, ['-e', ${JSON.stringify(forever)}]);
+          }, { log: (line) => console.log('log ' + line), steps });
+        } catch (error) {
+          // what an app's own catch does with what reaches it
+          console.error(error.message);
+        }
       `;
       const child = spawn(process.execPath, ['--input-type=module', '-e', program], {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let text = '';
+      let errors = '';
+      child.stderr.on('data', (chunk) => (errors += chunk));
       const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((settle) =>
         child.on('close', (code, by) => settle({ code, signal: by }))
       );
@@ -228,7 +285,7 @@ describe('withBaseCheckout()', () => {
       });
       child.kill(signal);
       const result = await ended;
-      return { after: leftover(repo), before, ...result, text };
+      return { after: leftover(repo), before, errors, ...result, text };
     }
 
     it.each(['step', 'work'] as const)(
@@ -237,14 +294,20 @@ describe('withBaseCheckout()', () => {
         const result = await interrupted(where, 'SIGINT');
         expect(result.signal, result.text).toBe('SIGINT');
         expect(result.after).toEqual(result.before);
+        // a step that was stopped is not a build that broke, so nothing says it failed
+        expect(result.errors).not.toContain('failed in');
       },
       20_000
     );
 
-    it('should remove the checkout on SIGTERM too', async () => {
-      const result = await interrupted('work', 'SIGTERM');
-      expect(result.signal, result.text).toBe('SIGTERM');
-      expect(result.after).toEqual(result.before);
-    }, 20_000);
+    it.each(['SIGTERM', 'SIGHUP'] as const)(
+      'should remove the checkout on %s too',
+      async (signal) => {
+        const result = await interrupted('work', signal);
+        expect(result.signal, result.text).toBe(signal);
+        expect(result.after).toEqual(result.before);
+      },
+      20_000
+    );
   });
 });

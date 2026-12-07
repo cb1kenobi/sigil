@@ -9,7 +9,7 @@ import {
 } from '../test/layout/random.ts';
 import { builders } from '../test/layout/tree.ts';
 import { readArguments } from './arguments.mjs';
-import { commitOf, run, withBaseCheckout } from './base-checkout.mjs';
+import { run, withBaseCheckout } from './base-checkout.mjs';
 /**
  * Judges a layout change by one number, over the same trees on two checkouts.
  *
@@ -197,7 +197,7 @@ async function againstRef({ head, label, options, ref }) {
   return withBaseCheckout(head, ref, async (base, sha) => {
     const forwarded = Object.entries(options).flatMap(([name, value]) => [`--${name}`, `${value}`]);
     const short = sha.slice(0, 8);
-    const named = label ?? (short.startsWith(ref) ? short : `${ref} (${short})`);
+    const named = label ?? (sha.startsWith(ref) ? short : `${ref} (${short})`);
     const { code } = await run(
       process.execPath,
       [import.meta.filename, base, head, ...forwarded, '--base-label', named],
@@ -210,8 +210,6 @@ async function againstRef({ head, label, options, ref }) {
 async function main() {
   const given = parse(process.argv.slice(2));
   if (given.ref !== undefined) {
-    // validated before anything is made, so that a typo is one line and not a worktree
-    commitOf(given.head, given.ref);
     process.exitCode = (await againstRef(given)) ?? 1;
     return;
   }

@@ -834,9 +834,11 @@ the entry it belongs to.
   - **Most of the cells were never on screen.** Over the 304 layouts whose leaf area
     differs (a leaf's whole box, with `overflow` ignored and the screen as the limit), the
     area fell from 116,069 to 112,241 cells and the part of it **inside** the screen went
-    from 42,077 to 42,155, **up** 78: the fall is the overflow below and beside the screen
-    that SIG-914 exists to stop producing. `content` counts a leaf's cells wherever they are,
-    which is why it fell.
+    from 42,077 to 42,155, **up** 78: most of the fall is the overflow below and beside the screen
+    that SIG-914 exists to stop producing. It is a net, not every layout: on-screen area fell in
+    65 of them and rose in 57, and the largest single loss is 189 cells (seed 188 at 80x24,
+    the zero-width line above). `content` counts a leaf's cells wherever they are, which is
+    why it fell.
 
   So it is **neither a defect in SIG-914 nor in the measure**: the engine does what the
   entry above says and the measure reports what it counted. What the measure leaves out is
@@ -1237,8 +1239,13 @@ the entry it belongs to.
   `test/scripts/base-checkout.test.ts` over a real repository with the install and build
   swapped for a line of node: the worktree list, the branch list and the directory after a
   return, a throw, a failing step, `SIGINT` in a step and in the work, and `SIGTERM`.
-  Sabotaged: a `finally` that does not clean up fails three, and no signal handlers fail
-  three. The signal tests are skipped on Windows, where a signal is a termination and no
+  A clean-up that cannot remove the directory (a read-only one, as a Windows file held by
+  a stopped build may be) says so on stderr and never replaces what was in flight; a step
+  that ended because it was stopped does not report a failed build. Sabotaged: a `finally`
+  that does not clean up fails three, no signal handlers fail three (`SIGINT` in a step and
+  in the work, `SIGTERM`, `SIGHUP`), no `exit` listener fails the `process.exit()` test,
+  a clean-up that throws fails the one for a read-only directory, and a stopped step that
+  reports a failure fails the one for `SIGINT` in a step. The signal tests are skipped on Windows, where a signal is a termination and no
   handler runs; `Ctrl+C` there is the console's and was not exercised.
 
   **How a change is judged by it.** Net collisions fall and the cells made worse are
