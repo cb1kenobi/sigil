@@ -124,11 +124,39 @@ that knowledge was undiscoverable from outside this repository.
   property was own and deletes it when it was not; a `write` the stream held
   itself is put back as one. See `test/testing/command.test.ts`.
 
-- **Two at once is refused rather than queued.** `process.stdout.write` is
-  process-wide, so two runs would each capture a share of the other's output,
-  which is not a failure anybody would read as one. A queue would make
-  `it.concurrent` _look_ like it worked while doubling the wall clock of a suite
-  whose whole point is that it is fast, and the fix is one word in the test file.
+- **Two at once is refused rather than queued, and SIG-963 weighed the queue
+  and kept the throw.** `process.stdout.write` is process-wide, so two runs would
+  each capture a share of the other's output, which is not a failure anybody would
+  read as one. What a queue would buy, and what it would cost, was set out when
+  the ticket asked:
+
+  - **What `it.concurrent` users get from a queue is serial execution under a
+    parallel-looking name.** vitest runs the cases of one file in one worker, and
+    `runCommand()` patches that worker's streams, so a queue would run them one
+    after another and the suite would be no faster for the keyword. A reader of
+    the file is told otherwise. The throw is the one place that says so.
+  - **A queued case waits behind a hung first call, and the wait is charged to
+    the wrong test.** vitest's per-test timeout starts when the case starts, so
+    the second case, which did nothing wrong, times out with `Test timed out`
+    and no word of the first one's still holding the streams. The throw names the
+    problem at the line that made it, in the case that made it. A queue would
+    need its own deadline and its own message to do as well, which is a second
+    timeout policy on top of vitest's.
+  - **The other halves of the guard are not a reason either way.** Files run in
+    separate workers, each with its own streams and its own `running`, so
+    nothing here ever crosses a file. And `runOnTerminal()` spawns a process of
+    its own, patches nothing and is what the repository's `it.concurrent` cases
+    use, so the advice `it.concurrent` users need is a different helper rather
+    than a slower one. No wrapper beside `runCommand()` shares the guard.
+  - **No caller wants it.** SIG-963 searched `examples/`, `demos/` and every
+    package's tests: every `it.concurrent` there reaches a spawned child, and not
+    one calls `runCommand()`. Per the rule for a ticket that says to wait for a
+    caller, a queue is not built for one who has not turned up.
+
+  The fix is one word in the test file, and the message now says which: await
+  each call, and write `it()` rather than `it.concurrent()`. A queue is still the
+  answer if a caller ever shows up whose cases really are independent and whose
+  first call cannot hang, and it would be `runCommand()`'s to add, not a wrapper's.
 
 - **`disableConsoleIntercept` is the day-one detail, and it is measured.**
   vitest replaces the `console` methods so it can attribute output to a test,

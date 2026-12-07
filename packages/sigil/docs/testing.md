@@ -135,7 +135,11 @@ Three things to know:
 - **Run one at a time.** `runCommand()` replaces `write` on both of the
   process's output streams while it runs, so two runs at once would each
   capture part of the other's output. A second run while one is in progress
-  throws instead. Do not use it in `it.concurrent`.
+  throws instead, and the message says what to do: await each call, and use
+  `it()` rather than `it.concurrent()` for a test that calls it. A queue would
+  not make those cases parallel, since they share one worker's streams, and it
+  would hang a second case behind a first that never finishes. Cases that run
+  `runOnTerminal()` spawn a process each, so they may be concurrent.
 - **Keep `disableConsoleIntercept`.** vitest replaces the `console` methods so
   that it can show which test printed what, and then a command that prints with
   `console.log` writes to vitest instead of to the capture: `ran.out` comes back
