@@ -961,16 +961,60 @@ the entry it belongs to.
   the column was given, so a text that grew can leave a line taller than the room: that is
   `MeasureAt.containing`'s limit and SIG-961's, and stays.
 
+  **The measure counts those rows too (SIG-975).** The placement gave a text that wraps
+  narrower at its share the rows it needs and the measure reported the column's height at
+  the room it was offered, so the parent sized the column for fewer rows than were drawn
+  and the text overflowed downward over what followed. The wrapped-column branch of
+  `measureUncached()` now runs `shareCross()` itself, over the lines it has just flexed
+  and measured, at the room it was offered (`inner`): the same function, so the two cannot come to
+  disagree about a share, and it shares as though the room were definite whether or not
+  the measure's `settled` says so, which no test or fuzz layout tells apart (a
+  `definite` parameter was tried and removed for that reason). What a line asks for is its `asked` plus what its
+  items' main sizes grew by, held to the room and no lower than its floor, as it was --
+  so a line that was already squeezed to the room gains nothing, which is the limit above
+  and not a new one. The **width** it reports is the sum before the share, because that is
+  what the column asks for and the parent decides what it is given: the share narrows
+  lines in a measure only to count the rows. The cost is one array of sizes and one of
+  what flexing gave, per measured wrapping column of several lines, and a box for the
+  content on every such column; the allocation check read +38 KB for the stress
+  workload (17 of 21 rounds, under the 19 needed) and -5 KB for the monitor, and the
+  corpus sweep changed the collisions of 4 of 140,000 layouts (2 better by 26 cells, 2
+  worse by 6; more change in what they draw), so the fuzzer hardly reaches it and the
+  test is the evidence, as it is for the hold to the room, which only the fuzzer sees.
+  Two limits stay and are not fixed here. A column's **minimum** height (`minMainTotal`) is still its least
+  squeezable item at the width it was measured at, so a parent that squeezes the
+  column below the grown rows still overflows it. And the share is taken at the room the
+  measure was offered, so a parent that places the column at a different width than it
+  offered has a measure for another share. The common case is a column parent that does
+  not stretch it (`align-items: flex-start` or `center`): the measure cannot know, it
+  reports the width before the share and the height after it, and the column is placed
+  at its wide width where the lines fit and no text wraps, so it is **a row taller than
+  its content** where the base was right -- a blank row that holds the space and draws
+  over nothing, against the overflow the stretched case had. The stretched column is the
+  default, which is why it is the one the measure answers for; the other is pinned as the
+  limit by `should leave a row too many`. A row parent is not affected, since it asks the
+  column again at the width it places it at. Pinned by `a wrapping column is as tall as
+  the rows its texts gain at their share (SIG-975)` in `test/layout/row-minimum.test.ts`,
+  of whose tests only the first fails with the measure as it was.
+
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that
   was the limit's test), the rows it gains, the proportional share twice, a held box beside
   a text, an unstretched text, a percentage floor, a grown text and a basis, a
   `max-height`, lines that fit, and a room below the minimum. Two guards in
-  `shareCross()` have no test of their own -- an item that comes out wider keeps its width,
-  and a line is as wide as its widest item afterwards -- though removing either changes
-  fuzz layouts for the worse (142 and 568 of 21,000 in the review), because no
-  hand-written tree reaches them: a width that is not monotone in the room is what the
-  fuzzer is for. Sabotaged by not calling `shareCross()` (fails nine of the eleven), by adding the rows on top
+  `shareCross()` were reached by the fuzzer alone at first -- an item that comes out wider
+  keeps its width, and a line is as wide as its widest item afterwards; removing either
+  changes fuzz layouts for the worse (142 and 568 of 21,000 in the review) -- and have a
+  test each since SIG-974, cut down from the layouts `layout-measure.mjs --show` prints
+  for each removal over 140,000 (34 and 331 worse). The first is a text with a percentage
+  margin, which is a share of the room it is offered and so is not narrower for being
+  offered less, in a row beside a box and a line of its own: 17 wide, where removing the
+  guard makes it 18. The second is a row and a box three quarters of its room, which
+  is four wide at a share of two, beside a second line: the second line is placed where
+  the row ends, and removing the guard puts it at two, over the row. A width that is
+  not monotone in the room is why a hand-written tree took so long to find. Removing the
+  first guard fails its test alone; removing the second fails both, because a line
+  narrower than its item moves the first row too. Sabotaged by not calling `shareCross()` (fails ten of the thirteen), by adding the rows on top
   of the box (fails the two for a grown text and a `max-height`), by not growing it at all
   (fails the rows), by taking `narrowestLine()` out of the floor (fails
   the share where words are short, and the percentage) and by dropping the declared

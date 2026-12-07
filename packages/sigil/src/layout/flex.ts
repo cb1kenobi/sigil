@@ -1286,18 +1286,13 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     const lines = wrapIntoLines(ordered, room, gapMain, axis);
     if (lines.length > 1) {
       wrapped = true;
-      // the longest line, taken from the number that packed it. A line that is one
-      // item taller than the room is not that tall once placed, because flexing
-      // takes it back to the room as far as it can give -- so a line is what it
-      // asks for, held to the room, and no lower than its own floor
-      mainTotal = 0;
+      // what each line asks for, taken from the number that packed it; it is held to the
+      // room below, once the rows its texts gain at their share are added (SIG-975)
+      const asked: number[] = [];
       for (const line of lines) {
-        const asked =
+        asked.push(
           line.reduce((sum, item) => sum + hypotheticalMain(item, axis), 0) +
-          gapMain * (line.length - 1);
-        mainTotal = Math.max(
-          mainTotal,
-          Math.max(minimumTotal(line, gapMain, axis), Math.min(asked, room))
+            gapMain * (line.length - 1)
         );
       }
 
@@ -1313,12 +1308,17 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // each line is as wide as its widest item, and the lines sit side by side
       crossMax = crossGap * (lines.length - 1);
       minCrossMax = crossMax;
+      const sizes: number[] = [];
+      const flexed: number[] = [];
       for (const line of lines) {
         // each line is a flex of its own, as it is in the placement, and what an item
         // on it is as wide as depends on the height that gave it
         resolveFlexible(line, room, gapMain, axis);
         remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
-        crossMax += largest(line, axis, outerCross);
+        const widest = largest(line, axis, outerCross);
+        crossMax += widest;
+        sizes.push(widest);
+        flexed.push(line.reduce((sum, item) => sum + item.mainSize, 0));
         // held at the width it takes where it is squeezed as far as it goes, which is
         // how a wrapping row's several lines are held at their heights (SIG-959)
         minCrossMax += narrowestLine(
@@ -1329,6 +1329,36 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
           block.availableHeight,
           settled,
           cache
+        );
+      }
+
+      // lines that do not fit the width are each given a share of it in the placement, so
+      // a text on one wraps narrower there and needs the rows it gains: the column is as
+      // tall as the lines it will draw, where it was as tall as the lines at the room it
+      // was offered (SIG-975). What it reports as a width is the room it asked for and
+      // stays, as the lines' own minimum is counted at their narrowest above
+      shareCross(
+        lines,
+        sizes,
+        crossGap * (lines.length - 1),
+        axis,
+        style.alignItems,
+        { height: room, width: inner, x: 0, y: 0 },
+        cache
+      );
+      // the longest line. A line that is one item taller than the room is not that tall once
+      // placed, because flexing takes it back to the room as far as it can give -- so a line
+      // is what it asks for, held to the room, and no lower than its own floor
+      mainTotal = 0;
+      for (const [index, line] of lines.entries()) {
+        const grown =
+          line.reduce((sum, item) => sum + item.mainSize, 0) - (flexed[index] as number);
+        mainTotal = Math.max(
+          mainTotal,
+          Math.max(
+            minimumTotal(line, gapMain, axis),
+            Math.min((asked[index] as number) + grown, room)
+          )
         );
       }
     } else if (style.flexBasis.type === 'auto' || style.flexBasis.type === 'none') {
