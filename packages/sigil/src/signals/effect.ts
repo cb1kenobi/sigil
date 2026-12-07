@@ -108,6 +108,10 @@ export interface Effects {
    * A handler that throws is skipped, and the default report writes both its
    * throw and the error it was given.
    *
+   * The handler that was in place can be wrapped and called later, from a timer, a
+   * promise or a listener, and still prints what the `main()` call the error came from
+   * says (SIG-931) -- for an error that is an object, handed on as it was given.
+   *
    * @param next - The handler, or `undefined` for the default.
    * @returns The handler that was in place.
    */
@@ -145,7 +149,7 @@ const microtask: Scheduler = (fn) => queueMicrotask(fn);
  * @param error - What the effect threw.
  */
 const report: EffectErrorHandler = (error) => {
-  write('Error in effect', error, delivering);
+  write('Error in effect', error, slotOf(error) ?? delivering);
 };
 
 /**
@@ -156,10 +160,44 @@ const report: EffectErrorHandler = (error) => {
  * previous handler, and it is handed an error and nothing else, so it learned the
  * slot from nowhere and asked the running call, which from a listener is none. It
  * reads this instead, which `handOver()` sets around the call it makes and puts
- * back after -- so a wrapper that calls it synchronously keeps the answer, and
- * one that calls it later does not, which is the limit.
+ * back after -- so a wrapper that calls it synchronously keeps the answer. One that
+ * calls it later has nothing to read here, and reads `slots` instead (SIG-931).
  */
 let delivering: RunSlot | undefined;
+
+/**
+ * The slot each error object was last handed over under (SIG-931).
+ *
+ * A wrapper that keeps the handler `setErrorHandler()` returned and calls it from a
+ * timer or a promise is outside the delivery, so `delivering` is gone by then. The
+ * slot has to travel with the error rather than with the delivery, and an error
+ * object is the one thing the wrapper is certain to pass on. It is a `WeakMap` and not
+ * a property so that nothing is written to an error that may be frozen, shared or
+ * not ours, and so that it is gone when the error is. A thrown primitive has no
+ * identity to key on, so a deferred call for one still asks the running call, as
+ * it did before: a limit, and a narrow one.
+ */
+const slots = new WeakMap<object, RunSlot>();
+
+/**
+ * Whether a thrown value can be a `WeakMap` key.
+ *
+ * @param value - What was thrown.
+ * @returns `true` for an object or a function.
+ */
+function isObject(value: unknown): value is object {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
+/**
+ * The slot an error was handed over under, if it was and it is an object.
+ *
+ * @param error - What the handler was given.
+ * @returns The slot, or `undefined`.
+ */
+function slotOf(error: unknown): RunSlot | undefined {
+  return isObject(error) ? slots.get(error) : undefined;
+}
 
 /**
  * The slot to hand an error source, taken where the source is made (SIG-918).
@@ -275,6 +313,14 @@ export function handOver(
   // a call with no slot of its own is one a wrapper made from inside a delivery, and it
   // inherits that delivery's answer rather than clearing it
   delivering = slot ?? outer;
+  // the running call's when the source had none: a wrapper that calls the previous
+  // handler later has no call to ask from a listener, and a stale answer from an earlier
+  // delivery of the same object must not outlast this one
+  const recorded = delivering ?? runSlot();
+  if (recorded && isObject(error)) {
+    // so that a wrapper calling the previous handler after this returns keeps it too
+    slots.set(error, recorded);
+  }
   try {
     handler(error);
   } catch (thrown) {
@@ -979,6 +1025,12 @@ export function setScheduler(next: Scheduler | undefined): Scheduler {
  *
  * A handler that throws is skipped, and the default report writes both its
  * throw and the error it was given.
+ *
+ * The handler that was in place can be wrapped and called later, from a timer or a
+ * promise, and still prints what the `main()` call the error came from says (SIG-931).
+ * That holds for an error that is an object, handed on as it was given; a thrown
+ * string has nothing to carry the call on, so a later call for one asks whichever call is
+ * running.
  *
  * @param next - The handler, or `undefined` to restore the default.
  * @returns The handler that was in place.

@@ -9623,6 +9623,14 @@ printed as there, with the whole error in `DEBUG=sigil:error`; the renderer
 replaces it with the real one. A handler that throws is
 skipped, and the default report writes both its throw and the error it was given.
 
+`setErrorHandler()` returns the handler that was in place, so an app can wrap it, and the
+default one it returns prints what the `main()` call the error came from says, whenever
+it is called: from inside the wrapper, or later from a timer, a promise or an event
+listener. It is the error that carries the call, so hand it on as it was given. A new
+error made from it, or a thrown string, is answered for by the delivery it is handed on
+inside; handed on later, it is answered for by whichever call is running then, which from a
+listener is none.
+
 The first run is the one exception to that: it happens where `effect()` is called,
 so a throw in it reaches the caller rather than the handler. The effect is kept —
 watched, and run again when a signal it read before throwing changes — when
