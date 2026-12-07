@@ -1183,7 +1183,16 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
     let crossMin = crossGap * Math.max(0, lines.length - 1);
     for (const line of lines) {
       resolveFlexible(line, inner, gapMain, axis);
-      remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
+      remeasureLine(
+        line,
+        axis,
+        inner,
+        childContaining,
+        block.availableHeight,
+        settled,
+        cache,
+        style.alignItems
+      );
       // exactly what `layoutChildren()` puts in `lineCrossSizes`, which is what
       // the next line starts after
       const lineCross = largest(line, axis, outerCross);
@@ -1320,7 +1329,16 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
         // each line is a flex of its own, as it is in the placement, and what an item
         // on it is as wide as depends on the height that gave it
         resolveFlexible(line, room, gapMain, axis);
-        remeasureLine(line, axis, inner, childContaining, block.availableHeight, settled, cache);
+        remeasureLine(
+          line,
+          axis,
+          inner,
+          childContaining,
+          block.availableHeight,
+          settled,
+          cache,
+          style.alignItems
+        );
         const widest = largest(line, axis, outerCross);
         crossMax += widest;
         sizes.push(widest);
@@ -1386,7 +1404,16 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   if (recount && !wrapped && wrapHeight !== undefined && loopCross && loopMinCross) {
     const ordered = placementOrder(items);
     resolveFlexible(ordered, Math.max(0, wrapHeight - vertical), gapMain, axis);
-    remeasureLine(ordered, axis, inner, childContaining, block.availableHeight, settled, cache);
+    remeasureLine(
+      ordered,
+      axis,
+      inner,
+      childContaining,
+      block.availableHeight,
+      settled,
+      cache,
+      style.alignItems
+    );
     // an item that was asked again is as wide as it answered, clamped to its limits as
     // the placement clamps it; every other is as wide as the loop found it, which counts
     // what a box's content overflows it by and the clamp does not
@@ -1886,7 +1913,16 @@ function layoutChildren(
 
   for (const line of lines) {
     resolveFlexible(line, mainSpace, gap, axis);
-    remeasureLine(line, axis, content.width, content.width, content.height, true, cache);
+    remeasureLine(
+      line,
+      axis,
+      content.width,
+      content.width,
+      content.height,
+      true,
+      cache,
+      style.alignItems
+    );
     lineCrossSizes.push(largest(line, axis, outerCross));
   }
 
@@ -2011,6 +2047,8 @@ function outerMain(item: Item, axis: Axis): number {
  * will really be placed at. True from the placement; the measure's own
  * settledness when it is the caller, since a share of a guess is a guess.
  * @param cache - The measurements taken so far, so this costs a lookup.
+ * @param containerAlign - The container's `align-items`, for whether a column stretches an
+ * item to its own width (SIG-982).
  */
 function remeasureLine(
   line: Item[],
@@ -2019,7 +2057,8 @@ function remeasureLine(
   containing: number | undefined,
   availableHeight: number | undefined,
   definite: boolean,
-  cache: MeasureCache
+  cache: MeasureCache,
+  containerAlign: Style['alignItems']
 ): void {
   if (axis.column) {
     // a column's cross size is its width, which does not flex -- but what an item
@@ -2029,18 +2068,23 @@ function remeasureLine(
       if (!holdsWrappingColumn(item.node, cache) || crossIsDeclared(item, axis)) {
         continue;
       }
-      const measured = measure(
-        item.node,
-        {
-          available: Math.max(0, width - item.margin.left - item.margin.right),
-          containing,
-          crossWidth: true,
-          definite,
-          height: item.mainSize,
-          placed: true,
-        },
-        cache
-      );
+      const at: MeasureAt = {
+        available: Math.max(0, width - item.margin.left - item.margin.right),
+        containing,
+        crossWidth: true,
+        definite,
+        height: item.mainSize,
+        placed: true,
+      };
+      let measured = measure(item.node, at, cache);
+      // a column that does not stretch an item places it at the width it asked for, and
+      // where that is wider than the room its lines are packed again at it: a text that
+      // is narrower there lets another item onto a line, and the placement shares out
+      // the lines it was given, not the ones counted at the room (SIG-982). The one
+      // round is `makeItem()`'s own, taken again at the height flexing settled
+      if (measured.width > at.available && !stretchesCross(item, axis, containerAlign)) {
+        measured = measure(item.node, { ...at, available: measured.width }, cache);
+      }
       item.crossSize = clampSize(measured.width, item.minCross, item.maxCross);
       item.minCrossSize = clampSize(
         measured.minWidth ?? measured.width,
@@ -2340,7 +2384,7 @@ function squeezedMinimum(
     const sizes: number[] = [];
     for (const line of copies) {
       resolveFlexible(line, height, gap, axis);
-      remeasureLine(line, axis, inner, containing, height, definite, cache);
+      remeasureLine(line, axis, inner, containing, height, definite, cache, align);
       sizes.push(largest(line, axis, outerCross));
     }
     shareCross(
@@ -2702,9 +2746,11 @@ function makeItem(
     (style.alignSelf === 'auto' ? block.alignItems : style.alignSelf) !== 'stretch' &&
     holdsWrappingColumn(node, cache)
   ) {
-    // not always the width it was asked at: a text that is wider at the wider room lets
-    // another item onto a line, and the placement then shares the lines it was first
-    // given. A guard that kept the first answer there was tried and is worse over the corpus
+    // not always the width it was asked at: a text that is narrower at the wider room lets
+    // another item onto a line. `remeasureLine()` asks again at the height flexing settles
+    // and places the column at what that says, which is what keeps the lines counted here
+    // the lines drawn (SIG-982). A guard that kept this answer where the width differs was
+    // tried and is worse over the corpus
     measured = measure(node, { ...asked, available: measured.width }, cache);
   }
 

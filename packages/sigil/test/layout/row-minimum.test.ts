@@ -574,34 +574,58 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         ]);
       });
 
-      it('should draw a text over what follows where the second measure packs the lines another way', () => {
-        // the limit: a text that is wider at the wider room lets a third item onto the first
-        // line, so the second measure counts lines the placement then does not draw -- it
-        // shares the two it was first given, and the second text is three rows again. Keeping
-        // the first answer where the width differs was tried and is worse over the corpus
-        // (net 90 cells more colliding, against 420 fewer), so the case is pinned
+      describe('and the column is measured again where its lines pack another way (SIG-982)', () => {
+        // a text that is narrower at the wider room lets a third item onto the first line,
+        // so the lines the second measure counted are not the ones the placement draws
+        // unless the placement asks again at the width it gives the column
         const hello = () => text('hello wide world', { 'margin-bottom': '1' });
-        const result = layoutTree(
+        const wrapping = () =>
           box(
-            { 'align-items': 'flex-start', 'flex-direction': 'column' },
-            box(
-              { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
-              hello(),
-              box({ height: '3', width: '2' }),
-              hello(),
-              box({ height: '1', width: '3' }),
-              box({ height: '1', width: '2' })
-            ),
-            box({ height: '1', 'flex-shrink': '0', width: '9' })
-          ),
-          { height: 10, width: 9 }
-        );
+            { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+            hello(),
+            box({ height: '3', width: '2' }),
+            hello(),
+            box({ height: '1', width: '3' }),
+            box({ height: '1', width: '2' })
+          );
 
-        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
-          [0, 9],
-          [9, 1],
-        ]);
-        expect(tally(result, engine).collisions).toBeGreaterThan(0);
+        it('should not draw a text over what follows', () => {
+          const result = layoutTree(
+            box(
+              { 'align-items': 'flex-start', 'flex-direction': 'column' },
+              wrapping(),
+              box({ height: '1', 'flex-shrink': '0', width: '9' })
+            ),
+            { height: 10, width: 9 }
+          );
+
+          // placed at the width its lines come to where the texts take two rows, which is
+          // the width it was measured at, and not ten with the lines packed for nine
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 9],
+            [9, 1],
+          ]);
+          expect(result.children[0]?.box.width).toBe(13);
+          expect(tally(result, engine).collisions).toBe(0);
+        });
+
+        it('should leave a column its parent stretches as it was placed', () => {
+          // a stretched column is placed at the room it was given whatever it would ask
+          // for, and the line it is on is as wide as the lines it packs there: asking
+          // again at the wider width is the unstretched column's rule (SIG-977). Whether
+          // a stretched one should is a measure of its own -- it made 836 fewer cells
+          // collide over the corpus -- and not this rule's to take
+          const result = layoutTree(
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '9' },
+              wrapping(),
+              box({ height: '9', width: '2' })
+            ),
+            { height: 10, width: 9 }
+          );
+
+          expect(result.children.map((child) => child.box.width)).toEqual([10, 2]);
+        });
       });
     });
 
