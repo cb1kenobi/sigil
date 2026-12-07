@@ -1071,8 +1071,8 @@ the entry it belongs to.
   and overflowing is two tall and one line, which moves the siblings after it down a row
   into a child that already overflowed. Pinned by
   `and a column that fits one line at its room has one too (SIG-983)` in
-  `test/layout/row-minimum.test.ts`, sabotaged by never asking (fails the first) and by
-  asking every column (fails the held-in-a-box limit).
+  `test/layout/row-minimum.test.ts`, sabotaged by never asking (fails the first). Asking
+  every column failed the held-in-a-box limit test, which SIG-986 inverted.
 
   **The grown minimum of a column that breaks into several lines is held to its one line too
   (SIG-985).** A text five wide at its share needs four rows over a line of three, and at a
@@ -1085,12 +1085,22 @@ the entry it belongs to.
   is held to the room: that is the lines at the room it was offered, and a minimum is for
   exactly the room below it (the first version capped there and drew the `a b cc` column of
   SIG-978 two or three tall and over what follows, failing four of that section's tests).
-  Pinned by `should be no taller than its one line, where the room it was offered breaks it
-  into several`, sabotaged by removing the `Math.min` (fails it alone). A fuzz of a
+  **And only where the parent is a column (`crossWidth`)** (review round 1 found it): a row
+  measures its child at a width flexing has not settled, so a text that fits one line there can
+  need two at the width it is given, the sum is short of the real one line, and the cap placed
+  the column shorter than its content -- at a screen of one or two rows, three tall over four
+  rows, drawn over a sibling that cannot shrink (`should not be held to a one line that a row
+  measured at a width it did not keep`). `definite` was tried in place of `crossWidth` and
+  was no better: 46 layouts worse of a 112,000-layout fuzz against 3 for `crossWidth`. A column
+  in a row keeps the overshoot this ticket is about, which is what it did before it. Pinned by
+  `should be no taller than its one line, where the room it was offered breaks it into
+  several`, sabotaged by removing the `Math.min` (fails it alone). A fuzz of a
   wrapping column of texts and boxes over a sibling that cannot shrink and one that can, at
   screen heights one to fourteen (280,000 layouts, written for the ticket and not kept): 3,697
   differ, none better or worse in collisions, and every one of them the column placed
-  shorter. The corpus of `layout-measure.mjs` against SIG-983/984's head differs in 17 of
+  shorter, under a column parent only. Under both parents, over a 112,000-layout fuzz
+  (round 1's, with row parents and wrapper boxes), the two tickets together are 200 layouts
+  better by 697 cells and 28 worse by 75. The corpus of `layout-measure.mjs` against SIG-983/984's head differs in 17 of
   140,000, all worse, by 78 cells in all; the two trees `--show` printed are columns of a
   declared width of zero or one, which is the degenerate case the corpus has and not the
   shape of this change, as it was for SIG-983.
@@ -1111,15 +1121,26 @@ the entry it belongs to.
   they share where they are laid side by side in the sum, so the cheap check does not
   return and a packing is built per ask. They declare `min-height: 0`, and that is what
   their parent reads as their floor (`makeItem()` takes a declared `min-height` over the
-  reported one), so what they would report is read by nobody on the main axis: **a column
-  that declares its own `min-height` in cells is not asked.** A percentage is not skipped,
-  because it resolves to nothing where the height is unknown and falls back to the reported
-  one. Monitor: -8 and +33 KB across two runs, neither beyond 60 KB; stress, -28, -7, +14.
-  Nothing in a layout distinguishes the skip -- no tree was found whose placement differs
-  with it lifted, in a column or a row parent -- so it is guarded by
-  `stress-allocation.mjs --workload monitor` and not by a test, which is the honest
-  statement of a limit that has no layout. The two pins of the text-in-a-box limit are
-  inverted, and a third finds a text in three boxes. A text-and-boxes fuzz with every text in a
+  reported one), so what they would report is read by nobody on the main axis of a column
+  parent: **a column that declares its own `min-height` in cells is not asked where its
+  parent is a column.** A row parent reads a child's height on its cross axis as the larger of
+  what the child declares and what it reports, so the declaration is no reason not to report
+  there, and the first version, which skipped for every parent, was wrong in exactly that
+  place (review round 1: `min-height: 0` or `1` on the column in a row placed it three tall
+  for four rows and drew over what follows; 334 of 112,000 layouts differ with the skip
+  lifted in a row parent, 170 better and 2 worse; pinned by `should be asked in a row where it
+  declares its own min-height`). The monitor's cores are in a column, so nothing was lost: it
+  is the same allocation. A percentage is not skipped, because it resolves to nothing where
+  the height is unknown and falls back to the reported one. Monitor: -8, +33 and +20 KB across
+  three runs, neither beyond 60 KB; stress, -28, -7, +14. The skip in a column parent is
+  guarded by `stress-allocation.mjs --workload monitor` and not by a test: no tree was found
+  whose placement differs with it lifted there. The two pins of the text-in-a-box limit are
+  inverted, and a third finds a text in three boxes.
+  **The flag is not every box that grows taller for being narrower, and that is a limit**:
+  a box of fixed boxes that wraps as a row, and a text held below its longest word by a
+  declared `min-width` under a row, carry none, because `narrower` reads the content's own
+  minimum width. Asking every box, against the flag, differs in 696 of 112,000 layouts, 333 better by 1,067
+  cells and 9 worse (review round 1), and costs every box a packing. A text-and-boxes fuzz with every text in a
   box of its own over a sibling that cannot shrink and one that can (280,000 layouts, not
   kept): 16,190 differ, 9,384 better by 31,638 cells and 30 worse by 98.
 

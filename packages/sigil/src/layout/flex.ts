@@ -1305,23 +1305,25 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // and it is asked before anything below flexes these items, which it would leave narrowed.
       // Held to the height of the column's one line, which `mainTotal` still is here: that is
       // as tall as it is wherever nothing squeezes it, and a minimum above it is a height a
-      // parent that cannot shrink the column places it at over content that needs less (SIG-985)
+      // parent that cannot shrink the column places it at over content that needs less (SIG-985).
+      // Only where the width is the one it is placed at (`definite`): a row's child is measured
+      // at a width flexing has not settled, and a text that fits one line there can need two at
+      // the width it is given, so the sum is short of the real one line and capping at it placed
+      // the column shorter than its content
+      const grown = squeezedMinimum(
+        ordered,
+        axis,
+        gapMain,
+        crossGap,
+        style.alignItems,
+        inner,
+        childContaining,
+        settled,
+        cache
+      );
       minMainTotal = Math.max(
         largest(items, axis, minimumMain),
-        Math.min(
-          mainTotal,
-          squeezedMinimum(
-            ordered,
-            axis,
-            gapMain,
-            crossGap,
-            style.alignItems,
-            inner,
-            childContaining,
-            settled,
-            cache
-          )
-        )
+        crossWidth ? Math.min(mainTotal, grown) : grown
       );
 
       // each line is as wide as its widest item, and the lines sit side by side
@@ -1394,10 +1396,11 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // Held to the height of its one line: that is as tall as it is wherever nothing squeezes
       // it, and a minimum above it drew a blank row under a column that needed none.
       // A text in a box is asked too, off a flag the box's measurement carries (SIG-986), and
-      // not of a column that declares its own `min-height` in cells: that is what its parent
-      // reads as its floor, whatever this reports, which is how the monitor's cores opt in to
-      // giving their lines up, and asking it was +564 KB a frame for them
-      if (style.minHeight.type !== 'cells' && hasNarrowerText(items, axis)) {
+      // not of a column in a column that declares its own `min-height` in cells: that is what a
+      // column parent reads as its floor, whatever this reports, which is how the monitor's cores
+      // opt in to giving their lines up, and asking it was +564 KB a frame for them. A row parent
+      // reads the reported height as well as the declared one, so it is asked there
+      if (!(crossWidth && style.minHeight.type === 'cells') && hasNarrowerText(items, axis)) {
         minMainTotal = Math.max(
           minMainTotal,
           Math.min(
@@ -2330,8 +2333,9 @@ function shareCross(
  * caller goes on to use the originals; and only where it can matter, which is where the
  * items are over the width between them. The caller asks it of a column that already
  * breaks into lines at the room it was offered, and of one that fits a line there only where
- * a text of its own could be narrower (`hasNarrowerText()`, SIG-983): the whole of this for
- * every wrapping column measured cost the system monitor 0.5 MB a frame (SIG-921).
+ * a text of its own, or one in a box, could be narrower (`hasNarrowerText()`, SIG-983, SIG-986),
+ * and not of one that declares its own `min-height` in cells under a column: the whole of this
+ * for every wrapping column measured cost the system monitor 0.5 MB a frame (SIG-921).
  *
  * @param items - The column's items, in the order they are placed.
  * @param axis - Which way the container runs: a column.

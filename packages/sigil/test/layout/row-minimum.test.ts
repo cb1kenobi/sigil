@@ -707,6 +707,30 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         }
       });
 
+      it('should not be held to a one line that a row measured at a width it did not keep (SIG-985)', () => {
+        // a row's child is measured at a width flexing has not settled: two texts that are
+        // five wide fit a line of three there and need four at the eight they are given, so the
+        // one line the cap would hold the minimum to is short of the real one
+        const column = box(
+          { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+          text('b b lorem'),
+          text('to lorem lorem a')
+        );
+        for (const height of [1, 2, 3, 10]) {
+          const result = layoutTree(
+            box(
+              { 'flex-direction': 'column' },
+              box({ 'flex-direction': 'row' }, column, box({ height: '1', width: '2' })),
+              box({ 'flex-shrink': '0', height: '2', width: '3' })
+            ),
+            { height, width: 9 }
+          );
+
+          expect(result.children[0]?.box.height).toBe(4);
+          expect(tally(result, engine).collisions).toBe(0);
+        }
+      });
+
       describe('and a column that fits one line at its room has one too (SIG-983)', () => {
         // the same column in a room it fits: six rows are its texts' one line each and the
         // two boxes, so it breaks into nothing at six and a sibling that can give up all of
@@ -835,6 +859,36 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
               [4, 2],
             ]);
             expect(collisions).toBe(0);
+          });
+
+          it('should be asked in a row where it declares its own min-height, which is read as a floor only by a column', () => {
+            // a row takes the cross minimum of its child as the larger of what the child
+            // reports and what it declares, so the declaration is no reason not to report it
+            for (const minHeight of ['0', '1']) {
+              const result = layoutTree(
+                box(
+                  { 'flex-direction': 'column' },
+                  box(
+                    { 'flex-direction': 'row' },
+                    box(
+                      { 'flex-direction': 'column', 'flex-wrap': 'wrap', 'min-height': minHeight },
+                      held(),
+                      box({ height: '2', width: '1' }),
+                      box({ height: '2', width: '1' }),
+                      held()
+                    )
+                  ),
+                  box({ height: '8', width: '3' })
+                ),
+                { height: 6, width: 7 }
+              );
+
+              expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+                [0, 4],
+                [4, 2],
+              ]);
+              expect(tally(result, engine).collisions).toBe(0);
+            }
           });
 
           it('should still be one line, and as tall as its items, where the screen has the room', () => {
