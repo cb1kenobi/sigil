@@ -15,7 +15,7 @@
  * load.
  */
 
-import { createDecrypt } from '../../src/components/decrypt.js';
+import { createDecrypt, type Decrypt } from '../../src/components/decrypt.js';
 import { select, text as ask } from '../../src/components/index.js';
 import { box, text as label } from '../../src/element/index.js';
 import { main } from '../../src/index.js';
@@ -46,8 +46,23 @@ const SECRET = '[SIGIL_SECRET] a thing the app author broke';
 let stderr: string[];
 let spies: Array<ReturnType<typeof vi.spyOn>>;
 let exitCode: typeof process.exitCode;
+let cleanups: Array<() => void>;
+
+/**
+ * Hands what a case made to `afterEach`, which stops it whichever way the case ended.
+ *
+ * The default effect scope is shared by every case in the file (and a thing left running
+ * in it is reported again by the next case that writes anything it watches), so a case
+ * never relies on its own last line to put things back -- it says what it made, here, the
+ * moment it makes it, and an assertion that fails halfway leaves nothing behind.
+ */
+function own<T extends () => void>(stop: T): T {
+  cleanups.push(stop);
+  return stop;
+}
 
 beforeEach(() => {
+  cleanups = [];
   stderr = [];
   exitCode = process.exitCode;
   process.exitCode = undefined;
@@ -62,11 +77,24 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // last made, first stopped, and every one even if an earlier one throws
+  const errors: unknown[] = [];
+  for (const stop of cleanups.reverse()) {
+    try {
+      stop();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  cleanups = [];
   setErrorHandler(undefined);
   for (const spy of spies) {
     spy.mockRestore();
   }
   process.exitCode = exitCode;
+  if (errors.length > 0) {
+    throw new AggregateError(errors, 'a case left something that would not stop');
+  }
 });
 
 /** Lets what was scheduled run, whichever queue it went on. */
@@ -87,7 +115,6 @@ describe('the input router, whose fallback writes from a stdin listener', () => 
   /** A router made in the call, over a stream the test keeps and writes to afterwards. */
   async function routed(crashes: 'message' | 'stack') {
     const ui = setup({ columns: 40 });
-    let stop: (() => void) | undefined;
     await main({
       argv: ['go'],
       schema: app(() => {
@@ -100,10 +127,10 @@ describe('the input router, whose fallback writes from a stdin listener', () => 
         input.bind('x', () => {
           throw boom();
         });
-        stop = () => input.stop();
+        own(() => input.stop());
       }, crashes),
     });
-    return { send: () => ui.stdin.send('x'), stop: () => stop?.() };
+    return { send: () => ui.stdin.send('x') };
   }
 
   it('should print the generic line where the call said message', async () => {
@@ -113,12 +140,10 @@ describe('the input router, whose fallback writes from a stdin listener', () => 
 
     expect(stderr.join('')).toBe(GENERIC);
     expect(process.exitCode).toBe(1);
-    router.stop();
   });
 
   it('should print the generic line for what an end handler threw, too', async () => {
     const ui = setup({ columns: 40 });
-    let stop: (() => void) | undefined;
     await main({
       argv: ['go'],
       schema: app(() => {
@@ -126,14 +151,13 @@ describe('the input router, whose fallback writes from a stdin listener', () => 
         input.onEnd(() => {
           throw boom();
         });
-        stop = () => input.stop();
+        own(() => input.stop());
       }, 'message'),
     });
     ui.stdin.end();
     await tick();
 
     expect(stderr.join('')).toBe(GENERIC);
-    stop?.();
   });
 
   it('should print the whole message where the call said stack', async () => {
@@ -142,7 +166,6 @@ describe('the input router, whose fallback writes from a stdin listener', () => 
     await tick();
 
     expect(stderr.join('')).toBe(`Error in input: ${SECRET}\n`);
-    router.stop();
   });
 });
 
@@ -167,6 +190,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
             terminal: ui.terminal,
           }
         );
+        own(() => view.dispose());
         view.onFrame(() => {
           throw boom();
         });
@@ -189,7 +213,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
     await main({
       argv: ['go'],
       schema: app(() => {
-        render(
+        const view = render(
           () =>
             box(
               {},
@@ -210,6 +234,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
             terminal: ui.terminal,
           }
         );
+        own(() => view.dispose());
       }, 'message'),
     });
     broken.set(true);
@@ -224,7 +249,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
     await main({
       argv: ['go'],
       schema: app(() => {
-        render(
+        const view = render(
           () => {
             onCleanup(() => {
               throw boom();
@@ -249,6 +274,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
             terminal: ui.terminal,
           }
         );
+        own(() => view.dispose());
       }, 'message'),
     });
     broken.set(true);
@@ -334,11 +360,13 @@ describe('a handler that wraps the one setErrorHandler() returned', () => {
           outermost = previous;
         }
         const count = new State(0);
-        effect(() => {
-          if (count.get() > 0) {
-            throw boom();
-          }
-        });
+        own(
+          effect(() => {
+            if (count.get() > 0) {
+              throw boom();
+            }
+          })
+        );
         emitter.on('data', () => count.set(1));
       }, crashes),
     });
@@ -384,11 +412,13 @@ describe('a handler that wraps the one setErrorHandler() returned', () => {
       schema: app(() => {
         const previous = setErrorHandler((error) => handOver(previous, error, 'Error in mine'));
         const count = new State(0);
-        effect(() => {
-          if (count.get() > 0) {
-            throw boom();
-          }
-        });
+        own(
+          effect(() => {
+            if (count.get() > 0) {
+              throw boom();
+            }
+          })
+        );
         emitter.on('data', () => count.set(1));
       }, 'message'),
     });
@@ -403,19 +433,20 @@ describe("the scope's own diagnostics, for a flush that never settled", () => {
   /** Two effects made in the call that write what the other reads once a listener says go. */
   async function cycling(crashes: 'message' | 'stack') {
     const emitter = new EventEmitter();
-    const stops: Array<() => void> = [];
     await main({
       argv: ['go'],
       schema: app(() => {
         const go = new State(false);
         const a = new State(0);
         const b = new State(0);
-        stops.push(
+        own(
           effect(() => {
             if (go.get()) {
               b.set(a.get() + 1);
             }
-          }),
+          })
+        );
+        own(
           effect(() => {
             if (go.get()) {
               a.set(b.get() + 1);
@@ -427,11 +458,6 @@ describe("the scope's own diagnostics, for a flush that never settled", () => {
     });
     emitter.emit('data');
     await settle();
-    // the default scope is shared by every case after this one, and a cycle left in it
-    // would be reported again the next time anything in it is written
-    for (const stop of stops) {
-      stop();
-    }
   }
 
   it('should print the generic line where the call said message', async () => {
@@ -458,17 +484,12 @@ describe('captureSlot()', () => {
   });
 });
 
-describe('a decrypt started by an effect a listener re-ran, whose screen then fails', () => {
+describe('a decrypt whose screen fails, started where no call is running', () => {
   /**
-   * A decrypt started inside an effect body that a listener's write re-runs, over a
-   * screen that breaks straight after.
-   *
-   * What is claimed is only the capture in `begin()`: the report is written from a
-   * microtask, and a decrypt made inside an effect body that a listener re-ran has
-   * `bodySlot` and nothing else to go on, which is cleared once the body returns.
+   * A screen the test can break: once `fail()` is called every write throws, so the teardown
+   * a finished decrypt queues is what fails and the decrypt's own fallback reports it.
    */
-  async function decrypted(crashes: 'message' | 'stack') {
-    const emitter = new EventEmitter();
+  function breakable() {
     const ui = setup({ columns: 40 });
     const write = ui.stdout.write.bind(ui.stdout);
     let failing = false;
@@ -478,27 +499,101 @@ describe('a decrypt started by an effect a listener re-ran, whose screen then fa
       }
       return write(chunk);
     };
+    return {
+      fail: () => void (failing = true),
+      terminal: ui.terminal,
+    };
+  }
+
+  /**
+   * A decrypt over `terminal` whose text is a space, which has nothing to hide, so it finishes
+   * on its first frame and queues its teardown. The case stops it after.
+   */
+  function spaced(terminal: ReturnType<typeof setup>['terminal']): Decrypt {
+    const decrypt = createDecrypt({
+      onError: (error) => {
+        throw error;
+      },
+      terminal,
+      text: ' ',
+    });
+    own(() => decrypt.cancel());
+    return decrypt;
+  }
+
+  /**
+   * A decrypt started inside an effect body that a listener's write re-runs, over a
+   * screen that breaks straight after.
+   *
+   * The report is written from a microtask, and a decrypt made inside an effect body that a
+   * listener re-ran has `bodySlot` and nothing else to go on, which is cleared once the body
+   * returns.
+   */
+  async function decrypted(crashes: 'message' | 'stack') {
+    const emitter = new EventEmitter();
+    const screen = breakable();
     await main({
       argv: ['go'],
       schema: app(() => {
         const go = new State(false);
-        effect(() => {
-          if (go.get()) {
-            // nothing to hide, so it finishes on its first frame and queues its teardown
-            createDecrypt({
-              onError: (error) => {
-                throw error;
-              },
-              terminal: ui.terminal,
-              text: ' ',
-            }).start();
-            failing = true;
-          }
-        });
+        own(
+          effect(() => {
+            if (go.get()) {
+              spaced(screen.terminal).start();
+              screen.fail();
+            }
+          })
+        );
         emitter.on('data', () => go.set(true));
       }, crashes),
     });
     emitter.emit('data');
+    await settle();
+    await tick(3);
+  }
+
+  /**
+   * A decrypt made in the call and run to the end there, then started again from a listener.
+   *
+   * Nothing runs in the call when the second run starts, and no effect body is running
+   * either, so what `start()` finds is nothing: the decrypt has to have kept the call it was
+   * made in. A decrypt made and started in one call, awaited or not, passes whether or not it
+   * does -- a promise reaction keeps the async context of the `.then()` that made it -- so
+   * this is the shape that tells.
+   */
+  async function restarted(crashes: 'message' | 'stack') {
+    const emitter = new EventEmitter();
+    const screen = breakable();
+    await main({
+      argv: ['go'],
+      schema: app(async () => {
+        const decrypt = spaced(screen.terminal);
+        await decrypt.start().done;
+        emitter.on('data', () => {
+          decrypt.start();
+          screen.fail();
+        });
+      }, crashes),
+    });
+    emitter.emit('data');
+    await settle();
+    await tick(3);
+  }
+
+  /**
+   * A decrypt made before any call and started inside one, which is a call's to answer for
+   * from then on: its promise chain was made outside, so nothing in it knows the call.
+   */
+  async function started(crashes: 'message' | 'stack') {
+    const screen = breakable();
+    const decrypt = spaced(screen.terminal);
+    await main({
+      argv: ['go'],
+      schema: app(() => {
+        decrypt.start();
+        screen.fail();
+      }, crashes),
+    });
     await settle();
     await tick(3);
   }
@@ -511,6 +606,30 @@ describe('a decrypt started by an effect a listener re-ran, whose screen then fa
 
   it('should print the whole message where the call said stack', async () => {
     await decrypted('stack');
+
+    expect(stderr.join('')).toBe('Error in decrypt: pipe broke\n');
+  });
+
+  it('should keep the call it was made in when a listener starts it again', async () => {
+    await restarted('message');
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the whole message of a restart where the call said stack', async () => {
+    await restarted('stack');
+
+    expect(stderr.join('')).toBe('Error in decrypt: pipe broke\n');
+  });
+
+  it('should take the call it is started in when it was made outside one', async () => {
+    await started('message');
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the whole message of one started in a call that said stack', async () => {
+    await started('stack');
 
     expect(stderr.join('')).toBe('Error in decrypt: pipe broke\n');
   });
@@ -534,16 +653,22 @@ describe('a chain of flushes between two scopes that never ended', () => {
         const go = new State(false);
         const a = new State(0);
         const b = new State(0);
-        one.effect(() => {
-          if (go.get()) {
-            a.set(b.get() + 1);
-          }
-        });
-        two.effect(() => {
-          if (go.get()) {
-            b.set(a.get() + 1);
-          }
-        });
+        // disposing what a stalled scope holds is what lets it settle, so the two are not left
+        // stalled behind the case
+        own(
+          one.effect(() => {
+            if (go.get()) {
+              a.set(b.get() + 1);
+            }
+          })
+        );
+        own(
+          two.effect(() => {
+            if (go.get()) {
+              b.set(a.get() + 1);
+            }
+          })
+        );
         emitter.on('data', () => go.set(true));
       }, crashes),
     });
