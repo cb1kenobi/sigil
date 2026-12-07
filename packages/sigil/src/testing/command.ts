@@ -37,9 +37,9 @@ import { refusedHooks } from '../util/refused-hooks.js';
  * `process.stdout.write` is process-wide, so two of these running at once would
  * each capture a share of the other's output -- which is not a failure anybody
  * would read as one. It is refused rather than serialised: a queue would make
- * `it.concurrent` *look* like it worked while doubling the wall clock of a
- * suite whose whole point is that it is fast, and the fix is one word in the
- * test file.
+ * `it.concurrent` *look* like it worked while running the cases one after
+ * another, and the fix is one word in the test file. The message says that word. Settled again in SIG-963, which weighed
+ * a queue and kept the throw: see the testing `AGENTS.md`.
  */
 
 /** A patchable write, as both of the process's output streams have. */
@@ -111,7 +111,11 @@ export async function runCommand(opts: AppOptions = {}): Promise<RanCommand> {
   if (running) {
     throw new Error(
       'runCommand() is already running: it patches process.stdout and process.stderr, ' +
-        'so two at once would each capture part of the other. Run them one at a time.'
+        'so two at once would each capture part of the other. Run them one at a time: ' +
+        'await each call before the next, and write it() rather than it.concurrent() ' +
+        'for a test that calls it. runOnTerminal() spawns its own process and is safe ' +
+        'to run concurrently. If every call was awaited, an earlier one never finished, ' +
+        'such as a test that timed out inside a command.'
     );
   }
   running = true;
