@@ -860,19 +860,81 @@ the entry it belongs to.
   with nothing placed differently. Why the ratio is lower than the row's was not isolated;
   the limit below is one candidate.
 
-  **The limit: a text is measured at its minimum and placed at the room.** `narrowestLine()`
+  **The limit: a text is measured at its minimum and placed at the room, until SIG-971
+  gave each line a share.** `narrowestLine()`
   asks an item for its width at the least room it has, and the placement
-  (`makeItem()`) measures every item at the column's whole inner width, so two texts that
-  wrap to the room are each three wide where the minimum counted a line of two words
+  (`makeItem()`) measured every item at the column's whole inner width, so two texts that
+  wrap to the room were each three wide where the minimum counted a line of two words
   as one: `a b cc` twice, in a column of height one beside a three-wide box in a row seven
-  wide, has `minWidth` 4 and is placed four wide with its lines three and three, two
-  cells drawn over the box. It is the same on the base, so this entry did not cause it
-  and does not close it; it is `MeasureAt.containing`'s limit again, for anything whose
-  width answers to the room. Pinned as a limit by `should still draw a text line over its
-  neighbour at the minimum`. Pinned by `a wrapping column of stretched
+  wide, has `minWidth` 4 and was placed four wide with its lines three and three, two
+  cells drawn over the box. It was the same on the base, so this entry did not cause it;
+  it is `MeasureAt.containing`'s limit again, for anything whose width answers to the
+  room, and the next entry closes it. Pinned by `a wrapping column of stretched
   children (SIG-959)` in `test/layout/row-minimum.test.ts`, sabotaged by holding at
   `outerCross()` (fails the text) and by restoring `outerMinCross` (fails three), and
   holding a percentage too (`heldAtOwnCross()` as `true`) fails the percentage test.
+
+  **The lines of a wrapping column are each given a share of the width, so a text wraps to
+  the width it was counted at (SIG-971).** `shareCross()` runs in `layoutChildren()` for a
+  column of several lines, after every line has its width and before they are placed. Where
+  the lines and the gaps between them are wider than the content box, what is over is taken
+  back from the lines in proportion to what each can give up -- its width less
+  `narrowestLine()`, the function the minimum counts it with, so the two cannot disagree
+  about a line -- and never below that, through `distributeCells()`. A line that cannot
+  give any is left alone and the column overflows, as it did. Every item wider than its
+  line's new share is measured again at it (`a b cc` twice, in the room of four, is two
+  wide and two wide, where it was three and three), and a text that is taller for being
+  narrower is as tall as it now is: its box is no shorter than the rows it needs, and no
+  taller than its own `max-height`, where flexing had not already given it them (a grown
+  text or a basis can hold them, and adding the difference on top of that was the first
+  version's defect, which the first review found). That is the
+  choice the sweep disagrees with and is recorded as one below. Three things keep it from
+  being worse than what it replaces. A declared width, a percentage included, is a floor
+  for its line: the minimum leaves a percentage to follow the column down and here the
+  column is not going down, so squeezing the line under a `width: 100%` item drew the
+  next line over it (the fuzzer found it in the first version, and no longer does
+  with the rule below in, so the unit test is what pins it). An item that comes
+  out wider at the narrower room keeps the width it had, because a width is not always
+  smaller for being offered less, and the line is as wide as its widest item afterwards.
+  And nothing happens where the lines fit, which is nearly every column: the cost is a
+  sum over the lines' widths.
+
+  **What it moved (SIG-971).** Against the base (`4c0c7596`) over the same 140,000
+  layouts by the shared measure: **2,758 differ, 1,634 better (14,301 cells fewer) and
+  1,124 worse (7,170 more), collisions 436,857 to 429,726 (net 7,131 cells)**, 1.5 to 1
+  by layout and 2.0 to 1 by cell. The leaf cells fell by 346,250 (1.5%), which is what
+  narrower lines are, not content lost. The layout time was +3.1% over the sweep (+1.8% in the first version), which
+  is noise by the entry above's own reading of the corpus, and the allocation check
+  (`stress-allocation.mjs`, node 26.14.0, 21 rounds) said no change beyond 40 KB for the
+  stress workload (+60 KB median, 16 of 21 rounds on its side: under the 19 needed, and
+  the same script read +45 KB with the new function returning on its first line) and for
+  the monitor (+1 KB).
+
+  **The growing of a text's box is the decision to overrule, and it is where the worse
+  layouts come from.** Without it (the box keeps the height it had and the rows past the
+  bottom are lost) the same sweep over 35,000 layouts was 435 better and 195 worse, 2.2
+  to 1, against 393 and 285, 1.4 to 1, with it. It is kept because the rule this file
+  gives for `placeLine()` is that content that measures cannot be crushed below the height
+  it wrapped to, and a plain column does the same -- its text overflows downwards when a
+  parent squeezes the column. What it costs is the overflow past a wrapping column's bottom,
+  which is drawn over what follows it. The lines are still the ones packed at the room
+  the column was given, so a text that grew can leave a line taller than the room: that is
+  `MeasureAt.containing`'s limit and SIG-961's, and stays.
+
+  Pinned by `a text on a line is wrapped to the share of the room its line was given
+  (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that
+  was the limit's test), the rows it gains, the proportional share twice, a held box beside
+  a text, an unstretched text, a percentage floor, a grown text and a basis, a
+  `max-height`, lines that fit, and a room below the minimum. Two guards in
+  `shareCross()` have no test of their own -- an item that comes out wider keeps its width,
+  and a line is as wide as its widest item afterwards -- though removing either changes
+  fuzz layouts for the worse (142 and 568 of 21,000 in the review), because no
+  hand-written tree reaches them: a width that is not monotone in the room is what the
+  fuzzer is for. Sabotaged by not calling `shareCross()` (fails nine of the eleven), by adding the rows on top
+  of the box (fails the two for a grown text and a `max-height`), by not growing it at all
+  (fails the rows), by taking `narrowestLine()` out of the floor (fails
+  the share where words are short, and the percentage) and by dropping the declared
+  width from the floor (fails the percentage).
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping

@@ -258,23 +258,169 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
     expect(measureSubtree(words, 20)).toMatchObject({ minWidth: 6, width: 14 });
   });
 
-  it('should still draw a text line over its neighbour at the minimum, which is the limit', () => {
-    // the limit, not the fix: a text is measured here at its own minimum but placed at the
-    // whole room the column has, so two lines that wrap to the room are three wide each
-    // where the minimum counted four. Identical on the base, and recorded in AGENTS.md
-    const words = box(
-      { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '1' },
-      text('a b cc'),
-      text('a b cc')
-    );
-    const result = layoutTree(box({ 'flex-direction': 'row' }, words, beside()), {
-      height: 10,
-      width: 7,
+  describe('a text on a line is wrapped to the share of the room its line was given (SIG-971)', () => {
+    // `a b cc` is six wide on one row and two wide at its narrowest, which is the width
+    // the minimum counts it at; in a room of four, two of them were three wide each
+    const words = (declarations = {}, ...children: ReturnType<typeof text>[]) =>
+      box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '1', ...declarations },
+        ...(children.length > 0 ? children : [text('a b cc'), text('a b cc')])
+      );
+
+    /** The column and the box beside it, in a row `width` columns wide. */
+    function placed(column: ReturnType<typeof box>, width: number) {
+      const result = layoutTree(box({ 'flex-direction': 'row' }, column, beside()), {
+        height: 10,
+        width,
+      });
+      return { collisions: tally(result, engine).collisions, column: result.children[0] };
+    }
+
+    it('should not draw a text line over its neighbour at the minimum', () => {
+      expect(measureSubtree(words(), 7).minWidth).toBe(4);
+
+      const { collisions, column } = placed(words(), 7);
+
+      expect(column?.children.map((child) => child.box.width)).toEqual([2, 2]);
+      expect(collisions).toBe(0);
     });
 
-    expect(measureSubtree(words, 7).minWidth).toBe(4);
-    expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([3, 3]);
-    expect(tally(result, engine).collisions).toBe(2);
+    it('should keep the rows a text gained from being narrower', () => {
+      // three rows at two wide, where it was two at three: the rows past the bottom of a
+      // box are lost, so its box is as tall as it now is
+      const { column } = placed(words(), 7);
+
+      expect(column?.children.map((child) => child.box.height)).toEqual([3, 3]);
+    });
+
+    it('should not add rows to a text that was grown or given a basis that already holds them', () => {
+      // it needs three rows at two wide and had three or four: the rows are not counted
+      // twice, and the box after it stays where it was
+      const rows = (column: ReturnType<typeof box>) =>
+        placed(column, 7).column?.children.map((child) => [child.box.y, child.box.height]);
+
+      expect(
+        rows(
+          words(
+            { height: '6' },
+            text('a b cc', { 'flex-grow': '1' }),
+            box({ height: '3' }),
+            text('a b cc')
+          )
+        )
+      ).toEqual([
+        [0, 3],
+        [3, 3],
+        [0, 3],
+      ]);
+      expect(
+        rows(
+          words(
+            { height: '6' },
+            text('a b cc', { 'flex-basis': '4' }),
+            text('a b cc', { 'flex-basis': '4' })
+          )
+        )
+      ).toEqual([
+        [0, 4],
+        [0, 4],
+      ]);
+    });
+
+    it('should not grow a text past its own max-height', () => {
+      const column = words(
+        { height: '3' },
+        text('a b cc', { 'max-height': '2' }),
+        text('a b cc', { 'max-height': '2' })
+      );
+
+      expect(placed(column, 7).column?.children.map((child) => child.box.height)).toEqual([2, 2]);
+    });
+
+    it('should give each line what it can give up in proportion, and no less than its minimum', () => {
+      // seven wide each at the room of ten, and three wide at the least: each could give four,
+      // and four is what is over, so two come from each
+      const long = [text('aaa bbb'), text('aaa bbb')];
+      const { collisions, column } = placed(words({}, ...long), 13);
+
+      expect(column?.children.map((child) => [child.box.x, child.box.width])).toEqual([
+        [0, 5],
+        [5, 5],
+      ]);
+      expect(collisions).toBe(0);
+    });
+
+    it('should take it from the lines in proportion to what each can give, which is more where the words are short', () => {
+      // nine wide with a word of six, and eleven wide with words of one: eight to take
+      // off the twenty in a room of twelve, of which the first can give three and the
+      // second ten, so the first keeps eight where an even split would leave it six
+      const column = words({}, text('aaaaaa bb'), text('c d e f g h'));
+      const { collisions, column: result } = placed(column, 15);
+
+      expect(result?.children.map((child) => [child.box.x, child.box.width])).toEqual([
+        [0, 8],
+        [8, 4],
+      ]);
+      expect(collisions).toBe(0);
+    });
+
+    it('should take it from the line that can give it, where another is held', () => {
+      // a box three wide cannot be made narrower, so the text beside it gives up all of it
+      const held = box({ height: '1', 'flex-shrink': '0', width: '3' });
+      const column = box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '1' },
+        text('a b cc'),
+        held
+      );
+      const { collisions, column: result } = placed(column, 8);
+
+      expect(result?.children.map((child) => [child.box.x, child.box.width])).toEqual([
+        [0, 2],
+        [2, 3],
+      ]);
+      expect(collisions).toBe(0);
+    });
+
+    it('should wrap a text that is not stretched too', () => {
+      const { collisions, column } = placed(words({ 'align-items': 'flex-start' }), 7);
+
+      expect(column?.children.map((child) => child.box.width)).toEqual([2, 2]);
+      expect(collisions).toBe(0);
+    });
+
+    it('should not squeeze a line under a width that is a percentage of the column', () => {
+      // the minimum leaves a percentage to follow the column down, but it is not going
+      // down here: the box is seven wide whatever its line is, so a line squeezed to the
+      // text's share drew the text over it
+      const column = box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '1' },
+        box({ height: '1', 'flex-shrink': '0', width: '100%' }),
+        text('a b cc')
+      );
+      const result = layoutTree(column, { height: 10, width: 7 });
+
+      expect(result.children.map((child) => [child.box.x, child.box.width])).toEqual([
+        [0, 7],
+        [7, 2],
+      ]);
+      expect(tally(result, engine).collisions).toBe(0);
+    });
+
+    it('should leave lines that fit the room as they were', () => {
+      const { column } = placed(words(), 20);
+
+      expect(column?.children.map((child) => [child.box.x, child.box.width])).toEqual([
+        [0, 6],
+        [6, 6],
+      ]);
+    });
+
+    it('should not take a line below its minimum where the room has less', () => {
+      // two cells for two lines that are two wide each: they overflow, they are not crushed
+      const { column } = placed(words(), 5);
+
+      expect(column?.children.map((child) => child.box.width)).toEqual([2, 2]);
+    });
   });
 
   it('should leave the lines to a min-width: 0 of its own, which is how a column opts in to giving them up', () => {
