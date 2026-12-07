@@ -1,7 +1,7 @@
 /**
  * Testing an app built with sigil.
  *
- * Three answers to three problems, each of which this repository worked out for
+ * Four answers to four problems, each of which this repository worked out for
  * its own suite and none of which is derivable from outside it:
  *
  * - `runCommand()` runs a schema through the **real** `main()` and hands back
@@ -17,6 +17,9 @@
  *   replayed against, because a canvas frame is a diff and the bytes alone say
  *   nothing about what is on screen. `frame()` is its clock: it paints the
  *   frame an app owes now, instead of the test waiting for it.
+ * - `resetEffects()` stops every effect the default scope still holds and says how
+ *   many it stopped: that scope is shared by every test in a file, and an effect a
+ *   component made outlives its case and reports into the next.
  *
  * It is a subpath of the runtime rather than a package of its own, and the
  * reason is the one `sigil add` already records: an app depends on
@@ -31,6 +34,7 @@
  */
 
 export { runCommand, type RanCommand } from './command.js';
+export { resetEffects } from './effects.js';
 export { frame, type Framed } from './frame.js';
 export { Screen, screenStream, type ScreenStream } from './screen.js';
 export {

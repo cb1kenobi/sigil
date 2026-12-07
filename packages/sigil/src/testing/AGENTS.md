@@ -1386,3 +1386,13 @@ changes. The full before-and-after, the A/B runs and the sabotage passes are in
   be decided for 50 modules at once. And an `imageView()` that takes only RGBA,
   with `decodePng()` left to the caller, which would take the codec's 10 kB off
   the barrel and is a breaking change to a component one release old.
+
+- **The testing entry now imports the effect machinery, for `resetEffects()` (SIG-954).**
+  It had loaded none of it. As of that change `testing.mjs` went from 71,325 B over 34
+  modules to 81,540 B over 36 (the signals chunk and the graph under it), about 1.3 ms of
+  import, with `async_hooks` and `fs` already in its builtins from before. It is the one
+  helper here that reaches into the runtime's own module state, which is why it is the
+  only one that must share a module instance with the app under test: a built app and the
+  testing entry import the same shared chunk, so they see one default scope. The decisions
+  -- where the reset lives, what it does mid-flush and to a stalled scope, what it reports --
+  are in `src/signals/AGENTS.md`.

@@ -374,6 +374,29 @@ the entry it belongs to.
         that will not stop fails rather than leaking into the next. Run shuffled and in parallel,
         and sabotaged by taking `own()` off the cycling case's effects, which fails the file in
         every seed tried. A decrypt's frame alone did not do it.
+
+        **The cleanup is checked as well as run (SIG-953).** Three things were left out of it.
+        _What a stop writes._ The stops run with the `stderr` spy still installed, and the
+        `afterEach` waits a `setImmediate` and then fails with what was written during them:
+        a stop that reports instead of throwing used to go unnoticed, and a disposal that
+        queues a flush reports from a microtask, after a synchronous check would have looked.
+        Checked after the stops and not by restoring the spy first, because restored first the
+        report goes to the real `stderr`, which fails nothing and prints in the middle of the
+        run. Only what is written from the mark taken before the stops is looked at, since the
+        case's own output is its assertions' to read. _What nobody owned._ `resetEffects()`
+        (SIG-954, below) runs after the stops and its count has to be `0`; a case that made
+        an effect without saying so fails by name, and the reset has stopped it for the next
+        one. _Prompts._ `ownPrompt()` hands a prompt an `AbortSignal` the `afterEach` aborts. A
+        prompt still pending when its case ends was measured to hold the `data` and `end`
+        listeners on the case's input stream and to release both on the abort; it holds
+        **nothing in the default scope**, since a renderer builds a scope of its own unless
+        it is handed one, so the reset has no prompt's effects to find and the abort is what
+        stops it. The local `EventEmitter`s are deliberately not registered: one is referenced
+        by its case alone, its listeners write to a `State` that is the case's too, and nothing
+        global holds either, so there is nothing for a teardown to stop -- the effects those
+        listeners feed are what `own()` takes. Sabotaged each way: a stop that writes to
+        `stderr`, an effect made with no `own()`, and a prompt never answered, which each fail
+        the case that made them and no other.
   - **Every path SIG-918 gave a slot is also built, and what a built case cannot reach
     (SIG-935).** `crashes-build.test.ts` runs a real built app and a source run of each, and
     the unit cases of SIG-918 and SIG-930 are now there for the decrypt (`effect-decrypt`), the chain of flushes
@@ -741,6 +764,60 @@ the entry it belongs to.
   driving frames -- two canvases with different loops, a library using sigil
   inside a host that also does, or two tests in one file where the first leaves a
   scheduler that never ran and the second is dead before it starts.
+- **A test can reset the default scope: `resetEffects()`, from `@ttylabs/sigil/testing` and
+  nowhere else (SIG-954).** The default scope is one per process and had no list, so an
+  effect made inside a component or by a helper the test never saw outlived its case and
+  reported into the next -- how SIG-930 found a cycle reported twice. Decided:
+  - **It lives on the testing entry, and the scope is reached through a `WeakMap`, not
+    through `Effects`.** `createEffects()` registers each scope's reset in a module-level
+    `WeakMap<Effects, () => number>`, and `effect.ts` exports `resetDefaultEffects()`, which
+    only `src/testing/effects.ts` imports. A `reset()` on `Effects` was rejected: that type
+    is public and every app that builds a scope would hold a method that disposes it. It is
+    on neither the signals nor the renderer entry (a test asserts no export of either
+    matches `/reset/i`). The reset leaves the scheduler and the error handler alone: each
+    of `setScheduler()` and `setErrorHandler()` already returns what it replaced, and a reset
+    that restored them would take away one a whole file installed on purpose.
+  - **What it holds is the effects with nothing around them.** Each scope keeps a `Set` of
+    its top-level disposers, added after the first `watcher.watch()` and removed by
+    `dispose()`. An effect made inside another's body is in that one's `children` and goes
+    with it, so the list reaches everything without counting a child twice or disposing it
+    before its parent. Cost: one `Set` entry per top-level effect, held for as long as the
+    watcher already holds the effect, and 336 B on the signals entry as of this change. An
+    effect made inside a body of **another scope's** effect has that effect as its parent
+    and is not in this scope's list; it goes when its parent re-runs or stops.
+  - **It stops each through its own `dispose()`, last made first.** So cleanups run, a stalled
+    scope is lifted by the code that already lifts it, and a mid-flush call is the case
+    `dispose()` already handles: an effect disposed while it is still in the drain's snapshot
+    does not run again (sabotaged by deleting that guard, which fails the mid-flush case,
+    with the resetter itself still running to its end). Nothing here knows about the chain
+    limit: `flushChain` is across scopes and is zeroed by the next flush nobody was mid-flush
+    for, and a stalled scope with no effects left has nothing a stall could refuse. A scope
+    that gave up on a cycle or on a chain is covered by a case each, which are honest about
+    what they prove -- that nothing reports again and a new effect runs -- since taking
+    the lift out of `dispose()` changes neither, so the stall is unobservable once its
+    effects are gone. A cleanup that makes an effect while it runs leaves it standing and in the
+    set, so the next reset finds it: one pass over what was there, and no `roots.clear()` at the
+    end, which dropped such an effect from every later reset (review round 1). Called from inside
+    an effect body, that effect is the body's child and goes when the body ends.
+  - **It reports by returning the count, and by throwing what a cleanup threw.** `0` is "this
+    case left nothing"; `expect(resetEffects()).toBe(0)` is the leak check, and the file this
+    was written for does it in its `afterEach`. Writing to a stream was rejected, because the
+    caller may have a spy on it -- which is the very file whose cleanup now fails on a write.
+    A cleanup that throws does not stop the other top-level effects: all are stopped and an
+    `AggregateError` follows, as `own()` does. The guarantee is for the top level (review round 1):
+    `dispose()` runs an effect's children without a `report`, so a throw from a child's cleanup ends
+    that effect's teardown at that child -- the later children and the effect's own cleanup are
+    skipped and keep running, which is what its own stop function has always done and what a reset
+    inherits. Collecting there would mean threading a report through every child's disposer, a change
+    to `dispose()` for every effect, so it is not done.
+  - **The testing entry pays for it: +10,215 B over two modules (the signals chunk and the graph
+    it is built on), 71,325 B over 34 modules to 81,540 B over 36 and about 1.3 ms of import, as of
+    this change.** The entry loaded none of the effect machinery before, and the ceiling (118
+    KiB) holds with room. A dynamic `import()` inside an `async resetEffects()` would take
+    it back for a caller that never resets; it is not done because the function is synchronous
+    by nature -- a test calls it from inside a flush -- and the entry is a test file's, paid
+    once, which is the rule the entry already states. Covered by
+    `test/testing/reset-effects.test.ts`.
 - **Coalescing is about how many times an effect runs, not whether it runs.** A
   signal written to `1` and back to `0` before the flush still re-runs its
   effects, once, with the value it settled on. Nothing records what a signal held
