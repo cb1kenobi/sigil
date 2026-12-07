@@ -1136,7 +1136,7 @@ the entry it belongs to.
   guarded by `stress-allocation.mjs --workload monitor` and not by a test: no tree was found
   whose placement differs with it lifted there. The two pins of the text-in-a-box limit are
   inverted, and a third finds a text in three boxes.
-  **The flag is every box that grows taller for being narrower, which it was not (SIG-990).**
+  **The flag reaches the two boxes that grew taller for being narrower and had none (SIG-990).**
   The first version missed two, and a limit written down for them said that asking every box
   instead differs in 696 of 112,000 layouts (333 better by 1,067 cells, 9 worse) and costs every
   box a packing. Both are caught by what the measure already holds, so the cost is the flag's.
@@ -1162,10 +1162,21 @@ the entry it belongs to.
   from SIG-986's head in 5,665 and 5,725 of 210,000 layouts, 5,648 and 5,699 of them better by
   19,231 and 19,422 cells and 17 and 26 worse by 60 and 57. **Asking every box gives the same
   numbers to the layout**, which is the claim: the flag and the question agree on this corpus. The
-  worse ones are the packing of SIG-984, in a column in a row. `layout-measure.mjs` over the
+  worse ones are the packing of SIG-984 and SIG-985's row parent: 12 of 17 under a row parent
+  and the rest under a column, where the column is placed at the grown minimum and the lines
+  pack another way at that height (a review's wider fuzz, 90,000 layouts over nineteen kinds of
+  item, had 235 worse of 10,327 that differ, 59 under a column parent, 376 cells worse against
+  14,537 better, and the head still equal to asking every box). `layout-measure.mjs` over the
   140,000-layout corpus against SIG-986's head differs in none, which is what the corpus has
   of this shape (none), and the time there is -0.4% to +0.2%, and +1.5% to +3% on the fuzz
-  above, which is built to ask. Allocation, `stress-allocation.mjs` on node 26.14: monitor
+  above, which is built to ask. **The grown minimum is also more than the column needs
+  in some of them**: in 335 of that review's layouts the column is a blank row taller than base
+  with no collision fewer (a text with a `max-width` and a `min-width`, beside a row with
+  padding and a column gap), which is SIG-984's "not steady in the height it is given" reaching
+  shapes that had none before, and asking every box does it too. **A text inside a box that
+  itself declares `min-width` below the word is still not read** (`isNarrower()` reads an
+  item's own declaration and not a descendant's), so the flag is not every box that is taller
+  for being narrower, only these two. Allocation, `stress-allocation.mjs` on node 26.14: monitor
   -26 KB, stress -32 KB, neither beyond 60 KB at 9 rounds.
 
   **What a wrapping column needs is not steady in the height it is given, and the minimum is
