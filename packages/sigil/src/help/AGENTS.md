@@ -201,6 +201,49 @@ the entry it belongs to.
   one latch, on purpose. `runCommand()` throws and says why, where
   `captureConsole()` answers `installed: false` and the caller leaves it alone.
 
+  **A check holds the audit to it (SIG-964).** `latch-across-await.test.ts` in
+  `packages/cli/test` reads every tracked `src/` file and fails on a module-level
+  binding that one function writes, waits past, and writes again. A write is an
+  assignment, an update, a `delete` or a call of `add`, `set`, `delete`, `clear`,
+  `push`, `pop`, `shift`, `unshift` or `splice` on it or through it; a wait is an
+  `await`, a `for await`, a `yield`, or `.then()`, `.catch()` or `.finally()`,
+  whose callback's writes count as coming after. Measured as of SIG-964, over 975
+  files: it finds SIG-915's code as it stood at `82c56d8a^`
+  (`rendering.add(cmd)` at line 712, `rendering.delete(cmd)` at 724), and in the
+  tree it finds exactly three, each in an `ALLOWED` list with a reason --
+  `runCommand()`'s `running`, the one refusal that is meant, `nested-call.ts`'s
+  `inFlight`, which counts, and the website search's `runtime`, a promise kept so a
+  second open shares the load and cleared on failure so the next one retries.
+  Every other guard above passes without an entry. `captureConsole()`'s does
+  because it is a handle, installed by one call and put back by another, so no
+  function waits while holding it. Sabotaged with the pre-fix `help/index.ts` put
+  back, the tree test fails naming `rendering`.
+
+  **It reads the shape and not the intent, and `ALLOWED` is the price.** Asking
+  also that the binding be tested somewhere and refused on would be a second rule,
+  wrong for a guard whose test is in a helper -- which is what SIG-915's own fix
+  left behind in `isRendering()` -- and the shape alone is three in 975 files. A
+  counter held across an `await` is found as well and is a line in the list, which
+  is a decision somebody writes down. **It reads module-level bindings only, and
+  that is the measured edge.** Widened to a binding of any enclosing scope it
+  found 57, nearly all a prompt's `error`, `pending` or `controller`, written
+  before and after an `await` and a guard in none of them; a per-instance guard is
+  what SIG-915 moved to and what a guard should be. A latch taken and released by
+  `acquire()` and `release()` is not seen either, and a binding the function
+  declares for itself is its own. All three are pinned as limits in the same file,
+  so that widening one is a decision.
+
+  **It is a test in `packages/cli` and not a lint rule, for two reasons.** The
+  tree is read with `oxc-parser`, which the toolchain depends on and
+  `@ttylabs/sigil` may not, and the TypeScript compiler API is not there to use:
+  `typescript` 7.0.2 ships `lib/tsc.js` and `getExePath.js` and a native binary.
+  oxlint 1.96.0 loads a rule from a `jsPlugins` entry, which its own schema calls
+  alpha and "not subject to semver", for a rule whose exceptions would have to be
+  `oxlint-disable` comments -- and a comment is what the formatter has been seen
+  to detach from the line it was written over (see the escape pass in the root
+  file). A named list in a test cannot be detached, and an entry whose latch has
+  gone fails.
+
 - **A string `Command.help` builds no screen and fires no hook.** It replaces
   the screen outright, so a command that writes its own help cannot be stopped
   by a hook failing on the way to not using the generated one.
