@@ -734,12 +734,37 @@ the entry it belongs to.
   `height` does not cap the lines, as SIG-896 and the entry above have it; its own cell
   `height` does, as it always did.
 
-  **The limit is the width the row is measured at.** The lines the measure counts are
-  the ones the row packs into at the width it was offered, and a row later placed wider
-  (a wrapping column that gives it more room than it was measured at) can pack onto one
-  line, which the placement squeezes. Review round 1 reproduced that at 4x3. It is the
-  old limit of measuring a row at a width it may not get (`MeasureAt.containing`), not
-  a new one: it overflows where the old answer drew over.
+  **The limit is the width the row is measured at, and it stays (SIG-961).** The lines
+  the measure counts are the ones the row packs into at the width it was offered, and a
+  row later placed wider can pack onto fewer. Review round 1 of SIG-944 reproduced that
+  at 4x3, and it is the old limit of measuring a row at a width it may not get
+  (`MeasureAt.containing`), not a new one. SIG-961 asked for the minimum to follow the
+  lines the placement uses, and it was taken apart rather than guessed at:
+
+  - **Where it happens.** A row is measured at the room its container offers, and is
+    placed at that room only where the container stretches it. One that is not stretched
+    -- `align-items: flex-start` in a column, an out-of-flow box -- is placed at the width
+    it reported, which is its longest line and so can be wider than the room when one
+    item is: three rigid boxes three, two and five wide in a column four wide are three
+    lines at four, and are placed at five, where the three and the two share a line.
+    `the lines a wrapping row counts are the ones at the width it was measured at` in
+    `test/layout/row-minimum.test.ts` pins both placements. A row that is stretched, and
+    every row in a row parent, is measured again at the width it is placed at
+    (`remeasureLine()`), and agrees.
+  - **Why the two cannot be made to agree here.** The measure does not know whether the
+    row will be stretched, which is the container's `align-items` and the row's
+    `align-self`; counting at the wider width is right for the one and is the original
+    SIG-944 defect for the other (a minimum below the lines it is placed in, drawn over
+    what follows). The direction it errs in is the safe one: the row reserves a line it
+    does not use, which holds some space, and draws over nothing. (The three boxes
+    declare a height, which SIG-911 already held; the row of stretched children with none
+    reported a minimum of zero before SIG-944.)
+  - **What would close it, and is not done.** `makeItem()` measuring a column's child
+    again at the width it reported, where that is wider than the room and the container
+    does not stretch it. It needs the container's alignment passed into `makeItems()`,
+    which is the signature SIG-946 is changing in the same file, and it adds a
+    measure to every overflowing child of every column. It is a ticket of its own and
+    is listed on SIG-961's PR rather than folded in.
 
   **CSS's answer is the same for the multi-line half, and not for the one-line half,
   which stays.** A flex container with `flex-wrap: wrap` sizes each line by its items'
@@ -759,6 +784,27 @@ the entry it belongs to.
   able to shorten, and `min-height: 0` is the opt-in for several lines as it is for any
   box.
 
+  **A one-line wrapping row stays squeezable, and it was measured rather than assumed
+  (SIG-960).** The ticket asked whether to follow CSS, which never squeezes a `wrap`
+  row. The reason for the divergence is not that CSS is wrong; it is that the measure
+  follows the placement, and the placement of a row that holds one line **does** hand it
+  the whole cross space, which is what squeezes a stretched item. Holding the row at its
+  height while the placement squeezes it would be this entry's defect run the other way
+  -- a minimum that promises what the placement does not do -- and a terminal has no
+  scroll to take the difference, so squeezing is the better degradation where the
+  screen is short. The change was tried: holding every wrapping row, whatever its line
+  count (the one argument of `largestMinCross()`), moved **33 of 140,000** layouts
+  against the same checkout without it, 8 better (225 cells fewer) and 25 worse (87
+  cells more), a net of 138 cells. That is the corpus saying it hardly occurs, and the
+  repository agrees: with the change in, the whole layout directory, the markdown tests
+  and `recordings.test.ts` pass and no recording is touched, and the only two
+  assertions that fail are the two that pin the answer below. The wrapping rows the
+  repository does declare (the markdown viewer's inline pieces, `row()` in
+  `src/element`) hold items one row tall, which a squeeze has nothing to take from. So
+  there was nothing to gain and one rule to give up. Pinned, as it was, by `should
+  keep a one-line wrapping row squeezable` and `should still be squeezed where it holds
+  one line`.
+
   **What it moved (SIG-944).** Against `main` (`adcf2542`) over the same 140,000 layouts
   by the shared measure: **140 differ, 112 better (947 cells fewer) and 28 worse (177
   more), collisions 442,594 to 441,824 (a net of 770 cells)**, 4.0 to 1 by layout and
@@ -772,6 +818,61 @@ the entry it belongs to.
   of a few cells, where what follows is pushed past the screen -- the overflow the entry
   above prefers to a box drawn over another. Pinned by
   `a wrapping row of stretched children (SIG-944)` in `test/layout/row-minimum.test.ts`.
+
+  **A wrapping column has the same defect, and not the same fix (SIG-959).** The
+  column's minimum width summed each line's `outerMinCross` the way the row's minimum
+  height did, and a column of several lines is placed the way a row of them is: each line
+  as wide as its widest item, side by side, with nothing squeezing a line to the room
+  the column was given. So a column of two strips of three one-column boxes, a column
+  wide, reported a minimum width of **zero** and was placed six wide; a parent that
+  squeezed it to three drew the second line over the box beside it (3 cells, and none
+  once held). The same hold applies, and a percentage width is still left to follow the
+  column down.
+
+  **What is held is not what it was measured at, and that is the difference from the
+  row.** The first version held each item at `outerCross()`, the width it measured at,
+  and the sweep said no: **2,588 differ, 1,559 better and 1,029 worse**, 1.5 to 1,
+  against SIG-944's 4 to 1. A row's heights do not answer to the room a row is offered
+  and a column's widths do, since a text wraps to it, so holding a text at the width it
+  was measured at refuses a squeeze it takes by wrapping: a column of `a 漢字` held at
+  its unwrapped six where its longest word is four. The variant that took the larger of
+  that and the old minimum (`outerMinCross`) per line was no better (1.8 to 1, 783 worse;
+  its net by cell, 5,894, was larger than what shipped, 4,941, which the ratio by layout
+  is why it was not kept for). What is held now is the width the
+  item takes **at the room it has least of**, which is its own minimum
+  (`narrowestLine()`): a text is as wide as its longest word there and is not held, and
+  a strip of boxes that cannot shrink across is as wide as it was and is. It is one
+  more `measure()` per held item, cached.
+
+  **What it moved (SIG-959).** Against the base (`06b22056`, #903's head) over the
+  same 140,000 layouts by the shared measure: **1,383 differ, 935 better (7,433 cells
+  fewer) and 448 worse (2,492 more), collisions 441,824 to 436,883 (net 4,941 cells)**,
+  2.1 to 1 by layout and 3.0 to 1 by cell. The leaf cells rose by 107,766 (0.46%), so
+  it is not bought with less to draw. The layout time was **+4 to 5%** over the sweep,
+  against +0.1% for the version that held at `outerCross()`, repeated on 42,000
+  layouts for +3.8% and +4.5%: the corpus is dense in wrapping columns, which an app
+  is not, and it is the price of the extra measure. The worse layouts shrunk with
+  `--show` are mostly overflows, where the column is held at lines that do not fit and
+  what follows is pushed out -- the overflow this entry prefers to a box drawn over
+  another, and the same residue SIG-944 recorded. They are not only on tiny screens:
+  105 of the 448 are at 40x12 and 80x24, and one shrunk case there is a clipping box
+  made wider, which shows more of an overlap that was already there, so a tally goes up
+  with nothing placed differently. Why the ratio is lower than the row's was not isolated;
+  the limit below is one candidate.
+
+  **The limit: a text is measured at its minimum and placed at the room.** `narrowestLine()`
+  asks an item for its width at the least room it has, and the placement
+  (`makeItem()`) measures every item at the column's whole inner width, so two texts that
+  wrap to the room are each three wide where the minimum counted a line of two words
+  as one: `a b cc` twice, in a column of height one beside a three-wide box in a row seven
+  wide, has `minWidth` 4 and is placed four wide with its lines three and three, two
+  cells drawn over the box. It is the same on the base, so this entry did not cause it
+  and does not close it; it is `MeasureAt.containing`'s limit again, for anything whose
+  width answers to the room. Pinned as a limit by `should still draw a text line over its
+  neighbour at the minimum`. Pinned by `a wrapping column of stretched
+  children (SIG-959)` in `test/layout/row-minimum.test.ts`, sabotaged by holding at
+  `outerCross()` (fails the text) and by restoring `outerMinCross` (fails three), and
+  holding a percentage too (`heldAtOwnCross()` as `true`) fails the percentage test.
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
