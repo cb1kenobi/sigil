@@ -176,3 +176,85 @@ describe('a wrapping row of stretched children (SIG-944)', () => {
     expect(tops[0]).toEqual([0, 1]);
   });
 });
+
+/** A row of three one-column boxes: three wide, and no automatic minimum at all. */
+const strip = (declarations = {}) =>
+  box(
+    { 'flex-direction': 'row', ...declarations },
+    box({ height: '1', width: '1' }),
+    box({ height: '1', width: '1' }),
+    box({ height: '1', width: '1' })
+  );
+
+/** What follows a column in a row, which cannot shrink and so must not be drawn over. */
+const beside = () => box({ height: '1', 'flex-shrink': '0', width: '3' });
+
+describe('a wrapping column of stretched children (SIG-959)', () => {
+  const wrapped = (count: number, declarations = {}) =>
+    box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '10', ...declarations },
+      ...Array.from({ length: count }, () => strip({ 'flex-shrink': '0', height: '8' }))
+    );
+
+  /** The column and the box beside it, in a row `width` columns wide. */
+  function within(column: ReturnType<typeof box>, width: number) {
+    const result = layoutTree(box({ 'flex-direction': 'row' }, column, beside()), {
+      height: 10,
+      width,
+    });
+    return { result, lefts: result.children.map((child) => [child.box.x, child.box.width]) };
+  }
+
+  it('should be as wide as its lines where it is on several, which are not squeezed', () => {
+    // the stretched strips could each be made no wide at all, but the placement gives a
+    // line of several only its own width, so the column that was squeezed to three
+    // drew its second line out of itself and over the box beside it
+    const { result, lefts } = within(wrapped(2), 6);
+
+    expect(lefts).toEqual([
+      [0, 6],
+      [6, 3],
+    ]);
+    expect(tally(result, engine).collisions).toBe(0);
+  });
+
+  it('should count the gap between its lines', () => {
+    expect(within(wrapped(2, { 'column-gap': '2' }), 6).lefts[0]).toEqual([0, 8]);
+  });
+
+  it('should report its lines as its minimum, so a parent that squeezes it sees them', () => {
+    expect(measureSubtree(wrapped(2), 20)).toMatchObject({ minWidth: 6, width: 6 });
+  });
+
+  it('should still be squeezed where it holds one line', () => {
+    expect(measureSubtree(wrapped(1), 20)).toMatchObject({ minWidth: 0, width: 3 });
+    expect(within(wrapped(1), 3).lefts[0]).toEqual([0, 0]);
+  });
+
+  it('should still be squeezed around lines whose width is a percentage of the column', () => {
+    const lines = box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '10' },
+      strip({ 'flex-shrink': '0', height: '8', width: '25%' }),
+      strip({ 'flex-shrink': '0', height: '8', width: '25%' })
+    );
+
+    expect(within(lines, 8).lefts[1]?.[0]).toBeLessThan(8);
+  });
+
+  it('should not hold a text at the width it was measured at, which wraps to the room it is given', () => {
+    // a column's widths answer to the room offered, where a row's heights do not:
+    // holding these two at their unwrapped seven would refuse a squeeze the text takes
+    // by wrapping, and the column would be as wide as it was never going to need to be
+    const words = box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '1' },
+      text('aaa bbb'),
+      text('ccc ddd')
+    );
+
+    expect(measureSubtree(words, 20)).toMatchObject({ minWidth: 6, width: 14 });
+  });
+
+  it('should leave the lines to a min-width: 0 of its own, which is how a column opts in to giving them up', () => {
+    expect(within(wrapped(2, { 'min-width': '0' }), 6).lefts[0]).toEqual([0, 3]);
+  });
+});
