@@ -388,16 +388,39 @@ the entry it belongs to.
     spawned process has `stdio: ['ignore', 'pipe', 'pipe']` and so no TTY to give a renderer.
     Sabotaged one at a time, by replacing the capture with `undefined` in `src`, rebuilding and
     running the file: `render()`, `createInput()`, `run()`, `runLine()`, a decrypt's `begin()`
-    and the `MAX_CHAIN` diagnostic's `lastSlot` each fail their own built case and no other.
+    (as it was before SIG-934; its two captures are the next entry) and the `MAX_CHAIN` diagnostic's `lastSlot` each fail their own built case and no other.
     (Replacing the effect's own `slotOf.get()` instead fails five, the cases where an effect
     or a scope reports from a listener.)
     - **The frame case holds the process open itself.** The frame timer is `unref()`ed (a real
       app is kept alive by its stdin, not by what draws for it), so a command whose only pending
       work is a frame lets the process exit before the frame is written, and the case prints
       nothing. It holds an interval and clears it half a second after the listener's write.
-    - **The decrypt has one shape built, the one that already worked**: started inside an
-      effect body a listener re-ran, where `captureSlot()` is `bodySlot`. The shapes a
-      decrypt taking its `crashes` at `start()` adds join it once they land.
+    - **The decrypt has three shapes built (SIG-956).** `effect-decrypt` is the one that
+      already worked: started inside an effect body a listener re-ran, where `captureSlot()`
+      is `bodySlot`. The two SIG-934 added are `effect-decrypt-restart`, made in the call,
+      run to the end there with `await decrypt.start().done` and started again from the
+      emitter's listener, and `effect-decrypt-outside`, started inside the call but made by
+      `index.ts` (`OUTSIDE_DECRYPT=1`, through `spaced-decrypt.js`) before `main()` opened its
+      slot -- a command module is not somewhere to rely on being outside the call. Each mirrors
+      its unit case in `effect-crash-paths.test.ts`. Sabotaged by reverting `decrypt.ts` to
+      its state before SIG-934 (the capture back in `begin()`), rebuilding and running the
+      file: exactly those two built cases fail, and their source cases and everything else
+      pass. A decrypt made inside an effect body a listener re-ran and started by a later
+      listener (`remade`, the creation capture) stays a unit case, which is the third
+      capture and the one these two do not reach.
+    - **The listener poll stops, so a command that died early fails on its own error
+      (SIG-955).** `index.ts`'s poll for `LISTENER` holds the process open, and a command
+      that threw before attaching one left it running until `spawned.ts`'s 30 s kill -- the
+      test then failed on the timeout and said nothing of what the command printed. It stops
+      once `process.exitCode` is set (`main()` sets it for a failure) or after `LISTENER_WAIT`
+      milliseconds, 5000 by default, for a command that returned without either; the process
+      then ends on its own. `effect-early` throws before its listener and `effect-silent`
+      returns without one, built and from source. Sabotaged by taking both stops out, all four
+      cases fail on vitest's 10 s timeout and not on the 30 s kill; with only the deadline
+      out the two `effect-silent` cases fail. With only the exit code out the `effect-early`
+      cases still pass, by the deadline in about 5 s -- the exit code is what makes them
+      fast, which a test of the exit would have to time, and a timing assertion is what
+      fails under load.
     - **Not built, and why.** The variants of a path that share its one capture -- an input
       router's `onEnd` handler, a layout or a teardown that throws -- stay unit cases: a built
       case for each would prove the same `captureSlot()` again. `runApp()` itself is not driven,
