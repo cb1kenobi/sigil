@@ -896,23 +896,71 @@ the entry it belongs to.
   cannot give up room past the row`, `should count the margins of the container`, `the
   gap between the items` and `the container's own padding` against what is left).
 
-  **The limit is one level deep, and that is a decision and a limit.** The first version
-  handed it on, through a column to a child that could use it and through a row of one, so
-  that a box between the row and the container did not lose it. It made a chain of rows and
-  columns with a rigid sibling at each level x1.8 at depth ten, x2.6 at twenty and x13 at
-  thirty, with `limitRowItems()` the whole of it: every level asked its item again at its own
-  limit, and the item's subtree was measured at every limit above it. Handing nothing on is
-  flat, x1.2 at depths ten to forty. What it costs is a container in a box in a row, which
-  keeps the old answer and pushes the sibling (`should hold only the container the holder is
-  in, not one a box further up`). Four more are left. A container that is wider than its limit for another reason, a child of
-  nine cells in a limit of two, still has its column held to one line, which is no narrower
-  and is taller than `main` where the row's height comes from its content. A sibling that holds a wrapping
-  column is not counted, as in a column, so two such containers in a row can each be offered
-  what the other leaves. A wrapping row is not asked. And a holder that can **shrink** is
-  flexed in its container to the room its sibling leaves and measured again there, wrapped in
-  lines wide enough to push the row, by the width counted after flexing (SIG-900), which
-  neither bound sees (`should leave a holder that can shrink to the squeeze it is placed
-  at`): the limit holds a column before it flexes.
+  **The limit goes down through a box that has one child, and stops at a box that has
+  more (SIG-965).** SIG-946 left it one level deep: the row's item got it and a box between
+  the row and the container did not, so a container in a box in a row kept the old answer and
+  pushed the sibling. The first version of handing it on went through a column to a child
+  that could use it and through a row of one, and made a chain of rows and columns with a
+  rigid sibling at each level x1.8 at depth ten, x2.6 at twenty and x13 at thirty -- every
+  level asked its item again at its own limit, so the item's subtree was measured at every
+  limit above it, which is one more distinct limit per level and a subtree each. What bounds
+  it now is where it stops: `makeItems()` hands `block.limit` on only where there is **one
+  child** (`children.length === 1`), that child holds a wrapping column and declares no
+  width or basis of its own (`ownWidth()`, the row's own test for who is asked). A box with
+  several children is where it ends. It is still the box's `widest()` where it is a column
+  holding the wrapping column, and a row there asks its items against its own width as
+  before and hands them nothing, so the limit does not compound: a chain of rows has the
+  limit of the nearest one, and a node is measured at one more key than before -- the one
+  its single-child ancestors hand it -- and not one per level. A margin on the way is taken
+  off (`makeItem()` subtracts the margins of what it is handed, so `limitRowItems()` hands
+  the room of the margin box, and `should take the margins of a box on the way down off what
+  its container is held to` is the check). Measured with the chain of rows and columns with a
+  rigid sibling at each level, which has no box of one child and so is flat by
+  construction, and with one that puts a box of one child above every level, which is the
+  case this opens: x0.9 to x1.2 against #905 at depths ten to forty, over widths from the
+  whole of the row down to a few cells over what the rigid siblings take, in both. A
+  chain of boxes of one child around rows alone is x0.9 to x1.1.
+  Pinned by `should hold a container a box further down, which hands the limit on`, `should
+  hand the limit through every box that has one child` (five boxes, alternating axes) and
+  `should not hand the limit through a box that has more than one child`, the limit that
+  stays: a box of two children around the container pushes the sibling as it did. Sabotaged:
+  never handing on fails the first and the second and the margins one, handing on through
+  any number of children fails the third, and not taking the margins off fails the margin
+  test and the container's own. What is not pinned is `ownWidth()` on the way down: a box that
+  declares a width is that wide to the row whatever is inside it, so handing the limit past it
+  changes no box and costs a measure.
+
+  What it leaves, each of them a limit and not a case: **a limit does not pass a box with
+  several children**, so a container in a box of two children in a row pushes its sibling as
+  it did, and one in a row inside a row hands the inner row's items only what the inner row's
+  own siblings leave and not the outer row's as well -- the outer row's limit is not read by a
+  row. A sibling that holds a wrapping column is not counted, as in a column, so two such
+  containers in a row can each be offered what the other leaves. A wrapping row is not asked.
+  And a holder that can **shrink** is flexed in its container to the room its sibling leaves
+  and measured again there, wrapped in lines wide enough to push the row, by the width counted
+  after flexing (SIG-900), which neither bound sees (`should leave a holder that can shrink to
+  the squeeze it is placed at`): the limit holds a column before it flexes.
+
+  **A container wider than its limit for another reason is left as it was, because holding
+  its column to the container's own width moves nothing that is drawn (SIG-966).** A child
+  nine cells wide in a limit of two makes the container nine wide whatever its column does,
+  and its column is then held to the one line the limit allows. The ticket's reading was that
+  this is no narrower than the old answer and taller than `main` where the row's height comes
+  from its content, and the second half did not reproduce: a row's height is the height of
+  each item remeasured at the width flexing gave it (`remeasureLine()`), which asks with no
+  limit at all, so the column is wrapped against the container's own width there. In the shape
+  the ticket describes and in three more beside it (a column root with a tail, a row aligned to
+  the start, and the container in a box, each at two heights) the box tree is the same with the
+  limit raised to what the container's own minimum takes and with it left, and
+  `should place a column at the width of a container that is wider than its limit` pins that
+  placement. Where it does show, it is not better: two ways of raising the limit were
+  written and measured over 30,000 random trees of boxes, containers and rigid siblings, the
+  collisions by the SIG-910 count. Raising it to the widest sibling's reach (a sibling that
+  can shrink is not that wide) changed 148 layouts, 32 better by 248 cells and 44 worse by
+  288, and raising it to the container's own minimum, the principled one, changed 483, 73
+  better by 538 and 81 worse by 542. Neither is a gain, and a change that moves 483 layouts
+  for none is not one to carry. `layout-measure.mjs` over its 140,000 shows no difference
+  either way.
 
   **The skip is exact, because it is not taken where a percentage is beneath (SIG-947).**
   The answer to the ticket was the second one it offers. Passing the room through as the
