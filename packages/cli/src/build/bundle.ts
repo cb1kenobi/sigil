@@ -46,6 +46,7 @@ import {
 import { isInside, landsAt, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { escapeChunks } from './escape-chunks.ts';
 import { generateBin, type GenerateBinOptions } from './generate.ts';
+import { keepNames } from './keep-names.ts';
 import { MODULE_RE, parses, parseTree } from './parse-module.ts';
 import {
   createShaker,
@@ -404,6 +405,7 @@ export interface BundleResult {
  * @returns What it wrote.
  */
 export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
+  const restoreNames = keepNames(COMPONENT_NAMES);
   const {
     app,
     beforeWrite,
@@ -703,6 +705,17 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
             // from the report failed no test, because it could not
             return { code: shaken.code, map: shaken.map };
           },
+        },
+      } satisfies Plugin,
+      {
+        name: 'sigil:component-names',
+        /**
+         * Writes a framework component's name back where the bundler took it
+         * off (SIG-957), which is the half of `mangle.reserved` it cannot reach.
+         * See `keep-names.ts`.
+         */
+        renderChunk(code: string, chunk: { fileName: string }) {
+          return restoreNames(code, chunk.fileName) ?? null;
         },
       } satisfies Plugin,
       {
