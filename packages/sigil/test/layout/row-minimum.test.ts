@@ -772,6 +772,29 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           expect(collisions).toBeGreaterThan(0);
         });
       });
+
+      it('should draw a text over what follows where a height between the minimum and the room packs the lines another way', () => {
+        // the limit (SIG-984): what a column needs is not steady in the height it is given. At
+        // four rows the lines are two and the texts two rows beside a box of two; at five the
+        // first line takes a text and both boxes and shares the width with the second, so a
+        // text is two rows there too and the line is six -- and the minimum is the first
+        // height that holds, four, so a sibling that gives up one row of two places the
+        // column at five. Raising the minimum to the last height that does not hold (the
+        // packing changes only where a line takes the next item, so it is one round for
+        // each) was tried: it is a minimum of six here, and over the corpus 79 layouts are
+        // better and 72 worse, net 13 cells fewer colliding against 101 without it
+        const result = layoutTree(
+          box({ 'flex-direction': 'column' }, plain(), box({ height: '2', width: '3' })),
+          { height: 6, width: 7 }
+        );
+        const collisions = tally(result, engine).collisions;
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 5],
+          [5, 1],
+        ]);
+        expect(collisions).toBeGreaterThan(0);
+      });
     });
   });
 

@@ -1061,6 +1061,28 @@ the entry it belongs to.
   `test/layout/row-minimum.test.ts`, sabotaged by never asking (fails the first) and by
   asking every column (fails the held-in-a-box limit).
 
+  **What a wrapping column needs is not steady in the height it is given, and the minimum is
+  not the last height that fails (SIG-984).** The minimum is the first height that holds what
+  it draws, and a taller height can pack fewer lines, which changes each line's share of the
+  width and so the rows a text needs: the `a b cc` column over two boxes needs four rows at
+  four and **six at five**, so a
+  sibling that gives up exactly one row of a screen six tall places it five tall and draws
+  a row over the sibling -- before SIG-978 as well, and not reached by it. Declaring the
+  column's height shows it by itself: collisions against a box after it are 5, 2, 4, **0, 1**,
+  0, 0, 0 for one to eight rows at width seven. The packing changes only at a height at
+  which a line takes the first item of the next, so a minimum that is the height after the
+  **last** one that does not hold is one round at each of those, and was written and swept:
+  it is six here and raises the minimum of every column of this shape that has a height in
+  between that fails, which moves a sibling that could have kept its rows. 151 of 140,000
+  layouts differ from SIG-977/978's head, 79 better and 72 worse, net 13 cells fewer
+  colliding where the text-only gate above is 101 -- a trade of one overflow for another
+  and nothing the corpus can pick between, so it is refused and the limit is recorded. A
+  column is as tall as its minimum or taller by its parent's own flexing, and the heights it
+  can be taken to between are the parent's, which a measure cannot see. Pinned by `should draw
+  a text over what follows where a height between the minimum and the room packs the lines
+  another way`, which fails under the other minimum and is the test to turn round if the
+  parent ever tells a child what it will be given.
+
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that
   was the limit's test), the rows it gains, the proportional share twice, a held box beside
