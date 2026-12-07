@@ -579,9 +579,9 @@ describe('a wrapping column holds each line to the room it was offered (SIG-979)
   // and a test of it would pass without it
 
   it('should be the room where the rows a text gains at its share are more than the room', () => {
-    // a box three tall and a text one row tall fill a line of four in a room of five, and the
+    // a box three tall and a text two rows tall fill a line of five, which is the room, and the
     // box two tall is a line of its own. Three wide cannot hold both lines, so each is given a
-    // share and the rows the text gains bring the line to six, in a room of five
+    // share and the row the text gains brings the line to six, in a room of five
     const column = box(
       { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
       box({ height: '3', width: '1' }),
@@ -592,7 +592,7 @@ describe('a wrapping column holds each line to the room it was offered (SIG-979)
     expect(measureSubtree(column, 3, 5)).toMatchObject({ height: 5, width: 4 });
   });
 
-  it('should be the sum of the lines where the room is more than they ask for, and where there is none', () => {
+  it('should hold a line that asks for more than the room to it, and take the sum where the room is more or there is none', () => {
     const column = () =>
       box(
         { 'flex-direction': 'column', 'flex-wrap': 'wrap' },

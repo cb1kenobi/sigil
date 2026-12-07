@@ -947,12 +947,14 @@ the entry it belongs to.
   `max-height` in front of the clamp. Left out it is `undefined`, as it always was.
   `a wrapping column holds each line to the room it was offered (SIG-979)` in
   `test/layout/row-minimum.test.ts` is a text that gains rows beside two boxes, whose line
-  asks four in a room of five and reports six without the hold, and it is the only
+  asks five in a room of five, gains a row at its share and reports six without the hold,
+  and it is the only
   hand-written test that fails with the hold taken off the **grown** total
   (`Math.min(asked, room) + grown`). Taking the `Math.min` off altogether also fails
   `should be squeezable to its tallest item, where a single item can shrink to the room` in
   `test/layout/layout.test.ts`, which pins the hold on what a line asks for, and has done
-  since SIG-895: that half was never fuzzer-only.
+  since SIG-895 (as does the new test of a room smaller than the lines): that half was
+  never fuzzer-only.
   Two limits stay and are not fixed here. A column's **minimum** height (`minMainTotal`) is still its least
   squeezable item at the width it was measured at, so a parent that squeezes the
   column below the grown rows still overflows it. And the share is taken at the room the
