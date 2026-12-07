@@ -7,7 +7,8 @@ export default {
     let breakNext = false;
     const { stdin, terminal } = fakeTerminal({
       onWrite(chunk) {
-        // the answer's frame, which holds the answer, and not the sequences around it
+        // the first write with text in it after Enter, which is the answer's frame; the message
+        // holds an `a` too but was written before
         if (breakNext && chunk.includes('a')) {
           breakNext = false;
           throw new TypeError('[SIGIL_SECRET] a pipe of the app author broke');

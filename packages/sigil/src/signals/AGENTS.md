@@ -348,7 +348,7 @@ the entry it belongs to.
         as a second line. A decrypt's frame alone did not do it.
   - **Every path SIG-918 gave a slot is also built, and what a built case cannot reach
     (SIG-935).** `crashes-build.test.ts` runs a real built app and a source run of each, and
-    SIG-930's unit cases are now there for the decrypt (`effect-decrypt`), the chain of flushes
+    the unit cases of SIG-918 and SIG-930 are now there for the decrypt (`effect-decrypt`), the chain of flushes
     (`effect-chain`), the line prompt (`effect-prompt`), the raw prompt (`effect-prompt-raw`),
     the input router (`effect-input`) and the renderer's frame fallback (`effect-frame`), each a
     command in `test/fixtures/crash-app/commands/`. Each is made in the command and driven from
@@ -361,8 +361,8 @@ the entry it belongs to.
     Sabotaged one at a time, by replacing the capture with `undefined` in `src`, rebuilding and
     running the file: `render()`, `createInput()`, `run()`, `runLine()`, a decrypt's `begin()`
     and the `MAX_CHAIN` diagnostic's `lastSlot` each fail their own built case and no other.
-    (Replacing the effect's own `slotOf.get()` instead fails five, which is every case that
-    reports an effect.)
+    (Replacing the effect's own `slotOf.get()` instead fails five, the cases where an effect
+    or a scope reports from a listener.)
     - **The frame case holds the process open itself.** The frame timer is `unref()`ed (a real
       app is kept alive by its stdin, not by what draws for it), so a command whose only pending
       work is a frame lets the process exit before the frame is written, and the case prints
