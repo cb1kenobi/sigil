@@ -416,6 +416,24 @@ describe('the examples', () => {
     expect(found.length).toBeGreaterThan(0);
   });
 
+  it('should run the tests an example has, from its own test script', () => {
+    // `pnpm --filter "@ttylabs/example-*" test` runs the `test` script of each
+    // member and skips one with none, in silence: system-monitor had four test
+    // files and no script, and the filtered run answered for eleven examples
+    // while naming twelve. The root vitest run reads `examples/*` as projects
+    // and never noticed, which is why nothing failed until somebody filtered
+    const tested = found.filter(({ dir }) => {
+      const tests = join(dir, 'test');
+      return (
+        existsSync(tests) && readdirSync(tests).some((file) => /\.test\.[cm]?[jt]sx?$/.test(file))
+      );
+    });
+    expect(tested.length, 'examples with a test directory').toBeGreaterThan(0);
+    for (const { manifest, name } of tested) {
+      expect(manifest.scripts?.test, `${name} has tests and no "test" script`).toBe('vitest run');
+    }
+  });
+
   describe('an entry that declares a positional', () => {
     // the guard reads source, so a reader that stopped matching would let every
     // example through; these are what it is asked, and the last is that it still
