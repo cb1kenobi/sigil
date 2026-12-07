@@ -519,10 +519,19 @@ function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
  *
  * @param node - The node to measure.
  * @param availableWidth - The width to measure against, for wrapping.
+ * @param availableHeight - The height of the room the node is offered, which a wrapping
+ *   column wraps against and a percentage height resolves against, as it does when
+ *   `layoutTree()` is given a `height`. Left out, there is none: the node is measured
+ *   as it is when its parent has no height to say, which is how every call without it
+ *   has always measured.
  * @returns The intrinsic size.
  * @throws A `RangeError` where the tree is nested too deeply for the call stack.
  */
-export function measureSubtree(node: LayoutNode, availableWidth: number): Measurement {
+export function measureSubtree(
+  node: LayoutNode,
+  availableWidth: number,
+  availableHeight?: number
+): Measurement {
   try {
     return measure(
       node,
@@ -531,7 +540,7 @@ export function measureSubtree(node: LayoutNode, availableWidth: number): Measur
         containing: availableWidth,
         crossWidth: false,
         definite: true,
-        height: undefined,
+        height: availableHeight,
       },
       newCache()
     );

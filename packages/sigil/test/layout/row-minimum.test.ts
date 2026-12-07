@@ -572,3 +572,36 @@ describe('the lines a wrapping row counts are the ones at the width it was measu
     expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
   });
 });
+
+describe('a wrapping column holds each line to the room it was offered (SIG-979)', () => {
+  // the room is the height measureSubtree() is given, with no parent between it and the
+  // column to limit it first: a parent's own max-height would stand in front of the clamp
+  // and a test of it would pass without it
+
+  it('should be the room where the rows a text gains at its share are more than the room', () => {
+    // a box three tall and a text one row tall fill a line of four in a room of five, and the
+    // box two tall is a line of its own. Three wide cannot hold both lines, so each is given a
+    // share and the rows the text gains bring the line to six, in a room of five
+    const column = box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+      box({ height: '3', width: '1' }),
+      text('a b cc'),
+      box({ height: '2', width: '1' })
+    );
+
+    expect(measureSubtree(column, 3, 5)).toMatchObject({ height: 5, width: 4 });
+  });
+
+  it('should be the sum of the lines where the room is more than they ask for, and where there is none', () => {
+    const column = () =>
+      box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+        box({ height: '5', width: '3' }),
+        box({ height: '4', width: '2' })
+      );
+
+    expect(measureSubtree(column(), 9, 3)).toMatchObject({ height: 3, width: 5 });
+    expect(measureSubtree(column(), 9, 9)).toMatchObject({ height: 9, width: 3 });
+    expect(measureSubtree(column(), 9)).toMatchObject({ height: 9, width: 3 });
+  });
+});
