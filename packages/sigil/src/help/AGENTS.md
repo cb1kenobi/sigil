@@ -145,6 +145,41 @@ the entry it belongs to.
   created outside the outer call inherits nothing"), and it is accepted rather
   than closed with a second mechanism.
 
+  **A depth cap or an in-flight counter was considered for it (SIG-951) and is
+  refused, because nothing it could count tells the loop from an honest render.**
+  A hook that hands `resolveHelp()` to a timer created outside it comes in two
+  shapes. If it does not wait for the result, each render has settled before the
+  next starts, and that is call for call what a REPL or a server answering `help`
+  twice does: there is no count, depth or in-flight figure to separate them, so
+  refusing it refuses normal use. If it waits, the hooks in flight grow by one a
+  hop -- measured as six in flight for six hops -- and so does an honest burst of
+  renders of one command, which a hook that waits on I/O makes real. A cap is
+  then a number with no principled value, and a render over it is refused with an
+  error naming a hook that did nothing, which is SIG-915's own defect at a larger
+  `N`. What remains is the case where a hook loops on purpose through a boundary
+  built to lose its context, and the limit stays recorded for it. Pinned both
+  ways in `test/help/sections.test.ts`: six hops through a timer made outside
+  the hook all render, and a hundred concurrent renders of one command all do,
+  so a cap at either number fails one of them.
+
+  **No other guard in the tree has this shape (SIG-952).** Searched `src/` of
+  every package for module-level and object-level sets, flags and counters that
+  refuse or skip a second entry, and for each asked whether an `await` falls
+  between setting and clearing it. The ones that do not wait are synchronous by
+  construction and cannot refuse an honest second caller: the signal graph's
+  `notifying` and `computing`, the effect flush, `runFrame()`'s `settling`, the
+  owner's `inBody`, a config layer's `#reloading` (a reload is `readSync()` end
+  to end). The ones that do wait are per instance or per call and either queue,
+  count or share rather than refuse: a config layer's `#saving` is a depth per
+  layer, the REPL's `busy` queues keys, the command REPL's `running` is a count
+  with the code saved once, the completion loader's `loads` shares one promise,
+  and `nested-call.ts` counts every `main()` in flight instead of refusing. Two
+  refuse a second caller and are right to, because what they guard is process
+  global: `runCommand()` patches `process.stdout` and `process.stderr`, and
+  `captureConsole()` patches `console`; neither can be made per call because the
+  thing patched is not. `runCommand()` throws and says why, where
+  `captureConsole()` answers `installed: false` and the caller leaves it alone.
+
 - **A string `Command.help` builds no screen and fires no hook.** It replaces
   the screen outright, so a command that writes its own help cannot be stopped
   by a hook failing on the way to not using the generated one.
