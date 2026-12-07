@@ -156,6 +156,19 @@ describe('a wrapping row of stretched children (SIG-944)', () => {
     ]);
   });
 
+  it('should still be squeezed around lines whose height is a percentage of the row', () => {
+    // a percentage follows the row down, as it does on one line, so holding the row
+    // open at what it measured as would push the box after it off the screen
+    const lines = box(
+      { 'flex-direction': 'row', 'flex-wrap': 'wrap' },
+      stack({ 'flex-shrink': '0', height: '25%', width: '8' }),
+      stack({ 'flex-shrink': '0', height: '25%', width: '8' })
+    );
+    const { tops } = around(lines, 4);
+
+    expect(tops[1]?.[0]).toBeLessThan(4);
+  });
+
   it('should leave the lines to a min-height: 0 of its own, which is how a row opts in to giving them up', () => {
     // the row is a box like any other: a declared minimum is the row's to give up
     const { tops } = around(wrapped(2, { 'min-height': '0' }), 2);

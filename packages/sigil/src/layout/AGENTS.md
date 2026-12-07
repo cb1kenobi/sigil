@@ -718,7 +718,7 @@ the entry it belongs to.
   **A row of several lines cannot be squeezed below them, and its minimum says so
   (SIG-944).** The sentence above was true of the placement and false of the measure,
   which is what the ticket was. A line of a wrapping row is as tall as its tallest item
-  `outerCross()` -- and only a row that holds **one** line hands it the whole cross
+  (`outerCross()`) -- and only a row that holds **one** line hands it the whole cross
   space, which is what squeezes a stretched item; several are handed their own heights
   and what is left over, never less (`layoutChildren()`'s `free` is clamped at zero).
   The minimum summed, per line, how short its stretched items could be made, which is a
@@ -726,16 +726,31 @@ the entry it belongs to.
   placed six tall and reported a minimum of zero, so a parent squeezed the row to a row
   or two and both lines were drawn out of it, over whatever followed. Several lines now
   report the sum of their heights, gaps included, as their minimum (`crossMin` in
-  `measureUncached()`); one line is as it was, through `largestMinCross()`.
+  `measureUncached()`, through `largestMinCross()` and `heldAtOwnCross()`'s `severalLines`).
+  A percentage cross size is still the exception it is on one line: it follows the row
+  down, and holding the row at what it measured as would push what follows off the
+  screen for nothing (review round 1 found it, and `should still be squeezed around
+  lines whose height is a percentage` pins it). A row's own `max-height` or percentage
+  `height` does not cap the lines, as SIG-896 and the entry above have it; its own cell
+  `height` does, as it always did.
+
+  **The limit is the width the row is measured at.** The lines the measure counts are
+  the ones the row packs into at the width it was offered, and a row later placed wider
+  (a wrapping column that gives it more room than it was measured at) can pack onto one
+  line, which the placement squeezes. Review round 1 reproduced that at 4x3. It is the
+  old limit of measuring a row at a width it may not get (`MeasureAt.containing`), not
+  a new one: it overflows where the old answer drew over.
 
   **CSS's answer is the same for the multi-line half, and not for the one-line half,
   which stays.** A flex container with `flex-wrap: wrap` sizes each line by its items'
-  hypothetical cross sizes (CSS Flexbox 9.4) and only a _single-line_ container -- one
-  that does not wrap -- sets its line to the container's inner cross size, so a browser
+  hypothetical cross sizes and only a _single-line_ container -- one that does not
+  wrap, and has a definite cross size -- sets its line to the container's inner cross
+  size, so a browser
   never squeezes the lines of a wrapping row, and as a flex item its automatic minimum is
   its content height, which is the sum of its lines. That is what several lines do here
-  now. It is read from the specification (9.4, step 7 for the lines of a container that
-  wraps and step 8 for one that does not) and not measured in a browser, which nothing in
+  now. It is read from the specification (CSS Flexbox 9.4, step 8 for
+  both halves: step 7 is each item's hypothetical cross size, and step 9 is what
+  `align-content: stretch` grows a line by) and not measured in a browser, which nothing in
   this repository runs. What CSS would also do is
   refuse to squeeze a wrapping row that packed onto one line, since `wrap` is not
   `nowrap`; sigil squeezes it (`should keep a one-line wrapping row squeezable`, and the
@@ -745,13 +760,17 @@ the entry it belongs to.
   box.
 
   **What it moved (SIG-944).** Against `main` (`adcf2542`) over the same 140,000 layouts
-  by the shared measure: **191 differ, 154 better (1,389 cells fewer) and 37 worse (282
-  more), collisions 442,594 to 441,487 (a net of 1,107 cells)**, 4.2 to 1 by layout and
-  4.9 to 1 by cell. The leaf cells rose by 8,920 (0.04%), so it is not bought with less
-  to draw. The worse layouts were shrunk with `--show`, and the ones sampled are
-  screens of zero to three cells holding a row whose lines are thirteen tall: the row is
-  as tall as its lines now and what follows is pushed past the screen, which is the
-  overflow the entry above prefers to a box drawn over another. Pinned by
+  by the shared measure: **140 differ, 112 better (947 cells fewer) and 28 worse (177
+  more), collisions 442,594 to 441,824 (a net of 770 cells)**, 4.0 to 1 by layout and
+  5.4 to 1 by cell, with the percentage exception above. Without it (the first version)
+  it was 191, 154 better and 37 worse, a net of 1,107, which is more gain bought by
+  holding a percentage open and is the part review round 1 found off the screen. The
+  leaf cells rose by 5,368 (0.02%), so it is not bought with less to draw. The layout time
+  was +0.1% over the sweep, where the same checkout against itself reads +1.5% (the
+  second engine takes the later turn): noise. The worse layouts were shrunk with
+  `--show`, and the ones sampled are a row whose lines are tall held at them on a screen
+  of a few cells, where what follows is pushed past the screen -- the overflow the entry
+  above prefers to a box drawn over another. Pinned by
   `a wrapping row of stretched children (SIG-944)` in `test/layout/row-minimum.test.ts`.
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
