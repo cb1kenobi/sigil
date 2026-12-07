@@ -138,20 +138,22 @@ that knowledge was undiscoverable from outside this repository.
   - **A queued case waits behind a hung first call, and the wait is charged to
     the wrong test.** vitest's per-test timeout starts when the case starts, so
     the second case, which did nothing wrong, times out with `Test timed out`
-    and no word of the first one's still holding the streams. The throw names the
-    problem at the line that made it, in the case that made it. A queue would
-    need its own deadline and its own message to do as well, which is a second
-    timeout policy on top of vitest's.
-  - **The other halves of the guard are not a reason either way.** Files run in
+    and no word of the first one's still holding the streams. The throw fails at once and says the streams are held, which is a
+    message a person can act on. It fails a later case too when a hung one
+    never released them, and the message says so. A queue would need its own
+    deadline and its own message to do as well, which is a second timeout
+    policy on top of vitest's.
+  - **The other halves of the guard are not a reason either way.** Under vitest's default isolation files run in
     separate workers, each with its own streams and its own `running`, so
-    nothing here ever crosses a file. And `runOnTerminal()` spawns a process of
-    its own, patches nothing and is what the repository's `it.concurrent` cases
-    use, so the advice `it.concurrent` users need is a different helper rather
+    nothing here crosses a file; with `isolate: false` a run that hangs in one
+    file refuses the next file's. And `runOnTerminal()` spawns a process of
+    its own, patches nothing and is what most of the repository's `it.concurrent`
+    cases use (the rest spawn with `node:child_process`), so the advice `it.concurrent` users need is a different helper rather
     than a slower one. No wrapper beside `runCommand()` shares the guard.
   - **No caller wants it.** SIG-963 searched `examples/`, `demos/` and every
     package's tests: every `it.concurrent` there reaches a spawned child, and not
-    one calls `runCommand()`. Per the rule for a ticket that says to wait for a
-    caller, a queue is not built for one who has not turned up.
+    one calls `runCommand()`. The rule is that a feature nothing needs is designed by guessing, so a
+    queue is not built for a caller who has not turned up.
 
   The fix is one word in the test file, and the message now says which: await
   each call, and write `it()` rather than `it.concurrent()`. A queue is still the
