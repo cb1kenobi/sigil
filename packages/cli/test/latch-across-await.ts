@@ -18,12 +18,19 @@ import { type Node, parseSync } from 'oxc-parser';
  * that waits, then a **write** to the same binding. The write is an assignment, an
  * update, a `delete`, or a call of a method that changes a collection (`add`,
  * `set`, `delete`, `clear`, `push`, `pop`, `shift`, `unshift`, `splice`), on the
- * binding or on anything reached through it. The wait is an `await`, a
- * `for await`, a `yield`, or a call of `.then()`, `.catch()` or `.finally()`,
- * and for those three a write inside the callback they are given counts as
- * coming after them -- that is how a latch is released when it is not in a
- * `finally` block. A function nested in the one being read is not entered,
- * because what it does runs when something else calls it.
+ * binding or on a member of it, including one a `get()` hands back (a map of
+ * sets). The wait is an `await`, an `await using`, a `for await`, a `yield`, or a
+ * call of `.then()`, `.catch()` or `.finally()`, and for those three a write inside
+ * the callback they are given counts as coming after them -- that is how a latch
+ * is released when it is not in a `finally` block. A function nested in the one
+ * being read is not entered, because what it does runs when something else calls
+ * it.
+ *
+ * A write happens where its expression **ends**, and a wait where the thing
+ * awaited has been evaluated: `cache = await load()` writes after the wait and
+ * `await work(busy = true)` before it. A module-level binding is a `let`, `const`
+ * or `var` declared in the module body, an import, a function or a class, so
+ * `Registry.active.add(x)` and an imported `state.busy = true` are seen.
  *
  * It is a read of the **shape** and not of the intent, on purpose. Asking
  * whether the binding is also read to refuse a second entry would take a second
@@ -37,13 +44,19 @@ import { type Node, parseSync } from 'oxc-parser';
  * - **A binding that is not module-level.** A flag in a factory's closure, a
  *   field of a class, and a `let` inside a function are all per instance or per
  *   call, which is the fix SIG-915 made and what a guard should be. Widened to
- *   every enclosing scope it found 57 in the same tree, almost all of them an
- *   `error` or `pending` value of a prompt that is written, awaited and written
- *   again, and none of them a guard.
+ *   every enclosing scope it found dozens in the same tree (42 by one count, 57
+ *   by another that counted some twice), mostly a prompt's `error` or `busy` that
+ *   is written, awaited and written again. A few are per-instance guards, which
+ *   is the right place for one. None is module-level.
  * - **A latch written by a helper.** `acquire()` and `release()` are two calls of
- *   functions this does not follow into.
- * - **A binding the function shadows.** A parameter or a local of the same name is
- *   the function's own, wherever in the function it is declared.
+ *   functions this does not follow into, and nor is a release handed over as a
+ *   named function, in a `setTimeout()`, a listener or a `new Promise()` executor.
+ * - **The way a write is spelled.** A destructuring assignment, a computed call
+ *   (`set['add'](x)`), `Object.assign(set, ...)`, an alias (`const r = set`), and
+ *   `this` inside a method of a module-level object are not followed.
+ * - **A binding the function or one around it shadows.** A parameter or a local of
+ *   the same name is the function's own, wherever in the function it is declared,
+ *   and so is one the functions it is written inside declare.
  *
  * Reading a file parses it, so the tree is what the tool sees and a comment or a
  * string that spells the shape is not mistaken for it.
@@ -76,6 +89,9 @@ const CHANGES = new Set([
   'unshift',
 ]);
 
+/** Methods that hand back something a binding holds, so a write to it is a write to the binding. */
+const LOOKUPS = new Set(['at', 'get', 'getOrInsert', 'getOrInsertComputed']);
+
 /** Calls whose callbacks run once a promise has settled. */
 const SETTLES = new Set(['catch', 'finally', 'then']);
 
@@ -85,8 +101,8 @@ type Anything = Record<string, any>;
  * Every module-level binding in a program.
  *
  * Only a declaration made directly in the module body, so a function's own
- * `let` is never one, including inside a block at the top level, which is a
- * scope of its own.
+ * `let` is never one. A `var` inside a block at the top level is not seen, and
+ * nor is a `let` in one, which is a scope of its own.
  *
  * @param body - The statements of the module.
  * @returns The names.
@@ -101,6 +117,15 @@ function moduleBindings(body: readonly Node[]): Set<string> {
     if (declaration?.type === 'VariableDeclaration') {
       for (const each of declaration.declarations) {
         bind(each.id, names);
+      }
+    } else if (
+      (declaration?.type === 'FunctionDeclaration' || declaration?.type === 'ClassDeclaration') &&
+      declaration.id
+    ) {
+      names.add(declaration.id.name);
+    } else if (statement.type === 'ImportDeclaration') {
+      for (const each of statement.specifiers) {
+        names.add(each.local.name);
       }
     }
   }
@@ -144,11 +169,14 @@ function bind(pattern: Anything | null | undefined, into: Set<string>): void {
  *
  * More than the function's scope strictly holds, which only makes a binding
  * read as shadowed when it might not be -- a miss and never a false report.
+ * With `deep` off the functions inside are not entered, which is what a function
+ * that is *around* another contributes: its own names and not its siblings'.
  *
  * @param fn - The function.
+ * @param deep - Whether to read the functions inside it as well.
  * @returns The names.
  */
-function declared(fn: Anything): Set<string> {
+function declared(fn: Anything, deep: boolean): Set<string> {
   const names = new Set<string>();
 
   for (const param of fn.params) {
@@ -156,6 +184,13 @@ function declared(fn: Anything): Set<string> {
   }
 
   walk(fn.body, (node: Anything) => {
+    if (
+      !deep &&
+      node !== fn.body &&
+      (node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression')
+    ) {
+      return false;
+    }
     if (node.type === 'VariableDeclaration') {
       for (const each of node.declarations) {
         bind(each.id, names);
@@ -167,6 +202,9 @@ function declared(fn: Anything): Set<string> {
       node.id
     ) {
       names.add(node.id.name);
+      if (!deep) {
+        return false;
+      }
     } else if (node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
       for (const param of node.params) {
         bind(param, names);
@@ -195,6 +233,16 @@ function root(node: Anything | null | undefined): string | undefined {
       case 'MemberExpression':
         at = at.object;
         break;
+      case 'CallExpression': {
+        // `pending.get(key).add(x)`: the set a map keeps for a key is the map's
+        const callee = at.callee.type === 'ChainExpression' ? at.callee.expression : at.callee;
+
+        if (callee.type !== 'MemberExpression' || !LOOKUPS.has(callee.property.name)) {
+          return undefined;
+        }
+        at = callee.object;
+        break;
+      }
       case 'ChainExpression':
       case 'ParenthesizedExpression':
       case 'TSNonNullExpression':
@@ -213,8 +261,8 @@ function root(node: Anything | null | undefined): string | undefined {
 
 /** The names a latch is held under in one function, and where each is touched. */
 interface Reading {
-  readonly waits: number[];
-  readonly writes: { name: string; start: number }[];
+  readonly waits: { at: number; start: number }[];
+  readonly writes: { name: string; at: number; start: number }[];
 }
 
 /**
@@ -225,16 +273,16 @@ interface Reading {
  * @returns The offsets of both, in source order.
  */
 function read(fn: Anything, mine: ReadonlySet<string>): Reading {
-  const waits: number[] = [];
-  const writes: { name: string; start: number }[] = [];
+  const waits: { at: number; start: number }[] = [];
+  const writes: { name: string; at: number; start: number }[] = [];
   // the callbacks handed to `.then()` and the rest, which run after the wait
   const callbacks = new Set<unknown>();
 
-  const wrote = (target: Anything | null | undefined, at: number): void => {
+  const wrote = (target: Anything | null | undefined, node: Anything): void => {
     const name = root(target);
 
     if (name !== undefined && mine.has(name)) {
-      writes.push({ name, start: at });
+      writes.push({ at: node.end, name, start: node.start });
     }
   };
 
@@ -252,22 +300,27 @@ function read(fn: Anything, mine: ReadonlySet<string>): Reading {
     switch (node.type) {
       case 'AwaitExpression':
       case 'YieldExpression':
-        waits.push(node.start);
+        waits.push({ at: node.end, start: node.start });
+        break;
+      case 'VariableDeclaration':
+        if (node.kind === 'await using') {
+          waits.push({ at: node.end, start: node.start });
+        }
         break;
       case 'ForOfStatement':
         if (node.await) {
-          waits.push(node.start);
+          waits.push({ at: node.start, start: node.start });
         }
         break;
       case 'AssignmentExpression':
-        wrote(node.left, node.start);
+        wrote(node.left, node);
         break;
       case 'UpdateExpression':
-        wrote(node.argument, node.start);
+        wrote(node.argument, node);
         break;
       case 'UnaryExpression':
         if (node.operator === 'delete') {
-          wrote(node.argument, node.start);
+          wrote(node.argument, node);
         }
         break;
       case 'CallExpression': {
@@ -278,10 +331,10 @@ function read(fn: Anything, mine: ReadonlySet<string>): Reading {
           const method = callee.property.name as string;
 
           if (CHANGES.has(method)) {
-            wrote(callee.object, node.start);
+            wrote(callee.object, node);
           }
           if (SETTLES.has(method)) {
-            waits.push(callee.property.start);
+            waits.push({ at: callee.property.start, start: callee.property.start });
             for (const arg of node.arguments) {
               callbacks.add(arg);
             }
@@ -369,8 +422,18 @@ export function latchesAcrossAwait(file: string, source: string): Latch[] {
     return found;
   }
 
-  for (const { name, node } of functions(program)) {
-    const own = declared(node);
+  const all = functions(program);
+
+  for (const { name, node } of all) {
+    const own = declared(node, true);
+    // what the functions this one is written inside declare is not the module's either
+    for (const outer of all) {
+      if (outer.node !== node && outer.node.start <= node.start && node.end <= outer.node.end) {
+        for (const each of declared(outer.node, false)) {
+          own.add(each);
+        }
+      }
+    }
     const mine = new Set([...modules].filter((each) => !own.has(each)));
 
     if (mine.size === 0) {
@@ -382,11 +445,11 @@ export function latchesAcrossAwait(file: string, source: string): Latch[] {
 
     for (const first of writes) {
       for (const last of writes) {
-        if (first.name !== last.name || reported.has(first.name) || last.start <= first.start) {
+        if (first.name !== last.name || reported.has(first.name) || last.at <= first.at) {
           continue;
         }
 
-        const wait = waits.find((at) => at > first.start && at < last.start);
+        const wait = waits.find((each) => each.at > first.at && each.at < last.at);
 
         if (wait !== undefined) {
           reported.add(first.name);
@@ -395,7 +458,7 @@ export function latchesAcrossAwait(file: string, source: string): Latch[] {
             clear: line(last.start),
             fn: name,
             set: line(first.start),
-            wait: line(wait),
+            wait: line(wait.start),
           });
         }
       }

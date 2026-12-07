@@ -23,7 +23,7 @@ import { describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-/** Tracked source a user's process runs or ships: every `src/` of every package, example and the site. */
+/** Every tracked `src/` file: each package's, each example's, the site's, and the toolchain's test fixtures'. */
 function sources(): string[] {
   return execFileSync('git', ['ls-files', '-z'], { cwd: root, maxBuffer: 1 << 24 })
     .toString('utf8')
@@ -41,37 +41,41 @@ function sources(): string[] {
  * hold a control character: the shape is a counter as readily as a guard, and
  * whether a given one refuses an honest second caller is a decision somebody makes
  * when they write it. An entry the tree no longer holds fails, so this cannot
- * outlive its reasons. The key is the file and the binding, never a line.
+ * outlive its reasons. The key is the file, the function and the binding, never a
+ * line: a second function latching the same binding is a new decision.
  */
 const ALLOWED = new Map<string, string>([
   [
-    'packages/sigil/src/nested-call.ts::inFlight',
+    'packages/sigil/src/nested-call.ts::inCall::inFlight',
     'a list of the `main()` calls in flight, which the call being made finds its parent in. ' +
       'It refuses nothing: a second call is a sibling or a child, and is counted.',
   ],
   [
-    'packages/sigil/src/testing/command.ts::running',
+    'packages/sigil/src/testing/command.ts::runCommand::running',
     'refuses on purpose (SIG-952). `runCommand()` patches `process.stdout` and ' +
       '`process.stderr`, which are shared, so two at once would each capture part of the ' +
       'other; it throws and says why.',
   ],
   [
-    'website/src/components/search/site-search.tsx::runtime',
+    'website/src/components/search/site-search.tsx::loadPagefind::runtime',
     'the promise of a dynamic import, kept so a second open shares the first load and ' +
       'cleared when it fails so the next open tries again. Nothing is refused.',
   ],
 ]);
 
-const key = (file: string, binding: string): string => `${file}::${binding}`;
+const key = (file: string, fn: string, binding: string): string => `${file}::${fn}::${binding}`;
 
 describe('a module-level latch held across an await', () => {
+  // read when a test asks, so that a file that does not parse fails a test
+  // rather than the collection of the whole file
   const names = sources();
-  const found = names.flatMap((file) =>
-    latchesAcrossAwait(file, readFileSync(join(root, file), 'utf8')).map((latch) => ({
-      file,
-      ...latch,
-    }))
-  );
+  const scan = () =>
+    names.flatMap((file) =>
+      latchesAcrossAwait(file, readFileSync(join(root, file), 'utf8')).map((latch) => ({
+        file,
+        ...latch,
+      }))
+    );
 
   it('should have read the source it is about', () => {
     // a glob that matched nothing would read as a clean tree
@@ -81,7 +85,7 @@ describe('a module-level latch held across an await', () => {
   });
 
   it('should find none in the tree that is not listed', () => {
-    const unlisted = found.filter(({ file, binding }) => !ALLOWED.has(key(file, binding)));
+    const unlisted = scan().filter(({ file, fn, binding }) => !ALLOWED.has(key(file, fn, binding)));
 
     expect(
       unlisted.map(
@@ -93,7 +97,7 @@ describe('a module-level latch held across an await', () => {
   });
 
   it('should list only latches the tree still holds', () => {
-    const held = new Set(found.map(({ file, binding }) => key(file, binding)));
+    const held = new Set(scan().map(({ file, fn, binding }) => key(file, fn, binding)));
 
     expect([...ALLOWED.keys()].filter((entry) => !held.has(entry))).toEqual([]);
   });
@@ -414,6 +418,135 @@ describe('what counts as a latch held across an await', () => {
           const text = 'busy = true; await work(); busy = false;';
           return text;
         }
+      `)
+    ).toEqual([]);
+  });
+
+  it('should not read a binding an enclosing function declares as the module one', () => {
+    expect(
+      find(`
+        let busy = false;
+        function createRepl() {
+          let busy = false;
+          return async () => {
+            busy = true;
+            await work();
+            busy = false;
+          };
+        }
+      `)
+    ).toEqual([]);
+    expect(
+      find(`
+        const active = new Set();
+        function make(active) {
+          return async (id) => {
+            active.add(id);
+            await work();
+            active.delete(id);
+          };
+        }
+      `)
+    ).toEqual([]);
+  });
+
+  it('should order a write by when it happens and not by where it starts', () => {
+    // both writes come after the wait, though the first is written before it
+    expect(
+      find(`
+        let cache;
+        async function load() {
+          cache = await fetchIt();
+          cache = normalize(cache);
+        }
+        const seen = new Set();
+        async function add() {
+          seen.add(await next());
+          seen.add(2);
+        }
+      `)
+    ).toEqual([]);
+    // and a write in the argument of the wait is before it
+    expect(
+      find(`
+        let busy = false;
+        async function run() {
+          await work((busy = true));
+          busy = false;
+        }
+      `)
+    ).toHaveLength(1);
+  });
+
+  it('should find a write reached through a lookup, an import, a class or an await using', () => {
+    expect(
+      find(`
+        const pending = new Map();
+        async function run(key) {
+          pending.get(key).add(1);
+          await work();
+          pending.get(key).delete(1);
+        }
+      `)
+    ).toHaveLength(1);
+    expect(
+      find(`
+        import { state } from './state.js';
+        async function run() {
+          state.busy = true;
+          await work();
+          state.busy = false;
+        }
+      `)
+    ).toHaveLength(1);
+    expect(
+      find(`
+        class Registry {
+          static active = new Set();
+          static async run(x) {
+            Registry.active.add(x);
+            await work();
+            Registry.active.delete(x);
+          }
+        }
+      `)
+    ).toHaveLength(1);
+    expect(
+      find(`
+        let busy = false;
+        async function run() {
+          busy = true;
+          await using handle = open();
+          busy = false;
+        }
+      `)
+    ).toHaveLength(1);
+  });
+
+  it('should not follow a latch released somewhere it cannot see, which is a limit', () => {
+    expect(
+      find(`
+        let busy = false;
+        const done = () => { busy = false; };
+        function named() {
+          busy = true;
+          return work().finally(done);
+        }
+        function timer() {
+          busy = true;
+          setTimeout(() => { busy = false; }, 10);
+        }
+        function methodOfAnObject() {
+          store.busy = true;
+        }
+        const store = {
+          busy: false,
+          async run() {
+            this.busy = true;
+            await work();
+            this.busy = false;
+          },
+        };
       `)
     ).toEqual([]);
   });

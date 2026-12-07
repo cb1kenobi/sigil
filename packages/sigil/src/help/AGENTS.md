@@ -207,10 +207,12 @@ the entry it belongs to.
   assignment, an update, a `delete` or a call of `add`, `set`, `delete`, `clear`,
   `push`, `pop`, `shift`, `unshift` or `splice` on it or through it; a wait is an
   `await`, a `for await`, a `yield`, or `.then()`, `.catch()` or `.finally()`,
-  whose callback's writes count as coming after. Measured as of SIG-964, over 975
+  whose callback's writes count as coming after, and a write is where its
+  expression ends, so `cache = await load()` is after the wait. Measured as of SIG-964, over 975
   files: it finds SIG-915's code as it stood at `82c56d8a^`
   (`rendering.add(cmd)` at line 712, `rendering.delete(cmd)` at 724), and in the
-  tree it finds exactly three, each in an `ALLOWED` list with a reason --
+  tree it finds exactly three, each in an `ALLOWED` list with a reason, keyed by
+  file, function and binding --
   `runCommand()`'s `running`, the one refusal that is meant, `nested-call.ts`'s
   `inFlight`, which counts, and the website search's `runtime`, a promise kept so a
   second open shares the load and cleared on failure so the next one retries.
@@ -225,13 +227,20 @@ the entry it belongs to.
   left behind in `isRendering()` -- and the shape alone is three in 975 files. A
   counter held across an `await` is found as well and is a line in the list, which
   is a decision somebody writes down. **It reads module-level bindings only, and
-  that is the measured edge.** Widened to a binding of any enclosing scope it
-  found 57, nearly all a prompt's `error`, `pending` or `controller`, written
-  before and after an `await` and a guard in none of them; a per-instance guard is
-  what SIG-915 moved to and what a guard should be. A latch taken and released by
-  `acquire()` and `release()` is not seen either, and a binding the function
-  declares for itself is its own. All three are pinned as limits in the same file,
-  so that widening one is a decision.
+  that is the measured edge.** A module-level binding is a `let`, `const` or `var`
+  in the module body, an import, a function or a class. Widened to a binding of
+  any enclosing scope it found dozens (42 by one count and 57 by another that
+  counted some twice), mostly a prompt's `error` or `busy`, written before and
+  after an `await`. A few of those are per-instance guards that skip a second
+  entry across an `await` -- `locating` in `input/pointer.ts` is one, and is not in
+  SIG-952's list -- which is where a guard belongs and not SIG-915's defect, since
+  a second caller of another instance is untouched. Not seen either: a latch
+  taken and released by `acquire()` and `release()`, one released by a named
+  function, a timer, a listener or a `new Promise()` executor, one written by a
+  destructuring assignment, a computed call or an alias, and `this` inside a
+  method of a module-level object. A binding the function, or one it is written
+  inside, declares is its own. The scope and the unseen spellings are pinned as
+  limits in the same file, so that widening one is a decision.
 
   **It is a test in `packages/cli` and not a lint rule, for two reasons.** The
   tree is read with `oxc-parser`, which the toolchain depends on and
