@@ -4,14 +4,19 @@
 // is the framework's and not the charts'. The sort is not: it is every
 // framework's own work in the frame, as it is the DataTable's in sigil's.
 // SIGIL is the repository's root, and `pnpm build` has to have run in it.
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 const root = process.env.SIGIL;
 if (!root) {
   throw new Error('Set SIGIL to the repository root, built');
 }
-const { createMachine } = await import(`${root}/examples/system-monitor/stress/machine.js`);
-const { formatBytes } = await import(`${root}/examples/system-monitor/src/data.js`);
-export const charts = await import(`${root}/packages/sigil/dist/components.mjs`);
-export const { createAnsi } = await import(`${root}/packages/sigil/dist/ansi.mjs`);
+/** A module of the repository, by its path from the root: a file URL, so a drive letter imports. */
+export const load = (path) => import(pathToFileURL(join(root, path)).href);
+const { createMachine } = await load('examples/system-monitor/stress/machine.js');
+const { formatBytes } = await load('examples/system-monitor/src/data.js');
+export const charts = await load('packages/sigil/dist/components.mjs');
+export const { createAnsi } = await load('packages/sigil/dist/ansi.mjs');
 export { formatBytes };
 
 export const W = 200;

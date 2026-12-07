@@ -5,11 +5,10 @@
 // workload has, which sorts every reading in the frame and builds the rows in view.
 // The strings are the uncoloured set OpenTUI gets, which is what sigil's text would
 // draw of the coloured one: it does not paint an escape sequence.
-import { FRAMES, freezeCharts, percentile, WARMUP, W, H } from './common.mjs';
+import { FRAMES, freezeCharts, load, percentile, WARMUP, W, H } from './common.mjs';
 
-const root = process.env.SIGIL;
-const { createStress } = await import(`${root}/examples/system-monitor/stress/app.js`);
-const { measureFrames } = await import(`${root}/examples/system-monitor/stress/measure.js`);
+const { createStress } = await load('examples/system-monitor/stress/app.js');
+const { measureFrames } = await load('examples/system-monitor/stress/measure.js');
 
 const { frames } = await measureFrames(createStress({ strings: freezeCharts(0) }), {
   columns: W,

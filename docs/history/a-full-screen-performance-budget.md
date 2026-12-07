@@ -1056,16 +1056,31 @@ What is still not the same, and is not meant to be:
   which includes a scheduler hop; OpenTUI's test renderer from writing the renderables to
   the end of `renderOnce()`, which writes nowhere; sigil's `view.frame()` into a terminal
   that only counts. That is as SIG-290 had it.
+- **The measured windows are one reading apart.** sigil's `measureFrames()` takes the mount,
+  one frame it does not time, thirty of warm-up and then three hundred, which is readings 33
+  to 332; the scripts take the mount, thirty and three hundred, 32 to 331. Two hundred and
+  ninety-nine of the frames are the same readings, and no median moved by it.
+- **Ink is on React's development build unless `NODE_ENV` says otherwise, and that is the
+  one input the lockfile does not pin** (found in review). `NODE_ENV` unset selects it, it
+  is what every figure here and since SIG-290 has been, and it costs Ink about a third of
+  its frame: 5.4 to 6.3 ms against 3.5 to 4.4 ms over the same readings, and 10.0 MiB
+  against 8.5. `run.sh` clears it for the runs that have always been quoted and runs Ink
+  again with it set to `production`, as a deployed app is. sigil and OpenTUI do not read it.
+- **Allocation is V8's heap and nothing else.** It is `total_allocated_bytes`, so what
+  OpenTUI's native side allocates is not in its 0.4 to 0.5 MiB, and reading the counter
+  twice with nothing between costs about 0.1 MiB, a quarter of that figure. Both understate
+  the gap to sigil.
 
 ### The numbers
 
-Sixteen rounds in three sets, each running sigil's frame with the strings, the stress
+Twenty-two rounds in four sets. Each round runs sigil's frame with the strings, the stress
 workload as it was (`benchmark.js --only stress`, live charts), then Ink, Ink incremental
 and OpenTUI on its two renderers, in that order, on a machine other builders were using:
-the load average (1 minute) at the start of each round is in the table, and the figures to
+the load average (1 minute) at the start of each round is in the tables, and the figures to
 trust are the bytes and the allocation. Set A ran with the Ink script before it was cut to
-40 rows (its Ink allocated 10.2 MiB, not 10.0), and sets B and C are the scripts as
-committed. Frame p50 in ms:
+40 rows (its Ink allocated 10.2 MiB, not 10.0), and B and C are the scripts as committed
+before the review. Set D is the final `run.sh`, which also runs Ink with `NODE_ENV=production`,
+on the quietest the machine was (load 6 to 22). Frame p50 in ms, sets A to C:
 
 | round | load at start | sigil, strings | sigil, live charts | Ink   | Ink incremental | OpenTUI test | OpenTUI CLI |
 | ----- | ------------- | -------------- | ------------------ | ----- | --------------- | ------------ | ----------- |
@@ -1086,60 +1101,86 @@ committed. Frame p50 in ms:
 | C3    | 61.11         | 4.70           | 7.04               | 11.34 | 11.06           | 1.21         | 1.38        |
 | C4    | 47.03         | 3.46           | 4.55               | 7.00  | 10.60           | 3.40         | 3.40        |
 
+Set D, final scripts, with Ink's production build beside its development one:
+
+| round | load at start | sigil, strings | sigil, live charts | Ink   | Ink, production | Ink incremental | Ink incremental, production | OpenTUI test | OpenTUI CLI |
+| ----- | ------------- | -------------- | ------------------ | ----- | --------------- | --------------- | --------------------------- | ------------ | ----------- |
+| D1    | 5.88          | 3.08           | 3.68               | 5.84  | 3.83            | 8.52            | 5.62                        | 0.92         | 1.03        |
+| D2    | 5.91          | 2.61           | 3.27               | 5.38  | 3.53            | 7.76            | 5.42                        | 0.87         | 1.03        |
+| D3    | 7.36          | 2.65           | 3.32               | 5.20  | 7.46            | 7.97            | 8.79                        | 1.62         | 1.76        |
+| D4    | 21.73         | 4.52           | 6.67               | 10.12 | 3.63            | 10.85           | 6.17                        | 1.03         | 1.21        |
+| D5    | 21.94         | 2.82           | 3.59               | 5.66  | 4.37            | 8.90            | 6.60                        | 1.10         | 1.36        |
+| D6    | 15.93         | 2.99           | 4.36               | 6.27  | 4.44            | 8.73            | 6.20                        | 1.14         | 1.23        |
+
 The paired ratios, round against round, which is the comparison a loaded machine permits.
 Rounds B1 and B2 are left out of every range below: sigil's frame was 9.7 and 9.8 ms in
 them, three times its figure anywhere else, and in B2 Ink's incremental frame came out
-faster than sigil's, which is the machine and not a framework.
+faster than sigil's, which is the machine and not a framework. That leaves twenty rounds
+(A, B3 to B6, C, D) except for Ink's production build, which only set D ran.
 
-- **Ink's frame is 2.0 to 2.7 times sigil's in thirteen of the fourteen rounds, median
-  2.2.** The fourteenth is A6, at 4.0, where Ink's own frame jumped from 5.9 to 10.2 ms.
+- **Ink's frame, development build, is 1.9 to 2.7 times sigil's in nineteen of the twenty,
+  median 2.2.** The twentieth is A6, at 4.0, where Ink's own frame jumped from 5.9 to 10.2 ms.
   With `incrementalRendering` it is 2.4 to 5.1 times, median 3.0.
-- **OpenTUI's test renderer, which paints and diffs and writes nowhere, is 2.6 to 3.1 times
-  faster than sigil's frame in the ten rounds where its own p50 stayed within 1.2 ms (A1 to
-  A6, B3 to B6), median 2.9.** In the other four (C1 to C4) its frame was 1.2 to 3.4 ms, which
-  is OpenTUI disturbed and not OpenTUI, and the ratio fell to 1.0 to 3.9 with it. A
-  sub-millisecond frame is the one a neighbour moves most easily, and the figure to read is
-  the one from the rounds where it did not move.
-- **Its CLI renderer, which writes the frame, is 1.3 to 2.4 times faster than sigil's in the
-  same ten rounds, median 1.5.** Its own p50 is 1.1 to 2.2 ms from round to round, so this is
-  the wider of the two ranges.
+- **Ink's frame on its production build is about 1.4 times sigil's**, 1.2 to 1.6 in the four
+  rounds of set D where neither stalled (D1, D2, D5, D6) and 0.8 and 2.8 in D3 and D4, where
+  one frame ran at twice its figure in the other rounds. With `incrementalRendering` it is 1.8
+  to 2.3 times in the same four, median 2.1. **That is the honest figure for what sigil
+  costs against Ink as an app would run it, and 2.2 is the one for the development build the
+  earlier comparisons used.**
+- **OpenTUI's test renderer, which paints and diffs and writes nowhere, is 1.0 to 4.4 times
+  faster than sigil's frame over the twenty rounds, median 2.8,** and 2.6 to 3.1 in the middle
+  half of them. A sub-millisecond frame is the one a neighbour moves most easily: in C1 to C4 its
+  p50 was 1.2 to 3.4 ms and in D3 1.6, and the extremes are those rounds and the ones where
+  sigil's frame stalled (D4).
+- **Its CLI renderer, which writes the frame, is 1.0 to 3.7 times faster than sigil's, median
+  1.9.** Its own p50 comes in two sizes from run to run, about 1.0 to 1.4 ms and about 1.7 to
+  2.2 ms, which is why this is the wider of the two ranges.
 - **The live charts are 1.2 to 1.5 times the frame with the strings**, in every one of the
-  sixteen rounds (median 1.3).
+  twenty-two rounds (median 1.3).
 
-Allocation did not move between rounds, and is the figure to trust:
+Allocation did not move between rounds within one script, and is the figure to trust:
 
-| per frame                               | allocated                                | bytes written              |
-| --------------------------------------- | ---------------------------------------- | -------------------------- |
-| sigil, the strings                      | 6.2 to 6.3 MiB                           | 3,545 B                    |
-| sigil, live charts (SIG-927's workload) | 7.9 to 8.1 MiB                           | about 3.9 KiB              |
-| Ink                                     | 10.0 to 10.1 MiB (10.2 in set A)         | 15,955 B                   |
-| Ink, `incrementalRendering`             | 15.3 to 15.4 MiB (15.4 to 15.5 in set A) | 11,266 B (11,265 in set A) |
-| OpenTUI, test renderer                  | 0.4 to 0.5 MiB                           | none written               |
-| OpenTUI, CLI renderer                   | 0.4 to 0.6 MiB                           | 16,376 B                   |
+| per frame                                | allocated                                | bytes written              |
+| ---------------------------------------- | ---------------------------------------- | -------------------------- |
+| sigil, the strings                       | 6.2 to 6.3 MiB                           | 3,545 B                    |
+| sigil, live charts (SIG-927's workload)  | 7.9 to 8.1 MiB                           | about 3.9 KiB              |
+| Ink, development build                   | 10.0 to 10.1 MiB (10.2 in set A)         | 15,955 B                   |
+| Ink, production build                    | 8.4 to 8.5 MiB                           | 15,955 B                   |
+| Ink, `incrementalRendering`, development | 15.3 to 15.4 MiB (15.4 to 15.5 in set A) | 11,266 B (11,265 in set A) |
+| Ink, `incrementalRendering`, production  | 13.7 MiB                                 | 11,266 B                   |
+| OpenTUI, test renderer                   | 0.4 to 0.5 MiB                           | none written               |
+| OpenTUI, CLI renderer                    | 0.4 to 0.6 MiB                           | 16,376 B                   |
 
-So sigil allocates 62% of what Ink does and 41% of Ink's incremental mode, and **twelve to
-sixteen times what OpenTUI does**; it writes 22% of Ink's bytes and 22% of OpenTUI's CLI
-renderer's, with the caveat above that sigil's chart strings are uncoloured.
+So sigil allocates 62% of what Ink does on the development build and 74% on production
+(41% and 46% of its incremental mode), and **twelve to sixteen times what OpenTUI does**, or
+fifteen to twenty with the counter's own 0.1 MiB taken off its figure; it writes 22% of
+Ink's bytes and 22% of OpenTUI's CLI renderer's, with the caveat above that sigil's chart
+strings are uncoloured.
 
 Where sigil's frame goes, from the strings alone (four text panels and no table), the table
-alone (SIG-378's `charts: false`) and the two together, three runs each, load 22:
+alone (SIG-378's `charts: false`) and the two together, three runs each at load 22, with
+the table and the strings re-measured in review to 5.2 to 5.3 MiB and 2.3:
 
 | workload         | frame p50       | allocated      | bytes   |
 | ---------------- | --------------- | -------------- | ------- |
-| four text panels | 1.16 to 1.21 ms | 2.2 MiB        | 1,235 B |
-| the table        | 1.54 to 1.65 ms | 4.9 to 5.0 MiB | 3,303 B |
-| both             | 2.50 to 2.58 ms | 6.0 to 6.2 MiB | 3,545 B |
+| four text panels | 1.16 to 1.21 ms | 2.2 to 2.3 MiB | 1,235 B |
+| the table        | 1.54 to 1.65 ms | 4.9 to 5.3 MiB | 3,303 B |
+| both             | 2.50 to 2.58 ms | 6.0 to 6.3 MiB | 3,545 B |
 
-Four text elements whose strings change every frame cost 2.2 MiB and 1.2 ms in sigil, where
+The parts sum to 7.1 to 7.6 MiB against 6.0 to 6.3 for the whole, which was not looked into, and
+the allocation moves by 0.1 to 0.3 MiB with what the process has already run. Four text
+elements whose strings change every frame cost about 2.2 MiB and 1.2 ms in sigil, where
 OpenTUI's whole frame is 0.4 to 0.5 MiB and 0.9 to 1.2 ms. That is the part of the comparison
 with nothing in it to explain it away, and it is a ticket's worth of question rather than an
 answer here: what a `text` allocates to measure, wrap and paint fourteen rows of changed
 text forty-eight columns wide.
 
 **What the comparison says now, in one place.** With the charts as the same strings and the
-sort in every frame, a sigil frame is about 2.2 times faster than Ink's, 3.0 times faster than
-Ink's incremental mode, 2.9 times slower than OpenTUI's test renderer and about 1.5 times
-slower than its CLI renderer; it allocates 62% of Ink's and about thirteen times OpenTUI's,
-and writes a fifth of the bytes of either. SIG-927's 4.3 to 4.7 times for the test renderer
-was about 1.3 times the live charts, about 1.25 times the sort OpenTUI was not paying for
-(its frame was 0.72 ms there and is 0.9 to 1.2 now), and 2.9 times the frameworks.
+sort in every frame, a sigil frame is about 2.2 times faster than Ink's development build
+and about 1.4 times faster than its production build (3.0 and 2.1 times for incremental
+mode), about 2.8 times slower than OpenTUI's test renderer and about 1.9 times slower than its
+CLI renderer; it allocates 62 to 74% of Ink's and about thirteen times OpenTUI's, and writes a
+fifth of the bytes of either. SIG-927's 4.3 to 4.7 times for the test renderer was about 1.3
+times the live charts, about 1.1 times the sort OpenTUI was not paying for (`sortRows()` is
+0.11 ms of its 0.9, measured alone), and the rest, about 3, the frameworks and the machine's
+drift between days.
