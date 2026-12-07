@@ -1019,12 +1019,22 @@ the entry it belongs to.
   the box drawn over it. The width the line is counted at is the wider one and how narrow the
   column goes is not: 140 of 140,000 differ with that (90 better, 50 worse, net 400 fewer, and
   8,570 more cells of leaf), against the 144 above, so it is better on the corpus as well.
+  It does not make the minimum hold what is drawn -- the column is placed at 13 where its
+  parent is no narrower than 10, and with the box beside it a cell or four wider the two
+  still collide, no worse than they did -- it stops it dropping to 8. The minimum and the
+  width now come from different measures, and the minimum is the larger in 478 of 140,000
+  layouts; clamping it to the width was tried and is a wash (72 differ, net 24 cells worse).
 
   Measured against SIG-978's head over the corpus (`layout-measure.mjs --base-ref`), the
   whole rule: those 140 layouts, **net 400 cells fewer colliding**. The worse ones are not
   all a percentage of the width, as the entry above says of its own: a review shrank the
-  first sixty and four had none, among them a `max-width: 0` column that is now reported at
-  the width it is, which is the more accurate answer, over a sibling's own overflow. The
+  fifty and seven had none, three trees among them, one with a `max-width: 0` column that is now reported at
+  the width it is, which is the more accurate answer, over a sibling's own overflow. Another
+  kind has no cause in the lines at all: the guard takes the widest width the column answers
+  twice, which for a text in an unstretched column that overflows its parent is its unwrapped
+  width, so the overflow itself grows (a column 4 cells past its parent is 10, and its text
+  drawn over a sibling that the row had room beside). The lines counted are still the lines
+  drawn there; the rule is not asked which of the widths it can be placed at is the better. The
   allocation check read no change with the guard (stress -11 KB, 15 of 21 rounds, 19
   needed; monitor -5 KB, 12 of 21), which adds one measure to the same rare case, an
   unstretched column wider than its room. Pinned by `and the
@@ -1032,8 +1042,9 @@ the entry it belongs to.
   `test/layout/row-minimum.test.ts`: the tree that drew a text over what follows, the same
   in a room two wide, with a box between, a row squeezing it, and a stretched column, which
   is not asked again. Sabotaged by taking the second measure out, the guard out, the minimum
-  back to the wider answer, and the stretch check out: each fails the tests it names and no
-  other.
+  back to the wider answer, and the stretch check out: each fails the tests it names. The
+  stretched test is pinned in a room one wide because at nine the guard already rejects the
+  wider width, so the stretch check is not what keeps that tree as it was.
 
   **A stretched column asked again is a smaller gain than it looked, and is not this rule's.**
   Taking the stretch check out of `remeasureLine()` and nothing else, over the guarded

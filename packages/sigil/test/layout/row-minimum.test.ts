@@ -656,6 +656,9 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
             { height: 10, width: 9 }
           );
 
+          // ten wide, not eight: the column is placed at thirteen and the box beside it is
+          // squeezed to nothing past the screen, which is overflow and draws over nothing
+          expect(result.children[0]?.box.width).toBe(10);
           expect(tally(result, engine).collisions).toBe(0);
         });
 
@@ -671,10 +674,12 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
               wrapping(),
               box({ height: '9', width: '2' })
             ),
-            { height: 10, width: 9 }
+            { height: 10, width: 1 }
           );
 
-          expect(result.children.map((child) => child.box.width)).toEqual([10, 2]);
+          // in a room one wide the column answers a wider width and then a wider one still;
+          // a stretched column asked at the first of them would be five wide and not seven
+          expect(result.children.map((child) => child.box.width)).toEqual([7, 2]);
         });
       });
     });
