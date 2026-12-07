@@ -1010,11 +1010,12 @@ the entry it belongs to.
   there. The first version asked every wrapping column with two or more items, and that is
   **+523 KB a frame for the monitor** (21 of 21 rounds, 8%), for sixteen items over a width
   they do not fit: the work is a packing, a copy of each item and a measure of each text at
-  its share, per column per frame. What that leaves is a limit: a column that fits one line
-  at the room it is offered is given nothing, and a parent that then squeezes it still
-  overflows it. It is rarer than it sounds, because a column parent that holds a wrapping
-  column measures it again against what its siblings leave (SIG-914), which is the room
-  the parent will give it, so it is the second measure that is asked. The check on the sum
+  its share, per column per frame. What that left was a limit, and SIG-983 narrowed it (below): a column that fits one line
+  at the room it is offered was given nothing, and a parent that then squeezed it still
+  overflowed it. It was written as rarer than it sounds, because the second measure of
+  SIG-914 hands a column what its siblings leave -- which is not shown, and is wrong where a
+  sibling can give all of its height up: the room is then the whole screen and the column
+  fits it. The check on the sum
   of the items' widths against the width, before any line is built, costs no
   allocation, and is a check on widths read before the lines are flexed, so it is not
   exact where an item holds a wrapping column that is wider squeezed. The allocation check after it read +20 KB for the monitor and -7 KB for the
@@ -1029,7 +1030,36 @@ the entry it belongs to.
   (`should count the margins of the texts on the way down`). A column with a `max-height`
   that makes it wrap is given the grown minimum over it, because a minimum wins over a
   maximum as it does for any box: two texts of three words over two boxes in a `max-height: 3`
-  column drew three tall and over what followed, and are eight tall and one line now. Not pinned.
+  column drew three tall and over what followed, and are eight tall and one line now. Pinned
+  by `should let the grown minimum win over a max-height on the column` (SIG-983), sabotaged by
+  holding the minimum to the column's own `max-height` (fails it alone).
+
+  **A column that fits one line at its room is asked too, where a text of its own could be
+  narrower (SIG-983).** Two texts of `a b cc` over two boxes of two rows, in a column whose
+  sibling can give all of its height up and a screen of six, is one line at the room it is
+  offered (six rows, the whole screen) and was squeezed to its tallest item, two, then placed
+  four tall in lines it shared the width of: a text of two rows beside a box of two, drawn
+  one row over the sibling. SIG-914 does not cover it, because a sibling that can shrink
+  leaves nothing to subtract. `hasNarrowerText()` asks the second half of the same function
+  in the `else` branch of the wrapped branch only where an item is a text (`node.measure`)
+  whose width is more than its longest word, which is two numbers an item already carries
+  and no allocation. **Asking every column was +531 KB a frame for the monitor** (9 of 9
+  rounds), as it was for the first version of SIG-978, and two cheaper checks were tried and
+  did not help: skipping where no item is wider than its minimum (the monitor's cores are, at
+  some widths, and +566 KB), and keeping the answer for a node across the pass
+  (+421 KB, since the calls are at different rooms). The cores are boxes, which is what the
+  gate leaves out and is the limit: **a text held in a box is not asked**, so the same
+  column with each text in a box of its own is squeezed to two and drawn over what follows
+  (pinned by `should draw a text over what follows where it is held in a box, which is not
+  asked`, which fails when the gate is lifted). Allocation, `stress-allocation.mjs` on node
+  26.14 against SIG-977/978's head: monitor -8 KB, stress +9 KB, neither beyond 60 KB at 9
+  rounds. The corpus over SIG-977/978's head: 12 of 140,000 layouts differ, 9 better and 3
+  worse, net 101 cells fewer colliding and 495 more cells of leaf; with every column asked it
+  was 14 differ, 10 and 4, net 95 fewer, so the gate gives up nothing the sweep can see. The
+  three that are worse are the second-measure packing the entry above records. Pinned by
+  `and a column that fits one line at its room has one too (SIG-983)` in
+  `test/layout/row-minimum.test.ts`, sabotaged by never asking (fails the first) and by
+  asking every column (fails the held-in-a-box limit).
 
   Pinned by `a text on a line is wrapped to the share of the room its line was given
   (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that

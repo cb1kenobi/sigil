@@ -684,6 +684,94 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         ]);
         expect(collisions).toBe(0);
       });
+
+      describe('and a column that fits one line at its room has one too (SIG-983)', () => {
+        // the same column in a room it fits: six rows are its texts' one line each and the
+        // two boxes, so it breaks into nothing at six and a sibling that can give up all of
+        // its height leaves it all of the screen. What squeezes it is the parent's flexing,
+        // which takes back from both until they fit, and the lines it is placed in then are
+        // the ones at the height it was left
+        /** The column above a sibling that shrinks, on a screen `height` rows tall. */
+        function beside(column: ReturnType<typeof box>, height: number, rows = 8) {
+          const result = layoutTree(
+            box({ 'flex-direction': 'column' }, column, box({ height: String(rows), width: '3' })),
+            {
+              height,
+              width: 7,
+            }
+          );
+          return { collisions: tally(result, engine).collisions, result };
+        }
+
+        it('should be as tall as the rows the texts need, where the sibling is what squeezes it', () => {
+          const { collisions, result } = beside(plain(), 6);
+
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 4],
+            [4, 2],
+          ]);
+          expect(collisions).toBe(0);
+        });
+
+        it('should still be one line, and as tall as its items, where the screen has the room', () => {
+          const { collisions, result } = beside(plain(), 14);
+
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 6],
+            [6, 8],
+          ]);
+          expect(collisions).toBe(0);
+        });
+
+        it('should let the grown minimum win over a max-height on the column, as a minimum does', () => {
+          // a max-height of three makes the column wrap, and its texts then need four rows
+          // beside the boxes: the maximum is what it is given to wrap against, and not a
+          // number the rows its texts gain are held to
+          for (const maxHeight of ['2', '3']) {
+            const { collisions, result } = squeezed(
+              3,
+              7,
+              box(
+                { 'flex-direction': 'column', 'flex-wrap': 'wrap', 'max-height': maxHeight },
+                text('a b cc'),
+                box({ height: '2', width: '1' }),
+                box({ height: '2', width: '1' }),
+                text('a b cc')
+              )
+            );
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 4],
+              [4, 1],
+            ]);
+            expect(collisions).toBe(0);
+          }
+        });
+
+        it('should draw a text over what follows where it is held in a box, which is not asked', () => {
+          // the limit: it is asked of a column with a text of its own that could be narrower,
+          // because asking every column that fits one line was +523 KB a frame for the system
+          // monitor, whose cores are boxes. A box that holds the text is not that, so the
+          // same column is squeezed to its tallest item and its text draws over what follows
+          const held = () => box({}, text('a b cc'));
+          const { collisions, result } = beside(
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+              held(),
+              box({ height: '2', width: '1' }),
+              box({ height: '2', width: '1' }),
+              held()
+            ),
+            6
+          );
+
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 3],
+            [3, 3],
+          ]);
+          expect(collisions).toBeGreaterThan(0);
+        });
+      });
     });
   });
 

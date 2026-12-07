@@ -1374,6 +1374,26 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // spare, which is a sibling that needs its own. Its width is counted again below
       // at the height it ends up at, so the lines it wraps into are measured
       minMainTotal = largest(items, axis, minimumMain);
+      // and a parent can squeeze it below the room it was measured at, where it breaks into
+      // the lines the minimum above leaves out (SIG-983). Asked only where a text of its own
+      // could be narrower, which is the item that gains rows: asking every column that fits
+      // one line cost the system monitor 0.5 MB a frame, for cores that are boxes (SIG-921)
+      if (hasNarrowerText(items, axis)) {
+        minMainTotal = Math.max(
+          minMainTotal,
+          squeezedMinimum(
+            ordered,
+            axis,
+            gapMain,
+            crossGap,
+            style.alignItems,
+            inner,
+            childContaining,
+            settled,
+            cache
+          )
+        );
+      }
     }
   }
 
@@ -2281,10 +2301,10 @@ function shareCross(
  *
  * It is asked of copies of the items, since flexing and sharing write to them and the
  * caller goes on to use the originals; and only where it can matter, which is where the
- * items are over the width between them. The caller asks it only of a column that already
- * breaks into lines at the room it was offered, because that is the one a parent is
- * squeezing: the whole of this for every wrapping column measured cost the system monitor
- * 0.5 MB a frame (SIG-921).
+ * items are over the width between them. The caller asks it of a column that already
+ * breaks into lines at the room it was offered, and of one that fits a line there only where
+ * a text of its own could be narrower (`hasNarrowerText()`, SIG-983): the whole of this for
+ * every wrapping column measured cost the system monitor 0.5 MB a frame (SIG-921).
  *
  * @param items - The column's items, in the order they are placed.
  * @param axis - Which way the container runs: a column.
@@ -2367,6 +2387,27 @@ function squeezedMinimum(
   // not held to the room: a column that is offered less than its texts need is drawn past it
   // where it was drawn over what follows, which is the overflow a minimum is for
   return height === floor ? 0 : height;
+}
+
+/**
+ * Whether an item is a text that could be given less width than it has, which is the one
+ * kind of item that is taller for it (SIG-983).
+ *
+ * A box that holds a text is not asked: whether it gains rows narrower is the measure of
+ * what is inside it, which is the cost this is there to avoid. The check reads two numbers
+ * the items already carry and allocates nothing.
+ *
+ * @param items - The column's items.
+ * @param axis - Which way the container runs: a column.
+ * @returns Whether a text among them is wider than its longest word.
+ */
+function hasNarrowerText(items: readonly Item[], axis: Axis): boolean {
+  for (const item of items) {
+    if (item.node.measure && outerCross(item, axis) > outerMinCross(item, axis)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function outerCross(item: Item, axis: Axis): number {
