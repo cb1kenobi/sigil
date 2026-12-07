@@ -2159,23 +2159,34 @@ function narrowestLine(
   for (let at = 0; at < items.length; at++) {
     const item = items[at] as Item;
     let value = outerMinCross(item, axis);
-    if (heldAtOwnCross(item, axis, containerAlign, true)) {
-      const narrow = measure(
-        item.node,
-        {
-          available: item.minCrossSize,
-          containing,
-          crossWidth: true,
-          definite,
-          height: availableHeight,
-        },
-        cache
-      );
-      const width =
-        clampSize(narrow.width, item.minCross, item.maxCross) +
-        item.margin.left +
-        item.margin.right;
-      value = Math.max(value, Math.min(outerCross(item, axis), width));
+    const own = outerCross(item, axis);
+    // two answers that are known without asking (SIG-973). An item that cannot be
+    // narrower than it is already is its own minimum, and what is taken below is never
+    // wider than it is. And a width declared in cells is the width a node reports
+    // whatever the room, so the item takes it narrow as it takes it wide and is held
+    // at the whole of it -- as for a percentage, which is not held at all, there is
+    // nothing to ask. Between them they are five held items in six on the fuzzer's trees
+    if (value < own && heldAtOwnCross(item, axis, containerAlign, true)) {
+      if (crossIsDeclared(item, axis)) {
+        value = own;
+      } else {
+        const narrow = measure(
+          item.node,
+          {
+            available: item.minCrossSize,
+            containing,
+            crossWidth: true,
+            definite,
+            height: availableHeight,
+          },
+          cache
+        );
+        const width =
+          clampSize(narrow.width, item.minCross, item.maxCross) +
+          item.margin.left +
+          item.margin.right;
+        value = Math.max(value, Math.min(own, width));
+      }
     }
     max = Math.max(max, value);
   }

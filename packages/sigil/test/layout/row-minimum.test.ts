@@ -509,11 +509,12 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       ]);
     });
 
-    it('should leave a row too many where the column is not stretched to the room it measured at', () => {
-      // the limit: the measure shares the lines at the room it was offered, and a parent
-      // that does not stretch the column places it at the width it asked for, where the
-      // lines fit and no text wraps -- so it is a row taller than its content, which
-      // holds the space and draws over nothing
+    it('should be as tall as its content where the column is not stretched to the room it measured at (SIG-988)', () => {
+      // a parent that does not stretch the column places it at the width it asked for,
+      // where the lines fit and no text wraps. This was a row too many while the measure
+      // shared the lines at the room it was offered; SIG-970's widerLayout() measures the
+      // column again at the width it reported, which is the width it is placed at, so the
+      // share is taken there and the column is as tall as what it draws
       const result = layoutTree(
         box(
           { 'align-items': 'flex-start', 'flex-direction': 'column' },
@@ -524,8 +525,8 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       );
 
       expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
-        [0, 4],
-        [4, 1],
+        [0, 3],
+        [3, 1],
       ]);
       expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([6, 1, 1, 6]);
       expect(tally(result, engine).collisions).toBe(0);
@@ -534,6 +535,62 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
 
   it('should leave the lines to a min-width: 0 of its own, which is how a column opts in to giving them up', () => {
     expect(within(wrapped(2, { 'min-width': '0' }), 6).lefts[0]).toEqual([0, 3]);
+  });
+});
+
+describe('what a wrapping column does not ask about its lines (SIG-973)', () => {
+  /** A strip of three one-column boxes that counts how often its children are read, which is how often it is measured. */
+  const counted = (declarations = {}, rigid = false) => {
+    const item = box(
+      { 'flex-direction': 'row', 'flex-shrink': '0', height: '8', ...declarations },
+      ...[0, 1, 2].map(() => box({ 'flex-shrink': rigid ? '0' : '1', height: '1', width: '1' }))
+    );
+    const children = item.children;
+    let reads = 0;
+    Object.defineProperty(item, 'children', {
+      get() {
+        reads++;
+        return children;
+      },
+    });
+    return { item, reads: () => reads };
+  };
+
+  /** Two lines of one strip each, and the strip that was counted. */
+  const lines = (counter: ReturnType<typeof counted>) => {
+    const column = box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '10' },
+      counter.item,
+      strip({ 'flex-shrink': '0', height: '8' })
+    );
+    return measureSubtree(column, 20);
+  };
+
+  it('should not ask an item that declares a width how narrow it goes, which is the width it declared', () => {
+    // six wide whatever the room, and a minimum of nothing: it is held at the six, which a
+    // measure at its minimum would only have said again
+    const declared = counted({ width: '6' });
+
+    expect(lines(declared)).toMatchObject({ minWidth: 9, width: 9 });
+    expect(declared.reads()).toBe(4);
+  });
+
+  it('should not ask an item that is already as narrow as it goes', () => {
+    // three boxes that cannot shrink: its minimum is the three it was measured at, and what
+    // could be asked is never wider than that
+    const rigid = counted({}, true);
+
+    expect(lines(rigid)).toMatchObject({ minWidth: 6, width: 6 });
+    expect(rigid.reads()).toBe(4);
+  });
+
+  it('should still ask an item whose width answers to the room', () => {
+    // boxes that can shrink make a strip that could be narrower than it is, and how much is
+    // a measure and not a guess: here it answers the three it was, so nothing is saved
+    const open = counted();
+
+    expect(lines(open)).toMatchObject({ minWidth: 6, width: 6 });
+    expect(open.reads()).toBe(6);
   });
 });
 
