@@ -1,0 +1,10 @@
+{
+  "name": "sigil-ink-opentui-comparison",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@opentui/core": "0.8.3",
+    "ink": "8.0.0",
+    "react": "19.3.1"
+  }
+}

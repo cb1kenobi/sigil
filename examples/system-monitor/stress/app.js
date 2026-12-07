@@ -41,11 +41,15 @@ export const stylesheet = `
 /**
  * The workload, and the one way to move it.
  *
- * @param {{ processes?: number, cores?: number, churn?: number, seed?: number, charts?: boolean, table?: boolean }} [opts] -
+ * @param {{ processes?: number, cores?: number, churn?: number, seed?: number, charts?: boolean, table?: boolean, strings?: readonly (readonly string[])[] }} [opts] -
  *   The machine's, which `machine.js` documents; `charts`: `false` leaves the
  *   four charts off the screen, so what is measured is the table alone (SIG-378),
- *   and `table`: `false` leaves the process table off, so what is measured is the
- *   charts alone (SIG-379).
+ *   `table`: `false` leaves the process table off, so what is measured is the
+ *   charts alone (SIG-379), and `strings` puts each chart's panel around a `text`
+ *   holding finished strings instead of a live chart (SIG-933): the four of them
+ *   for each reading, the first set for the mount and the next for each `step()`.
+ *   It is how the Ink and OpenTUI comparison hands sigil the strings it hands them,
+ *   so that the work in the frame is the same.
  * @returns {import('./measure.js').Workload & { readonly formatted: number }} `App`
  *   is the screen, which takes no props, as a root does, and `sheets` its
  *   stylesheet; `step()` takes the next reading and writes it to everything on
@@ -53,7 +57,12 @@ export const stylesheet = `
  *   change however many signals it writes. `formatted` counts the table's
  *   `format` calls so far.
  */
-export function createStress({ charts: withCharts = true, table: withTable = true, ...opts } = {}) {
+export function createStress({
+  charts: withCharts = true,
+  strings,
+  table: withTable = true,
+  ...opts
+} = {}) {
   const machine = createMachine(opts);
   const first = machine.step();
 
@@ -63,6 +72,9 @@ export function createStress({ charts: withCharts = true, table: withTable = tru
   const tx = new Series(HISTORY);
   const cores = new State(first.cores);
   const memory = new State(first.memory);
+  // the chart strings a reading, when the charts are text: which set is next
+  let reading = 0;
+  const texts = new State(strings?.[0] ?? []);
 
   const write = (snap) => {
     rows.set(snap.processes);
@@ -71,6 +83,13 @@ export function createStress({ charts: withCharts = true, table: withTable = tru
     tx.push(snap.net.tx);
     cores.set(snap.cores);
     memory.set(snap.memory);
+    if (strings) {
+      const next = strings[reading++];
+      if (!next) {
+        throw new Error('More readings than strings were given');
+      }
+      texts.set(next);
+    }
   };
   write(first);
 
@@ -85,6 +104,19 @@ export function createStress({ charts: withCharts = true, table: withTable = tru
 
   /** The four charts' panels, built when the screen has them. */
   const buildCharts = () => {
+    if (strings) {
+      // a string is drawn for the panel's inner width with no padding in it, which is
+      // the width a border alone leaves: one cell of padding each side wraps every row
+      const flush = { 'padding-left': 0, 'padding-right': 0 };
+      /** @param {number} i */
+      const chart = (i) => ui`<text>${() => texts.get()[i]}</text>`;
+      return ui`<box class="charts">
+        ${Panel({ ascii: false, class: 'chart-panel', props: flush, title: () => `cpu · ${cpu.get().at(-1)?.toFixed(0) ?? 0}%` }, chart(0))}
+        ${Panel({ ascii: false, class: 'chart-panel', props: flush, title: 'network' }, chart(1))}
+        ${Panel({ ascii: false, class: 'chart-panel', props: flush, title: () => `cores · ${cores.get().length}` }, chart(2))}
+        ${Panel({ ascii: false, class: 'chart-panel', props: flush, title: 'memory' }, chart(3))}
+      </box>`;
+    }
     const sparkline = Sparkline({
       ascii: false,
       data: cpu,
