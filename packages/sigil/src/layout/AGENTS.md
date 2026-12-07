@@ -910,7 +910,7 @@ the entry it belongs to.
   nine cells in a limit of two, still has its column held to one line, which is no narrower
   and is taller than `main` where the row's height comes from its content. A sibling that holds a wrapping
   column was not counted, as in a column, so two such containers in a row could each be offered
-  what the other leaves, which SIG-967 took (below). A wrapping row is not asked. And a holder that can **shrink** is
+  what the other leaves, which SIG-967 took (below). A wrapping row is not asked, and does not need to be (SIG-968, below). And a holder that can **shrink** is
   flexed in its container to the room its sibling leaves and measured again there, wrapped in
   lines wide enough to push the row, by the width counted after flexing (SIG-900), which
   neither bound sees: the limit holds a column before it flexes. That one is closed too
@@ -1062,6 +1062,34 @@ the entry it belongs to.
   its line: `holdOpen()` doing nothing fails the hold and the drawing, the placement not
   handed the limit fails the drawing, the `min-height` check left out fails the opt-in, and
   holding open without a limit fails the generic one.
+
+  **A wrapping row needs no limit, because an item that does not fit moves to the next
+  line (SIG-968).** The ticket asked what the row limit means where a row wraps, and the
+  answer is that it means nothing there, because it is the limit's own job already done.
+  The limit exists so that a holder that cannot be squeezed does not push a sibling past
+  the row's edge, in a row with nowhere else to put what does not fit. A wrapping row has
+  somewhere: `wrapIntoLines()` packs by each item's hypothetical size, which for a holder is
+  the width its column came to, so whatever shares a line with it fits the line, and what
+  does not fit starts the next one. That is CSS's answer as well -- an item is sized for
+  itself, and the line break is what yields -- and the holder is then measured at what it
+  needs and not at what its siblings leave, since which siblings share its line is what the
+  sizes decide and a limit would have to be known before them. Checked, not argued: over every
+  row width from six to fourteen, five heights, a sibling of every width to twelve, and a
+  container alone, in a pair and with a column that can shrink inside it, **no item that
+  shares a line with another is past the row's edge** (the test sweeps it, 1,620 layouts,
+  and a wrapping row packing one cell too many fails it); a broader sweep of 6,468 with
+  margins, a gap and a container one box down found none either.
+
+  What it costs is not nothing, and is CSS's: the sibling that moves down takes a line, and
+  in a row of a fixed height that line has none left, so `should move a sibling that does not
+  fit to the next line, which is the limit` has the sibling at `y: 6` in a row six tall,
+  where a row that does not wrap squeezes the container to two wide and keeps both on the
+  line. A wrapping row's author asked for lines, and a row that should keep a holder and a
+  rigid sibling together does not wrap. Applying the limit here was tried as the alternative
+  and fails the same two tests (it holds the container to the two the sibling leaves, which
+  is the answer for a row that cannot move it). Not a fixed point either way: a holder alone
+  on a line wider than the row is the row's overflow, which a limit would not change, and
+  is the container wider than its limit above.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no

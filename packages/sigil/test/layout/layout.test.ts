@@ -3877,3 +3877,72 @@ describe('holders that share a room (SIG-967)', () => {
     });
   });
 });
+
+describe('a wrapping row among holders (SIG-968)', () => {
+  const wrapping = { 'flex-direction': 'column', 'flex-wrap': 'wrap' } as const;
+  const words = (n = 5): LayoutNode[] => Array.from({ length: n }, (_, i) => text(`w${i}`));
+  const around = (): LayoutNode => box({ 'flex-shrink': '0' }, box(wrapping, ...words()));
+  const fixed = (): LayoutNode => box({ 'flex-shrink': '0', height: '4', width: '2' });
+  /** A container of a column, whose column wraps against the two rows its box leaves. */
+  const container = (): LayoutNode =>
+    box({ 'flex-direction': 'column', 'flex-shrink': '0' }, around(), fixed());
+  const rigid = (width: string): LayoutNode => box({ 'flex-shrink': '0', width });
+  const wrapRow = (...children: LayoutNode[]): LayoutNode =>
+    box({ 'flex-direction': 'row', 'flex-wrap': 'wrap' }, ...children);
+
+  it('should move a sibling that does not fit to the next line, which is the limit', () => {
+    // six wide for the three lines its column wraps into, and ten for the sibling, in a
+    // row of twelve. A row that does not wrap holds the container to the two the sibling
+    // leaves (SIG-946); here the sibling is what yields, on a line of its own, and the
+    // container is measured at what it needs
+    const result = layoutTree(wrapRow(container(), rigid('10')), { height: 6, width: 12 });
+    const [holder, sibling] = result.children;
+
+    expect(holder?.box).toMatchObject({ width: 6, x: 0, y: 0 });
+    expect(sibling?.box).toMatchObject({ width: 10, x: 0, y: 6 });
+  });
+
+  it('should keep two containers on one line where they fit, and break where they do not', () => {
+    const fits = layoutTree(wrapRow(container(), container()), { height: 6, width: 12 });
+    const breaks = layoutTree(wrapRow(container(), container()), { height: 6, width: 10 });
+
+    expect(fits.children.map((child) => child.box.y)).toEqual([0, 0]);
+    expect(breaks.children.map((child) => child.box.y)).toEqual([0, 6]);
+  });
+
+  it('should never put a sibling past the edge of a line it shares with a container', () => {
+    // every width of the row and of the sibling, over three shapes: a wrapping row packs
+    // by what each item asks for, so what shares a line fits it, and nothing needs a limit
+    const pushed: string[] = [];
+    for (let width = 6; width <= 14; width++) {
+      for (let height = 4; height <= 8; height++) {
+        for (let sibling = 1; sibling <= 12; sibling++) {
+          const shapes = {
+            alone: wrapRow(container(), rigid(String(sibling))),
+            pair: wrapRow(container(), container(), rigid(String(sibling))),
+            shrinks: wrapRow(
+              box({ 'flex-direction': 'column' }, box(wrapping, ...words()), fixed()),
+              rigid(String(sibling))
+            ),
+          };
+          for (const [name, tree] of Object.entries(shapes)) {
+            const lines = new Map<number, number[]>();
+            for (const child of layoutTree(tree, { height, width }).children) {
+              lines.set(child.box.y, [
+                ...(lines.get(child.box.y) ?? []),
+                child.box.x + child.box.width,
+              ]);
+            }
+            for (const ends of lines.values()) {
+              if (ends.length > 1 && Math.max(...ends) > width) {
+                pushed.push(`${name} ${width}x${height} beside ${sibling}`);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(pushed).toEqual([]);
+  });
+});

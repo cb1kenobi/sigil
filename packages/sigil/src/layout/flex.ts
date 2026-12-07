@@ -2296,7 +2296,9 @@ function reach(measured: Reached): number {
  *
  * What a sibling is counted at, which items are asked, and the one round are the
  * column's: its `minimumMain()`, a share of the room for an item that holds a wrapping
- * column (SIG-967), and no fixed point. A row that wraps is not asked, for the same reason.
+ * column (SIG-967), and no fixed point. A row that wraps is not asked, and needs no limit
+ * (SIG-968): an item that does not fit beside its siblings goes to the next line, which
+ * is where a row that does not wrap has nowhere to put it.
  *
  * @param items - The items, measured once.
  * @param axis - Which way the container runs, a row.
