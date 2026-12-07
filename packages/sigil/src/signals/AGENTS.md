@@ -343,11 +343,15 @@ the entry it belongs to.
         the end there and started again from a listener, where `begin()` ran with no call and
         took nothing; and one made before any call and started inside one, whose chain was made
         outside it and which took nothing at all. The listener's `start()` finds no call and
-        keeps the one the decrypt was made in, as a long-lived effect keeps its own; the
+        keeps the one it already has -- the one an earlier `start()` took, or failing that the one
+        the decrypt was made with, which is all a decrypt made inside an effect body a listener
+        re-ran has, since a promise chain made in the call keeps its async context and a re-run
+        body's does not -- as a long-lived effect keeps its own; the
         outside-made decrypt takes the one it is started in. The `??` is the whole rule, so
         a decrypt made in one call and started in another reports for the later one, which is
         what asking the running call would have said. It is read when the report is written, from
-        a variable, rather than per run: a `start()` while a run is still going moves it for that
+        a variable, rather than per run (the `??`, the `start()` line and the creation capture each have a
+        case that fails when that one alone is taken out): a `start()` while a run is still going moves it for that
         run too, which is the call the decrypt is being driven from and the same answer.
       - **The chain case needs two scopes of its own**, made in the call with `createEffects()`,
         since the default scope settles in `MAX_PASSES` and gives up as the drain case. A scope
@@ -359,7 +363,7 @@ the entry it belongs to.
         that throws there is a late error for `lateError()`.
       - **Every case disposes what it made, in an `afterEach` (SIG-936).** The default scope is
         shared by every case in the file, and a cycle left alive there was reported again by the
-        next case that wrote anything an effect of that scope watches -- the decrypt case's own
+        next case that flushed anything in that scope -- the decrypt case's own
         `go.set(true)` -- as a second line, which SIG-930 fixed for the cycling case with a loop at
         the end of it. That held for one helper and for a case that reached its last line. So a case
         says what it made, `own(stop)`, the moment it makes it, and `afterEach` stops all of it, last

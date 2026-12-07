@@ -556,8 +556,8 @@ describe('a decrypt whose screen fails, started where no call is running', () =>
    * A decrypt made in the call and run to the end there, then started again from a listener.
    *
    * Nothing runs in the call when the second run starts, and no effect body is running
-   * either, so what `start()` finds is nothing: the decrypt has to have kept the call it was
-   * made in. A decrypt made and started in one call, awaited or not, passes whether or not it
+   * either, so what `start()` finds is nothing: the decrypt has to have kept the call its
+   * first `start()` took (the `??`). A decrypt made and started in one call, awaited or not, passes whether or not it
    * does -- a promise reaction keeps the async context of the `.then()` that made it -- so
    * this is the shape that tells.
    */
@@ -610,6 +610,40 @@ describe('a decrypt whose screen fails, started where no call is running', () =>
     expect(stderr.join('')).toBe('Error in decrypt: pipe broke\n');
   });
 
+  /**
+   * A decrypt made inside an effect body a listener re-ran, and started by a later listener.
+   *
+   * The only shape the capture at `createDecrypt()` is for: made with `bodySlot` and no
+   * running call, and started with neither, so the creation is the one place the call is known.
+   */
+  async function remade(crashes: 'message' | 'stack') {
+    const emitter = new EventEmitter();
+    const screen = breakable();
+    await main({
+      argv: ['go'],
+      schema: app(() => {
+        const go = new State(false);
+        own(
+          effect(() => {
+            if (go.get()) {
+              const decrypt = spaced(screen.terminal);
+              emitter.on('later', () => {
+                decrypt.start();
+                screen.fail();
+              });
+            }
+          })
+        );
+        emitter.on('data', () => go.set(true));
+      }, crashes),
+    });
+    emitter.emit('data');
+    await settle();
+    emitter.emit('later');
+    await settle();
+    await tick(3);
+  }
+
   it('should keep the call it was made in when a listener starts it again', async () => {
     await restarted('message');
 
@@ -618,6 +652,18 @@ describe('a decrypt whose screen fails, started where no call is running', () =>
 
   it('should print the whole message of a restart where the call said stack', async () => {
     await restarted('stack');
+
+    expect(stderr.join('')).toBe('Error in decrypt: pipe broke\n');
+  });
+
+  it('should keep the call an effect body made it in, when a later listener starts it', async () => {
+    await remade('message');
+
+    expect(stderr.join('')).toBe(GENERIC);
+  });
+
+  it('should print the whole message of that one where the call said stack', async () => {
+    await remade('stack');
 
     expect(stderr.join('')).toBe('Error in decrypt: pipe broke\n');
   });
