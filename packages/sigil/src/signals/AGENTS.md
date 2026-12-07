@@ -397,6 +397,35 @@ the entry it belongs to.
         listeners feed are what `own()` takes. Sabotaged each way: a stop that writes to
         `stderr`, an effect made with no `own()`, and a prompt never answered, which each fail
         the case that made them and no other.
+  - **Every path SIG-918 gave a slot is also built, and what a built case cannot reach
+    (SIG-935).** `crashes-build.test.ts` runs a real built app and a source run of each, and
+    the unit cases of SIG-918 and SIG-930 are now there for the decrypt (`effect-decrypt`), the chain of flushes
+    (`effect-chain`), the line prompt (`effect-prompt`), the raw prompt (`effect-prompt-raw`),
+    the input router (`effect-input`) and the renderer's frame fallback (`effect-frame`), each a
+    command in `test/fixtures/crash-app/commands/`. Each is made in the command and driven from
+    the emitter `index.ts` made before `main()` opened its slot, which is what a stdin listener
+    is -- the same rule `effect-listener` follows. The five that need a terminal share
+    `fake-terminal.js`, **beside** `commands/` and not in it, since a module in `commands/` is a
+    route. It is `createTerminal()` over a `PassThrough` stdin and a stdout object whose `write`
+    can be made to throw: the only way a built app can have a screen that fails on cue, since a
+    spawned process has `stdio: ['ignore', 'pipe', 'pipe']` and so no TTY to give a renderer.
+    Sabotaged one at a time, by replacing the capture with `undefined` in `src`, rebuilding and
+    running the file: `render()`, `createInput()`, `run()`, `runLine()`, a decrypt's `begin()`
+    and the `MAX_CHAIN` diagnostic's `lastSlot` each fail their own built case and no other.
+    (Replacing the effect's own `slotOf.get()` instead fails five, the cases where an effect
+    or a scope reports from a listener.)
+    - **The frame case holds the process open itself.** The frame timer is `unref()`ed (a real
+      app is kept alive by its stdin, not by what draws for it), so a command whose only pending
+      work is a frame lets the process exit before the frame is written, and the case prints
+      nothing. It holds an interval and clears it half a second after the listener's write.
+    - **The decrypt has one shape built, the one that already worked**: started inside an
+      effect body a listener re-ran, where `captureSlot()` is `bodySlot`. The shapes a
+      decrypt taking its `crashes` at `start()` adds join it once they land.
+    - **Not built, and why.** The variants of a path that share its one capture -- an input
+      router's `onEnd` handler, a layout or a teardown that throws -- stay unit cases: a built
+      case for each would prove the same `captureSlot()` again. `runApp()` itself is not driven,
+      because it refuses without a terminal and the spawn helper gives none; its fallbacks are
+      the renderer's and the router's, which are built here over a terminal of the case's own.
   - **A wrapper that calls the previous handler later keeps it too (SIG-931).** SIG-918's
     `delivering` covers a call made while the handler runs, and a wrapper that keeps
     `previous` and calls it from a timer, a promise or a listener is past that: the

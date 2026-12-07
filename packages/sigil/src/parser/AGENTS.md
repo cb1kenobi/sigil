@@ -1818,7 +1818,7 @@ after the signals' and the renderer's, and a section each at the end of
   SIG-909's check, and none of its entries is a hook -- every hook is one
   function, so an array is never what an author meant and `hooks: []` was
   ignored as `hooks: 5` had been. The refusal is the same sentence, `Expected
-  command hooks to be an object of hook names and callbacks`, and the schema's
+  command hooks to be an object of hook names and callbacks` ("a plain object" since SIG-950), and the schema's
   own check in `parse()` takes the array too: it had the same hole, since
   `Object.entries([])` has nothing to refuse. A **non-empty** array is refused
   alike, which is the shape a leftover list from before hooks were one function
@@ -1831,6 +1831,54 @@ after the signals' and the renderer's, and a section each at the end of
   or `false`, as the other five hooks' are -- only `undefined` is "not declared") where the
   schema is built and not with a bare `hook is not a function` the first time a
   subcommand loads. See `test/parser/diagnostics.test.ts`.
+- **`hooks` is a plain object or it is refused, and the three wrappers hand an
+  invalid one on untouched (SIG-949, SIG-950).** Two holes in SIG-909's and
+  SIG-916's check, one definition closing both: `refusedHooks()` in
+  `src/util/refused-hooks.ts`, asked by `parse()` for the schema, by
+  `initCommand()` for a command, and by the three places that wrap a schema
+  before `parse()` sees it. A falsy `hooks` is let through, as it always was.
+  - **The wrappers (SIG-949).** `wrap()` behind `runCommand()`,
+    `withReplCommands()` and the REPL's value capture each copied the hooks with
+    `{ ...hooks }`, and a spread turns `5` and `[]` into `{}`, so the bad value was
+    gone before the check ran: a test through `runCommand()` passed on a schema
+    `main()` refuses, and the REPL took it too. Each now returns the schema as it
+    found it when `refusedHooks()` says so, so one schema gets one answer however
+    it is run. `wrap()` does the same for an `afterParse` or `beforeError` that is
+    not a function, which it replaces and would otherwise have hidden or called.
+    The cost is on `runCommand()`: with no hook of the wrap's to report through,
+    `error` and `state` are `undefined` for such a run and `err` and `code` carry
+    the refusal -- the refusal is what the test is asked to notice, and reading it
+    from stderr is the way a user sees it too. `RanCommand.error` and
+    `docs/testing.md` say so. `withReplCommands()` hands the schema on for
+    `parse()` to refuse, but a REPL opens by building the root through
+    `initCommand()`, so the sentence there is the command's (`Expected command
+    hooks...`) for what is the schema's `hooks`; `main()` says `Expected hooks...`
+    for the same schema.
+  - **Plain, and refused otherwise (SIG-950).** A hook is read by name, which
+    walks the prototype chain, while the copy `initCommand()` and `parse()` keep is
+    `{ ...hooks }` and holds own properties only. So a hook declared on a
+    prototype -- a class instance's method, `Object.create({ afterRun })` -- passed
+    the check and, **on a command**, never ran, and `new Map()` was accepted as no
+    hooks at all. **On the schema it did run**: the schema's hooks are read by name
+    off the caller's own object and are never copied, so refusing one there is a
+    behaviour change for a shape that worked, taken so that one declaration means
+    one thing on a command and on the schema. Nothing in the repository declared
+    one (searched).
+    **Decided: refuse**, rather than copy what the check read. Plain is a prototype
+    of `Object.prototype` or none, so `{}`, a null-prototype object and a frozen
+    one are accepted and a `Map`, a class instance and `Object.create(proto)` are
+    not. Copying what was read would have made `this` inside an inherited hook a
+    question (the copy is not the instance) and pulled every inherited property of
+    every instance into the command, to serve a shape nothing in the repository
+    declares and `Schema.hooks` is not typed to take -- and "every hook is one
+    function" says a hook is declared, not inherited. The message says "a plain
+    object" so the refusal names the rule. `Object.prototype` is this realm's, so
+    an object made in another one, in a `vm` context, is refused; no caller
+    declares hooks that way and a looser test would accept
+    `Object.create(Object.create(null))` and its inherited hooks. See
+    `test/parser/diagnostics.test.ts`, `test/testing/command.test.ts`,
+    `test/command-line.test.ts`, `test/components/command-line.test.ts` and
+    `test/components/command-repl.test.ts`.
 - **What SIG-903 left, coded by SIG-908.** Three codes are new and the rest reuse
   one. `SIGIL_OUTPUT_NO_DATA` is a command that declares `format` and returned
   nothing, `SIGIL_OUTPUT_LOSSY` is the built-in `json` refusing a value it would
@@ -1856,10 +1904,19 @@ after the signals' and the renderer's, and a section each at the end of
   `SIGIL_COMMANDS_MANIFEST_INVALID` -- a reader looking for "a commands.json that
   was malformed" finds it. The sentence is kept whole, as a plain `Error`, with
   the `CLIError` as the `cause`; a file that cannot be read at all passes
-  through as the system error it is. The sentence comes from `__` and so is
-  translated in an app that ships a catalog with it, which is the one place this
-  differs from the English-only rule above; it is not worth a second spelling of
-  the message.
+  through as the system error it is. The sentence is English whatever catalog is
+  active (SIG-917): `parseJsonc()` builds it with `__`, which SIG-908 left
+  translated in an app that ships a catalog, which the English-only rule above
+  does not allow -- the message goes to the app's author, and the config stores, where the same sentence is for the person whose
+  file it is, keep it translated. It is one parse and one set of sentences:
+  `readRouteManifest()` runs it inside `inEnglish()` from `src/i18n`, rather
+  than a second spelling of each message or a parameter threaded through the
+  scanner. Both the scanner's sentences (`Unterminated string in ...`) and the
+  `Failed to parse ...` frame are covered, and the `cause` is English too.
+  `sigil check` and `sigil build` read the file through the same function, so
+  they print the same sentence. `SIGIL_DEFAULT_INVALID` had the same defect,
+  its `transformValue()` sentence built with `__`, and is wrapped the same way in
+  `coerceDefault()`. See `test/parser/diagnostics.test.ts`.
 - **`Schema.updateCheck` stays uncoded, and that is a decision (SIG-908).** What
   validates it is `check()` and the checkers' own argument checks -- library
   functions answering their caller, which the line "Three kinds of failure" draws as

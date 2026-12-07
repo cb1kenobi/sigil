@@ -55,6 +55,7 @@ import {
 } from '../types.js';
 import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
+import { refusedHooks } from '../util/refused-hooks.js';
 import { topicSeparator } from '../util/topic.js';
 import {
   type CompletionOption,
@@ -747,6 +748,11 @@ export interface ReplSession {
  * @returns The copy.
  */
 export function withReplCommands(schema: Schema, session: ReplSession): Schema {
+  // an invalid `hooks` is left for `parse()` to refuse, in its words: a spread
+  // turns `5` and `[]` into `{}` (SIG-949)
+  if (refusedHooks(schema.hooks)) {
+    return schema;
+  }
   const own = schema.hooks?.beforeParse;
   if (own !== undefined && typeof own !== 'function') {
     return schema;

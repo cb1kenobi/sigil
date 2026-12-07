@@ -65,6 +65,7 @@ import { realPathOf } from '@ttylabs/sigil/config';
 // not the same rule as escaping a value for a message
 import { CLIError, escapeControls as escapeValue } from '@ttylabs/sigil/error-handler';
 import { byCodeUnit, escapeRegExp } from '@ttylabs/sigil/reference';
+import { COMPONENT_NAMES } from '@ttylabs/sigil/renderer';
 import type { BakedUpdateConfig } from '@ttylabs/sigil/updates';
 import { isSgr } from '@ttylabs/sigil/wrap';
 import { createHash } from 'node:crypto';
@@ -873,7 +874,11 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
         dir: out,
         entryFileNames: entryFile,
         format: cjs ? 'cjs' : 'esm',
-        minify: true,
+        // the framework's components keep their names, so that an owner path on
+        // a coded error says `<For>` and not what the minifier called it
+        // (SIG-940). See `COMPONENT_NAMES` for what it costs and why not
+        // `keepNames`; an app's own components are its own and are minified
+        minify: { mangle: { reserved: [...COMPONENT_NAMES] } },
         // the first thing anybody debugging a built app wants, and nothing to
         // whoever never opens one -- but several times the size of the code it
         // describes, and a package publishing its `dist` publishes it too

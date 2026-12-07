@@ -579,3 +579,37 @@ describe('runCommand() and the app the caller handed it', () => {
     expect(schema.hooks).toBeUndefined();
   });
 });
+
+describe('runCommand() and a schema whose hooks main() refuses (SIG-949)', () => {
+  it('should refuse `hooks: 5` and `hooks: []`, as main() does, rather than copy them into {}', async () => {
+    for (const hooks of [5, [], [() => {}], new Map()]) {
+      const ran = await runCommand({ argv: [], schema: app({}, { hooks }) });
+
+      expect(ran.out, 'the command ran over a schema main() refuses').toBe('');
+      expect(ran.err).toContain('SIGIL_DECLARATION_TYPE');
+      expect(ran.err).toContain('Expected hooks to be a plain object');
+      expect(ran.code).toBe(1);
+      process.exitCode = undefined;
+    }
+  });
+
+  it('should leave a caller hook that is not a function for parse() to refuse', async () => {
+    for (const hooks of [{ afterParse: 'nope' }, { beforeError: 5 }]) {
+      const ran = await runCommand({ argv: [], schema: app({}, { hooks }) });
+
+      expect(ran.out).toBe('');
+      expect(ran.err).toContain('hook to be a function');
+      process.exitCode = undefined;
+    }
+  });
+
+  it('should still wrap a null, empty or null-prototype `hooks`', async () => {
+    const nullProto = Object.assign(Object.create(null), { afterParse: () => undefined });
+    for (const hooks of [null, undefined, false, {}, nullProto, Object.freeze({})]) {
+      const ran = await runCommand({ argv: ['x'], schema: app({}, { hooks }) });
+
+      expect(ran.out).toBe('hello x\n');
+      expect(ran.state?.argv.who).toBe('x');
+    }
+  });
+});

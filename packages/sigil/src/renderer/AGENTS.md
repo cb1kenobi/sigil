@@ -2383,6 +2383,68 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   sigil writes the fewest bytes of the four, which is the cost this file's frame
   pacing was written to keep down.
 
+  **The install is a lockfile and the frames are alike (SIG-932, SIG-933).** The scripts and
+  the install are files now, in `docs/ink-opentui/`, which is not a workspace member and is
+  copied out and installed there with `npm ci`: its `package-lock.json` pins the whole tree
+  by hash, where the install line above pinned three packages and left Ink's dependencies
+  to drift, as `@alcalzone/ansi-tokenize` did. It is a lockfile rather than
+  `npm install --before=<date>` because a date resolves from the registry's publish times
+  on the day and a lockfile names each tarball by its hash. A fresh install today gives the
+  tree SIG-927 ran on (tokenizer 0.3.2), which is not SIG-290's (0.3.1). The frame is alike
+  from both sides. sigil is handed the strings Ink and OpenTUI are handed
+  (`createStress({ strings })`, four text panels with no padding), because they have no chart
+  to give a live frame of their own; and Ink and OpenTUI sort a thousand rows in the frame
+  (`sortRows()`), because sigil's `DataTable` does and theirs had been sorted by the feed
+  outside the timer. The three screens were printed and compared: the first rows are the
+  same ids, in the same order, and the chart panels are the same text. Two defects the
+  comparison had were found that way and are fixed: sigil's strings wrapped in a padded
+  `Panel`, and Ink laid out 41 rows in a panel with room for 40 and lost one from the middle.
+  Not alike, and not meant to be: sigil's table is a component (a sort indicator, a
+  selection column and a scrollbar), where the others write rows by hand because neither
+  ships one; Ink's strings are coloured and sigil's bytes are not comparable; and each
+  framework's frame ends where it ends.
+
+  Twenty-two rounds in four sets, the load average at the start of each between 6 and 83, so
+  the times are ranges and the allocation and the bytes are the figures to trust. Paired
+  within a round, over the twenty rounds that leave out the two where sigil's own frame
+  tripled:
+
+  | with the same work in the frame | frame p50                             | allocated        | bytes a frame |
+  | ------------------------------- | ------------------------------------- | ---------------- | ------------- |
+  | sigil, the strings              | 2.5 to 4.7 ms (2.5 to 3.1 when quiet) | 6.2 to 6.3 MiB   | 3.5 KiB       |
+  | Ink, development build          | 1.9 to 2.7 times sigil's, median 2.2  | 10.0 to 10.1 MiB | 15,955 B      |
+  | Ink, production build           | about 1.4 times sigil's (set D)       | 8.4 to 8.5 MiB   | 15,955 B      |
+  | Ink, development, incremental   | 2.4 to 5.1 times sigil's, median 3.0  | 15.3 to 15.4 MiB | 11,266 B      |
+  | Ink, production, incremental    | about 2.1 times sigil's (set D)       | 13.7 MiB         | 11,266 B      |
+  | OpenTUI, test renderer          | 1.0 to 4.4 times faster, median 2.8   | 0.4 to 0.5 MiB   | (no output)   |
+  | OpenTUI, CLI renderer           | 1.0 to 3.7 times faster, median 1.9   | 0.4 to 0.6 MiB   | 16,376 B      |
+
+  **Ink's React is the development build whenever `NODE_ENV` is unset, which every figure
+  here and since SIG-290 has been, and it is the one input the lockfile does not pin.** It is
+  about a third of Ink's frame (5.4 to 6.3 ms against 3.5 to 4.4 on the same readings, and
+  10.0 MiB against 8.5), so `run.sh` clears it for the runs that have always been quoted and
+  runs Ink again with `production`, and a comparison that says what sigil costs against Ink as
+  an app would run it says 1.4 times and not 2.2. The OpenTUI rows are wide because its frame
+  is a millisecond and a neighbour moves it, and its CLI renderer's p50 comes in two sizes
+  from run to run (about 1.0 to 1.4 ms and 1.7 to 2.2). The allocation column is V8's heap
+  only: what OpenTUI's native side allocates is not in it, and reading the counter costs
+  about 0.1 MiB, a quarter of OpenTUI's figure, so the gap below is understated.
+
+  So **when the work is the same, sigil's frame is about 2.2 times faster than Ink's
+  development build and 1.4 times faster than its production one (3.0 and 2.1 for
+  incremental), about 2.8 times slower than OpenTUI's test renderer and about 1.9 times
+  slower than its CLI renderer**, allocates 62 to 74% of Ink's and twelve to sixteen times
+  OpenTUI's, and writes a fifth of the bytes. SIG-927's 4.3 to 4.7 times was about 1.3 of
+  live charts, about 1.1 of a sort OpenTUI had not been paying for (0.11 ms of its 0.9), and
+  about 3 of the frameworks and the machine's drift between days; so the claim in the
+  paragraph above that sigil's components are faster than Ink's holds, and the one that they
+  match OpenTUI does not, in either form. The live charts are 1.2 to 1.5 times the frame
+  with the strings, 8.0 MiB against 6.2. Where the 6.2 goes is the open question: four text
+  panels of changing strings are 1.2 ms and 2.2 to 2.3 MiB, and the table is 1.6 ms and 4.9
+  to 5.3 MiB (the parts sum to more than the whole, which was not looked into), against
+  OpenTUI's whole frame at 0.9 ms and 0.4 MiB. The rounds, the split and the checks are in
+  the history file's last section.
+
 - **What the measurement found.** One fix was small and clearly correct, so it
   was made. The rest are tickets.
   - **Every border cell was split by `Intl.Segmenter`.** `paintBorder()` paints
@@ -2642,28 +2704,30 @@ looks like a choice and is a constraint.
   callback starts.
 - **The framework's own components keep their names in the package that ships.**
   The build minifies, so `For` in `dist/` was `<B>` and `Show` `<R>` in a path.
-  `tsdown.config.ts` passes every capitalized exported function in `src/` -- thirty-one
-  today, `Show`, `For`, `Loading`, the components that take props, and `Fragment`,
-  which is never called -- as `mangle.reserved`: a binding that already carries a
-  reserved name keeps it, so `.name` is what the source says, and nothing else in
-  the bundle is touched. The list is read off `src/`, not written beside it, so a
-  component added tomorrow is reserved the day it is exported.
+  `tsdown.config.ts` passes `COMPONENT_NAMES` -- every capitalized exported function in
+  `src/`, thirty-one today, `Show`, `For`, `Loading`, the components that take props, and
+  `Fragment`, which is never called -- as `mangle.reserved`: a binding that already
+  carries a reserved name keeps it, so `.name` is what the source says, and nothing
+  else in the bundle is touched. The list is `src/renderer/component-names.ts`,
+  written out because a published package has no `src/` to scan and the toolchain
+  has to read it (SIG-940), and `test/component-names.test.ts` holds it to the
+  source both ways, so a component added tomorrow fails there until it joins.
   `keepNames: true` was measured first and refused: it names every function in
   the bundle and cost **+10.1% on `renderer`** (196,936 to 216,923 B by
   `staticGraph()`), **+10.3% on `template`**, +13.7% on the root entry, +16.5% on
   `signals`, +9.4% on `element` and a median of +9.2% over the 130 entries, up to
   +142% on the smallest. Reserving the thirty-one cost at most **+0.06%** on any entry
   (`components` 796,499 to 796,973 B) and nothing on `signals`, `element` and the
-  root; `renderer` is +7 B. **That holds for the package as it ships and not for an
+  root; `renderer` is +7 B. **That held for the package as it ships and not for an
   app `sigil build` made**: the toolchain bundles `@ttylabs/sigil` into the app and
-  minifies the lot (`minify: true` in `packages/cli/src/build/bundle.ts`, no
-  `reserved`), so a built app's path reads `in <tt> > <cn> > <et> > effect` for
-  `Screen`, `For` and `Item` (review round 1, measured by building one). Left, on
-  purpose: a built app prints a crash as one generic line (SIG-602), so the path is
-  read from source and from tests, where names are kept; reserving the list in the
-  toolchain would need it published from here, and reserving an app's own names is
-  the app's bundler's to decide. Names an app wrote are its own and are as written
-  where its bundler keeps them. `test/dist-component-names.test.ts` imports the
+  minifies the lot, so a built app's path read `in <tt> > <cn> > <et> > effect` for
+  `Screen`, `For` and `Item` (review round 1, measured by building one). SIG-940
+  fixed it: `COMPONENT_NAMES` is exported from `@ttylabs/sigil/renderer` and
+  `bundle.ts` passes it as `minify.mangle.reserved`, which cost 67 to 150 B
+  (under 0.03%) on four examples and nothing on one that uses no component. Names an
+  app wrote are its own and are as written where its bundler keeps them, which
+  `sigil build` does not -- and whether it should is recorded under "The build
+  keeps the framework's component names" in `packages/cli/AGENTS.md` (SIG-941). `test/dist-component-names.test.ts` imports the
   built entries, asks every component the source declares for its name, and
   builds an owner path through the built `For`; sabotaged with an empty
   `reserved`, both fail (`Badge is "h"`, and `<For>` not found in the path).

@@ -957,4 +957,66 @@ describe('a help hook asking for its own render', () => {
     await resolveHelp(state);
     await expect(attempt).resolves.toBe('ok');
   });
+
+  // SIG-951: the limit is recorded rather than closed, and these two are why. A
+  // re-entry that loses the async context cannot be told from an honest render
+  // by anything the guard can see, so what is pinned is that neither is refused:
+  // a cap on hooks in flight would refuse the second below at its own number
+  it('should not see a re-entry through a boundary that loses the async context', async () => {
+    // a timer made here, outside the hook: what it runs inherits no frame
+    const queue: (() => void)[] = [];
+    const drain = setInterval(() => queue.shift()?.(), 1);
+    const flight = { hops: 0, most: 0, now: 0 };
+    try {
+      const state = await parse({
+        argv: ['build', '--help'],
+        schema: {
+          completion: false,
+          schema: false,
+          quiet: false,
+          help: false,
+          commands: {
+            build: {
+              hooks: {
+                help: async ({ state }) => {
+                  flight.most = Math.max(flight.most, ++flight.now);
+                  try {
+                    if (++flight.hops < 6) {
+                      await new Promise<void>((resolve, reject) =>
+                        queue.push(() => resolveHelp(state).then(() => resolve(), reject))
+                      );
+                    }
+                  } finally {
+                    flight.now--;
+                  }
+                },
+              },
+            },
+          },
+        },
+      });
+      await expect(resolveHelp(state)).resolves.toContain('Usage:');
+    } finally {
+      clearInterval(drain);
+    }
+    // every hop rendered, and every one was still in flight while the next ran,
+    // which is also what an honest burst of renders looks like
+    expect(flight).toEqual({ hops: 6, most: 6, now: 0 });
+  });
+
+  it('should render a hundred of the same command at once', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const calls = { count: 0 };
+    const state = await gated(gate, calls);
+
+    const renders = Array.from({ length: 100 }, () => resolveHelp(state, { width: 72 }));
+    open();
+
+    const all = await Promise.all(renders);
+    expect(calls.count).toBe(100);
+    expect(new Set(all).size).toBe(1);
+  });
 });
