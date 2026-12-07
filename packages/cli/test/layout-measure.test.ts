@@ -131,6 +131,110 @@ describe('the layout measure script (SIG-910)', () => {
     expect(ran.stdout).toMatch(/leaf cells fell in 0 layouts and rose in 0$/m);
   });
 
+  describe('per size (SIG-976)', () => {
+    /** The rows of the `by size` table, by the name of the size, as the figures printed. */
+    function table(stdout: string): Map<string, number[]> {
+      const rows = new Map<string, number[]>();
+      const section = stdout.slice(stdout.indexOf('\nby size'));
+      for (const line of section.split('\n')) {
+        const match = /^\s+(\d+x\d+|all)((?:\s+[-+]?[\d,]+)+)\s*$/.exec(line);
+        if (match !== null) {
+          rows.set(
+            match[1],
+            match[2]
+              .trim()
+              .split(/\s+/)
+              .map((n) => Number(n.replaceAll(',', '')))
+          );
+        }
+      }
+      return rows;
+    }
+    // the columns, in the order the table prints them
+    const [LAYOUTS, BETTER, WORSE, FEWER, MORE, NET, LEAF] = [0, 1, 2, 3, 4, 5, 6];
+    const sizes = ['0x0', '1x1', '3x2', '7x4', '13x6', '40x12', '80x24'];
+
+    // the stacked checkout as the base is every layout better, and as the head every one worse,
+    // so that the worse-side columns hold figures in one run and the better-side in the other
+    it.each([
+      ['better', (a: string, b: string) => [a, b]],
+      ['worse', (a: string, b: string) => [b, a]],
+    ] as const)(
+      'should break the sweep down by size, and the total row should be the lines above it (%s)',
+      async (_, order) => {
+        const [base, head] = order(stacked(), root);
+        const ran = await run(script, root, [base, head, ...small]);
+        const rows = table(ran.stdout);
+        const all = rows.get('all')!;
+
+        expect(ran.code).toBe(0);
+        expect([...rows.keys()]).toEqual([...sizes, 'all']);
+        // the rows add up to the total row...
+        for (const column of [LAYOUTS, BETTER, WORSE, FEWER, MORE, NET, LEAF]) {
+          const sum = sizes.reduce((total, size) => total + rows.get(size)![column], 0);
+          expect(sum, `column ${column}`).toBe(all[column]);
+        }
+        // ...and the total row is each of the lines the report had before it, which the rows were
+        // not summed into: adding up alone is what a wrong figure in every row also does
+        const number = (pattern: RegExp) => {
+          const match = pattern.exec(ran.stdout);
+          expect(match, `${pattern} in\n${ran.stdout}`).not.toBeNull();
+          return Number(match!.slice(1).join('').replaceAll(',', ''));
+        };
+        expect(all[LAYOUTS]).toBe(number(/^ {2}differ\s+[\d,]+\s+of ([\d,]+)$/m));
+        expect(all[BETTER]).toBe(figure(ran.stdout, 'better'));
+        expect(all[WORSE]).toBe(figure(ran.stdout, 'worse'));
+        expect(all[FEWER]).toBe(number(/^ {2}better\s+[\d,]+\s+([\d,]+) cells fewer$/m));
+        expect(all[MORE]).toBe(number(/^ {2}worse\s+[\d,]+\s+([\d,]+) cells more$/m));
+        expect(all[NET]).toBe(number(/\(net (-?[\d,]+) cells\)$/m));
+        expect(all[LEAF]).toBe(number(/\(([+-]?[\d,]+) cells of leaf\)$/m));
+        expect(all[BETTER] + all[WORSE]).toBe(figure(ran.stdout, 'differ'));
+        expect(all[_ === 'better' ? BETTER : WORSE]).toBeGreaterThan(0);
+        expect(rows.get('80x24')![_ === 'better' ? BETTER : WORSE]).toBeGreaterThan(0);
+      }
+    );
+
+    it('should measure one size alone, to the figures its row has in the whole sweep', async () => {
+      const whole = await run(script, root, [stacked(), root, ...small]);
+      const one = await run(script, root, [stacked(), root, ...small, '--size', '80x24']);
+      const row = table(one.stdout);
+
+      expect(one.code).toBe(0);
+      expect([...row.keys()]).toEqual(['80x24']);
+      expect(row.get('80x24')).toEqual(table(whole.stdout).get('80x24'));
+      expect(one.stdout).toMatch(/^40 layouts: 2 seeds, 20 trees, 1 size, 80x24$/m);
+      expect(figure(one.stdout, 'better')).toBe(row.get('80x24')![BETTER]);
+      expect(figure(one.stdout, 'differ')).toBe(
+        row.get('80x24')![BETTER] + row.get('80x24')![WORSE]
+      );
+    });
+
+    it('should measure a size the corpus does not have, and say it is not one', async () => {
+      const ran = await run(script, root, [stacked(), root, ...small, '--size=120x40']);
+
+      expect(ran.code).toBe(0);
+      expect(ran.stdout).toMatch(
+        /^40 layouts: .*, 1 size, 120x40, which is not one of the corpus's$/m
+      );
+      expect(table(ran.stdout).get('120x40')![BETTER]).toBeGreaterThan(0);
+    });
+
+    it('should print the cut-down layouts of the one size it was asked about', async () => {
+      const ran = await run(script, root, [
+        root,
+        stacked(),
+        ...small,
+        '--size',
+        '13x6',
+        '--show',
+        '1',
+      ]);
+
+      expect(ran.code).toBe(0);
+      expect(ran.stdout).toMatch(/^seed \d+, at 13x6: \d+ -> \d+ cells$/m);
+    });
+  });
+
   it('should refuse what it cannot read, with one line and a failing exit', async () => {
     const ran = await run(script, root, []);
 

@@ -900,19 +900,81 @@ the entry it belongs to.
   with nothing placed differently. Why the ratio is lower than the row's was not isolated;
   the limit below is one candidate.
 
-  **The limit: a text is measured at its minimum and placed at the room.** `narrowestLine()`
+  **The limit: a text is measured at its minimum and placed at the room, until SIG-971
+  gave each line a share.** `narrowestLine()`
   asks an item for its width at the least room it has, and the placement
-  (`makeItem()`) measures every item at the column's whole inner width, so two texts that
-  wrap to the room are each three wide where the minimum counted a line of two words
+  (`makeItem()`) measured every item at the column's whole inner width, so two texts that
+  wrap to the room were each three wide where the minimum counted a line of two words
   as one: `a b cc` twice, in a column of height one beside a three-wide box in a row seven
-  wide, has `minWidth` 4 and is placed four wide with its lines three and three, two
-  cells drawn over the box. It is the same on the base, so this entry did not cause it
-  and does not close it; it is `MeasureAt.containing`'s limit again, for anything whose
-  width answers to the room. Pinned as a limit by `should still draw a text line over its
-  neighbour at the minimum`. Pinned by `a wrapping column of stretched
+  wide, has `minWidth` 4 and was placed four wide with its lines three and three, two
+  cells drawn over the box. It was the same on the base, so this entry did not cause it;
+  it is `MeasureAt.containing`'s limit again, for anything whose width answers to the
+  room, and the next entry closes it. Pinned by `a wrapping column of stretched
   children (SIG-959)` in `test/layout/row-minimum.test.ts`, sabotaged by holding at
   `outerCross()` (fails the text) and by restoring `outerMinCross` (fails three), and
   holding a percentage too (`heldAtOwnCross()` as `true`) fails the percentage test.
+
+  **The lines of a wrapping column are each given a share of the width, so a text wraps to
+  the width it was counted at (SIG-971).** `shareCross()` runs in `layoutChildren()` for a
+  column of several lines, after every line has its width and before they are placed. Where
+  the lines and the gaps between them are wider than the content box, what is over is taken
+  back from the lines in proportion to what each can give up -- its width less
+  `narrowestLine()`, the function the minimum counts it with, so the two cannot disagree
+  about a line -- and never below that, through `distributeCells()`. A line that cannot
+  give any is left alone and the column overflows, as it did. Every item wider than its
+  line's new share is measured again at it (`a b cc` twice, in the room of four, is two
+  wide and two wide, where it was three and three), and a text that is taller for being
+  narrower is as tall as it now is: its box is no shorter than the rows it needs, and no
+  taller than its own `max-height`, where flexing had not already given it them (a grown
+  text or a basis can hold them, and adding the difference on top of that was the first
+  version's defect, which the first review found). That is the
+  choice the sweep disagrees with and is recorded as one below. Three things keep it from
+  being worse than what it replaces. A declared width, a percentage included, is a floor
+  for its line: the minimum leaves a percentage to follow the column down and here the
+  column is not going down, so squeezing the line under a `width: 100%` item drew the
+  next line over it (the fuzzer found it in the first version, and no longer does
+  with the rule below in, so the unit test is what pins it). An item that comes
+  out wider at the narrower room keeps the width it had, because a width is not always
+  smaller for being offered less, and the line is as wide as its widest item afterwards.
+  And nothing happens where the lines fit, which is nearly every column: the cost is a
+  sum over the lines' widths.
+
+  **What it moved (SIG-971).** Against the base (`4c0c7596`) over the same 140,000
+  layouts by the shared measure: **2,758 differ, 1,634 better (14,301 cells fewer) and
+  1,124 worse (7,170 more), collisions 436,857 to 429,726 (net 7,131 cells)**, 1.5 to 1
+  by layout and 2.0 to 1 by cell. The leaf cells fell by 346,250 (1.5%), which is what
+  narrower lines are, not content lost. The layout time was +3.1% over the sweep (+1.8% in the first version), which
+  is noise by the entry above's own reading of the corpus, and the allocation check
+  (`stress-allocation.mjs`, node 26.14.0, 21 rounds) said no change beyond 40 KB for the
+  stress workload (+60 KB median, 16 of 21 rounds on its side: under the 19 needed, and
+  the same script read +45 KB with the new function returning on its first line) and for
+  the monitor (+1 KB).
+
+  **The growing of a text's box is the decision to overrule, and it is where the worse
+  layouts come from.** Without it (the box keeps the height it had and the rows past the
+  bottom are lost) the same sweep over 35,000 layouts was 435 better and 195 worse, 2.2
+  to 1, against 393 and 285, 1.4 to 1, with it. It is kept because the rule this file
+  gives for `placeLine()` is that content that measures cannot be crushed below the height
+  it wrapped to, and a plain column does the same -- its text overflows downwards when a
+  parent squeezes the column. What it costs is the overflow past a wrapping column's bottom,
+  which is drawn over what follows it. The lines are still the ones packed at the room
+  the column was given, so a text that grew can leave a line taller than the room: that is
+  `MeasureAt.containing`'s limit and SIG-961's, and stays.
+
+  Pinned by `a text on a line is wrapped to the share of the room its line was given
+  (SIG-971)` in `test/layout/row-minimum.test.ts`: the minimum itself (the guard that
+  was the limit's test), the rows it gains, the proportional share twice, a held box beside
+  a text, an unstretched text, a percentage floor, a grown text and a basis, a
+  `max-height`, lines that fit, and a room below the minimum. Two guards in
+  `shareCross()` have no test of their own -- an item that comes out wider keeps its width,
+  and a line is as wide as its widest item afterwards -- though removing either changes
+  fuzz layouts for the worse (142 and 568 of 21,000 in the review), because no
+  hand-written tree reaches them: a width that is not monotone in the room is what the
+  fuzzer is for. Sabotaged by not calling `shareCross()` (fails nine of the eleven), by adding the rows on top
+  of the box (fails the two for a grown text and a `max-height`), by not growing it at all
+  (fails the rows), by taking `narrowestLine()` out of the floor (fails
+  the share where words are short, and the percentage) and by dropping the declared
+  width from the floor (fails the percentage).
 
   **A wrapping column among siblings is handed what they leave (SIG-914).** The first
   half of the limit above. In a column that does not wrap, a child that holds a wrapping
@@ -938,13 +1000,15 @@ the entry it belongs to.
   ten wide, two of six rows used. So a sibling is counted at `minimumMain()`, the whole
   size for one that cannot shrink and its floor for one that can, and one that is itself
   a child asking for the room is **not counted at all**: both keep what `main` gave
-  them, which is the circularity CSS has and the limit that stays. It also means a
+  them, which is the circularity CSS has and the limit that stays -- until SIG-967,
+  which shares the room between such children instead (below). It also means a
   shrinkable sibling changes nothing against `main`, which is a limit and not a case:
   the box is still offered more than it will get and the placement wraps it again.
   `should count a sibling that can give room up at its floor` pins the floor (swapping
   `hypotheticalMain()` in fails it), `should leave two boxes that can both shrink as they
-  were` and `should not count a sibling that holds a wrapping column against the room` the
-  boxes that are not counted.
+  were` and `should share the room between two siblings that hold a wrapping column` the
+  boxes that are not counted -- the second was `should not count a sibling that holds a
+  wrapping column against the room` until SIG-967, and asserted the old answer.
 
   **A column is asked again only where it is squeezed, and kept where narrower is
   worse.** Round 1 found two more, and round 2 a third. A column whose lines are already
@@ -1083,23 +1147,109 @@ the entry it belongs to.
   cannot give up room past the row`, `should count the margins of the container`, `the
   gap between the items` and `the container's own padding` against what is left).
 
-  **The limit is one level deep, and that is a decision and a limit.** The first version
-  handed it on, through a column to a child that could use it and through a row of one, so
-  that a box between the row and the container did not lose it. It made a chain of rows and
-  columns with a rigid sibling at each level x1.8 at depth ten, x2.6 at twenty and x13 at
-  thirty, with `limitRowItems()` the whole of it: every level asked its item again at its own
-  limit, and the item's subtree was measured at every limit above it. Handing nothing on is
-  flat, x1.2 at depths ten to forty. What it costs is a container in a box in a row, which
-  keeps the old answer and pushes the sibling (`should hold only the container the holder is
-  in, not one a box further up`). Four more are left. A container that is wider than its limit for another reason, a child of
-  nine cells in a limit of two, still has its column held to one line, which is no narrower
-  and is taller than `main` where the row's height comes from its content. A sibling that holds a wrapping
-  column is not counted, as in a column, so two such containers in a row can each be offered
-  what the other leaves. A wrapping row is not asked. And a holder that can **shrink** is
-  flexed in its container to the room its sibling leaves and measured again there, wrapped in
-  lines wide enough to push the row, by the width counted after flexing (SIG-900), which
-  neither bound sees (`should leave a holder that can shrink to the squeeze it is placed
-  at`): the limit holds a column before it flexes.
+  **The limit goes down through a box that has one child, and stops at a box that has
+  more (SIG-965).** SIG-946 left it one level deep: the row's item got it and a box between
+  the row and the container did not, so a container in a box in a row kept the old answer and
+  pushed the sibling. The first version of handing it on went through a column to a child
+  that could use it and through a row of one, and made a chain of rows and columns with a
+  rigid sibling at each level x1.8 at depth ten, x2.6 at twenty and x13 at thirty -- every
+  level asked its item again at its own limit, so the item's subtree was measured at every
+  limit above it, which is one more distinct limit per level and a subtree each. What bounds
+  it now is where it stops: `makeItems()` hands `block.limit` on only where there is **one
+  child** (`children.length === 1`), that child holds a wrapping column and declares no
+  width or basis of its own (`ownWidth()`, the row's own test for who is asked). A box with
+  several children is where it ends. It is still the box's `widest()` where it is a column
+  holding the wrapping column, and a row there asks its items against its own width as
+  before and hands them nothing, so the limit does not compound: a chain of rows has the
+  limit of the nearest one, and a node is measured at one more key than before -- the one
+  its single-child ancestors hand it -- and not one per level. A margin on the way is taken
+  off (`makeItem()` subtracts the margins of what it is handed, so `limitRowItems()` hands
+  the room of the margin box, and `should take the margins of a box on the way down off what
+  its container is held to` is the check). Measured with the chain of rows and columns with a
+  rigid sibling at each level, which has no box of one child and so is flat by
+  construction, and with one that puts a box of one child above every level, which is the
+  case this opens: x0.9 to x1.2 against #905 at depths ten to forty, over widths from the
+  whole of the row down to a few cells over what the rigid siblings take, in both. A
+  chain of boxes of one child around rows alone is x0.9 to x1.1.
+  Pinned by `should hold a container a box further down, which hands the limit on`, `should
+  hand the limit through every box that has one child` (five boxes, alternating axes) and
+  `should not hand the limit through a box that has more than one child`, the limit that
+  stays: a box of two children around the container pushes the sibling as it did. Sabotaged:
+  never handing on fails the first and the second and the margins one, handing on through
+  any number of children fails the third, and not taking the margins off fails the margin
+  test and the container's own. What is not pinned is `ownWidth()` on the way down, and
+  it is not free to take away: review round 1 removed it over 30,000 random trees and 40
+  layouts changed. Sixteen were a `flex-basis` on a child of a column box, which is a height
+  and is why `ownWidth()` takes the axis (`should hand the limit through a column box whose
+  child declares a flex-basis`); the other twenty-four were a real width or basis in a row
+  whose content escapes it (`Reached.escape`), roughly balanced by cells outside the root, 12
+  better and 7 worse. The check stays, as the conservative answer: a box that declares a width
+  is not handed a limit it did not ask for.
+
+  **A limit narrows a width the placement can then widen, and that is the disagreement
+  SIG-914 already records, one box further down.** A row reports its width from the limited
+  first pass and its height from `remeasureLine()`, which asks with no limit, so a row placed
+  wider than it was offered pairs a narrow width with the short height of the wide answer.
+  Found by review round 1: a column root over a row that holds a row that holds a container
+  with padding on the box around it, nine wide, puts the sibling two cells further right than
+  #905 does; with the padding on the container itself and no box between, #905 draws the
+  same. 3 of 30,000 random trees overflow further right than on #905 and 595 differ (259 better
+  and 167 worse by cells outside the root). Left, as a limit when it was written: the fix is the limit being known
+  where the row is remeasured, which is a limit carried through flexing and not a hand-down.
+  SIG-969 carries it there, in the row's re-measure and the column's, so that is the limit
+  closed for an item a row handed one; this case was not run again.
+
+  What it leaves, each of them a limit and not a case: **a limit does not pass a box with
+  several children**, so a container in a box of two children in a row pushes its sibling as
+  it did, and one in a row inside a row hands the inner row's items only what the inner row's
+  own siblings leave and not the outer row's as well -- the outer row's limit is not read by a
+  row. A sibling that holds a wrapping column was not counted, as in a column, so two such
+  containers in a row could each be offered what the other leaves, which SIG-967 took
+  (below). A wrapping row is not asked, and does not need to be (SIG-968, below). And a
+  holder that can **shrink** is flexed in its container to the room its sibling leaves and
+  measured again there, wrapped in lines wide enough to push the row, by the width counted
+  after flexing (SIG-900), which neither bound sees: the limit holds a column before it
+  flexes. That one is closed too (SIG-969, below); `should leave a holder that can shrink to
+  the squeeze it is placed at` pinned the answer before it and is `should hold the column to
+  the limit it was measured at, and not squeeze it past it` now.
+
+  **A container wider than its limit for another reason is left as it was, because holding
+  its column to the container's own width moves nothing that is drawn (SIG-966) -- before
+  SIG-969, and now it is held to the limit.** A child nine cells wide in a limit of two makes
+  the container nine wide whatever its column does, and its column is then held to the one
+  line the limit allows. The ticket's reading was that this is no narrower than the old
+  answer and taller than `main` where the row's height comes from its content, and the
+  second half did not reproduce on `main`: a row's height is the height of each item
+  remeasured at the width flexing gave it (`remeasureLine()`), which asks with no limit at
+  all, so the column was wrapped against the container's own width there. In the shape the
+  ticket describes and in three more beside it (a column root with a tail, a row aligned to
+  the start, and the container in a box, each at two heights) the box tree was the same with
+  the limit raised to what the container's own minimum takes and with it left. Where it did
+  show, it was not better: two ways of raising the limit were written and measured over
+  30,000 random trees of boxes, containers and rigid siblings, the collisions by the SIG-910
+  count. Raising it to the widest sibling's reach (a sibling that can shrink is not that wide)
+  changed 148 layouts, 32 better by 248 cells and 44 worse by 288, and raising it to the
+  container's own minimum, the principled one, changed 483, 73 better by 538 and 81 worse by 542. Neither is a gain, and a change that moves 483 layouts for none is not one to carry.
+
+  **SIG-969 carries the limit to the placement, which took the second half of that back,
+  and it is left that way.** The placement asks the column again at the container's width, and
+  it now asks it under the limit as well, so the same container is drawn the way the measure
+  had it -- one line of five, five tall -- and not two rows of three lines
+  (`should hold a column to its limit in a container that is wider than it`, which pinned the
+  second drawing until the two changes met). It is the answer `should not push a sibling that
+  cannot give up room past the row` already gives where the container is not wider, and it
+  overflows downward where that one does. The alternative was written and measured: hand the
+  placement the limit only where the box is placed no wider than it, so a container wider for
+  another reason is placed as it was. Over `layout-measure.mjs`'s 140,000 layouts it is **the
+  worse one**: against holding the limit, 28 differ, 7 better (52 cells fewer) and 21 worse
+  (128 more), a net of 76 cells worse; and holding it is, against `main`, 41 differ, 26 better
+  (166 fewer) and 15 worse (136 more), a net of 30 cells better. The fuzzer holds few of
+  these shapes, so the figures say the placement is not worse over trees that mostly do not
+  have them, and the one drawing above is the shape that is. The answer that is simpler and
+  measures better is no extra rule, and the drawing is what the limit means: a row said two,
+  and the column keeps to it. Raising the limit to the container's own minimum was measured
+  before SIG-969 and not again, because it is a way of not holding the column to the limit,
+  which is what the figures above say is the worse way.
 
   **The skip is exact, because it is not taken where a percentage is beneath (SIG-947).**
   The answer to the ticket was the second one it offers. Passing the room through as the
@@ -1154,6 +1304,168 @@ the entry it belongs to.
   observable changes without them: a width or basis of an item's own making it not asked,
   and the walk stopping at a height in cells. Nor is `reach()` in the two comparisons: the
   rule against escaping a declared box more than before catches every tested case first.
+
+  **Holders share a room, and are counted against one another (SIG-967).** The limit
+  above left two siblings that each hold a wrapping column offering each the room the
+  other leaves, in a column and in a row alike: two boxes of five rows in a screen of six
+  were each offered all six, and drawn five tall for ten, and two containers in a row of
+  ten were each six wide for twelve. The answer the ticket offered, counting a sibling
+  holder at its narrowest, does not work for the reason SIG-914 gave for not counting one at
+  its size: a holder that cannot shrink has no floor but the size it measured against the
+  whole room, which is the circular figure, and one that can has a floor of the tallest
+  item, so each would have been offered everything less the other's single row. What works
+  is a **share**. `shareRoom()` divides the room the other items leave between the holders
+  as a room is shared out when nobody should get more than they need: a holder that wants
+  less than an equal share is counted at what it wants, and the rest is divided between the
+  others (holders of one, six and six rows in twelve are offered five each, floored, and the
+  one-row holder is not squeezed). It is the same function for a column's height and a row's
+  width, with the size a holder measured against the whole room as what it wants, and the
+  holders that do not fit are offered no more than there is between them, which the sum of
+  everything they were offered before was not. A holder that fits is offered the whole room
+  as it was, and is not asked again, and an
+  answer is kept under the same two rules (not wider than the container or the first, and
+  not escaping a box by more than it did), so a share that wraps a column wider than a row
+  has room for keeps the one line it had. Counted where there are two holders or more
+  (`holders < 2` is the old path, unchanged and allocating nothing), whether or not a holder
+  can shrink: flexing decides what one that can ends up at, and its answer is the same either
+  way.
+
+  What it is not: a fixed point. A holder is offered a share of the room as the other
+  holders measured it before any of them was asked again, so a holder that then wraps into
+  fewer rows than its share leaves cells nobody is offered, and one that cannot be wrapped
+  into its share leaves the others offered more than they will get. That is the old limit at
+  a smaller size, and the cost of one round. A holder that fits and has a percentage
+  height beneath it is asked again at the whole room, as it was, which is its first measure
+  where nothing else takes room (review round 1 found the first version of this offering it
+  what was left of the room, and two such holders came out half the height and twice the
+  width; `should leave two holders that fit as they were where a percentage height is beneath
+  them`); the percentage walk is what `should ask a column again that fits where a percentage height beneath it moves
+  with the room` pins, and the share of a holder that fits is not pinned beside it. A share that falls between
+  the widths a column can wrap to collapses every holder to its narrowest: two containers
+  in a row of eleven want six each, are offered five, and both come out two wide with seven
+  cells unused, overflowing downward where the row of twelve fits them. The row of ten is
+  pinned and it is the same trade, not a fixed point.
+
+  **What it moved (SIG-967).** Judged by `scripts/layout-measure.mjs` against the head
+  of #905 over the default 140,000 layouts: **6 differ, 2 better (6 cells fewer) and 4
+  worse (24 cells more)**, collisions 441,805 to 441,823, a net of 18 cells; the leaf cells
+  drawn fell by 121 and the measure says to read that as such. The fuzzer's trees almost
+  never hold two holders that share a room, so the sweep says the change does little to trees
+  that do not, and nothing about the cases; the four worse were shrunk and are a cell or two
+  in trees of nested wrapping boxes and `wrap-reverse`. Layout time over the sweep was +0.6%,
+  -0.2% and +0.6% on three runs: noise. What a frame allocates was not measured with
+  `stress-allocation.mjs`, which refuses node 24, but nothing is allocated where a container
+  has fewer than two holders, which is every container of the stress workload. Pinned by
+  `holders that share a room (SIG-967)` in `test/layout/layout.test.ts` and the rewritten
+  `should share the room between two siblings that hold a wrapping column`: seven of the
+  ten fail without it, the other three guard holders that both fit, one in a row and one
+  with a percentage height beneath. Sabotaged: `shareRoom()`
+  not asked for (the old answer) fails the seven, and an equal share in place of the one that
+  leaves what a small holder does not need fails the three that have one.
+
+  **A column that was kept at its lines is kept at its height, where a row held it
+  (SIG-969).** The limit refuses a narrower wrap that would be wider than a row has room
+  for, and keeps the one line the column had -- and flexing then took the refusal back: a
+  column that can shrink is squeezed to the room its siblings leave, SIG-900's re-measure
+  wraps it at that height, and it comes out in the lines that were refused, wide enough to
+  push the row. The ticket offered holding the re-measure to the limit, and that was tried
+  first and is wrong for a reason the probe made plain: the re-measure only says how wide the
+  column is, and the column is _drawn_ by its own placement, which wraps it by the height it
+  is given. A width held at two with the column squeezed to two rows drew three lines at 0, 2
+  and 4 -- over the sibling the limit was there to protect, which is worse than pushing it.
+  What agrees with the drawing is not squeezing the column, so a refusal under a limit
+  holds the item open at its basis (`holdOpen()`: its `min-height` is its basis), and the
+  column overflows the box downwards, which is the overflow the refusal chose. Not where the
+  box declares a `min-height`, which is the opt-in to being squeezed it always was
+  (`should still squeeze a column that declares a minimum height, which is the opt-in`).
+
+  **Only under a limit, which is a decision.** The refusals in `makeItems()` do not all come
+  from a limit: a container narrower than its column refuses too, and holding every one of
+  them open was written first and is the better-looking sentence and the worse layout.
+  Judged by `scripts/layout-measure.mjs` against the head of #905, over the default
+  140,000 layouts: **249 differ, 113 better (887 cells fewer) and 136 worse (1,057 more)**,
+  collisions 441,805 to 441,975, **a net of 170 cells worse**, with 14,115 more leaf cells
+  drawn. A column squeezed and wide beside what follows draws over less than a column held
+  open and tall, so the generic refusal keeps squeezing (`should leave a column squeezed
+  wider than its container where no row held it`, a limit written down as one). Under a limit
+  it is **46 differ with 967 in: 32 better (187 fewer), 14 worse (106 more), a net of 81
+  cells better**, and 36 differ, 26 better and 10 worse, **60 better**, on its own. The
+  leaf cells rose by 1,524, the taller columns being drawn. Layout time was +1.6% and +1.7%
+  over the sweep, which is noise, and nothing is allocated where no row handed a limit.
+
+  The row's own re-measure after flexing hands the item the same limit (review round 1
+  found it did not: the row was sized around a column flexing could squeeze, and the column
+  was placed held open, so the box was drawn over what followed it -- a fixed box nine tall
+  in a row that said seven; `should size the row around the column it holds open`).
+
+  The limit is carried to the placement for that reason: the measure and the placement run
+  `makeItems()` over the same children, and one that held the column open while the other
+  squeezed it was the three-lines-over-the-sibling drawing. `Item.limit` is written only
+  where a row handed one (SIG-921), `layoutNode()` takes it as a parameter and
+  `layoutChildren()` makes it the block's, as `measureUncached()` does from `MeasureAt`.
+  It is what the measure was held to, so the holder's own margins are off it
+  (`MeasureAt.limit`, and not what `makeItem()` was handed, which SIG-965 made the margin
+  box): on the merge with SIG-965 the first answered with the wider one, which let a
+  squeeze through that the margins did not leave room for
+  (`should take the holder's margins off the limit it holds the column to`, which fails
+  with the margin box).
+  It is the item's own limit, and goes further down only where `makeItems()` hands any
+  limit on, through a box of one child (SIG-965, above), in the placement as in the
+  measure. Pinned by the
+  tests under `a column inside that can shrink (SIG-969)`, each failing under a sabotage of
+  its line: `holdOpen()` doing nothing fails the hold and the drawing, the placement not
+  handed the limit fails the drawing, the `min-height` check left out fails the opt-in, and
+  holding open without a limit fails the generic one. The limit is also written into the
+  **column** branch of `remeasureLine()`, beside the row's: a box of one child around a
+  column container hands its item the limit, the container asks that item again at the
+  height flexing gave it, and without the limit it was counted squeezed and wide and then
+  placed held open -- past the row's edge, with the box below it past the container's
+  (`should hold a column a box away that a column container squeezes`, found by review
+  round 1). The padding on the holder is taken off as the margins are, in `layoutNode()`
+  (`should take the holder's padding off the limit it holds the column to`).
+
+  **What the three moved together, on `main` (SIG-967, SIG-968, SIG-969).** Every figure
+  above for them is against the head of #905, which is what each was written against. Merged
+  with SIG-965 and SIG-966 and measured against `main` at SIG-976 over the same 140,000
+  layouts: **41 differ, 26 better (166 cells fewer) and 15 worse (136 more)**, collisions
+  429,726 to 429,696, a net of 30 cells better, and 1,007 more leaf cells drawn. The worse
+  ones are at 80x24 (6 of 15, +39 net) and the rest are a cell or two. Layout time over the
+  sweep was +4.3% and +2.3% on two runs, on a machine others were using. What a frame allocates, by
+  `stress-allocation.mjs` on node 26 against `main`: **no change beyond 60 KB**, -4 KB a frame
+  on `stress` and -13 KB on `monitor`. It was **+202 KB a frame, 9 rounds of 9**, before
+  `remeasureLine()` wrote `limit` into its `MeasureAt` only where the item had one: the first
+  version spread `...(item.limit === undefined ? {} : { limit: item.limit })` into the
+  literal, which builds a second object on every call, and `#917` had not been measured
+  because the script refuses node 24. SIG-921's rule is a field written only where there is
+  one, and a spread of a conditional is not that.
+
+  **A wrapping row needs no limit, because an item that does not fit moves to the next
+  line (SIG-968).** The ticket asked what the row limit means where a row wraps, and the
+  answer is that it means nothing there, because it is the limit's own job already done.
+  The limit exists so that a holder that cannot be squeezed does not push a sibling past
+  the row's edge, in a row with nowhere else to put what does not fit. A wrapping row has
+  somewhere: `wrapIntoLines()` packs by each item's hypothetical size, which for a holder is
+  the width its column came to, so whatever shares a line with it fits the line, and what
+  does not fit starts the next one. That is CSS's answer as well -- an item is sized for
+  itself, and the line break is what yields -- and the holder is then measured at what it
+  needs and not at what its siblings leave, since which siblings share its line is what the
+  sizes decide and a limit would have to be known before them. Checked, not argued: over every
+  row width from six to fourteen, five heights, a sibling of every width to twelve, and a
+  container alone, in a pair and with a column that can shrink inside it, **no item that
+  shares a line with another is past the row's edge** (the test sweeps it, 1,620 layouts,
+  and a wrapping row packing one cell too many fails it); a broader sweep of 6,468 with
+  margins, a gap and a container one box down found none either.
+
+  What it costs is not nothing, and is CSS's: the sibling that moves down takes a line, and
+  in a row of a fixed height that line has none left, so `should move a sibling that does not
+  fit to the next line, which is the limit` has the sibling at `y: 6` in a row six tall,
+  where a row that does not wrap squeezes the container to two wide and keeps both on the
+  line. A wrapping row's author asked for lines, and a row that should keep a holder and a
+  rigid sibling together does not wrap. Applying the limit here was tried as the alternative
+  and fails the same two tests (it holds the container to the two the sibling leaves, which
+  is the answer for a row that cannot move it). Not a fixed point either way: a holder alone
+  on a line wider than the row is the row's overflow, which a limit would not change, and
+  is the container wider than its limit above.
 
   The cache keys on the height only for a node that reads one, which is a wrapping
   column, anything declaring a percentage height or a limit on one, and a box with no
@@ -1499,7 +1811,7 @@ the entry it belongs to.
 
   **The command.** Build both checkouts, then
   `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
-  [--trees N] [--show N] [--fell N]`. `<head>` is the checkout the script is in where it
+  [--trees N] [--show N] [--fell N] [--size WxH]`. `<head>` is the checkout the script is in where it
   is left out. `--fell N` is `--show` for the leaf cells: the first N layouts the head
   draws fewer of, cut down, which is the question a fall in `content` raises. Each side is laid out by its own `dist/` over trees generated once, so they differ
   in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
@@ -1556,6 +1868,44 @@ the entry it belongs to.
   a clean-up that throws fails the one for a read-only directory, and a stopped step that
   reports a failure fails the one for `SIGINT` in a step. The signal tests are skipped on Windows, where a signal is a termination and no
   handler runs; `Ctrl+C` there is the console's and was not exercised.
+
+  **A sweep is reported per size, and `--size WxH` measures one (SIG-976).** The corpus is
+  seven sizes, six of them from 0x0 to 40x12 and one at 80x24, so the one total at the top
+  is mostly small screens, and a change that matters at 80x24 is a few layouts in it. SIG-971
+  wrote a throwaway filter to read its sweep per size; this is that. After the lines above,
+  which are exactly what they were, the report prints a `by size` table: for each size the
+  layouts compared, better and worse, the cells each way, the net change in collisions and
+  the net change in leaf cells, and an `all` row. Both are `compare()` over a set of
+  layouts, the row over one size's and `all` over every one, so the rows are not summed into
+  the total and `should break the sweep down by size` reads that they agree with it and
+  with the `better` and `worse` lines. `--size 80x24` generates the same trees (the seed
+  and the shape draw them, and the size does not) and lays them out at that size alone, so
+  its figures are the `80x24` row of the whole sweep to the digit, which a test also reads --
+  and costs a seventh of the time. It has no `all` row, being its own total.
+
+  **A size the corpus does not have is measured, and says so; it is not an error.** The
+  corpus is what the fuzzer lays out, and the questions `--size` is for are often about a
+  size it does not hold (120x40, a terminal somebody uses), where an error would send the
+  reader to edit `CORPUS_SIZES`, which the fuzzer reads too. What it costs is that a typo
+  (`80x42`) measures something rather than failing, so the header names the size and says
+  `which is not one of the corpus's` -- and a sweep at a size off the corpus is not
+  comparable with a figure quoted above, which is a fact about where it was run. What is
+  an error is a spelling that names no size: `80`, `80x`, `-1x5`, `8.5x4`, `80 x 24`,
+  `80X24` and an empty value are each one line, before any checkout is read, rather than
+  a smaller size or a sweep of nothing. A zero is a size, as the corpus's `0x0` is. It is
+  one size and not a list: a second is a second run, and the table is how two are read side
+  by side. It is forwarded as typed to the child that `--base-ref` runs, and was checked
+  through one such run: `--base-ref HEAD --size 80x24` reports one size.
+  There is no upper bound, so a size of thousands of cells a side is a very long run, and
+  past a few tens of thousands a side the `content` figure overflows the `Int32Array` it is
+  stored in and is wrong: neither is a size a screen has, and a cap would be a number somebody
+  chose. A repeated `--size` takes the last, as every option of the script does.
+
+  Run on a sabotaged copy of `dist/` (`space-between` left to put everything at the
+  start), 140,000 layouts against this checkout: 200 better and 431 worse overall, and at
+  80x24 alone 31 better and 106 worse, 244 cells fewer and 860 more, net +616 collisions
+  of the +1,647. The sizes differ in what they say -- the net leaf cells there are +1,428
+  of +2,525 -- which the total is not able to.
 
   **How a change is judged by it.** Net collisions fall and the cells made worse are
   fewer than the cells made better is an improvement; either of those failing is a
@@ -1807,7 +2157,8 @@ the entry it belongs to.
   60 KB is conservative, since more rounds only narrow it. What 40 KB does not tell is
   the check's power: no change of a known size smaller than SIG-900's 0.8 MB was run
   through it, so it is a bound on what the same commit reads as, which is the claim the
-  script makes ("no change beyond"), and not a promise to find a 45 KB one.
+  script makes ("no change beyond"), and not a promise to find a 45 KB one. SIG-939,
+  below, put known amounts through it: it finds 150 KB every time and a 40 KB one never.
 
   It can fail, which is the claim worth checking. `e0cbbd5b` against `e25baa74`
   (SIG-900, #869) gave +719 to +767 KB with every round on its side, where the PR
@@ -1852,6 +2203,91 @@ the entry it belongs to.
   see is the cost without the claim. No layout comparison was made, since the code
   did not stay. With the record (SIG-924) that is both ways of folding the three
   caches measured, and the allocation left in them is not a place to look further.
+
+- **The check sees 150 KB a frame every time, and 100 KB or less only some of the time
+  (SIG-939).** SIG-928 set 40 KB and 60 KB from the noise side and left the other side
+  open: nothing near them had been put through the check. So it was, with a known amount
+  added to every frame. The base was a copy of `dist/` and `package.json`; the head a copy
+  with `globalThis.__sink = __mk(k)` at the top of the renderer's per-frame function
+  (`Pe()` in `renderer-*.mjs`), where `__mk(k)` builds an array of `k` objects `{ i }` of
+  40.4 bytes each and the global keeps it, so the engine cannot drop it. Sizes of 20, 40,
+  60, 100, 150, 200 and 400 KB and a control with no patch, each at 9 and at 21 rounds, run
+  with the script as it stands (`--rounds` only), repeats outermost so the sizes took
+  turns: three comparisons each, and six for 40, 60 and 100 KB and the control. That is 72
+  comparisons on node 26.10, in three batches that were each interleaved and were not
+  interleaved with one another: 20, 40, 60, 100 KB and the control for three repeats (30
+  comparisons, load 4 to 84), then 150, 200 and 400 KB for three (18, load 5 to 18), then
+  40, 60, 100 KB and the control for three more (24, load 4 to 51). The load is the
+  one-minute average, read before and after each comparison. So 20 KB ran beside the
+  control, in the busiest batch, and the three large sizes were never beside the control
+  and ran in the quiet. Nothing in the control's medians moves with the load.
+
+  **The amount was checked three ways, because the number the patch is for is the one
+  the script's own counter gives least precisely.** (1) The function ran 332 times in a
+  300-frame run: the mount, the first frame, 30 of warm-up and 300. (2) In isolation,
+  3,000 calls in a row allocated 40.4 to 40.8 bytes an object (20,375 bytes for 500).
+  (3) In the run itself, the mean frame of 12 interleaved pairs came out **+21, +42, +67
+  and +93 KB** (standard errors 7 to 14) for 20, 40, 60 and 100, and +142, +185 and
+  +393 KB (8 to 11) for 150, 200 and 400, against +2 KB (9) for the control. A window
+  around the one call was no use: `total_allocated_bytes` moves in steps of an allocation
+  buffer, and a window around an empty call read 126 to 130 KB. It is a counter for a
+  frame of 8 MB and not for a call. (The 40.4 is for a run of hundreds; at 3,000 objects
+  one reading was 43.6, for the same reason, and it does not touch the sizes used.)
+
+  | added  | 9 rounds: medians, KB (threshold 60) | changed | 21 rounds: medians, KB (threshold 40) | changed |
+  | ------ | ------------------------------------ | ------- | ------------------------------------- | ------- |
+  | 0      | -30 -26 -17 -15 -4 15                | 0 of 6  | -13 -12 8 13 13 19                    | 0 of 6  |
+  | 20 KB  | 2 10 36                              | 0 of 3  | 16 18 24                              | 0 of 3  |
+  | 40 KB  | -16 10 30 30 44 48                   | 0 of 6  | 0 15 22 42 51 52                      | 0 of 6  |
+  | 60 KB  | 9 25 50 65 65 84                     | 3 of 6  | 30 40 41 48 52 66                     | 0 of 6  |
+  | 100 KB | 53 53 61 62 64 95                    | 4 of 6  | 50 59 66 66 78 89                     | 2 of 6  |
+  | 150 KB | 145 156 176                          | 3 of 3  | 128 159 169                           | 3 of 3  |
+  | 200 KB | 187 199 214                          | 3 of 3  | 186 202 208                           | 3 of 3  |
+  | 400 KB | 368 386 415                          | 3 of 3  | 409 419 427                           | 3 of 3  |
+
+  What the table says:
+
+  - **No false positive in the control**: 0 of 12, and the largest of its medians was
+    30 KB. That is SIG-928's claim holding on another day at another load.
+  - **From 150 KB it never missed**, with every round on its side. Below that it is
+    chance: 100 KB was called changed in 4 of 6 at 9 rounds and 2 of 6 at 21; 60 KB in
+    3 of 6 and 0 of 6; 40 KB in none of twelve and 20 KB in none of six. "No change
+    beyond 40 KB" is therefore a statement about what the same commit reads as and **not
+    about what the check can see** -- which is what SIG-928 wrote in words, and the line
+    the script prints reads as the other thing. A change of SIG-921's 50 KB, or of
+    anything under 100 KB, is not one this check will reliably find.
+  - **More rounds did not help here, and at 60 KB did worse (0 of 6 against 3 of 6, which
+    six runs do not make a property), because the sign rule is what stops it.** At 21 rounds the median reached the 40 KB threshold in 5 of 6 at 60 KB
+    and 6 of 6 at 100 KB, and the 19 of 21 rounds on its side came up in none of the six
+    and two of the six. For the same commit the rounds on the median's side were 11 to
+    16 of 21, so 19 is well clear of the noise and also of a real 60 KB: one round's
+    difference has a standard deviation of about 50 KB (39 to 53 at every size), and 60
+    KB is 1.2 of them, 0.9 of them at the 45 KB the median read, so a round is on the
+    right side only about four times in five and 19 of 21 is not often reached.
+  - **The median read short of what was added, between 40 and 100 KB.** Pooled over every
+    round: 25, 28, 45 and 70 KB for 20, 40, 60 and 100 (standard errors 4 to 5), against
+    157, 204 and 408 for 150, 200 and 400. The mean frame was right (above), so what was
+    added is, and the median of 300 frames under-reads a small constant by 10 to 30 KB. It
+    was not explained. The 12-pair runs show it at 60 KB and not at 100: medians of +19, +33, +48 and +91
+    against means of +21, +42, +67 and +93, and only the 60 KB gap (19, standard error 6)
+    is clear of its error, so the under-read rests on the pooled rounds.
+  - **SIG-924 and SIG-929 are not refuted and are not confirmed either.** Each folded
+    the caches and read a difference of a few tens of KB at most, which is below
+    anything this table finds: "the 60 KB the check can see" and "the 40 KB the check
+    can see", in those two entries and in SIG-925's "`--rounds 21` is the way to look
+    closer", name the threshold, which was never what the check sees. Both results say
+    nothing about a saving of 30 KB. They were not kept for other reasons.
+
+  Nothing in the script changed, and either of these moves what the check promises every
+  change, so they are for the reader of the PR. At 21 rounds the sign rule could ask for
+  16 of 21 in place of 19: an even split reaches 16 of 21 on one side or the other 2.7% of
+  the time, which is what 8 of 9 asks (3.9%) and 15 would not (7.8%). By this table that
+  finds 100 KB 6 of 6, 60 KB 4 of 6 and 40 KB 3 of 6 and leaves the control at 0 of 6,
+  since its medians never reached 40 KB. That is the 40 KB doing the protecting, since the
+  control reached 16 of 21 once and SIG-928 saw 18. It is fitted to the same comparisons,
+  so it wants a second set before it is trusted. The other is the line the script prints,
+  `no change beyond 40 KB`, which could say what was measured -- a threshold and a sign
+  rule -- and not that nothing larger is there.
 
 - **A flex factor that sums to less than one hands out that fraction of the free
   space, and the shrink side says the same (SIG-393).** `flex-grow: 0.5` on a lone
