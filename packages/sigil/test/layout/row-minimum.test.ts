@@ -509,11 +509,12 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       ]);
     });
 
-    it('should leave a row too many where the column is not stretched to the room it measured at', () => {
-      // the limit: the measure shares the lines at the room it was offered, and a parent
-      // that does not stretch the column places it at the width it asked for, where the
-      // lines fit and no text wraps -- so it is a row taller than its content, which
-      // holds the space and draws over nothing
+    it('should be as tall as its content where the column is not stretched to the room it measured at (SIG-988)', () => {
+      // a parent that does not stretch the column places it at the width it asked for,
+      // where the lines fit and no text wraps. This was a row too many while the measure
+      // shared the lines at the room it was offered; SIG-970's widerLayout() measures the
+      // column again at the width it reported, which is the width it is placed at, so the
+      // share is taken there and the column is as tall as what it draws
       const result = layoutTree(
         box(
           { 'align-items': 'flex-start', 'flex-direction': 'column' },
@@ -524,8 +525,8 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
       );
 
       expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
-        [0, 4],
-        [4, 1],
+        [0, 3],
+        [3, 1],
       ]);
       expect(result.children[0]?.children.map((child) => child.box.width)).toEqual([6, 1, 1, 6]);
       expect(tally(result, engine).collisions).toBe(0);
