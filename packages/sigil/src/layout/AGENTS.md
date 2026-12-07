@@ -884,18 +884,18 @@ the entry it belongs to.
   where `heldAtOwnCross()` has already left a percentage out) reports the declaration
   at every room -- `declaredWidth ?? ...` in every branch of `measureUncached()`, from
   the same `outerSize(resolveLength(width))` and the same clamp `makeItem()` took
-  `crossSize` from -- so it is held at its whole outer width without asking. A node
-  with no children and no `measure` is nearly all of the second, since it is a box that
-  declares a width. Neither needs a field on the item, which is what SIG-921 is about,
+  `crossSize` from -- so it is held at its whole outer width without asking. About two thirds of the second are a
+  box with no children and no `measure` that declares a width, and a fifth a text. Neither needs a field on the item, which is what SIG-921 is about,
   and caching the narrow measure on the `Item` would have bought nothing: each item is
   visited once per `measureUncached()`, and the cache already answers the repeats.
   What is left is a text and a box whose width answers to the room, and those are asked
   because their answer is the question; no cheaper test of `measure.width` at the
   minimum was found that holds for a `measure` callback written by somebody else.
 
-  Judged on the fuzzer's trees. Of 178,049 held items over 35,000 layouts, 125,947
-  (71%) were the first kind, and of the 51,258 left 22,106 (43%) were the second, so
-  29,152 (16%) are still asked. **No layout changed**: `layout-measure.mjs` against the tree before reports 0
+  Judged on the fuzzer's trees. On the tree before the change, of 178,049 held items over
+  35,000 layouts, 125,947 (71%) were the first kind, and of the 52,102 left 22,569
+  (43%) were the second, so 29,533 (17%) were asked; after it the counts are a little
+  lower, since a skipped measure takes the visits nested inside it with it. **No layout changed**: `layout-measure.mjs` against the tree before reports 0
   differ of 140,000, and a comparison of every box of every layout, which is stricter
   because the collision count can stay put while a box moves, found 0 of 140,000
   different. The uncached measures over those 35,000 layouts, which does not move with
@@ -908,8 +908,8 @@ the entry it belongs to.
   `test/layout/row-minimum.test.ts`, which counts how often a held item's children are
   read: six with both skips out, four with them in, and an item that does respond to the
   room is still asked. Sabotaged each way: the first skip taken out fails the rigid
-  item's test, the second the declared item's, and nothing asked fails those two and
-  the four SIG-959 tests that hold a text or a strip.
+  item's test, the second the declared item's, and the old `largest(line, axis, outerMinCross)`
+  in place of the whole function fails all three.
 
   **What the 448 have in common, with #905 in, is a column that still spills, and
   that is a limit and not a case (SIG-972).** The sweep was run again on the tree that
