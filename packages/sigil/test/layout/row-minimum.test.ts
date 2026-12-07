@@ -817,6 +817,36 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           }
         });
 
+        it('should be no taller than its one line in a row, which reports it too (SIG-989)', () => {
+          // the same cap, under a row parent: the row measures the column at the width flexing
+          // gave it, which is a width the column may not be placed at, and the cap would then
+          // place it short. In a fuzz of a wrapping column in a row it did not (240,000 layouts, 0
+          // worse and 18 better with the cap), and without it the row was a blank row taller in
+          // about 1,400 of every 60,000. Two texts that wrap to three rows beside a box of three
+          const column = () =>
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+              text('lorem to b cc ddd'),
+              text('ddd')
+            );
+          for (const height of [2, 14]) {
+            const result = layoutTree(
+              box(
+                { 'flex-direction': 'column' },
+                box({ 'flex-direction': 'row' }, column(), box({ height: '3', width: '4' })),
+                box({ 'flex-shrink': '0', height: '1', width: '3' })
+              ),
+              { height, width: 11 }
+            );
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 3],
+              [3, 1],
+            ]);
+            expect(tally(result, engine).collisions).toBe(0);
+          }
+        });
+
         describe('and so has a column of boxes that hold texts (SIG-986)', () => {
           // the monitor's cores are this shape: a text in a box of its own, which the first
           // version of SIG-983 did not ask and left squeezed and drawn over what follows

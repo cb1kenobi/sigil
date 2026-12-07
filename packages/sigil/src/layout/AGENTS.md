@@ -1105,6 +1105,47 @@ the entry it belongs to.
   declared width of zero or one, which is the degenerate case the corpus has and not the
   shape of this change, as it was for SIG-983.
 
+  **A wrapping column in a row keeps the overshoot, and no cap a measure can take removes
+  it (SIG-989).** SIG-985's cap needs the one-line height at the width the column is placed
+  at, and a row parent does not have that width where the cap is applied. Three ways of
+  giving it one were built and measured, over fuzzes of a wrapping column of texts and
+  boxes in a row, in a column with a sibling that cannot shrink and one that can, at screens
+  three to fourteen wide and one to fourteen tall (written for the ticket and not kept):
+  `definite` in place of `crossWidth` was 160 of 40,000 layouts different, 36 better by 163
+  cells and 58 worse by 238; a flag on the row's re-measure that said the item was placed at
+  more than its minimum width was 9 of 60,000 different, none better and 7 worse; and one
+  that said it was placed at no less than its basis was 7 different, none better and 1 worse.
+  None is shipped. **The width is not wrong because the measure is early; it is wrong
+  because it is a function of the height, which is what the cap is for.** A wrapping column
+  breaks into more lines the shorter the room it is offered, and its minimum width is the
+  sum of those lines, so the row flexes it against one minimum in the measure (a column
+  offered two rows: every item on a line of its own, ten wide) and another in the
+  placement (placed three rows tall: five wide), and the width of the first is not the
+  width of the second. A one-line height read at the first is short of the second's: `b b
+  lorem` and `to lorem lorem a` in a nine-wide row beside a box are three rows at the ten
+  the measure placed the column at and four at the eight it is given. Measuring again does
+  not close it, since the second height is the cap's own output -- a fixed point between
+  the row's minimum and the column's lines, which is what `squeezedMinimum()` iterates for
+  a column's own minimum and a row would have to iterate one level up. Nor does a cap at a
+  width that is safe for every placement: the narrowest a column of one line can be is its
+  widest word, and the one line at that width is taller than the grown minimum in the case
+  the ticket was filed for. So a wrapping column in a row keeps the overshoot SIG-985 was
+  filed for, with a blank row under it where a parent that cannot shrink the row places it
+  at the minimum; `should not be held to a one line that a row measured at a width it did
+  not keep` is what holds the cap out of the other direction.
+
+  **The cap on the one-line branch (SIG-983) is checked under a row and is kept.** The
+  branch is a column that fits the room it is offered, so its minimum width is its widest
+  word's at any height and the row flexes it the same in the measure and in the placement:
+  the circle above does not close on it. Over 240,000 layouts of that shape the cap was
+  never worse than none -- 18 better, none worse -- and without it the row was a blank row
+  taller in about 1,400 of every 60,000, so it is not changed to `crossWidth` only. An
+  unconstrained fuzz of nested trees, which is mostly layouts that already overlap, was 7
+  better and 6 worse by 20 and 32 cells, which is the noise of that fuzz and is where a
+  column that does break into lines is nested in a column that fits. Pinned by `should be
+  no taller than its one line in a row, which reports it too (SIG-989)`, sabotaged by
+  capping only under a column parent (fails it alone).
+
   **A text held in a box is asked too, off a flag the box's measurement carries (SIG-986).**
   The cores of the system monitor are boxes that hold texts, so the text-only gate left them
   squeezed below what their texts need and drawn over what follows. `Reached` has an optional
