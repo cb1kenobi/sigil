@@ -2383,6 +2383,51 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   sigil writes the fewest bytes of the four, which is the cost this file's frame
   pacing was written to keep down.
 
+  **The install is a lockfile and the frames are alike (SIG-932, SIG-933).** The scripts and
+  the install are files now, in `docs/ink-opentui/`, which is not a workspace member and is
+  copied out and installed there with `npm ci`: its `package-lock.json` pins the whole tree
+  by hash, where the install line above pinned three packages and left Ink's dependencies
+  to drift, as `@alcalzone/ansi-tokenize` did. It is a lockfile rather than
+  `npm install --before=<date>` because a date resolves from the registry's publish times
+  on the day and a lockfile names each tarball by its hash. A fresh install today gives the
+  tree SIG-927 ran on (tokenizer 0.3.2), which is not SIG-290's (0.3.1). The frame is alike
+  from both sides. sigil is handed the strings Ink and OpenTUI are handed
+  (`createStress({ strings })`, four text panels with no padding), because they have no chart
+  to give a live frame of their own; and Ink and OpenTUI sort a thousand rows in the frame
+  (`sortRows()`), because sigil's `DataTable` does and theirs had been sorted by the feed
+  outside the timer. The three screens were printed and compared: the first rows are the
+  same ids, in the same order, and the chart panels are the same text. Two defects the
+  comparison had were found that way and are fixed: sigil's strings wrapped in a padded
+  `Panel`, and Ink laid out 41 rows in a panel with room for 40 and lost one from the middle.
+  Not alike, and not meant to be: sigil's table is a component (a sort indicator, a
+  selection column and a scrollbar), where the others write rows by hand because neither
+  ships one; Ink's strings are coloured and sigil's bytes are not comparable; and each
+  framework's frame ends where it ends.
+
+  Sixteen rounds in three sets, the load average at the start of each between 18 and 83, so
+  the times are ranges and the allocation and the bytes are the figures to trust. Paired
+  within a round and leaving out the two rounds where sigil's own frame tripled:
+
+  | with the same work in the frame | frame p50                              | allocated        | bytes a frame |
+  | ------------------------------- | -------------------------------------- | ---------------- | ------------- |
+  | sigil, the strings              | 2.5 to 4.7 ms (2.5 to 2.7 when quiet)  | 6.2 to 6.3 MiB   | 3.5 KiB       |
+  | Ink                             | 2.0 to 2.7 times sigil's frame         | 10.0 to 10.1 MiB | 15,955 B      |
+  | Ink, `incrementalRendering`     | 2.4 to 5.1 times sigil's               | 15.3 to 15.4 MiB | 11,266 B      |
+  | OpenTUI, test renderer          | 0.9 to 1.2 ms, 2.6 to 3.1 times faster | 0.4 to 0.5 MiB   | (no output)   |
+  | OpenTUI, CLI renderer           | 1.1 to 2.2 ms, 1.3 to 2.4 times faster | 0.4 to 0.6 MiB   | 16,376 B      |
+
+  So **when the work is the same, sigil's frame is about 2.2 times faster than Ink's (3.0
+  than its incremental mode), about 2.9 times slower than OpenTUI's test renderer and 1.5
+  times slower than its CLI renderer**, allocates 62% of Ink's and twelve to sixteen times
+  OpenTUI's, and writes a fifth of the bytes. SIG-927's 4.3 to 4.7 times was about 1.3 of
+  live charts, about 1.25 of a sort OpenTUI had not been paying for, and 2.9 of the
+  frameworks; so the claim in the paragraph above that sigil's components are faster than
+  Ink's holds, and the one that they match OpenTUI does not, in either form. The live
+  charts are 1.2 to 1.5 times the frame with the strings, 8.0 MiB against 6.2. Where the
+  6.2 goes is the open question: four text panels of changing strings are 1.2 ms and 2.2
+  MiB, and the table is 1.6 ms and 4.9 MiB, against OpenTUI's whole frame at 0.9 ms and 0.4
+  MiB. The rounds, the split and the checks are in the history file's last section.
+
 - **What the measurement found.** One fix was small and clearly correct, so it
   was made. The rest are tickets.
   - **Every border cell was split by `Intl.Segmenter`.** `paintBorder()` paints
