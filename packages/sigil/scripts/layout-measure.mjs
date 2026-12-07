@@ -249,8 +249,10 @@ function summarize(layouts, before, after, keep) {
  * the one total above says nothing of which it was.
  */
 function printSizes(sizes, layouts, before, after) {
+  // wide enough for the longest name, so that a size of five digits does not push its row out
+  const name = Math.max(4, ...sizes.map(([width, height]) => `${width}x${height}`.length));
   const columns = [
-    ['size', 8, 'left'],
+    ['size', name, 'left'],
     ['layouts', 9],
     ['better', 8],
     ['worse', 8],

@@ -154,24 +154,45 @@ describe('the layout measure script (SIG-910)', () => {
     const [LAYOUTS, BETTER, WORSE, FEWER, MORE, NET, LEAF] = [0, 1, 2, 3, 4, 5, 6];
     const sizes = ['0x0', '1x1', '3x2', '7x4', '13x6', '40x12', '80x24'];
 
-    it('should break the sweep down by size, and the rows should add up to the total row and to the lines above it', async () => {
-      const ran = await run(script, root, [stacked(), root, ...small]);
-      const rows = table(ran.stdout);
+    // the stacked checkout as the base is every layout better, and as the head every one worse,
+    // so that the worse-side columns hold figures in one run and the better-side in the other
+    it.each([
+      ['better', (a: string, b: string) => [a, b]],
+      ['worse', (a: string, b: string) => [b, a]],
+    ] as const)(
+      'should break the sweep down by size, and the total row should be the lines above it (%s)',
+      async (_, order) => {
+        const [base, head] = order(stacked(), root);
+        const ran = await run(script, root, [base, head, ...small]);
+        const rows = table(ran.stdout);
+        const all = rows.get('all')!;
 
-      expect(ran.code).toBe(0);
-      expect([...rows.keys()]).toEqual([...sizes, 'all']);
-      for (const column of [LAYOUTS, BETTER, WORSE, FEWER, MORE, NET, LEAF]) {
-        const sum = sizes.reduce((total, size) => total + rows.get(size)![column], 0);
-        expect(sum, `column ${column}`).toBe(rows.get('all')![column]);
+        expect(ran.code).toBe(0);
+        expect([...rows.keys()]).toEqual([...sizes, 'all']);
+        // the rows add up to the total row...
+        for (const column of [LAYOUTS, BETTER, WORSE, FEWER, MORE, NET, LEAF]) {
+          const sum = sizes.reduce((total, size) => total + rows.get(size)![column], 0);
+          expect(sum, `column ${column}`).toBe(all[column]);
+        }
+        // ...and the total row is each of the lines the report had before it, which the rows were
+        // not summed into: adding up alone is what a wrong figure in every row also does
+        const number = (pattern: RegExp) => {
+          const match = pattern.exec(ran.stdout);
+          expect(match, `${pattern} in\n${ran.stdout}`).not.toBeNull();
+          return Number(match!.slice(1).join('').replaceAll(',', ''));
+        };
+        expect(all[LAYOUTS]).toBe(number(/^ {2}differ\s+[\d,]+\s+of ([\d,]+)$/m));
+        expect(all[BETTER]).toBe(figure(ran.stdout, 'better'));
+        expect(all[WORSE]).toBe(figure(ran.stdout, 'worse'));
+        expect(all[FEWER]).toBe(number(/^ {2}better\s+[\d,]+\s+([\d,]+) cells fewer$/m));
+        expect(all[MORE]).toBe(number(/^ {2}worse\s+[\d,]+\s+([\d,]+) cells more$/m));
+        expect(all[NET]).toBe(number(/\(net (-?[\d,]+) cells\)$/m));
+        expect(all[LEAF]).toBe(number(/\(([+-]?[\d,]+) cells of leaf\)$/m));
+        expect(all[BETTER] + all[WORSE]).toBe(figure(ran.stdout, 'differ'));
+        expect(all[_ === 'better' ? BETTER : WORSE]).toBeGreaterThan(0);
+        expect(rows.get('80x24')![_ === 'better' ? BETTER : WORSE]).toBeGreaterThan(0);
       }
-      // and the total row is the lines the report had before it, which the rows were not summed into
-      const all = rows.get('all')!;
-      expect(all[BETTER] + all[WORSE]).toBe(figure(ran.stdout, 'differ'));
-      expect(all[BETTER]).toBe(figure(ran.stdout, 'better'));
-      expect(all[WORSE]).toBe(figure(ran.stdout, 'worse'));
-      expect(all[BETTER]).toBeGreaterThan(0);
-      expect(rows.get('80x24')![BETTER]).toBeGreaterThan(0);
-    });
+    );
 
     it('should measure one size alone, to the figures its row has in the whole sweep', async () => {
       const whole = await run(script, root, [stacked(), root, ...small]);

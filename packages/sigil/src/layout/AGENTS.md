@@ -1544,6 +1544,10 @@ the entry it belongs to.
   one size and not a list: a second is a second run, and the table is how two are read side
   by side. It is forwarded as typed to the child that `--base-ref` runs, and was checked
   through one such run: `--base-ref HEAD --size 80x24` reports one size.
+  There is no upper bound, so a size of thousands of cells a side is a very long run, and
+  past a few tens of thousands a side the `content` figure overflows the `Int32Array` it is
+  stored in and is wrong: neither is a size a screen has, and a cap would be a number somebody
+  chose. A repeated `--size` takes the last, as every option of the script does.
 
   Run on a sabotaged copy of `dist/` (`space-between` left to put everything at the
   start), 140,000 layouts against this checkout: 200 better and 431 worse overall, and at
