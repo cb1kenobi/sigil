@@ -1272,6 +1272,18 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   if (wrapsColumn && wrapHeight !== undefined) {
     const ordered = placementOrder(items);
     const room = Math.max(0, wrapHeight - vertical);
+    // asked before anything below flexes these items, which it would leave narrowed
+    const squeezed = squeezedMinimum(
+      ordered,
+      axis,
+      gapMain,
+      crossGap,
+      style.alignItems,
+      inner,
+      childContaining,
+      settled,
+      cache
+    );
     const lines = wrapIntoLines(ordered, room, gapMain, axis);
     if (lines.length > 1) {
       wrapped = true;
@@ -1292,7 +1304,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // can be squeezed to, and a column that held an item at the size it wanted
       // would take back from SIG-891 what it gave. A column that fits keeps the sum
       // unless its basis is its content, below
-      minMainTotal = largest(items, axis, minimumMain);
+      minMainTotal = Math.max(largest(items, axis, minimumMain), squeezed);
 
       // each line is as wide as its widest item, and the lines sit side by side
       crossMax = crossGap * (lines.length - 1);
@@ -1356,7 +1368,7 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // content (SIG-900): flexing only takes room back from it when there is none to
       // spare, which is a sibling that needs its own. Its width is counted again below
       // at the height it ends up at, so the lines it wraps into are measured
-      minMainTotal = largest(items, axis, minimumMain);
+      minMainTotal = Math.max(largest(items, axis, minimumMain), squeezed);
     }
   }
 
@@ -2247,6 +2259,98 @@ function shareCross(
     // would not go narrower
     sizes[index] = Math.max(sizes[index], largest(line, axis, outerCross));
   }
+}
+
+/**
+ * How tall a wrapping column has to be for its texts to fit once its lines are squeezed to
+ * share the width (SIG-978).
+ *
+ * A column's minimum is its least squeezable item, because at that height every other can
+ * be pushed onto a line of its own. Those lines side by side are wider than the room
+ * where they do not fit it, the placement gives each a share, and a text wrapped to its
+ * share has more rows than it had at the width it was first measured at -- so a parent
+ * that squeezes the column to that minimum draws the text past the bottom of it, over
+ * what follows (SIG-975's defect again, on the minimum). The minimum is what the
+ * placement would draw at that height: the lines it packs, flexed and shared, and the
+ * tallest of them.
+ *
+ * It is asked of copies of the items, since flexing and sharing write to them and the
+ * caller goes on to use the originals; and only where it can matter, which is where there
+ * is more than one line at that height and their widest items are over the room between
+ * them. That is a few columns in a screen, and the rest cost a packing.
+ *
+ * @param items - The column's items, in the order they are placed.
+ * @param axis - Which way the container runs: a column.
+ * @param gap - The gap along the column.
+ * @param crossGap - The gap between lines.
+ * @param align - The column's `align-items`.
+ * @param inner - The column's content width.
+ * @param containing - What a percentage on an item resolves against.
+ * @param definite - Whether `inner` is the width the column will have.
+ * @param cache - The measurements taken so far.
+ * @returns The height of its content, or 0 where the least it can be squeezed to is enough.
+ */
+function squeezedMinimum(
+  items: Item[],
+  axis: Axis,
+  gap: number,
+  crossGap: number,
+  align: Style['alignItems'],
+  inner: number,
+  containing: number | undefined,
+  definite: boolean,
+  cache: MeasureCache
+): number {
+  const floor = largest(items, axis, minimumMain);
+  // a height that does not hold what is drawn at it is asked again at the height that does,
+  // which packs fewer lines and so shares less: each round is taller than the last, and the
+  // first that holds what it draws is the answer. A round that changes anything changes
+  // where a line breaks, and there are fewer breaks than items
+  let height = floor;
+  for (let round = 0; round < items.length; round++) {
+    const lines = wrapIntoLines(items, height, gap, axis);
+    if (lines.length < 2) {
+      break;
+    }
+    let widths = crossGap * (lines.length - 1);
+    for (const line of lines) {
+      widths += largest(line, axis, outerCross);
+    }
+    if (widths <= inner) {
+      break;
+    }
+
+    const copies = lines.map((line) => line.map((item) => ({ ...item })));
+    const sizes: number[] = [];
+    for (const line of copies) {
+      resolveFlexible(line, height, gap, axis);
+      remeasureLine(line, axis, inner, containing, height, definite, cache);
+      sizes.push(largest(line, axis, outerCross));
+    }
+    shareCross(
+      copies,
+      sizes,
+      crossGap * (lines.length - 1),
+      axis,
+      align,
+      { height, width: inner, x: 0, y: 0 },
+      cache
+    );
+    let needed = 0;
+    for (const line of copies) {
+      needed = Math.max(
+        needed,
+        line.reduce((sum, item) => sum + item.mainSize, 0) + gap * (line.length - 1)
+      );
+    }
+    if (needed <= height) {
+      break;
+    }
+    height = needed;
+  }
+  // not held to the room: a column that is offered less than its texts need is drawn past it
+  // where it was drawn over what follows, which is the overflow a minimum is for
+  return height === floor ? 0 : height;
 }
 
 function outerCross(item: Item, axis: Axis): number {

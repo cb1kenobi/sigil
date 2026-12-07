@@ -574,6 +574,79 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         ]);
       });
     });
+
+    describe('and its minimum counts them too (SIG-978)', () => {
+      // the same two lines of text beside two boxes, with no height of its own: a parent
+      // that has less room than it asks for squeezes it to the least it can be, which was
+      // its tallest item and not the rows its texts need once the lines share the width
+      const plain = () =>
+        box(
+          { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+          text('a b cc'),
+          box({ height: '2', width: '1' }),
+          box({ height: '2', width: '1' }),
+          text('a b cc')
+        );
+
+      /** The column above a box that cannot shrink, on a screen `height` rows tall. */
+      function squeezed(height: number, width: number, column = plain()) {
+        const result = layoutTree(
+          box(
+            { 'flex-direction': 'column' },
+            column,
+            box({ height: '1', 'flex-shrink': '0', width: '9' })
+          ),
+          { height, width }
+        );
+        return { collisions: tally(result, engine).collisions, result };
+      }
+
+      it('should be as tall as the rows the texts need when the parent squeezes it to its minimum', () => {
+        const { collisions, result } = squeezed(3, 7);
+
+        // four rows and not two: the lines are 6 wide each in a room of 7, so each text is
+        // given three or four and is two rows, beside a box of two. The box that cannot
+        // shrink is pushed past the screen, which is overflow and draws over nothing
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 4],
+          [4, 1],
+        ]);
+        expect(collisions).toBe(0);
+      });
+
+      it('should be as short as its tallest item where the lines fit the room', () => {
+        const { collisions, result } = squeezed(3, 12);
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 2],
+          [2, 1],
+        ]);
+        expect(collisions).toBe(0);
+      });
+
+      it('should hold at the height a squeeze to it asks again, where the first is not enough', () => {
+        // the lines at two rows are four and share three cells to a text that is three
+        // rows tall; at three rows they are two and each is two rows of text beside a box,
+        // which is four. The minimum is the first height that holds what it draws
+        const { result } = squeezed(2, 7);
+
+        expect(result.children[0]?.box.height).toBe(4);
+      });
+
+      it('should leave a column that declares its width alone', () => {
+        // a width of its own is what it is placed at, and no line is squeezed to share it
+        const wide = box(
+          { 'flex-direction': 'column', 'flex-wrap': 'wrap', width: '12' },
+          text('a b cc'),
+          box({ height: '2', width: '1' }),
+          box({ height: '2', width: '1' }),
+          text('a b cc')
+        );
+        const { result } = squeezed(3, 7, wide);
+
+        expect(result.children[0]?.box.height).toBe(2);
+      });
+    });
   });
 
   it('should leave the lines to a min-width: 0 of its own, which is how a column opts in to giving them up', () => {
