@@ -135,3 +135,46 @@ describe('layout-measure.mjs --base-ref (SIG-943)', () => {
     expect(run('--help').stdout).toMatch(/--base-ref REF[\s\S]*removed/);
   });
 });
+
+describe('layout-measure.mjs --size (SIG-976)', () => {
+  const run = (...argv: string[]) =>
+    spawnSync(process.execPath, [join(scripts, 'layout-measure.mjs'), ...argv], {
+      encoding: 'utf8',
+    });
+
+  // each is a spelling that names no size, and was refused before any checkout was read
+  it.each([
+    '80',
+    '80x',
+    'x24',
+    '-1x5',
+    '8.5x4',
+    '80 x 24',
+    '80X24',
+    '80x24x2',
+    '',
+    ' 80x24',
+    '0x-1',
+  ])('should refuse %j in one line', (size) => {
+    const result = run('base', `--size=${size}`);
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe('--size takes WIDTHxHEIGHT, such as 80x24');
+    expect(result.stdout).toBe('');
+  });
+
+  it('should name --size given no value', () => {
+    const result = run('base', '--size');
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe('--size needs a value');
+  });
+
+  it('should refuse a malformed size beside --base-ref before it makes anything', () => {
+    const result = run('--base-ref', 'no-such-ref-for-sig-976', '--size', 'big');
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe('--size takes WIDTHxHEIGHT, such as 80x24');
+  });
+
+  it('should say how to use it in the usage', () => {
+    expect(run('--help').stdout).toMatch(/--size WxH[\s\S]*not have is measured/);
+  });
+});
