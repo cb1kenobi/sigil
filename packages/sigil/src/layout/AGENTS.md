@@ -1459,7 +1459,7 @@ the entry it belongs to.
 
   **The command.** Build both checkouts, then
   `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
-  [--trees N] [--show N] [--fell N]`. `<head>` is the checkout the script is in where it
+  [--trees N] [--show N] [--fell N] [--size WxH]`. `<head>` is the checkout the script is in where it
   is left out. `--fell N` is `--show` for the leaf cells: the first N layouts the head
   draws fewer of, cut down, which is the question a fall in `content` raises. Each side is laid out by its own `dist/` over trees generated once, so they differ
   in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
@@ -1516,6 +1516,40 @@ the entry it belongs to.
   a clean-up that throws fails the one for a read-only directory, and a stopped step that
   reports a failure fails the one for `SIGINT` in a step. The signal tests are skipped on Windows, where a signal is a termination and no
   handler runs; `Ctrl+C` there is the console's and was not exercised.
+
+  **A sweep is reported per size, and `--size WxH` measures one (SIG-976).** The corpus is
+  seven sizes, six of them from 0x0 to 40x12 and one at 80x24, so the one total at the top
+  is mostly small screens, and a change that matters at 80x24 is a few layouts in it. SIG-971
+  wrote a throwaway filter to read its sweep per size; this is that. After the lines above,
+  which are exactly what they were, the report prints a `by size` table: for each size the
+  layouts compared, better and worse, the cells each way, the net change in collisions and
+  the net change in leaf cells, and an `all` row. Both are `compare()` over a set of
+  layouts, the row over one size's and `all` over every one, so the rows are not summed into
+  the total and `should break the sweep down by size` reads that they agree with it and
+  with the `better` and `worse` lines. `--size 80x24` generates the same trees (the seed
+  and the shape draw them, and the size does not) and lays them out at that size alone, so
+  its figures are the `80x24` row of the whole sweep to the digit, which a test also reads --
+  and costs a seventh of the time. It has no `all` row, being its own total.
+
+  **A size the corpus does not have is measured, and says so; it is not an error.** The
+  corpus is what the fuzzer lays out, and the questions `--size` is for are often about a
+  size it does not hold (120x40, a terminal somebody uses), where an error would send the
+  reader to edit `CORPUS_SIZES`, which the fuzzer reads too. What it costs is that a typo
+  (`80x42`) measures something rather than failing, so the header names the size and says
+  `which is not one of the corpus's` -- and a sweep at a size off the corpus is not
+  comparable with a figure quoted above, which is a fact about where it was run. What is
+  an error is a spelling that names no size: `80`, `80x`, `-1x5`, `8.5x4`, `80 x 24`,
+  `80X24` and an empty value are each one line, before any checkout is read, rather than
+  a smaller size or a sweep of nothing. A zero is a size, as the corpus's `0x0` is. It is
+  one size and not a list: a second is a second run, and the table is how two are read side
+  by side. It is forwarded as typed to the child that `--base-ref` runs, and was checked
+  through one such run: `--base-ref HEAD --size 80x24` reports one size.
+
+  Run on a sabotaged copy of `dist/` (`space-between` left to put everything at the
+  start), 140,000 layouts against this checkout: 200 better and 431 worse overall, and at
+  80x24 alone 31 better and 106 worse, 244 cells fewer and 860 more, net +616 collisions
+  of the +1,647. The sizes differ in what they say -- the net leaf cells there are +1,428
+  of +2,525 -- which the total is not able to.
 
   **How a change is judged by it.** Net collisions fall and the cells made worse are
   fewer than the cells made better is an improvement; either of those failing is a
