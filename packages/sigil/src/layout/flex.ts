@@ -2526,10 +2526,16 @@ function squeezedMinimum(
 
     const copies = lines.map((line) => line.map((item) => ({ ...item })));
     const sizes: number[] = [];
+    // what each line is once flexed, taken before the share gives its texts rows: the part of
+    // what a line draws that sharing did not add, and is not the minimum's to answer for
+    const flexed: number[] = [];
     for (const line of copies) {
       resolveFlexible(line, height, gap, axis);
       remeasureLine(line, axis, inner, containing, height, definite, cache);
       sizes.push(largest(line, axis, outerCross));
+      flexed.push(
+        line.reduce((sum, item) => sum + outerMain(item, axis), 0) + gap * (line.length - 1)
+      );
     }
     shareCross(
       copies,
@@ -2540,12 +2546,19 @@ function squeezedMinimum(
       { height, width: inner, x: 0, y: 0 },
       cache
     );
+    // what the placement draws is what flexing left, held to this height, and the rows the share
+    // added to it. A line flexing could not squeeze to the height -- an item whose `flex-shrink`
+    // is a fraction takes back only part of what it is over by, or one with a floor of its own --
+    // is over the height whatever the share does, which is the same overflow at any minimum and
+    // not a row a text gained: counting it raised the minimum to the height flexing stopped at,
+    // and a column that needed no more than its floor was kept that tall over what followed
     let needed = 0;
-    for (const line of copies) {
-      needed = Math.max(
-        needed,
-        line.reduce((sum, item) => sum + outerMain(item, axis), 0) + gap * (line.length - 1)
-      );
+    for (const [index, line] of copies.entries()) {
+      const grown =
+        line.reduce((sum, item) => sum + outerMain(item, axis), 0) +
+        gap * (line.length - 1) -
+        (flexed[index] as number);
+      needed = Math.max(needed, Math.min(flexed[index] as number, height) + grown);
     }
     if (needed <= height) {
       break;

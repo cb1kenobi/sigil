@@ -709,6 +709,90 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         expect(collisions).toBe(0);
       });
 
+      it('should not count the rows flexing could not take back as rows a text gained', () => {
+        // a text that declares thirteen rows and gives back half of what it is over by
+        // (`flex-shrink: 0.5`) is over the height flexing is given however its line is
+        // shared: the one row of text it holds gains nothing at its share. The loop took
+        // the size flexing stopped at for what the lines need and raised the minimum to
+        // it, ten rows for a column whose floor is one, so a parent that had two rows to
+        // give it was left with a column ten tall and the box after it pushed past the screen
+        const column = box(
+          { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+          text('x', { height: '13', 'flex-shrink': '0.5' }),
+          box({ width: '3' })
+        );
+        const result = layoutTree(
+          box(
+            { 'flex-direction': 'column' },
+            column,
+            box({ height: '1', 'flex-shrink': '0', width: '9' })
+          ),
+          { height: 3, width: 2 }
+        );
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 2],
+          [2, 1],
+        ]);
+      });
+
+      it('should draw a text over what follows where the parent squeezes a sibling that may shrink instead', () => {
+        // the limit, and the commonest of what the corpus calls worse: the column fits one line at
+        // its room and is asked because a text of its own could be narrower (SIG-983), and its
+        // minimum is met, so the deficit goes to the box above, which declares a `min-height` of one and gives
+        // up one of its rows -- and its text draws over the column. Without the minimum
+        // the deficit went to the column, whose lines drew off the bottom of the screen, where
+        // nothing is. Overflow is the same overflow either way and a measure of cells two
+        // leaves share counts it where it lands on something, which is why a change to a
+        // minimum cannot be judged by the corpus alone (the class it is for is
+        // `layout-measure.mjs --class column`)
+        const result = layoutTree(
+          box(
+            { 'flex-direction': 'column' },
+            box({ 'min-height': '1' }, text('a lorem ddd cc ddd')),
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap-reverse' },
+              text('to cc'),
+              text('ddd b')
+            )
+          ),
+          { height: 4, width: 7 }
+        );
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 2],
+          [2, 2],
+        ]);
+        expect(tally(result, engine).collisions).toBeGreaterThan(0);
+      });
+
+      it('should draw a text over what follows where a row leaves a column that fits one line only its longest word', () => {
+        // the limit: what the column reports as its minimum width is its longest word, and
+        // at that width the second text is three rows and no longer sits in the one line its
+        // minimum height holds, so the lines it breaks into need a sixth column that the row
+        // took away. The width of a column that fits is counted at the height it is given,
+        // and a height that holds one line says nothing of the width the texts keep it in.
+        // Before SIG-978 the minimum height was one, which broke it into lines and counted six
+        const result = layoutTree(
+          box(
+            {},
+            box(
+              { 'flex-direction': 'column' },
+              box(
+                { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+                text('x'),
+                text('to lorem lorem')
+              )
+            ),
+            box({ width: '5', 'flex-shrink': '0' })
+          ),
+          { height: 2, width: 8 }
+        );
+
+        expect(result.children[0]?.box.width).toBe(5);
+        expect(tally(result, engine).collisions).toBeGreaterThan(0);
+      });
+
       describe('and a column that fits one line at its room has one too (SIG-983)', () => {
         // the same column in a room it fits: six rows are its texts' one line each and the
         // two boxes, so it breaks into nothing at six and a sibling that can give up all of
