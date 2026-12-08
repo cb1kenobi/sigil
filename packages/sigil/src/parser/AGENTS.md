@@ -3755,8 +3755,21 @@ tests fail) and by honouring it outside its call (the singleton test fails).
   option to a placeholder that claims argv is refused when it loads. A property
   counts when it is declared at all -- `options: {}` is refused -- because "declared
   and empty" is a spelling the contradiction does not care about. A non-boolean
-  `passthrough` is `SIGIL_DECLARATION_TYPE`. `passthrough: false` beside all of
+  `passthrough` is `SIGIL_DECLARATION_TYPE`. An argument written into the name
+  (`'tool <file>'`) counts as `args`. `passthrough: false` beside all of
   them is fine.
+- **The limit: the name has to be reached on the first pass that reads it.** The
+  tokens are unread only on the pass argv is first walked, and a command is
+  matched on a later pass only when it is a subcommand of a `default` command that
+  was typed without its parent -- `mycli tool --out=x` where `tool` lives under a
+  default `d`. By then pass 0 has read every token as the host's, so `claim()`
+  hands over what that left: `--out=x` as `--out` and `x`, `-ab` as `-a` and `-b`, a
+  `--` gone, and a host option that needed a value or a type can throw before
+  the command is reached. Not fixed, because the throw cannot be -- nothing
+  rebuilds a pass that has already failed -- and a half-fix that restores the
+  spelling but not the errors would read as a guarantee. A command mounted at the
+  root, under a namespace, or typed with its parent (`mycli d tool`) is always
+  first-pass, which is every use extensions have.
 - **The claim is asked of the loaded command, and a placeholder cannot make one.**
   `loadCommand()` runs before the check, so a command whose module declares
   `passthrough` claims argv exactly as an inline one does. The tokens before the
@@ -3764,15 +3777,15 @@ tests fail) and by honouring it outside its call (the singleton test fails).
 - **Completion stops at the name too.** `command-line.ts` has its own walk, and a
   passthrough command sets `terminated` as `--` does, so every slot after the name
   is `extra`: the host offers nothing in a line that is the command's. The REPL and the
-  live completion source share that walk, so they follow; a static shell script has
-  no option or subcommand of the command's to list.
+  live completion source share that walk, so they follow, and `completionSpec()` lists
+  no option for the command, which is what the static shell scripts are printed from.
 
 Covered by `test/parser/passthrough.test.ts`; each rule sabotaged and restored: the
 entry typed `Extra` (the defaults throw, nearly every test fails), `flatMap(whole)`
 replaced by `inputs` (the `=`-joined and the unknown-option tests fail), the claim
 skipped on the ordinary match and on the topic path (one each), the default's empty
-array dropped, the refusal dropped (four declarations and the loaded module), and
-the completion rule dropped.
+array dropped, the refusal dropped (four declarations, the loaded module, and an argument
+written into the name), and each completion rule dropped (the walk, the spec).
 
 ### Type inference
 
