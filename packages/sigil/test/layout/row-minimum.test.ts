@@ -687,6 +687,82 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           expect(tally(result, engine).collisions).toBe(0);
         });
 
+        it('should count the lines at the width the column is placed at, not the one it first answered', () => {
+          // two texts and a box of three: asked at the room the column answers eleven wide
+          // with its texts eight wide and three rows each, and the placement shares out the
+          // lines of the width it gives it. The second answer is thirteen, where each text is
+          // ten wide and two rows -- placed at eleven the second text was drawn one row past
+          // the column and over the box that follows it
+          const result = layoutTree(
+            box(
+              { 'align-items': 'flex-start', 'flex-direction': 'column' },
+              box(
+                { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+                hello(),
+                hello(),
+                box({ height: '1', width: '3' })
+              ),
+              box({ height: '1', 'flex-shrink': '0', width: '1' })
+            ),
+            { height: 3, width: 4 }
+          );
+
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 6],
+            [6, 1],
+          ]);
+          expect(result.children[0]?.box.width).toBe(13);
+          expect(tally(result, engine).collisions).toBe(0);
+        });
+
+        it('should count them in a column of five items too, in a room as wide as one box', () => {
+          // a box of one between the texts instead of three, in a room three wide: the
+          // second answer is again thirteen, with each text two rows, where the first has
+          // them seven wide and three rows each, the second one row past the column
+          const result = layoutTree(
+            box(
+              { 'align-items': 'flex-start', 'flex-direction': 'column' },
+              box(
+                { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+                hello(),
+                box({ height: '1', width: '1' }),
+                hello(),
+                box({ height: '1', width: '3' }),
+                box({ height: '1', width: '2' })
+              ),
+              box({ height: '1', 'flex-shrink': '0', width: '1' })
+            ),
+            { height: 3, width: 3 }
+          );
+
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 7],
+            [7, 1],
+          ]);
+          expect(tally(result, engine).collisions).toBe(0);
+        });
+
+        it('should be no narrower than its answer at the room where a row squeezes it', () => {
+          // the minimum a row squeezes the column to is how narrow it goes at the room, which
+          // is ten: read from the answer at the wider width instead, the row squeezed it to
+          // six and drew the box beside it over the column. At ten the box is squeezed to
+          // nothing past the screen, which is overflow and draws over nothing
+          const result = layoutTree(
+            box(
+              { 'align-items': 'flex-start', 'flex-direction': 'row' },
+              box(
+                { 'align-items': 'flex-start', 'flex-direction': 'column' },
+                box({ 'flex-direction': 'column', 'flex-wrap': 'wrap' }, hello(), hello())
+              ),
+              box({ height: '1', width: '2' })
+            ),
+            { height: 7, width: 7 }
+          );
+
+          expect(result.children.map((child) => child.box.width)).toEqual([10, 0]);
+          expect(tally(result, engine).collisions).toBe(0);
+        });
+
         it('should leave a column its parent stretches as it was placed', () => {
           // a stretched column is placed at the room it was given whatever it would ask
           // for, and the line it is on is as wide as the lines it packs there: asking
