@@ -32,8 +32,8 @@ makes it testable with a fixture directory and no bundler at all.
   `bakedSchema()` and `DECLARED`, because a host and the app's own bin disagreeing
   about what the schema is would be the defect. What was settled, and why:
   - **Only when the key is there.** An app without it writes the one file it always
-    did, byte for byte; a second entry in every build would change every app's chunk
-    table for a feature most do not use. `extension` on `bundleApp()` is a boolean
+    did, byte for byte; a second entry in every build would change the chunk table of an app that has not
+    asked for it, and `sigil new` is what asks on a new app's behalf. `extension` on `bundleApp()` is a boolean
     the command answers from `wantsExtension()`.
   - **The build checks the key and never writes it.** The manifest is the author's
     -- published, reviewed, read by other tools -- and a build that rewrote it would

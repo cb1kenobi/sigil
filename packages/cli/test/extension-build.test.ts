@@ -8,7 +8,7 @@ import { linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -384,7 +384,8 @@ describe('sigil new', () => {
   it('should name the file the build writes, so that check is quiet on a fresh scaffold', () => {
     const key = (manifest().sigil as { extension: string }).extension;
 
-    expect(basename(key)).toBe(EXTENSION_FILE);
+    // the whole path, not the file name: `sigil build` writes into `dist` unless told otherwise
+    expect(key).toBe(`./dist/${EXTENSION_FILE}`);
   });
 
   it('should say what the key does, and how to opt out, in the readme', () => {
@@ -411,9 +412,9 @@ describe('sigil new', () => {
     ]);
 
     expect(ran.code).toBe(1);
-    expect(ran.stderr).toContain('cannot be called "extension"');
+    expect(ran.stderr).toContain('reserved for the module a host mounts');
     // and it is the name rule that says so, which the prompt asks as well
-    expect(nameProblem('extension')).toContain('cannot be called "extension"');
+    expect(nameProblem('extension')).toContain('reserved for the module a host mounts');
   });
 
   it('should have no flag for it any more, so that a script that passes one fails', async () => {

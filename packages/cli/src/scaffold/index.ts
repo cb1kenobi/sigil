@@ -348,7 +348,7 @@ export function nameProblem(name: string): string | undefined {
     return 'A name may only hold lowercase letters, digits, dots, hyphens and underscores';
   }
   if (name === 'extension') {
-    return 'An app cannot be called "extension", because its executable would be written over the module a host mounts';
+    return 'The name is reserved for the module a host mounts, which the executable would be written over';
   }
   return undefined;
 }

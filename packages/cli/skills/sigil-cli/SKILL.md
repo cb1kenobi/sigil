@@ -162,7 +162,8 @@ command as the app's `type-check` script, so:
 ## `sigil build`
 
 Bundles the app into `dist/<name>.mjs` plus a chunk per command under
-`dist/chunks/`, then prints the chunk sizes and which packages were inlined.
+`dist/chunks/` (and `dist/extension.mjs` when `package.json` has the
+`sigil.extension` key, which `sigil new` writes), then prints the chunk sizes and which packages were inlined.
 `<name>` is the app's `bin` name from `package.json`, or `--name`.
 
 ### Read, never run
