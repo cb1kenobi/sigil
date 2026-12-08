@@ -1,4 +1,4 @@
-import { extension, skippedExtensions } from '../../src/extensions/index.js';
+import { installedExtensions, skippedExtensions } from '../../src/extensions/index.js';
 import main from '../../src/index.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
 import { parse } from '../../src/parser/parse.js';
@@ -63,7 +63,7 @@ describe('mounting a sigil app', () => {
       module: `(globalThis.${imports} ??= []).push('imported'); export default { commands: {} };`,
     });
 
-    const { out } = await ran(host([dir]), ['--help']);
+    const { out } = await ran(host({ deploy: dir }), ['--help']);
 
     expect(out).toMatch(/^ {2}deploy +Deploy things$/mu);
     expect(recorded(imports)).toStrictEqual([]);
@@ -75,34 +75,40 @@ describe('mounting a sigil app', () => {
       module: `export default { commands: { hello: { args: ['[who]'], run({ argv }) { (globalThis.${runs} ??= []).push(argv.who); } } } };`,
     });
 
-    const state = await parse({ argv: ['deploy', 'hello', 'world'], schema: host([dir]) });
+    const state = await parse({
+      argv: ['deploy', 'hello', 'world'],
+      schema: host({ deploy: dir }),
+    });
     await state.cmd!.run!(state);
 
     expect(state.cmd?.name).toBe('hello');
     expect(recorded(runs)).toStrictEqual(['world']);
   });
 
-  it('should mount it under the name of the package, with its scope off, and never the schema’s own', async () => {
+  it('should mount it under its key, and never the package’s name or the schema’s own', async () => {
     const dir = sigilPackage('named', {
       module: "export default { name: 'my-program', desc: 'x', run() {} };",
       name: '@acme/deploy',
     });
 
-    const state = await parse({ argv: ['deploy'], schema: host([dir]) });
+    const state = await parse({ argv: ['deploy'], schema: host({ deploy: dir }) });
 
     expect(state.cmd?.name).toBe('deploy');
     expect(state.contexts[0]![Internal].extension?.kind).toBe('sigil');
-    // and not by the program's name
-    await expect(parse({ argv: ['my-program'], schema: host([dir]) })).rejects.toThrow(
+    // and not by the program's name, nor the package's under another key
+    await expect(parse({ argv: ['my-program'], schema: host({ deploy: dir }) })).rejects.toThrow(
       /Unknown command|my-program/u
+    );
+    await expect(parse({ argv: ['deploy'], schema: host({ ship: dir }) })).rejects.toThrow(
+      /Unknown command|deploy/u
     );
   });
 
-  it('should name it for the declaration over the package', async () => {
+  it('should name it for the key it is declared under, over the package', async () => {
     const dir = sigilPackage('declared-name');
     const state = await parse({
       argv: ['ship', 'hello'],
-      schema: host([{ name: 'ship', path: dir }]),
+      schema: host({ ship: dir }),
     });
 
     expect(state.contexts.map((cmd) => cmd.name)).toStrictEqual(['hello', 'ship', 'host']);
@@ -119,10 +125,10 @@ describe('mounting a sigil app', () => {
     });
     const state = await parse({
       argv: ['deploy'],
-      schema: host([{ desc: 'From the app', path: withDesc }, withoutDesc]),
+      schema: host({ deploy: { desc: 'From the app', path: withDesc }, other: withoutDesc }),
     });
-    const other = await parse({ argv: ['other'], schema: host([withoutDesc]) });
-    const schemaOwn = await parse({ argv: ['deploy'], schema: host([withDesc]) });
+    const other = await parse({ argv: ['other'], schema: host({ other: withoutDesc }) });
+    const schemaOwn = await parse({ argv: ['deploy'], schema: host({ deploy: withDesc }) });
 
     expect(state.cmd?.desc).toBe('From the app');
     expect(schemaOwn.cmd?.desc).toBe('From the schema');
@@ -140,7 +146,7 @@ describe('mounting a sigil app', () => {
 
     for (const module of forms) {
       const dir = sigilPackage('forms', { module });
-      const state = await parse({ argv: ['deploy'], schema: host([dir]) });
+      const state = await parse({ argv: ['deploy'], schema: host({ deploy: dir }) });
       expect(state.cmd?.desc).toBe(/"([^"]+)"/u.exec(module)![1]);
     }
   });
@@ -155,7 +161,7 @@ describe('mounting a sigil app', () => {
         urls.push(url);
         return import(url);
       },
-      schema: host([dir]),
+      schema: host({ deploy: dir }),
       settings: { errorHandler: false },
       stdout: { write: () => true },
     } as never);
@@ -170,7 +176,7 @@ describe('mounting a sigil app', () => {
       module: "export default { commands: './commands' };",
     });
 
-    const state = await parse({ argv: ['deploy', 'list'], schema: host([dir]) });
+    const state = await parse({ argv: ['deploy', 'list'], schema: host({ deploy: dir }) });
 
     expect(state.cmd?.name).toBe('list');
   });
@@ -183,7 +189,7 @@ describe('mounting a sigil app', () => {
       module: `export default { baseDir: ${JSON.stringify(elsewhere)}, commands: './commands' };`,
     });
 
-    const state = await parse({ argv: ['deploy', 'where'], schema: host([dir]) });
+    const state = await parse({ argv: ['deploy', 'where'], schema: host({ deploy: dir }) });
 
     expect(state.cmd?.name).toBe('where');
   });
@@ -194,11 +200,11 @@ describe('mounting a sigil app', () => {
       name: 'inner',
     });
     const outer = sigilPackage('outer', {
-      module: `export default { extensions: [${JSON.stringify(inner)}] };`,
+      module: `export default { extensions: { inner: ${JSON.stringify(inner)} } };`,
       name: 'outer',
     });
 
-    const state = await parse({ argv: ['outer', 'inner', 'deep'], schema: host([outer]) });
+    const state = await parse({ argv: ['outer', 'inner', 'deep'], schema: host({ outer }) });
 
     expect(state.contexts.map((cmd) => cmd.name)).toStrictEqual(['deep', 'inner', 'outer', 'host']);
   });
@@ -209,11 +215,11 @@ describe('mounting a sigil app', () => {
         'inner/extension.mjs': 'export default { commands: { deep: { run() {} } } };',
         'inner/package.json': { name: 'inner', sigil: { extension: './extension.mjs' } },
       },
-      module: "export default { extensions: ['./inner'] };",
+      module: "export default { extensions: { inner: './inner' } };",
       name: 'outer',
     });
 
-    const state = await parse({ argv: ['outer', 'inner', 'deep'], schema: host([outer]) });
+    const state = await parse({ argv: ['outer', 'inner', 'deep'], schema: host({ outer }) });
 
     expect(state.cmd?.name).toBe('deep');
   });
@@ -233,7 +239,7 @@ describe('what a mounted schema carries, and what it does not', () => {
       };`,
     });
 
-    const state = await parse({ argv: ['deploy', 'x', '--loud'], schema: host([dir]) });
+    const state = await parse({ argv: ['deploy', 'x', '--loud'], schema: host({ deploy: dir }) });
     await state.cmd!.run!(state);
 
     expect(state.cmd).toMatchObject({ desc: 'Carried', readOnly: true });
@@ -251,7 +257,7 @@ describe('what a mounted schema carries, and what it does not', () => {
       };`,
     });
 
-    await parse({ argv: ['deploy', 'sub'], schema: host([dir]) });
+    await parse({ argv: ['deploy', 'sub'], schema: host({ deploy: dir }) });
 
     expect(recorded(seen)).toStrictEqual(['loaded']);
   });
@@ -274,7 +280,7 @@ describe('what a mounted schema carries, and what it does not', () => {
     const dir = sigilPackage(`ignored-${property}`, {
       module: `export default { ${property}: ${value}, commands: { hello: { run() {} } } };`,
     });
-    const schema = host([dir]);
+    const schema = host({ deploy: dir });
 
     const state = await parse({ argv: ['deploy', 'hello'], schema });
     const mounted = state.contexts[1]!;
@@ -298,7 +304,7 @@ describe('what a mounted schema carries, and what it does not', () => {
       module: "export default { help: 'Custom help text', run() {} };",
     });
 
-    const state = await parse({ argv: ['deploy'], schema: host([dir]) });
+    const state = await parse({ argv: ['deploy'], schema: host({ deploy: dir }) });
 
     expect(state.cmd?.help).toBe('Custom help text');
   });
@@ -308,7 +314,9 @@ describe('what a mounted schema carries, and what it does not', () => {
       module: "export default { topicSeparator: ':', commands: { hello: { run() {} } } };",
     });
 
-    await expect(parse({ argv: ['deploy:hello'], schema: host([dir]) })).rejects.toThrow();
+    await expect(
+      parse({ argv: ['deploy:hello'], schema: host({ deploy: dir }) })
+    ).rejects.toThrow();
   });
 
   it('should fire the root’s beforeParse and afterParse and never the extension’s', async () => {
@@ -325,16 +333,19 @@ describe('what a mounted schema carries, and what it does not', () => {
 
     await parse({
       argv: ['deploy'],
-      schema: host([dir], {
-        hooks: {
-          afterParse() {
-            recorded(seen).push('host-after');
+      schema: host(
+        { deploy: dir },
+        {
+          hooks: {
+            afterParse() {
+              recorded(seen).push('host-after');
+            },
+            beforeParse() {
+              recorded(seen).push('host-before');
+            },
           },
-          beforeParse() {
-            recorded(seen).push('host-before');
-          },
-        },
-      }),
+        }
+      ),
     });
 
     expect(recorded(seen)).toStrictEqual(['host-before', 'host-after']);
@@ -353,7 +364,7 @@ describe('formats, scoped to the subtree', () => {
   }
 
   it('should present with the extension’s serializer under it', async () => {
-    const { out, thrown } = await ran(host([yamlExtension()]), [
+    const { out, thrown } = await ran(host({ deploy: yamlExtension() }), [
       'deploy',
       'list',
       '--format',
@@ -365,15 +376,18 @@ describe('formats, scoped to the subtree', () => {
   });
 
   it('should keep the host’s json beside it', async () => {
-    const { out } = await ran(host([yamlExtension()]), ['deploy', 'list', '--json']);
+    const { out } = await ran(host({ deploy: yamlExtension() }), ['deploy', 'list', '--json']);
 
     expect(JSON.parse(out)).toStrictEqual({ items: [1] });
   });
 
   it('should not offer it to the host’s own commands, which is the point of scoping it', async () => {
-    const schema = host([yamlExtension()], {
-      commands: { list: { format: true, run: () => ({ own: true }) } },
-    });
+    const schema = host(
+      { deploy: yamlExtension() },
+      {
+        commands: { list: { format: true, run: () => ({ own: true }) } },
+      }
+    );
 
     const { thrown } = await ran(schema, ['list', '--format', 'yaml']);
 
@@ -383,10 +397,13 @@ describe('formats, scoped to the subtree', () => {
   });
 
   it('should let the extension’s own serializer win its name over the host’s, under it only', async () => {
-    const schema = host([yamlExtension()], {
-      commands: { list: { format: true, run: () => ({ own: true }) } },
-      formats: { yaml: () => 'host-yaml' },
-    });
+    const schema = host(
+      { deploy: yamlExtension() },
+      {
+        commands: { list: { format: true, run: () => ({ own: true }) } },
+        formats: { yaml: () => 'host-yaml' },
+      }
+    );
 
     expect((await ran(schema, ['list', '--format', 'yaml'])).out).toBe('host-yaml\n');
     expect((await ran(schema, ['deploy', 'list', '--format', 'yaml'])).out).toBe(
@@ -402,7 +419,9 @@ describe('formats, scoped to the subtree', () => {
       };`,
     });
 
-    expect((await ran(host([dir]), ['deploy', 'list', '--format', 'yaml'])).thrown).toBeUndefined();
+    expect(
+      (await ran(host({ deploy: dir }), ['deploy', 'list', '--format', 'yaml'])).thrown
+    ).toBeUndefined();
   });
 
   it('should refuse a formats that is not an object of functions, naming the extension', async () => {
@@ -410,7 +429,7 @@ describe('formats, scoped to the subtree', () => {
       module: `export default { formats: { yaml: 'nope' }, commands: { list: { format: true, run: () => 1 } } };`,
     });
 
-    const { thrown } = await ran(host([dir]), ['deploy', 'list', '--json']);
+    const { thrown } = await ran(host({ deploy: dir }), ['deploy', 'list', '--json']);
 
     expect((thrown as Error).message).toMatch(
       /"yaml" format of the "deploy" extension to be a function/u
@@ -418,11 +437,54 @@ describe('formats, scoped to the subtree', () => {
   });
 });
 
+describe('the shape of extensions', () => {
+  it.each([
+    ['a list', ['./deploy']],
+    ['a string', './deploy'],
+    ['a number', 42],
+    ['null', null],
+  ])('should refuse %s, naming the shape that is', async (_label, value) => {
+    await expect(root(host(value as never))).rejects.toThrow(
+      /SIGIL_DECLARATION_TYPE.*object keyed by the name each is mounted as/su
+    );
+  });
+
+  it.each(['deploy, d', '', 'a b', '!deploy', '@deploy', '<deploy>', 'a/b'])(
+    'should refuse the key %j, which is taken literally like a route name',
+    async (key) => {
+      const dir = sigilPackage('bad-key');
+
+      await expect(root(host({ [key]: dir }))).rejects.toThrow(/SIGIL_COMMAND_NAME_INVALID/u);
+    }
+  );
+
+  it('should mount the key as written, whatever the package calls itself', async () => {
+    const dir = sigilPackage('literal-key', { name: '@acme/other' });
+
+    const cmd = await root(host({ 'my-tool': dir }));
+
+    expect(cmd[Internal].commands.get('my-tool')?.[Internal].extension?.path).toBe(dir);
+    expect(cmd[Internal].commands.has('other')).toBe(false);
+  });
+
+  it('should let an installed set be spread, with a key written after it winning', async () => {
+    const installed = tree('spread', { 'tool/extension.json': { format: 1, path: 'v1' } });
+    const local = sigilPackage('spread-local');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(join(installed, 'tool', 'v1'));
+
+    const cmd = await root(host({ ...installedExtensions(installed), deploy: local, tool: local }));
+
+    expect(cmd[Internal].commands.get('tool')?.[Internal].extension?.path).toBe(local);
+    expect(cmd[Internal].commands.get('deploy')?.[Internal].extension?.path).toBe(local);
+  });
+});
+
 describe('a broken or colliding extension never breaks the host', () => {
   it('should leave the host’s own command its name, and report the extension that lost it', async () => {
     const dir = sigilPackage('collides', { name: 'build' });
 
-    const cmd = await root(host([dir]));
+    const cmd = await root(host({ build: dir }));
 
     expect(cmd[Internal].commands.find('build')?.[Internal].extension).toBeUndefined();
     expect(cmd[Internal].skippedExtensions).toStrictEqual([
@@ -433,7 +495,9 @@ describe('a broken or colliding extension never breaks the host', () => {
   it('should leave the host’s alias its spelling too', async () => {
     const dir = sigilPackage('collides-alias', { name: 'deploy' });
 
-    const cmd = await root(host([dir], { commands: { build: { alias: ['deploy'], run() {} } } }));
+    const cmd = await root(
+      host({ deploy: dir }, { commands: { build: { alias: ['deploy'], run() {} } } })
+    );
 
     expect(cmd[Internal].commands.find('deploy')?.name).toBe('build');
     expect(cmd[Internal].skippedExtensions?.[0]?.reason).toMatch(
@@ -444,35 +508,44 @@ describe('a broken or colliding extension never breaks the host', () => {
   it('should refuse an extension’s alias that is the host’s command, rather than take it', async () => {
     const dir = sigilPackage('collides-ext-alias', { name: 'deploy' });
 
-    const cmd = await root(host([{ alias: ['build'], path: dir }]));
+    const cmd = await root(host({ deploy: { alias: ['build'], path: dir } }));
 
     expect(cmd[Internal].commands.find('build')?.[Internal].extension).toBeUndefined();
     expect(cmd[Internal].commands.has('deploy')).toBe(false);
   });
 
-  it('should keep the first of two that claim a name, in the order they were listed', async () => {
-    const first = sigilPackage('twins-a', { name: 'twin' });
-    const second = sigilPackage('twins-b', { name: 'twin' });
+  it('should keep the first of two that claim one spelling, in the order the keys were written', async () => {
+    const first = sigilPackage('twins-a');
+    const second = sigilPackage('twins-b');
 
-    const cmd = await root(host([first, second]));
+    const cmd = await root(
+      host({ one: { alias: ['t'], path: first }, two: { alias: ['t'], path: second } })
+    );
 
-    expect(cmd[Internal].commands.get('twin')?.[Internal].extension?.path).toBe(first);
-    expect(cmd[Internal].skippedExtensions?.map((it) => it.path)).toStrictEqual([second]);
+    expect(cmd[Internal].commands.get('one')?.[Internal].extension?.path).toBe(first);
+    expect(cmd[Internal].commands.has('two')).toBe(false);
+    expect(cmd[Internal].skippedExtensions).toStrictEqual([
+      {
+        name: 'two',
+        path: second,
+        reason: expect.stringMatching(/already has a command called "t"/u),
+      },
+    ]);
   });
 
   it.each(['help', 'completion', 'schema'])(
     'should refuse one named %s, which the parser adds to every app',
     async (name) => {
-      const dir = sigilPackage(`reserved-${name}`, { name });
+      const dir = sigilPackage(`reserved-${name}`);
 
-      const cmd = await root(host([dir]));
+      const cmd = await root(host({ [name]: dir }));
 
       expect(cmd[Internal].commands.has(name)).toBe(false);
       expect(cmd[Internal].skippedExtensions?.[0]?.reason).toBe(
         `"${name}" is a command the parser adds to every app`
       );
       // and the built-in is still the parser's
-      const state = await parse({ argv: ['--help'], schema: host([dir]) });
+      const state = await parse({ argv: ['--help'], schema: host({ [name]: dir }) });
       const top = state.contexts.at(-1)!;
       expect(top[Internal].commands.has(name)).toBe(true);
       expect(top[Internal].commands.get(name)?.[Internal].extension).toBeUndefined();
@@ -483,12 +556,14 @@ describe('a broken or colliding extension never breaks the host', () => {
     const good = sigilPackage('good');
     const dir = tree('unreadable', { 'broken/package.json': '{' });
 
-    const cmd = await root(host([join(dir, 'broken'), good, join(dir, 'gone')]));
+    const cmd = await root(
+      host({ broken: join(dir, 'broken'), deploy: good, gone: join(dir, 'gone') })
+    );
 
     expect([...cmd[Internal].commands.keys()]).toStrictEqual(['build', 'deploy']);
-    expect(cmd[Internal].skippedExtensions?.map((it) => it.path)).toStrictEqual([
-      join(dir, 'broken'),
-      join(dir, 'gone'),
+    expect(cmd[Internal].skippedExtensions?.map((it) => [it.name, it.path])).toStrictEqual([
+      ['broken', join(dir, 'broken')],
+      ['gone', join(dir, 'gone')],
     ]);
   });
 
@@ -496,23 +571,23 @@ describe('a broken or colliding extension never breaks the host', () => {
     const dir = tree('report', {});
     const state = await parse({
       argv: ['build'],
-      schema: host([join(dir, 'gone')]),
+      schema: host({ gone: join(dir, 'gone') }),
     });
 
     expect(skippedExtensions(state)).toStrictEqual([
-      { path: join(dir, 'gone'), reason: expect.stringMatching(/was not found/u) },
+      { name: 'gone', path: join(dir, 'gone'), reason: expect.stringMatching(/was not found/u) },
     ]);
   });
 
   it('should refuse a declaration that is not one, which is the app’s own mistake', async () => {
-    await expect(root(host([42 as never]))).rejects.toThrow(/SIGIL_DECLARATION_TYPE/u);
+    await expect(root(host({ deploy: 42 as never }))).rejects.toThrow(/SIGIL_DECLARATION_TYPE/u);
     await expect(root(host('nope' as never))).rejects.toThrow(/SIGIL_DECLARATION_TYPE/u);
   });
 
   it('should still build when one of them is a .cmd, and report why', async () => {
     const dir = tree('cmd', { 'tool.cmd': '' });
 
-    const cmd = await root(host([join(dir, 'tool.cmd')]));
+    const cmd = await root(host({ tool: join(dir, 'tool.cmd') }));
 
     expect(cmd[Internal].commands.has('tool')).toBe(false);
     expect(cmd[Internal].skippedExtensions?.[0]?.reason).toMatch(/cannot start without a shell/u);
@@ -523,7 +598,7 @@ describe('an extension that fails when argv names it', () => {
   it('should throw a CLIError that names it, for a module that will not import', async () => {
     const dir = sigilPackage('wont-import', { module: "throw new Error('kaboom');" });
 
-    const { thrown } = await ran(host([dir]), ['deploy']);
+    const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
 
     expect(isCLIError(thrown)).toBe(true);
     expect((thrown as Error).message).toMatch(
@@ -535,7 +610,7 @@ describe('an extension that fails when argv names it', () => {
   it('should throw one for a module that exports no schema', async () => {
     const dir = sigilPackage('no-schema', { module: 'export const other = 1;' });
 
-    const { thrown } = await ran(host([dir]), ['deploy']);
+    const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
 
     expect(isCLIError(thrown)).toBe(true);
     expect((thrown as Error).message).toMatch(/The "deploy" extension does not export a schema/u);
@@ -545,7 +620,7 @@ describe('an extension that fails when argv names it', () => {
     const dir = sigilPackage('retry', {
       module: "export default () => { throw new Error('later'); };",
     });
-    const schema = host([dir]);
+    const schema = host({ deploy: dir });
 
     expect(((await ran(schema, ['deploy'])).thrown as Error).message).toMatch(/later/u);
     expect(((await ran(schema, ['deploy'])).thrown as Error).message).toMatch(/later/u);
@@ -554,7 +629,7 @@ describe('an extension that fails when argv names it', () => {
   it('should not break the help of the host, which lists it without importing it', async () => {
     const dir = sigilPackage('broken-help', { module: "throw new Error('kaboom');" });
 
-    const { out, thrown } = await ran(host([dir]), ['--help']);
+    const { out, thrown } = await ran(host({ deploy: dir }), ['--help']);
 
     expect(thrown).toBeUndefined();
     expect(out).toMatch(/deploy/u);
@@ -567,7 +642,7 @@ describe('a packaged binary', () => {
     vi.stubGlobal('__SIGIL_UPDATE_CHECK__', JSON.stringify({ compiled: true }));
 
     try {
-      const { thrown } = await ran(host([dir]), ['deploy']);
+      const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
 
       expect(isCLIError(thrown)).toBe(true);
       expect((thrown as Error).message).toMatch(/packaged binary cannot mount one/u);
@@ -575,18 +650,18 @@ describe('a packaged binary', () => {
       vi.unstubAllGlobals();
     }
 
-    expect((await ran(host([dir]), ['deploy', 'hello'])).thrown).toBeUndefined();
+    expect((await ran(host({ deploy: dir }), ['deploy', 'hello'])).thrown).toBeUndefined();
   });
 });
 
 describe('a cycle', () => {
   it('should refuse an extension that mounts itself, where it is made', async () => {
     const dir = sigilPackage('self', {
-      module: "export default { extensions: ['.'] };",
+      module: "export default { extensions: { self: '.' } };",
       name: 'self',
     });
 
-    const state = await parse({ argv: ['self'], schema: host([dir]) });
+    const state = await parse({ argv: ['self'], schema: host({ self: dir }) });
 
     expect(state.cmd?.name).toBe('self');
     expect(skippedExtensions(state)).toHaveLength(1);
@@ -602,13 +677,13 @@ describe('a cycle', () => {
       const { writeFileSync } = await import('node:fs');
       writeFileSync(
         join(dir, 'extension.mjs'),
-        `export default { extensions: [${JSON.stringify(other)}], commands: { x: { run() {} } } };`
+        `export default { extensions: { ${other === b ? 'b' : 'a'}: ${JSON.stringify(other)} }, commands: { x: { run() {} } } };`
       );
     };
     await writeModule(a, b);
     await writeModule(b, a);
 
-    const surface = await commandSurface(host([a]), { extensions: true });
+    const surface = await commandSurface(host({ a }), { extensions: true });
     const paths = surface.commands.map((cmd) => cmd.path.join(' '));
 
     // a, then b inside it, and b's attempt to mount a again is the one that is refused
@@ -620,13 +695,13 @@ describe('a cycle', () => {
 describe('a cycle through a subcommand', () => {
   it('should be refused where a subcommand of the mounted schema mounts what it is inside', async () => {
     const dir = sigilPackage('nested-cycle', {
-      module: "export default { commands: { sub: { extensions: ['.'], run() {} } } };",
+      module: "export default { commands: { sub: { extensions: { nest: '.' }, run() {} } } };",
       name: 'nest',
     });
 
-    const surface = await commandSurface(host([dir]), { extensions: true });
+    const surface = await commandSurface(host({ nest: dir }), { extensions: true });
     const paths = surface.commands.map((cmd) => cmd.path.join(' '));
-    const state = await parse({ argv: ['nest', 'sub'], schema: host([dir]) });
+    const state = await parse({ argv: ['nest', 'sub'], schema: host({ nest: dir }) });
 
     expect(paths).toContain('nest sub');
     expect(paths.filter((path) => path.startsWith('nest sub nest'))).toStrictEqual([]);
@@ -636,13 +711,13 @@ describe('a cycle through a subcommand', () => {
   it('should be refused for a subcommand loaded from a file, which is built later', async () => {
     const dir = sigilPackage('nested-file-cycle', {
       extra: {
-        'commands/sub.mjs': "export default { extensions: ['..'], run() {} };",
+        'commands/sub.mjs': "export default { extensions: { nest: '..' }, run() {} };",
       },
       module: "export default { commands: './commands' };",
       name: 'nest',
     });
 
-    const surface = await commandSurface(host([dir]), { extensions: true });
+    const surface = await commandSurface(host({ nest: dir }), { extensions: true });
     const paths = surface.commands.map((cmd) => cmd.path.join(' '));
 
     expect(paths).toContain('nest sub');
@@ -653,53 +728,18 @@ describe('a cycle through a subcommand', () => {
 describe('a cycle the chain has to survive more than one level to see', () => {
   it('should be refused below a routed subdirectory, which is read when it is reached', async () => {
     const dir = sigilPackage('deep-cycle', {
-      extra: { 'commands/db/sub.mjs': "export default { extensions: ['../..'], run() {} };" },
+      extra: {
+        'commands/db/sub.mjs': "export default { extensions: { nest: '../..' }, run() {} };",
+      },
       module: "export default { commands: './commands' };",
       name: 'nest',
     });
 
-    const surface = await commandSurface(host([dir]), { extensions: true });
+    const surface = await commandSurface(host({ nest: dir }), { extensions: true });
     const paths = surface.commands.map((cmd) => cmd.path.join(' '));
 
     expect(paths).toContain('nest db sub');
     expect(paths.filter((path) => path.startsWith('nest db sub nest'))).toStrictEqual([]);
-  });
-
-  it('should be refused for an extension() the schema put in its own commands', async () => {
-    const holder = key();
-    const dir = sigilPackage('self-in-commands', {
-      module: `export default () => ({ commands: [globalThis.${holder}] });`,
-      name: 'nest',
-    });
-    (globalThis as Record<string, unknown>)[holder] = extension({ name: 'self', path: dir });
-
-    const { thrown } = await ran(host([dir]), ['nest']);
-
-    expect(isCLIError(thrown)).toBe(true);
-    expect((thrown as Error).message).toMatch(/mounts itself/u);
-  });
-
-  it('should be refused when the extension() reaches back to what it was declared in', async () => {
-    const holder = key();
-    const b = sigilPackage('back-b', {
-      module: 'export default { extensions: [] };',
-      name: 'b',
-    });
-    const a = sigilPackage('back-a', {
-      module: `export default () => ({ commands: [globalThis.${holder}] });`,
-      name: 'a',
-    });
-    (globalThis as Record<string, unknown>)[holder] = extension(b);
-    const { writeFileSync } = await import('node:fs');
-    writeFileSync(
-      join(b, 'extension.mjs'),
-      `export default { extensions: [${JSON.stringify(a)}], commands: { x: { run() {} } } };`
-    );
-
-    const state = await parse({ argv: ['a', 'b'], schema: host([a]) });
-
-    expect(state.cmd?.name).toBe('b');
-    expect(skippedExtensions(state)[0]!.reason).toMatch(/mounts itself/u);
   });
 });
 
@@ -707,7 +747,9 @@ describe('what a placeholder keeps when its module loads', () => {
   it('should keep the record of the extensions it skipped', async () => {
     const plain = tree('skip-record', { 'plain.mjs': 'export default { run() {} };' });
     const schema: Schema = {
-      commands: { plain: { extensions: [join(plain, 'gone')], path: join(plain, 'plain.mjs') } },
+      commands: {
+        plain: { extensions: { gone: join(plain, 'gone') }, path: join(plain, 'plain.mjs') },
+      },
       name: 'host',
     };
 
@@ -715,57 +757,6 @@ describe('what a placeholder keeps when its module loads', () => {
 
     expect(skippedExtensions(state)).toHaveLength(1);
     expect(skippedExtensions(state)[0]!.reason).toMatch(/was not found/u);
-  });
-
-  it('should keep the mark of a module that exports an extension() itself', async () => {
-    const program = tree('exports-extension', { 'tool.mjs': 'console.log(1);' });
-    const holder = key();
-    (globalThis as Record<string, unknown>)[holder] = extension(join(program, 'tool.mjs'));
-    const modules = tree('exports-extension-module', {
-      'tool.mjs': `export default globalThis.${holder};`,
-    });
-    const schema: Schema = {
-      commands: { tool: { path: join(modules, 'tool.mjs') } },
-      name: 'host',
-    };
-
-    const state = await parse({ argv: ['tool'], schema });
-
-    expect(state.cmd?.[Internal].extension?.kind).toBe('node');
-  });
-});
-
-describe('an extension the app put in commands itself', () => {
-  it('should be a mount all the same: marked, and left out of the surface', async () => {
-    const dir = sigilPackage('in-commands');
-    const schema: Schema = { commands: [extension(dir)], name: 'host' };
-
-    const state = await parse({ argv: ['deploy'], schema });
-    const surface = await commandSurface(schema);
-
-    expect(state.cmd?.[Internal].extension?.kind).toBe('sigil');
-    expect(surface.commands.map((cmd) => cmd.path.join(' '))).toStrictEqual(['']);
-  });
-
-  it('should scope its formats, and fail as a message when it will not load', async () => {
-    const formats = sigilPackage('in-commands-formats', {
-      module: `export default {
-        formats: { yaml: (value) => 'yaml:' + JSON.stringify(value) },
-        commands: { list: { format: true, run: () => ({ items: [1] }) } },
-      };`,
-    });
-    const broken = sigilPackage('in-commands-broken', { module: "throw new Error('kaboom');" });
-
-    const presented = await ran({ commands: [extension(formats)], name: 'host' }, [
-      'deploy',
-      'list',
-      '--format',
-      'yaml',
-    ]);
-    const failed = await ran({ commands: [extension(broken)], name: 'host' }, ['deploy']);
-
-    expect(presented.out).toBe('yaml:{"items":[1]}\n');
-    expect(isCLIError(failed.thrown)).toBe(true);
   });
 });
 
@@ -782,7 +773,7 @@ describe('extensions beside a path', () => {
       ['with-commands', 'with-commands.mjs'],
     ] as const) {
       const schema: Schema = {
-        commands: { [name]: { extensions: [ext], path: join(plain, file) } },
+        commands: { [name]: { extensions: { deploy: ext }, path: join(plain, file) } },
         name: 'host',
       };
 
@@ -801,7 +792,7 @@ describe('the surface', () => {
       module: `(globalThis.${imports} ??= []).push('x'); export default { commands: { hello: { run() {} } } };`,
     });
 
-    const surface = await commandSurface(host([dir, process.execPath]));
+    const surface = await commandSurface(host({ deploy: dir, node: process.execPath }));
 
     expect(surface.commands.map((cmd) => cmd.path.join(' '))).toStrictEqual(['', 'build']);
     expect(recorded(imports)).toStrictEqual([]);
@@ -812,7 +803,9 @@ describe('the surface', () => {
       module: 'export default { commands: { hello: { run() {} } } };',
     });
 
-    const surface = await commandSurface(host([dir, process.execPath]), { extensions: true });
+    const surface = await commandSurface(host({ deploy: dir, node: process.execPath }), {
+      extensions: true,
+    });
 
     expect(surface.commands.map((cmd) => cmd.path.join(' '))).toStrictEqual([
       '',

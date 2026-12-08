@@ -40,9 +40,8 @@ export const mountChains: AsyncLocalStorage<readonly string[]> = new AsyncLocalS
 >();
 
 /**
- * What marks a declaration as a mounted extension, so that a command that `extension()`
- * built and the app put in `commands` itself is as much a mount as one `extensions`
- * made: `initCommand()` reads it into `Internal.extension`.
+ * What marks a declaration as a mounted extension: `mountExtension()` sets it and
+ * `initCommand()` reads it into `Internal.extension`.
  */
 export const MOUNTED: unique symbol = Symbol('sigil.mounted');
 
@@ -87,19 +86,21 @@ const ROOT_ONLY_HOOKS = ['afterParse', 'beforeParse'] as const;
  * Reads the manifest and nothing else; the module of a sigil extension is imported when
  * argv names it, and a node or executable one is started then.
  *
- * @param declaration - One entry of `extensions`.
+ * @param name - The mount name: the key the declaration was under.
+ * @param declaration - The value of `extensions` for it.
  * @param baseDir - What a relative path is relative to.
  * @param chain - The extensions this one is inside, as real paths, outermost first.
  * @returns The command, and what the path was read as.
  * @throws {ExtensionError} If it cannot be mounted, or would mount something it is inside.
  */
 export function mountExtension(
+  name: string,
   declaration: ExtensionDeclaration | ExtensionEntry,
   baseDir?: string,
   chain: readonly string[] = []
 ): Mounted {
   const entry = normalizeDeclaration(declaration);
-  const info = readExtension(entry, baseDir);
+  const info = readExtension(name, entry, baseDir);
 
   const command: Command = { name: info.name };
   if (info.desc !== undefined) {
@@ -129,12 +130,7 @@ export function mountExtension(
         );
       }
 
-      // the extensions this is inside: the ones it was mounted under, and the ones the
-      // command it was declared in was built under -- an `extension()` in `commands` is
-      // made before anything is known about where it will sit
-      const outer = (mountChains.getStore() ?? []).filter((path) => !chain.includes(path));
-
-      return loadSchema(info, entry, [...outer, ...chain, here]);
+      return loadSchema(info, entry, [...chain, here]);
     };
   } else {
     command.passthrough = true;
@@ -151,27 +147,8 @@ export function mountExtension(
   return { command, info };
 }
 
-/**
- * Builds the placeholder command for an extension.
- *
- * Synchronous, and reads the manifest only: a sigil app becomes a command with a
- * `load` that imports its module when argv names it, and a Node program or an
- * executable becomes a `passthrough` command that spawns it. What a placeholder is
- * given -- `name`, `desc`, `alias`, `hidden` -- is what help lists before anything is
- * loaded.
- *
- * @param declaration - A path to a package directory or a file, or an object that names
- *   the mount.
- * @param baseDir - What a relative path is relative to; the working directory when left out.
- * @returns A command declaration for `commands`.
- * @throws {ExtensionError} If there is nothing at the path that can be mounted.
- */
-export function extension(declaration: ExtensionDeclaration, baseDir?: string): Command {
-  return mountExtension(declaration, baseDir).command;
-}
-
 /** A real path, or the path itself where there is no such file. */
-export function realPath(path: string): string {
+function realPath(path: string): string {
   try {
     return realpathSync(path);
   } catch {

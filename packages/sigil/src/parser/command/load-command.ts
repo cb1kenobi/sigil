@@ -379,7 +379,7 @@ async function loadInChain(
 
     // what mounted it is not something its module can say, and is what a surface walk,
     // a scoped `formats` lookup and a help screen ask of the command that loaded
-    loaded[Internal].extension = internal.extension ?? loaded[Internal].extension;
+    loaded[Internal].extension = internal.extension;
 
     // and what the placeholder left out: its `extensions` is not read a second time, so its
     // record of the ones it skipped is the only one

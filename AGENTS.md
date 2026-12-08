@@ -1197,7 +1197,9 @@ These look like bugs and are not. Each is intentional and covered by tests.
   it is the only thing a level's walk reads beyond its own `readdir`. A package
   is also never walked for routes: its
   `exports` is what says which module is the command, so the files beside it are
-  internals rather than subcommands.
+  internals rather than subcommands. `Schema.extensions` is the deliberate
+  opposite: its key always names the mount, whatever the package calls itself --
+  see "Mounting another program as a command" in `packages/sigil/src/extensions`.
 - **A uid of `0` is a uid, and `mkdirOwnerSync()` owns what it made and nothing
   else.** Root is `0` and `0` is falsy, so asking `uid && gid` read a caller who
   asked for group `0` -- `wheel`, and the group of every ancestor under `/var`,

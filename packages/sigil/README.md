@@ -723,23 +723,23 @@ hook already are that moment.
 
 ### Command properties
 
-| Property                      | Purpose                                                                                                  |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `run`                         | `(state) => any`; the handler                                                                            |
-| `desc`                        | what help prints; a function for a translated one                                                        |
-| `args`, `options`, `commands` | as above                                                                                                 |
-| `default`                     | dispatch when argv named no command                                                                      |
-| `alias`                       | extra names that stay out of help; one a route name could not be throws                                  |
-| `hidden`                      | keep it out of help                                                                                      |
-| `help`                        | a string that replaces the screen, or a renderer that receives the generated one                         |
-| `hooks`                       | `init`, `parse`, `help`, `afterRun`, `beforeError`, `subcommandLoaded`                                   |
-| `path`                        | a module to load the command from, resolved from the file that declared it                               |
-| `load`                        | that module as a function -- `() => import('./build.js')` -- for a bundled app                           |
-| `examples`                    | `{ label, text }` pairs for help                                                                         |
-| `readOnly`, `destructive`     | it changes nothing, or it may delete or overwrite something; not both                                    |
-| `idempotent`                  | running it again with the same input changes nothing more                                                |
-| `passthrough`                 | claim every token after its name, as `state.passthrough`; see below                                      |
-| `extensions`                  | programs to mount as subcommands; see [Mounting another program](#mounting-another-program-as-a-command) |
+| Property                      | Purpose                                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `run`                         | `(state) => any`; the handler                                                                                           |
+| `desc`                        | what help prints; a function for a translated one                                                                       |
+| `args`, `options`, `commands` | as above                                                                                                                |
+| `default`                     | dispatch when argv named no command                                                                                     |
+| `alias`                       | extra names that stay out of help; one a route name could not be throws                                                 |
+| `hidden`                      | keep it out of help                                                                                                     |
+| `help`                        | a string that replaces the screen, or a renderer that receives the generated one                                        |
+| `hooks`                       | `init`, `parse`, `help`, `afterRun`, `beforeError`, `subcommandLoaded`                                                  |
+| `path`                        | a module to load the command from, resolved from the file that declared it                                              |
+| `load`                        | that module as a function -- `() => import('./build.js')` -- for a bundled app                                          |
+| `examples`                    | `{ label, text }` pairs for help                                                                                        |
+| `readOnly`, `destructive`     | it changes nothing, or it may delete or overwrite something; not both                                                   |
+| `idempotent`                  | running it again with the same input changes nothing more                                                               |
+| `passthrough`                 | claim every token after its name, as `state.passthrough`; see below                                                     |
+| `extensions`                  | programs to mount as subcommands, keyed by name; see [Mounting another program](#mounting-another-program-as-a-command) |
 
 `readOnly`, `destructive` and `idempotent` say what running the command does,
 for an agent or a person deciding whether to let it run. The parser enforces
@@ -780,20 +780,20 @@ the app's, and its required options are still checked. A command that is the
 
 ### Mounting another program as a command
 
-`extensions` lists programs to mount, each one a subcommand named after it. It
-is the one way to give an app a command that is somebody else's program --
-another sigil app, a script, a binary -- without writing a wrapper:
+`extensions` is an object of programs to mount, each one a subcommand under its
+key. It is the one way to give an app a command that is somebody else's program
+-- another sigil app, a script, a binary -- without writing a wrapper:
 
 ```js
 import { main } from '@ttylabs/sigil';
 
 await main({
   name: 'mycli',
-  extensions: [
-    './tools/greeter', // a directory with a package.json
-    { path: './scripts/lint.mjs', name: 'lint', desc: 'Lint everything' },
-    { path: '/usr/local/bin/ripgrep', name: 'search' },
-  ],
+  extensions: {
+    greeter: './tools/greeter', // a directory with a package.json
+    lint: { path: './scripts/lint.mjs', desc: 'Lint everything' },
+    search: '/usr/local/bin/ripgrep',
+  },
 });
 ```
 
@@ -825,20 +825,31 @@ and its exit code is the app's. A signal that ends it ends the app the same way.
 `SIGINT` is left to the child, which is in the same process group and has
 already had it.
 
-The name is the declaration's `name`, else the package's with its scope removed,
-else the file's without its extension. It never comes from the loaded schema. A
-name an app command already has, or any spelling of one, is **skipped** and the
-app goes on; `help`, `completion` and `schema` are never mounted. A skipped one,
+The key is the name, always. It is not the package's name and it is not the
+loaded schema's: a package that renames itself does not move a command of your
+app, which is the opposite of `commands`, where a key over a package registers
+the package's own name. A list is refused, and so is a key that is not a plain
+name (`'deploy, d'`, a space, a leading `!` or `@`), the way a route name is. A
+value is a path or `{ path, desc, alias, hidden }`, with no `name`. A name an
+app command already has, or any spelling of one, is **skipped** and the app
+goes on; `help`, `completion` and `schema` are never mounted. A skipped one,
 and one whose manifest cannot be read, is logged under `DEBUG=sigil:extensions`
 and listed by `skippedExtensions(state)`. An extension that is broken **and
 named in argv** fails that run with an `ExtensionError`, a message for the
 person running it, and not before.
 
-```js
-import { extension, installedExtensions, skippedExtensions } from '@ttylabs/sigil/extensions';
+`installedExtensions(dir)` reads what an installer wrote, one record per
+extension at `<dir>/<mount>/extension.json`, and answers with the same object,
+keyed by mount (`{}` when the directory is missing). So an app spreads it, and
+what is written after the spread wins a name it shares:
 
-extension('./tools/greeter'); // the mounted command, for `commands: { greeter: ... }`
-installedExtensions(dir); // declarations for each <dir>/<name>/extension.json record
+```js
+import { installedExtensions } from '@ttylabs/sigil/extensions';
+
+await main({
+  name: 'mycli',
+  extensions: { ...installedExtensions(extensionsDir), greeter: './tools/greeter' },
+});
 ```
 
 It also holds when the app and the extension each bundle their own copy of
@@ -10262,12 +10273,21 @@ a command](#mounting-another-program-as-a-command) has the rules; this is the
 API an app or a tool reaches for.
 
 ```js
-import { extension, installedExtensions, skippedExtensions } from '@ttylabs/sigil/extensions';
+import {
+  inspectExtension,
+  installedExtensions,
+  programKind,
+  skippedExtensions,
+} from '@ttylabs/sigil/extensions';
 
-const mounted = extension('./tools/greeter'); // a command declaration for `commands`
-const records = installedExtensions('/path/to/installed'); // declarations for `extensions`
+installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
 skippedExtensions(state); // what a command left out, and why
+inspectExtension('./tools/greeter'); // { kind: 'sigil', module, name, desc, path }
+programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
 ```
+
+`inspectExtension()` and `programKind()` are the rule that decides a kind, for an
+installer that records one; the `ExtensionRecord` type is the record it writes.
 
 ### `sigil/which`
 

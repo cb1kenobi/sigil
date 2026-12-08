@@ -9,8 +9,8 @@ apply everywhere and still applies in full.
 
 ### Mounting another program as a command (SIG-992)
 
-`Schema.extensions` and `Command.extensions` list programs to mount, each one a
-subcommand named after it. This directory is the mount path -- `extension()`,
+`Schema.extensions` and `Command.extensions` are an object of programs to mount,
+each one a subcommand under its key. This directory is the mount path --
 `installedExtensions()`, the manifest reader and the spawn -- and is what
 `@ttylabs/sigil/extensions` publishes. It fetches nothing and unpacks nothing;
 installing is `extensions/install`, whose decisions are in its own file.
@@ -33,18 +33,29 @@ installing is `extensions/install`, whose decisions are in its own file.
   word, and the second is not searched for on `PATH`: where a program is is the
   app's to say, and a mount that depended on whichever `node` came first would
   be a different mount on every machine.
-- **The name is the declaration's, else the package's with its scope removed,
-  else the file's -- and never the loaded schema's own.** The first two are
-  `packageRouteName()`'s rule, so an extension and a route package agree. A
-  schema's `name` is the **program's** name and a program mounted as `deploy`
-  stays `deploy` whatever it calls itself, so `asCommand()` writes the mount's
-  name over it. A file's name drops its module extension and `.exe`, which is
-  what a native binary is called on Windows and what nobody types. A name no
-  route could have is refused with the rule's own reason and `name` in the entry
-  as the way out. The same goes for `alias` and `hidden`, which are stripped from
-  a loaded schema: the mount's identity is the host's declaration's, and a
-  schema that says `default: true` would otherwise make itself the host's
-  default command.
+- **The key is the name, always -- and that is the opposite of `commands` on
+  purpose.** `extensions` is a map and only a map: `Record<string,
+  ExtensionDeclaration>`, as cli-kit's was. A list has no meaning of its own here
+  -- it would need a name from somewhere, and a second spelling of one thing is
+  what this repository refuses -- so a list, or any other non-object, is refused
+  with `SIGIL_DECLARATION_TYPE`, the message naming the shape that is. In
+  `commands`, a key over a path to a package registers **the package's own name**
+  (the entry "A package names itself" in the root `AGENTS.md`): there the package
+  is part of the app and its name is the app's own. A mount is somebody else's
+  program, and its name in the host's command set is the host's to choose: a
+  package that renames itself, or a new version that does, must not move a command
+  of an app that did not change. So the key wins over the package's name, over a
+  loaded schema's `name` (the **program's** name, which `asCommand()` writes the
+  mount's name over), and over a file's. The declaration has no `name`: one is
+  refused rather than ignored, because ignoring it is a rename that silently does
+  nothing. The key is validated like a route's name -- taken literally, with no
+  name-string syntax, so `'deploy, d'` is refused rather than read as an alias --
+  and is `SIGIL_COMMAND_NAME_INVALID`, the app's own mistake and thrown. An
+  `installedExtensions()` directory a mount could not be called is skipped and
+  logged, since it is whatever happens to be installed. `alias` and `hidden` are
+  stripped from a loaded schema for the same reason: the mount's identity is the
+  host's declaration's, and a schema that says `default: true` would otherwise
+  make itself the host's default command.
 - **`desc` is the declaration's, else the schema's, else the manifest's.**
   Before anything loads, help lists the manifest's `description` (or the
   declaration's `desc`), which is why help costs no import. After the load the
@@ -64,16 +75,17 @@ installing is `extensions/install`, whose decisions are in its own file.
 - **Where `extensions` is read is `initCommand()`, beside `commands`.** So
   `parse()`, the completion command line and `commandSurface()` all honor it
   without knowing about it, and a mounted extension's own `extensions` mount
-  under it. They are registered after the app's own commands, in the order they
-  were listed. `extension()` is the same code with the registration left out: it
-  hands back the placeholder declaration and is for an app that wants to put it
-  in `commands` itself.
-- **`extension()` throws and `extensions` skips.** Called by hand it is a function
-  asked to do one thing, and failing is its answer. Listed in `extensions` the
-  same refusal is _recorded_ -- see "A broken or colliding extension never breaks
-  the app". What is thrown either way is a declaration that is not one (`42`, an
-  object with no `path`, `name: 3`), which is the app's own mistake and is
-  `SIGIL_DECLARATION_TYPE`.
+  under it. They are registered after the app's own commands, in the order the
+  keys were written. There is **no public `extension()`**: `extensions` is the one
+  way to mount, and a declaration placed in `commands` by hand would be a second
+  spelling of the same thing without the collision rule, the skip record or the
+  cycle guard. `mountExtension()` is the internal function the mount uses.
+- **What is thrown and what is skipped.** A declaration that is not one -- a list
+  for the map, a value that is not a path, an object with no `path` or with a
+  `name`, a key no route could be called -- is the app's own mistake and is
+  thrown (`SIGIL_DECLARATION_TYPE`, `SIGIL_COMMAND_NAME_INVALID`). A path that
+  cannot be mounted is _recorded_ -- see "A broken or colliding extension never
+  breaks the app".
 - **The base directory is a seam in `loadCommand()`, and it is the schema's own
   `baseDir`.** A `load` placeholder has no `entryFile`, so a relative `commands`
   in what it loaded resolved from the working directory -- which for an installed
@@ -96,19 +108,15 @@ installing is `extensions/install`, whose decisions are in its own file.
   travels in an `AsyncLocalStorage` (`mountChains`): `initCommand()` runs the build
   of a declaration that carries one inside it, a command keeps the chain it was
   built under as `Internal.mountChain`, and `loadCommand()` runs the whole of a load
-  under it again -- the routes of a directory included, which are read there -- which is what makes a `sub: { extensions: ['.'] }` in the
-  extension, or a `commands/sub.mjs` that mounts its parent, a refusal and not a
-  walk that never ends. An `extension()` put in `commands` is made before anything
-  is known about where it sits, so it is asked **when it is built**: `initCommand()`
-  refuses one whose path is already in the chain (an `ExtensionError`, which fails
-  the extension that holds it when argv names it), and its loader joins the chain it
-  is built under to its own.
+  under it again -- the routes of a directory included, which are read there -- which
+  is what makes a `sub: { extensions: { nest: '.' } }` in the extension, or a
+  `commands/sub.mjs` that mounts its parent, a refusal and not a walk that never
+  ends.
 - **A command from an extension is marked, `cmd[Internal].extension`.** Set from a
-  `MOUNTED` symbol on the declaration `mountExtension()` returns, so an
-  `extension()` the app put in `commands` itself is as much a mount as one
-  `extensions` made -- scoped formats, the surface skip and a failing load that is a
-  message all follow the marker. Copied to the loaded command by `loadCommand()` (as `label` is,
-  since the module cannot say what mounted it), and read by three things: the
+  `MOUNTED` symbol on the declaration `mountExtension()` returns, which `initCommand()`
+  reads into the command -- scoped formats, the surface skip and a failing load that is
+  a message all follow the marker. Copied to the loaded command by `loadCommand()` (as
+  `label` is, since the module cannot say what mounted it), and read by three things: the
   surface skip, the scoped `formats`, and a help screen or `extensions list` that
   wants to say what a command is.
 - **`extensions` beside a `path` is mounted once, by the placeholder.** The
@@ -210,7 +218,7 @@ the app does not control. The rule is that it can only ever be _absent_.
 - **The app's own commands win a name, and so does the first extension.** Every
   spelling is asked -- the name and each alias -- because a later registration wins
   a shared one and the app's commands, and the extension before it, must not lose
-  theirs. Extensions register in the order they were listed, which is not the order
+  theirs. Extensions register in the order their keys were written, which is not the order
   a directory happens to be read in.
 - **`help`, `completion` and `schema` are refused as names.** The parser adds them
   to every root _after_ the tree is built and an app that declares one keeps it, so
@@ -219,7 +227,8 @@ the app does not control. The rule is that it can only ever be _absent_.
   know which it is building and a rule that depends on that is one nobody can state.
 - **Skipped where the tree is built, and recorded.** Unreadable, colliding,
   reserved, or mounting something it is inside: `initCommand()` leaves it out, logs
-  it under `DEBUG=sigil:extensions`, and keeps `{ name?, path, reason }` on the
+  it under `DEBUG=sigil:extensions`, and keeps `{ name, path, reason }` -- the name is
+  the key it was declared under -- on the
   command it was declared by, `cmd[Internal].skippedExtensions`. **`skippedExtensions(state)`**
   from `@ttylabs/sigil/extensions` is the reader -- the outermost command's first --
   and it is what `extensions list` asks, so the person who installed one is told

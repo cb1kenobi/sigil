@@ -1,4 +1,4 @@
-import { moduleName, routeNameProblem, unscoped } from '../parser/command/routes.js';
+import { moduleName, unscoped } from '../parser/command/routes.js';
 import type { ExtensionDeclaration, ExtensionKind } from '../types.js';
 import { CLIError } from '../util/cli-error.js';
 import { diagnostic } from '../util/diagnostic.js';
@@ -8,27 +8,39 @@ import { readFileSync, statSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 
 /**
- * What a declaration came to once it was read off disk.
+ * What a path is, read off disk: the kind of extension, and what it runs.
  *
  * Nothing in it is imported: a manifest is a file read and a `stat`, which is what
  * lets an app mount a hundred extensions and pay for the ones argv names.
  */
-export interface ExtensionInfo {
+export interface ExtensionProgram {
+  /** What the extension is for: the manifest's `description`. */
+  desc?: string;
+  kind: ExtensionKind;
+  /** The module a sigil extension exports its schema from, absolute. */
+  module?: string;
+  /**
+   * What the program calls itself: the package's name with its scope removed, or the
+   * file's name without its extension. A **default for whoever has to pick a mount name**
+   * -- an installer -- and never what the mount is called once there is a key.
+   */
+  name: string;
+  /** The package directory or the file that was asked about, absolute. */
+  path: string;
+  /** What a node or executable extension runs, absolute. */
+  program?: string;
+}
+
+/** What a declaration came to: {@link ExtensionProgram}, under the name it is mounted as. */
+export interface ExtensionInfo extends ExtensionProgram {
   /** `alias`, as declared. */
   alias?: string[];
   /** What the extension is for, from the declaration or the manifest. */
   desc?: string;
   /** `hidden`, as declared. */
   hidden?: boolean;
-  kind: ExtensionKind;
-  /** The module a sigil extension exports its schema from, absolute. */
-  module?: string;
-  /** What the mount is called. */
+  /** What the mount is called: the key it was declared under. */
   name: string;
-  /** The package directory or the file the declaration named, absolute. */
-  path: string;
-  /** What a node or executable extension runs, absolute. */
-  program?: string;
 }
 
 /** The declaration with its string form written out. */
@@ -63,7 +75,7 @@ export function normalizeDeclaration(decl: unknown, where = 'extensions'): Exten
     throw diagnostic(
       TypeError,
       'SIGIL_DECLARATION_TYPE',
-      `Expected each entry of ${where} to be a path or an object with a path`
+      `Expected each value of ${where} to be a path or an object with a path`
     );
   }
 
@@ -77,14 +89,20 @@ export function normalizeDeclaration(decl: unknown, where = 'extensions'): Exten
     );
   }
 
-  for (const key of ['name', 'desc'] as const) {
-    if (it[key] !== undefined && typeof it[key] !== 'string') {
-      throw diagnostic(
-        TypeError,
-        'SIGIL_DECLARATION_TYPE',
-        `Expected an extension's ${key} to be a string in ${where}`
-      );
-    }
+  if ('name' in it) {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `An extension has no "name" in ${where}: the key it is declared under is the name it is mounted as`
+    );
+  }
+
+  if (it.desc !== undefined && typeof it.desc !== 'string') {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected an extension's desc to be a string in ${where}`
+    );
   }
 
   if (it.hidden !== undefined && typeof it.hidden !== 'boolean') {
@@ -158,18 +176,49 @@ interface Manifest {
  * has `"sigil": { "extension": "<module>" }` is a sigil app. Otherwise the manifest's
  * `bin` is the program -- a string, the entry named for the package, or the only one --
  * and a bare file is the program itself. Whether that is a Node program or an
- * executable is its extension.
+ * executable is its extension. This is the rule an installer records a kind by, so that
+ * what it recorded and what the host mounts cannot be two answers.
  *
- * @param declaration - One entry of `extensions`, already checked.
+ * @param path - A package directory or a file.
+ * @param baseDir - What a relative path is relative to: the working directory when
+ *   there is none.
+ * @returns What it is.
+ * @throws {ExtensionError} If there is nothing here that can be mounted.
+ */
+export function inspectExtension(path: string, baseDir?: string): ExtensionProgram {
+  return inspect(baseDir ? resolve(baseDir, path) : resolve(path), escapeControls(path));
+}
+
+/**
+ * Reads a declaration into what it is mounted as.
+ *
+ * @param name - The mount name: the key the declaration was under, already checked.
+ * @param declaration - The value of `extensions` for it, already checked.
  * @param baseDir - What a relative path is relative to: the working directory when
  *   there is none, as for `commands`.
  * @returns What it is.
  * @throws {ExtensionError} If there is nothing here that can be mounted.
  */
-export function readExtension(declaration: ExtensionEntry, baseDir?: string): ExtensionInfo {
-  const path = baseDir ? resolve(baseDir, declaration.path) : resolve(declaration.path);
-  const shown = escapeControls(declaration.path);
+export function readExtension(
+  name: string,
+  declaration: ExtensionEntry,
+  baseDir?: string
+): ExtensionInfo {
+  const program = inspect(
+    baseDir ? resolve(baseDir, declaration.path) : resolve(declaration.path),
+    escapeControls(declaration.path)
+  );
 
+  return {
+    ...program,
+    alias: declaration.alias,
+    desc: declaration.desc ?? program.desc,
+    hidden: declaration.hidden,
+    name,
+  };
+}
+
+function inspect(path: string, shown: string): ExtensionProgram {
   let stats;
   try {
     stats = statSync(path);
@@ -217,30 +266,11 @@ export function readExtension(declaration: ExtensionEntry, baseDir?: string): Ex
   } else if (stats.isFile()) {
     program = path;
     kind = programOf(path, shown);
-    name = fileName(path);
   } else {
     throw new ExtensionError(`The extension "${shown}" is neither a directory nor a file`);
   }
 
-  name = declaration.name ?? name ?? fileName(path);
-
-  const problem = routeNameProblem(name);
-  if (problem !== undefined) {
-    throw new ExtensionError(
-      `The extension "${shown}" cannot be mounted as "${escapeControls(name)}": the name ${problem}. Name it with "name" in its entry of extensions`
-    );
-  }
-
-  return {
-    alias: declaration.alias,
-    desc: declaration.desc ?? desc,
-    hidden: declaration.hidden,
-    kind,
-    module,
-    name,
-    path,
-    program,
-  };
+  return { desc, kind, module, name: name ?? fileName(path), path, program };
 }
 
 /** The kind of a program, or an error saying why it cannot be spawned. */

@@ -24,7 +24,7 @@ describe('the debug log', () => {
     });
     try {
       const fresh = await import('../../src/parser/command/init-command.js');
-      await fresh.initCommand(host([join(tree('log', {}), 'gone')]));
+      await fresh.initCommand(host({ gone: join(tree('log', {}), 'gone') }));
     } finally {
       write.mockRestore();
       process.env.DEBUG = before;

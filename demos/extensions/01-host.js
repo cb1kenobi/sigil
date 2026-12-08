@@ -7,7 +7,7 @@
  *   node demos/extensions/01-host.js hello greet there --help
  *   node demos/extensions/01-host.js node -p 1+1
  *
- * The three are told apart by what is on disk, and none of them is imported to find
+ * The keys name the mounts. The three are told apart by what is on disk, and none of them is imported to find
  * out. `greeter/` is a package whose `package.json` has a `sigil` key, so it is a sigil
  * app and is mounted in-process, its commands and its help part of this one's.
  * `parser/01-hello.js` is a file ending in `.js`, so it is a Node program and is run as
@@ -27,11 +27,14 @@ const schema = {
   schema: false,
   // what `extensions` is relative to, as `commands` is
   baseDir: import.meta.dirname,
-  extensions: [
-    './greeter',
-    { path: '../parser/01-hello.js', name: 'hello', desc: 'A Node program, spawned' },
-    { path: process.execPath, name: 'node', desc: 'A native executable, spawned' },
-  ],
+  // keyed by the name each is mounted as: the key is the host's to choose, and a package
+  // that calls itself something else does not move it. A spread of
+  // `installedExtensions(dir)` would go first, and what is written after it wins
+  extensions: {
+    greeter: './greeter',
+    hello: { path: '../parser/01-hello.js', desc: 'A Node program, spawned' },
+    node: { path: process.execPath, desc: 'A native executable, spawned' },
+  },
 };
 
 /** Writes a line and waits for it, so a child's output cannot overtake it on a pipe. */

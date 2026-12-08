@@ -1,12 +1,6 @@
 import debug from '../../debug/index.js';
-import {
-  MOUNT_CHAIN,
-  MOUNTED,
-  mountChains,
-  mountExtension,
-  realPath,
-} from '../../extensions/extension.js';
-import { ExtensionError, normalizeDeclaration } from '../../extensions/manifest.js';
+import { MOUNT_CHAIN, MOUNTED, mountChains, mountExtension } from '../../extensions/extension.js';
+import { normalizeDeclaration } from '../../extensions/manifest.js';
 import {
   Command,
   Internal,
@@ -50,6 +44,7 @@ import {
   resolveRoutes,
   type Route,
   routeName,
+  routeNameProblem,
 } from './routes.js';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -117,19 +112,6 @@ export async function initCommand(
   const ownChain = (it as { [MOUNT_CHAIN]?: readonly string[] })[MOUNT_CHAIN];
   if (ownChain !== undefined && mountChains.getStore() !== ownChain) {
     return mountChains.run(ownChain, () => initCommand(it, entryFile, baseDir, carried));
-  }
-
-  // a mounted extension that is already one of those it is inside, which an `extension()` put
-  // in `commands` by hand is not asked about where it is made
-  const mounted = (it as { [MOUNTED]?: MountedExtension })[MOUNTED];
-  if (mounted?.kind === 'sigil') {
-    const outer = mountChains.getStore();
-    const here = realPath(mounted.path);
-    if (outer?.includes(here)) {
-      throw new ExtensionError(
-        `The extension "${escapeControls(String((it as Command).name))}" mounts itself: ${[...outer, here].map(escapeControls).join(' -> ')}`
-      );
-    }
   }
 
   const decl = it as Command;
@@ -582,9 +564,11 @@ function cloneDeclaration(decl: Command, parsed: ParsedName, argDecls: Command['
  * and one that cannot be read, or that takes a name the app already has, is *left out*
  * and recorded -- on the command, for `skippedExtensions()`, and under
  * `DEBUG=sigil:extensions`. What is refused is a declaration that is not one, which is
- * the app's own mistake and is thrown like any other. The app's own commands win a name,
- * and so does the first of two extensions that claim one: they are mounted in the order
- * they were listed, which is not the order a directory happens to be read in.
+ * the app's own mistake and is thrown like any other -- a list, a value that is not a
+ * path, a key that is not a name. The app's own commands win a name, and so does the
+ * first of two extensions that claim one spelling (an alias): they are mounted in the
+ * order the keys were written, which is not the order a directory happens to be read in.
+ * A key is unique in an object, so two extensions cannot share a name.
  *
  * Read here and not in `parse()`, beside `commands`, so that everything that builds a
  * tree -- `parse()`, the completion command line, `commandSurface()` -- sees it, and so
@@ -604,11 +588,12 @@ async function mountExtensions(
     return undefined;
   }
 
-  if (!Array.isArray(decl.extensions)) {
+  const declared = decl.extensions as unknown;
+  if (!declared || typeof declared !== 'object' || Array.isArray(declared)) {
     throw diagnostic(
       TypeError,
       'SIGIL_DECLARATION_TYPE',
-      'Expected extensions to be a list of paths or objects'
+      `Expected extensions to be an object keyed by the name each is mounted as, such as { deploy: './deploy' }, and not ${Array.isArray(declared) ? 'a list' : 'a ' + typeof declared}`
     );
   }
 
@@ -616,16 +601,27 @@ async function mountExtensions(
   const chain = mountChains.getStore();
   const skipped: SkippedExtension[] = [];
 
-  for (const declared of decl.extensions) {
-    const entry = normalizeDeclaration(declared, where);
-    const note = (reason: string, name?: string): void => {
-      extensionLog(`Skipping the extension "${entry.path}": ${reason}`);
-      skipped.push({ ...(name === undefined ? {} : { name }), path: entry.path, reason });
+  for (const [mountName, value] of Object.entries(declared)) {
+    // the key is the app's own statement and is held to what a route's name is: a literal,
+    // with no name-string syntax, so `'deploy, d'` is refused rather than read as an alias
+    const problem = routeNameProblem(mountName);
+    if (problem !== undefined) {
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMAND_NAME_INVALID',
+        `The extension name "${escapeControls(mountName)}" in ${where} ${problem}. It is the name the extension is mounted as, and is taken literally`
+      );
+    }
+
+    const entry = normalizeDeclaration(value, where);
+    const note = (reason: string): void => {
+      extensionLog(`Skipping the extension "${mountName}" (${entry.path}): ${reason}`);
+      skipped.push({ name: mountName, path: entry.path, reason });
     };
 
     let built: InternalCommand;
     try {
-      const { command } = mountExtension(entry, baseDir, chain);
+      const { command } = mountExtension(mountName, entry, baseDir, chain);
       built = await initCommand(command, undefined, baseDir);
     } catch (err) {
       note(errorMessage(err));
@@ -639,9 +635,9 @@ async function mountExtensions(
     const taken = spellings.find((spelling) => commands.find(spelling) !== undefined);
 
     if (reserved !== undefined) {
-      note(`"${reserved}" is a command the parser adds to every app`, built.name);
+      note(`"${reserved}" is a command the parser adds to every app`);
     } else if (taken !== undefined) {
-      note(`the app already has a command called "${taken}"`, built.name);
+      note(`the app already has a command called "${taken}"`);
     } else {
       commands.add(built);
     }

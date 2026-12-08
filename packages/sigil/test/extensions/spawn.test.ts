@@ -25,7 +25,7 @@ process.exit(Number(code));
 async function run(program: string, argv: string[], extra: object = {}): Promise<void> {
   await main({
     argv,
-    schema: { extensions: [{ name: 'tool', path: program, ...extra }], name: 'host' },
+    schema: { extensions: { tool: { path: program, ...extra } }, name: 'host' },
     settings: { errorHandler: false },
   });
 }
@@ -68,7 +68,7 @@ describe('a Node program', () => {
 
     await main({
       argv: ['cli', out, '0', '--help'],
-      schema: { extensions: [dir], name: 'host' },
+      schema: { extensions: { cli: dir }, name: 'host' },
       settings: { errorHandler: false },
     });
 
@@ -90,7 +90,7 @@ describe('a Node program', () => {
       process.env.PATH = bin;
 
       try {
-        await packaged(readExtension({ path: join(dir, 'tool.mjs') }), [out, '0']);
+        await packaged(readExtension('tool', { path: join(dir, 'tool.mjs') }), [out, '0']);
       } finally {
         process.env.PATH = path;
         vi.doUnmock('../../src/updates/host.js');
@@ -112,9 +112,9 @@ describe('a Node program', () => {
       process.env.PATH = tree('node-no-node-path', {});
 
       try {
-        await expect(packaged(readExtension({ path: join(dir, 'tool.mjs') }), [])).rejects.toThrow(
-          /no Node of its own to run it with, but there is no "node" on PATH/u
-        );
+        await expect(
+          packaged(readExtension('tool', { path: join(dir, 'tool.mjs') }), [])
+        ).rejects.toThrow(/no Node of its own to run it with, but there is no "node" on PATH/u);
       } finally {
         process.env.PATH = path;
         vi.doUnmock('../../src/updates/host.js');
@@ -194,7 +194,7 @@ describe('the signals around a child', () => {
       SIGTERM: process.listenerCount('SIGTERM'),
     };
 
-    const running = runProgram(readExtension({ path: join(dir, 'tool.mjs') }), [dir]);
+    const running = runProgram(readExtension('tool', { path: join(dir, 'tool.mjs') }), [dir]);
     await exists(join(dir, 'ready'));
 
     expect(process.listenerCount('SIGINT')).toBe(before.SIGINT + 1);
@@ -216,7 +216,7 @@ describe('the signals around a child', () => {
       const dir = tree('signals-forward', { 'tool.mjs': PARKED });
       const known = new Set(process.listeners('SIGTERM'));
 
-      const running = runProgram(readExtension({ path: join(dir, 'tool.mjs') }), [dir]);
+      const running = runProgram(readExtension('tool', { path: join(dir, 'tool.mjs') }), [dir]);
       await exists(join(dir, 'ready'));
 
       // the listener this run added, called as the signal would: emitting it on the
@@ -235,7 +235,7 @@ describe('the signals around a child', () => {
     const before = process.listenerCount('SIGTERM');
 
     // a NUL in an argument is refused by `spawn()` itself, with a throw rather than an event
-    const refused = runProgram(readExtension({ path: join(dir, 'tool.mjs') }), ['a\0b']);
+    const refused = runProgram(readExtension('tool', { path: join(dir, 'tool.mjs') }), ['a\0b']);
 
     await expect(refused).rejects.toMatchObject({ name: 'ExtensionError' });
     await expect(refused).rejects.toThrow(/could not be started/u);
@@ -246,9 +246,9 @@ describe('the signals around a child', () => {
     const before = process.listenerCount('SIGINT');
     const dir = tree('signals-failed', { tool: '' });
 
-    await expect(runProgram(readExtension({ path: join(dir, 'tool') }), [])).rejects.toThrow(
-      /could not be started/u
-    );
+    await expect(
+      runProgram(readExtension('tool', { path: join(dir, 'tool') }), [])
+    ).rejects.toThrow(/could not be started/u);
 
     expect(process.listenerCount('SIGINT')).toBe(before);
   });

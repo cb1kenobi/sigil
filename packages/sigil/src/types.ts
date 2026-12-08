@@ -339,11 +339,11 @@ export interface Command<
   desc?: string | DescThunk;
   examples?: CommandExample | CommandExample[];
   /**
-   * Other programs to mount under this command, each one a subcommand named
-   * after it. See {@link Schema.extensions}: this is how an extension mounts
+   * Other programs to mount under this command, each one a subcommand under
+   * its key. See {@link Schema.extensions}: this is how an extension mounts
    * another, since a mounted schema's own `extensions` is read the same way.
    */
-  extensions?: ExtensionDeclaration[];
+  extensions?: Record<string, ExtensionDeclaration>;
   /**
    * Which output formats this command can present its return value in, which is
    * how it opts into `--format` and the `--json` sugar.
@@ -1039,17 +1039,19 @@ export type TopicSeparator = ' ' | ':';
 export type ExtensionKind = 'executable' | 'node' | 'sigil';
 
 /**
- * One entry of `Schema.extensions`: a path to a package directory or to a file, or
- * an object that names the mount.
+ * One value of `Schema.extensions`: a path to a package directory or to a file, or an
+ * object with the path and what to say about the mount.
  *
- * The mount is named by `name` here, else by the package's own name with its scope
- * removed, else by the file's name -- and a sigil extension's own `name` is its
- * program name, which never renames the mount. `desc`, `alias` and `hidden` mean what
- * they do on a command, and `desc` falls back to the manifest's `description`.
+ * It does not name the mount: **the key it is declared under does**, always. That is
+ * the opposite of `commands`, where a key over a package registers the package's own
+ * name -- the name of a mount is the host's, and a package that renames itself must not
+ * move a command of somebody else's app. A sigil extension's own `name` is its program
+ * name and never renames the mount either. `desc`, `alias` and `hidden` mean what they
+ * do on a command, and `desc` falls back to the manifest's `description`.
  */
 export type ExtensionDeclaration =
   | string
-  | { alias?: string[]; desc?: string; hidden?: boolean; name?: string; path: string };
+  | { alias?: string[]; desc?: string; hidden?: boolean; path: string };
 
 export interface Schema {
   args?: (string | Argument)[];
@@ -1112,7 +1114,8 @@ export interface Schema {
    */
   desc?: string | DescThunk;
   /**
-   * Other programs to mount as commands of this one, each named after it.
+   * Other programs to mount as commands of this one, keyed by the name each is mounted
+   * under. A map and only a map: the key names the mount, so a list has nothing to say.
    *
    * An extension is a separate program that the app lists and does not contain:
    * `mycli deploy ...` runs the `deploy` extension, whose commands live in the
@@ -1124,13 +1127,17 @@ export interface Schema {
    * ```js
    * export default {
    *   name: 'mycli',
-   *   extensions: ['./node_modules/@acme/deploy', { path: './tools/lint.js', desc: 'Lint it' }],
+   *   extensions: {
+   *     deploy: './node_modules/@acme/deploy',
+   *     lint: { path: './tools/lint.js', desc: 'Lint it' },
+   *   },
    * };
    * ```
    *
    * Where the paths come from is the app's business, and sigil never goes looking:
    * a config file, an environment variable, or `installedExtensions()` over the
-   * directory an installer writes to. Mounting reads a manifest and nothing more; a
+   * directory an installer writes to -- `{ ...installedExtensions(dir), deploy: './deploy' }`.
+   * Mounting reads a manifest and nothing more; a
    * sigil extension is imported when argv names it. A relative path is relative to
    * `baseDir`, as `commands` is.
    *
@@ -1138,7 +1145,7 @@ export interface Schema {
    * the app's own commands -- is skipped rather than breaking the app. See
    * `src/extensions/AGENTS.md`.
    */
-  extensions?: ExtensionDeclaration[];
+  extensions?: Record<string, ExtensionDeclaration>;
   /**
    * Whether to add a `completion` command, which prints a shell completion
    * script for this app. On unless set to `false`; an app that declares its

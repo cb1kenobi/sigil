@@ -1,4 +1,5 @@
 import debug from '../debug/index.js';
+import { routeNameProblem } from '../parser/command/routes.js';
 import type { ExtensionDeclaration } from '../types.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
 import { errorMessage } from '../util/error-message.js';
@@ -24,22 +25,33 @@ const { log } = debug('sigil:extensions');
  * be what stops the app that mounts it.
  *
  * @param dir - The directory an installer writes to.
- * @returns A declaration for each record, in the order of the mount names.
+ * @returns A declaration for each record, keyed by mount name, in the order of the names;
+ *   `{}` when the directory is not there. It is `extensions` as it stands, so an app
+ *   spreads it: `extensions: { ...installedExtensions(dir), greeter: './greeter' }` -- and
+ *   an entry written after the spread wins a name it shares.
  */
-export function installedExtensions(dir: string): ExtensionDeclaration[] {
+export function installedExtensions(dir: string): Record<string, ExtensionDeclaration> {
   let mounts: string[];
   try {
     mounts = readdirSync(dir);
   } catch (err) {
     log(`No extensions directory at ${dir}: ${errorMessage(err)}`);
-    return [];
+    return {};
   }
 
-  const found: ExtensionDeclaration[] = [];
+  const found: [string, ExtensionDeclaration][] = [];
 
   for (const mount of mounts.sort(byCodeUnit)) {
     // a dot is how an installer's own scratch space is named
     if (mount.startsWith('.')) {
+      continue;
+    }
+
+    // a directory is a name the app is handed, and one a route could not have is skipped
+    // rather than thrown over: it is whatever happens to be installed
+    const problem = routeNameProblem(mount);
+    if (problem !== undefined) {
+      log(`Skipping ${join(dir, mount)}: the name ${problem}`);
       continue;
     }
 
@@ -66,12 +78,15 @@ export function installedExtensions(dir: string): ExtensionDeclaration[] {
       continue;
     }
 
-    found.push({
-      ...(typeof it.desc === 'string' ? { desc: it.desc } : {}),
-      name: mount,
-      path: isAbsolute(it.path) ? it.path : join(dir, mount, it.path),
-    });
+    found.push([
+      mount,
+      {
+        ...(typeof it.desc === 'string' ? { desc: it.desc } : {}),
+        path: isAbsolute(it.path) ? it.path : join(dir, mount, it.path),
+      },
+    ]);
   }
 
-  return found;
+  // fromEntries defines each key, so a directory called `__proto__` is a key like any other
+  return Object.fromEntries(found);
 }

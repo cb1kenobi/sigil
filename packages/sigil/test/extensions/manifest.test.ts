@@ -1,5 +1,12 @@
-import { extension, installedExtensions } from '../../src/extensions/index.js';
-import { programKind, readExtension } from '../../src/extensions/manifest.js';
+import { mountExtension } from '../../src/extensions/extension.js';
+import * as published from '../../src/extensions/index.js';
+import {
+  type ExtensionRecord,
+  inspectExtension,
+  installedExtensions,
+  programKind,
+} from '../../src/extensions/index.js';
+import { normalizeDeclaration, readExtension } from '../../src/extensions/manifest.js';
 import { isCLIError } from '../../src/util/cli-error.js';
 import { sigilPackage, tree } from './fixtures.js';
 import { join } from 'node:path';
@@ -7,7 +14,9 @@ import { describe, expect, it } from 'vitest';
 
 /** What reading an entry says it is, or what it was refused with. */
 function read(path: string, extra: object = {}, baseDir?: string) {
-  return readExtension({ path, ...extra }, baseDir);
+  return Object.keys(extra).length
+    ? readExtension('mount', { path, ...extra }, baseDir)
+    : inspectExtension(path, baseDir);
 }
 
 describe('what an extension is, from what is on disk', () => {
@@ -150,13 +159,6 @@ describe('what an extension is, from what is on disk', () => {
       }
     });
 
-    it('should refuse a name no route could have, and say how to name it', () => {
-      const dir = tree('bad-name', { 'a b.mjs': '' });
-
-      expect(() => read(join(dir, 'a b.mjs'))).toThrow(/cannot be mounted as "a b".*"name"/su);
-      expect(read(join(dir, 'a b.mjs'), { name: 'ab' }).name).toBe('ab');
-    });
-
     it('should not echo a control character in a path into the message', () => {
       const failure = (): Error => {
         try {
@@ -173,10 +175,17 @@ describe('what an extension is, from what is on disk', () => {
   });
 
   describe('a declaration', () => {
-    it('should name the mount, and its name beats the package and the file', () => {
+    it('should name the mount by the key it was under, which beats the package and the file', () => {
       const dir = sigilPackage('declared-name');
 
-      expect(read(dir, { name: 'ship' }).name).toBe('ship');
+      expect(inspectExtension(dir).name).toBe('deploy');
+      expect(readExtension('ship', { path: dir }).name).toBe('ship');
+    });
+
+    it('should refuse a name in the declaration, which the key is for', () => {
+      expect(() => normalizeDeclaration({ name: 'ship', path: 'x' })).toThrow(
+        /SIGIL_DECLARATION_TYPE.*the key it is declared under is the name/su
+      );
     });
 
     it('should describe the mount, over the manifest', () => {
@@ -190,21 +199,29 @@ describe('what an extension is, from what is on disk', () => {
       const dir = sigilPackage('relative');
       const parent = join(dir, '..');
 
-      expect(readExtension({ path: dir.slice(parent.length + 1) }, parent).path).toBe(dir);
+      expect(inspectExtension(dir.slice(parent.length + 1), parent).path).toBe(dir);
     });
 
     it('should refuse what is not a path or an object with one, as a mistake in the app', () => {
-      for (const bad of [42, null, [], {}, { path: '' }, { path: 'x', name: 3 }]) {
-        expect(() => extension(bad as never)).toThrow(/SIGIL_DECLARATION_TYPE/u);
+      for (const bad of [
+        42,
+        null,
+        [],
+        {},
+        { path: '' },
+        { path: 'x', desc: 3 },
+        { path: 'x', alias: 'a' },
+      ]) {
+        expect(() => normalizeDeclaration(bad)).toThrow(/SIGIL_DECLARATION_TYPE/u);
       }
     });
   });
 });
 
-describe('extension()', () => {
+describe('mountExtension()', () => {
   it('should build a placeholder for a sigil app that loads and reads nothing else', () => {
     const dir = sigilPackage('placeholder', { description: 'Deploy things' });
-    const command = extension(dir);
+    const { command } = mountExtension('deploy', dir);
 
     expect(command).toMatchObject({ desc: 'Deploy things', name: 'deploy' });
     expect(typeof command.load).toBe('function');
@@ -216,7 +233,7 @@ describe('extension()', () => {
     const dir = tree('placeholder-spawn', { 'tool.mjs': '' });
 
     for (const path of [join(dir, 'tool.mjs'), process.execPath]) {
-      const command = extension({ alias: ['t'], hidden: true, path });
+      const { command } = mountExtension('tool', { alias: ['t'], hidden: true, path });
       expect(command.passthrough).toBe(true);
       expect(typeof command.run).toBe('function');
       expect(command.load).toBeUndefined();
@@ -234,10 +251,13 @@ describe('installedExtensions()', () => {
       'a/extension.json': { format: 1, path: '1.4.0' },
     });
 
-    expect(installedExtensions(dir)).toStrictEqual([
-      { name: 'a', path: join(dir, 'a', '1.4.0') },
-      { desc: 'Bee', name: 'b', path: join(dir, 'b', '2.0.0') },
-    ]);
+    const found = installedExtensions(dir);
+
+    expect(found).toStrictEqual({
+      a: { path: join(dir, 'a', '1.4.0') },
+      b: { desc: 'Bee', path: join(dir, 'b', '2.0.0') },
+    });
+    expect(Object.keys(found)).toStrictEqual(['a', 'b']);
   });
 
   it('should take an absolute path as it is, which is how a link is recorded', () => {
@@ -246,11 +266,11 @@ describe('installedExtensions()', () => {
       'dev/extension.json': { format: 1, linked: true, path: target },
     });
 
-    expect(installedExtensions(dir)).toStrictEqual([{ name: 'dev', path: target }]);
+    expect(installedExtensions(dir)).toStrictEqual({ dev: { path: target } });
   });
 
   it('should be empty for a directory that is not there', () => {
-    expect(installedExtensions(join(tree('installed-none', {}), 'missing'))).toStrictEqual([]);
+    expect(installedExtensions(join(tree('installed-none', {}), 'missing'))).toStrictEqual({});
   });
 
   it('should skip what is not a record it reads, rather than stop', () => {
@@ -264,8 +284,51 @@ describe('installedExtensions()', () => {
       'norecord/readme.md': '',
     });
 
-    expect(installedExtensions(dir)).toStrictEqual([
-      { name: 'good', path: join(dir, 'good', 'v1') },
+    expect(installedExtensions(dir)).toStrictEqual({ good: { path: join(dir, 'good', 'v1') } });
+  });
+});
+
+describe('what @ttylabs/sigil/extensions publishes', () => {
+  it('should be the mount path, with no extension() to put in commands', () => {
+    expect(Object.keys(published).toSorted()).toStrictEqual([
+      'ExtensionError',
+      'inspectExtension',
+      'installedExtensions',
+      'programKind',
+      'skippedExtensions',
     ]);
+  });
+
+  it('should hand an installer the rule that decides a kind, and the record it writes', () => {
+    const dir = tree('published-kind', { 'tool.mjs': '', 'tool.bat': '' });
+    // a record as an installer writes it, typed by the one definition
+    const record: ExtensionRecord = {
+      format: 1,
+      kind: inspectExtension(join(dir, 'tool.mjs')).kind,
+      linked: false,
+      name: '@acme/tool',
+      path: '1.0.0',
+      source: { path: dir, type: 'link' },
+      version: '1.0.0',
+    };
+
+    expect(record.kind).toBe('node');
+    expect(programKind(join(dir, 'tool.bat'))).toBeUndefined();
+    expect(programKind(process.execPath)).toBe('executable');
+  });
+});
+
+describe('installedExtensions(), keys', () => {
+  it('should skip a directory whose name no mount could have, and keep a key called __proto__', () => {
+    const dir = tree('installed-keys', {
+      '__proto__/extension.json': { format: 1, path: 'v1' },
+      'a b/extension.json': { format: 1, path: 'v1' },
+      'ok/extension.json': { format: 1, path: 'v1' },
+    });
+
+    const found = installedExtensions(dir);
+
+    expect(Object.keys(found).toSorted()).toStrictEqual(['__proto__', 'ok']);
+    expect(Object.getPrototypeOf(found)).toBe(Object.prototype);
   });
 });
