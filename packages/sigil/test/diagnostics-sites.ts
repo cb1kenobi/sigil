@@ -1,6 +1,7 @@
 import { Button } from '../src/components/button.js';
 import { box, text } from '../src/element/index.js';
 import { createInput } from '../src/input/index.js';
+import { measureSubtree } from '../src/layout/index.js';
 import { createRoot } from '../src/renderer/index.js';
 import { Cascade, parseStylesheet, readDeclarations } from '../src/style/index.js';
 import { StyleError } from '../src/style/value.js';
@@ -44,6 +45,7 @@ function built(strings: readonly string[], ...values: unknown[]): unknown {
 
 /** The class a site throws when it is not a plain `Error`. */
 export const SITE_CLASSES: Readonly<Record<string, ErrorConstructor>> = {
+  SIGIL_LAYOUT_SIZE: RangeError,
   SIGIL_OWNED_HOOK: TypeError,
   SIGIL_PROP_VALUE: TypeError,
   SIGIL_SELECTOR_SYNTAX: StyleError as never,
@@ -95,6 +97,7 @@ export function siteRaised(): Record<string, Raised> {
   out.SIGIL_SELECTOR_SYNTAX = caught(() => parseStylesheet('.a. { color: red }'));
   out.SIGIL_STYLE_VALUE = caught(() => readDeclarations({ color: 'nonsense' }));
   out.SIGIL_STYLE_UNKNOWN_PROPERTY = caught(() => readDeclarations({ colour: 'red' }));
+  out.SIGIL_LAYOUT_SIZE = caught(() => measureSubtree(box(), -1));
   out.SIGIL_CASCADE_SHEET_MISSING = caught(() =>
     new Cascade().replace(
       parseStylesheet('.a { color: red }'),

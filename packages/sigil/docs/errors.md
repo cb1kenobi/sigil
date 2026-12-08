@@ -16,7 +16,7 @@ The code is also on the error as `err.code`, with the same spelling, and the err
 
 Nothing a user types gets a code. `Missing value for option --port` and `Unknown option` are for the person running the program, and a link to a file in `node_modules` would mean nothing to them. An app that `sigil build` built prints an error that `main()` catches as one generic line, so its users never see a code or a path there. An error thrown inside an `effect()` outside `runApp()` is reported by the effect error handler, which follows the same rule inside a `main()` call: the one generic line in a built app, with the whole error in `DEBUG=sigil:error`, and the whole message from source or in a script that never called `main()`. `setErrorHandler()` replaces it.
 
-This page covers the signals and the renderer; after them, the invalid declarations the parser finds while a schema is built: a command, an option, an argument or a setting that is wrong; and after those, templates, elements and styles. Other developer errors are plain messages for now and will get codes of their own.
+This page covers the signals and the renderer; after them, the invalid declarations the parser finds while a schema is built: a command, an option, an argument or a setting that is wrong; after those, templates, elements and styles; and last the size a layout is given. Other developer errors are plain messages for now and will get codes of their own.
 
 ## SIGIL_APP_CASCADE_UNAVAILABLE
 
@@ -655,4 +655,19 @@ A template names three host types, `<box>`, `<text>` and `<raw>`, and nothing el
 ```js
 ui`<widget />`; // refused: Unknown element <widget>
 ui`<${Widget} />`; // fine, when Widget is a component
+```
+
+## SIGIL_LAYOUT_SIZE
+
+A layout was given a size that is not a whole number of cells.
+
+`layoutTree()` and `measureSubtree()` lay out in whole cells, so a width, and a height where there is one, is a whole number, `0` or more. `-1` and `NaN` are no room at all, `10.5` is half a cell that cannot be drawn, and `Infinity` is "no limit", which leaving the height out already says. The message names the argument that was wrong: `availableWidth` or `availableHeight` for `measureSubtree()`, and `opts.width` or `opts.height` for `layoutTree()`. A size that is `0` is allowed: a screen no cells wide is a size.
+
+**Fix.** Round a computed size to a whole number first, with `Math.floor()` for a width that must not be exceeded. Leave `height` out where there is none, and pass a large width for "as wide as it likes".
+
+```js
+measureSubtree(node, 10.5); // refused: availableWidth of 10.5
+measureSubtree(node, Math.floor(10.5)); // fine
+layoutTree(node, { width: 80, height: Infinity }); // refused: opts.height of Infinity
+layoutTree(node, { width: 80 }); // fine: as tall as it needs
 ```
