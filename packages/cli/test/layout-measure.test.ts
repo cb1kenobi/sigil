@@ -235,6 +235,55 @@ describe('the layout measure script (SIG-910)', () => {
     });
   });
 
+  describe('per class of tree (SIG-987)', () => {
+    /** The report without the time, which is the one line two runs of one sweep do not share. */
+    const untimed = (stdout: string) => stdout.replace(/^ {2}time .*$/m, '');
+
+    it('should say nothing of a class in a sweep of the corpus, which it was before there was one', async () => {
+      const plain = await run(script, root, [stacked(), root, ...small]);
+      const named = await run(script, root, [stacked(), root, ...small, '--class', 'corpus']);
+
+      expect(plain.stdout).toMatch(/^280 layouts: 2 seeds, 20 trees, 7 sizes$/m);
+      expect(untimed(named.stdout)).toBe(untimed(plain.stdout));
+    });
+
+    it('should sweep the wrapping column class apart, and say which class it was', async () => {
+      const corpus = await run(script, root, [stacked(), root, ...small]);
+      const ran = await run(script, root, [stacked(), root, ...small, '--class=column']);
+
+      expect(ran.code).toBe(0);
+      expect(ran.stdout).toMatch(/^280 layouts: 2 seeds, 20 trees, 7 sizes, column trees$/m);
+      expect(figure(ran.stdout, 'better')).toBeGreaterThan(0);
+      // other trees, and not the corpus's again: the header line is the one thing that differs
+      // whichever trees were drawn, so it is left out of the comparison
+      const body = (stdout: string) => untimed(stdout).split('\n').slice(3).join('\n');
+      expect(body(ran.stdout)).not.toBe(body(corpus.stdout));
+    });
+
+    it('should measure one size of the column class, as it does of the corpus', async () => {
+      const ran = await run(script, root, [
+        stacked(),
+        root,
+        ...small,
+        '--class',
+        'column',
+        '--size',
+        '7x4',
+      ]);
+
+      expect(ran.code).toBe(0);
+      expect(ran.stdout).toMatch(/^40 layouts: 2 seeds, 20 trees, 1 size, 7x4, column trees$/m);
+    });
+
+    it('should refuse a class it does not have, naming the ones it does', async () => {
+      const ran = await run(script, root, [root, ...small, '--class', 'wide']);
+
+      expect(ran.code).toBe(1);
+      expect(ran.stderr).toMatch(/--class is one of column, corpus/);
+      expect(ran.stderr + ran.stdout).not.toMatch(STACK);
+    });
+  });
+
   it('should refuse what it cannot read, with one line and a failing exit', async () => {
     const ran = await run(script, root, []);
 

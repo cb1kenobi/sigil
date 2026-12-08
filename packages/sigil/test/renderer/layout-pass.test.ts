@@ -1,4 +1,4 @@
-import { box, type Element, text } from '../../src/element/index.js';
+import { box, type Element, raw, text } from '../../src/element/index.js';
 import { createLayoutPass } from '../../src/renderer/layout-pass.js';
 import { describe, expect, it } from 'vitest';
 
@@ -163,5 +163,18 @@ describe('what a layout leaves behind', () => {
     root = text('second one');
     pass.layoutInto();
     expect(backend.width).toBe(10);
+  });
+});
+
+describe('a raw whose measure is fractional (SIG-981)', () => {
+  // a `raw` measure is the app's own, so what it answers can be half a row; the canvas takes a
+  // whole number of cells and `layoutTree()` refuses any other, so the pass rounds up what it measured
+  const half = () => raw({ measure: () => ({ height: 1.5, width: 3.5 }), paint: () => {} });
+
+  it('should be as tall and as wide as the cells it reaches into', () => {
+    const backend = canvas(80, 1);
+    build({ autoHeight: true, autoWidth: true }, backend, () => box({}, half())).layoutInto();
+    expect(backend.height).toBe(2);
+    expect(backend.width).toBe(4);
   });
 });
