@@ -19,7 +19,7 @@ import {
   timedFetch,
   type Integrity,
 } from './download.js';
-import { extractTo } from './extract.js';
+import { extractTo, isInside } from './extract.js';
 import { resolvePackage, unreachable } from './npm.js';
 import { assertComplete, kindOf, readManifest, unscoped, type Manifest } from './package.js';
 import { parseSource } from './source.js';
@@ -31,6 +31,7 @@ import {
   moveInto,
   PARTIAL_PREFIX,
   readRecord,
+  RECORD_FILE,
   recordDir,
   sweepMount,
   sweepPartials,
@@ -84,6 +85,10 @@ export async function installExtension(
     const at = resolve(parsed.path);
     const stat = statOrRefuse(at);
 
+    if (!stat.isDirectory() && !stat.isFile()) {
+      throw new CLIError(`${escapeControls(at)} is neither a file nor a directory.`);
+    }
+
     if (stat.isDirectory()) {
       if (given) {
         throw new CLIError(
@@ -115,14 +120,29 @@ export async function installExtension(
 
   // a caller who passed an integrity and gets a package the registry says is
   // something else has been told something worth stopping for
-  if (given && given.hex !== resolved.integrity.hex) {
-    throw new CLIError(
+  const different = (): CLIError =>
+    new CLIError(
       `${escapeControls(parsed.name)}@${resolved.version} does not have the integrity you gave: the registry says ${formatIntegrity(resolved.integrity)}. Nothing was installed.`
     );
+
+  // the same algorithm compares without a download; a digest by another one
+  // can only be asked of the bytes, which the registry's is checked against too
+  if (
+    given &&
+    given.algorithm === resolved.integrity.algorithm &&
+    given.hex !== resolved.integrity.hex
+  ) {
+    throw different();
+  }
+
+  const bytes = await download(resolved.tarball);
+
+  if (given && given.algorithm !== resolved.integrity.algorithm && !matches(bytes, given)) {
+    throw different();
   }
 
   return fromTarball(
-    await download(resolved.tarball),
+    bytes,
     { integrity: formatIntegrity(resolved.integrity), spec: parsed.text, type: 'npm' },
     { given: resolved.integrity, options: { ...options, dir } }
   );
@@ -173,8 +193,18 @@ export async function uninstallExtension(mount: string, options: { dir: string }
     throw new CLIError(`No extension is installed as "${escapeControls(mount)}".`);
   }
 
+  // the record goes first and a failure to remove it is the caller's to hear
+  // about: until it is gone the extension is still installed. What is left
+  // after that is only files
   try {
-    rmSync(join(at, 'extension.json'), { force: true });
+    rmSync(join(at, RECORD_FILE), { force: true });
+  } catch (error) {
+    throw new CLIError(
+      `Could not remove "${escapeControls(mount)}": ${escapeControls((error as Error).message)}`
+    );
+  }
+
+  try {
     rmSync(at, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
   } catch {
     // swept by the next install under this name
@@ -259,10 +289,24 @@ async function fromTarball(
   try {
     extractTo(entries, staging);
 
-    const manifest = readManifest(staging);
-    const kind = kindOf(staging, manifest);
+    // the staging directory is an implementation detail and a refusal about
+    // the package is not the place to name it
+    const inArchive = <T>(read: () => T): T => {
+      try {
+        return read();
+      } catch (error) {
+        if (error instanceof CLIError) {
+          error.message = error.message.split(escapeControls(staging)).join('the package');
+        }
 
-    assertComplete(staging, manifest);
+        throw error;
+      }
+    };
+
+    const manifest = inArchive(() => readManifest(staging));
+    const kind = inArchive(() => kindOf(staging, manifest));
+
+    inArchive(() => assertComplete(staging, manifest));
 
     const name = packageName(manifest, options.name);
     const mount = assertMount(options.name ?? unscoped(name));
@@ -412,6 +456,15 @@ async function link(
   const kind = kindOf(path, manifest);
   const name = packageName(manifest, options.name);
   const mount = assertMount(options.name ?? unscoped(name));
+
+  // an install's own directory is swept and replaced, and a link is never to
+  // be touched: a directory inside the mount it would be linked as is both
+  if (isInside(mountDir(options.dir, mount), path)) {
+    throw new CLIError(
+      `${escapeControls(path)} is inside the directory "${escapeControls(mount)}" is stored in, which is cleaned out when an extension is installed or removed. Link a directory somewhere else.`
+    );
+  }
+
   const record: ExtensionRecord = {
     ...describe(manifest),
     format: 1,

@@ -93,6 +93,7 @@ describe('isRange() and isExactVersion()', () => {
   it('should tell a range from a tag', () => {
     expect(isRange('^1.2')).toBe(true);
     expect(isRange('>=1 <2 || 3')).toBe(true);
+    expect(isRange('>= 1.2.3')).toBe(true);
     expect(isRange('next')).toBe(false);
     expect(isRange('latest')).toBe(false);
   });

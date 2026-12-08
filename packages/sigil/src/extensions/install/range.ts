@@ -199,6 +199,8 @@ function readSet(text: string): ComparatorSet | undefined {
   // stands alone, so it is rewritten before the terms are split
   const joined = text
     .trim()
+    // `>= 1.2.3` is one term with a space in it
+    .replace(/(^|\s)(\^|~>?|>=|<=|>|<|=)\s+(?=\S)/g, '$1$2')
     .replace(/^(\S+)\s+-\s+(\S+)$/, (_all, from: string, to: string) => `>=${from} <=${to}`);
   const comparators: Comparator[] = [];
   const pre = new Set<string>();

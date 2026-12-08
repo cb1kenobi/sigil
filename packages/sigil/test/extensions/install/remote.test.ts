@@ -217,6 +217,25 @@ describe('installExtension() from npm', () => {
     ).rejects.toThrow(/does not have the integrity you gave/);
   });
 
+  it("should check a --integrity by another algorithm against the tarball, since the registry's is sha512", async () => {
+    const tarballs = publish('thing', { '1.0.0': sigilPkg('thing', '1.0.0') });
+
+    const ok = await installExtension('thing', {
+      dir,
+      integrity: sri(tarballs['1.0.0']!, 'sha256'),
+    });
+
+    expect(ok.record.name).toBe('thing');
+
+    await expect(
+      installExtension('thing', {
+        dir,
+        force: true,
+        integrity: sri(Buffer.from('other'), 'sha256'),
+      })
+    ).rejects.toThrow(/does not have the integrity you gave/);
+  });
+
   it('should say the registry could not be reached, with the reason', async () => {
     vi.stubGlobal('fetch', async () => {
       throw new TypeError('fetch failed', {

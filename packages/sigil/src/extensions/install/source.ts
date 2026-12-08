@@ -79,6 +79,14 @@ export function parseSource(
   }
 
   if (/^file:/i.test(text)) {
+    // `file:./x` is how npm writes a relative path, and fileURLToPath() would
+    // read it as `/x`: a different file than the one typed
+    if (!/^file:\//i.test(text)) {
+      throw new CLIError(
+        `Cannot read ${escapeControls(text)} as a file path: a file: URL is absolute, file:///path. A relative path is written ./path.`
+      );
+    }
+
     return { kind: 'path', path: fileUrlPath(text, windows) };
   }
 

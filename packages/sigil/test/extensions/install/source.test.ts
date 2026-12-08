@@ -62,6 +62,11 @@ describe('parseSource()', () => {
       });
     });
 
+    it('should refuse a file: URL that is relative, rather than read it as /x', () => {
+      expect(() => parseSource('file:./x')).toThrow(/a file: URL is absolute/);
+      expect(() => parseSource('file:x.tgz')).toThrow(/a file: URL is absolute/);
+    });
+
     it('should decode a file: URL rather than slicing the scheme off it', () => {
       expect(parseSource('file:///opt/my%20ext', { windows: false })).toEqual({
         kind: 'path',

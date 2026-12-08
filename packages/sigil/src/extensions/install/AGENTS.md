@@ -183,6 +183,29 @@ reads with `installedExtensions()`. Nothing is added to an app automatically.
   else is "no version matches", not a guess. The registry is `registry.npmjs.org`:
   `npm_config_registry` and scoped registries are not read in v1.
 
+- **What a review round found, and what is deliberate in it.** An archive's
+  `._*` members -- the AppleDouble files bsdtar writes beside anything with an
+  extended attribute -- are left out rather than refused: a root-level `._pkg`
+  stopped the wrapper being found and `._.` is a name Windows refuses, so an
+  archive anybody packed on a Mac was one the reader could not install. An
+  archive that is empty, or that ends without its zero block (cut at a block
+  boundary, or in a header), is refused rather than read as fewer files.
+  `--integrity` on an npm install is compared with the registry's only when both
+  name one algorithm; a digest by another is asked of the downloaded bytes,
+  which the registry's is checked against as well. `uninstallExtension()` fails
+  when the **record** cannot be removed -- until it is gone the extension is
+  installed -- and is best effort only for the files after it. A refusal about
+  an archive names "the package" and never the scratch directory it was
+  unpacked in. A `file:` URL is absolute (`file:///x`); `file:./x` is refused
+  rather than read as `/x`. A version is held to the mount's reserved-name rule
+  as well as to its characters, and a link inside its own mount is refused
+  because the store cleans that directory. The reserved names are one pattern in
+  `names.ts`, which neither `tar.ts` nor `store.ts` can import from the other:
+  the mounted command's static graph holds one and not the other. Not done, and
+  not an oversight: `list` pads by `.length` because `width/` would put a
+  Unicode table in the mount path's graph; the recorded URL is stored as given,
+  userinfo included.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both

@@ -21,6 +21,7 @@
 import { renameWithRetrySync, writeAtomic } from '../../config/atomic.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { RESERVED } from './names.js';
 import type { ExtensionKind, ExtensionRecord } from './types.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -44,9 +45,6 @@ const STALE_PARTIAL = 60 * 60 * 1000;
  * different one.
  */
 const MOUNT = /^[\p{L}\p{N}][\p{L}\p{N}._~-]*$/u;
-
-/** A device name Windows reserves, with or without an extension. */
-const RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
 /**
  * Refuses a name that cannot be a mount.
@@ -72,7 +70,12 @@ export function mountDir(dir: string, mount: string): string {
 
 /** Whether a version names a directory safely, which `package.json`'s `version` is not promised to. */
 export function isDirectoryVersion(version: string): boolean {
-  return /^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version) && !version.endsWith('.');
+  return (
+    /^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version) &&
+    !version.endsWith('.') &&
+    !RESERVED.test(version) &&
+    version !== RECORD_FILE
+  );
 }
 
 const KINDS: readonly ExtensionKind[] = ['executable', 'node', 'sigil'];

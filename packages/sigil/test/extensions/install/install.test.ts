@@ -6,6 +6,7 @@ import {
 import { tempDir } from '../../temp.js';
 import { answer, pkg, readRecords, sigilPkg, sri, tgz, type Member } from './helpers.js';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -125,7 +126,7 @@ describe('installExtension() from a .tgz', () => {
   });
 
   it('should refuse a version that cannot name a directory, and leave nothing', async () => {
-    for (const version of ['../x', 'a/b', '.', '', 'x\u0000y']) {
+    for (const version of ['../x', 'a/b', '.', '', 'x\u0000y', 'nul', 'COM1.x', 'extension.json']) {
       const file = pack('bad.tgz', sigilPkg('bad', version));
 
       await expect(installExtension(file, { dir }), JSON.stringify(version)).rejects.toThrow(
@@ -201,6 +202,27 @@ describe('installExtension() from a .tgz', () => {
     );
     // no mount, and no scratch directory either
     expect(listing()).toEqual([]);
+  });
+
+  it('should name the package and not the scratch directory it was unpacked in', async () => {
+    const file = pack('nobin.tgz', pkg({ name: 'nobin', version: '1.0.0' }));
+    const bare = pack('bare.tgz', [{ data: 'x', path: 'package/readme.txt' }]);
+
+    await expect(installExtension(bare, { dir })).rejects.toThrow(
+      /^the package has no package.json/
+    );
+    await expect(installExtension(file, { dir })).rejects.not.toThrow(/\.partial-/);
+    await expect(installExtension(bare, { dir })).rejects.not.toThrow(/\.partial-/);
+  });
+
+  it('should install what a macOS tar packed, AppleDouble files and all', async () => {
+    const file = pack('mac.tgz', [
+      { data: 'meta', path: '._package' },
+      ...sigilPkg('mac', '1.0.0'),
+      { data: 'meta', path: 'package/._package.json' },
+    ]);
+
+    expect((await installExtension(file, { dir })).record.name).toBe('mac');
   });
 });
 
@@ -510,6 +532,29 @@ describe('linking a directory', () => {
   });
 });
 
+describe('linking a directory that is in the store', () => {
+  it('should refuse, because the store would clean it out', async () => {
+    const inside = join(dir, 'inside', '1.0.0');
+
+    mkdirSync(inside, { recursive: true });
+    writeFileSync(join(inside, 'package.json'), JSON.stringify({ bin: 'cli.js', name: 'inside' }));
+    writeFileSync(join(inside, 'cli.js'), '');
+
+    await expect(linkExtension(inside, { dir, name: 'inside' })).rejects.toThrow(
+      /is inside the directory "inside"/
+    );
+    expect(existsSync(join(inside, 'cli.js'))).toBe(true);
+  });
+});
+
+describe('a source that is neither a file nor a directory', () => {
+  it.skipIf(process.platform === 'win32')('should be refused without being read', async () => {
+    await expect(installExtension('/dev/null', { dir })).rejects.toThrow(
+      /neither a file nor a directory/
+    );
+  });
+});
+
 describe('uninstallExtension()', () => {
   it('should remove an install, record and all', async () => {
     await installExtension(pack('a.tgz', sigilPkg('a', '1.0.0')), { dir });
@@ -531,6 +576,24 @@ describe('uninstallExtension()', () => {
     expect(listing()).toEqual([]);
     expect(readFileSync(join(at, 'cli.js'), 'utf-8')).toBe('keep me');
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'should say so when the record cannot be removed, and keep the extension installed',
+    async () => {
+      await installExtension(pack('a.tgz', sigilPkg('a', '1.0.0')), { dir });
+
+      // a directory nothing can be removed from: what a locked file is on Windows
+      chmodSync(join(dir, 'a'), 0o555);
+
+      try {
+        await expect(uninstallExtension('a', { dir })).rejects.toThrow(/Could not remove "a"/);
+      } finally {
+        chmodSync(join(dir, 'a'), 0o700);
+      }
+
+      expect(Object.keys(readRecords(dir))).toEqual(['a']);
+    }
+  );
 
   it('should refuse a name nothing is installed under, and a name that is not one', async () => {
     await expect(uninstallExtension('ghost', { dir })).rejects.toThrow(

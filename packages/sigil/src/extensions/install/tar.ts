@@ -17,6 +17,7 @@
 
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { RESERVED } from './names.js';
 import { gunzipSync } from 'node:zlib';
 
 /** One thing an archive holds: a file or a directory. A link never gets this far. */
@@ -43,17 +44,6 @@ export interface TarLimits {
 export const TAR_LIMITS: TarLimits = { entries: 50_000, inflated: 512 * 1024 * 1024 };
 
 const BLOCK = 512;
-
-/**
- * What Windows will not let a file be called, on every platform.
- *
- * The device names -- `CON`, `NUL`, `COM1` and the rest, with or without an
- * extension -- and a name ending in a dot or a space, which the Win32 layer
- * strips and so writes somewhere else. Refused here and not where it would
- * bite, because an extension installed on a Mac and copied to a PC is the same
- * extension, and the archive that has one is not the archive anybody meant.
- */
-const RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
 /**
  * Checks an entry's path and returns it normalized.
@@ -234,6 +224,10 @@ export function readTar(input: Buffer, limits: TarLimits = TAR_LIMITS): TarEntry
 
     // two zero blocks end an archive, and one is enough to say so
     if (header.every((byte) => byte === 0)) {
+      if (at === 0) {
+        throw new CLIError('The file is not a tar archive: it holds nothing.');
+      }
+
       return entries;
     }
 
@@ -313,6 +307,14 @@ export function readTar(input: Buffer, limits: TarLimits = TAR_LIMITS): TarEntry
       );
     }
 
+    // what bsdtar writes beside anything that has an extended attribute on a
+    // Mac, as `._name`: a file of metadata for that platform and nothing a
+    // package shipped. Left in, a root-level `._pkg` stops the wrapper being
+    // taken off and `._.` is a name Windows refuses
+    if (/(?:^|\/)\._[^/]*\/?$/.test(raw)) {
+      continue;
+    }
+
     // an old tar marks a directory with a trailing slash and a file type
     const isDirectory = type === '5' || raw.endsWith('/');
     const path = safePath(raw, shown);
@@ -330,5 +332,11 @@ export function readTar(input: Buffer, limits: TarLimits = TAR_LIMITS): TarEntry
     });
   }
 
-  return entries;
+  // the data ran out without the zero block that ends an archive: a file cut
+  // off at a block boundary, or in the middle of a header
+  throw new CLIError(
+    entries.length === 0 && at === 0
+      ? 'The file is not a tar archive: it is too short to hold a header.'
+      : 'The archive is cut off: it ends without the blocks that say it is finished.'
+  );
 }

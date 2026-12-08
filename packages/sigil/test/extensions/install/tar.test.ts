@@ -106,6 +106,10 @@ describe('readTar()', () => {
         'package/con',
         'package/NUL.txt',
         'package/aux.js',
+        'package/COM0',
+        'package/lpt0.txt',
+        'package/CONIN$',
+        'package/com\u00b9',
         'package/a.',
         'package/a ',
       ]) {
@@ -132,9 +136,40 @@ describe('readTar()', () => {
 
       try {
         readTar(tar([{ data: 'x', path: '../x\u001b[31m' }]));
+        expect.unreachable();
       } catch (error) {
         expect((error as Error).message).not.toContain('\u001b');
+        expect((error as Error).message).toMatch(/climbs out/);
       }
+    });
+
+    it('should leave out the AppleDouble files bsdtar writes, so the wrapper is still found', () => {
+      const entries = readTar(
+        tar([
+          { data: 'meta', path: '._package' },
+          { data: '{}', path: 'package/package.json' },
+          { data: 'meta', path: 'package/._package.json' },
+          { data: 'meta', path: './._.' },
+        ])
+      );
+
+      expect(entries.map((entry) => entry.path)).toEqual(['package/package.json']);
+    });
+
+    it('should refuse an archive that is empty, or that stops before it says it is finished', () => {
+      expect(() => readTar(Buffer.alloc(0))).toThrow(/not a tar archive/);
+      expect(() => readTar(Buffer.alloc(1024))).toThrow(/not a tar archive/);
+
+      const whole = tar([
+        { data: 'a', path: 'one' },
+        { data: 'b', path: 'two' },
+      ]);
+      // an entry is a header and a block, so cutting after the second leaves no zero block
+      const atBoundary = whole.subarray(0, 4 * 512);
+      const midHeader = whole.subarray(0, 4 * 512 + 100);
+
+      expect(() => readTar(atBoundary)).toThrow(/cut off/);
+      expect(() => readTar(midHeader)).toThrow(/cut off/);
     });
 
     it('should refuse something that is not a tar archive', () => {
