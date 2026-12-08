@@ -1,5 +1,7 @@
+import { escapeControls } from '../util/escape-controls.js';
 import { whichSync } from '../which.js';
 import { ExtensionError, type ExtensionInfo } from './manifest.js';
+import type { ChildProcess } from 'node:child_process';
 
 /**
  * Runs a node or executable extension, with the rest of argv, and becomes its exit.
@@ -35,7 +37,13 @@ export async function runProgram(info: ExtensionInfo, args: readonly string[]): 
   const { spawn } = await import('node:child_process');
   const { constants } = await import('node:os');
 
-  const child = spawn(command, argv, { stdio: 'inherit' });
+  let child: ChildProcess;
+  try {
+    child = spawn(command, argv, { stdio: 'inherit' });
+  } catch (cause) {
+    // a throw before there is a child, which is a refusal of the arguments themselves
+    throw unstarted(info, cause);
+  }
 
   // the listeners are the parent's side of the bargain, and they are put back
   // whichever way the child ends. SIGINT is a no-op rather than absent: with no
@@ -61,10 +69,7 @@ export async function runProgram(info: ExtensionInfo, args: readonly string[]): 
       child.once('close', (code, signal) => resolve({ code, signal }));
     });
   } catch (cause) {
-    throw new ExtensionError(
-      `The "${info.name}" extension could not be started: ${(cause as Error).message}`,
-      { cause }
-    );
+    throw unstarted(info, cause);
   } finally {
     process.off('SIGINT', ignore);
     for (const [signal, listener] of forwarded) {
@@ -75,13 +80,27 @@ export async function runProgram(info: ExtensionInfo, args: readonly string[]): 
   if (ended.signal) {
     // the fallback first, because the re-raise below may not end the process
     process.exitCode = 128 + (constants.signals[ended.signal] ?? 0);
-    process.kill(process.pid, ended.signal);
+    // not on Windows, where `process.kill()` ends the process whatever listeners it has, which
+    // would skip everything `main()` does after the command -- the exit code above is the answer
+    if (process.platform !== 'win32') {
+      process.kill(process.pid, ended.signal);
+    }
     return;
   }
 
   if (ended.code) {
     process.exitCode = ended.code;
   }
+}
+
+/** The error for a program that could not be started, with the system's words escaped. */
+function unstarted(info: ExtensionInfo, cause: unknown): ExtensionError {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+
+  return new ExtensionError(
+    `The "${escapeControls(info.name)}" extension could not be started: ${escapeControls(reason)}`,
+    { cause }
+  );
 }
 
 /**

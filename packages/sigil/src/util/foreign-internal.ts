@@ -48,6 +48,6 @@ export function assertOwnCopy(it: unknown, what: 'command' | 'option', name: unk
   throw diagnostic(
     TypeError,
     'SIGIL_FOREIGN_INTERNAL',
-    `The ${what} ${typeof name === 'string' ? `"${escapeControls(name)}" ` : ''}was built by another copy of sigil, which this copy cannot read. A hook of an extension has to declare an ${what} -- ${what === 'command' ? 'commands.add(declaration)' : 'options.add(declaration)'} -- and leave building it to the app that mounted it, rather than calling its own copy's ${what === 'command' ? 'initCommand()' : 'initOption()'}`
+    `The ${what} ${typeof name === 'string' ? `"${escapeControls(name)}" ` : ''}was built by another copy of sigil, which this copy cannot read. ${what === 'command' ? "A command of an extension is declared on its schema's `commands`, which the app that mounted it builds, rather than built by its own copy's initCommand() and added by a hook" : "A hook of an extension has to declare an option -- options.add(declaration) -- and leave building it to the app that mounted it, rather than calling its own copy's initOption()"}`
   );
 }

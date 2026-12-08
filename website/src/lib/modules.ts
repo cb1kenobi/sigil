@@ -294,6 +294,15 @@ export const MODULES: readonly ModuleEntry[] = [
     ],
   },
   {
+    slug: 'extensions',
+    name: 'extensions',
+    group: 'command-lines',
+    subpaths: ['extensions'],
+    description:
+      'Mount another program as a command: a sigil app in process, a script or a binary as a child that owns the terminal.',
+    readme: ['`sigil/extensions`', 'Mounting another program as a command'],
+  },
+  {
     slug: 'reference',
     name: 'reference',
     group: 'command-lines',

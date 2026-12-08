@@ -97,6 +97,15 @@ describe('two copies of the runtime', () => {
       );
     });
 
+    it('should say that a command is declared on the schema, since no registry call builds one', async () => {
+      const other = await otherCopy();
+      const foreign = await other.initCommand({ name: 'ext', run() {} });
+
+      expect(() => new CommandRegistry().add(foreign)).toThrow(
+        /declared on its schema's `commands`/u
+      );
+    });
+
     it('should leave a plain declaration alone, which is the way an extension adds one', async () => {
       const registry = new OptionRegistry();
 

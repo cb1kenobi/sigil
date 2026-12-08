@@ -1,5 +1,5 @@
 import { importModule } from '../parser/command/import-module.js';
-import type { Command, ExtensionDeclaration, ParseState } from '../types.js';
+import type { Command, ExtensionDeclaration, MountedExtension, ParseState } from '../types.js';
 import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
 import {
@@ -9,6 +9,7 @@ import {
   normalizeDeclaration,
   readExtension,
 } from './manifest.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,6 +26,25 @@ import { pathToFileURL } from 'node:url';
  * where it is made bounds all of them at once.
  */
 export const MOUNT_CHAIN: unique symbol = Symbol('sigil.extensionChain');
+
+/**
+ * The chain of the extension whose commands are being built, for every `initCommand()`
+ * under it: a subcommand of a mounted schema is a declaration of its own and carries
+ * nothing, but its `extensions` are inside the same extension as the schema's.
+ * `initCommand()` runs the build of a declaration that carries a `MOUNT_CHAIN` inside
+ * this, and a command keeps the chain it was built under, so that a subcommand loaded
+ * later -- by argv or by a walk -- is built under it again.
+ */
+export const mountChains: AsyncLocalStorage<readonly string[]> = new AsyncLocalStorage<
+  readonly string[]
+>();
+
+/**
+ * What marks a declaration as a mounted extension, so that a command that `extension()`
+ * built and the app put in `commands` itself is as much a mount as one `extensions`
+ * made: `initCommand()` reads it into `Internal.extension`.
+ */
+export const MOUNTED: unique symbol = Symbol('sigil.mounted');
 
 /** What a mount is: the command to register, and what it was read as. */
 export interface Mounted {
@@ -100,7 +120,17 @@ export function mountExtension(
       );
     }
 
-    command.load = () => loadSchema(info, entry, [...chain, here]);
+    command.load = async () => {
+      // asked here and not when the app starts, so an app that mounts none never asks
+      const { compiledHost } = await import('../updates/host.js');
+      if (await compiledHost()) {
+        throw new ExtensionError(
+          `The "${escapeControls(info.name)}" extension is a sigil app, and a packaged binary cannot mount one: it has no module loader for a file outside itself. Mount it as a Node program, or build it into the app`
+        );
+      }
+
+      return loadSchema(info, entry, [...chain, here]);
+    };
   } else {
     command.passthrough = true;
     command.run = async (state: ParseState) => {
@@ -110,6 +140,8 @@ export function mountExtension(
       await runProgram(info, (state.passthrough as readonly string[] | undefined) ?? []);
     };
   }
+
+  (command as { [MOUNTED]?: MountedExtension })[MOUNTED] = { kind: info.kind, path: info.path };
 
   return { command, info };
 }

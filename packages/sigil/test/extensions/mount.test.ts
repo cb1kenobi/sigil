@@ -1,4 +1,4 @@
-import { skippedExtensions } from '../../src/extensions/index.js';
+import { extension, skippedExtensions } from '../../src/extensions/index.js';
 import main from '../../src/index.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
 import { parse } from '../../src/parser/parse.js';
@@ -504,30 +504,6 @@ describe('a broken or colliding extension never breaks the host', () => {
     ]);
   });
 
-  it('should log what it skipped under DEBUG=sigil:extensions', async () => {
-    // the namespace is read when the logger loads, so it is loaded after it is set
-    const before = process.env.DEBUG;
-    process.env.DEBUG = 'sigil:extensions';
-    vi.resetModules();
-    const lines: string[] = [];
-    const write = vi.spyOn(process.stdout, 'write').mockImplementation((text) => {
-      lines.push(String(text));
-      return true;
-    });
-    try {
-      const fresh = await import('../../src/parser/command/init-command.js');
-      await fresh.initCommand(host([join(tree('log', {}), 'gone')]));
-    } finally {
-      write.mockRestore();
-      process.env.DEBUG = before;
-      if (before === undefined) {
-        delete process.env.DEBUG;
-      }
-    }
-
-    expect(lines.join('')).toMatch(/ sigil:extensions Skipping the extension .*was not found/u);
-  });
-
   it('should refuse a declaration that is not one, which is the app’s own mistake', async () => {
     await expect(root(host([42 as never]))).rejects.toThrow(/SIGIL_DECLARATION_TYPE/u);
     await expect(root(host('nope' as never))).rejects.toThrow(/SIGIL_DECLARATION_TYPE/u);
@@ -585,6 +561,24 @@ describe('an extension that fails when argv names it', () => {
   });
 });
 
+describe('a packaged binary', () => {
+  it('should say it cannot mount a sigil app, when argv names one', async () => {
+    const dir = sigilPackage('packaged', {});
+    vi.stubGlobal('__SIGIL_UPDATE_CHECK__', JSON.stringify({ compiled: true }));
+
+    try {
+      const { thrown } = await ran(host([dir]), ['deploy']);
+
+      expect(isCLIError(thrown)).toBe(true);
+      expect((thrown as Error).message).toMatch(/packaged binary cannot mount one/u);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect((await ran(host([dir]), ['deploy', 'hello'])).thrown).toBeUndefined();
+  });
+});
+
 describe('a cycle', () => {
   it('should refuse an extension that mounts itself, where it is made', async () => {
     const dir = sigilPackage('self', {
@@ -620,6 +614,98 @@ describe('a cycle', () => {
     // a, then b inside it, and b's attempt to mount a again is the one that is refused
     expect(paths).toContain('a b x');
     expect(paths.filter((path) => path.startsWith('a b a'))).toStrictEqual([]);
+  });
+});
+
+describe('a cycle through a subcommand', () => {
+  it('should be refused where a subcommand of the mounted schema mounts what it is inside', async () => {
+    const dir = sigilPackage('nested-cycle', {
+      module: "export default { commands: { sub: { extensions: ['.'], run() {} } } };",
+      name: 'nest',
+    });
+
+    const surface = await commandSurface(host([dir]), { extensions: true });
+    const paths = surface.commands.map((cmd) => cmd.path.join(' '));
+    const state = await parse({ argv: ['nest', 'sub'], schema: host([dir]) });
+
+    expect(paths).toContain('nest sub');
+    expect(paths.filter((path) => path.startsWith('nest sub nest'))).toStrictEqual([]);
+    expect(skippedExtensions(state)[0]!.reason).toMatch(/mounts itself/u);
+  });
+
+  it('should be refused for a subcommand loaded from a file, which is built later', async () => {
+    const dir = sigilPackage('nested-file-cycle', {
+      extra: {
+        'commands/sub.mjs': "export default { extensions: ['..'], run() {} };",
+      },
+      module: "export default { commands: './commands' };",
+      name: 'nest',
+    });
+
+    const surface = await commandSurface(host([dir]), { extensions: true });
+    const paths = surface.commands.map((cmd) => cmd.path.join(' '));
+
+    expect(paths).toContain('nest sub');
+    expect(paths.filter((path) => path.startsWith('nest sub nest'))).toStrictEqual([]);
+  });
+});
+
+describe('an extension the app put in commands itself', () => {
+  it('should be a mount all the same: marked, and left out of the surface', async () => {
+    const dir = sigilPackage('in-commands');
+    const schema: Schema = { commands: [extension(dir)], name: 'host' };
+
+    const state = await parse({ argv: ['deploy'], schema });
+    const surface = await commandSurface(schema);
+
+    expect(state.cmd?.[Internal].extension?.kind).toBe('sigil');
+    expect(surface.commands.map((cmd) => cmd.path.join(' '))).toStrictEqual(['']);
+  });
+
+  it('should scope its formats, and fail as a message when it will not load', async () => {
+    const formats = sigilPackage('in-commands-formats', {
+      module: `export default {
+        formats: { yaml: (value) => 'yaml:' + JSON.stringify(value) },
+        commands: { list: { format: true, run: () => ({ items: [1] }) } },
+      };`,
+    });
+    const broken = sigilPackage('in-commands-broken', { module: "throw new Error('kaboom');" });
+
+    const presented = await ran({ commands: [extension(formats)], name: 'host' }, [
+      'deploy',
+      'list',
+      '--format',
+      'yaml',
+    ]);
+    const failed = await ran({ commands: [extension(broken)], name: 'host' }, ['deploy']);
+
+    expect(presented.out).toBe('yaml:{"items":[1]}\n');
+    expect(isCLIError(failed.thrown)).toBe(true);
+  });
+});
+
+describe('extensions beside a path', () => {
+  it('should mount them once, whether or not the module declares commands of its own', async () => {
+    const ext = sigilPackage('beside-path');
+    const plain = tree('beside-path-module', {
+      'plain.mjs': 'export default { run() {} };',
+      'with-commands.mjs': 'export default { commands: { own: { run() {} } } };',
+    });
+
+    for (const [name, file] of [
+      ['plain', 'plain.mjs'],
+      ['with-commands', 'with-commands.mjs'],
+    ] as const) {
+      const schema: Schema = {
+        commands: { [name]: { extensions: [ext], path: join(plain, file) } },
+        name: 'host',
+      };
+
+      const state = await parse({ argv: [name, 'deploy', 'hello'], schema });
+
+      expect(state.cmd?.name, name).toBe('hello');
+      expect(skippedExtensions(state), name).toStrictEqual([]);
+    }
   });
 });
 

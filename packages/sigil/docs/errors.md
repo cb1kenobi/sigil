@@ -354,7 +354,7 @@ An object built by another copy of sigil was handed to this one.
 
 An extension is built against a copy of `@ttylabs/sigil` of its own, and an app that mounts it runs its own. A command or an option is built by one copy and read by the same one, and the state it carries is kept under a key that is different in each. It is raised when a command or an option that the extension's copy built reaches the app's registry: typically a hook of the extension that called its own `initCommand()` or `initOption()` and added the result.
 
-**Fix.** Hand the registry the declaration, and let the app build it.
+**Fix.** Hand the registry the declaration, and let the app build it. A command is not added by a hook at all: declare it in the extension's schema under `commands`, and the app that mounted the extension builds it.
 
 ```js
 hooks: {

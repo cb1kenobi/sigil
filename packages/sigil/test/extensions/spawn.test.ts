@@ -209,22 +209,26 @@ describe('the signals around a child', () => {
     expect(process.listenerCount('SIGHUP')).toBe(before.SIGHUP);
   });
 
-  it('should hand the child a SIGTERM the parent was sent', async () => {
-    const dir = tree('signals-forward', { 'tool.mjs': PARKED });
-    const known = new Set(process.listeners('SIGTERM'));
+  // Windows has no SIGTERM to hand on: `kill()` ends the child without asking it
+  it.skipIf(process.platform === 'win32')(
+    'should hand the child a SIGTERM the parent was sent',
+    async () => {
+      const dir = tree('signals-forward', { 'tool.mjs': PARKED });
+      const known = new Set(process.listeners('SIGTERM'));
 
-    const running = runProgram(readExtension({ path: join(dir, 'tool.mjs') }), [dir]);
-    await exists(join(dir, 'ready'));
+      const running = runProgram(readExtension({ path: join(dir, 'tool.mjs') }), [dir]);
+      await exists(join(dir, 'ready'));
 
-    // the listener this run added, called as the signal would: emitting it on the
-    // process would call every listener the test runner has too
-    const mine = process.listeners('SIGTERM').find((listener) => !known.has(listener))!;
-    (mine as (signal: string, number: number) => void)('SIGTERM', 15);
-    await running;
+      // the listener this run added, called as the signal would: emitting it on the
+      // process would call every listener the test runner has too
+      const mine = process.listeners('SIGTERM').find((listener) => !known.has(listener))!;
+      (mine as (signal: string, number: number) => void)('SIGTERM', 15);
+      await running;
 
-    expect(existsSync(join(dir, 'term'))).toBe(true);
-    expect(process.exitCode).toBeUndefined();
-  });
+      expect(existsSync(join(dir, 'term'))).toBe(true);
+      expect(process.exitCode).toBeUndefined();
+    }
+  );
 
   it('should take the listeners off when the child could not be started', async () => {
     const before = process.listenerCount('SIGINT');

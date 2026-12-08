@@ -91,12 +91,36 @@ installing is `extensions/install`, whose decisions are in its own file.
   as real paths on the declaration its loader returns (`MOUNT_CHAIN`), and
   `mountExtension()` refuses one already in it. One check at the one place a mount
   is made bounds every walk at once, and a symlink to a directory is the same
-  entry as the directory because the chain is `realpath()`s.
-- **A command from an extension is marked, `cmd[Internal].extension`.** Set on the
-  placeholder, copied to the loaded command by `loadCommand()` (as `label` is,
+  entry as the directory because the chain is `realpath()`s. A subcommand of a
+  mounted schema is a declaration of its own and carries nothing, so the chain
+  travels in an `AsyncLocalStorage` (`mountChains`): `initCommand()` runs the build
+  of a declaration that carries one inside it, a command keeps the chain it was
+  built under as `Internal.mountChain`, and `loadCommand()` builds what it loads
+  under it again -- which is what makes a `sub: { extensions: ['.'] }` in the
+  extension, or a `commands/sub.mjs` that mounts its parent, a refusal and not a
+  walk that never ends.
+- **A command from an extension is marked, `cmd[Internal].extension`.** Set from a
+  `MOUNTED` symbol on the declaration `mountExtension()` returns, so an
+  `extension()` the app put in `commands` itself is as much a mount as one
+  `extensions` made -- scoped formats, the surface skip and a failing load that is a
+  message all follow the marker. Copied to the loaded command by `loadCommand()` (as `label` is,
   since the module cannot say what mounted it), and read by three things: the
   surface skip, the scoped `formats`, and a help screen or `extensions list` that
   wants to say what a command is.
+- **`extensions` beside a `path` is mounted once, by the placeholder.** The
+  placeholder's `extensions` is not carried across the merge (like `path` and `load`):
+  its paths are relative to the file that declared it, and the mounts are already in
+  its registry. Carried instead is the registry's mounted commands, put _before_ a
+  module's own `commands` so a module's command that shares a spelling keeps it.
+- **A packaged binary cannot mount a sigil extension.** There is no module loader
+  for a file outside the binary, so the `load` of a `sigil` extension asks
+  `compiledHost()` and throws an `ExtensionError` that says so, when argv names it.
+  It is still listed in help. A `node` or `executable` extension works there, with
+  `which('node')` for the interpreter.
+- **An installed record's `desc` is the declaration's.** `installedExtensions()`
+  hands back the text its installer cached from the manifest as `desc`, which is the
+  host describing its own mount and so beats the schema's. The manifest is the
+  fallback only for a declaration that gave none.
 
 ### Two copies of the runtime
 
@@ -124,9 +148,12 @@ never crosses over. What does is the process: one terminal, one `--quiet`, one
   cannot read: a command died on `Cannot read properties of undefined (reading
   'aliases')`, and an option was taken for a declaration and rebuilt without a word,
   both of which say nothing of why. `SIGIL_FOREIGN_INTERNAL` says it and says what
-  to do: **an extension adds an option by declaration**, `options.add(decl)`, and a
-  command with `commands.add(decl)`, and leaves building to the app that mounted
-  it. "Lacks the host's `Internal`" would be wrong as the test: a plain declaration
+  to do: **an extension adds an option by declaration**, `options.add(decl)`, and
+  leaves building to the app that mounted it. A command has no such way in: the
+  registry takes an initialized command and the only `initCommand()` an extension
+  has is its own copy's, so a command of an extension is declared on its schema's
+  `commands` and the host builds it -- the message says that, rather than naming a
+  call that does not exist. "Lacks the host's `Internal`" would be wrong as the test: a plain declaration
   lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
   `add()` and `replace()` and `OptionRegistry.add()`; an argument is a plain list
   and has no registry to ask.
@@ -234,7 +261,9 @@ handed `state.passthrough`.
   does. A child a signal killed is mirrored: `process.exitCode` is set to `128 + n`
   first, then the parent re-raises the signal on itself, so a shell watching it sees
   what it would have from the child. The fallback is for where the re-raise cannot
-  kill: Windows, or a listener somebody else holds. Proved from a spawned process in
+  kill: a listener somebody else holds. On Windows there is no re-raise at all, since
+  `process.kill()` ends the process whatever listeners it has and `main()` would
+  never finish -- the exit code is the whole answer there. Proved from a spawned process in
   `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
   test runner that died.
 - **The interpreter is `process.execPath`, unless this is a packaged binary.**
@@ -242,5 +271,10 @@ handed `state.passthrough`.
   again -- `compiledHost()` is the question, shared with the update check rather
   than copied, and the answer there is `which('node')`. No `node` is an
   `ExtensionError` that says so.
+- **An extensionless `bin` is an `executable`, and that is Windows' problem.** A
+  `bin` of `./bin/cli` with a `#!/usr/bin/env node` line is the commonest shape on
+  npm and spawns directly on POSIX; Windows cannot start it. It fails when run,
+  with the system's own message. Reading the shebang to call it `node` was left
+  out: it is a guess about a file, and the way out is a `.js` or `.mjs` bin.
 - **A spawn that fails is a `CLIError` naming the extension.** `ENOENT` and
   `EACCES` arrive as an `error` event, and the message carries the system's own.

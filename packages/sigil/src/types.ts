@@ -568,6 +568,11 @@ export interface InternalCommandBase extends InternalBase {
    * `undefined` where none was skipped.
    */
   skippedExtensions?: SkippedExtension[];
+  /**
+   * The extensions this command is inside, as real paths, outermost first: what a mount
+   * under it is asked before it is made, so that a cycle is refused wherever it closes.
+   */
+  mountChain?: readonly string[];
 }
 
 /** What marks a command as a mounted extension. */

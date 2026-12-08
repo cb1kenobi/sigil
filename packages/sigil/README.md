@@ -10254,6 +10254,21 @@ one, and an observer that throws is skipped without failing the work. It is what
 [`@ttylabs/mcp`](../mcp) forwards to a client as MCP progress; `reportProgress()`
 is the other half, for work of your own.
 
+### `sigil/extensions`
+
+Mounts another program as a command: a sigil app in this process, a Node script
+or an executable as a child that owns the terminal. [Mounting another program as
+a command](#mounting-another-program-as-a-command) has the rules; this is the
+API an app or a tool reaches for.
+
+```js
+import { extension, installedExtensions, skippedExtensions } from '@ttylabs/sigil/extensions';
+
+const mounted = extension('./tools/greeter'); // a command declaration for `commands`
+const records = installedExtensions('/path/to/installed'); // declarations for `extensions`
+skippedExtensions(state); // what a command left out, and why
+```
+
 ### `sigil/which`
 
 Resolves an executable name against `PATH`, the way the `which` command does.

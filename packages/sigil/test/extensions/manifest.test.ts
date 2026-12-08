@@ -158,12 +158,17 @@ describe('what an extension is, from what is on disk', () => {
     });
 
     it('should not echo a control character in a path into the message', () => {
-      try {
-        read('x\u001B[31mred');
-        expect.unreachable();
-      } catch (err) {
-        expect((err as Error).message).not.toContain('\u001B');
-      }
+      const failure = (): Error => {
+        try {
+          read('x\u001B[31mred');
+        } catch (err) {
+          return err as Error;
+        }
+        throw new Error('expected read() to throw');
+      };
+
+      expect(failure().message).toContain('x');
+      expect(failure().message).not.toContain('\u001B');
     });
   });
 

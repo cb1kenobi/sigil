@@ -1,4 +1,5 @@
 import debug from '../../debug/index.js';
+import { mountChains } from '../../extensions/extension.js';
 import { Command, Internal, InternalCommand } from '../../types.js';
 import { isCLIError } from '../../util/cli-error.js';
 import { diagnostic } from '../../util/diagnostic.js';
@@ -302,16 +303,34 @@ export async function loadCommand(
           : (decl.commands ?? Object.fromEntries(internal.commands));
     } else if (decl.commands === undefined && internal.commands.size) {
       merged.commands = Object.fromEntries(internal.commands);
+    } else if (decl.commands !== undefined) {
+      // the module declares subcommands of its own and the placeholder's are dropped, which
+      // is the rule -- except the ones an `extensions` mounted: the placeholder's `extensions`
+      // is not read again (its paths are relative to the file that declared it), so they are
+      // the only copy of that declaration. They go first, so a command of the module's own
+      // that shares a spelling is registered after them and keeps it
+      const mounted = [...internal.commands]
+        .map(([, sub]) => sub)
+        .filter((sub) => sub[Internal].extension);
+      if (mounted.length) {
+        const own = decl.commands;
+        merged.commands = Array.isArray(own)
+          ? [...mounted, ...own]
+          : typeof own === 'string'
+            ? [...mounted, own]
+            : { ...Object.fromEntries(mounted.map((sub) => [sub.name, sub])), ...own };
+      }
     }
 
-    // every other key but `path` and `load`: those are how this module was
+    // every other key but `path`, `load` and `extensions`: those are how this module was
     // found rather than something the command it declares still needs, and
     // either one carried across would be read a second time -- a `path`
     // against this module rather than against the file that declared the
-    // placeholder, which is a different directory, and a `load` as a module to
-    // fetch all over again
+    // placeholder, which is a different directory, a `load` as a module to
+    // fetch all over again, and `extensions` as mounts that are already in the
+    // placeholder's registry, resolved against the wrong directory
     for (const [key, value] of Object.entries(cmd)) {
-      if (key !== 'path' && key !== 'load' && merged[key] === undefined) {
+      if (key !== 'path' && key !== 'load' && key !== 'extensions' && merged[key] === undefined) {
         merged[key] = value;
       }
     }
@@ -343,7 +362,12 @@ export async function loadCommand(
     // every path still left in `merged` is the module's own, so the module is
     // what they are relative to -- which is also the base a hook of the
     // module's reads off the command it is handed
-    const loaded = await initCommand(merged, entryFile, baseDir, internal.aliases);
+    const loaded =
+      internal.mountChain && mountChains.getStore() !== internal.mountChain
+        ? await mountChains.run(internal.mountChain, () =>
+            initCommand(merged, entryFile, baseDir, internal.aliases)
+          )
+        : await initCommand(merged, entryFile, baseDir, internal.aliases);
 
     // what mounted it is not something its module can say, and is what a surface walk,
     // a scoped `formats` lookup and a help screen ask of the command that loaded

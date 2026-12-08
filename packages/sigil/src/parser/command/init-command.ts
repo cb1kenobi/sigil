@@ -1,5 +1,5 @@
 import debug from '../../debug/index.js';
-import { MOUNT_CHAIN, mountExtension } from '../../extensions/extension.js';
+import { MOUNT_CHAIN, MOUNTED, mountChains, mountExtension } from '../../extensions/extension.js';
 import { normalizeDeclaration } from '../../extensions/manifest.js';
 import {
   Command,
@@ -7,6 +7,7 @@ import {
   InternalArgument,
   InternalCommand,
   InternalState,
+  type MountedExtension,
   Schema,
   type SkippedExtension,
 } from '../../types.js';
@@ -103,6 +104,13 @@ export async function initCommand(
 ): Promise<InternalCommand> {
   if (typeof it === 'object' && Internal in it && it[Internal].state === InternalState.OK) {
     return it as InternalCommand;
+  }
+
+  // a mounted extension's own declaration carries the chain it is inside, and everything
+  // built under it -- its subcommands, and what they mount -- is built inside it too
+  const ownChain = (it as { [MOUNT_CHAIN]?: readonly string[] })[MOUNT_CHAIN];
+  if (ownChain !== undefined && mountChains.getStore() !== ownChain) {
+    return mountChains.run(ownChain, () => initCommand(it, entryFile, baseDir, carried));
   }
 
   const decl = it as Command;
@@ -400,6 +408,8 @@ export async function initCommand(
       options,
       path: entryFile,
       skippedExtensions,
+      extension: (it as { [MOUNTED]?: MountedExtension })[MOUNTED],
+      mountChain: mountChains.getStore(),
       // the command is not fully initialized until its init hooks have
       // run, so a hook that throws leaves it dirty and it is rebuilt the
       // next time it is initialized rather than silently accepted
@@ -584,7 +594,7 @@ async function mountExtensions(
   }
 
   const where = `the "${escapeControls(String(decl.name))}" command's extensions`;
-  const chain = (decl as { [MOUNT_CHAIN]?: readonly string[] })[MOUNT_CHAIN];
+  const chain = mountChains.getStore();
   const skipped: SkippedExtension[] = [];
 
   for (const declared of decl.extensions) {
@@ -596,9 +606,8 @@ async function mountExtensions(
 
     let built: InternalCommand;
     try {
-      const { command, info } = mountExtension(entry, baseDir, chain);
+      const { command } = mountExtension(entry, baseDir, chain);
       built = await initCommand(command, undefined, baseDir);
-      built[Internal].extension = { kind: info.kind, path: info.path };
     } catch (err) {
       note(errorMessage(err));
       continue;
