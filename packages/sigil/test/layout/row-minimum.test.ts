@@ -793,6 +793,36 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         expect(tally(result, engine).collisions).toBeGreaterThan(0);
       });
 
+      it('should climb to the bound where an item that grows shares a line with a text, which is a limit', () => {
+        // the limit: a line with an item that grows is flexed to exactly the height it is
+        // given, so the rows its text gains at the share are over it at every height and no
+        // height holds. The loop then stops at its bound, the number of items, and the
+        // minimum is the floor plus however many of them there are: five zero-width boxes
+        // more is five rows taller for the same overflow. Stopping where the lines stop
+        // moving was tried and costs the class the minimum is for 248 of 14,612 cells
+        // (`--class column`, 100 seeds) while taking 62 cells off the corpus
+        const heightWith = (extra: number) => {
+          const column = box(
+            { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+            text('a b cc'),
+            box({ height: '1', 'flex-grow': '1', width: '2' }),
+            box({ height: '30', width: '3' }),
+            ...Array.from({ length: extra }, () => box({ height: '30', width: '0' }))
+          );
+          const result = layoutTree(
+            box(
+              { 'flex-direction': 'column' },
+              column,
+              box({ height: '1', 'flex-shrink': '0', width: '9' })
+            ),
+            { height: 4, width: 7 }
+          );
+          return result.children[0]?.box.height;
+        };
+
+        expect(heightWith(5)).toBeGreaterThan(heightWith(0) as number);
+      });
+
       describe('and a column that fits one line at its room has one too (SIG-983)', () => {
         // the same column in a room it fits: six rows are its texts' one line each and the
         // two boxes, so it breaks into nothing at six and a sibling that can give up all of

@@ -1115,9 +1115,15 @@ the entry it belongs to.
   seven. `<text height: 13, flex-shrink: 0.5>` beside a box was ten rows by the second round,
   for a column whose floor is one -- a minimum that was not the rows any text gained and that
   was then drawn over what followed, ten tall where two were available. It is
-  `min(flexed, height) + grown` now, which is what the measure's own `mainTotal` already does
-  (`asked + grown`, held to the room): what flexing left, held to this height, and what the
-  share added to it. Over the corpus it takes 140 worse to 87, net +246 to +143 and the leaf
+  `min(flexed, height) + grown` now, which is what the measure's own `mainTotal` does
+  (`min(asked + grown, room)`), except that the hold is on the flexed size alone and not the sum,
+  because a minimum is not held to the room: what flexing left, held to this height, and what
+  the share added to it. It is not what the placement draws any more, which is a line flexed and
+  shared, and a line flexing could not squeeze is drawn over the height at any minimum: the
+  pinned tree is a text eight rows tall in a column of two, where it was twelve in a column of
+  ten, and a fuzz heavy in fractional shrink against the first version is 723 worse of 1,020
+  differing -- a trade against that version and not against `main`, which it equals on this
+  class. Over the corpus it takes 140 worse to 87, net +246 to +143 and the leaf
   from +13,466 to +4,741; the 26 layouts it stops improving were better by that over-raise.
   Pinned by `should not count the rows flexing could not take back as rows a text gained`,
   sabotaged by reading the flexed size unheld (fails it alone: the column is ten tall).
@@ -1130,8 +1136,9 @@ the entry it belongs to.
   sibling's content draws over the next one, where before the deficit fell on the column and its
   lines drew off the bottom of the screen -- overflow there is over nothing and a measure of
   cells two leaves share cannot see it. Pinned as a limit by `should draw a text over what
-  follows where the parent squeezes a sibling that may shrink instead`, which fails
-  when the call is off. The second is mostly **the minimum width of a column that fits one
+  follows where the parent squeezes a sibling that may shrink instead`, which goes through
+  SIG-983's gate (a column that fits one line, asked for its texts) and fails when that is off:
+  the class is the same under the wrapped-branch call, and this is the smaller tree. The second is mostly **the minimum width of a column that fits one
   line**, and it is SIG-978's _through_ the recount: a column that fits is as wide as its
   longest word at the least, and at that width a text is more rows, so its lines no longer
   fit the height the raised minimum held them at and break into a width the row took away. Before
@@ -1142,6 +1149,18 @@ the entry it belongs to.
   draw a text over what follows where a row leaves a column that fits one line only its
   longest word`. The rest is a root a few cells wide, where every layout overflows, and a
   taller column moves what follows it onto whatever lies there.
+
+  _One more limit, found by review_: the loop climbs one row a round while nothing holds, and
+  stops at its bound, the number of items. What does not hold is a line with an item that grows
+  next to a text that gains rows at its share: flexing fills the line to the height it is
+  given, so the rows are over it at every height, and the answer is the floor plus the item
+  count rather than a number of rows any text needs (five zero-width boxes more is five rows
+  taller, with the same lines every round). About 1% of the layouts of a column fuzz leave the
+  loop at the bound. It predates the change above. Stopping where the lines stop moving was
+  tried and is **not** done: it is 80 worse over the corpus (from 87) and net +81 (from +143)
+  but costs the target class 248 of 14,612 cells (3,292 better, 151 worse, at 100 seeds), so the
+  accidental extra rows are doing work there. Pinned by `should climb to the bound where an item
+  that grows shares a line with a text, which is a limit`.
 
   _The corpus is the wrong instrument for this change_, and `layout-measure.mjs --class
   column` is the right one: its trees are the shape the minimum is for, a wrapping column of
