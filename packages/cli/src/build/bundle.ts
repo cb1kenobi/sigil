@@ -465,7 +465,10 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
   // what a mountable build cannot be, said by the function that would otherwise
   // produce a bundle with no second entry. The command refuses these first with a
   // sentence about the manifest; this is for a caller that is not the command
-  if (extension && (bin !== undefined || cjs || `${binName}.mjs` === EXTENSION_FILE)) {
+  if (
+    extension &&
+    (bin !== undefined || cjs || `${binName}.mjs`.toLowerCase() === EXTENSION_FILE)
+  ) {
     throw new CLIError(
       bin !== undefined
         ? 'Cannot build an extension from an executable of its own: it calls main() itself, so there is no schema for a host to mount.'

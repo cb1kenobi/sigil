@@ -25,7 +25,7 @@
 import type { Diagnostic } from './diagnostic.ts';
 import type { DiscoveredApp } from './discover.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 /**
  * What the module a host mounts is written as, relative to the output directory.
@@ -78,12 +78,19 @@ export function checkExtension(app: DiscoveredApp, out: string): Diagnostic[] {
     return [];
   }
 
-  const where = relative(app.root, produced).replaceAll('\\', '/');
+  const rel = relative(app.root, produced);
+  // `./` only where the path is below the app: a hidden directory starts with a
+  // dot and is not `./`, and a path on another drive is absolute and has no
+  // relative spelling at all
+  const where = (isAbsolute(rel) || rel.startsWith(`..${sep}`) ? rel : `.${sep}${rel}`).replaceAll(
+    '\\',
+    '/'
+  );
   const named = isAbsolute(extension) ? extension : extension.replaceAll('\\', '/');
 
   return [
     file(
-      `the "sigil.extension" key names ${escapeControls(named)}, which sigil build does not produce: it writes the extension to ${escapeControls(where.startsWith('.') ? where : `./${where}`)}. Change the key to name that file`
+      `the "sigil.extension" key names ${escapeControls(named)}, which sigil build does not produce: it writes the extension to ${escapeControls(where)}. Change the key to name that file`
     ),
   ];
 }

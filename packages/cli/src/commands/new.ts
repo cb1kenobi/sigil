@@ -260,6 +260,14 @@ const newApp: AnyCommand = command({
       throw new CLIError(`${problem}: "${name}"`);
     }
 
+    // the build writes the module a host mounts as `extension.mjs`, and the
+    // executable is named after the app: one called that could never be built
+    if (argv.extension && name.toLowerCase() === 'extension') {
+      throw new CLIError(
+        'An extension cannot be called "extension": its executable would be written over the module a host mounts. Choose another name.'
+      );
+    }
+
     const dir = join(parent, name);
     const taken = dirProblem(dir);
     if (taken) {

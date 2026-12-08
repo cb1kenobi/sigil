@@ -178,6 +178,14 @@ describe('the sigil key naming a file the build does not produce', () => {
     expect(existsSync(join(app, 'dist', 'extension.mjs'))).toBe(true);
   }, 60_000);
 
+  it('should spell a hidden output directory as a path below the app', async () => {
+    const app = appWith('./dist/extension.mjs');
+    const ran = await run(cli, app, ['build', '--quiet', '--out', '.built']);
+
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stderr).toContain('writes the extension to ./.built/extension.mjs');
+  }, 60_000);
+
   it('should be asked of the directory the build was told to write into', async () => {
     const app = appWith('./dist/extension.mjs');
     const ran = await run(cli, app, ['build', '--quiet', '--out', 'elsewhere']);
@@ -233,6 +241,16 @@ describe('what a mountable build refuses', () => {
 
     expect(ran.code).toBe(1);
     expect(ran.stderr).toContain('the executable would be written over the extension');
+  }, 60_000);
+
+  it('should refuse that name in any case, which a case-insensitive disk would write over', async () => {
+    const app = linkedFixture(fixture, 'sigil-extension-case-');
+
+    const ran = await run(cli, app, ['build', '--quiet', '--name', 'Extension']);
+
+    expect(ran.code).toBe(1);
+    expect(ran.stderr).toContain('the executable would be written over the extension');
+    expect(existsSync(join(app, 'dist'))).toBe(false);
   }, 60_000);
 
   it('should refuse to be CommonJS, which is the form a packaged binary takes', async () => {
@@ -330,6 +348,20 @@ describe('sigil new --extension', () => {
 
     expect(json.bin).toEqual({ ext: './dist/ext.mjs' });
     expect(json).not.toHaveProperty('sigil');
+  });
+
+  it('should refuse the one name its own build could not write', async () => {
+    const ran = await run(cli, tempDir('sigil-extension-called-'), [
+      'new',
+      'extension',
+      '--extension',
+      '--yes',
+      '--no-install',
+      '--no-git',
+    ]);
+
+    expect(ran.code).toBe(1);
+    expect(ran.stderr).toContain('cannot be called "extension"');
   });
 
   it('should say so in the readme, and only then', () => {

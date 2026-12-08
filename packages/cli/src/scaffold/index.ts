@@ -1080,8 +1080,9 @@ This app is built to be mounted by another sigil app, and \`package.json\` says 
 with \`"sigil": { "extension": "./dist/extension.mjs" }\`. \`${run('build')}\` writes that
 file beside the bundle: importing it runs nothing, and what it exports is a function
 returning this app's schema. Keep the key pointing at it, since \`sigil check\` warns
-when it does not, and give the app no \`bin\` of its own: an executable of your own
-calls \`main()\` itself and cannot be mounted.
+when it does not. Do not build with \`--bin\`: an executable of your own calls
+\`main()\` itself and cannot be mounted. \`sigil package\` ignores the key, since
+extensions stay outside packaged binaries.
 `
     : ''
 }

@@ -46,7 +46,11 @@ makes it testable with a fixture directory and no bundler at all.
   - **The file is always `extension.mjs`**, not named after the executable: the key
     says where to find it and a name that followed `--name` would make the key depend
     on it. Which is also why `--name extension` is refused -- the executable would be
-    written over the extension.
+    written over the extension. The comparison is case-insensitive, because a
+    case-insensitive disk (and rolldown's own output-name dedupe) treats
+    `Extension.mjs` as the same file and renamed the executable to `Extension2.mjs`
+    while `chmod` landed on the module -- an exit-0 build of an app that did nothing.
+    `sigil new extension --extension` is refused for the same reason.
   - **"An app with its own `bin`" is `--bin`, the flag.** A manifest's `bin` field
     only names the executable; an executable bundled from `--bin` calls `main()`
     itself, so there is no schema to export, and combining it with the key is a
