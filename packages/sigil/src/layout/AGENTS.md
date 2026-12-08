@@ -1118,14 +1118,12 @@ the entry it belongs to.
     and drew the box over it. Only 19 of 140,000 layouts differ with it (10 better, 9 worse,
     net 38 cells fewer colliding, 768 more cells of leaf), which is why the corpus alone never
     held it. `minCrossSize` is what a parent that squeezes the column places it no narrower
-    than; it does not make the minimum hold what is drawn -- the column is placed at ten where
-    its parent is no narrower than six, and with the box beside it a cell or four wider the
-    two still collide, no worse than they did -- it stops it dropping to six. The minimum and
-    the width now come from different measures, and the minimum is the larger in 478 of
+    than, and read from the wider answer it dropped to six while the column was placed at ten.
+    The minimum and the width now come from different measures, and the minimum is the larger in 478 of
     140,000 layouts; clamping it to the width was tried and is a wash (72 differ, net 24 cells
     worse).
 
-  **The 49 layouts the rule makes worse are 22 trees in three shapes, and none is a fault in
+  **The 49 layouts the rule makes worse are 22 trees in four classes, and none is a fault in
   the lines it counts.** A seed at several sizes is one tree, and a collision the rule adds
   was classified by where it is: in 28 of the 49 layouts it is a leaf drawn past the edge of
   its own parent, in 18 it is between leaves that are each inside theirs (14 of those 18
@@ -1133,9 +1131,11 @@ the entry it belongs to.
   records), and 2 have no new colliding pair at all while 1 has both kinds. The 28 are one
   thing: the column is asked again at the width the first answer asked for, accepted because
   the width it answers at that is the width it answers again, and where a text is a word no
-  longer than itself that width is its unwrapped one -- a column hard-wrapped to a parent one
-  cell wide was three wide and is twelve, centered over a parent narrower than it and drawn
-  over the sibling beside, where the lines it had drew over nothing. It is the same fixed
+  longer than itself that width is its unwrapped one. Seed 151, below, shows the mechanism
+  (it is counted among the cells that moved rather than as a leaf past its parent): a column
+  hard-wrapped to a parent one cell wide was three wide and is twelve, centered over a parent
+  narrower than it, and the box inside it is stretched to the new width and covers one more
+  column of the text below. It is the same fixed
   point the guard accepts for the trees it was written for, so the two are one decision: a
   rule that takes the wider width where it holds is a rule that places a column past a parent
   that cannot hold it. No narrower guard separates them: the pinned trees and this one each

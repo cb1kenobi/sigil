@@ -681,8 +681,9 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
             { height: 10, width: 9 }
           );
 
-          // ten wide, not eight: the column is placed at thirteen and the box beside it is
-          // squeezed to nothing past the screen, which is overflow and draws over nothing
+          // ten wide: the box beside it is squeezed to nothing past the screen, which is
+          // overflow and draws over nothing. This tree holds the same either way the minimum
+          // is read, so it is not what pins that (`should be no narrower than its answer at the room`, below, is)
           expect(result.children[0]?.box.width).toBe(10);
           expect(tally(result, engine).collisions).toBe(0);
         });
@@ -767,8 +768,8 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           // a stretched column is placed at the room it was given whatever it would ask
           // for, and the line it is on is as wide as the lines it packs there: asking
           // again at the wider width is the unstretched column's rule (SIG-977). Whether
-          // a stretched one should is a measure of its own -- it made 151 fewer cells
-          // collide over the corpus -- and not this rule's to take
+          // a stretched one should is a measure of its own -- it made 151 fewer cells collide over
+          // the corpus (300 against the merged parent) -- and not this rule's to take
           const result = layoutTree(
             box(
               { 'flex-direction': 'column', 'flex-wrap': 'wrap', height: '9' },
