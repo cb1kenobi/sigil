@@ -1216,13 +1216,48 @@ the entry it belongs to.
   guarded by `stress-allocation.mjs --workload monitor` and not by a test: no tree was found
   whose placement differs with it lifted there. The two pins of the text-in-a-box limit are
   inverted, and a third finds a text in three boxes.
-  **The flag is not every box that grows taller for being narrower, and that is a limit**:
-  a box of fixed boxes that wraps as a row, and a text held below its longest word by a
-  declared `min-width` under a row, carry none, because `narrower` reads the content's own
-  minimum width. Asking every box, against the flag, differs in 696 of 112,000 layouts, 333 better by 1,067
-  cells and 9 worse (review round 1), and costs every box a packing. A text-and-boxes fuzz with every text in a
-  box of its own over a sibling that cannot shrink and one that can (280,000 layouts, not
-  kept): 16,190 differ, 9,384 better by 31,638 cells and 30 worse by 98.
+  **The flag reaches the two boxes that grew taller for being narrower and had none (SIG-990).**
+  The first version missed two, and a limit written down for them said that asking every box
+  instead differs in 696 of 112,000 layouts (333 better by 1,067 cells, 9 worse) and costs every
+  box a packing. Both are caught by what the measure already holds, so the cost is the flag's.
+  **A row that wraps** is taller for being given less width wherever its longest line is more
+  than its widest item -- the lines it breaks into are its rows, as a text's are -- and nothing
+  in it need be a text: a box of fixed boxes that wraps as a row carried none, because the flag
+  read the content's own minimum width and a fixed box has no words. It is set on the row's
+  measurement from the two numbers it reports (`width > minWidth`, only where it wraps into
+  more than one item, since a row of one is as wide as that item), and a box above carries it
+  up as it does a text's. **A text held below its longest word by a declared `min-width`**
+  under a row is squeezed to the declaration and not to the word, and read the word: the
+  flag's test is the text's measured minimum, so `min-width: 1` on `abcdef` was a text that
+  could not be narrower. `isNarrower()` takes the box's axis for it, and reads the item's own
+  `minMain` (the declaration, or the measured minimum where it declares none) along a row;
+  across a column a declaration can only raise what a text is given, so the measured one stands
+  there. Pinned by `and so has one whose boxes are taller for being narrower with no text read
+  for it (SIG-990)` in `test/layout/row-minimum.test.ts`, each of the two sabotaged alone
+  (the wrapping-row test fails when the row's flag is removed, the `min-width` test when the
+  text reads its measured minimum). Measured, not argued: a fuzz written for the ticket and not
+  kept (a wrapping column of boxes that hold a wrapping row of fixed boxes, a text with a
+  declared `min-width`, a row of one, texts and fixed boxes, beside a sibling that cannot
+  shrink and one that can, and in a row parent; 3,000 trees at seventy sizes, twice) differs
+  from SIG-986's head in 5,665 and 5,725 of 210,000 layouts, 5,648 and 5,699 of them better by
+  19,231 and 19,422 cells and 17 and 26 worse by 60 and 57. **Asking every box gives the same
+  numbers to the layout**, which is the claim: the flag and the question agree on this corpus. The
+  worse ones are the packing of SIG-984 and SIG-985's row parent: 12 of 17 under a row parent
+  and the rest under a column, where the column is placed at the grown minimum and the lines
+  pack another way at that height (a review's wider fuzz, 90,000 layouts over nineteen kinds of
+  item, had 235 worse of 10,327 that differ, 59 under a column parent, 376 cells worse against
+  14,537 better, and the head still equal to asking every box). `layout-measure.mjs` over the
+  140,000-layout corpus against SIG-986's head differs in none, which is what the corpus has
+  of this shape (none), and the time there is -0.4% to +0.2%, and +1.5% to +3% on the fuzz
+  above, which is built to ask. **The grown minimum is also more than the column needs
+  in some of them**: in 335 of that review's layouts the column is a blank row taller than base
+  with no collision fewer (a text with a `max-width` and a `min-width`, beside a row with
+  padding and a column gap), which is SIG-984's "not steady in the height it is given" reaching
+  shapes that had none before, and asking every box does it too. **A text inside a box that
+  itself declares `min-width` below the word is still not read** (`isNarrower()` reads an
+  item's own declaration and not a descendant's), so the flag is not every box that is taller
+  for being narrower, only these two. Allocation, `stress-allocation.mjs` on node 26.14: monitor
+  -26 KB, stress -32 KB, neither beyond 60 KB at 9 rounds.
 
   **What a wrapping column needs is not steady in the height it is given, and the minimum is
   not the last height that fails (SIG-984).** The minimum is the first height that holds what
