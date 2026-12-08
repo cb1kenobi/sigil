@@ -85,6 +85,41 @@ describe('mounting a sigil app', () => {
     expect(recorded(runs)).toStrictEqual(['world']);
   });
 
+  it('should print help for a mounted app named with no command, as a namespace does', async () => {
+    const dir = sigilPackage('bare-help', {
+      module:
+        "export default { desc: 'Deploy things', commands: { up: { desc: 'Bring it up', run() {} } } };",
+    });
+
+    // the host declares `extensions` and no `commands`, which is what a host of mounts is
+    const { err, out } = await ran({ extensions: { deploy: dir }, name: 'host' }, ['deploy']);
+
+    expect(err).toBe('');
+    expect(out).toMatch(/^Usage: host deploy \[options\] <command>$/mu);
+    expect(out).toMatch(/^ {2}up +Bring it up$/mu);
+  });
+
+  it('should print help for a host of nothing but mounts named with no command', async () => {
+    const dir = sigilPackage('bare-host');
+
+    const { out } = await ran({ extensions: { deploy: dir }, name: 'host' }, []);
+
+    expect(out).toMatch(/^Usage: host \[options\] <command>$/mu);
+    expect(out).toMatch(/^ {2}deploy\b/mu);
+  });
+
+  it('should run the root run of a mounted app named with no command, which is its own answer', async () => {
+    const runs = key();
+    const dir = sigilPackage('root-run', {
+      module: `export default { commands: { up: { run() {} } }, run() { (globalThis.${runs} ??= []).push('root'); } };`,
+    });
+
+    const { out } = await ran({ extensions: { deploy: dir }, name: 'host' }, ['deploy']);
+
+    expect(recorded(runs)).toStrictEqual(['root']);
+    expect(out).not.toMatch(/Usage:/u);
+  });
+
   it('should mount it under its key, and never the package’s name or the schema’s own', async () => {
     const dir = sigilPackage('named', {
       module: "export default { name: 'my-program', desc: 'x', run() {} };",

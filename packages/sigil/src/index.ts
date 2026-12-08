@@ -312,7 +312,10 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
     // help means. And nothing already answered: a command with a `run`, a
     // `default` command, a `run` on the schema, `--help` and `--version` all
     // leave before here.
-    const declaredCommands = state.schema.commands !== undefined;
+    // `extensions` count: a mount is a command, and a host that declares nothing else is
+    // all subcommands -- naming a mounted app with nothing after it printed nothing
+    const declaredCommands =
+      state.schema.commands !== undefined || state.schema.extensions !== undefined;
 
     if (declaredCommands && state.schema.help !== false && state.version === undefined) {
       await printHelp({ ...state, help: { contexts: state.contexts, via: 'empty' } });

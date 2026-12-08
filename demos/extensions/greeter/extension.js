@@ -9,7 +9,7 @@
  */
 export default {
   // the program's own name, which a mount never takes: the host calls it `greeter`
-  // after the package, with its scope off
+  // because that is the key it declared it under
   name: 'greeter-program',
   desc: 'Say hello, from an extension',
   // a root's own properties mean nothing to a command somebody else mounted, and
