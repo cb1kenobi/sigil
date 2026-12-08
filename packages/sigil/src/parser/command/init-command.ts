@@ -1,4 +1,6 @@
 import debug from '../../debug/index.js';
+import { MOUNT_CHAIN, mountExtension } from '../../extensions/extension.js';
+import { normalizeDeclaration } from '../../extensions/manifest.js';
 import {
   Command,
   Internal,
@@ -6,9 +8,11 @@ import {
   InternalCommand,
   InternalState,
   Schema,
+  type SkippedExtension,
 } from '../../types.js';
 import { copyDeclaration } from '../../util/copy-declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
+import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
 import { refusedHooks } from '../../util/refused-hooks.js';
@@ -44,6 +48,17 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const { log } = debug('sigil:init-command');
+
+/** Where a skipped extension is said, because it is the one thing that never fails the app. */
+const { log: extensionLog } = debug('sigil:extensions');
+
+/**
+ * Names an extension may not take, wherever it is mounted: the three commands the parser
+ * adds to every root. They are registered after the tree is built and an app that declares
+ * one keeps it, so an extension called `completion` would have *been* the app's `completion`
+ * -- and what is mounted is whatever happens to be installed on one machine.
+ */
+const BUILT_IN_NAMES: ReadonlySet<string> = new Set(['completion', 'help', 'schema']);
 
 /**
  * "-a"
@@ -320,6 +335,9 @@ export async function initCommand(
     }
   }
 
+  // extensions, after the commands the app declared because those win a name
+  const skippedExtensions = await mountExtensions(decl, commands, baseDir);
+
   // options
   if (decl.options !== undefined) {
     for (const opt of optionDeclarations(decl.options)) {
@@ -354,6 +372,7 @@ export async function initCommand(
       loaded: false,
       options,
       path: entryFile,
+      skippedExtensions,
       // the command is not fully initialized until its init hooks have
       // run, so a hook that throws leaves it dirty and it is rebuilt the
       // next time it is initialized rather than silently accepted
@@ -498,6 +517,82 @@ function cloneDeclaration(decl: Command, parsed: ParsedName, argDecls: Command['
   }
 
   return cmd;
+}
+
+/**
+ * Mounts the extensions a declaration lists, as commands beside the ones it declared.
+ *
+ * **Nothing here may break the app.** An extension is whatever happens to be installed,
+ * and one that cannot be read, or that takes a name the app already has, is *left out*
+ * and recorded -- on the command, for `skippedExtensions()`, and under
+ * `DEBUG=sigil:extensions`. What is refused is a declaration that is not one, which is
+ * the app's own mistake and is thrown like any other. The app's own commands win a name,
+ * and so does the first of two extensions that claim one: they are mounted in the order
+ * they were listed, which is not the order a directory happens to be read in.
+ *
+ * Read here and not in `parse()`, beside `commands`, so that everything that builds a
+ * tree -- `parse()`, the completion command line, `commandSurface()` -- sees it, and so
+ * that the schema a sigil extension loads can mount its own.
+ *
+ * @param decl - The declaration.
+ * @param commands - The registry the app's own commands are already in.
+ * @param baseDir - What a relative path is relative to.
+ * @returns What was left out, or `undefined` when nothing was.
+ */
+async function mountExtensions(
+  decl: Command,
+  commands: CommandRegistry,
+  baseDir: string | undefined
+): Promise<SkippedExtension[] | undefined> {
+  if (decl.extensions === undefined) {
+    return undefined;
+  }
+
+  if (!Array.isArray(decl.extensions)) {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      'Expected extensions to be a list of paths or objects'
+    );
+  }
+
+  const where = `the "${escapeControls(String(decl.name))}" command's extensions`;
+  const chain = (decl as { [MOUNT_CHAIN]?: readonly string[] })[MOUNT_CHAIN];
+  const skipped: SkippedExtension[] = [];
+
+  for (const declared of decl.extensions) {
+    const entry = normalizeDeclaration(declared, where);
+    const note = (reason: string, name?: string): void => {
+      extensionLog(`Skipping the extension "${entry.path}": ${reason}`);
+      skipped.push({ ...(name === undefined ? {} : { name }), path: entry.path, reason });
+    };
+
+    let built: InternalCommand;
+    try {
+      const { command, info } = mountExtension(entry, baseDir, chain);
+      built = await initCommand(command, undefined, baseDir);
+      built[Internal].extension = { kind: info.kind, path: info.path };
+    } catch (err) {
+      note(errorMessage(err));
+      continue;
+    }
+
+    // every spelling, because a later registration wins a shared one and the app's own
+    // commands -- and the extension before it -- are not to lose theirs
+    const spellings = [built.name, ...built[Internal].aliases];
+    const reserved = spellings.find((spelling) => BUILT_IN_NAMES.has(spelling));
+    const taken = spellings.find((spelling) => commands.find(spelling) !== undefined);
+
+    if (reserved !== undefined) {
+      note(`"${reserved}" is a command the parser adds to every app`, built.name);
+    } else if (taken !== undefined) {
+      note(`the app already has a command called "${taken}"`, built.name);
+    } else {
+      commands.add(built);
+    }
+  }
+
+  return skipped.length ? skipped : undefined;
 }
 
 /**

@@ -1,0 +1,112 @@
+import { whichSync } from '../which.js';
+import { ExtensionError, type ExtensionInfo } from './manifest.js';
+import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
+
+/**
+ * Runs a node or executable extension, with the rest of argv, and becomes its exit.
+ *
+ * This is the whole of the two spawn kinds, and the rules are the ones `cli-kit` got
+ * wrong, so they are written down:
+ *
+ * - **The child gets the terminal.** `stdio: 'inherit'`, so it sees a TTY, draws what
+ *   it likes, reads the keyboard, and writes binary to a pipe unchanged. Piping its
+ *   output through the parent cost the child its TTY and every byte that was not text.
+ * - **The arguments are verbatim.** They are `state.passthrough`, which the parser
+ *   handed over untouched -- `--help` included, which is the child's to answer -- and
+ *   they go to `spawn()` as an array with **no shell**, so nothing reads them again.
+ *   That is also why a `.cmd` is refused: Windows cannot start one without a shell.
+ * - **Ctrl-C is the child's.** The terminal sends SIGINT to the whole foreground
+ *   process group, so both ends get it; the parent ignores it while the child runs and
+ *   lets the child decide what it means. SIGTERM and SIGHUP are sent to the parent
+ *   alone, so they are forwarded.
+ * - **The exit is the child's.** Its code becomes `process.exitCode`, and a child a
+ *   signal killed is mirrored: the parent re-raises that signal on itself once its
+ *   listeners are off, so a shell watching it sees what it would have seen from the
+ *   child, and where that cannot kill it -- Windows, or a listener somebody else
+ *   holds -- the exit code is `128 + n`, the convention a shell uses.
+ *
+ * @param info - What was mounted.
+ * @param args - The rest of argv, exactly as typed.
+ * @throws {ExtensionError} If the program could not be started.
+ */
+export async function runProgram(info: ExtensionInfo, args: readonly string[]): Promise<void> {
+  const [command, argv] = await invocation(info, args);
+
+  const child = spawn(command, argv, { stdio: 'inherit' });
+
+  // the listeners are the parent's side of the bargain, and they are put back
+  // whichever way the child ends. SIGINT is a no-op rather than absent: with no
+  // listener the default action ends the parent, which is the one thing it must
+  // not do while the child is deciding what the interrupt means
+  const ignore = (): void => {};
+  const forward = (signal: NodeJS.Signals): void => {
+    child.kill(signal);
+  };
+  const forwarded = (['SIGHUP', 'SIGTERM'] as const).map(
+    (signal) => [signal, () => forward(signal)] as const
+  );
+
+  process.on('SIGINT', ignore);
+  for (const [signal, listener] of forwarded) {
+    process.on(signal, listener);
+  }
+
+  let ended: { code: number | null; signal: NodeJS.Signals | null };
+  try {
+    ended = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+  } catch (cause) {
+    throw new ExtensionError(
+      `The "${info.name}" extension could not be started: ${(cause as Error).message}`,
+      { cause }
+    );
+  } finally {
+    process.off('SIGINT', ignore);
+    for (const [signal, listener] of forwarded) {
+      process.off(signal, listener);
+    }
+  }
+
+  if (ended.signal) {
+    // the fallback first, because the re-raise below may not end the process
+    process.exitCode = 128 + (constants.signals[ended.signal] ?? 0);
+    process.kill(process.pid, ended.signal);
+    return;
+  }
+
+  if (ended.code) {
+    process.exitCode = ended.code;
+  }
+}
+
+/**
+ * What to start: the program, and every argument it is given.
+ *
+ * A Node program runs under the interpreter this process is running under, which is
+ * `process.execPath` -- unless this process is itself a packaged binary, where
+ * `process.execPath` is the app and not a runtime, and starting it would run the app
+ * again. There the interpreter is whatever `node` is on `PATH`.
+ */
+async function invocation(
+  info: ExtensionInfo,
+  args: readonly string[]
+): Promise<[command: string, args: string[]]> {
+  if (info.kind === 'executable') {
+    return [info.program!, [...args]];
+  }
+
+  // asked only here: a spawned executable never needs to know
+  const { compiledHost } = await import('../updates/host.js');
+  const node = (await compiledHost()) ? whichSync('node') : process.execPath;
+
+  if (node === undefined) {
+    throw new ExtensionError(
+      `The "${info.name}" extension is a Node program and this app has no Node of its own to run it with, but there is no "node" on PATH`
+    );
+  }
+
+  return [node, [info.program!, ...args]];
+}

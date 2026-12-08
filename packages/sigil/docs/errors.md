@@ -348,6 +348,23 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 { format: '--mode <m>', choices: ['fast', 'safe'], default: 'quick' } // refused
 ```
 
+## SIGIL_FOREIGN_INTERNAL
+
+An object built by another copy of sigil was handed to this one.
+
+An extension is built against a copy of `@ttylabs/sigil` of its own, and an app that mounts it runs its own. A command or an option is built by one copy and read by the same one, and the state it carries is kept under a key that is different in each. It is raised when a command or an option that the extension's copy built reaches the app's registry: typically a hook of the extension that called its own `initCommand()` or `initOption()` and added the result.
+
+**Fix.** Hand the registry the declaration, and let the app build it.
+
+```js
+hooks: {
+  init: async ({ options }) => {
+    await options.add(await initOption({ format: '--region <r>' })); // refused: built by this copy
+    await options.add({ format: '--region <r>' }); // fine: the app builds it
+  },
+}
+```
+
 ## SIGIL_HELP_HOOK_RECURSION
 
 A help hook asked for the help it was contributing to.
