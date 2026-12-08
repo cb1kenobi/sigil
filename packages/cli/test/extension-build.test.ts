@@ -3,7 +3,7 @@ import { discoverApp } from '../src/build/discover.ts';
 import { EXTENSION_FILE } from '../src/build/extension.ts';
 import { generateBin, generateExtension } from '../src/build/generate.ts';
 import { resolveCommandTree } from '../src/build/tree.ts';
-import { scaffold, type ScaffoldOptions } from '../src/scaffold/index.ts';
+import { nameProblem, scaffold, type ScaffoldOptions } from '../src/scaffold/index.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
@@ -341,7 +341,7 @@ describe('the generated modules', () => {
   });
 });
 
-describe('sigil new --extension', () => {
+describe('sigil new', () => {
   const OPTIONS: ScaffoldOptions = {
     language: 'ts',
     layout: 'multi',
@@ -358,25 +358,53 @@ describe('sigil new --extension', () => {
     return JSON.parse(file!.contents) as Record<string, unknown>;
   }
 
-  it('should carry the key and no bin of its own', () => {
-    const json = manifest({ extension: true });
+  const variants = (['single', 'multi'] as const).flatMap((layout) =>
+    (['js', 'ts'] as const).map((language) => ({ language, layout }))
+  );
 
-    expect(json.sigil).toEqual({ extension: './dist/extension.mjs' });
-    expect(json).not.toHaveProperty('bin');
+  it.each(variants)(
+    'should scaffold a mountable app by default: $layout, $language',
+    ({ language, layout }) => {
+      const json = manifest({ language, layout });
+
+      expect(json.sigil).toEqual({ extension: './dist/extension.mjs' });
+      // and it is still a program of its own: the key is beside the bin
+      expect(json.bin).toEqual({ ext: './dist/ext.mjs' });
+    }
+  );
+
+  it('should scaffold a mountable app with a full-screen app in it, whatever the syntax', () => {
+    for (const syntax of ['jsx', 'ui'] as const) {
+      const json = manifest({ syntax, tui: { at: 'root' } });
+
+      expect(json.sigil).toEqual({ extension: './dist/extension.mjs' });
+    }
   });
 
-  it('should leave an ordinary app with a bin and no key', () => {
-    const json = manifest();
+  it('should name the file the build writes, so that check is quiet on a fresh scaffold', () => {
+    const key = (manifest().sigil as { extension: string }).extension;
 
-    expect(json.bin).toEqual({ ext: './dist/ext.mjs' });
-    expect(json).not.toHaveProperty('sigil');
+    expect(basename(key)).toBe(EXTENSION_FILE);
   });
 
-  it('should refuse the one name its own build could not write', async () => {
+  it('should say what the key does, and how to opt out, in the readme', () => {
+    const readme = scaffold(OPTIONS).find((f) => f.path === 'README.md')!.contents;
+
+    expect(readme).toContain('"sigil": { "extension": "./dist/extension.mjs" }');
+    expect(readme).toContain('Delete the key to opt out');
+  });
+
+  it('should tell an agent the same, in the AGENTS.md it writes', () => {
+    const agents = scaffold(OPTIONS).find((f) => f.path === 'AGENTS.md')!.contents;
+
+    expect(agents).toContain('"sigil": { "extension": "./dist/extension.mjs" }');
+    expect(agents).toContain('Delete the key to opt out');
+  });
+
+  it('should refuse the one name its own build could not write, for every scaffold', async () => {
     const ran = await run(cli, tempDir('sigil-extension-called-'), [
       'new',
       'extension',
-      '--extension',
       '--yes',
       '--no-install',
       '--no-git',
@@ -384,42 +412,79 @@ describe('sigil new --extension', () => {
 
     expect(ran.code).toBe(1);
     expect(ran.stderr).toContain('cannot be called "extension"');
+    // and it is the name rule that says so, which the prompt asks as well
+    expect(nameProblem('extension')).toContain('cannot be called "extension"');
   });
 
-  it('should say so in the readme, and only then', () => {
-    const readme = (extension: boolean): string =>
-      scaffold({ ...OPTIONS, extension }).find((f) => f.path === 'README.md')!.contents;
-
-    expect(readme(true)).toContain('## An extension');
-    expect(readme(false)).not.toContain('An extension');
-  });
-
-  it('should name the file the build writes, so that check is quiet on a fresh scaffold', () => {
-    const key = (manifest({ extension: true }).sigil as { extension: string }).extension;
-
-    expect(basename(key)).toBe(EXTENSION_FILE);
-  });
-
-  it('should be what the command writes, with no flag beyond --extension', async () => {
-    const parent = tempDir('sigil-extension-new-');
-
-    const ran = await run(cli, parent, [
+  it('should have no flag for it any more, so that a script that passes one fails', async () => {
+    const ran = await run(cli, tempDir('sigil-extension-flag-'), [
       'new',
       'mounted',
       '--extension',
       '--yes',
       '--no-install',
       '--no-git',
-      '--pm',
-      'npm',
     ]);
 
-    expect(ran.code, ran.stderr).toBe(0);
-    const written = JSON.parse(readFileSync(join(parent, 'mounted', 'package.json'), 'utf-8')) as {
-      bin?: unknown;
-      sigil?: unknown;
-    };
-    expect(written.sigil).toEqual({ extension: './dist/extension.mjs' });
-    expect(written.bin).toBeUndefined();
-  }, 30_000);
+    expect(ran.code).not.toBe(0);
+    expect(ran.stderr).toContain('Unknown option "--extension"');
+  });
+
+  describe('an app with no flag passed', () => {
+    const parent = tempDir('sigil-extension-new-');
+    const host = hostScript();
+    let app: string;
+    let built: Awaited<ReturnType<typeof run>>;
+
+    beforeAll(async () => {
+      const made = await run(cli, parent, [
+        'new',
+        'mounted',
+        '--lang',
+        'js',
+        '--layout',
+        'single',
+        '--yes',
+        '--no-install',
+        '--no-git',
+        '--pm',
+        'npm',
+      ]);
+      expect(made.code, made.stderr).toBe(0);
+
+      // linked rather than installed, as the fixture above is
+      app = linkedFixture(join(parent, 'mounted'), 'sigil-extension-scaffold-');
+      built = await run(cli, app, ['build', '--quiet']);
+    }, 60_000);
+
+    it('should carry the key the command wrote', () => {
+      const written = JSON.parse(readFileSync(join(app, 'package.json'), 'utf-8')) as {
+        bin?: unknown;
+        sigil?: unknown;
+      };
+
+      expect(written.sigil).toEqual({ extension: './dist/extension.mjs' });
+      expect(written.bin).toEqual({ mounted: './dist/mounted.mjs' });
+    });
+
+    it('should build the module the key names, with nothing said about it', () => {
+      expect(built.code, built.stderr).toBe(0);
+      expect(built.stderr).toBe('');
+      expect(existsSync(join(app, 'dist', 'extension.mjs'))).toBe(true);
+      expect(existsSync(join(app, 'dist', 'mounted.mjs'))).toBe(true);
+    });
+
+    it('should be importable, and hand back its schema without running', async () => {
+      const ran = await run(host, app, [join(app, 'dist', 'extension.mjs')]);
+
+      expect(ran.stderr).toBe('');
+      expect(ran.code).toBe(0);
+      const lines = ran.stdout
+        .trimEnd()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatchObject({ exitCode: null, name: 'mounted' });
+    });
+  });
 });

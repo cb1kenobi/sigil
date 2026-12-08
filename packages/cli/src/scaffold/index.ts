@@ -206,18 +206,6 @@ export function runScript(manager: Manager, script: string, ...args: string[]): 
 }
 
 export interface ScaffoldOptions {
-  /**
-   * Whether the app is an extension another sigil app mounts rather than a
-   * program of its own (SIG-994).
-   *
-   * Its manifest then carries `"sigil": { "extension": "./dist/extension.mjs" }`,
-   * which is what a host reads to recognise it, and **no `bin`**: an app with a
-   * bin of its own is one that runs, and a mount is the host running it. The
-   * rest is the ordinary app -- its entry exports the schema and `dev` is what
-   * calls `main()`, so it is already importable from source and `sigil build`
-   * writes the module the key names.
-   */
-  readonly extension?: boolean;
   /** The language. */
   readonly language: Language;
   /** The layout. */
@@ -331,7 +319,11 @@ export interface ScaffoldFile {
  * npm's own rule, minus the parts that do not apply to something being created:
  * no uppercase, no leading dot or underscore, and nothing that needs escaping
  * in a path. A scope is refused rather than handled -- the name is also the
- * directory and the bin, and `@acme/thing` is neither.
+ * directory and the bin, and `@acme/thing` is neither. So is `extension`: every
+ * app is scaffolded mountable, its build writes the module a host mounts as
+ * `extension.mjs`, and the executable is named after the app, so one called that
+ * could never be built (SIG-994). Asked of a typed name by the prompt as well as
+ * of an argument, which is why it lives here and not in the command.
  *
  * @param name - The proposed name.
  * @returns What is wrong with it, or `undefined`.
@@ -354,6 +346,9 @@ export function nameProblem(name: string): string | undefined {
   }
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(name)) {
     return 'A name may only hold lowercase letters, digits, dots, hyphens and underscores';
+  }
+  if (name === 'extension') {
+    return 'An app cannot be called "extension", because its executable would be written over the module a host mounts';
   }
   return undefined;
 }
@@ -418,9 +413,7 @@ function manifest(opts: ScaffoldOptions): string {
   // in the diff to point at
   return `${JSON.stringify(
     {
-      // an extension has no executable of its own to publish: an app with a bin
-      // is one that runs, and a mount is the host running it
-      ...(opts.extension ? {} : { bin: { [name]: `./dist/${name}.mjs` } }),
+      bin: { [name]: `./dist/${name}.mjs` },
       dependencies: { '@ttylabs/sigil': version },
       description: '',
       devDependencies: sorted(devDependencies),
@@ -430,9 +423,10 @@ function manifest(opts: ScaffoldOptions): string {
       private: true,
       scripts: sorted(scripts),
       // the key a host reads to recognise a mountable app without importing it,
-      // naming the file `sigil build` writes beside the bundle. Written here and
-      // only checked by the build afterwards, which never rewrites a manifest
-      ...(opts.extension ? { sigil: { extension: './dist/extension.mjs' } } : {}),
+      // naming the file `sigil build` writes beside the bundle. Every app has it
+      // and deleting it is the opt-out; written here and only checked by the
+      // build afterwards, which never rewrites a manifest
+      sigil: { extension: './dist/extension.mjs' },
       type: 'module',
       version: '0.0.0',
     },
@@ -1071,21 +1065,17 @@ ${start}
 \`${run('build')}\` bundles it into \`dist/${name}.mjs\`, which depends on nothing.
 A built app hides a crash's details behind one line, so a bug does not show its stack
 to the person running it; \`"crashes": "stack"\` in \`sigil.json\` shows them.
-${
-  opts.extension
-    ? `
-## An extension
 
-This app is built to be mounted by another sigil app, and \`package.json\` says so
-with \`"sigil": { "extension": "./dist/extension.mjs" }\`. \`${run('build')}\` writes that
+## Mounting it in another app
+
+Another sigil app can mount this one as a command. \`package.json\` says so with
+\`"sigil": { "extension": "./dist/extension.mjs" }\`, and \`${run('build')}\` writes that
 file beside the bundle: importing it runs nothing, and what it exports is a function
-returning this app's schema. Keep the key pointing at it, since \`sigil check\` warns
-when it does not. Do not build with \`--bin\`: an executable of your own calls
-\`main()\` itself and cannot be mounted. \`sigil package\` ignores the key, since
-extensions stay outside packaged binaries.
-`
-    : ''
-}
+returning this app's schema. Delete the key to opt out, and keep it pointing at that
+file otherwise, since \`sigil check\` warns when it does not. Do not build with
+\`--bin\`: an executable of your own calls \`main()\` itself and cannot be mounted.
+\`sigil package\` ignores the key, since extensions stay outside packaged binaries.
+
 ## Layout
 
 \`\`\`

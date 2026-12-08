@@ -50,7 +50,9 @@ makes it testable with a fixture directory and no bundler at all.
     case-insensitive disk (and rolldown's own output-name dedupe) treats
     `Extension.mjs` as the same file and renamed the executable to `Extension2.mjs`
     while `chmod` landed on the module -- an exit-0 build of an app that did nothing.
-    `sigil new extension --extension` is refused for the same reason.
+    `sigil new extension` is refused for the same reason, and since every scaffold
+    carries the key now, it is refused for every scaffold -- in `nameProblem()`, so
+    the prompt refuses a typed one as the command refuses an argument.
   - **"An app with its own `bin`" is `--bin`, the flag.** A manifest's `bin` field
     only names the executable; an executable bundled from `--bin` calls `main()`
     itself, so there is no schema to export, and combining it with the key is a
@@ -73,10 +75,23 @@ makes it testable with a fixture directory and no bundler at all.
     executable imports the same module statically. That is rolldown's own choice and
     costs a file, and `chunkLoads()` calls both `extension.mjs` and the executable an
     `entry` -- accurate, since each is one, though only the executable is the process.
-  - **`sigil new --extension` is a flag and is never asked about.** It writes the
-    key and no manifest `bin`, and the README says what the key is for. The
-    scaffold's `dev` still builds to `dist/<name>.mjs`, which the build writes
-    whether or not the manifest names it.
+  - **Every app `sigil new` scaffolds carries the key, and there is no flag for it
+    (SIG-994).** The first version was `sigil new --extension`, which wrote the key
+    and left out the manifest `bin`; an ordinary scaffold then mounted as a spawned
+    Node program, because a host with no key falls back to the package's `bin`, and
+    a child cannot know the host's path -- its help said `Usage: my-ext
+    [options] <command>` where mounted in-process it says `Usage: my-cli my-ext
+    [options] <command>`. So any sigil app is mountable in-process by default, and
+    deleting the key is the opt-out. The flag meant two things, "write the key" and
+    "no bin of its own", and the first is now the default and the second is not
+    worth a flag: an app that wants no executable deletes `bin` from its manifest,
+    and a second spelling of one thing is what this repository refuses. The
+    scaffold keeps its `bin`, and the key beside it is not a conflict -- only
+    `--bin`, the flag, is, because that bundles an executable that calls `main()`
+    itself. The scaffold's `dev` still builds to `dist/<name>.mjs`, and the README
+    and the agent instructions it writes say what the key does and how to remove it.
+    The cost is a second file in every scaffolded app's `dist/` and a build that
+    refuses `--bin` on a scaffold until the key is deleted.
 
   Pinned by `test/extension-build.test.ts`, which builds a fixture, imports the
   built `extension.mjs` in a spawned node, and asserts that nothing ran and the

@@ -14,9 +14,9 @@
  * there is one does it go on to ask where it is launched from -- the app itself,
  * or a command of its own -- and which template syntax it is written in.
  *
- * `--extension` is not asked about: an app another one mounts is something its
- * author sets out to write, and a question every other author answers "no" to
- * is one more thing between them and their first command (SIG-994).
+ * Whether the app can be mounted into another sigil app is not asked about
+ * either, and has no flag: every app is scaffolded mountable, and deleting the
+ * `sigil.extension` key from its `package.json` is the opt-out (SIG-994).
  *
  * It does *not* ask about the package manager -- `npm_config_user_agent` says
  * which one invoked it, so asking would be asking a question whose answer is
@@ -196,10 +196,6 @@ const newApp: AnyCommand = command({
     '--cwd [dir]': {
       desc: 'Where to create it, defaulting to the working directory',
     },
-    '--extension': {
-      desc: 'Scaffold an extension another sigil app mounts, which has no bin of its own',
-      type: 'bool',
-    },
     '--lang [lang]': {
       choices: [...LANGUAGES],
       desc: 'Which language the app is written in',
@@ -260,14 +256,6 @@ const newApp: AnyCommand = command({
       throw new CLIError(`${problem}: "${name}"`);
     }
 
-    // the build writes the module a host mounts as `extension.mjs`, and the
-    // executable is named after the app: one called that could never be built
-    if (argv.extension && name.toLowerCase() === 'extension') {
-      throw new CLIError(
-        'An extension cannot be called "extension": its executable would be written over the module a host mounts. Choose another name.'
-      );
-    }
-
     const dir = join(parent, name);
     const taken = dirProblem(dir);
     if (taken) {
@@ -283,7 +271,6 @@ const newApp: AnyCommand = command({
 
     const own = toolchainManifest();
     const files = scaffold({
-      extension: Boolean(argv.extension),
       language,
       layout,
       linter,

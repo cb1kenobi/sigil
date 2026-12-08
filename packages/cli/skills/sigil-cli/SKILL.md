@@ -333,8 +333,9 @@ from source, tests, `sigil.json`, `AGENTS.md` and `CLAUDE.md`, and the release
 workflow. A full-screen app in JSX has no `dev` runner: Node cannot run JSX, so
 its `dev` script is `sigil build --quiet` and then the bundle.
 `--lang js` scaffolds JavaScript with no tsconfig, which means no type check.
-`--extension` scaffolds an app another sigil app mounts: its manifest carries the
-`sigil.extension` key and has no `bin`. `--no-install` and `--no-git` skip the
+Every scaffold's manifest carries `"sigil": { "extension": "./dist/extension.mjs" }`,
+which makes the app mountable in another sigil app; delete the key to opt out, and
+`extension` is refused as a name. `--no-install` and `--no-git` skip the
 install and `git init`. See
 [Running without a terminal](#running-without-a-terminal) for the flags that
 replace each question.

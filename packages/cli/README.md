@@ -79,9 +79,14 @@ are built together, so the commands and the runtime are one set of chunks.
   the key is refused. So is `--name extension`, which would write the executable
   over the extension.
 
-`sigil new --extension` scaffolds one: the manifest carries the key and has no
-`bin` of its own, and everything else is the ordinary app, whose entry already
-exports the schema without running it.
+`sigil new` writes the key into every app it scaffolds, so any sigil app is
+mountable in-process by default, and deleting the key is the opt-out. An app with no
+key can still be mounted, but as a Node program that is spawned: the child cannot
+know the path it was mounted at, so its help says `Usage: my-ext` and not
+`Usage: my-cli my-ext`. The scaffold's entry already exports the schema without
+running it, so there is nothing else to change. Because the build writes
+`extension.mjs` beside the executable, `sigil new extension` is refused: the
+executable, named after the app, would be written over it.
 
 ## Packaging a binary
 
