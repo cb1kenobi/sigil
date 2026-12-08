@@ -1313,18 +1313,16 @@ the entry it belongs to.
   did not help: skipping where no item is wider than its minimum (the monitor's cores are, at
   some widths, and +566 KB), and keeping the answer for a node across the pass
   (+421 KB, since the calls are at different rooms). The cores are boxes, which is what the
-  gate leaves out and is the limit: **a text held in a box is not asked**, so the same
-  column with each text in a box of its own is placed three tall for four rows and drawn
-  over what follows
-  (pinned by `should draw a text over what follows where it is held in a box, which is not
-  asked`, which fails when the gate is lifted). Allocation, `stress-allocation.mjs` on node
+  gate left out and was the limit: **a text held in a box was not asked**, so the same
+  column with each text in a box of its own was placed three tall for four rows and drawn
+  over what follows (SIG-986 covers it, below). Allocation, `stress-allocation.mjs` on node
   26.14 against SIG-977/978's head: monitor -8 KB, stress +9 KB, neither beyond 60 KB at 9
   rounds. **The result is held to the height of the column's one line** (a review found it):
   the grown minimum of a column that fits can be more than the column is anywhere -- a text
   five wide at its share needs four rows over a line of three -- and reported as it, a column
   nothing squeezes was drawn a blank row taller than its items, and a sibling that fitted was
   pushed past the screen (`should be no taller than its one line`, which fails without the
-  `Math.min`). The same overshoot exists in the wrapped branch, which this does not touch.
+  `Math.min`). The wrapped branch had the same overshoot, and SIG-985 holds it too (below).
   The corpus over SIG-977/978's head is **not evidence for the change**: 5 of 140,000
   layouts differ, 2 better and 3 worse, net 11 cells more colliding. Before the cap it was 12,
   9 and 3, net 101 fewer, and 112 of those 118 cells were one degenerate tree (a `height: 5`
@@ -1336,8 +1334,160 @@ the entry it belongs to.
   and overflowing is two tall and one line, which moves the siblings after it down a row
   into a child that already overflowed. Pinned by
   `and a column that fits one line at its room has one too (SIG-983)` in
-  `test/layout/row-minimum.test.ts`, sabotaged by never asking (fails the first) and by
-  asking every column (fails the held-in-a-box limit).
+  `test/layout/row-minimum.test.ts`, sabotaged by never asking (fails the first). Asking
+  every column failed the held-in-a-box limit test, which SIG-986 inverted.
+
+  **The grown minimum of a column that breaks into several lines is held to its one line too
+  (SIG-985).** A text five wide at its share needs four rows over a line of three, and at a
+  screen one or two rows tall the column breaks into a line to an item at the room it is
+  offered, so its minimum was the four the texts need squeezed: more than the three it is at
+  every screen from three up, and a parent that cannot shrink it (a `flex-shrink: 0` sibling)
+  placed it four tall over content that needs three. The cap is `mainTotal` at the point the
+  minimum is asked, which is still the sum of the column's items as one line -- the same
+  number the one-line branch holds to. It is **not** the `mainTotal` the branch ends with, which
+  is held to the room: that is the lines at the room it was offered, and a minimum is for
+  exactly the room below it (the first version capped there and drew the `a b cc` column of
+  SIG-978 two or three tall and over what follows, failing four of that section's tests).
+  **And only where the parent is a column (`crossWidth`)** (review round 1 found it): a row
+  measures its child at a width flexing has not settled, so a text that fits one line there can
+  need two at the width it is given, the sum is short of the real one line, and the cap placed
+  the column shorter than its content -- at a screen of one or two rows, three tall over four
+  rows, drawn over a sibling that cannot shrink (`should not be held to a one line that a row
+  measured at a width it did not keep`). `definite` was tried in place of `crossWidth` and
+  was no better: 46 layouts worse of a 112,000-layout fuzz against 3 for `crossWidth`. A column
+  in a row keeps the overshoot this ticket is about, which is what it did before it. Pinned by
+  `should be no taller than its one line, where the room it was offered breaks it into
+  several`, sabotaged by removing the `Math.min` (fails it alone). A fuzz of a
+  wrapping column of texts and boxes over a sibling that cannot shrink and one that can, at
+  screen heights one to fourteen (280,000 layouts, written for the ticket and not kept): 3,697
+  differ, none better or worse in collisions, and every one of them the column placed
+  shorter, under a column parent only. Under both parents, over a 112,000-layout fuzz
+  (round 1's, with row parents and wrapper boxes), the two tickets together are 200 layouts
+  better by 697 cells and 28 worse by 75. The corpus of `layout-measure.mjs` against SIG-983/984's head differs in 17 of
+  140,000, all worse, by 78 cells in all; the two trees `--show` printed are columns of a
+  declared width of zero or one, which is the degenerate case the corpus has and not the
+  shape of this change, as it was for SIG-983.
+
+  **A wrapping column in a row keeps the overshoot, and no cap a measure can take removes
+  it (SIG-989).** SIG-985's cap needs the one-line height at the width the column is placed
+  at, and a row parent does not have that width where the cap is applied. Three ways of
+  giving it one were built and measured, over fuzzes of a wrapping column of texts and
+  boxes in a row, in a column with a sibling that cannot shrink and one that can, at screens
+  three to fourteen wide and one to fourteen tall (written for the ticket and not kept):
+  `definite` in place of `crossWidth` was 160 of 40,000 layouts different, 36 better by 163
+  cells and 58 worse by 238; a flag on the row's re-measure that said the item was placed at
+  more than its minimum width was 9 of 60,000 different, none better and 7 worse; and one
+  that said it was placed at no less than its basis was 7 different, none better and 1 worse.
+  None is shipped. **The width is not wrong because the measure is early; it is wrong
+  because it is a function of the height, which is what the cap is for.** A wrapping column
+  breaks into more lines the shorter the room it is offered, and its minimum width is the
+  sum of those lines, so the row flexes it against one minimum in the measure (a column
+  offered two rows: every item on a line of its own, ten wide) and another in the
+  placement (placed three rows tall: narrower), and the width of the first is not the
+  width of the second. A one-line height read at the first is short of the second's: `b b
+  lorem` and `to lorem lorem a` in a nine-wide row beside a box are three rows at the ten
+  the measure placed the column at and four at the eight it is given. Measuring again does
+  not close it, since the second height is the cap's own output -- a fixed point between
+  the row's minimum and the column's lines, which is what `squeezedMinimum()` iterates for
+  a column's own minimum and a row would have to iterate one level up. Nor does a cap at a
+  width that is safe for every placement: the narrowest a column of one line can be is its
+  widest word, and the one line at that width is taller than the grown minimum in the case
+  the ticket was filed for. So a wrapping column in a row keeps the overshoot SIG-985 was
+  filed for, with a blank row under it where a parent that cannot shrink the row places it
+  at the minimum; `should not be held to a one line that a row measured at a width it did
+  not keep` is what holds the cap out of the other direction.
+
+  **The cap on the one-line branch (SIG-983) is checked under a row, where it does place a
+  column short once the row shrinks it, and is kept.** The measure and the placement part
+  here too, whenever the row has to flex the column narrower than the width it was measured
+  at. Four texts in a wrapping column, in a row on a screen seven wide, are ten wide in the
+  measure (one line six rows tall, so the minimum is capped at six) and eight in the
+  placement (two lines eight rows tall, drawn over what follows), where the cap under a
+  column parent only gives seven tall and draws over nothing. Over 600,000 layouts of a
+  wrapping column of texts and boxes in a row (six seeds of 100,000, a review's fuzz) the
+  cap was better than none in 92 and worse in 28, every worse one a column wider than the room its row has, and none
+  in 60,000 at a screen eight wide or more; without it the row was a blank row taller
+  in about 2,000 of every 60,000, so it is not changed to `crossWidth` only. **Gating it on
+  the row not having shrunk the column**, with a flag on the re-measure as for the wrapped
+  branch above, was measured against the cap as it stands: 761 of 100,000 differ, with the
+  cap better in 17 and worse in 1, because what the gate takes away is mostly the blank-row
+  cap. Pinned by `should be no taller than its one line in a row, which reports it too
+  (SIG-989)`, sabotaged by capping only under a column parent (fails it alone, at the screen
+  the column fits; at two rows it is the wrapped branch and shows no overshoot).
+
+  **A text held in a box is asked too, off a flag the box's measurement carries (SIG-986).**
+  The cores of the system monitor are boxes that hold texts, so the text-only gate left them
+  squeezed below what their texts need and drawn over what follows. `Reached` has an optional
+  `narrower`, set on a box whose items include a text wider than its longest word as it
+  measured (`measured.width > measured.minWidth`) or a box that carries it, so it is the
+  answer for any depth; `hasNarrowerText()` reads it for a box and the two numbers it always
+  read for a text. It is on the box's result and **not on the text's**, and left out where
+  false, as `escape` is: a field on every text's result was **+60 KB a frame on the stress
+  workload** (a conditional add on the text and on the box was +47 KB; always present on both
+  +27 to +35), where the box alone is -28, -7 and +14 KB over three runs of nine rounds,
+  which is the noise. Walking the node or keeping the answer per node for a pass were the
+  alternatives and the second was the +421 KB SIG-983 measured. **Asking the monitor's
+  cores was still +564 KB a frame** (9 of 9 rounds), because sixteen boxes are over the width
+  they share where they are laid side by side in the sum, so the cheap check does not
+  return and a packing is built per ask. They declare `min-height: 0`, and that is what
+  their parent reads as their floor (`makeItem()` takes a declared `min-height` over the
+  reported one), so what they would report is read by nobody on the main axis of a column
+  parent: **a column that declares its own `min-height` in cells is not asked where its
+  parent is a column.** A row parent reads a child's height on its cross axis as the larger of
+  what the child declares and what it reports, so the declaration is no reason not to report
+  there, and the first version, which skipped for every parent, was wrong in exactly that
+  place (review round 1: `min-height: 0` or `1` on the column in a row placed it three tall
+  for four rows and drew over what follows; 334 of 112,000 layouts differ with the skip
+  lifted in a row parent, 170 better and 2 worse; pinned by `should be asked in a row where it
+  declares its own min-height`). The monitor's cores are in a column, so nothing was lost: it
+  is the same allocation. A percentage is not skipped, because it resolves to nothing where
+  the height is unknown and falls back to the reported one. Monitor: -8, +33 and +20 KB across
+  three runs, neither beyond 60 KB; stress, -28, -7, +14. The skip in a column parent is
+  guarded by `stress-allocation.mjs --workload monitor` and not by a test: no tree was found
+  whose placement differs with it lifted there. The two pins of the text-in-a-box limit are
+  inverted, and a third finds a text in three boxes.
+  **The flag reaches the two boxes that grew taller for being narrower and had none (SIG-990).**
+  The first version missed two, and a limit written down for them said that asking every box
+  instead differs in 696 of 112,000 layouts (333 better by 1,067 cells, 9 worse) and costs every
+  box a packing. Both are caught by what the measure already holds, so the cost is the flag's.
+  **A row that wraps** is taller for being given less width wherever its longest line is more
+  than its widest item -- the lines it breaks into are its rows, as a text's are -- and nothing
+  in it need be a text: a box of fixed boxes that wraps as a row carried none, because the flag
+  read the content's own minimum width and a fixed box has no words. It is set on the row's
+  measurement from the two numbers it reports (`width > minWidth`, only where it wraps into
+  more than one item, since a row of one is as wide as that item), and a box above carries it
+  up as it does a text's. **A text held below its longest word by a declared `min-width`**
+  under a row is squeezed to the declaration and not to the word, and read the word: the
+  flag's test is the text's measured minimum, so `min-width: 1` on `abcdef` was a text that
+  could not be narrower. `isNarrower()` takes the box's axis for it, and reads the item's own
+  `minMain` (the declaration, or the measured minimum where it declares none) along a row;
+  across a column a declaration can only raise what a text is given, so the measured one stands
+  there. Pinned by `and so has one whose boxes are taller for being narrower with no text read
+  for it (SIG-990)` in `test/layout/row-minimum.test.ts`, each of the two sabotaged alone
+  (the wrapping-row test fails when the row's flag is removed, the `min-width` test when the
+  text reads its measured minimum). Measured, not argued: a fuzz written for the ticket and not
+  kept (a wrapping column of boxes that hold a wrapping row of fixed boxes, a text with a
+  declared `min-width`, a row of one, texts and fixed boxes, beside a sibling that cannot
+  shrink and one that can, and in a row parent; 3,000 trees at seventy sizes, twice) differs
+  from SIG-986's head in 5,665 and 5,725 of 210,000 layouts, 5,648 and 5,699 of them better by
+  19,231 and 19,422 cells and 17 and 26 worse by 60 and 57. **Asking every box gives the same
+  numbers to the layout**, which is the claim: the flag and the question agree on this corpus. The
+  worse ones are the packing of SIG-984 and SIG-985's row parent: 12 of 17 under a row parent
+  and the rest under a column, where the column is placed at the grown minimum and the lines
+  pack another way at that height (a review's wider fuzz, 90,000 layouts over nineteen kinds of
+  item, had 235 worse of 10,327 that differ, 59 under a column parent, 376 cells worse against
+  14,537 better, and the head still equal to asking every box). `layout-measure.mjs` over the
+  140,000-layout corpus against SIG-986's head differs in none, which is what the corpus has
+  of this shape (none), and the time there is -0.4% to +0.2%, and +1.5% to +3% on the fuzz
+  above, which is built to ask. **The grown minimum is also more than the column needs
+  in some of them**: in 335 of that review's layouts the column is a blank row taller than base
+  with no collision fewer (a text with a `max-width` and a `min-width`, beside a row with
+  padding and a column gap), which is SIG-984's "not steady in the height it is given" reaching
+  shapes that had none before, and asking every box does it too. **A text inside a box that
+  itself declares `min-width` below the word is still not read** (`isNarrower()` reads an
+  item's own declaration and not a descendant's), so the flag is not every box that is taller
+  for being narrower, only these two. Allocation, `stress-allocation.mjs` on node 26.14: monitor
+  -26 KB, stress -32 KB, neither beyond 60 KB at 9 rounds.
 
   **What a wrapping column needs is not steady in the height it is given, and the minimum is
   not the last height that fails (SIG-984).** The minimum is the first height that holds what

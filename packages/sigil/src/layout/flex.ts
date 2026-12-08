@@ -254,6 +254,14 @@ function relativeOffset(
  */
 interface Reached extends Measurement {
   escape?: number;
+  /**
+   * That an item of this box is a text wider than the least it can be given at the width it
+   * measured at, and so is taller for being given less, or a box that says the same (SIG-986),
+   * or that this box is a row that wraps into more than one line and breaks into more for being
+   * given less (SIG-990). Set on a box's measurement and never on a text's, which says it by its
+   * two widths (`isNarrower()`), and left out where false, for the reason `escape` is.
+   */
+  narrower?: true;
 }
 
 /** An item during layout: everything resolved, nothing placed yet. */
@@ -1419,20 +1427,28 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // would take back from SIG-891 what it gave. A column that fits keeps the sum
       // unless its basis is its content, below
       //
-      // and it is asked before anything below flexes these items, which it would leave narrowed
+      // and it is asked before anything below flexes these items, which it would leave narrowed.
+      // Held to the height of the column's one line, which `mainTotal` still is here: that is
+      // as tall as it is wherever nothing squeezes it, and a minimum above it is a height a
+      // parent that cannot shrink the column places it at over content that needs less (SIG-985).
+      // Only under a column parent (`crossWidth`): a row's child is measured
+      // at a width flexing has not settled, and a text that fits one line there can need two at
+      // the width it is given, so the sum is short of the real one line and capping at it placed
+      // the column shorter than its content
+      const grown = squeezedMinimum(
+        ordered,
+        axis,
+        gapMain,
+        crossGap,
+        style.alignItems,
+        inner,
+        childContaining,
+        settled,
+        cache
+      );
       minMainTotal = Math.max(
         largest(items, axis, minimumMain),
-        squeezedMinimum(
-          ordered,
-          axis,
-          gapMain,
-          crossGap,
-          style.alignItems,
-          inner,
-          childContaining,
-          settled,
-          cache
-        )
+        crossWidth ? Math.min(mainTotal, grown) : grown
       );
 
       // each line is as wide as its widest item, and the lines sit side by side
@@ -1508,12 +1524,17 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
       // at the height it ends up at, so the lines it wraps into are measured
       minMainTotal = largest(items, axis, minimumMain);
       // and a parent can squeeze it below the room it was measured at, where it breaks into
-      // the lines the minimum above leaves out (SIG-983). Asked only where a text of its own
-      // could be narrower, which is the item that gains rows: asking every column that fits
+      // the lines the minimum above leaves out (SIG-983). Asked only where an item of its own
+      // could be narrower (a text, or a row that wraps), which is the item that gains rows: asking every column that fits
       // one line cost the system monitor 0.5 MB a frame, for cores that are boxes (SIG-921).
       // Held to the height of its one line: that is as tall as it is wherever nothing squeezes
-      // it, and a minimum above it drew a blank row under a column that needed none
-      if (hasNarrowerText(items, axis)) {
+      // it, and a minimum above it drew a blank row under a column that needed none.
+      // A text in a box is asked too, off a flag the box's measurement carries (SIG-986), and
+      // not of a column in a column that declares its own `min-height` in cells: that is what a
+      // column parent reads as its floor, whatever this reports, which is how the monitor's cores
+      // opt in to giving their lines up, and asking it was +564 KB a frame for them. A row parent
+      // reads the reported height as well as the declared one, so it is asked there
+      if (!(crossWidth && style.minHeight.type === 'cells') && hasNarrowerText(items, axis)) {
         minMainTotal = Math.max(
           minMainTotal,
           Math.min(
@@ -1593,12 +1614,21 @@ function measureUncached(node: LayoutNode, at: MeasureAt, cache: MeasureCache): 
   // of the children's is added to the width they made, which is where the furthest
   // of them can be where they start at the start edge
   let reach = 0;
+  let narrower = false;
   for (const item of items) {
     reach = Math.max(reach, item.measured.escape ?? 0);
+    narrower ||= isNarrower(item, axis);
   }
   const escape = width + reach - result.width;
   if (escape > 0) {
     result.escape = escape;
+  }
+  // and a row that wraps is taller for being given less width wherever it holds more than its
+  // widest item, which is the lines it breaks into, whatever is in it (SIG-990): the longest of
+  // its lines is what it asks for and the widest item is the least it can be. Said by the two
+  // numbers it is about to report, so it costs nothing, and a box that holds one carries it up
+  if (narrower || (wrapping && result.width > (result.minWidth ?? result.width))) {
+    result.narrower = true;
   }
   return result;
 }
@@ -2524,8 +2554,10 @@ function shareCross(
  * caller goes on to use the originals; and only where it can matter, which is where the
  * items are over the width between them. The caller asks it of a column that already
  * breaks into lines at the room it was offered, and of one that fits a line there only where
- * a text of its own could be narrower (`hasNarrowerText()`, SIG-983): the whole of this for
- * every wrapping column measured cost the system monitor 0.5 MB a frame (SIG-921).
+ * an item of its own, or one in a box, could be narrower (`hasNarrowerText()`, SIG-983, SIG-986,
+ * SIG-990),
+ * and not of one that declares its own `min-height` in cells under a column: the whole of this
+ * for every wrapping column measured cost the system monitor 0.5 MB a frame (SIG-921).
  *
  * @param items - The column's items, in the order they are placed.
  * @param axis - Which way the container runs: a column.
@@ -2624,24 +2656,58 @@ function squeezedMinimum(
 }
 
 /**
- * Whether an item is a text that could be given less width than it has, which is the one
- * kind of item that is taller for it (SIG-983).
+ * Whether an item is a text that could be given less width than it has, or a row that wraps into
+ * more lines for it, or holds one: the kinds of item that are taller for it (SIG-983, SIG-986,
+ * SIG-990).
  *
- * A box that holds a text is not asked: whether it gains rows narrower is the measure of
- * what is inside it, which is the cost this is there to avoid. The check reads two numbers
- * the items already carry and allocates nothing.
+ * A text is read off the two numbers the item already carries. A box that holds one is read off
+ * the flag its measurement carries (`Reached.narrower`), which every box takes from its own items
+ * as it is measured: asking what a box holds by measuring it again is the cost this is there to
+ * avoid, and the flag is a field on an object the measure already makes. The check allocates
+ * nothing.
  *
  * @param items - The column's items.
  * @param axis - Which way the container runs: a column.
- * @returns Whether a text among them is wider than its longest word.
+ * @returns Whether a text among them or beneath one is wider than the least it can be given, or a
+ * wrapping row is.
  */
 function hasNarrowerText(items: readonly Item[], axis: Axis): boolean {
   for (const item of items) {
-    if (item.node.measure && outerCross(item, axis) > outerMinCross(item, axis)) {
+    if (
+      item.node.measure
+        ? outerCross(item, axis) > outerMinCross(item, axis)
+        : isNarrower(item, axis)
+    ) {
       return true;
     }
   }
   return false;
+}
+
+/**
+ * Whether an item is a text wider than the least it can be given, as it measured, or a wrapping
+ * row, or holds one (SIG-986, SIG-990).
+ *
+ * A text says so by the two widths it measured with, and a box by the flag its own measurement
+ * carries, which it took from its items the same way: so a box is answered by what it was
+ * already asked, and no text is asked again.
+ *
+ * @param item - The item.
+ * @param axis - Which way the box that holds it runs.
+ * @returns Whether it is, or holds, a text that is taller for being given less width.
+ */
+function isNarrower(item: Item, axis: Axis): boolean {
+  const { measured } = item;
+  if (!item.node.measure) {
+    return measured.narrower === true;
+  }
+  // a text in a row is squeezed along its width by the flexing, and is held there by its
+  // `min-width` where it declares one rather than by its longest word: a declared minimum
+  // below the longest word is a text that is taller for being given less than it measured, and
+  // the measured minimum does not say so (SIG-990). Across a column the declaration can only
+  // raise what it is given, so it is the measured one there
+  const least = axis.column ? measured.minWidth : (item.minMain ?? measured.minWidth);
+  return measured.width > (least ?? measured.width);
 }
 
 function outerCross(item: Item, axis: Axis): number {

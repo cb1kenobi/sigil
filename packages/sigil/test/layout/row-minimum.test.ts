@@ -866,6 +866,52 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         expect(collisions).toBe(0);
       });
 
+      it('should be no taller than its one line, where the room it was offered breaks it into several (SIG-985)', () => {
+        // a text that is five wide at its share needs four rows, over a line of three: at a
+        // screen one or two rows tall the column breaks into a line to an item, and its minimum
+        // was the four the texts need squeezed -- more than the three it is anywhere the room
+        // lets it be one line, so a parent that cannot shrink it placed it a blank row taller
+        const column = () =>
+          box(
+            { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+            text('lorem to b cc ddd'),
+            box({ height: '1', width: '3' })
+          );
+        for (const height of [1, 2, 3, 24]) {
+          const { collisions, result } = squeezed(height, 8, column());
+
+          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+            [0, 3],
+            [3, 1],
+          ]);
+          expect(collisions).toBe(0);
+        }
+      });
+
+      it('should not be held to a one line that a row measured at a width it did not keep (SIG-985)', () => {
+        // a row's child is measured at a width flexing has not settled: two texts that are
+        // five wide fit a line of three there and need four at the eight they are given, so the
+        // one line the cap would hold the minimum to is short of the real one
+        const column = box(
+          { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+          text('b b lorem'),
+          text('to lorem lorem a')
+        );
+        for (const height of [1, 2, 3, 10]) {
+          const result = layoutTree(
+            box(
+              { 'flex-direction': 'column' },
+              box({ 'flex-direction': 'row' }, column, box({ height: '1', width: '2' })),
+              box({ 'flex-shrink': '0', height: '2', width: '3' })
+            ),
+            { height, width: 9 }
+          );
+
+          expect(result.children[0]?.box.height).toBe(4);
+          expect(tally(result, engine).collisions).toBe(0);
+        }
+      });
+
       it('should not count the rows flexing could not take back as rows a text gained', () => {
         // a text that declares thirteen rows and gives back half of what it is over by
         // (`flex-shrink: 0.5`) is over the height flexing is given however its line is
@@ -1066,28 +1112,194 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
           }
         });
 
-        it('should draw a text over what follows where it is held in a box, which is not asked', () => {
-          // the limit: it is asked of a column with a text of its own that could be narrower,
-          // because asking every column that fits one line was +523 KB a frame for the system
-          // monitor, whose cores are boxes. A box that holds the text is not that, so the
-          // same column is placed three tall for four rows and its text draws over what follows
+        it('should be no taller than its one line in a row, which reports it too (SIG-989)', () => {
+          // the same cap, under a row parent: the row measures the column at the width flexing
+          // gave it, which is a width the column may not be placed at, and the cap would then
+          // place it short, and it does where the row has to shrink the column (one wider than
+          // the room the row has): 92 layouts better and 28 worse than none in 600,000. Where
+          // the row holds it, as here, none was worse, and without the cap the row is a blank
+          // row taller. At two
+          // rows this is the wrapped branch, which has no cap in a row and shows no overshoot. Two
+          // texts that wrap to three rows beside a box of three
+          const column = () =>
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+              text('lorem to b cc ddd'),
+              text('ddd')
+            );
+          for (const height of [2, 14]) {
+            const result = layoutTree(
+              box(
+                { 'flex-direction': 'column' },
+                box({ 'flex-direction': 'row' }, column(), box({ height: '3', width: '4' })),
+                box({ 'flex-shrink': '0', height: '1', width: '3' })
+              ),
+              { height, width: 11 }
+            );
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 3],
+              [3, 1],
+            ]);
+            expect(tally(result, engine).collisions).toBe(0);
+          }
+        });
+
+        describe('and so has a column of boxes that hold texts (SIG-986)', () => {
+          // the monitor's cores are this shape: a text in a box of its own, which the first
+          // version of SIG-983 did not ask and left squeezed and drawn over what follows
           const held = () => box({}, text('a b cc'));
-          const { collisions, result } = beside(
+          const cores = (...extra: ReturnType<typeof box>[]) =>
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+              held(),
+              box({ height: '2', width: '1' }),
+              box({ height: '2', width: '1' }),
+              held(),
+              ...extra
+            );
+
+          it('should be as tall as the rows the texts need, where the sibling is what squeezes it', () => {
+            const { collisions, result } = beside(cores(), 6);
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 4],
+              [4, 2],
+            ]);
+            expect(collisions).toBe(0);
+          });
+
+          it('should find a text however many boxes it is in', () => {
+            const deep = () => box({}, box({}, box({}, text('a b cc'))));
+            const { collisions, result } = beside(
+              box(
+                { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+                deep(),
+                box({ height: '2', width: '1' }),
+                box({ height: '2', width: '1' }),
+                deep()
+              ),
+              6
+            );
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 4],
+              [4, 2],
+            ]);
+            expect(collisions).toBe(0);
+          });
+
+          it('should be asked in a row where it declares its own min-height, which is read as a floor only by a column', () => {
+            // a row takes the cross minimum of its child as the larger of what the child
+            // reports and what it declares, so the declaration is no reason not to report it
+            for (const minHeight of ['0', '1']) {
+              const result = layoutTree(
+                box(
+                  { 'flex-direction': 'column' },
+                  box(
+                    { 'flex-direction': 'row' },
+                    box(
+                      { 'flex-direction': 'column', 'flex-wrap': 'wrap', 'min-height': minHeight },
+                      held(),
+                      box({ height: '2', width: '1' }),
+                      box({ height: '2', width: '1' }),
+                      held()
+                    )
+                  ),
+                  box({ height: '8', width: '3' })
+                ),
+                { height: 6, width: 7 }
+              );
+
+              expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+                [0, 4],
+                [4, 2],
+              ]);
+              expect(tally(result, engine).collisions).toBe(0);
+            }
+          });
+
+          it('should still be one line, and as tall as its items, where the screen has the room', () => {
+            const { collisions, result } = beside(cores(), 14);
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 6],
+              [6, 8],
+            ]);
+            expect(collisions).toBe(0);
+          });
+        });
+
+        describe('and so has one whose boxes are taller for being narrower with no text read for it (SIG-990)', () => {
+          // the two shapes the flag of SIG-986 left out, in the cores' own column: a box that
+          // wraps as a row of boxes that cannot shrink, which has the lines it breaks into
+          // where a text has its rows, and a text a declared `min-width` holds below its longest
+          // word. Neither says it by the content's own minimum width, which is what the flag reads
+          const cores = (held: () => ReturnType<typeof box>) =>
             box(
               { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
               held(),
               box({ height: '2', width: '1' }),
               box({ height: '2', width: '1' }),
               held()
-            ),
-            6
-          );
+            );
+          const fixed = () => box({ height: '1', 'flex-shrink': '0', width: '2' });
+          const wrappingRow = () =>
+            box({ 'flex-direction': 'row', 'flex-wrap': 'wrap' }, fixed(), fixed(), fixed());
+          const heldBelowItsWord = () =>
+            box({ 'flex-direction': 'row' }, text('abcdef', { 'min-width': '1' }));
+          const beside = (column: ReturnType<typeof box>, height: number, width: number) => {
+            const result = layoutTree(
+              box({ 'flex-direction': 'column' }, column, box({ height: '8', width: '3' })),
+              { height, width }
+            );
+            return { collisions: tally(result, engine).collisions, result };
+          };
 
-          expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
-            [0, 3],
-            [3, 3],
-          ]);
-          expect(collisions).toBeGreaterThan(0);
+          it('should be as tall as the lines a wrapping row of fixed boxes breaks into', () => {
+            const { collisions, result } = beside(
+              cores(() => box({}, wrappingRow())),
+              6,
+              7
+            );
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 6],
+              [6, 0],
+            ]);
+            expect(collisions).toBe(0);
+          });
+
+          it('should find the row however many boxes it is in, and where it is the item itself', () => {
+            for (const held of [() => box({}, box({}, box({}, wrappingRow()))), wrappingRow]) {
+              const { collisions, result } = beside(cores(held), 6, 7);
+
+              expect(result.children[0]?.box.height).toBe(6);
+              expect(collisions).toBe(0);
+            }
+          });
+
+          it('should be as tall as the rows a text held below its longest word by min-width needs', () => {
+            const { collisions, result } = beside(cores(heldBelowItsWord), 6, 6);
+
+            expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+              [0, 4],
+              [4, 2],
+            ]);
+            expect(collisions).toBe(0);
+          });
+
+          it('should still be one line, and as tall as its items, where the screen has the room', () => {
+            for (const held of [wrappingRow, heldBelowItsWord]) {
+              const { collisions, result } = beside(cores(held), 14, 12);
+
+              expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+                [0, 6],
+                [6, 8],
+              ]);
+              expect(collisions).toBe(0);
+            }
+          });
         });
       });
 
