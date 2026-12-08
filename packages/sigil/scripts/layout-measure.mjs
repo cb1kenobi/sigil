@@ -1,12 +1,5 @@
 import { compare, tally } from '../test/layout/measure.ts';
-import {
-  CORPUS_SHAPE,
-  CORPUS_SIZES,
-  generate,
-  rng,
-  shrink,
-  source,
-} from '../test/layout/random.ts';
+import { CORPUS_SIZES, rng, shrink, source, TREE_CLASSES } from '../test/layout/random.ts';
 import { builders } from '../test/layout/tree.ts';
 import { readArguments } from './arguments.mjs';
 import { run, withBaseCheckout } from './base-checkout.mjs';
@@ -19,6 +12,7 @@ import { run, withBaseCheckout } from './base-checkout.mjs';
  *   node packages/sigil/scripts/layout-measure.mjs ../main-checkout --seeds 50 --show 3
  *   node packages/sigil/scripts/layout-measure.mjs --base-ref origin/main
  *   node packages/sigil/scripts/layout-measure.mjs ../main-checkout --size 80x24
+ *   node packages/sigil/scripts/layout-measure.mjs ../main-checkout --class column
  *
  * The first checkout is the base and the second the head, which is the one being
  * judged and is the checkout this script is in when it is left out. Each is the
@@ -32,6 +26,8 @@ import { run, withBaseCheckout } from './base-checkout.mjs';
  *   --fell N          print the first N layouts the head draws fewer leaf cells in, cut
  *                     down the same way: what a fall in `content` is made of
  *   --size WxH        measure only this screen size, in place of the corpus's seven
+ *   --class NAME      the class of tree: `corpus` (the default) or `column`, a wrapping column
+ *                     of texts among siblings that can shrink
  *   --base-ref REF    the base is this ref, in a temporary worktree this script makes,
  *                     installs and builds, and removes however the run ends
  *   --base-label TEXT what the report calls the base, in place of its path
@@ -39,7 +35,8 @@ import { run, withBaseCheckout } from './base-checkout.mjs';
  * What it counts, and why that is the defect, is under "A layout change is judged
  * by what it draws over" in `src/layout/AGENTS.md`: the cells two leaves share.
  * The trees are the layout fuzzer's (`test/layout/random.ts`, at the shape and the
- * seven sizes `layout-stress.test.ts` draws), generated here once and laid out by
+ * seven sizes `layout-stress.test.ts` draws; `--class column` draws another class, which
+ * is reported alone and never mixed in), generated here once and laid out by
  * each checkout's own engine, so both sides see the same 140,000 layouts by
  * default and differ in nothing else.
  *
@@ -70,6 +67,10 @@ const USAGE = `usage: node packages/sigil/scripts/layout-measure.mjs <base> [<he
   --size WxH        measure only this screen size, such as 80x24, over the same trees. A size
                     the corpus does not have is measured and says so. The report has a
                     table of better and worse for each size measured
+  --class NAME      the class of tree. "corpus" is the fuzzer's own and the default, so that a
+                    seed draws what it always drew. "column" is a wrapping column of texts
+                    among siblings that can shrink, which "corpus" all but never draws, and
+                    it is a sweep of its own: the report says which class it is of
   --base-ref REF    in place of <base>: a branch, tag or commit of the repository the
                     head is in. It is checked out detached in a temporary worktree,
                     installed (pnpm install --frozen-lockfile) and built (turbo, so a
@@ -96,6 +97,7 @@ function readSize(text) {
 function parse(argv) {
   const { help, positional, values } = readArguments(argv, {
     'base-label': { string: true },
+    class: { string: true },
     fell: { min: 0 },
     'base-ref': { string: true },
     seeds: { min: 0 },
@@ -108,13 +110,20 @@ function parse(argv) {
     process.exit(0);
   }
 
-  const { 'base-label': label, 'base-ref': ref, size, ...counts } = values;
+  const { 'base-label': label, 'base-ref': ref, class: kind, size, ...counts } = values;
   const options = { fell: 0, seeds: 200, show: 0, trees: 100, ...counts };
   if (size !== undefined) {
     readSize(size);
     // kept as the text it was typed as: the options are forwarded to the child `--base-ref`
     // runs, which reads them the way this does
     options.size = size;
+  }
+  if (kind !== undefined) {
+    if (!Object.hasOwn(TREE_CLASSES, kind)) {
+      throw new Error(`--class is one of ${Object.keys(TREE_CLASSES).join(', ')}`);
+    }
+    // forwarded as typed, like `--size`
+    options.class = kind;
   }
   const roots = positional.map((root) => resolve(root));
 
@@ -329,12 +338,13 @@ async function main() {
   const { base, head, label, options } = given;
   const [baseEngine, headEngine] = await Promise.all([load(base), load(head)]);
 
+  const kind = options.class ?? 'corpus';
   const sizes = options.size === undefined ? CORPUS_SIZES : [readSize(options.size)];
   const layouts = [];
   for (let seed = 1; seed <= options.seeds; seed++) {
     const random = rng(seed);
     for (let tree = 0; tree < options.trees; tree++) {
-      const spec = generate(random, CORPUS_SHAPE);
+      const spec = TREE_CLASSES[kind](random);
       for (const [width, height] of sizes) {
         layouts.push({ height, seed, spec, width });
       }
@@ -354,7 +364,9 @@ async function main() {
     `${count(layouts.length)} layouts: ${options.seeds} seeds, ${options.trees} trees, ` +
       (options.size === undefined
         ? `${CORPUS_SIZES.length} sizes`
-        : `1 size, ${sizes[0].join('x')}${inCorpus(sizes[0]) ? '' : ", which is not one of the corpus's"}`)
+        : `1 size, ${sizes[0].join('x')}${inCorpus(sizes[0]) ? '' : ", which is not one of the corpus's"}`) +
+      // the corpus is what a line says when it says nothing, so a sweep of it reads as it always did
+      (kind === 'corpus' ? '' : `, ${kind} trees`)
   );
   console.log('');
   console.log(`  differ     ${count(differ).padStart(9)}   of ${count(result.layouts)}`);

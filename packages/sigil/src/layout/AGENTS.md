@@ -2020,7 +2020,7 @@ the entry it belongs to.
 
   **The command.** Build both checkouts, then
   `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
-  [--trees N] [--show N] [--fell N] [--size WxH]`. `<head>` is the checkout the script is in where it
+  [--trees N] [--show N] [--fell N] [--size WxH] [--class NAME]`. `<head>` is the checkout the script is in where it
   is left out. `--fell N` is `--show` for the leaf cells: the first N layouts the head
   draws fewer of, cut down, which is the question a fall in `content` raises. Each side is laid out by its own `dist/` over trees generated once, so they differ
   in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
@@ -2109,6 +2109,41 @@ the entry it belongs to.
   past a few tens of thousands a side the `content` figure overflows the `Int32Array` it is
   stored in and is wrong: neither is a size a screen has, and a cap would be a number somebody
   chose. A repeated `--size` takes the last, as every option of the script does.
+
+  **A class of tree beside the corpus: `--class column` (SIG-987).** The corpus draws a
+  wrapping column of texts beside a sibling that can shrink in about one tree in twelve
+  (171 of 2,000 by `tree-classes.test.ts`'s own count) and a parent too short for it in
+  hardly any layouts, so SIG-983's change to a wrapping column's minimum moved **5** of the
+  140,000 and an earlier reading of it was mostly one degenerate tree. `--class column`
+  draws `generateColumn()` in `test/layout/random.ts`: one wrapping column of two to five
+  children, mostly texts, among one or two siblings of a size of their own, a third of which
+  are held at it, in a root that is mostly a column. About 47 trees in 100 have the shape,
+  against 8.5 in 100 of the corpus's. Over the same seeds, trees and sizes, **PR #925's
+  head (`e4edaa93`) against SIG-983's (`f3015e01`)** moved 5 corpus layouts (5 of 20,000
+  trees) and **820 of the column class's 140,000 (768 of its 20,000 trees)**: 802 better,
+  18 worse, 3,450 cells fewer and 88 more, net -3,362 collisions, which is the change the
+  corpus could not judge. The sizes carry it unevenly -- 546 better at 13x6 and 229 at 7x4,
+  where a parent is short of a column's height, and none at 0x0, 1x1 or, but for one, at
+  80x24 -- because the class uses the corpus's seven sizes rather than ones of its own, so
+  that `--size` and the `by size` table mean what they do everywhere else.
+
+  **It is an option and not more trees in the corpus, and the corpus is the default.** Both
+  answers to the ticket keep the existing trees identical, and this is the one that does
+  not make the question "which figure is this" harder: a default sweep draws exactly what
+  it drew, so every figure in this file reproduces, and `should draw the corpus class
+  exactly as the fuzzer always has` pins a hash of 400 trees so that a change to
+  `generate()` is made on purpose. The column class's trees are pinned the same way, because the
+  figures above are over them and an edit to `generateColumn()` would make them unreproducible. Mixing the new class into the 140,000 would have moved
+  every one of them and mixed a narrow class into a broad one, where a change that fixes the
+  narrow one reads as a wash across both. The class is therefore **reported separately**:
+  the header ends `, column trees`, where the corpus's header says nothing, so a pasted
+  report says which sweep it is, and the two are not summed. It is a function of its own
+  rather than a second `Options` for `generate()` because its trees are a shape and not a
+  mixture of properties, and `TREE_CLASSES` is the table the script reads, so a third class
+  is one entry. **A change to how a wrapping column is measured is judged by both sweeps**,
+  and a ticket's figures name which: a sweep of the corpus alone is what could not see this
+  one. The class is not in `layout-stress.test.ts`: that suite asserts invariants over
+  trees nobody thought of, and this one is a measuring tool for a thing somebody did.
 
   Run on a sabotaged copy of `dist/` (`space-between` left to put everything at the
   start), 140,000 layouts against this checkout: 200 better and 431 worse overall, and at

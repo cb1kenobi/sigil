@@ -261,6 +261,202 @@ export function generate(random: () => number, opts: Options): Spec {
   return node(opts.depth, true);
 }
 
+/**
+ * The words of a text in the wrapping-column class: short ones, so that a column a few cells
+ * wide wraps its texts onto two and three lines and not each onto one unbroken word.
+ */
+const COLUMN_WORDS = ['a', 'b', 'cc', 'ddd', 'to', 'lorem'];
+
+/** A text in a wrapping column, with the declarations that change how it is measured or placed. */
+function columnText(random: () => number): Spec {
+  const declarations: Declarations = {};
+  if (chance(random, 0.15)) {
+    declarations['margin-top'] = pick(random, ['1', '2']);
+  }
+  if (chance(random, 0.1)) {
+    declarations['margin-left'] = '1';
+  }
+  if (chance(random, 0.1)) {
+    declarations['flex-grow'] = '1';
+  }
+  if (chance(random, 0.15)) {
+    declarations['flex-shrink'] = '0';
+  }
+  if (chance(random, 0.1)) {
+    declarations.width = pick(random, ['2', '4', '50%']);
+  }
+  if (chance(random, 0.1)) {
+    declarations['max-width'] = pick(random, ['2', '3', '5']);
+  }
+  if (chance(random, 0.1)) {
+    declarations['min-height'] = pick(random, ['1', '2', '3']);
+  }
+  if (chance(random, 0.08)) {
+    declarations['max-height'] = pick(random, ['1', '2']);
+  }
+  if (chance(random, 0.08)) {
+    declarations['flex-basis'] = pick(random, ['0', '1', '3']);
+  }
+  if (chance(random, 0.08)) {
+    declarations['align-self'] = pick(random, ['flex-start', 'center', 'flex-end', 'stretch']);
+  }
+  if (chance(random, 0.05)) {
+    declarations.order = pick(random, ['-1', '1']);
+  }
+  const words = 1 + Math.floor(random() * 5);
+  return {
+    children: [],
+    declarations,
+    text: Array.from({ length: words }, () => pick(random, COLUMN_WORDS)).join(' '),
+  };
+}
+
+/** A box with a size of its own, which is what a column of texts sits among. */
+function columnBox(random: () => number): Spec {
+  const declarations: Declarations = {
+    height: pick(random, ['1', '2', '3']),
+    width: pick(random, ['1', '2', '3']),
+  };
+  if (chance(random, 0.2)) {
+    declarations['flex-shrink'] = '0';
+  }
+  if (chance(random, 0.1)) {
+    delete declarations.height;
+  }
+  return { children: [], declarations };
+}
+
+/** The wrapping column itself: texts and boxes in a column that wraps. */
+function wrappingColumn(random: () => number): Spec {
+  const declarations: Declarations = {
+    'flex-direction': pick(random, ['column', 'column', 'column-reverse']),
+    'flex-wrap': pick(random, ['wrap', 'wrap', 'wrap-reverse']),
+  };
+  if (chance(random, 0.3)) {
+    declarations['align-items'] = pick(random, ALIGN_ITEMS);
+  }
+  if (chance(random, 0.15)) {
+    declarations.gap = '1';
+  }
+  if (chance(random, 0.1)) {
+    declarations.padding = '1';
+  }
+  if (chance(random, 0.1)) {
+    declarations.border = 'single';
+  }
+  if (chance(random, 0.15)) {
+    declarations['flex-shrink'] = pick(random, ['0', '2', '0.5']);
+  }
+  if (chance(random, 0.1)) {
+    declarations['max-height'] = pick(random, ['2', '3', '5']);
+  }
+  if (chance(random, 0.1)) {
+    declarations['min-height'] = pick(random, ['0', '1', '3']);
+  }
+  if (chance(random, 0.1)) {
+    declarations['flex-basis'] = pick(random, ['0', '2', '4', 'auto']);
+  }
+  if (chance(random, 0.1)) {
+    declarations['flex-grow'] = '1';
+  }
+  if (chance(random, 0.08)) {
+    declarations.width = pick(random, ['3', '5', '50%']);
+  }
+  if (chance(random, 0.08)) {
+    declarations['align-self'] = pick(random, ['flex-start', 'center']);
+  }
+  if (chance(random, 0.05)) {
+    declarations['align-content'] = pick(random, [
+      'flex-start',
+      'center',
+      'space-between',
+      'stretch',
+    ]);
+  }
+  const count = 2 + Math.floor(random() * 4);
+  const children = Array.from({ length: count }, () =>
+    chance(random, 0.7)
+      ? columnText(random)
+      : chance(random, 0.85)
+        ? columnBox(random)
+        : { children: [columnText(random)], declarations: {} }
+  );
+  return { children, declarations };
+}
+
+/**
+ * A tree of a wrapping column of texts among siblings, most of which can shrink.
+ *
+ * The shape SIG-983 changed and `generate()` all but never draws: a `flex-wrap` column
+ * whose children are mostly texts, so that its height depends on the width it wraps at,
+ * in a parent that may be too short for it, beside boxes that can give up cells.
+ * `generate()` draws all three together in so few of its 140,000 layouts that a change to
+ * a wrapping column's minimum moved five of them, and an earlier reading of it was mostly
+ * one degenerate tree. This draws them together in every tree.
+ *
+ * The root is mostly a column, and holds two or three children: one wrapping column (now
+ * and then a level down, in a box that is a column or a row), and for each of the others a
+ * plain box of a size of its own, a third of which do not shrink, or now and then a second
+ * wrapping column.
+ *
+ * It is narrow by design, which is why it is a function of its own and not a second shape
+ * for `generate()`: it is read **beside** the corpus and never in place of it.
+ *
+ * @param random - The seeded source.
+ * @returns The tree, as data.
+ */
+export function generateColumn(random: () => number): Spec {
+  const declarations: Declarations = {
+    'flex-direction': pick(random, ['column', 'column', 'column', 'column-reverse', 'row']),
+  };
+  if (chance(random, 0.1)) {
+    declarations['align-items'] = pick(random, ['flex-start', 'center']);
+  }
+  if (chance(random, 0.1)) {
+    declarations.gap = '1';
+  }
+  const count = 2 + Math.floor(random() * 2);
+  const column = Math.floor(random() * count);
+  const children: Spec[] = [];
+  for (let index = 0; index < count; index++) {
+    if (index === column) {
+      children.push(
+        chance(random, 0.15)
+          ? {
+              children: [wrappingColumn(random)],
+              declarations: chance(random, 0.5) ? {} : { 'flex-direction': 'row' },
+            }
+          : wrappingColumn(random)
+      );
+    } else if (chance(random, 0.15)) {
+      children.push(wrappingColumn(random));
+    } else {
+      const sibling: Declarations = {
+        height: pick(random, ['1', '2', '3', '5', '8']),
+        width: pick(random, ['1', '3', '5']),
+      };
+      if (chance(random, 0.35)) {
+        sibling['flex-shrink'] = '0';
+      }
+      children.push({ children: [], declarations: sibling });
+    }
+  }
+  return { children, declarations };
+}
+
+/**
+ * The classes of tree a sweep can draw, by name.
+ *
+ * `corpus` is `generate()` at `CORPUS_SHAPE`, which is every tree the figures in
+ * `src/layout/AGENTS.md` were taken over, and it is the default: a seed draws what it
+ * always drew. `column` is `generateColumn()`, a class of its own and not a mixture, so
+ * that the two are reported apart and neither moves the other's figures.
+ */
+export const TREE_CLASSES: Record<string, (random: () => number) => Spec> = {
+  column: generateColumn,
+  corpus: (random) => generate(random, CORPUS_SHAPE),
+};
+
 /** Every node in a tree, as the path of child indices that reaches it. */
 function paths(spec: Spec, prefix: number[] = []): number[][] {
   const out: number[][] = [prefix];

@@ -177,4 +177,17 @@ describe('layout-measure.mjs --size (SIG-976)', () => {
   it('should say how to use it in the usage', () => {
     expect(run('--help').stdout).toMatch(/--size WxH[\s\S]*not have is measured/);
   });
+
+  // SIG-987
+  it('should refuse a class it does not have, beside --base-ref, before it makes anything', () => {
+    const result = run('--base-ref', 'no-such-ref-for-sig-987', '--class', 'wide');
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe('--class is one of column, corpus');
+  });
+
+  it('should name --class given no value', () => {
+    const result = run('base', '--class');
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe('--class needs a value');
+  });
 });
