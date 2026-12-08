@@ -82,6 +82,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Typed argv](#typed-argv)
 - [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `resetEffects()`, `KEYS`
 - [Config files](#config-files) — `createConfig()`, layers, a schema, dotted paths, `save()`
+- [Extensions in a packaged app](#extensions-in-a-packaged-app) — which kinds a `sigil package` binary can mount
 - [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`
 
 ---
@@ -2892,6 +2893,50 @@ and a parse error still points at the character it was about.
 
 A `.json` holding a comment is _reported_ as a comment, naming the line, rather
 than reaching `JSON.parse` as `Unexpected token /`.
+
+---
+
+## Extensions in a packaged app
+
+A binary made with `sigil package` never contains its extensions: they are installed
+beside it, on disk, like any other. What such a binary can mount from there depends
+on the kind of extension, and on which runtime `sigil package` put inside it.
+
+| Kind                | In a binary                                                             |
+| ------------------- | ----------------------------------------------------------------------- |
+| A native executable | Supported, on both runtimes. It is spawned like anywhere else.          |
+| A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`. |
+| A sigil app         | **Not supported yet.** Mounting one throws a `CLIError` that says so.   |
+
+**A Node.js program is run by the `node` that `which('node')` finds, never by
+`process.execPath`.** In a packaged binary `process.execPath` is the binary itself, so
+spawning it with the program's path runs the app again rather than the program:
+the path arrives as one more argument and the app answers `Unexpected argument`. With no
+`node` on the `PATH` `which()` answers `undefined`, and the mount should say that Node
+is needed, because the alternative is the `ENOENT` a spawn raises. The `node` found is
+whichever one the machine has, which need not be the version the binary embeds.
+
+**Spawning needs nothing special from the runtime.** The child gets the terminal when it is
+given `stdio: 'inherit'`, and its exit code and its signal come back from either runtime
+exactly as they do outside a binary. Pass the signal on by removing your own handlers
+and signalling yourself, and spawn asynchronously: a `spawnSync()` host is killed by the
+first Ctrl-C while the child is still running.
+
+**A sigil app is possible, and is not built.** What a mount needs is to load a module off
+disk, and the two runtimes differ there:
+
+- **A Bun binary** loads it with `import()` or `require()` as an unpackaged app does, a
+  module with a top-level `await` included.
+- **A Node binary** cannot rely on `import()`: on Node 25.9.0, 26.12.1 and 26.13.1 it fails
+  with `ERR_UNKNOWN_BUILTIN_MODULE` for every file, although 25.5.0 allowed it. `createRequire(process.execPath)`
+  and `require(esm)` load ESM, CommonJS and TypeScript from disk in every version
+  measured, along with the module's own relative imports, its `node_modules` and its own
+  dynamic `import()`. The module has to have **no top-level `await`**, which `require()`
+  refuses with `ERR_REQUIRE_ASYNC_MODULE`.
+
+So the default `importModule` would try `import()` and, in a Node single executable
+(`process.getBuiltinModule('node:sea')?.isSea()`), `require()` instead. That change is not
+made, which is why a sigil app is refused for now.
 
 ---
 
