@@ -425,7 +425,7 @@ the entry it belongs to.
   exactly what the placement gives the column where the row stretches the box.
   `Block.availableHeight` is the box's own height where it declares one, the room
   where it does not, and a placement's content height once the box is placed. Where
-  there is no height at all -- `layoutTree()` with none, `measureSubtree()` -- the
+  there is no height at all -- `layoutTree()` with none, `measureSubtree()` given none -- the
   column is one line, which is overflow. A column that fits its room as one line keeps
   what it had, the sum and the SIG-891 minimum, **where its basis is declared**, which
   is what holds a `flex-basis: 0` column open; SIG-900 lowers it where the basis is
@@ -980,7 +980,21 @@ the entry it belongs to.
   workload (17 of 21 rounds, under the 19 needed) and -5 KB for the monitor, and the
   corpus sweep changed the collisions of 4 of 140,000 layouts (2 better by 26 cells, 2
   worse by 6; more change in what they draw), so the fuzzer hardly reaches it and the
-  test is the evidence, as it is for the hold to the room, which only the fuzzer sees.
+  test is the evidence. So is the hold to the room, which only the fuzzer saw until
+  SIG-979: `measureSubtree(node, width, height)` takes the height of the room as a third,
+  optional argument, which is what `MeasureAt.height` is and what `layoutTree()` hands
+  the root, so a test measures a wrapping column against a room with no parent's own
+  `max-height` in front of the clamp. Left out it is `undefined`, as it always was.
+  `a wrapping column holds each line to the room it was offered (SIG-979)` in
+  `test/layout/row-minimum.test.ts` is a text that gains rows beside two boxes, whose line
+  asks five in a room of five, gains a row at its share and reports six without the hold,
+  and it is the only
+  hand-written test that fails with the hold taken off the **grown** total
+  (`Math.min(asked, room) + grown`). Taking the `Math.min` off altogether also fails
+  `should be squeezable to its tallest item, where a single item can shrink to the room` in
+  `test/layout/layout.test.ts`, which pins the hold on what a line asks for, and has done
+  since SIG-895 (as does the new test of a room smaller than the lines): that half was
+  never fuzzer-only.
   Two limits stay and are not fixed here. A column's **minimum** height (`minMainTotal`) is still its least
   squeezable item at the width it was measured at, so a parent that squeezes the
   column below the grown rows still overflows it. And the share is taken at the room the
