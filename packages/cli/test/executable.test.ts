@@ -131,6 +131,10 @@ describe('writing an executable', () => {
       count: 1,
       why: 'an empty `vi` on a stub PATH that is looked up and never run',
     },
+    'packages/sigil/test/extensions/install/tar.test.ts': {
+      count: 2,
+      why: 'the mode field of archive members a reader is asked to normalize, never written to disk as such or run',
+    },
     'packages/sigil/test/mkdir-owner-sync-mode.test.ts': {
       count: 2,
       why: 'directories, which is what the file is about',
