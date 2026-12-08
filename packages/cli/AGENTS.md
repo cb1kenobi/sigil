@@ -2933,7 +2933,8 @@ makes it testable with a fixture directory and no bundler at all.
   their own.
 - **...and the last sentence of that entry used to say flattening would undo the
   whole reason the tree is lazy, which is measurably false.** SIG-138 had to
-  flatten -- a Node single executable cannot `import()` at all -- so the claim
+  flatten -- a Node single executable cannot `import()` at all from 25.9.0 on, and
+  25.5.0 could (SIG-995) -- so the claim
   finally got measured, and it is a wash. Interleaved, 40 spawns per figure,
   comparing minima within a run: at 13 commands the chunked build answers
   `--help` in 40.7ms and the flattened one in **37.1ms**; at 60 commands and
@@ -7194,7 +7195,9 @@ about what a valid app is would be the worse half of the feature.
   wants a single file". It is much stronger than that.
 
   A Node single executable runs its embedded main script as **CommonJS** --
-  `embedderRunCjs` in the stack -- and **cannot `import()` at all**. Measured
+  `embedderRunCjs` in the stack -- and, **from the embedded main**, **cannot
+  `import()` at all** on 25.9.0 and later (25.5.0 could, and `import()` from a module
+  loaded through `createRequire()` works on every version: SIG-995). Measured
   inside a SEA, every spelling fails `ERR_UNKNOWN_BUILTIN_MODULE`: a relative
   specifier, an absolute `file://` URL built off `process.execPath`, and
   `new Function('s', 'return import(s)')`. The injected loader resolves builtins

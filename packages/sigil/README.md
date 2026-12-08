@@ -2911,16 +2911,18 @@ on the kind of extension, and on which runtime `sigil package` put inside it.
 **A Node.js program is run by the `node` that `which('node')` finds, never by
 `process.execPath`.** In a packaged binary `process.execPath` is the binary itself, so
 spawning it with the program's path runs the app again rather than the program:
-the path arrives as one more argument and the app answers `Unexpected argument`. With no
-`node` on the `PATH` `which()` answers `undefined`, and the mount should say that Node
-is needed, because the alternative is the `ENOENT` a spawn raises. The `node` found is
+the path arrives as one more argument and, in the probe, the app answered `Unexpected argument` (an app with a root `run` would
+run it instead). With no
+`node` on the `PATH` `which()` answers `undefined`, which is a better thing to report
+(that Node is needed) than the `ENOENT` a spawn raises. The `node` found is
 whichever one the machine has, which need not be the version the binary embeds.
 
 **Spawning needs nothing special from the runtime.** The child gets the terminal when it is
 given `stdio: 'inherit'`, and its exit code and its signal come back from either runtime
-exactly as they do outside a binary. Pass the signal on by removing your own handlers
-and signalling yourself, and spawn asynchronously: a `spawnSync()` host is killed by the
-first Ctrl-C while the child is still running.
+exactly as they do outside a binary. A host that spawns synchronously, or
+asynchronously with no `SIGINT` handler, is killed by the first Ctrl-C while the child is
+still running: spawn asynchronously and hold a `SIGINT` handler while the child runs.
+To pass a child's signal on, remove those handlers and signal yourself.
 
 **A sigil app is possible, and is not built.** What a mount needs is to load a module off
 disk, and the two runtimes differ there:
@@ -2928,8 +2930,8 @@ disk, and the two runtimes differ there:
 - **A Bun binary** loads it with `import()` or `require()` as an unpackaged app does, a
   module with a top-level `await` included.
 - **A Node binary** cannot rely on `import()`: on Node 25.9.0, 26.12.1 and 26.13.1 it fails
-  with `ERR_UNKNOWN_BUILTIN_MODULE` for every file, although 25.5.0 allowed it. `createRequire(process.execPath)`
-  and `require(esm)` load ESM, CommonJS and TypeScript from disk in every version
+  with `ERR_UNKNOWN_BUILTIN_MODULE` for every file, although 25.5.0 allowed it. `createRequire(process.execPath)(file)`
+  (a `require` of ESM; a bare `require(path)` fails in every SEA) loads ESM, CommonJS and TypeScript from disk in every version
   measured, along with the module's own relative imports, its `node_modules` and its own
   dynamic `import()`. The module has to have **no top-level `await`**, which `require()`
   refuses with `ERR_REQUIRE_ASYNC_MODULE`.
