@@ -1,0 +1,11 @@
+{
+  "name": "extension-app",
+  "version": "1.2.3",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  },
+  "sigil": {
+    "extension": "./dist/extension.mjs"
+  }
+}

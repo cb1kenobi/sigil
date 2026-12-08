@@ -24,6 +24,7 @@
 import {
   appKeys,
   bakedUpdateCheck,
+  checkExtension,
   checkCatalogs,
   checkMainSettings,
   checkSchemaUpdateCheck,
@@ -354,6 +355,53 @@ export function checkConfig(found: Inspection): Diagnostic[] {
   } catch (e: unknown) {
     return [{ file: configFile(root), message: (e as Error).message, severity: 'error' }];
   }
+}
+
+/**
+ * What the `sigil` key of the manifest says wrong with itself, asked of the
+ * output directory a build with no flags would use (SIG-994).
+ *
+ * `check`'s half of `checkExtension()`: a build asks it of the directory it was
+ * actually given. A `sigil.json` that cannot be read has no directory to ask
+ * about, and `checkConfig()` has already said so.
+ *
+ * @param found - What reading the app turned up.
+ * @returns Warnings, or none.
+ */
+export function checkExtensionKey(found: Inspection): Diagnostic[] {
+  try {
+    return checkExtension(found.app, buildOutDir(found.app.root, readSigilConfig(found.app.root)));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Writes diagnostics found after the first report, and adds them to its count.
+ *
+ * `build` learns where it is writing only after `reportDiagnostics()` has run,
+ * and the `sigil` key is about that directory: its warning is written beside
+ * the others and counted in the summary's tally, rather than being a second kind
+ * of line.
+ *
+ * @param found - What reading the app turned up.
+ * @param more - What was found since.
+ * @param counts - What `reportDiagnostics()` counted.
+ * @returns The count with these in it.
+ */
+export function reportMore(
+  found: Inspection,
+  more: readonly Diagnostic[],
+  counts: { errors: number; fatal: boolean; warnings: number }
+): { errors: number; fatal: boolean; warnings: number } {
+  writeDiagnostics(more, { relativeTo: relativeTo(found.app), stream: process.stderr });
+
+  const errors = more.filter((d) => d.severity === 'error').length;
+  return {
+    errors: counts.errors + errors,
+    fatal: counts.fatal || errors > 0,
+    warnings: counts.warnings + more.length - errors,
+  };
 }
 
 /**

@@ -206,6 +206,18 @@ export function runScript(manager: Manager, script: string, ...args: string[]): 
 }
 
 export interface ScaffoldOptions {
+  /**
+   * Whether the app is an extension another sigil app mounts rather than a
+   * program of its own (SIG-994).
+   *
+   * Its manifest then carries `"sigil": { "extension": "./dist/extension.mjs" }`,
+   * which is what a host reads to recognise it, and **no `bin`**: an app with a
+   * bin of its own is one that runs, and a mount is the host running it. The
+   * rest is the ordinary app -- its entry exports the schema and `dev` is what
+   * calls `main()`, so it is already importable from source and `sigil build`
+   * writes the module the key names.
+   */
+  readonly extension?: boolean;
   /** The language. */
   readonly language: Language;
   /** The layout. */
@@ -406,7 +418,9 @@ function manifest(opts: ScaffoldOptions): string {
   // in the diff to point at
   return `${JSON.stringify(
     {
-      bin: { [name]: `./dist/${name}.mjs` },
+      // an extension has no executable of its own to publish: an app with a bin
+      // is one that runs, and a mount is the host running it
+      ...(opts.extension ? {} : { bin: { [name]: `./dist/${name}.mjs` } }),
       dependencies: { '@ttylabs/sigil': version },
       description: '',
       devDependencies: sorted(devDependencies),
@@ -415,6 +429,10 @@ function manifest(opts: ScaffoldOptions): string {
       ...(exactPnpm === undefined ? {} : { packageManager: `pnpm@${exactPnpm}` }),
       private: true,
       scripts: sorted(scripts),
+      // the key a host reads to recognise a mountable app without importing it,
+      // naming the file `sigil build` writes beside the bundle. Written here and
+      // only checked by the build afterwards, which never rewrites a manifest
+      ...(opts.extension ? { sigil: { extension: './dist/extension.mjs' } } : {}),
       type: 'module',
       version: '0.0.0',
     },
@@ -1053,7 +1071,20 @@ ${start}
 \`${run('build')}\` bundles it into \`dist/${name}.mjs\`, which depends on nothing.
 A built app hides a crash's details behind one line, so a bug does not show its stack
 to the person running it; \`"crashes": "stack"\` in \`sigil.json\` shows them.
+${
+  opts.extension
+    ? `
+## An extension
 
+This app is built to be mounted by another sigil app, and \`package.json\` says so
+with \`"sigil": { "extension": "./dist/extension.mjs" }\`. \`${run('build')}\` writes that
+file beside the bundle: importing it runs nothing, and what it exports is a function
+returning this app's schema. Keep the key pointing at it, since \`sigil check\` warns
+when it does not, and give the app no \`bin\` of its own: an executable of your own
+calls \`main()\` itself and cannot be mounted.
+`
+    : ''
+}
 ## Layout
 
 \`\`\`

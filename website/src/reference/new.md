@@ -25,6 +25,7 @@ sigil new [options] [project-name]
 | Option | Type | Description |
 | --- | --- | --- |
 | `--cwd [dir]` | `string` | Where to create it, defaulting to the working directory |
+| `--extension` | `bool` | Scaffold an extension another sigil app mounts, which has no bin of its own |
 | `--lang [js\|ts]` | `string` | Which language the app is written in |
 | `--linter [oxlint\|eslint\|biome\|none]` | `string` | Which linter to set up |
 | `--no-git` | `bool` | Do not run git init |

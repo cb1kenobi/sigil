@@ -50,6 +50,39 @@ Not done: a bundle-only dev build that skips the type check, and
 `jsx: "react-jsxdev"` in the scaffold's tsconfig, which would ship file names in
 the release bundle.
 
+## An app another one mounts
+
+A sigil app can be mounted into another one as a command, and `sigil build` is
+what makes one mountable. The app says so in its `package.json`:
+
+```json
+{ "sigil": { "extension": "./dist/extension.mjs" } }
+```
+
+`sigil build` then writes that file beside the executable. It is the generated
+entry split in two: `extension.mjs` holds the app's schema with its command tree
+baked in and exports a function returning it, and the executable imports that and
+calls `main()`. Importing `extension.mjs` runs nothing, which is the point -- a
+host recognises an extension by reading the key, never by importing the app. Both
+are built together, so the commands and the runtime are one set of chunks.
+
+- **It is written only when the key is there.** An app without it builds exactly
+  what it always did.
+- **The build checks the key and never rewrites it.** `sigil check` and
+  `sigil build` warn when it names a file the build does not write -- the build's
+  output directory, `dist` unless `sigil.json` or `--out` says otherwise, plus
+  `extension.mjs` -- or is not a path at all.
+- **ES modules only.** `sigil package` ignores the key: extensions stay outside
+  packaged binaries.
+- **An executable of your own cannot be mounted.** `--bin` bundles a file that
+  calls `main()` itself, so there is no schema to export, and combining it with
+  the key is refused. So is `--name extension`, which would write the executable
+  over the extension.
+
+`sigil new --extension` scaffolds one: the manifest carries the key and has no
+`bin` of its own, and everything else is the ordinary app, whose entry already
+exports the schema without running it.
+
 ## Packaging a binary
 
 `sigil build` leaves you an app that still needs a runtime installed.

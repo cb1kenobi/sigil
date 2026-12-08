@@ -139,6 +139,10 @@ These are the runtime's routing rules (its skill explains them); this is what
 - **Warning:** settings passed to `main` in the `dev` runner (`dev.ts` or
   `dev.js`). The built app generates its own call, so they do not reach it. Put
   them in `settings` on the schema.
+- **Warning:** a `"sigil": { "extension": ... }` key in `package.json` that is
+  not a path, or that names a file other than `extension.mjs` in the build's
+  output directory (`./dist/extension.mjs` by default). The build checks the key
+  and never rewrites the manifest: change the key.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 
@@ -197,6 +201,15 @@ does not run at build time. What follows from that:
 - Everything the app imports is inlined. A package listed in `external` (in
   `sigil.json`, or `--external`, repeatable) stays an import and must be
   installed where the app runs; that is for packages carrying a native binding.
+- **A `sigil.extension` key makes the build write `extension.mjs` too.** An app
+  whose `package.json` says `"sigil": { "extension": "./dist/extension.mjs" }`
+  can be mounted into another sigil app as a command. `extension.mjs` exports a
+  function returning the app's schema and runs nothing when imported; the
+  executable imports it and calls `main`, and both share one set of chunks.
+  Without the key, nothing changes. `sigil package` ignores the key, since
+  extensions stay outside packaged binaries. `--bin` with the key is an error:
+  an executable of your own calls `main` itself, so there is no schema to
+  export. So is `--name extension`, which would write the executable over it.
 - `--bin <file>` bundles an executable of your own instead of the generated
   one, and is refused beside a commands directory, because a bundle has no
   directories to walk.
@@ -320,7 +333,9 @@ from source, tests, `sigil.json`, `AGENTS.md` and `CLAUDE.md`, and the release
 workflow. A full-screen app in JSX has no `dev` runner: Node cannot run JSX, so
 its `dev` script is `sigil build --quiet` and then the bundle.
 `--lang js` scaffolds JavaScript with no tsconfig, which means no type check.
-`--no-install` and `--no-git` skip the install and `git init`. See
+`--extension` scaffolds an app another sigil app mounts: its manifest carries the
+`sigil.extension` key and has no `bin`. `--no-install` and `--no-git` skip the
+install and `git init`. See
 [Running without a terminal](#running-without-a-terminal) for the flags that
 replace each question.
 

@@ -14,6 +14,10 @@
  * there is one does it go on to ask where it is launched from -- the app itself,
  * or a command of its own -- and which template syntax it is written in.
  *
+ * `--extension` is not asked about: an app another one mounts is something its
+ * author sets out to write, and a question every other author answers "no" to
+ * is one more thing between them and their first command (SIG-994).
+ *
  * It does *not* ask about the package manager -- `npm_config_user_agent` says
  * which one invoked it, so asking would be asking a question whose answer is
  * already on the table. Nor about git, which it just does.
@@ -192,6 +196,10 @@ const newApp: AnyCommand = command({
     '--cwd [dir]': {
       desc: 'Where to create it, defaulting to the working directory',
     },
+    '--extension': {
+      desc: 'Scaffold an extension another sigil app mounts, which has no bin of its own',
+      type: 'bool',
+    },
     '--lang [lang]': {
       choices: [...LANGUAGES],
       desc: 'Which language the app is written in',
@@ -267,6 +275,7 @@ const newApp: AnyCommand = command({
 
     const own = toolchainManifest();
     const files = scaffold({
+      extension: Boolean(argv.extension),
       language,
       layout,
       linter,

@@ -45,7 +45,8 @@ import {
 } from './diagnostic.ts';
 import { isInside, landsAt, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { escapeChunks } from './escape-chunks.ts';
-import { generateBin, type GenerateBinOptions } from './generate.ts';
+import { EXTENSION_FILE } from './extension.ts';
+import { generateBin, generateExtension, specifier, type GenerateBinOptions } from './generate.ts';
 import { nameRestorer } from './keep-names.ts';
 import { MODULE_RE, parses, parseTree } from './parse-module.ts';
 import {
@@ -116,9 +117,17 @@ export const WORK_DIR: string = join('node_modules', '.sigil');
 interface GeneratedEntry {
   /** The per-build directory, which the caller removes. */
   readonly dir: string;
+  /**
+   * The module a host mounts, beside the entry, when the build was asked for
+   * one (SIG-994).
+   */
+  readonly extension?: string;
   /** The entry module inside it. */
   readonly file: string;
 }
+
+/** The rolldown entry name the module a host mounts is built under. */
+const EXTENSION_ENTRY = 'extension';
 
 /** How to bundle. */
 export interface BundleOptions {
@@ -136,6 +145,19 @@ export interface BundleOptions {
   readonly beforeWrite?: (modules: readonly string[]) => void;
   /** What the built executable is called, without an extension. */
   readonly binName: string;
+  /**
+   * Whether to write the module a host mounts as well, as `extension.mjs`.
+   *
+   * It is the generated entry split in two: the schema's half, which exports
+   * a function returning it and runs nothing, and the executable, which imports
+   * that and calls `main()`. Two rolldown inputs, so the commands and the
+   * runtime are shared chunks and not two copies (SIG-994).
+   *
+   * Refused with `bin`, whose entry calls `main()` itself and has no schema to
+   * export, and with `form: 'cjs'`, which is one file and which an extension
+   * is not: extensions stay outside packaged binaries.
+   */
+  readonly extension?: boolean;
   /**
    * What a crash prints in the built app, from `"crashes"` in `sigil.json`.
    *
@@ -310,6 +332,8 @@ export interface ShakenStyles {
 export interface BundleResult {
   /** The executable, as an absolute path. */
   readonly bin: string;
+  /** The module a host mounts, as an absolute path, when one was asked for. */
+  readonly extension?: string;
   /** Everything written, the executable included, largest first. */
   readonly chunks: readonly BuiltChunk[];
   /** What was left as an import rather than inlined, in the order given. */
@@ -413,6 +437,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     binName,
     crashes,
     defaultLocale,
+    extension = false,
     external = [],
     form = 'esm',
     out,
@@ -437,6 +462,19 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
   // parse was worth nothing anyway -- see AGENTS.md.
   const cjs = form === 'cjs';
 
+  // what a mountable build cannot be, said by the function that would otherwise
+  // produce a bundle with no second entry. The command refuses these first with a
+  // sentence about the manifest; this is for a caller that is not the command
+  if (extension && (bin !== undefined || cjs || `${binName}.mjs` === EXTENSION_FILE)) {
+    throw new CLIError(
+      bin !== undefined
+        ? 'Cannot build an extension from an executable of its own: it calls main() itself, so there is no schema for a host to mount.'
+        : cjs
+          ? 'Cannot build an extension as CommonJS: a mountable extension is an ES module, and extensions stay outside packaged binaries.'
+          : `Cannot build an extension named "${escapeValue(binName)}": the executable would be written over the extension, which is always ${EXTENSION_FILE}. Give the executable another name with --name.`
+    );
+  }
+
   // named once and read by both the write and the `chmod`, because the two
   // really did come apart: the write took the extension from `form` while the
   // `chmod` spelled `.mjs` on its own, so a CommonJS bundle was written
@@ -459,8 +497,13 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
   let refusedWith: Error | undefined;
   let modules: readonly string[] = [];
 
-  const generated = bin ? undefined : entryLocation(app, out);
+  const generated = bin ? undefined : entryLocation(app, out, extension);
   const input = bin ?? generated!.file;
+  // every module rolldown is pointed at, named. One entry is a path; two are a
+  // record, so that each is written under the name it is asked for
+  const inputs: Record<string, string> | string = generated?.extension
+    ? { [EXTENSION_ENTRY]: generated.extension, bin: generated.file }
+    : input;
 
   const unresolved: RolldownLog[] = [];
   // a template that cannot be compiled, collected rather than thrown out of the
@@ -497,7 +540,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     // unresolved, which is the point: an external is a deliberate answer to
     // "this cannot be inlined" and an unresolved import is the absence of one
     external: external.flatMap((name) => [name, new RegExp(`^${escapeRegExp(name)}/`)]),
-    input,
+    input: inputs,
     // an import a bundler cannot resolve is left as an import, so the bundle
     // reaches for it at run time -- which is the zero-dependency promise
     // broken without anybody being told. It is collected and raised below
@@ -885,7 +928,12 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
         chunkFileNames: 'chunks/[name]-[hash].mjs',
         ...(cjs && { codeSplitting: false }),
         dir: out,
-        entryFileNames: entryFile,
+        // one name for one entry, and the two names for two: the extension is
+        // written as `EXTENSION_FILE` whatever the executable is called
+        entryFileNames: generated?.extension
+          ? (chunk: { name: string }) =>
+              chunk.name === EXTENSION_ENTRY ? EXTENSION_FILE : entryFile
+          : entryFile,
         format: cjs ? 'cjs' : 'esm',
         // the framework's components keep their names, so that an owner path on
         // a coded error says `<For>` and not what the minifier called it
@@ -1013,8 +1061,13 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     return {
       bin: executable,
       chunks,
+      ...(generated?.extension && { extension: join(out, EXTENSION_FILE) }),
       external: [...external],
-      inlined: inlinedPackages(app.root, input, written.output),
+      inlined: inlinedPackages(
+        app.root,
+        generated?.extension ? [input, generated.extension] : input,
+        written.output
+      ),
       styles: styleReport(shaker),
       templates,
       modules,
@@ -1366,19 +1419,20 @@ function unstyled(text: string): string {
  * bundle only produces them by coincidence.
  *
  * @param root - The app root, which everything under is the app's own.
- * @param entry - The module rolldown was pointed at, which is not a package.
+ * @param entry - The module rolldown was pointed at, which is not a package; or
+ *   every one of them, for a build with a second entry.
  * @param output - What rolldown wrote.
  * @returns One entry per package, largest first.
  */
 export function inlinedPackages(
   root: string,
-  entry: string,
+  entry: string | readonly string[],
   output: readonly { modules?: Record<string, { renderedLength?: number }>; type: string }[]
 ): InlinedPackage[] {
   const bytes = new Map<string, number>();
   const owners = new Map<string, string | undefined>();
   const app = resolve(root);
-  const input = resolve(entry);
+  const inputs = new Set([entry].flat().map((file) => resolve(file)));
 
   for (const chunk of output) {
     if (chunk.type !== 'chunk') {
@@ -1407,7 +1461,7 @@ export function inlinedPackages(
       // from it for an owner then finds the app's own manifest and reports
       // the app as a package it depends on. A `--bin` needs no such
       // exception, since it sits in the app tree like any other module
-      if (file === input || isAppsOwn(file, app)) {
+      if (inputs.has(file) || isAppsOwn(file, app)) {
         continue;
       }
 
@@ -1892,7 +1946,7 @@ export function undo(out: string, output: readonly { fileName: string }[]): void
  * @param tree - The tree to bake in.
  * @returns Where it was written.
  */
-function entryLocation(app: DiscoveredApp, out: string): GeneratedEntry {
+function entryLocation(app: DiscoveredApp, out: string, extension: boolean): GeneratedEntry {
   // named from the **output** rather than randomly, and that is a trade taken on
   // purpose. `mkdtempSync` was the first version and is unique per invocation,
   // which closes this defect and one more -- two builds of one app to one `--out`
@@ -1917,7 +1971,11 @@ function entryLocation(app: DiscoveredApp, out: string): GeneratedEntry {
   // last.
   const dir = join(app.root, WORK_DIR, hash(resolve(out)));
 
-  return { dir, file: join(dir, 'entry.mjs') };
+  return {
+    dir,
+    ...(extension && { extension: join(dir, EXTENSION_FILE) }),
+    file: join(dir, 'entry.mjs'),
+  };
 }
 
 /**
@@ -1953,15 +2011,24 @@ function writeEntry(
 ): void {
   mkdirSync(at.dir, { recursive: true });
 
+  const options: GenerateBinOptions = {
+    ...baked,
+    from: at.dir,
+    schemaModule: app.entry,
+    tree,
+    version: app.manifest.version,
+    wrap,
+  };
+
+  if (at.extension) {
+    writeFileSync(at.extension, generateExtension(options), 'utf-8');
+  }
+
   writeFileSync(
     at.file,
     generateBin({
-      ...baked,
-      from: at.dir,
-      schemaModule: app.entry,
-      tree,
-      version: app.manifest.version,
-      wrap,
+      ...options,
+      ...(at.extension && { extension: specifier(at.dir, at.extension) }),
     }),
     'utf-8'
   );

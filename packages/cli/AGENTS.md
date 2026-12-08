@@ -18,6 +18,57 @@ none of which runs any of it, and then rolldown. The bundler is stage five and
 is not written yet; everything below produces source and data, which is what
 makes it testable with a fixture directory and no bundler at all.
 
+- **A built app can be mounted by another, and the build writes the module a host
+  imports (SIG-994, under SIG-146).** The generated entry called `main()` at
+  module scope, so importing it ran the app, and nothing it wrote exported the
+  schema. An app whose `package.json` says `"sigil": { "extension":
+  "./dist/extension.mjs" }` now builds a second module, `extension.mjs`, beside the
+  executable: everything the entry had up to `compose()`, with a default export
+  `async () => compose(await <what the app exported>)`. The executable imports it
+  and keeps what has to be its own -- the shebang, `main()`, and the routing of
+  anything that goes wrong before `main()` exists to `errorHandler()`. They are two
+  rolldown inputs (`bin` and `extension`), so the commands and the runtime are one
+  set of chunks and not two copies; `generateExtension()` and `generateBin()` share
+  `bakedSchema()` and `DECLARED`, because a host and the app's own bin disagreeing
+  about what the schema is would be the defect. What was settled, and why:
+  - **Only when the key is there.** An app without it writes the one file it always
+    did, byte for byte; a second entry in every build would change every app's chunk
+    table for a feature most do not use. `extension` on `bundleApp()` is a boolean
+    the command answers from `wantsExtension()`.
+  - **The build checks the key and never writes it.** The manifest is the author's
+    -- published, reviewed, read by other tools -- and a build that rewrote it would
+    leave a diff nobody asked for. A key that is not a path, or that names a file
+    other than `extension.mjs` in the build's output directory, is a **warning** from
+    `sigil check` (asked of `sigil.json`'s directory) and from `sigil build` (asked of
+    the `--out` it was given, which is only known after the first report, so it is
+    written and counted by `reportMore()`). A warning because the build is right
+    about what it wrote and the author may publish from somewhere it is copied to.
+  - **The file is always `extension.mjs`**, not named after the executable: the key
+    says where to find it and a name that followed `--name` would make the key depend
+    on it. Which is also why `--name extension` is refused -- the executable would be
+    written over the extension.
+  - **"An app with its own `bin`" is `--bin`, the flag.** A manifest's `bin` field
+    only names the executable; an executable bundled from `--bin` calls `main()`
+    itself, so there is no schema to export, and combining it with the key is a
+    `CLIError` before anything is built.
+  - **ESM only.** `form: 'cjs'` is one file with `codeSplitting: false`, and
+    extensions stay outside packaged binaries, so `bundleApp()` refuses the pair
+    and `sigil package` never passes `extension` -- the key in a packaged app's
+    manifest is ignored, not refused.
+  - **rolldown writes `extension.mjs` as a one-line re-export of a chunk**
+    (`export{t as default}from"./chunks/extension-<hash>.mjs"`), because the
+    executable imports the same module statically. That is rolldown's own choice and
+    costs a file, and `chunkLoads()` calls both `extension.mjs` and the executable an
+    `entry` -- accurate, since each is one, though only the executable is the process.
+  - **`sigil new --extension` is a flag and is never asked about.** It writes the
+    key and no manifest `bin`, and the README says what the key is for. The
+    scaffold's `dev` still builds to `dist/<name>.mjs`, which the build writes
+    whether or not the manifest names it.
+
+  Pinned by `test/extension-build.test.ts`, which builds a fixture, imports the
+  built `extension.mjs` in a spawned node, and asserts that nothing ran and the
+  schema came back.
+
 - **A build does not ask rolldown for its plugin timings (SIG-627).** rolldown
   warns when JavaScript callbacks take most of a build -- `[PLUGIN_TIMINGS]
   JavaScript callbacks ran for 3.4s of the 3.5s build (97%)` -- and every callback
