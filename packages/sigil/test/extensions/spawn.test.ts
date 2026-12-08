@@ -230,6 +230,18 @@ describe('the signals around a child', () => {
     }
   );
 
+  it('should say so as a CLIError when spawn() refuses the arguments before there is a child', async () => {
+    const dir = tree('refused', { 'tool.mjs': 'process.exit(0);' });
+    const before = process.listenerCount('SIGTERM');
+
+    // a NUL in an argument is refused by `spawn()` itself, with a throw rather than an event
+    const refused = runProgram(readExtension({ path: join(dir, 'tool.mjs') }), ['a\0b']);
+
+    await expect(refused).rejects.toMatchObject({ name: 'ExtensionError' });
+    await expect(refused).rejects.toThrow(/could not be started/u);
+    expect(process.listenerCount('SIGTERM')).toBe(before);
+  });
+
   it('should take the listeners off when the child could not be started', async () => {
     const before = process.listenerCount('SIGINT');
     const dir = tree('signals-failed', { tool: '' });

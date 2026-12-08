@@ -1,6 +1,12 @@
 import debug from '../../debug/index.js';
-import { MOUNT_CHAIN, MOUNTED, mountChains, mountExtension } from '../../extensions/extension.js';
-import { normalizeDeclaration } from '../../extensions/manifest.js';
+import {
+  MOUNT_CHAIN,
+  MOUNTED,
+  mountChains,
+  mountExtension,
+  realPath,
+} from '../../extensions/extension.js';
+import { ExtensionError, normalizeDeclaration } from '../../extensions/manifest.js';
 import {
   Command,
   Internal,
@@ -111,6 +117,19 @@ export async function initCommand(
   const ownChain = (it as { [MOUNT_CHAIN]?: readonly string[] })[MOUNT_CHAIN];
   if (ownChain !== undefined && mountChains.getStore() !== ownChain) {
     return mountChains.run(ownChain, () => initCommand(it, entryFile, baseDir, carried));
+  }
+
+  // a mounted extension that is already one of those it is inside, which an `extension()` put
+  // in `commands` by hand is not asked about where it is made
+  const mounted = (it as { [MOUNTED]?: MountedExtension })[MOUNTED];
+  if (mounted?.kind === 'sigil') {
+    const outer = mountChains.getStore();
+    const here = realPath(mounted.path);
+    if (outer?.includes(here)) {
+      throw new ExtensionError(
+        `The extension "${escapeControls(String((it as Command).name))}" mounts itself: ${[...outer, here].map(escapeControls).join(' -> ')}`
+      );
+    }
   }
 
   const decl = it as Command;

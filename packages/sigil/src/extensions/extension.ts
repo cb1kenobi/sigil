@@ -129,7 +129,12 @@ export function mountExtension(
         );
       }
 
-      return loadSchema(info, entry, [...chain, here]);
+      // the extensions this is inside: the ones it was mounted under, and the ones the
+      // command it was declared in was built under -- an `extension()` in `commands` is
+      // made before anything is known about where it will sit
+      const outer = (mountChains.getStore() ?? []).filter((path) => !chain.includes(path));
+
+      return loadSchema(info, entry, [...outer, ...chain, here]);
     };
   } else {
     command.passthrough = true;
@@ -166,7 +171,7 @@ export function extension(declaration: ExtensionDeclaration, baseDir?: string): 
 }
 
 /** A real path, or the path itself where there is no such file. */
-function realPath(path: string): string {
+export function realPath(path: string): string {
   try {
     return realpathSync(path);
   } catch {

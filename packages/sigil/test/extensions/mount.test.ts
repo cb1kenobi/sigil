@@ -650,6 +650,91 @@ describe('a cycle through a subcommand', () => {
   });
 });
 
+describe('a cycle the chain has to survive more than one level to see', () => {
+  it('should be refused below a routed subdirectory, which is read when it is reached', async () => {
+    const dir = sigilPackage('deep-cycle', {
+      extra: { 'commands/db/sub.mjs': "export default { extensions: ['../..'], run() {} };" },
+      module: "export default { commands: './commands' };",
+      name: 'nest',
+    });
+
+    const surface = await commandSurface(host([dir]), { extensions: true });
+    const paths = surface.commands.map((cmd) => cmd.path.join(' '));
+
+    expect(paths).toContain('nest db sub');
+    expect(paths.filter((path) => path.startsWith('nest db sub nest'))).toStrictEqual([]);
+  });
+
+  it('should be refused for an extension() the schema put in its own commands', async () => {
+    const holder = key();
+    const dir = sigilPackage('self-in-commands', {
+      module: `export default () => ({ commands: [globalThis.${holder}] });`,
+      name: 'nest',
+    });
+    (globalThis as Record<string, unknown>)[holder] = extension({ name: 'self', path: dir });
+
+    const { thrown } = await ran(host([dir]), ['nest']);
+
+    expect(isCLIError(thrown)).toBe(true);
+    expect((thrown as Error).message).toMatch(/mounts itself/u);
+  });
+
+  it('should be refused when the extension() reaches back to what it was declared in', async () => {
+    const holder = key();
+    const b = sigilPackage('back-b', {
+      module: 'export default { extensions: [] };',
+      name: 'b',
+    });
+    const a = sigilPackage('back-a', {
+      module: `export default () => ({ commands: [globalThis.${holder}] });`,
+      name: 'a',
+    });
+    (globalThis as Record<string, unknown>)[holder] = extension(b);
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(
+      join(b, 'extension.mjs'),
+      `export default { extensions: [${JSON.stringify(a)}], commands: { x: { run() {} } } };`
+    );
+
+    const state = await parse({ argv: ['a', 'b'], schema: host([a]) });
+
+    expect(state.cmd?.name).toBe('b');
+    expect(skippedExtensions(state)[0]!.reason).toMatch(/mounts itself/u);
+  });
+});
+
+describe('what a placeholder keeps when its module loads', () => {
+  it('should keep the record of the extensions it skipped', async () => {
+    const plain = tree('skip-record', { 'plain.mjs': 'export default { run() {} };' });
+    const schema: Schema = {
+      commands: { plain: { extensions: [join(plain, 'gone')], path: join(plain, 'plain.mjs') } },
+      name: 'host',
+    };
+
+    const state = await parse({ argv: ['plain'], schema });
+
+    expect(skippedExtensions(state)).toHaveLength(1);
+    expect(skippedExtensions(state)[0]!.reason).toMatch(/was not found/u);
+  });
+
+  it('should keep the mark of a module that exports an extension() itself', async () => {
+    const program = tree('exports-extension', { 'tool.mjs': 'console.log(1);' });
+    const holder = key();
+    (globalThis as Record<string, unknown>)[holder] = extension(join(program, 'tool.mjs'));
+    const modules = tree('exports-extension-module', {
+      'tool.mjs': `export default globalThis.${holder};`,
+    });
+    const schema: Schema = {
+      commands: { tool: { path: join(modules, 'tool.mjs') } },
+      name: 'host',
+    };
+
+    const state = await parse({ argv: ['tool'], schema });
+
+    expect(state.cmd?.[Internal].extension?.kind).toBe('node');
+  });
+});
+
 describe('an extension the app put in commands itself', () => {
   it('should be a mount all the same: marked, and left out of the surface', async () => {
     const dir = sigilPackage('in-commands');

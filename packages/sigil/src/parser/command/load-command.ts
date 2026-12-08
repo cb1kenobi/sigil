@@ -239,7 +239,20 @@ async function announceLoaded(
  * @returns The loaded command, which is a different object from `cmd` whenever
  *   a module was merged into it.
  */
-export async function loadCommand(
+export function loadCommand(
+  cmd: InternalCommand,
+  parent?: InternalCommand
+): Promise<InternalCommand> {
+  // everything a load builds -- the routes of a directory, the module's own commands,
+  // what they mount -- is inside the extensions the command was built inside
+  const chain = cmd[Internal].mountChain;
+
+  return chain && mountChains.getStore() !== chain
+    ? mountChains.run(chain, () => loadInChain(cmd, parent))
+    : loadInChain(cmd, parent);
+}
+
+async function loadInChain(
   cmd: InternalCommand,
   parent?: InternalCommand
 ): Promise<InternalCommand> {
@@ -362,16 +375,20 @@ export async function loadCommand(
     // every path still left in `merged` is the module's own, so the module is
     // what they are relative to -- which is also the base a hook of the
     // module's reads off the command it is handed
-    const loaded =
-      internal.mountChain && mountChains.getStore() !== internal.mountChain
-        ? await mountChains.run(internal.mountChain, () =>
-            initCommand(merged, entryFile, baseDir, internal.aliases)
-          )
-        : await initCommand(merged, entryFile, baseDir, internal.aliases);
+    const loaded = await initCommand(merged, entryFile, baseDir, internal.aliases);
 
     // what mounted it is not something its module can say, and is what a surface walk,
     // a scoped `formats` lookup and a help screen ask of the command that loaded
-    loaded[Internal].extension = internal.extension;
+    loaded[Internal].extension = internal.extension ?? loaded[Internal].extension;
+
+    // and what the placeholder left out: its `extensions` is not read a second time, so its
+    // record of the ones it skipped is the only one
+    if (internal.skippedExtensions) {
+      loaded[Internal].skippedExtensions = [
+        ...internal.skippedExtensions,
+        ...(loaded[Internal].skippedExtensions ?? []),
+      ];
+    }
 
     // ...and the same goes for the help label, **whether or not the module
     // renamed the command**. The label is what a listing publishes, and a
