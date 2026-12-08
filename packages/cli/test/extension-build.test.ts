@@ -39,6 +39,17 @@ try {
 }
 `;
 
+/**
+ * The same, by `require()`, which is the only way a Node single executable
+ * (25.9+) can load a module from disk: `createRequire(process.execPath)(file)`.
+ * It fails with `ERR_REQUIRE_ASYNC_MODULE` on a module with a top-level `await`,
+ * so the extension and every chunk it reaches statically must have none.
+ */
+const REQUIRE_HOST = `
+const mod = require(process.argv[2]);
+mod.default().then((schema) => console.log(JSON.stringify({ name: schema.name, kind: typeof mod.default })));
+`;
+
 /** Writes the host script somewhere a built app's directory is not. */
 function hostScript(): string {
   const file = join(tempDir('sigil-extension-host-'), 'host.mjs');
@@ -102,6 +113,17 @@ describe('a built extension', () => {
         version: '1.2.3',
       },
     ]);
+  });
+
+  it('should load by require(), so a packaged binary could load it: no top-level await anywhere it reaches', async () => {
+    const file = join(tempDir('sigil-extension-require-'), 'host.cjs');
+    writeFileSync(file, REQUIRE_HOST);
+
+    const ran = await run(file, app, [join(dist, 'extension.mjs')]);
+
+    expect(ran.stderr).toBe('');
+    expect(ran.code).toBe(0);
+    expect(JSON.parse(ran.stdout)).toEqual({ kind: 'function', name: 'extapp' });
   });
 
   it('should leave the executable running the same app', async () => {

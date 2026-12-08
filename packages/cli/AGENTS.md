@@ -59,6 +59,15 @@ makes it testable with a fixture directory and no bundler at all.
     extensions stay outside packaged binaries, so `bundleApp()` refuses the pair
     and `sigil package` never passes `extension` -- the key in a packaged app's
     manifest is ignored, not refused.
+  - **No top-level `await` in `extension.mjs` or any chunk it reaches
+    statically (SIG-995).** In a Node single executable (25.9+) the only way to
+    load a module from disk is `createRequire(process.execPath)(file)`, which
+    fails with `ERR_REQUIRE_ASYNC_MODULE` on a module that awaits at module
+    scope. The module exports a function that awaits inside it, which is why it is
+    `async () => ...` and not a resolved value, and the executable's own `await`
+    stays in the executable. `test/extension-build.test.ts` `require()`s the built
+    file in a spawned node beside the `import()` test, which also reads the
+    shared chunks. Anything added to the generated module has to keep it so.
   - **rolldown writes `extension.mjs` as a one-line re-export of a chunk**
     (`export{t as default}from"./chunks/extension-<hash>.mjs"`), because the
     executable imports the same module statically. That is rolldown's own choice and
