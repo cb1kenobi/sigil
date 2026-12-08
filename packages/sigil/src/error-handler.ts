@@ -379,7 +379,10 @@ export function renderError(err: unknown, ctx?: ErrorContext): string {
   }
 
   try {
-    return assertSerialized(formatFor(state!.schema, name)(errorPayload(err, ctx)), name);
+    return assertSerialized(
+      formatFor(state!.schema, name, true, state!.contexts)(errorPayload(err, ctx)),
+      name
+    );
   } catch (formatErr) {
     safeLog(formatErr);
     return humanText(err, ctx);

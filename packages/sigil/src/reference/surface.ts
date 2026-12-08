@@ -532,12 +532,23 @@ function commandOf(
  *
  * Every module is imported, for the reason the module comment gives.
  *
+ * A command that is a **mounted extension** is left out, and never imported. A surface
+ * is committed -- a reference page, a snapshot `--check` compares -- and what is mounted
+ * is whatever happens to be installed on the machine that ran it, so recording it makes
+ * the artifact differ from one machine to the next and fail the check on all but one.
+ * `{ extensions: true }` takes them in for a caller that wants the tree as this machine
+ * has it.
+ *
  * @param schema - The app's schema, as it would be handed to `main()`.
+ * @param options - `extensions`: whether mounted extensions are part of the surface.
  * @returns The surface.
  * @throws If the schema names no program, since a reference has to say what to
  *   type; or whatever initializing the schema or loading a command module threw.
  */
-export async function commandSurface(schema: Schema): Promise<CommandSurface> {
+export async function commandSurface(
+  schema: Schema,
+  options: { extensions?: boolean } = {}
+): Promise<CommandSurface> {
   const program = typeof schema?.name === 'string' ? schema.name.trim() : '';
 
   // a program's name is printed into a heading, a usage line and a front matter
@@ -626,6 +637,11 @@ export async function commandSurface(schema: Schema): Promise<CommandSurface> {
         continue;
       }
       seen.add(child);
+
+      // before it is imported: a mounted extension is not the app's to record
+      if (child[Internal].extension && !options.extensions) {
+        continue;
+      }
 
       // a command no token reaches is a command nothing can type: a control
       // character in its name, with no alias that can be typed beside it. (A

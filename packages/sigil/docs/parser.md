@@ -180,6 +180,7 @@ declaring both throws.
 | `default`     | `boolean`                | Runs when argv named no command — see below                    |
 | `desc`        | `string`                 | Description for help                                           |
 | `destructive` | `boolean`                | It may delete or overwrite something — see below               |
+| `extensions`  | `(string \| object)[]`   | Programs to mount as subcommands — see below                   |
 | `format`      | `boolean \| string[]`    | Output formats this command presents — see below               |
 | `hidden`      | `boolean`                | Omit from help; a `!` name prefix sets it too                  |
 | `hooks`       | `object`                 | `init`, `parse`, `help`, `afterRun`, `beforeError` — see below |
@@ -360,6 +361,18 @@ It contradicts `args`, `options`, `commands` and `format` -- there is nothing
 left of the app's to declare them for -- so declaring one beside it throws
 `SIGIL_CONTRADICTORY_DECLARATION` where the schema is built, and for a lazily
 loaded command, when the module loads. Completion stops at the name too.
+
+### Mounting another program
+
+`extensions` on the schema or on a command mounts programs as subcommands: a
+directory whose `package.json` says `"sigil": { "extension": "./x.js" }` runs
+in this process, a script runs as `node <file>`, anything else runs as itself,
+and the last two are `passthrough` commands that own the terminal and whose exit
+is the app's. The kind is read from disk and nothing is imported to decide it.
+The README has the whole of it under
+[Mounting another program as a command](../README.md#mounting-another-program-as-a-command).
+A name the app already has is skipped, never overwritten, and a broken extension
+fails only the run that names it.
 
 ### The default command
 

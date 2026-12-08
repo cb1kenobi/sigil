@@ -400,7 +400,7 @@ function writeFormatted(state: ParseState, cmd: InternalCommand, value: unknown)
   // the narrowing again would mean carrying it on the state -- a second field
   // answering a question already answered -- and `true` is a superset of it, so
   // the two cannot disagree about which serializer this name names
-  const text = assertSerialized(formatFor(state.schema, name)(value), name);
+  const text = assertSerialized(formatFor(state.schema, name, true, state.contexts)(value), name);
 
   // exactly one trailing newline, which is `errorHandler()`'s own rule: a
   // line-oriented consumer wants one and a serializer that already ended with

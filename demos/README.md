@@ -39,6 +39,7 @@ are the rows that prove it.
 | [`parser/12-formats.js`](parser/12-formats.js)                 | `--json` and `--format`, out of one value with no two-answer branch |
 | [`parser/13-topics.js`](parser/13-topics.js)                   | `topicSeparator: ':'`, and the value it refuses to eat              |
 | [`parser/14-telemetry.js`](parser/14-telemetry.js)             | One event per run from `afterRun` and `beforeError`, nothing typed  |
+| [`extensions/01-host.js`](extensions/01-host.js)               | A host that mounts a sigil app, a script and a binary as commands   |
 
 Two worth running with `--help` to see what the screen does:
 

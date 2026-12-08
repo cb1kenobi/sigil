@@ -70,7 +70,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [The root entry](#the-root-entry) — `main()`, `command()`, `options()`, errors
 - [Declaring options](#declaring-options)
 - [Declaring arguments](#declaring-arguments)
-- [Declaring commands](#declaring-commands) — nesting, a single-command app, lazy loading, running one from another
+- [Declaring commands](#declaring-commands) — nesting, a single-command app, lazy loading, mounting another program, running one from another
 - [Settings](#settings)
 - [Hooks](#hooks) — `afterRun`, `beforeError`, and what a hook may not do
 - [Output formats](#output-formats) — `--json`, `--format`, and a serialized error
@@ -82,7 +82,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Typed argv](#typed-argv)
 - [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `resetEffects()`, `KEYS`
 - [Config files](#config-files) — `createConfig()`, layers, a schema, dotted paths, `save()`
-- [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`
+- [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`, `extensions`
 
 ---
 
@@ -723,22 +723,23 @@ hook already are that moment.
 
 ### Command properties
 
-| Property                      | Purpose                                                                          |
-| ----------------------------- | -------------------------------------------------------------------------------- |
-| `run`                         | `(state) => any`; the handler                                                    |
-| `desc`                        | what help prints; a function for a translated one                                |
-| `args`, `options`, `commands` | as above                                                                         |
-| `default`                     | dispatch when argv named no command                                              |
-| `alias`                       | extra names that stay out of help; one a route name could not be throws          |
-| `hidden`                      | keep it out of help                                                              |
-| `help`                        | a string that replaces the screen, or a renderer that receives the generated one |
-| `hooks`                       | `init`, `parse`, `help`, `afterRun`, `beforeError`, `subcommandLoaded`           |
-| `path`                        | a module to load the command from, resolved from the file that declared it       |
-| `load`                        | that module as a function -- `() => import('./build.js')` -- for a bundled app   |
-| `examples`                    | `{ label, text }` pairs for help                                                 |
-| `readOnly`, `destructive`     | it changes nothing, or it may delete or overwrite something; not both            |
-| `idempotent`                  | running it again with the same input changes nothing more                        |
-| `passthrough`                 | claim every token after its name, as `state.passthrough`; see below              |
+| Property                      | Purpose                                                                                                  |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `run`                         | `(state) => any`; the handler                                                                            |
+| `desc`                        | what help prints; a function for a translated one                                                        |
+| `args`, `options`, `commands` | as above                                                                                                 |
+| `default`                     | dispatch when argv named no command                                                                      |
+| `alias`                       | extra names that stay out of help; one a route name could not be throws                                  |
+| `hidden`                      | keep it out of help                                                                                      |
+| `help`                        | a string that replaces the screen, or a renderer that receives the generated one                         |
+| `hooks`                       | `init`, `parse`, `help`, `afterRun`, `beforeError`, `subcommandLoaded`                                   |
+| `path`                        | a module to load the command from, resolved from the file that declared it                               |
+| `load`                        | that module as a function -- `() => import('./build.js')` -- for a bundled app                           |
+| `examples`                    | `{ label, text }` pairs for help                                                                         |
+| `readOnly`, `destructive`     | it changes nothing, or it may delete or overwrite something; not both                                    |
+| `idempotent`                  | running it again with the same input changes nothing more                                                |
+| `passthrough`                 | claim every token after its name, as `state.passthrough`; see below                                      |
+| `extensions`                  | programs to mount as subcommands; see [Mounting another program](#mounting-another-program-as-a-command) |
 
 `readOnly`, `destructive` and `idempotent` say what running the command does,
 for an agent or a person deciding whether to let it run. The parser enforces
@@ -776,6 +777,76 @@ the app's, and its required options are still checked. A command that is the
 
 `passthrough` beside `args`, `options`, `commands` or `format` throws, as
 `path` beside `run` does. Completion offers nothing after the name.
+
+### Mounting another program as a command
+
+`extensions` lists programs to mount, each one a subcommand named after it. It
+is the one way to give an app a command that is somebody else's program --
+another sigil app, a script, a binary -- without writing a wrapper:
+
+```js
+import { main } from '@ttylabs/sigil';
+
+await main({
+  name: 'mycli',
+  extensions: [
+    './tools/greeter', // a directory with a package.json
+    { path: './scripts/lint.mjs', name: 'lint', desc: 'Lint everything' },
+    { path: '/usr/local/bin/ripgrep', name: 'search' },
+  ],
+});
+```
+
+What each one is, is read from disk and never imported to find out, so an app
+run from source does not run its own entry while mounting:
+
+| Kind         | Found as                                                           | Run as                                      |
+| ------------ | ------------------------------------------------------------------ | ------------------------------------------- |
+| `sigil`      | a package whose `package.json` has `"sigil": { "extension": "x" }` | in this process, as a lazily loaded command |
+| `node`       | a `bin`, or a bare `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`  | `node <file> ...args`, with no shell        |
+| `executable` | anything else                                                      | the file itself, with no shell              |
+
+A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
+shell reads the arguments again. A bare word such as `node` is not searched for
+on `PATH`; give a path, as `process.execPath` is.
+
+A `sigil` extension's module default-exports a schema (or a function or promise
+of one), and what it declares -- `run`, `args`, `options`, `commands`, `desc`,
+`hooks` -- becomes the mounted command. What belongs to a whole app does not
+travel: `version`, `settings`, `completion`, `schema`, `quiet`, `locales` and the
+`beforeParse` and `afterParse` hooks are dropped, as are the schema's `alias`,
+`hidden` and `default`, which would let it rename itself or take over the host.
+Its `formats` apply to it and its subcommands only.
+
+A `node` or `executable` extension is a command that
+[claims the rest of argv](#a-command-that-claims-the-rest-of-argv): it gets
+every token after its name untouched, owns the terminal (`stdio` is inherited),
+and its exit code is the app's. A signal that ends it ends the app the same way.
+`SIGINT` is left to the child, which is in the same process group and has
+already had it.
+
+The name is the declaration's `name`, else the package's with its scope removed,
+else the file's without its extension. It never comes from the loaded schema. A
+name an app command already has, or any spelling of one, is **skipped** and the
+app goes on; `help`, `completion` and `schema` are never mounted. A skipped one,
+and one whose manifest cannot be read, is logged under `DEBUG=sigil:extensions`
+and listed by `skippedExtensions(state)`. An extension that is broken **and
+named in argv** fails that run with an `ExtensionError`, a message for the
+person running it, and not before.
+
+```js
+import { extension, installedExtensions, skippedExtensions } from '@ttylabs/sigil/extensions';
+
+extension('./tools/greeter'); // the mounted command, for `commands: { greeter: ... }`
+installedExtensions(dir); // declarations for each <dir>/<name>/extension.json record
+```
+
+It also holds when the app and the extension each bundle their own copy of
+sigil: an object built by the other copy is refused with
+[`SIGIL_FOREIGN_INTERNAL`](docs/errors.md#sigil_foreign_internal), and `--quiet`
+is shared through the process rather than through either copy.
+
+`demos/extensions/01-host.js` mounts one of each kind.
 
 ### Running one command from another
 

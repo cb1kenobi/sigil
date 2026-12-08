@@ -26,6 +26,8 @@ export const STACK: RegExp = /(^\s+at .+$)|(node:internal\/)/m;
 /** What a run came to. */
 export interface Ran {
   code: number | null;
+  /** The signal that ended it, where one did; `code` is `null` then. */
+  signal: NodeJS.Signals | null;
   stderr: string;
   stdout: string;
 }
@@ -71,9 +73,9 @@ export function run(
       clearTimeout(timer);
       fail(error);
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
-      settle({ code, stderr, stdout });
+      settle({ code, signal, stderr, stdout });
     });
   });
 }
