@@ -1202,11 +1202,11 @@ the entry it belongs to.
   of the items' widths against the width, before any line is built, costs no
   allocation, and is a check on widths read before the lines are flexed, so it is not
   exact where an item holds a wrapping column that is wider squeezed. The allocation check after it read +20 KB for the monitor and -7 KB for the
-  stress workload (neither beyond 40 KB). The corpus sweep against `main` with SIG-970 in it, so of this alone:
-  235 of 140,000 layouts differ, 97 better and 138 worse, net 244 cells **more** colliding, and
-  13,312 more cells of leaf are drawn -- the leaf rises because a column kept at its minimum
-  keeps content a squeezed one used to lose. Over both tickets before SIG-970 landed it was
-  507 differing and net 420 fewer; what the collisions come to now is not yet taken apart. Pinned by `and its minimum counts them too (SIG-978)` in
+  stress workload (neither beyond 40 KB). The corpus sweep against `main` with SIG-970 in it, so of this alone,
+  was 235 of 140,000 layouts differing, 97 better and 138 worse, net 244 cells **more**
+  colliding; over both tickets before SIG-970 landed it was 507 differing and net 420 fewer.
+  The collisions were taken apart (below), and the number to quote is the next paragraph's.
+  Pinned by `and its minimum counts them too (SIG-978)` in
   `test/layout/row-minimum.test.ts`, which was sabotaged by returning no minimum (fails the
   first and the third) and by stopping after one round (fails the same two). The rows the
   texts need are summed with their margins, as the placement advances by them (`outerMain()`):
@@ -1220,6 +1220,84 @@ the entry it belongs to.
   two or three it is four tall and not drawn over, by `should let the grown minimum win over a
   max-height on the column`, sabotaged by holding the minimum to the column's own `max-height`
   (fails it alone). That test passes on SIG-978 alone; it is there because nothing pinned it.
+
+  **What SIG-978 comes to against today's `main`, taken apart: one defect fixed, three classes
+  that are not it, and a corpus that cannot tell.** The corpus against `origin/main` (SIG-970,
+  SIG-988 and SIG-975 in it) read 239 differing, 99 better and 140 worse, net **246 cells more**
+  colliding and 13,466 more of leaf, and none of that was in the feature's favor. It was
+  taken apart by shrinking each worse layout to its smallest tree (140 layouts were 46 trees)
+  and by asking, of every cell that was newly shared, which node is the lowest common
+  ancestor of the two leaves on it. **Nearly all of it is SIG-978's wrapped-branch call**:
+  switching that off leaves 3 better and 8 worse, net 10 fewer, so SIG-983 is not in it.
+
+  _The defect._ `squeezedMinimum()` took what a line is **after flexing and sharing** for the
+  rows it needs, and a line flexing could not squeeze to the height is over it whatever the
+  share does: an item with a fractional `flex-shrink` takes back only part of what it is over
+  by, and a declared height with an automatic minimum of one row is thirteen rows flexed to
+  seven. `<text height: 13, flex-shrink: 0.5>` beside a box was ten rows by the second round,
+  for a column whose floor is one -- a minimum that was not the rows any text gained and that
+  was then drawn over what followed, ten tall where two were available. It is
+  `min(flexed, height) + grown` now, which is what the measure's own `mainTotal` does
+  (`min(asked + grown, room)`), except that the hold is on the flexed size alone and not the sum,
+  because a minimum is not held to the room: what flexing left, held to this height, and what
+  the share added to it. It is not what the placement draws any more, which is a line flexed and
+  shared, and a line flexing could not squeeze is drawn over the height at any minimum: the
+  pinned tree is a text eight rows tall in a column of two, where it was twelve in a column of
+  ten, and a fuzz heavy in fractional shrink against the first version is 723 worse of 1,020
+  differing -- a trade against that version and not against `main`, which it equals on this
+  class. Over the corpus it takes 140 worse to 87, net +246 to +143 and the leaf
+  from +13,466 to +4,741; the 26 layouts it stops improving were better by that over-raise.
+  Pinned by `should not count the rows flexing could not take back as rows a text gained`,
+  sabotaged by reading the flexed size unheld (fails it alone: the column is ten tall).
+
+  _What is left, by the lowest common ancestor of each newly shared cell_ (1,112 cells in the
+  87 worse layouts): **57% are the column against what is around it, 25% are inside a
+  wrapping column, 18% are somewhere else a sibling moved to.** The first is **one overflow
+  traded for another, and is not a defect of the number**: the minimum is met, so a parent
+  with too little room squeezes a sibling that may shrink in the column's place, and that
+  sibling's content draws over the next one, where before the deficit fell on the column and its
+  lines drew off the bottom of the screen -- overflow there is over nothing and a measure of
+  cells two leaves share cannot see it. Pinned as a limit by `should draw a text over what
+  follows where the parent squeezes a sibling that may shrink instead`, which goes through
+  SIG-983's gate (a column that fits one line, asked for its texts) and fails when that is off:
+  the class is the same under the wrapped-branch call, and this is the smaller tree. The second is mostly **the minimum width of a column that fits one
+  line**, and it is SIG-978's _through_ the recount: a column that fits is as wide as its
+  longest word at the least, and at that width a text is more rows, so its lines no longer
+  fit the height the raised minimum held them at and break into a width the row took away. Before
+  the minimum was raised its height was one row, which broke it into lines and counted the
+  width they take. One tree is 105 of its 280 cells, as it is the same layout at every size.
+  A fix is a width found the way the height is, which is a search of placements for a number
+  the row asks once per child per frame, and is not taken here; pinned as a limit by `should
+  draw a text over what follows where a row leaves a column that fits one line only its
+  longest word`. The rest is a root a few cells wide, where every layout overflows, and a
+  taller column moves what follows it onto whatever lies there.
+
+  _One more limit, found by review_: the loop climbs one row a round while nothing holds, and
+  stops at its bound, the number of items. What does not hold is a line with an item that grows
+  next to a text that gains rows at its share: flexing fills the line to the height it is
+  given, so the rows are over it at every height, and the answer is the floor plus the item
+  count rather than a number of rows any text needs (five zero-width boxes more is five rows
+  taller, with the same lines every round). About 1% of the layouts of a column fuzz leave the
+  loop at the bound. It predates the change above. Stopping where the lines stop moving was
+  tried and is **not** done: it is 80 worse over the corpus (from 87) and net +81 (from +143)
+  but costs the target class 248 of 14,612 cells (3,292 better, 151 worse, at 100 seeds), so the
+  accidental extra rows are doing work there. Pinned by `should climb to the bound where an item
+  that grows shares a line with a text, which is a limit`.
+
+  _The corpus is the wrong instrument for this change_, and `layout-measure.mjs --class
+  column` is the right one: its trees are the shape the minimum is for, a wrapping column of
+  texts among siblings that can shrink, which the fuzzer draws almost never (160 of 140,000
+  layouts differ). Over 140,000 of those the head against `origin/main` is 6,861 differing,
+  **6,617 better and 244 worse, net 29,062 cells fewer colliding** (53,342 to 24,280, 27 to 1
+  by layout) and 87,882 fewer cells of leaf, which is a column no longer drawing past a
+  screen that cannot show it. Of the worse ones 96% of the new cells are the first class
+  above. It costs time on that class alone, 3.12s to 3.87s, as every wrapping column asked
+  is a packing and a measure of each text. The honest reading of both together: the minimum
+  is the right number and what it buys is a column that is drawn whole, at the price of
+  the overflow landing on a sibling instead of off the end of the screen; the corpus calls
+  that a loss at five of seven sizes and a gain at 0x0 and 80x24, which is not a signal.
+  Allocation, `stress-allocation.mjs` on node 26.14 against `origin/main`: monitor +16 KB,
+  stress +5 KB, neither beyond 60 KB at 9 rounds.
 
   **A column that fits one line at its room is asked too, where a text of its own could be
   narrower (SIG-983).** Two texts of `a b cc` over two boxes of two rows, in a column whose
