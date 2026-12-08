@@ -1042,7 +1042,7 @@ what it is.
   **Not** a function checking its own arguments: `runApp()`'s `quitKey` check
   stays a plain `TypeError`, as the PNG codec's and the trash's do, because
   "this argument is the wrong type" has no repair guide beyond the sentence
-  that says it. Not `raise()`, which rethrows what a callback threw, or
+  that says it -- except the size `layoutTree()` and `measureSubtree()` are given, whose guide says what to round or leave out (`SIGIL_LAYOUT_SIZE`, in `src/layout/AGENTS.md`). Not `raise()`, which rethrows what a callback threw, or
   `resource()`'s `A load failed with no reason`, which is the app's loader
   rejecting with nothing. Not the engine's own `Maximum call stack size
   exceeded`, which `chainTooDeep()` replaces with a coded one.

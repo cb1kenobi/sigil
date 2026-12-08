@@ -995,6 +995,22 @@ the entry it belongs to.
   `test/layout/layout.test.ts`, which pins the hold on what a line asks for, and has done
   since SIG-895 (as does the new test of a room smaller than the lines): that half was
   never fuzzer-only.
+
+  **That height is also what a percentage `height` on the measured node is a share of
+  (SIG-980).** `layoutTree()` resolves the root's own `height: 50%` against the height it is
+  given, and the measure read it as `auto` -- 2 from `measureSubtree()` where `layoutTree()` placed
+  5 -- because a node's own percentage is its parent's to resolve, and every child reports its
+  content while `makeItem()` reads the declaration. The root of `measureSubtree()` has no
+  parent and the height it was given is its block, so `roomHeight()` resolves it there, after
+  the measure and for the root alone: a node beneath it is measured as it always was, which is
+  also why no caller of the old two arguments can move. It reports the declaration as a
+  height in cells is reported (border-box, `content-box` adding its insets, rounded the way
+  `resolveLength()` rounds), with `minHeight` at `min(content, declared)`; the limits stay the
+  parent's, so a `max-height` does not clamp it. The content had already wrapped against the
+  share -- `wrapHeight` read it for SIG-895 -- so the number beside it was the only half
+  missing. `a percentage height on the measured node resolves against the room (SIG-980)` in
+  `test/layout/row-minimum.test.ts` holds it against `layoutTree()` on the same node and room.
+
   Two limits stay and are not fixed here. A column's **minimum** height (`minMainTotal`) is still its least
   squeezable item at the width it was measured at, so a parent that squeezes the
   column below the grown rows still overflows it. And the share is taken at the room the
@@ -1663,6 +1679,48 @@ the entry it belongs to.
   engine can say, and it is the only declared minimum above `0` in `src/`. The examples
   declare a few as floors on a flexible panel (`dashboard`, `git-client`); their suites
   and their recordings are the same before and after.
+
+- **A size is a whole number of cells, `0` or more, and an entry point that is given another
+  refuses it by name (SIG-981).** `measureSubtree()` and `layoutTree()` took any number --
+  `-1`, `NaN`, `Infinity`, `10.5` -- and the arithmetic answered: `NaN` came back as a layout
+  of `NaN`s, a fraction wrapped a text at a width the box would not have, and a negative width
+  was zero with nobody having said so. What each is: **`0` is a size**, a screen no cells wide,
+  which `components/pane.ts` really asks about (`at?.width ?? 0`) and the layout fuzzer draws at
+  `0x0`; **`Infinity` is refused** although the measure happens to answer it, because
+  `no limit` already has a spelling on each axis -- a height left out, and a width that is large
+  -- and a percentage of `Infinity` is a box `Infinity` wide that nothing downstream can place;
+  a fraction and a negative are refused because a cell is not divisible and no room is not
+  negative. The error is a `RangeError` with the code `SIGIL_LAYOUT_SIZE` and a sentence that
+  names the argument -- `availableWidth`, `availableHeight`, `opts.width`, `opts.height` -- and
+  what it was, and `layoutTree()` agrees with `measureSubtree()` because both go through
+  `checkSize()`. A value that is not a number at all, from plain JavaScript, is named by its
+  type and not echoed.
+
+  **It is a coded diagnostic although a function checking its own argument is not one**
+  (`src/signals/AGENTS.md`: `runApp()`'s `quitKey` stays a plain `TypeError`). The ticket asked
+  for the code and this one has what that rule says those lack: a repair guide beyond the
+  sentence, since a size that came out of arithmetic wants rounding and one that meant
+  `no limit` wants the argument left out. It is the first and only layout code; the
+  deep-tree `RangeError` above is a limit and stays plain.
+
+  **The check is at the two entry points and never in the measure.** `checkSize()` is two or
+  three comparisons per call, once per `layoutTree()` and once per `measureSubtree()`, which
+  is a few of each per frame -- `measure()` and `layoutNode()` beneath are handed numbers the
+  engine made from whole ones and are not asked. The two callers that hand it a size that
+  was measured round it up first -- `layoutInto()` in `renderer/layout-pass.ts` and the growth
+  pass of `renderToLines()` -- because the engine does not make every number from whole ones: a
+  `raw` element's `measure` is the app's own and may answer half a row, which the callers passed
+  on unrounded and `layoutTree()` now refuses (found by review). A `NaN` from such a measure
+  reaches the error too, by the caller's name, where it was laid out as `NaN` before; it is the
+  app's bug and now says so. `renderToString()` given a non-finite width or height threw a bare
+  `Invalid array length` before and throws this now, which names `measureSubtree()` or
+  `layoutTree()` rather than the option the caller wrote -- not worse, and not a path worth a
+  second check. Otherwise the pane reads a box's own width and the renderer's backend sizes are the terminal's. Measured with
+  `scripts/layout-measure.mjs --base-ref origin/sig-979-measure-height --seeds 20`, 14,000
+  layouts: 0 differ in any cell, and the time was 1.85 s against 1.88 s (1.8%, which is the
+  noise of one run; the layouts are the fuzzer's and include the `0x0` size).
+  `test/layout/size.test.ts` holds both entry points to each bad value and to `0`, and a
+  site in `test/diagnostics-sites.ts` holds the code to the table and the guide.
 
 - **The flexed cross size _replaces_ what the per-child loop found rather than
   being a floor over it.** `Math.max` of the two was the first spelling and it is

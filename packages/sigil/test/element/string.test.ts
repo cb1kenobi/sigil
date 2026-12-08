@@ -625,3 +625,11 @@ describe('where a paragraph and a text break', () => {
     }
   });
 });
+
+describe('a raw whose measure is fractional (SIG-981)', () => {
+  it('should render, in the rows it reaches into, and not refuse a height it measured', () => {
+    const half = raw({ measure: () => ({ height: 1.5, width: 3.5 }), paint: () => {} });
+
+    expect(() => renderToString(box({}, half), { width: 10 })).not.toThrow();
+  });
+});
