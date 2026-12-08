@@ -95,10 +95,14 @@ installing is `extensions/install`, whose decisions are in its own file.
   mounted schema is a declaration of its own and carries nothing, so the chain
   travels in an `AsyncLocalStorage` (`mountChains`): `initCommand()` runs the build
   of a declaration that carries one inside it, a command keeps the chain it was
-  built under as `Internal.mountChain`, and `loadCommand()` builds what it loads
-  under it again -- which is what makes a `sub: { extensions: ['.'] }` in the
+  built under as `Internal.mountChain`, and `loadCommand()` runs the whole of a load
+  under it again -- the routes of a directory included, which are read there -- which is what makes a `sub: { extensions: ['.'] }` in the
   extension, or a `commands/sub.mjs` that mounts its parent, a refusal and not a
-  walk that never ends.
+  walk that never ends. An `extension()` put in `commands` is made before anything
+  is known about where it sits, so it is asked **when it is built**: `initCommand()`
+  refuses one whose path is already in the chain (an `ExtensionError`, which fails
+  the extension that holds it when argv names it), and its loader joins the chain it
+  is built under to its own.
 - **A command from an extension is marked, `cmd[Internal].extension`.** Set from a
   `MOUNTED` symbol on the declaration `mountExtension()` returns, so an
   `extension()` the app put in `commands` itself is as much a mount as one
@@ -110,7 +114,8 @@ installing is `extensions/install`, whose decisions are in its own file.
 - **`extensions` beside a `path` is mounted once, by the placeholder.** The
   placeholder's `extensions` is not carried across the merge (like `path` and `load`):
   its paths are relative to the file that declared it, and the mounts are already in
-  its registry. Carried instead is the registry's mounted commands, put _before_ a
+  its registry, and so is its record of what it skipped, which is carried too. Carried
+  instead is the registry's mounted commands, put _before_ a
   module's own `commands` so a module's command that shares a spelling keeps it.
 - **A packaged binary cannot mount a sigil extension.** There is no module loader
   for a file outside the binary, so the `load` of a `sigil` extension asks
