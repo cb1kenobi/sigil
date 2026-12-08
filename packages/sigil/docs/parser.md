@@ -186,6 +186,7 @@ declaring both throws.
 | `idempotent`  | `boolean`                | Running it again changes nothing more — see below              |
 | `load`        | `() => Promise<unknown>` | The module as a function, for a bundled app                    |
 | `options`     | `object`                 | Options scoped to this command and its children                |
+| `passthrough` | `boolean`                | Claims every token after its name — see below                  |
 | `path`        | `string`                 | A module to load the command from                              |
 | `readOnly`    | `boolean`                | It changes nothing — see below                                 |
 | `run`         | `(state) => unknown`     | Handler invoked by `main()` when this command wins             |
@@ -319,6 +320,46 @@ what a command reads is `state.format`, and only to decide whether to draw its
 own human form, never which format to produce.
 
 See the Output formats section of the package README for the serializer side.
+
+### A command that claims the rest of argv
+
+A command that declares `passthrough: true` is handed every token after its
+name, exactly as typed, as `state.passthrough`, and the walk stops there:
+
+```js
+const schema = {
+  options: { '--quiet': 'Say less' },
+  commands: { tool: { passthrough: true, run: ({ passthrough }) => passthrough } },
+};
+```
+
+`mycli --quiet tool --help -x` is `--quiet` for the app and
+`['--help', '-x']` for `tool`. It is the one thing a command that is a
+separate program needs, and it is not an implicit `--`:
+
+- the tokens are read before anything has looked at them, so `--help`,
+  `--version` and `--quiet` after the name do nothing on the app, a declared
+  option of the app's is not read, and an undeclared one is not an
+  `Unknown option` even under `allowUnknownOptions: false`;
+- each token is whole -- `--foo=bar` is one entry -- and a `--` right after the
+  name is just another token;
+- nothing goes to `state._`, and `allowExtraArguments` is not consulted, so the
+  defaults do not throw `Extra arguments are not allowed`;
+- it applies wherever the name is typed: an ordinary match, an alias, the last
+  segment of a `:` topic path, and a command whose lazily loaded module is the
+  one that declares it;
+- tokens **before** the name are still the app's, and the app's own required
+  options are still validated. A bare positional before the name is an
+  unexpected argument, since the command declares no arguments.
+
+`state.passthrough` is set only when such a command was reached. A passthrough
+command that is the `default` of its parent was never named, so nothing follows
+its name: it is `[]`, and everything argv holds is read by the app as usual.
+
+It contradicts `args`, `options`, `commands` and `format` -- there is nothing
+left of the app's to declare them for -- so declaring one beside it throws
+`SIGIL_CONTRADICTORY_DECLARATION` where the schema is built, and for a lazily
+loaded command, when the module loads. Completion stops at the name too.
 
 ### The default command
 
@@ -2240,20 +2281,21 @@ valued twin instead.
 
 `parse()` resolves to a `ParseState`:
 
-| Field      | Description                                                          |
-| ---------- | -------------------------------------------------------------------- |
-| `argv`     | Resolved values, keyed by camelCase destination                      |
-| `_`        | Every positional value, in order                                     |
-| `$`        | The classified token stream — see below                              |
-| `$orig`    | The original argv                                                    |
-| `cmd`      | The innermost matched or default command, if any                     |
-| `contexts` | The context chain, innermost first                                   |
-| `env`      | The environment used for fallbacks                                   |
-| `schema`   | The schema, exactly as it was given                                  |
-| `settings` | The settings in effect: the schema's, with the call's laid over them |
+| Field         | Description                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| `argv`        | Resolved values, keyed by camelCase destination                                                        |
+| `_`           | Every positional value, in order                                                                       |
+| `$`           | The classified token stream — see below                                                                |
+| `$orig`       | The original argv                                                                                      |
+| `cmd`         | The innermost matched or default command, if any                                                       |
+| `contexts`    | The context chain, innermost first                                                                     |
+| `env`         | The environment used for fallbacks                                                                     |
+| `passthrough` | What followed a [passthrough](#a-command-that-claims-the-rest-of-argv) command's name; unset otherwise |
+| `schema`      | The schema, exactly as it was given                                                                    |
+| `settings`    | The settings in effect: the schema's, with the call's laid over them                                   |
 
 Each entry in `$` is classified as one of `Command`, `Option`, `UnknownOption`,
-`Extra`, or `Unknown`, the last being a positional value.
+`Extra`, `Passthrough` or `Unknown`, the last being a positional value.
 
 ## The schema is read, never written
 
