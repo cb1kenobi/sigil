@@ -78,6 +78,9 @@ export const DIAGNOSTICS = {
   SIGIL_TEMPLATE_ROOT: 'A template did not have exactly one element at its root.',
   SIGIL_TEMPLATE_SYNTAX: 'A ui template did not parse.',
   SIGIL_TEMPLATE_UNKNOWN_ELEMENT: 'A template named an element type that does not exist.',
+
+  // layout (SIG-981): see "A size is a whole number of cells" in `src/layout/AGENTS.md`
+  SIGIL_LAYOUT_SIZE: 'A layout was given a size that is not a whole number of cells.',
 } as const;
 
 /** A key of `DIAGNOSTICS`: the only thing `diagnostic()` accepts as a code. */

@@ -1,4 +1,5 @@
 import type { Style } from '../style/index.js';
+import { diagnostic } from '../util/diagnostic.js';
 import { maxOf } from '../util/extent.js';
 import {
   type Box,
@@ -443,14 +444,55 @@ function deepTreeError(error: unknown): unknown {
 }
 
 /**
+ * Refuses a size that is not a number of whole cells (SIG-981).
+ *
+ * A layout is in cells, so a size is a whole number of them, `0` or more -- a screen
+ * that is no cells wide is a size, which `components/pane.ts` asks about, and what is
+ * laid out in it is nothing. Everything else has no meaning in one: `-1` and `NaN` are
+ * no room at all, `10.5` is half a cell that cannot be drawn, and `Infinity` is
+ * `no limit`, which a missing height already says and a width says by being large. They
+ * used to be accepted and the arithmetic answered, so a layout given `NaN` came back as
+ * `NaN`s that nothing downstream could place, and one given a fraction was wrapped at a
+ * width it did not have.
+ *
+ * Asked once, by each entry point, and never by the measure beneath it: those are the
+ * numbers the engine makes itself, from whole ones. A caller that passes on a size it
+ * measured rounds it first, since a `raw` element's `measure` is the app's own.
+ *
+ * @param entry - The function that was called, for the message.
+ * @param name - The argument that was wrong, for the message.
+ * @param size - The size.
+ * @throws A coded `RangeError` naming the argument.
+ */
+function checkSize(entry: string, name: string, size: unknown): void {
+  if (typeof size === 'number' && Number.isInteger(size) && size >= 0) {
+    return;
+  }
+  // a value from plain JavaScript can be anything, so only a number is echoed
+  const said = typeof size === 'number' ? String(size) : `type ${typeof size}`;
+  throw diagnostic(
+    RangeError,
+    'SIGIL_LAYOUT_SIZE',
+    `${entry} was given ${name} of ${said}: a size is a whole number of cells, 0 or more`
+  );
+}
+
+/**
  * Lays out a tree.
  *
  * @param root - The node to lay out.
- * @param opts - The space available.
+ * @param opts - The space available. `width` is a whole number of cells, `0` or more, and so is
+ *   `height` where there is one (SIG-981); leave `height` out for none rather than passing
+ *   `Infinity`.
  * @returns The laid-out tree.
- * @throws A `RangeError` where the tree is nested too deeply for the call stack.
+ * @throws A `RangeError` coded `SIGIL_LAYOUT_SIZE` where `opts.width` or `opts.height` is not a whole
+ *   number of cells, 0 or more, and one where the tree is nested too deeply for the call stack.
  */
 export function layoutTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
+  checkSize('layoutTree()', 'opts.width', opts.width);
+  if (opts.height !== undefined) {
+    checkSize('layoutTree()', 'opts.height', opts.height);
+  }
   try {
     return placeTree(root, opts);
   } catch (error) {
@@ -533,26 +575,90 @@ function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
  * it could have whatever it wanted.
  *
  * @param node - The node to measure.
- * @param availableWidth - The width to measure against, for wrapping.
+ * @param availableWidth - The width to measure against, for wrapping: a whole number of cells,
+ *   `0` or more (SIG-981). Pass a large one for `as wide as it likes`, and not `Infinity`.
+ * @param availableHeight - The height of the room the node is offered, which a
+ *   wrapping column wraps against, as it does when `layoutTree()` is given a
+ *   `height`. It is the room and not a size the node is placed at: the height reported
+ *   is still what the node asks for -- except where the node declares its `height` as a
+ *   percentage, which is a share of this room, as it is of the `height` `layoutTree()` is
+ *   given (SIG-980). Left out, there is none: the node is measured as it is when its
+ *   parent has no height to say, which is how every call without it has always measured.
+ *   Where given it is a whole number of cells, `0` or more, like the width (SIG-981).
  * @returns The intrinsic size.
- * @throws A `RangeError` where the tree is nested too deeply for the call stack.
+ * @throws A `RangeError` coded `SIGIL_LAYOUT_SIZE`, naming the argument, where either size is not
+ *   a whole number of cells, 0 or more; and one where the tree is nested too deeply for the
+ *   call stack.
  */
-export function measureSubtree(node: LayoutNode, availableWidth: number): Measurement {
+export function measureSubtree(
+  node: LayoutNode,
+  availableWidth: number,
+  availableHeight?: number
+): Measurement {
+  checkSize('measureSubtree()', 'availableWidth', availableWidth);
+  if (availableHeight !== undefined) {
+    checkSize('measureSubtree()', 'availableHeight', availableHeight);
+  }
   try {
-    return measure(
+    const measured = measure(
       node,
       {
         available: availableWidth,
         containing: availableWidth,
         crossWidth: false,
         definite: true,
-        height: undefined,
+        height: availableHeight,
       },
       newCache()
     );
+    return roomHeight(node, measured, availableHeight);
   } catch (error) {
     throw deepTreeError(error);
   }
+}
+
+/**
+ * The height of the measured node itself where it declares one as a share of the room
+ * (SIG-980).
+ *
+ * `layoutTree()` resolves the root's percentage `height` against the height it is given,
+ * and `measure()` reads it as `auto`: a node's own percentage is its parent's to resolve,
+ * and a child's measure reports what its content asks for while the parent's `makeItem()`
+ * reads the declaration. The root of `measureSubtree()` has no parent, and the height it
+ * was given **is** the block its percentage is of, so it is resolved here, where that is
+ * known -- every node beneath it is measured as it always was. The content has already
+ * wrapped against the share, since `measureUncached()` reads it for that (SIG-895); what
+ * was missing is the number reported beside it.
+ *
+ * The declaration and nothing more, as a height in cells is reported: the limits are the
+ * parent's to apply, so a `max-height` does not clamp it here either.
+ *
+ * @param node - The node that was measured.
+ * @param measured - What `measure()` reported for it.
+ * @param room - The height `measureSubtree()` was given.
+ * @returns The measurement, with the share where there is one.
+ */
+function roomHeight(node: LayoutNode, measured: Reached, room: number | undefined): Reached {
+  const { style } = node;
+  if (room === undefined || style.height.type !== 'percent' || style.display === 'none') {
+    return measured;
+  }
+  const axis = axisOf(style);
+  const inset = insets(style, axis);
+  const declared = outerSize(
+    style,
+    resolveLength(style.height, room),
+    axis.column ? inset.main : inset.cross
+  );
+  if (declared === undefined) {
+    return measured;
+  }
+  // the minimum is `min(content-based, specified)`, as every other branch writes it
+  return {
+    ...measured,
+    height: declared,
+    minHeight: Math.min(measured.minHeight ?? measured.height, declared),
+  };
 }
 
 /**
@@ -2388,8 +2494,9 @@ function shareCross(
  * share has more rows than it had at the width it was first measured at -- so a parent
  * that squeezes the column to that minimum draws the text past the bottom of it, over
  * what follows (SIG-975's defect again, on the minimum). The minimum is what the
- * placement would draw at that height: the lines it packs, flexed and shared, and the
- * tallest of them.
+ * placement would draw at that height, less what flexing could not squeeze: the lines it
+ * packs, flexed and shared, and the tallest of them as the rows its texts gain at the share
+ * add to what flexing left, held to the height.
  *
  * It is asked of copies of the items, since flexing and sharing write to them and the
  * caller goes on to use the originals; and only where it can matter, which is where the
@@ -2452,10 +2559,16 @@ function squeezedMinimum(
 
     const copies = lines.map((line) => line.map((item) => ({ ...item })));
     const sizes: number[] = [];
+    // what each line is once flexed, taken before the share gives its texts rows: the part of
+    // what a line draws that sharing did not add, and is not the minimum's to answer for
+    const flexed: number[] = [];
     for (const line of copies) {
       resolveFlexible(line, height, gap, axis);
       remeasureLine(line, axis, inner, containing, height, definite, cache);
       sizes.push(largest(line, axis, outerCross));
+      flexed.push(
+        line.reduce((sum, item) => sum + outerMain(item, axis), 0) + gap * (line.length - 1)
+      );
     }
     shareCross(
       copies,
@@ -2466,12 +2579,19 @@ function squeezedMinimum(
       { height, width: inner, x: 0, y: 0 },
       cache
     );
+    // what the placement draws is what flexing left, held to this height, and the rows the share
+    // added to it. A line flexing could not squeeze to the height -- an item whose `flex-shrink`
+    // is a fraction takes back only part of what it is over by, or one with a floor of its own --
+    // is over the height whatever the share does, which no minimum takes back and is not a row a
+    // text gained: counting it raised the minimum to the height flexing stopped at,
+    // and a column that needed no more than its floor was kept that tall over what followed
     let needed = 0;
-    for (const line of copies) {
-      needed = Math.max(
-        needed,
-        line.reduce((sum, item) => sum + outerMain(item, axis), 0) + gap * (line.length - 1)
-      );
+    for (const [index, line] of copies.entries()) {
+      const grown =
+        line.reduce((sum, item) => sum + outerMain(item, axis), 0) +
+        gap * (line.length - 1) -
+        (flexed[index] as number);
+      needed = Math.max(needed, Math.min(flexed[index] as number, height) + grown);
     }
     if (needed <= height) {
       break;

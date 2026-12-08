@@ -755,6 +755,120 @@ describe('a wrapping column of stretched children (SIG-959)', () => {
         }
       });
 
+      it('should not count the rows flexing could not take back as rows a text gained', () => {
+        // a text that declares thirteen rows and gives back half of what it is over by
+        // (`flex-shrink: 0.5`) is over the height flexing is given however its line is
+        // shared: the one row of text it holds gains nothing at its share. The loop took
+        // the size flexing stopped at for what the lines need and raised the minimum to
+        // it, ten rows for a column whose floor is one, so a parent that had two rows to
+        // give it was left with a column ten tall and the box after it pushed past the screen
+        const column = box(
+          { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+          text('x', { height: '13', 'flex-shrink': '0.5' }),
+          box({ width: '3' })
+        );
+        const result = layoutTree(
+          box(
+            { 'flex-direction': 'column' },
+            column,
+            box({ height: '1', 'flex-shrink': '0', width: '9' })
+          ),
+          { height: 3, width: 2 }
+        );
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 2],
+          [2, 1],
+        ]);
+      });
+
+      it('should draw a text over what follows where the parent squeezes a sibling that may shrink instead', () => {
+        // the limit, and the commonest of what the corpus calls worse: the column fits one line at
+        // its room and is asked because a text of its own could be narrower (SIG-983), and its
+        // minimum is met, so the deficit goes to the box above, which declares a `min-height` of one and gives
+        // up one of its rows -- and its text draws over the column. Without the minimum
+        // the deficit went to the column, whose lines drew off the bottom of the screen, where
+        // nothing is. Overflow is the same overflow either way and a measure of cells two
+        // leaves share counts it where it lands on something, which is why a change to a
+        // minimum cannot be judged by the corpus alone (the class it is for is
+        // `layout-measure.mjs --class column`)
+        const result = layoutTree(
+          box(
+            { 'flex-direction': 'column' },
+            box({ 'min-height': '1' }, text('a lorem ddd cc ddd')),
+            box(
+              { 'flex-direction': 'column', 'flex-wrap': 'wrap-reverse' },
+              text('to cc'),
+              text('ddd b')
+            )
+          ),
+          { height: 4, width: 7 }
+        );
+
+        expect(result.children.map((child) => [child.box.y, child.box.height])).toEqual([
+          [0, 2],
+          [2, 2],
+        ]);
+        expect(tally(result, engine).collisions).toBeGreaterThan(0);
+      });
+
+      it('should draw a text over what follows where a row leaves a column that fits one line only its longest word', () => {
+        // the limit: what the column reports as its minimum width is its longest word, and
+        // at that width the second text is three rows and no longer sits in the one line its
+        // minimum height holds, so the lines it breaks into need a sixth column that the row
+        // took away. The width of a column that fits is counted at the height it is given,
+        // and a height that holds one line says nothing of the width the texts keep it in.
+        // Before SIG-978 the minimum height was one, which broke it into lines and counted six
+        const result = layoutTree(
+          box(
+            {},
+            box(
+              { 'flex-direction': 'column' },
+              box(
+                { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+                text('x'),
+                text('to lorem lorem')
+              )
+            ),
+            box({ width: '5', 'flex-shrink': '0' })
+          ),
+          { height: 2, width: 8 }
+        );
+
+        expect(result.children[0]?.box.width).toBe(5);
+        expect(tally(result, engine).collisions).toBeGreaterThan(0);
+      });
+
+      it('should climb to the bound where an item that grows shares a line with a text, which is a limit', () => {
+        // the limit: a line with an item that grows is flexed to exactly the height it is
+        // given, so the rows its text gains at the share are over it at every height and no
+        // height holds. The loop then stops at its bound, the number of items, and the
+        // minimum is the floor plus however many of them there are: five zero-width boxes
+        // more is five rows taller for the same overflow. Stopping where the lines stop
+        // moving was tried and costs the class the minimum is for 248 of 14,612 cells
+        // (`--class column`, 100 seeds) while taking 62 cells off the corpus
+        const heightWith = (extra: number) => {
+          const column = box(
+            { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+            text('a b cc'),
+            box({ height: '1', 'flex-grow': '1', width: '2' }),
+            box({ height: '30', width: '3' }),
+            ...Array.from({ length: extra }, () => box({ height: '30', width: '0' }))
+          );
+          const result = layoutTree(
+            box(
+              { 'flex-direction': 'column' },
+              column,
+              box({ height: '1', 'flex-shrink': '0', width: '9' })
+            ),
+            { height: 4, width: 7 }
+          );
+          return result.children[0]?.box.height;
+        };
+
+        expect(heightWith(5)).toBeGreaterThan(heightWith(0) as number);
+      });
+
       describe('and a column that fits one line at its room has one too (SIG-983)', () => {
         // the same column in a room it fits: six rows are its texts' one line each and the
         // two boxes, so it breaks into nothing at six and a sibling that can give up all of
@@ -1221,5 +1335,71 @@ describe('the lines a wrapping row counts are the ones at the width it is placed
 
     expect(kid?.box).toMatchObject({ height: 2, width: 5 });
     expect(kid?.children.map((child) => child.box.y)).toEqual([0, 0, 1]);
+  });
+});
+
+describe('a wrapping column holds each line to the room it was offered (SIG-979)', () => {
+  // the room is the height measureSubtree() is given, with no parent between it and the
+  // column to limit it first: a parent's own max-height would stand in front of the clamp
+  // and a test of it would pass without it
+
+  it('should be the room where the rows a text gains at its share are more than the room', () => {
+    // a box three tall and a text two rows tall fill a line of five, which is the room, and the
+    // box two tall is a line of its own. Three wide cannot hold both lines, so each is given a
+    // share and the row the text gains brings the line to six, in a room of five
+    const column = box(
+      { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+      box({ height: '3', width: '1' }),
+      text('a b cc'),
+      box({ height: '2', width: '1' })
+    );
+
+    expect(measureSubtree(column, 3, 5)).toMatchObject({ height: 5, width: 4 });
+  });
+
+  it('should hold a line that asks for more than the room to it, and take the sum where the room is more or there is none', () => {
+    const column = () =>
+      box(
+        { 'flex-direction': 'column', 'flex-wrap': 'wrap' },
+        box({ height: '5', width: '3' }),
+        box({ height: '4', width: '2' })
+      );
+
+    expect(measureSubtree(column(), 9, 3)).toMatchObject({ height: 3, width: 5 });
+    expect(measureSubtree(column(), 9, 9)).toMatchObject({ height: 9, width: 3 });
+    expect(measureSubtree(column(), 9)).toMatchObject({ height: 9, width: 3 });
+  });
+});
+
+describe('a percentage height on the measured node resolves against the room (SIG-980)', () => {
+  // the node is the root of the measure, so the room is the only block it has: it is what
+  // layoutTree() resolves the root's own percentage against, and the two answers agree
+
+  const half = (declarations = {}) =>
+    box({ height: '50%', 'flex-direction': 'column', ...declarations }, text('a'), text('b'));
+
+  it('should report the share of the room, as layoutTree() places it', () => {
+    expect(measureSubtree(half(), 10, 10)).toMatchObject({ height: 5, minHeight: 2 });
+    expect(layoutTree(half(), { height: 10, width: 10 }).box.height).toBe(5);
+  });
+
+  it('should round a share the way the placement does', () => {
+    expect(measureSubtree(half(), 10, 5).height).toBe(3);
+    expect(layoutTree(half(), { height: 5, width: 10 }).box.height).toBe(3);
+  });
+
+  it('should add the insets of a content-box node to the share', () => {
+    const padded = () => half({ 'box-sizing': 'content-box', 'padding-top': '1' });
+
+    expect(measureSubtree(padded(), 10, 10).height).toBe(6);
+    expect(layoutTree(padded(), { height: 10, width: 10 }).box.height).toBe(6);
+  });
+
+  it('should be what the content asks for where there is no room to be a share of', () => {
+    expect(measureSubtree(half(), 10)).toMatchObject({ height: 2, minHeight: 2 });
+  });
+
+  it('should be the content where the height is not a percentage', () => {
+    expect(measureSubtree(half({ height: 'auto' }), 10, 10).height).toBe(2);
   });
 });

@@ -154,7 +154,8 @@ export function renderToLines(root: Element, opts: RenderStringOptions): string[
     // review round rather than a test
     const grow = (): void => {
       if (opts.height === undefined && extent.height > height) {
-        height = extent.height;
+        // whole, for the reason `layoutInto()` rounds what it measures: a `raw` measure may be fractional
+        height = Math.ceil(extent.height);
         extent = arrangedExtent(arrange(root, { height, width }, resized));
       }
     };

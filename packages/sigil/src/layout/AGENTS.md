@@ -425,7 +425,7 @@ the entry it belongs to.
   exactly what the placement gives the column where the row stretches the box.
   `Block.availableHeight` is the box's own height where it declares one, the room
   where it does not, and a placement's content height once the box is placed. Where
-  there is no height at all -- `layoutTree()` with none, `measureSubtree()` -- the
+  there is no height at all -- `layoutTree()` with none, `measureSubtree()` given none -- the
   column is one line, which is overflow. A column that fits its room as one line keeps
   what it had, the sum and the SIG-891 minimum, **where its basis is declared**, which
   is what holds a `flex-basis: 0` column open; SIG-900 lowers it where the basis is
@@ -980,7 +980,37 @@ the entry it belongs to.
   workload (17 of 21 rounds, under the 19 needed) and -5 KB for the monitor, and the
   corpus sweep changed the collisions of 4 of 140,000 layouts (2 better by 26 cells, 2
   worse by 6; more change in what they draw), so the fuzzer hardly reaches it and the
-  test is the evidence, as it is for the hold to the room, which only the fuzzer sees.
+  test is the evidence. So is the hold to the room, which only the fuzzer saw until
+  SIG-979: `measureSubtree(node, width, height)` takes the height of the room as a third,
+  optional argument, which is what `MeasureAt.height` is and what `layoutTree()` hands
+  the root, so a test measures a wrapping column against a room with no parent's own
+  `max-height` in front of the clamp. Left out it is `undefined`, as it always was.
+  `a wrapping column holds each line to the room it was offered (SIG-979)` in
+  `test/layout/row-minimum.test.ts` is a text that gains rows beside two boxes, whose line
+  asks five in a room of five, gains a row at its share and reports six without the hold,
+  and it is the only
+  hand-written test that fails with the hold taken off the **grown** total
+  (`Math.min(asked, room) + grown`). Taking the `Math.min` off altogether also fails
+  `should be squeezable to its tallest item, where a single item can shrink to the room` in
+  `test/layout/layout.test.ts`, which pins the hold on what a line asks for, and has done
+  since SIG-895 (as does the new test of a room smaller than the lines): that half was
+  never fuzzer-only.
+
+  **That height is also what a percentage `height` on the measured node is a share of
+  (SIG-980).** `layoutTree()` resolves the root's own `height: 50%` against the height it is
+  given, and the measure read it as `auto` -- 2 from `measureSubtree()` where `layoutTree()` placed
+  5 -- because a node's own percentage is its parent's to resolve, and every child reports its
+  content while `makeItem()` reads the declaration. The root of `measureSubtree()` has no
+  parent and the height it was given is its block, so `roomHeight()` resolves it there, after
+  the measure and for the root alone: a node beneath it is measured as it always was, which is
+  also why no caller of the old two arguments can move. It reports the declaration as a
+  height in cells is reported (border-box, `content-box` adding its insets, rounded the way
+  `resolveLength()` rounds), with `minHeight` at `min(content, declared)`; the limits stay the
+  parent's, so a `max-height` does not clamp it. The content had already wrapped against the
+  share -- `wrapHeight` read it for SIG-895 -- so the number beside it was the only half
+  missing. `a percentage height on the measured node resolves against the room (SIG-980)` in
+  `test/layout/row-minimum.test.ts` holds it against `layoutTree()` on the same node and room.
+
   One limit stays and is not fixed here (the **minimum** height, `minMainTotal`, is SIG-978's,
   below). The share is taken at the room the
   measure was offered, so a parent that places the column at a different width than it
@@ -1050,11 +1080,11 @@ the entry it belongs to.
   of the items' widths against the width, before any line is built, costs no
   allocation, and is a check on widths read before the lines are flexed, so it is not
   exact where an item holds a wrapping column that is wider squeezed. The allocation check after it read +20 KB for the monitor and -7 KB for the
-  stress workload (neither beyond 40 KB). The corpus sweep against `main` with SIG-970 in it, so of this alone:
-  235 of 140,000 layouts differ, 97 better and 138 worse, net 244 cells **more** colliding, and
-  13,312 more cells of leaf are drawn -- the leaf rises because a column kept at its minimum
-  keeps content a squeezed one used to lose. Over both tickets before SIG-970 landed it was
-  507 differing and net 420 fewer; what the collisions come to now is not yet taken apart. Pinned by `and its minimum counts them too (SIG-978)` in
+  stress workload (neither beyond 40 KB). The corpus sweep against `main` with SIG-970 in it, so of this alone,
+  was 235 of 140,000 layouts differing, 97 better and 138 worse, net 244 cells **more**
+  colliding; over both tickets before SIG-970 landed it was 507 differing and net 420 fewer.
+  The collisions were taken apart (below), and the number to quote is the next paragraph's.
+  Pinned by `and its minimum counts them too (SIG-978)` in
   `test/layout/row-minimum.test.ts`, which was sabotaged by returning no minimum (fails the
   first and the third) and by stopping after one round (fails the same two). The rows the
   texts need are summed with their margins, as the placement advances by them (`outerMain()`):
@@ -1068,6 +1098,84 @@ the entry it belongs to.
   two or three it is four tall and not drawn over, by `should let the grown minimum win over a
   max-height on the column`, sabotaged by holding the minimum to the column's own `max-height`
   (fails it alone). That test passes on SIG-978 alone; it is there because nothing pinned it.
+
+  **What SIG-978 comes to against today's `main`, taken apart: one defect fixed, three classes
+  that are not it, and a corpus that cannot tell.** The corpus against `origin/main` (SIG-970,
+  SIG-988 and SIG-975 in it) read 239 differing, 99 better and 140 worse, net **246 cells more**
+  colliding and 13,466 more of leaf, and none of that was in the feature's favor. It was
+  taken apart by shrinking each worse layout to its smallest tree (140 layouts were 46 trees)
+  and by asking, of every cell that was newly shared, which node is the lowest common
+  ancestor of the two leaves on it. **Nearly all of it is SIG-978's wrapped-branch call**:
+  switching that off leaves 3 better and 8 worse, net 10 fewer, so SIG-983 is not in it.
+
+  _The defect._ `squeezedMinimum()` took what a line is **after flexing and sharing** for the
+  rows it needs, and a line flexing could not squeeze to the height is over it whatever the
+  share does: an item with a fractional `flex-shrink` takes back only part of what it is over
+  by, and a declared height with an automatic minimum of one row is thirteen rows flexed to
+  seven. `<text height: 13, flex-shrink: 0.5>` beside a box was ten rows by the second round,
+  for a column whose floor is one -- a minimum that was not the rows any text gained and that
+  was then drawn over what followed, ten tall where two were available. It is
+  `min(flexed, height) + grown` now, which is what the measure's own `mainTotal` does
+  (`min(asked + grown, room)`), except that the hold is on the flexed size alone and not the sum,
+  because a minimum is not held to the room: what flexing left, held to this height, and what
+  the share added to it. It is not what the placement draws any more, which is a line flexed and
+  shared, and a line flexing could not squeeze is drawn over the height at any minimum: the
+  pinned tree is a text eight rows tall in a column of two, where it was twelve in a column of
+  ten, and a fuzz heavy in fractional shrink against the first version is 723 worse of 1,020
+  differing -- a trade against that version and not against `main`, which it equals on this
+  class. Over the corpus it takes 140 worse to 87, net +246 to +143 and the leaf
+  from +13,466 to +4,741; the 26 layouts it stops improving were better by that over-raise.
+  Pinned by `should not count the rows flexing could not take back as rows a text gained`,
+  sabotaged by reading the flexed size unheld (fails it alone: the column is ten tall).
+
+  _What is left, by the lowest common ancestor of each newly shared cell_ (1,112 cells in the
+  87 worse layouts): **57% are the column against what is around it, 25% are inside a
+  wrapping column, 18% are somewhere else a sibling moved to.** The first is **one overflow
+  traded for another, and is not a defect of the number**: the minimum is met, so a parent
+  with too little room squeezes a sibling that may shrink in the column's place, and that
+  sibling's content draws over the next one, where before the deficit fell on the column and its
+  lines drew off the bottom of the screen -- overflow there is over nothing and a measure of
+  cells two leaves share cannot see it. Pinned as a limit by `should draw a text over what
+  follows where the parent squeezes a sibling that may shrink instead`, which goes through
+  SIG-983's gate (a column that fits one line, asked for its texts) and fails when that is off:
+  the class is the same under the wrapped-branch call, and this is the smaller tree. The second is mostly **the minimum width of a column that fits one
+  line**, and it is SIG-978's _through_ the recount: a column that fits is as wide as its
+  longest word at the least, and at that width a text is more rows, so its lines no longer
+  fit the height the raised minimum held them at and break into a width the row took away. Before
+  the minimum was raised its height was one row, which broke it into lines and counted the
+  width they take. One tree is 105 of its 280 cells, as it is the same layout at every size.
+  A fix is a width found the way the height is, which is a search of placements for a number
+  the row asks once per child per frame, and is not taken here; pinned as a limit by `should
+  draw a text over what follows where a row leaves a column that fits one line only its
+  longest word`. The rest is a root a few cells wide, where every layout overflows, and a
+  taller column moves what follows it onto whatever lies there.
+
+  _One more limit, found by review_: the loop climbs one row a round while nothing holds, and
+  stops at its bound, the number of items. What does not hold is a line with an item that grows
+  next to a text that gains rows at its share: flexing fills the line to the height it is
+  given, so the rows are over it at every height, and the answer is the floor plus the item
+  count rather than a number of rows any text needs (five zero-width boxes more is five rows
+  taller, with the same lines every round). About 1% of the layouts of a column fuzz leave the
+  loop at the bound. It predates the change above. Stopping where the lines stop moving was
+  tried and is **not** done: it is 80 worse over the corpus (from 87) and net +81 (from +143)
+  but costs the target class 248 of 14,612 cells (3,292 better, 151 worse, at 100 seeds), so the
+  accidental extra rows are doing work there. Pinned by `should climb to the bound where an item
+  that grows shares a line with a text, which is a limit`.
+
+  _The corpus is the wrong instrument for this change_, and `layout-measure.mjs --class
+  column` is the right one: its trees are the shape the minimum is for, a wrapping column of
+  texts among siblings that can shrink, which the fuzzer draws almost never (160 of 140,000
+  layouts differ). Over 140,000 of those the head against `origin/main` is 6,861 differing,
+  **6,617 better and 244 worse, net 29,062 cells fewer colliding** (53,342 to 24,280, 27 to 1
+  by layout) and 87,882 fewer cells of leaf, which is a column no longer drawing past a
+  screen that cannot show it. Of the worse ones 96% of the new cells are the first class
+  above. It costs time on that class alone, 3.12s to 3.87s, as every wrapping column asked
+  is a packing and a measure of each text. The honest reading of both together: the minimum
+  is the right number and what it buys is a column that is drawn whole, at the price of
+  the overflow landing on a sibling instead of off the end of the screen; the corpus calls
+  that a loss at five of seven sizes and a gain at 0x0 and 80x24, which is not a signal.
+  Allocation, `stress-allocation.mjs` on node 26.14 against `origin/main`: monitor +16 KB,
+  stress +5 KB, neither beyond 60 KB at 9 rounds.
 
   **A column that fits one line at its room is asked too, where a text of its own could be
   narrower (SIG-983).** Two texts of `a b cc` over two boxes of two rows, in a column whose
@@ -1932,6 +2040,48 @@ the entry it belongs to.
   declare a few as floors on a flexible panel (`dashboard`, `git-client`); their suites
   and their recordings are the same before and after.
 
+- **A size is a whole number of cells, `0` or more, and an entry point that is given another
+  refuses it by name (SIG-981).** `measureSubtree()` and `layoutTree()` took any number --
+  `-1`, `NaN`, `Infinity`, `10.5` -- and the arithmetic answered: `NaN` came back as a layout
+  of `NaN`s, a fraction wrapped a text at a width the box would not have, and a negative width
+  was zero with nobody having said so. What each is: **`0` is a size**, a screen no cells wide,
+  which `components/pane.ts` really asks about (`at?.width ?? 0`) and the layout fuzzer draws at
+  `0x0`; **`Infinity` is refused** although the measure happens to answer it, because
+  `no limit` already has a spelling on each axis -- a height left out, and a width that is large
+  -- and a percentage of `Infinity` is a box `Infinity` wide that nothing downstream can place;
+  a fraction and a negative are refused because a cell is not divisible and no room is not
+  negative. The error is a `RangeError` with the code `SIGIL_LAYOUT_SIZE` and a sentence that
+  names the argument -- `availableWidth`, `availableHeight`, `opts.width`, `opts.height` -- and
+  what it was, and `layoutTree()` agrees with `measureSubtree()` because both go through
+  `checkSize()`. A value that is not a number at all, from plain JavaScript, is named by its
+  type and not echoed.
+
+  **It is a coded diagnostic although a function checking its own argument is not one**
+  (`src/signals/AGENTS.md`: `runApp()`'s `quitKey` stays a plain `TypeError`). The ticket asked
+  for the code and this one has what that rule says those lack: a repair guide beyond the
+  sentence, since a size that came out of arithmetic wants rounding and one that meant
+  `no limit` wants the argument left out. It is the first and only layout code; the
+  deep-tree `RangeError` above is a limit and stays plain.
+
+  **The check is at the two entry points and never in the measure.** `checkSize()` is two or
+  three comparisons per call, once per `layoutTree()` and once per `measureSubtree()`, which
+  is a few of each per frame -- `measure()` and `layoutNode()` beneath are handed numbers the
+  engine made from whole ones and are not asked. The two callers that hand it a size that
+  was measured round it up first -- `layoutInto()` in `renderer/layout-pass.ts` and the growth
+  pass of `renderToLines()` -- because the engine does not make every number from whole ones: a
+  `raw` element's `measure` is the app's own and may answer half a row, which the callers passed
+  on unrounded and `layoutTree()` now refuses (found by review). A `NaN` from such a measure
+  reaches the error too, by the caller's name, where it was laid out as `NaN` before; it is the
+  app's bug and now says so. `renderToString()` given a non-finite width or height threw a bare
+  `Invalid array length` before and throws this now, which names `measureSubtree()` or
+  `layoutTree()` rather than the option the caller wrote -- not worse, and not a path worth a
+  second check. Otherwise the pane reads a box's own width and the renderer's backend sizes are the terminal's. Measured with
+  `scripts/layout-measure.mjs --base-ref origin/sig-979-measure-height --seeds 20`, 14,000
+  layouts: 0 differ in any cell, and the time was 1.85 s against 1.88 s (1.8%, which is the
+  noise of one run; the layouts are the fuzzer's and include the `0x0` size).
+  `test/layout/size.test.ts` holds both entry points to each bad value and to `0`, and a
+  site in `test/diagnostics-sites.ts` holds the code to the table and the guide.
+
 - **The flexed cross size _replaces_ what the per-child loop found rather than
   being a floor over it.** `Math.max` of the two was the first spelling and it is
   the wrong one, because the loop answers a different question: it reads each
@@ -2230,7 +2380,7 @@ the entry it belongs to.
 
   **The command.** Build both checkouts, then
   `node packages/sigil/scripts/layout-measure.mjs <base> [<head>] [--seeds N]
-  [--trees N] [--show N] [--fell N] [--size WxH]`. `<head>` is the checkout the script is in where it
+  [--trees N] [--show N] [--fell N] [--size WxH] [--class NAME]`. `<head>` is the checkout the script is in where it
   is left out. `--fell N` is `--show` for the leaf cells: the first N layouts the head
   draws fewer of, cut down, which is the question a fall in `content` raises. Each side is laid out by its own `dist/` over trees generated once, so they differ
   in nothing else: by default the fuzzer's shape and its seven sizes over 200 seeds of 100
@@ -2319,6 +2469,41 @@ the entry it belongs to.
   past a few tens of thousands a side the `content` figure overflows the `Int32Array` it is
   stored in and is wrong: neither is a size a screen has, and a cap would be a number somebody
   chose. A repeated `--size` takes the last, as every option of the script does.
+
+  **A class of tree beside the corpus: `--class column` (SIG-987).** The corpus draws a
+  wrapping column of texts beside a sibling that can shrink in about one tree in twelve
+  (171 of 2,000 by `tree-classes.test.ts`'s own count) and a parent too short for it in
+  hardly any layouts, so SIG-983's change to a wrapping column's minimum moved **5** of the
+  140,000 and an earlier reading of it was mostly one degenerate tree. `--class column`
+  draws `generateColumn()` in `test/layout/random.ts`: one wrapping column of two to five
+  children, mostly texts, among one or two siblings of a size of their own, a third of which
+  are held at it, in a root that is mostly a column. About 47 trees in 100 have the shape,
+  against 8.5 in 100 of the corpus's. Over the same seeds, trees and sizes, **PR #925's
+  head (`e4edaa93`) against SIG-983's (`f3015e01`)** moved 5 corpus layouts (5 of 20,000
+  trees) and **820 of the column class's 140,000 (768 of its 20,000 trees)**: 802 better,
+  18 worse, 3,450 cells fewer and 88 more, net -3,362 collisions, which is the change the
+  corpus could not judge. The sizes carry it unevenly -- 546 better at 13x6 and 229 at 7x4,
+  where a parent is short of a column's height, and none at 0x0, 1x1 or, but for one, at
+  80x24 -- because the class uses the corpus's seven sizes rather than ones of its own, so
+  that `--size` and the `by size` table mean what they do everywhere else.
+
+  **It is an option and not more trees in the corpus, and the corpus is the default.** Both
+  answers to the ticket keep the existing trees identical, and this is the one that does
+  not make the question "which figure is this" harder: a default sweep draws exactly what
+  it drew, so every figure in this file reproduces, and `should draw the corpus class
+  exactly as the fuzzer always has` pins a hash of 400 trees so that a change to
+  `generate()` is made on purpose. The column class's trees are pinned the same way, because the
+  figures above are over them and an edit to `generateColumn()` would make them unreproducible. Mixing the new class into the 140,000 would have moved
+  every one of them and mixed a narrow class into a broad one, where a change that fixes the
+  narrow one reads as a wash across both. The class is therefore **reported separately**:
+  the header ends `, column trees`, where the corpus's header says nothing, so a pasted
+  report says which sweep it is, and the two are not summed. It is a function of its own
+  rather than a second `Options` for `generate()` because its trees are a shape and not a
+  mixture of properties, and `TREE_CLASSES` is the table the script reads, so a third class
+  is one entry. **A change to how a wrapping column is measured is judged by both sweeps**,
+  and a ticket's figures name which: a sweep of the corpus alone is what could not see this
+  one. The class is not in `layout-stress.test.ts`: that suite asserts invariants over
+  trees nobody thought of, and this one is a measuring tool for a thing somebody did.
 
   Run on a sabotaged copy of `dist/` (`space-between` left to put everything at the
   start), 140,000 layouts against this checkout: 200 better and 431 worse overall, and at
