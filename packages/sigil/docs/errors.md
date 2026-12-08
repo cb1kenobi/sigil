@@ -238,9 +238,9 @@ export default 'build'; // refused
 
 A command name or alias was empty, malformed or one a route cannot have.
 
-A command's name and aliases are words typed at a prompt. This is raised for an empty name, for a name string that holds no name, for an alias that holds whitespace, a `,` or a leading `!` or `@`, or is empty, and for a route whose file, directory or package name would be read as one of those: a route is named exactly as the file system names it, with none of a name string's syntax. The key an extension is declared under is held to the same rule, and for the same reason.
+A command's name and aliases are words typed at a prompt. This is raised for an empty name, for a name string that holds no name, for an alias that holds whitespace, a `,` or a leading `!` or `@`, or is empty, and for a route whose file, directory or package name would be read as one of those: a route is named exactly as the file system names it, with none of a name string's syntax. The key an extension is declared under, and each alias in its declaration, is held to the same rule, and for the same reason.
 
-**Fix.** Rename the file or directory, or declare the command with a `name`. To alias or hide a route, use `commands.json` rather than the file name.
+**Fix.** Rename the file or directory, or declare the command with a `name`. For an extension, change the key it is declared under, which is the name it is mounted as. To alias or hide a route, use `commands.json` rather than the file name.
 
 ```js
 commands: { 'build, b': './build.js' } // fine: a name string

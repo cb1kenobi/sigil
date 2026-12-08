@@ -443,11 +443,24 @@ describe('the shape of extensions', () => {
     ['a string', './deploy'],
     ['a number', 42],
     ['null', null],
-  ])('should refuse %s, naming the shape that is', async (_label, value) => {
+    ['a Map', new Map([['deploy', './deploy']])],
+    ['a Date', new Date(0)],
+  ])('should refuse %s, naming the shape that is and the command', async (_label, value) => {
     await expect(root(host(value as never))).rejects.toThrow(
-      /SIGIL_DECLARATION_TYPE.*object keyed by the name each is mounted as/su
+      /SIGIL_DECLARATION_TYPE.*object keyed by the name each is mounted as.*and not (a list|a string|a number|null|an object that is not a plain one), in the ".*" command's extensions/su
     );
   });
+
+  it.each(['x, y', '!x', '@x', 'a b', ''])(
+    'should refuse the alias %j, which is thrown rather than recorded as skipped',
+    async (alias) => {
+      const dir = sigilPackage('bad-alias');
+
+      await expect(root(host({ deploy: { alias: [alias], path: dir } }))).rejects.toThrow(
+        /SIGIL_COMMAND_NAME_INVALID/u
+      );
+    }
+  );
 
   it.each(['deploy, d', '', 'a b', '!deploy', '@deploy', '<deploy>', 'a/b'])(
     'should refuse the key %j, which is taken literally like a route name',
@@ -514,7 +527,7 @@ describe('a broken or colliding extension never breaks the host', () => {
     expect(cmd[Internal].commands.has('deploy')).toBe(false);
   });
 
-  it('should keep the first of two that claim one spelling, in the order the keys were written', async () => {
+  it('should keep the first of two that claim one spelling, in the order the object lists its keys', async () => {
     const first = sigilPackage('twins-a');
     const second = sigilPackage('twins-b');
 

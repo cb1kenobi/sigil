@@ -1,4 +1,4 @@
-import { moduleName, unscoped } from '../parser/command/routes.js';
+import { moduleName, routeNameProblem, unscoped } from '../parser/command/routes.js';
 import type { ExtensionDeclaration, ExtensionKind } from '../types.js';
 import { CLIError } from '../util/cli-error.js';
 import { diagnostic } from '../util/diagnostic.js';
@@ -122,6 +122,17 @@ export function normalizeDeclaration(decl: unknown, where = 'extensions'): Exten
       'SIGIL_DECLARATION_TYPE',
       `Expected an extension's alias to be a list of strings in ${where}`
     );
+  }
+
+  for (const alias of (it.alias ?? []) as string[]) {
+    const problem = routeNameProblem(alias);
+    if (problem !== undefined) {
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMAND_NAME_INVALID',
+        `The extension alias "${escapeControls(alias)}" in ${where} ${problem}. An alias is taken literally, like the name it is for`
+      );
+    }
   }
 
   return it as ExtensionEntry;

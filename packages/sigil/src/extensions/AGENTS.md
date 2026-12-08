@@ -76,7 +76,7 @@ installing is `extensions/install`, whose decisions are in its own file.
   `parse()`, the completion command line and `commandSurface()` all honor it
   without knowing about it, and a mounted extension's own `extensions` mount
   under it. They are registered after the app's own commands, in the order the
-  keys were written. There is **no public `extension()`**: `extensions` is the one
+  object lists its keys. There is **no public `extension()`**: `extensions` is the one
   way to mount, and a declaration placed in `commands` by hand would be a second
   spelling of the same thing without the collision rule, the skip record or the
   cycle guard. `mountExtension()` is the internal function the mount uses.
@@ -218,8 +218,9 @@ the app does not control. The rule is that it can only ever be _absent_.
 - **The app's own commands win a name, and so does the first extension.** Every
   spelling is asked -- the name and each alias -- because a later registration wins
   a shared one and the app's commands, and the extension before it, must not lose
-  theirs. Extensions register in the order their keys were written, which is not the order
-  a directory happens to be read in.
+  theirs. Extensions register in the order the object lists its keys -- the order they were
+  written, except that an integer-like key is always listed first, which is the language's
+  rule and not ours -- and that is not the order a directory happens to be read in.
 - **`help`, `completion` and `schema` are refused as names.** The parser adds them
   to every root _after_ the tree is built and an app that declares one keeps it, so
   an extension called `completion` would have been the app's `completion`. They are

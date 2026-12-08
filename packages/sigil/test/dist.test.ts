@@ -1332,7 +1332,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/typewriter': [416, 212_588],
   element: [229, 117_143],
   'error-handler': [21, 10_554],
-  // SIG-992: the mount path, 26,146 B over thirteen modules -- the manifest reader, the route
+  // SIG-992: the mount path, 24,248 B over twelve modules -- the manifest reader, the route
   // name rules it shares with `routes.ts`, and the installed-record reader. The spawn is a
   // chunk of its own that nothing here imports statically
   extensions: [52, 26_146],

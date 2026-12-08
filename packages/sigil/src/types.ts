@@ -584,8 +584,8 @@ export interface MountedExtension {
 
 /** An extension a command declared and the tree did not get. */
 export interface SkippedExtension {
-  /** The name it would have been mounted under, when it got far enough to have one. */
-  name?: string;
+  /** The name it was mounted under: the key it was declared under. */
+  name: string;
   /** The path as it was declared. */
   path: string;
   /** Why, in a sentence for whoever reads the report. */
@@ -1051,7 +1051,7 @@ export type ExtensionKind = 'executable' | 'node' | 'sigil';
  */
 export type ExtensionDeclaration =
   | string
-  | { alias?: string[]; desc?: string; hidden?: boolean; path: string };
+  | { alias?: string[]; desc?: string; hidden?: boolean; name?: never; path: string };
 
 export interface Schema {
   args?: (string | Argument)[];

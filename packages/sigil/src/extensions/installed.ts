@@ -25,7 +25,8 @@ const { log } = debug('sigil:extensions');
  * be what stops the app that mounts it.
  *
  * @param dir - The directory an installer writes to.
- * @returns A declaration for each record, keyed by mount name, in the order of the names;
+ * @returns A declaration for each record, keyed by mount name, in the order of the names (sorted by code unit, but for a name that is an integer,
+ *   which an object lists first);
  *   `{}` when the directory is not there. It is `extensions` as it stands, so an app
  *   spreads it: `extensions: { ...installedExtensions(dir), greeter: './greeter' }` -- and
  *   an entry written after the spread wins a name it shares.

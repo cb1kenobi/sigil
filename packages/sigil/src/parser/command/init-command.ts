@@ -567,7 +567,9 @@ function cloneDeclaration(decl: Command, parsed: ParsedName, argDecls: Command['
  * the app's own mistake and is thrown like any other -- a list, a value that is not a
  * path, a key that is not a name. The app's own commands win a name, and so does the
  * first of two extensions that claim one spelling (an alias): they are mounted in the
- * order the keys were written, which is not the order a directory happens to be read in.
+ * order the object lists its keys -- the order they were written, but for a key that is an
+ * integer, which an object always lists first -- which is not the order a directory
+ * happens to be read in.
  * A key is unique in an object, so two extensions cannot share a name.
  *
  * Read here and not in `parse()`, beside `commands`, so that everything that builds a
@@ -589,19 +591,27 @@ async function mountExtensions(
   }
 
   const declared = decl.extensions as unknown;
-  if (!declared || typeof declared !== 'object' || Array.isArray(declared)) {
+  const where = `the "${escapeControls(String(decl.name))}" command's extensions`;
+
+  // a plain object only: a Map or a Date is an object too, and has no own keys to mount
+  if (Object.prototype.toString.call(declared) !== '[object Object]') {
+    const seen = Array.isArray(declared)
+      ? 'a list'
+      : declared === null
+        ? 'null'
+        : typeof declared === 'object'
+          ? 'an object that is not a plain one'
+          : `a ${typeof declared}`;
     throw diagnostic(
       TypeError,
       'SIGIL_DECLARATION_TYPE',
-      `Expected extensions to be an object keyed by the name each is mounted as, such as { deploy: './deploy' }, and not ${Array.isArray(declared) ? 'a list' : 'a ' + typeof declared}`
+      `Expected extensions to be an object keyed by the name each is mounted as, such as { deploy: './deploy' }, and not ${seen}, in ${where}`
     );
   }
-
-  const where = `the "${escapeControls(String(decl.name))}" command's extensions`;
   const chain = mountChains.getStore();
   const skipped: SkippedExtension[] = [];
 
-  for (const [mountName, value] of Object.entries(declared)) {
+  for (const [mountName, value] of Object.entries(declared as Record<string, unknown>)) {
     // the key is the app's own statement and is held to what a route's name is: a literal,
     // with no name-string syntax, so `'deploy, d'` is refused rather than read as an alias
     const problem = routeNameProblem(mountName);
