@@ -1046,6 +1046,128 @@ the entry it belongs to.
   the first answer is kept and nothing collides (`should keep the first measure where the
   second packs the lines another way`).
 
+  **The column is asked again where the placement settles it, which is what keeps the lines
+  counted the lines drawn (SIG-982).** The limit above was not the second measure being wrong.
+  `makeItem()` measures at the height the item was offered, and the parent then flexes it to
+  another (a sibling that cannot shrink takes a row): `remeasureLine()` asks the column again
+  at that height, **as placed**, and at the room, not at the wider width the first answer
+  asked for. So the column was placed at what that said, the lines inside it were packed at
+  that width, and the width of the second measure -- twelve where the first said ten -- was
+  one the placement never took. `remeasureLine()` now takes the same second measure as
+  `makeItem()`, at the width its own answer asks for and the height it has, under the same
+  gate: a column the parent does not stretch, where that width is wider than the room and the
+  item declares none. The `align-items` it needs reaches it as an argument from the five
+  callers, which each have the container's style to hand.
+
+  **It is taken only where the width it answers is one it answers again at.** One round is
+  not a fixed point, and the first version of this took the second answer as it came: in a
+  room two wide the pinned tree answers twelve, then twenty, then thirty-two, so there are no
+  lines to count at the wider width and placing it at twelve drew its texts over the box
+  beside them, where the lines it had drew over nothing. A review found it, and a box between
+  the column and its parent at 12 by 9, which had the same cause. So the column is measured
+  at the width the second measure answered and the answer is kept only if it is that width
+  again -- a third measure, and only for an unstretched column wider than its room. The
+  corpus says what it costs: 636 of 140,000 layouts differ with the second answer as it came
+  (371 better, 265 worse, net 774 cells fewer colliding), and 144 with the guard (91 better, 53
+  worse, net 371 fewer), so the guard gives up half the gain and the ratio of layouts better
+  to worse goes from 1.4 to 1.7. What it gives up is where a column's width keeps moving with
+  the room, which is no width the placement can lay it out at and count. `makeItem()`'s own
+  second measure is SIG-970's `widerLayout()` since the merge with `main`, and that one is
+  guarded too (above).
+
+  **Since the merge with SIG-970 the rule is pinned by trees where the first answer is not what
+  the placement lays out, and each of its four parts has a sabotage that fails a test.** For a
+  while after that merge no test pinned it: `widerLayout()` keeps the first answer for the
+  tree this section began with (seven rows, ten wide), so the column is placed at the lines it
+  was first measured in whether or not `remeasureLine()` asks again, and taking the second
+  measure out failed none of the layout tests. The trees that tell the two apart are the ones
+  where the room the column is first measured in is not the room it is placed in: a column of
+  two texts and a box of three, in a room four wide, is answered eleven wide with its texts
+  eight wide and three rows each, the second one row past the column and over the box that
+  follows it, and the second measure answers thirteen with the texts ten wide and two rows.
+  They were found by sweeping that family (the texts, the boxes between them, the alignment,
+  the size of what follows, the room) against a build with the rule out: 77,513 of its
+  1,548,288 combinations differ, every one of them better with the rule, so it is a common
+  shape and the corpus, which draws it rarely, understates it. Pinned by `should count the
+  lines at the width the column is placed at, not the one it first answered` and `should
+  count them in a column of five items too` in `test/layout/row-minimum.test.ts`.
+
+  **The four parts, each sabotaged on its own against the whole of `test/layout`.** Every
+  figure is the layout corpus, 140,000 layouts, with the part out as the base and the merged
+  parent's engine as the head, so "better" is what the part buys.
+
+  - _The second measure, `if (false && ...)`:_ fails the two tests above and nothing else.
+    141 layouts differ, 92 better and 49 worse, **net 317 cells fewer colliding** and 9,579
+    more cells of leaf (318 and 9,602 before `main` moved on).
+  - _The guard, `measured = wider` in place of the `settled` check:_ fails `should not draw a
+    text over what follows`, `should keep the lines it had where the wider width is not one
+    it answers again` and `should be placed as it was measured with a box between it and its
+    parent`. Against the merged parent the corpus calls it a wash and not the gain it was
+    recorded as: 517 differ, 223 better and 294 worse, net 35 cells fewer colliding, and the
+    guard draws 278,081 **fewer** cells of leaf (1.2%). What it buys is those three trees,
+    where a width that keeps moving with the room left texts over a box; what it costs is the
+    columns it keeps at the first answer where taking the second would have been fine. Whether
+    that is the right trade is left for whoever next measures it.
+  - _The stretch check, `!stretchesCross(...)` out:_ fails `should leave a column its parent
+    stretches as it was placed` and nothing else, which is pinned in a room one wide because
+    at nine the guard already rejects the wider width, so the check is not what keeps that
+    tree as it was. The corpus favours taking it out, and the entry below has the figure.
+  - _The minimum read from the answer at the room:_ fails `should be no narrower than its
+    answer at the room where a row squeezes it` and nothing else: a row of this column and a
+    box of two, in a room seven wide, squeezed the column to six where its texts are ten wide
+    and drew the box over it. Only 19 of 140,000 layouts differ with it (10 better, 9 worse,
+    net 38 cells fewer colliding, 768 more cells of leaf), which is why the corpus alone never
+    held it. `minCrossSize` is what a parent that squeezes the column places it no narrower
+    than, and read from the wider answer it dropped to six while the column was placed at ten.
+    The minimum and the width now come from different measures, and the minimum is the larger in 478 of
+    140,000 layouts; clamping it to the width was tried and is a wash (72 differ, net 24 cells
+    worse).
+
+  **The 49 layouts the rule makes worse are 22 trees in four classes, and none is a fault in
+  the lines it counts.** A seed at several sizes is one tree, and a collision the rule adds
+  was classified by where it is: in 28 of the 49 layouts it is a leaf drawn past the edge of
+  its own parent, in 18 it is between leaves that are each inside theirs (14 of those 18
+  carry a percentage width or margin on an item of the column, the class the entry above
+  records), and 2 have no new colliding pair at all while 1 has both kinds. The 28 are one
+  thing: the column is asked again at the width the first answer asked for, accepted because
+  the width it answers at that is the width it answers again, and where a text is a word no
+  longer than itself that width is its unwrapped one. Seed 151, below, shows the mechanism
+  (it is counted among the cells that moved rather than as a leaf past its parent): a column
+  hard-wrapped to a parent one cell wide was three wide and is twelve, centered over a parent
+  narrower than it, and the box inside it is stretched to the new width and covers one more
+  column of the text below. It is the same fixed
+  point the guard accepts for the trees it was written for, so the two are one decision: a
+  rule that takes the wider width where it holds is a rule that places a column past a parent
+  that cannot hold it. No narrower guard separates them: the pinned trees and this one each
+  have a wider width past the parent's own and a fixed point, and differ only in whether the
+  lines drawn there fit, which is the question the rule exists to answer by asking again. So
+  it is a **limit**, recorded here rather than fixed: an unstretched column whose parent is
+  narrower than its unbreakable content is placed at that content's width, and what it
+  overflows onto is the neighbour's. The reduced tree is seed 151 at three wide (12
+  collisions with the rule, 8 without):
+
+  ```
+  column(border)
+    box(order 1) > box > text('a to éte éte')
+    column-reverse(align-items: center, height 8)
+      column-reverse wrap(
+        box(min-width 2), box(height 8), text('xxxxxxxxxxxx'))
+  ```
+
+  The allocation check read no change with the guard (stress -11 KB, 15 of 21 rounds, 19
+  needed; monitor -5 KB, 12 of 21), which adds one measure to the same rare case, an
+  unstretched column wider than its room.
+
+  **A stretched column asked again is a smaller gain than it looked, and is not this rule's.**
+  Taking the stretch check out of `remeasureLine()` and nothing else, over the guarded
+  version, was **151 cells fewer colliding** (124 layouts differ, 87 better and 37 worse) and
+  against the merged parent is **300** (the same 124 differ, 85 better and 39 worse, and 4,889
+  more cells of leaf): the line a stretched column sits in is then as wide as the column asks
+  for. That is a
+  different claim from the one above -- a stretched column is placed at the room, and what it
+  asks for is a line size and not a placement -- so it was left, with its figure, rather than
+  taken in a rule written for the column a parent does not stretch.
+
   **A wrapping column's minimum counts the rows its texts gain too (SIG-978).** The same
   defect on the other number. `minMainTotal` was its least squeezable item, which assumes
   that at that height every other item can go on a line of its own and nothing is lost --
