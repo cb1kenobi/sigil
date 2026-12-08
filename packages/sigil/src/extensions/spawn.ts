@@ -1,7 +1,5 @@
 import { whichSync } from '../which.js';
 import { ExtensionError, type ExtensionInfo } from './manifest.js';
-import { spawn } from 'node:child_process';
-import { constants } from 'node:os';
 
 /**
  * Runs a node or executable extension, with the rest of argv, and becomes its exit.
@@ -32,6 +30,10 @@ import { constants } from 'node:os';
  */
 export async function runProgram(info: ExtensionInfo, args: readonly string[]): Promise<void> {
   const [command, argv] = await invocation(info, args);
+  // imported here and not at the top, because a built app is one file: a static import
+  // would put `node:child_process` into the entry of every app that mounts nothing
+  const { spawn } = await import('node:child_process');
+  const { constants } = await import('node:os');
 
   const child = spawn(command, argv, { stdio: 'inherit' });
 
