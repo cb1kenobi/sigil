@@ -263,7 +263,7 @@ commands: { ship: {}, other: { alias: 'ship' } }; // refused: nothing could reac
 
 A declaration combined properties that contradict each other.
 
-Each of these asks for two things with no right answer to pick between, so it is refused where the schema is built rather than resolved silently: a command with `path` and `run`, `load` and `run`, or `load` and `path`; a command with inline arguments in its name and an `args` list; `readOnly` and `destructive` together; a `subcommandLoaded` replacement that names a `path` or `load`; an option that is a flag with a value type, a counter that takes a value or collects (`multiple`), or a hint ending in `...`.
+Each of these asks for two things with no right answer to pick between, so it is refused where the schema is built rather than resolved silently: a command with `path` and `run`, `load` and `run`, or `load` and `path`; a command with inline arguments in its name and an `args` list; `readOnly` and `destructive` together; a command with `passthrough` and `args`, `options`, `commands` or `format`; a `subcommandLoaded` replacement that names a `path` or `load`; an option that is a flag with a value type, a counter that takes a value or collects (`multiple`), or a hint ending in `...`.
 
 **Fix.** Keep the one the message says you meant. An option never takes several values in one use: use `multiple` for repeated uses and a variadic argument for a list of loose values.
 

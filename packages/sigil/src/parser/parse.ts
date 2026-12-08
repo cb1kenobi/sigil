@@ -339,6 +339,25 @@ function whole(entry: ParsedBase): (string | undefined)[] {
 }
 
 /**
+ * Everything argv has left, taken whole, for a command that claimed it.
+ *
+ * Built the way the `--` branch builds its own entry, for the same reason: what
+ * follows is not argv's to read, so each token goes through as it was typed
+ * rather than as `initArgv()` split `--foo=bar` into a name and a value. It is
+ * read before any of those tokens has been looked at, which is why `--help`,
+ * `--version` and `--quiet` after a passthrough command's name never reach
+ * `detectHelp()`, `detectVersion()` or `detectQuiet()`: none of them is an
+ * `Option` entry on `state.$`.
+ *
+ * @param $ - The parsed entries, as the pass found them.
+ * @param k - Where the pass has read to: the first token after the command's name.
+ * @returns The one entry holding the rest.
+ */
+function claim($: ParsedValue[], k: number): ParsedValue {
+  return { inputs: $.slice(k).flatMap(whole), type: 'Passthrough' };
+}
+
+/**
  * Puts what a walk built back into `state.$`, in place.
  *
  * A walk reads the entries as the pass found them and writes what it resolved
@@ -1142,7 +1161,20 @@ async function parseArgv(state: ParseState): Promise<void> {
             type: 'Command',
           });
 
+          // asked of `loaded`: a placeholder cannot say, and the module behind it
+          // may be the one that claims argv. The tokens are still unread here,
+          // which is what keeps `--help` after the name from being the host's
+          const claims = loaded.passthrough === true;
+          if (claims) {
+            emit(claim($, k));
+            k = $.length;
+          }
+
           await loaded.hooks?.parse?.({ cmd: loaded, ...loaded[Internal] });
+
+          if (claims) {
+            break;
+          }
 
           continue;
         }
@@ -1179,8 +1211,21 @@ async function parseArgv(state: ParseState): Promise<void> {
           // the whole path resolved before any of its hooks fired, so this is a
           // loop over what is already in hand, in the order the segments were
           // typed
+          //
+          // only the last segment can claim argv: a command that does has no
+          // `commands` for a segment after it to have named
+          const claims = topic.at(-1)?.passthrough === true;
+          if (claims) {
+            emit(claim($, k));
+            k = $.length;
+          }
+
           for (const cmd of topic) {
             await cmd.hooks?.parse?.({ cmd, ...cmd[Internal] });
+          }
+
+          if (claims) {
+            break;
           }
 
           continue;
@@ -1382,6 +1427,13 @@ export async function processArgs(state: ParseState): Promise<void> {
 
   let argIdx = 0;
 
+  // a passthrough command that was dispatched as a `default` was never named,
+  // so nothing followed its name: it still gets the array, empty, so its `run()`
+  // need not ask whether it was reached by name. A typed one sets it below
+  if (ctx.passthrough === true) {
+    state.passthrough = [];
+  }
+
   // loop through all parsed args and populate argv
   for (let i = 0; i < state.$.length; i++) {
     const parsed: ParsedBase = state.$[i];
@@ -1444,6 +1496,10 @@ export async function processArgs(state: ParseState): Promise<void> {
       }
 
       append(state._, inputs);
+    } else if (parsedType === 'Passthrough') {
+      // the command's own and nothing of the host's: `state._` holds none of it
+      // and `allowExtraArguments` is not asked
+      state.passthrough = [...(inputs as string[])];
     } else if (parsedType === 'Extra') {
       if (state.settings?.allowExtraArguments) {
         append(state._, inputs);

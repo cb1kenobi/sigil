@@ -184,6 +184,33 @@ export async function initCommand(
     throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', hiddenTypeMessage(decl.name));
   }
 
+  if (decl.passthrough !== undefined && typeof decl.passthrough !== 'boolean') {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected "passthrough" in the "${escapeControls(decl.name)}" command to be a boolean`
+    );
+  }
+
+  // a command that claims the rest of argv never has the parser read any of it,
+  // so an argument, an option, a subcommand or an output format has nothing to
+  // be declared for: each is dead on arrival, and the one that looks live --
+  // an option the command's author expects to be parsed -- would be handed back
+  // as a raw token instead. Refused where the schema is built, the way `path`
+  // beside `run` is, and asked of what a lazily loaded module merged into its
+  // placeholder came to, so a module that adds one is refused when it loads
+  if (decl.passthrough === true) {
+    for (const key of ['args', 'options', 'commands', 'format'] as const) {
+      if (decl[key] !== undefined) {
+        throw diagnostic(
+          Error,
+          'SIGIL_CONTRADICTORY_DECLARATION',
+          `Cannot combine "passthrough" with "${key}" in the "${escapeControls(decl.name)}" command: a passthrough command is handed the rest of argv untouched, so nothing in it is read as ${key === 'args' ? 'an argument' : key === 'options' ? 'an option' : key === 'commands' ? 'a subcommand' : 'a format request'}`
+        );
+      }
+    }
+  }
+
   if (decl.default !== undefined && typeof decl.default !== 'boolean') {
     throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', defaultTypeMessage(decl.name));
   }
