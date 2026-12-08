@@ -1,0 +1,240 @@
+/**
+ * The download kernel: a timed `fetch`, and subresource integrity.
+ *
+ * Two callers read it and it is one definition for both, which is the point of
+ * its being here: the extension installer in this directory, and `sigil
+ * package`'s runtime download in `@ttylabs/cli`, which had it first and
+ * switched to this when the installer needed the same thing (SIG-993). What is
+ * shared is exactly what both do the same way -- ask over https with a
+ * deadline, say what to do about a redirect, read an SRI string, hash bytes.
+ * What each does with the answer is its own and stays in its own package.
+ *
+ * It imports `node:crypto` and nothing else of weight, so the mount path can
+ * keep its promise of loading no fetch and no tar -- see `AGENTS.md` beside this
+ * file for why that is a rule and not a preference.
+ */
+
+import { CLIError } from '../../util/cli-error.js';
+import { escapeControls } from '../../util/escape-controls.js';
+import { createHash } from 'node:crypto';
+
+/**
+ * What to do when the origin answers with a redirect.
+ *
+ * - `error` refuses it. For an origin that serves its files directly, where a
+ *   redirect means something between here and it is answering instead.
+ * - `follow` follows it, and refuses an answer that ended somewhere that is not
+ *   https. For an origin that redirects as a matter of course -- a GitHub
+ *   release URL always does.
+ */
+export type RedirectPolicy = 'error' | 'follow';
+
+/** What {@link timedFetch} is told. */
+export interface TimedFetchOptions {
+  /** Extra request headers. */
+  readonly headers?: Record<string, string>;
+  /** What to do about a redirect. */
+  readonly redirect: RedirectPolicy;
+  /** How long the whole exchange may take, body included, in milliseconds. */
+  readonly timeout: number;
+}
+
+/**
+ * `fetch` over https with a deadline and a redirect policy.
+ *
+ * Https only, and the check is here rather than at each caller because it is
+ * the property the callers share: a runtime or an extension fetched over a
+ * scheme anybody on the path can rewrite is one whose digest is read over the
+ * same channel as its bytes. The deadline is an `AbortSignal` that stays
+ * attached while the body is read, so a connection that stalls half way
+ * through fails the read rather than waiting forever.
+ *
+ * Returns the response without looking at its status: what a 404 means is the
+ * caller's to say, in its own words.
+ *
+ * @param url - What to fetch.
+ * @param options - The deadline, the redirect policy and any headers.
+ * @returns The response, body unread.
+ * @throws A `CLIError` for a URL that is not https, or a `follow` that ended
+ *   somewhere that is not; whatever `fetch` throws for the network.
+ */
+export async function timedFetch(url: string, options: TimedFetchOptions): Promise<Response> {
+  if (!/^https:\/\//i.test(url)) {
+    throw new CLIError(
+      `Refusing to fetch ${escapeControls(url)}: only https URLs are fetched, because what is verified is read over the same connection as what it verifies.`
+    );
+  }
+
+  const response = await fetch(url, {
+    ...(options.headers ? { headers: options.headers } : {}),
+    redirect: options.redirect,
+    signal: AbortSignal.timeout(options.timeout),
+  });
+
+  // the final address, which `fetch` reports after following. A stub that has
+  // none is not asked: nothing was followed
+  if (options.redirect === 'follow' && response.url && !/^https:\/\//i.test(response.url)) {
+    void response.body?.cancel().catch(() => undefined);
+
+    throw new CLIError(
+      `Refusing ${escapeControls(url)}: it redirected to ${escapeControls(response.url)}, which is not https.`
+    );
+  }
+
+  return response;
+}
+
+/**
+ * Reads a body in full, refusing one over a limit.
+ *
+ * Counted as it arrives rather than after, so a server that never stops sending
+ * costs `max` bytes of memory and not the machine's. `Content-Length` is asked
+ * first because most answers state it, and the count is what holds when one
+ * does not -- or lies.
+ *
+ * @param response - The response.
+ * @param max - The most to accept, in bytes.
+ * @param what - What is being read, for the message.
+ * @returns The body.
+ * @throws A `CLIError` when it is larger than `max`.
+ */
+export async function readBody(response: Response, max: number, what: string): Promise<Buffer> {
+  const declared = Number(response.headers?.get('content-length'));
+
+  if (Number.isFinite(declared) && declared > max) {
+    void response.body?.cancel().catch(() => undefined);
+
+    throw tooLarge(what, max);
+  }
+
+  if (!response.body) {
+    const whole = Buffer.from(await response.arrayBuffer());
+
+    if (whole.length > max) {
+      throw tooLarge(what, max);
+    }
+
+    return whole;
+  }
+
+  const chunks: Uint8Array[] = [];
+  let seen = 0;
+
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    seen += chunk.length;
+
+    if (seen > max) {
+      void response.body.cancel().catch(() => undefined);
+
+      throw tooLarge(what, max);
+    }
+
+    chunks.push(chunk);
+  }
+
+  return Buffer.concat(chunks, seen);
+}
+
+function tooLarge(what: string, max: number): CLIError {
+  return new CLIError(
+    `Refusing ${escapeControls(what)}: it is larger than ${Math.round(max / (1024 * 1024))} MiB, which is more than an extension is.`
+  );
+}
+
+/** A hash function an SRI string may name, strongest first. */
+export const INTEGRITY_ALGORITHMS = ['sha512', 'sha384', 'sha256'] as const;
+
+/** One of {@link INTEGRITY_ALGORITHMS}. */
+export type IntegrityAlgorithm = (typeof INTEGRITY_ALGORITHMS)[number];
+
+/** A digest to check bytes against. */
+export interface Integrity {
+  /** The hash function. */
+  readonly algorithm: IntegrityAlgorithm;
+  /** The digest, as lower case hex, whatever the origin spelled it as. */
+  readonly hex: string;
+}
+
+/** How many bytes each algorithm's digest is, which is what makes a truncated one refusable. */
+const DIGEST_BYTES: Record<IntegrityAlgorithm, number> = { sha256: 32, sha384: 48, sha512: 64 };
+
+/**
+ * Reads a subresource-integrity string.
+ *
+ * `algorithm-base64`, whitespace separated, with an option suffix after a `?`
+ * ignored, as the SRI specification reads it. The **strongest** algorithm that
+ * is present and is the right length wins, and of several digests in that one
+ * the first does -- the specification lets any of the strongest match, and what
+ * an npm `dist.integrity` carries is one. `sha1` is not offered by anything
+ * that matters now and is not read: a string that has only that is `undefined`,
+ * so the caller says there is nothing to check against rather than checking
+ * against something forgeable.
+ *
+ * @param text - The SRI string.
+ * @param allowed - The algorithms to accept, when a caller is narrower than the
+ *   specification: `sigil package` has only ever accepted `sha512` from npm.
+ * @returns The digest, or `undefined` when nothing in the string is usable.
+ */
+export function parseIntegrity(
+  text: string,
+  allowed: readonly IntegrityAlgorithm[] = INTEGRITY_ALGORITHMS
+): Integrity | undefined {
+  const found = new Map<IntegrityAlgorithm, string>();
+
+  for (const token of text.split(/\s+/)) {
+    const match = /^(sha512|sha384|sha256)-([A-Za-z0-9+/]+={0,2})(?:\?\S*)?$/.exec(token);
+    const algorithm = match?.[1] as IntegrityAlgorithm | undefined;
+
+    if (!algorithm || !allowed.includes(algorithm) || found.has(algorithm)) {
+      continue;
+    }
+
+    const bytes = Buffer.from(match![2]!, 'base64');
+
+    if (bytes.length === DIGEST_BYTES[algorithm]) {
+      found.set(algorithm, bytes.toString('hex'));
+    }
+  }
+
+  for (const algorithm of INTEGRITY_ALGORITHMS) {
+    const hex = found.get(algorithm);
+
+    if (hex !== undefined) {
+      return { algorithm, hex };
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * The digest of some bytes.
+ *
+ * @param bytes - What to hash.
+ * @param algorithm - With which function.
+ * @returns Lower case hex.
+ */
+export function digestOf(bytes: Uint8Array, algorithm: IntegrityAlgorithm): string {
+  return createHash(algorithm).update(bytes).digest('hex');
+}
+
+/**
+ * Whether some bytes hash to a digest.
+ *
+ * @param bytes - What was received.
+ * @param integrity - What it should be.
+ * @returns Whether it is.
+ */
+export function matches(bytes: Uint8Array, integrity: Integrity): boolean {
+  return digestOf(bytes, integrity.algorithm) === integrity.hex;
+}
+
+/**
+ * Writes a digest as an SRI string, which is how a record keeps one.
+ *
+ * @param integrity - The digest.
+ * @returns `sha512-<base64>`.
+ */
+export function formatIntegrity(integrity: Integrity): string {
+  return `${integrity.algorithm}-${Buffer.from(integrity.hex, 'hex').toString('base64')}`;
+}

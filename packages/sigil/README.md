@@ -67,6 +67,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Building a full-screen app](docs/full-screen-apps.md) — the whole terminal, in JSX and in the `ui` tag
 - [Telemetry](docs/telemetry.md) — usage data from `afterRun` and `beforeError`, asked for first and sent without waiting
 - [Making a CLI agent-friendly](docs/agent-friendly.md) — input schemas, annotations, prompts that never wait, skills, MCP
+- [Letting users install extensions](docs/installing-extensions.md) — `extensionsCommand()`, and what an install checks
 - [The root entry](#the-root-entry) — `main()`, `command()`, `options()`, errors
 - [Declaring options](#declaring-options)
 - [Declaring arguments](#declaring-arguments)
@@ -10238,6 +10239,74 @@ says why: a program can read the Trash only with Full Disk Access, and even then
 Finder keeps where each item came from in records of its own that are not read
 here -- so restoring on macOS is an undo of what `trash()` just moved, which
 needs neither.
+
+### `sigil/extensions/install`
+
+Installs an extension -- another CLI an app mounts as one of its own commands --
+and gives the app the commands to let its users do it.
+
+```js
+import {
+  extensionsCommand,
+  installExtension,
+  linkExtension,
+  uninstallExtension,
+} from '@ttylabs/sigil/extensions/install';
+import { data } from '@ttylabs/sigil/paths';
+
+const dir = data('mycli', 'extensions');
+
+await installExtension('@acme/deploy', { dir }); // from npm, always verified
+await installExtension('@acme/deploy@^1', { dir }); // a version, a tag or a range
+await installExtension('./deploy-1.4.0.tgz', { dir }); // a file, as a path or a file: URL
+await installExtension('https://example.com/deploy.tgz', { dir, integrity: 'sha512-…' });
+await linkExtension('./my-extension', { dir }); // a directory, used where it is
+await uninstallExtension('deploy', { dir });
+
+// `mycli extensions install | uninstall | list | link`, mounted explicitly
+await main({ schema: { commands: { extensions: extensionsCommand({ dir }) } } });
+```
+
+`installExtension(source, { dir, name?, integrity?, force? })` resolves to
+`{ mount, record, dir }`: what it is mounted as, what was written, and where the
+package is. A source is tried in this order: a drive letter or UNC path, then a
+path starting `.`, `/`, `\` or `~`, a `file:` URL, or a name ending in
+`.tgz` (a **directory** is linked in place and a **file** is extracted); an
+`https://` URL, downloaded and extracted, redirects followed; and anything else
+is an npm package name with an optional `@version`, tag or range. A bare `foo`
+is an npm name and never a relative directory -- `./foo` is how one is named.
+Plain `http://` and git sources are refused.
+
+**Verified.** An npm install is checked against the registry's `dist.integrity`
+every time. An https URL is checked when `integrity` is given, and otherwise is
+installed with nothing verified -- the `extensions install` command warns on
+stderr, and the record has no `source.integrity`. The digest is checked before
+the archive is read.
+
+**The archive.** It is read by a tar reader of the package's own, which refuses a
+symbolic link, a hard link, a device, an absolute path, a `..`, a backslash, a
+`:` in a name and a name Windows will not write, **before** anything is written
+to disk. Install scripts are never run, and a package whose `dependencies` are
+not already inside it is refused: bundle them in (`sigil build` does) or ship
+them in its `node_modules`.
+
+**On disk**, under `dir`: `<mount>/extension.json` is the record and
+`<mount>/<version>/` is one complete install. There is no shared index, so two
+installs never write one file. An upgrade extracts beside the old version,
+rewrites the record atomically, then deletes the old version; one that cannot be
+deleted -- Windows, an executable still running -- is swept by the next install of
+that name. The mount name is the package's name with its scope removed, unless
+`name` gives one; a name held by a **different** package is refused unless
+`force` is set, and the same package is an upgrade.
+
+The path that **mounts** what this writes -- `@ttylabs/sigil/extensions` -- never
+imports this one, so an app that only mounts loads no fetch, no tar reader and no
+zlib. The functions load the installer when they are first called.
+
+The download helpers the installer and `sigil package` share are exported with it:
+`timedFetch()` (https only, with a deadline and a redirect policy),
+`parseIntegrity()`, `digestOf()`, `matches()`, `formatIntegrity()` and
+`readBody()`.
 
 ### `sigil/coerce`
 

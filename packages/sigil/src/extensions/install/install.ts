@@ -1,0 +1,433 @@
+/**
+ * Installing, linking and uninstalling: the part of this directory that fetches,
+ * reads a tar and writes to disk.
+ *
+ * Loaded by `index.ts` the first time one of the three is called and never
+ * before, so a program that mounts the commands and never runs one has not read
+ * a byte of any of it.
+ */
+
+import { expand } from '../../paths.js';
+import { CLIError } from '../../util/cli-error.js';
+import { escapeControls } from '../../util/escape-controls.js';
+import {
+  digestOf,
+  formatIntegrity,
+  matches,
+  parseIntegrity,
+  readBody,
+  timedFetch,
+  type Integrity,
+} from './download.js';
+import { extractTo } from './extract.js';
+import { resolvePackage, unreachable } from './npm.js';
+import { assertComplete, kindOf, readManifest, unscoped, type Manifest } from './package.js';
+import { parseSource } from './source.js';
+import {
+  assertMount,
+  freeName,
+  isDirectoryVersion,
+  mountDir,
+  moveInto,
+  PARTIAL_PREFIX,
+  readRecord,
+  recordDir,
+  sweepMount,
+  sweepPartials,
+  writeRecord,
+} from './store.js';
+import { readTar } from './tar.js';
+import type {
+  ExtensionRecord,
+  ExtensionSource,
+  InstallOptions,
+  InstalledExtension,
+} from './types.js';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, type Stats } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+/** How long a tarball has to arrive. Long, because the alternative to waiting is failing an install that was going to work. */
+const DOWNLOAD_TIMEOUT = 120_000;
+
+/** The most of a tarball that is accepted, as it comes over the wire. */
+const DOWNLOAD_MAX = 128 * 1024 * 1024;
+
+/** The `version` a link records when its package has none, so the field is always one. */
+const UNKNOWN = 'unknown';
+
+/**
+ * Installs an extension.
+ *
+ * What `source` is decides what happens, in the order `parseSource()` reads it:
+ * a directory is **linked** in place and a file is extracted as a tarball; an
+ * https URL is downloaded and extracted, verified when `integrity` is given;
+ * anything else is an npm package name, resolved against the registry and
+ * **always** verified against what the registry says it hashes to.
+ *
+ * Nothing in the package is run, and nothing is fetched beyond it: an extension
+ * whose `dependencies` are not already inside it is refused.
+ *
+ * @param source - What to install.
+ * @param options - Where, and under what name.
+ * @returns What is installed.
+ * @throws A `CLIError` for anything that is the caller's to fix.
+ */
+export async function installExtension(
+  source: string,
+  options: InstallOptions
+): Promise<InstalledExtension> {
+  const dir = resolve(options.dir);
+  const parsed = parseSource(source);
+  const given = options.integrity === undefined ? undefined : readGiven(options.integrity);
+
+  if (parsed.kind === 'path') {
+    const at = resolve(parsed.path);
+    const stat = statOrRefuse(at);
+
+    if (stat.isDirectory()) {
+      if (given) {
+        throw new CLIError(
+          `--integrity checks a download, and ${escapeControls(at)} is a directory, which is used where it is.`
+        );
+      }
+
+      return link(at, { dir, force: options.force, name: options.name });
+    }
+
+    return fromTarball(
+      readFileSync(at),
+      { path: at, type: 'file' },
+      { given, options: { ...options, dir } }
+    );
+  }
+
+  if (parsed.kind === 'url') {
+    const bytes = await download(parsed.url);
+
+    return fromTarball(
+      bytes,
+      { type: 'url', url: parsed.url },
+      { given, options: { ...options, dir } }
+    );
+  }
+
+  const resolved = await resolvePackage(parsed.name, parsed.spec);
+
+  // a caller who passed an integrity and gets a package the registry says is
+  // something else has been told something worth stopping for
+  if (given && given.hex !== resolved.integrity.hex) {
+    throw new CLIError(
+      `${escapeControls(parsed.name)}@${resolved.version} does not have the integrity you gave: the registry says ${formatIntegrity(resolved.integrity)}. Nothing was installed.`
+    );
+  }
+
+  return fromTarball(
+    await download(resolved.tarball),
+    { integrity: formatIntegrity(resolved.integrity), spec: parsed.text, type: 'npm' },
+    { given: resolved.integrity, options: { ...options, dir } }
+  );
+}
+
+/**
+ * Uses a directory as an extension, where it is.
+ *
+ * No copy and no symbolic link: the record holds the directory's absolute path
+ * and the mount reads it from there, so an edit in the directory is live, and
+ * removing the extension removes the record and nothing else. For the extension
+ * somebody is writing.
+ *
+ * @param path - The package directory.
+ * @param options - The extensions directory, and a name when the package's is not wanted.
+ * @returns What is linked.
+ * @throws A `CLIError` when the path is not a package directory, or the name is taken.
+ */
+export async function linkExtension(
+  path: string,
+  options: { dir: string; name?: string }
+): Promise<InstalledExtension> {
+  return link(resolve(expand(path)), { dir: resolve(options.dir), name: options.name });
+}
+
+/**
+ * Removes an extension: its record, and then what it installed.
+ *
+ * A linked extension's directory is **never** touched, only the record that
+ * names it. The record goes first, so that the extension is gone as far as
+ * anything that mounts it can tell, and what cannot be removed after that -- on
+ * Windows, a file a running program holds -- is left for the next install under
+ * the name to sweep rather than failing an uninstall that has already done what
+ * was asked.
+ *
+ * @param mount - The name it is mounted under.
+ * @param options - The extensions directory.
+ * @throws A `CLIError` when nothing is installed under the name.
+ */
+export async function uninstallExtension(mount: string, options: { dir: string }): Promise<void> {
+  const dir = resolve(options.dir);
+  const at = mountDir(dir, mount);
+  const record = readRecord(dir, mount);
+
+  // a record that is unusable is still a thing somebody installed and can
+  // remove: the file is what says this directory is the installer's
+  if (record === undefined) {
+    throw new CLIError(`No extension is installed as "${escapeControls(mount)}".`);
+  }
+
+  try {
+    rmSync(join(at, 'extension.json'), { force: true });
+    rmSync(at, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
+  } catch {
+    // swept by the next install under this name
+  }
+}
+
+/** Reads an `--integrity` the caller gave, refusing one this cannot check. */
+function readGiven(text: string): Integrity {
+  const integrity = parseIntegrity(text);
+
+  if (!integrity) {
+    throw new CLIError(
+      `"${escapeControls(text)}" is not an integrity this can check. Give it as sha512-<base64>, sha384-<base64> or sha256-<base64>.`
+    );
+  }
+
+  return integrity;
+}
+
+/** `stat`, or a `CLIError` that says what was asked for. */
+function statOrRefuse(at: string): Stats {
+  try {
+    return statSync(at);
+  } catch (error) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(at)}: ${(error as { code?: string }).code === 'ENOENT' ? 'there is no such file or directory' : escapeControls((error as Error).message)}.`
+    );
+  }
+}
+
+/** Downloads a file, following redirects, which a release URL always has. */
+async function download(url: string): Promise<Buffer> {
+  try {
+    const response = await timedFetch(url, { redirect: 'follow', timeout: DOWNLOAD_TIMEOUT });
+
+    if (!response.ok) {
+      throw new CLIError(`${escapeControls(url)} answered ${response.status}.`);
+    }
+
+    return await readBody(response, DOWNLOAD_MAX, url);
+  } catch (error) {
+    throw unreachable(url, error);
+  }
+}
+
+/** What a tarball install is given. */
+interface Context {
+  /** What the bytes have to hash to, when something said. */
+  readonly given: Integrity | undefined;
+  readonly options: InstallOptions & { readonly dir: string };
+}
+
+/**
+ * Verifies, extracts, checks and commits a tarball.
+ *
+ * In that order and with nothing written to the store until the end: the bytes
+ * are checked before they are parsed, the parse refuses what it refuses before
+ * a file is made, the files go into a scratch directory of their own, and only a
+ * directory that has passed every check is moved under its mount. The record is
+ * the last write, because it is what makes the new version the mounted one.
+ */
+async function fromTarball(
+  bytes: Buffer,
+  origin: Origin,
+  { given, options }: Context
+): Promise<InstalledExtension> {
+  const { dir } = options;
+
+  if (given && !matches(bytes, given)) {
+    throw new CLIError(
+      `Refusing the download: it does not match the ${given.algorithm} digest it was given.\n  expected ${formatIntegrity(given)}\n  got      ${given.algorithm}-${Buffer.from(digestOf(bytes, given.algorithm), 'hex').toString('base64')}\n  Nothing was extracted, and nothing was installed.`
+    );
+  }
+
+  const entries = readTar(bytes);
+
+  mkdirSync(dir, { recursive: true });
+  sweepPartials(dir);
+
+  const staging = mkdtempSync(join(dir, PARTIAL_PREFIX));
+
+  try {
+    extractTo(entries, staging);
+
+    const manifest = readManifest(staging);
+    const kind = kindOf(staging, manifest);
+
+    assertComplete(staging, manifest);
+
+    const name = packageName(manifest, options.name);
+    const mount = assertMount(options.name ?? unscoped(name));
+    const version = versionOf(manifest, bytes);
+    const record: ExtensionRecord = {
+      ...describe(manifest),
+      format: 1,
+      kind,
+      linked: false,
+      name,
+      path: '',
+      source: sourceRecord(origin, given),
+      version,
+    };
+
+    await assertFree(dir, mount, record, options.force);
+
+    const mountPath = mountDir(dir, mount);
+    const path = freeName(mountPath, version);
+
+    moveInto(staging, join(mountPath, path));
+
+    const committed: ExtensionRecord = { ...record, path };
+
+    try {
+      await writeRecord(dir, mount, committed);
+    } catch (error) {
+      // the version directory is not named by anything, so it would be swept
+      // eventually; removed now, because the failure is what the caller is told
+      rmSync(join(mountPath, path), { force: true, recursive: true });
+
+      throw error;
+    }
+
+    sweepMount(dir, mount, committed);
+
+    return { dir: recordDir(dir, mount, committed), mount, record: committed };
+  } finally {
+    rmSync(staging, { force: true, recursive: true });
+  }
+}
+
+/** Where a tarball came from, which is what its record keeps of it. */
+type Origin =
+  | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
+  | { readonly path: string; readonly type: 'file' }
+  | { readonly type: 'url'; readonly url: string };
+
+/** The source a record keeps: the origin, and the digest the bytes were held to when one was. */
+function sourceRecord(origin: Origin, given: Integrity | undefined): ExtensionSource {
+  // an npm origin carries its own, the registry's
+  return origin.type === 'npm'
+    ? origin
+    : { ...origin, ...(given && { integrity: formatIntegrity(given) }) };
+}
+
+/** The package's name, or the one it was given for a manifest that has none. */
+function packageName(manifest: Manifest, given: string | undefined): string {
+  if (typeof manifest.name === 'string' && manifest.name) {
+    return manifest.name;
+  }
+
+  if (given) {
+    return given;
+  }
+
+  throw new CLIError(
+    'The package has no "name" in its package.json, and none was given. Say what to call it with --name.'
+  );
+}
+
+/**
+ * The version a directory is called, and a record says.
+ *
+ * `package.json`'s, when it is one that can name a directory; and a short hash of
+ * the bytes when the package has none -- a tarball somebody packed by hand --
+ * which is the same name for the same bytes, so installing it twice is
+ * recognizably the same install. A version that is there and cannot be a
+ * directory name -- `../x` -- is refused and not repaired.
+ */
+function versionOf(manifest: Manifest, bytes: Buffer): string {
+  const { version } = manifest;
+
+  if (version === undefined) {
+    return `sha256-${digestOf(bytes, 'sha256').slice(0, 12)}`;
+  }
+
+  if (typeof version !== 'string' || !isDirectoryVersion(version)) {
+    throw new CLIError(
+      `The package's version ${escapeControls(JSON.stringify(version))} cannot be used to name a directory. A version is letters, numbers and ". _ + -".`
+    );
+  }
+
+  return version;
+}
+
+/** `desc`, when the package has a description. */
+function describe(manifest: Manifest): { desc?: string } {
+  const { description } = manifest;
+
+  return typeof description === 'string' && description.trim() ? { desc: description.trim() } : {};
+}
+
+/**
+ * Refuses to put a different package where one is installed.
+ *
+ * The same package is an upgrade and needs no `force`. What a mount name is
+ * taken **by** is the record's `name`, because that is what the installer
+ * wrote, and a directory with no record is not taken: nothing says it is anybody's.
+ */
+async function assertFree(
+  dir: string,
+  mount: string,
+  next: ExtensionRecord,
+  force: boolean | undefined
+): Promise<void> {
+  const held = readRecord(dir, mount);
+
+  if (held === undefined || force) {
+    return;
+  }
+
+  // an unusable record is the installer's own file, so it may be replaced
+  if (typeof held === 'string' || held.name === next.name) {
+    return;
+  }
+
+  throw new CLIError(
+    `"${escapeControls(mount)}" is already installed, as ${escapeControls(held.name)}. Remove it first, pass --force to replace it, or give this one another name with --name.`
+  );
+}
+
+/** Links a directory, which `installExtension()` and `linkExtension()` share. */
+async function link(
+  path: string,
+  options: { dir: string; force?: boolean | undefined; name?: string | undefined }
+): Promise<InstalledExtension> {
+  const stat = statOrRefuse(path);
+
+  if (!stat.isDirectory()) {
+    throw new CLIError(
+      `${escapeControls(path)} is a file, and a link is a directory: a package, with a package.json.`
+    );
+  }
+
+  const manifest = readManifest(path);
+  const kind = kindOf(path, manifest);
+  const name = packageName(manifest, options.name);
+  const mount = assertMount(options.name ?? unscoped(name));
+  const record: ExtensionRecord = {
+    ...describe(manifest),
+    format: 1,
+    kind,
+    linked: true,
+    name,
+    path,
+    source: { path, type: 'link' },
+    version: typeof manifest.version === 'string' && manifest.version ? manifest.version : UNKNOWN,
+  };
+
+  mkdirSync(options.dir, { recursive: true });
+  await assertFree(options.dir, mount, record, options.force);
+  mkdirSync(mountDir(options.dir, mount), { recursive: true });
+  await writeRecord(options.dir, mount, record);
+  sweepMount(options.dir, mount, record);
+
+  return { dir: path, mount, record };
+}

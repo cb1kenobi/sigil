@@ -1,0 +1,189 @@
+/**
+ * `extensionsCommand()`: install, uninstall, list and link, as one command.
+ */
+
+import { command } from '../../command.js';
+import { writeOut } from '../../output.js';
+import type { Command } from '../../types.js';
+import { escapeControls } from '../../util/escape-controls.js';
+import type { ExtensionRecord, InstalledExtension } from './types.js';
+
+/** What `list` answers for each extension, and what `--json` says. */
+interface Row {
+  readonly desc?: string;
+  readonly kind: string;
+  readonly linked: boolean;
+  readonly mount: string;
+  readonly package: string;
+  readonly problem?: string;
+  readonly source: string;
+  readonly version: string;
+}
+
+/** The installer, loaded when a command that needs it runs and not before. */
+const installer = (): Promise<typeof import('./install.js')> => import('./install.js');
+
+/** The store, which is light and which `list` reads without the installer. */
+const store = (): Promise<typeof import('./store.js')> => import('./store.js');
+
+/**
+ * The commands that manage the extensions an app mounts.
+ *
+ * Mounted explicitly -- `commands: { extensions: extensionsCommand({ dir }) }` --
+ * because nothing is added to an app automatically, and because where an app
+ * keeps its extensions is the app's to say. The `run`s import the installer
+ * when they run, so an app that mounts this and is never asked to install
+ * anything has not loaded a fetch, a tar reader or zlib.
+ *
+ * @param options - `dir` is the directory the installs go in, which is the same
+ *   one `installedExtensions()` is asked about.
+ * @returns A command with `install`, `uninstall`, `list` and `link` under it.
+ */
+export function extensionsCommand(options: { dir: string }): Command {
+  const { dir } = options;
+
+  return {
+    commands: {
+      install: command({
+        args: [
+          {
+            desc: 'An npm package, an https URL, a .tgz file, or a directory (./ or an absolute path)',
+            name: '<source>',
+          },
+        ],
+        desc: 'Install an extension',
+        options: {
+          '--force': { desc: 'Replace a different extension under the same name', type: 'bool' },
+          '--integrity [sri]': {
+            desc: 'Check the download against this digest, as sha512-<base64>. A URL without one is installed unverified',
+          },
+          '--name [name]': { desc: "What to mount it as, instead of the package's name" },
+        },
+
+        async run({ argv }) {
+          const { installExtension } = await installer();
+          const installed = await installExtension(argv.source, {
+            dir,
+            ...(argv.force ? { force: true } : {}),
+            ...(argv.integrity !== undefined ? { integrity: argv.integrity } : {}),
+            ...(argv.name !== undefined ? { name: argv.name } : {}),
+          });
+
+          // a URL with nothing to check it against is installed, and says so on
+          // the stream that is not the answer. An npm install never gets here
+          if (installed.record.source.type === 'url' && !installed.record.source.integrity) {
+            process.stderr.write(
+              'warning: nothing verified this download. Pass --integrity sha512-<base64> to check it against a digest you trust.\n'
+            );
+          }
+
+          writeOut(`${announce(installed)}\n`);
+        },
+      }),
+
+      link: command({
+        args: [{ desc: 'A package directory, used where it is', name: '<path>' }],
+        desc: 'Use a directory as an extension, in place',
+        options: {
+          '--name [name]': { desc: "What to mount it as, instead of the package's name" },
+        },
+
+        async run({ argv }) {
+          const { linkExtension } = await installer();
+
+          writeOut(
+            `${announce(await linkExtension(argv.path, { dir, ...(argv.name !== undefined ? { name: argv.name } : {}) }))}\n`
+          );
+        },
+      }),
+
+      list: command({
+        desc: 'List the installed extensions',
+        format: true,
+
+        async run({ format }) {
+          const { listMounts } = await store();
+          const rows: Row[] = listMounts(dir).map(({ mount, problem, record }) => ({
+            kind: record?.kind ?? 'unknown',
+            linked: record?.linked ?? false,
+            mount,
+            package: record?.name ?? '',
+            source: record ? where(record) : '',
+            version: record?.version ?? '',
+            ...(record?.desc ? { desc: record.desc } : {}),
+            ...(problem ? { problem } : {}),
+          }));
+
+          // the human form only where nothing asked for data, which is the
+          // question a command asks `state.format` and the rule `main()` gives
+          // every command that opts in: stdout belongs to the serializer once
+          // one is selected
+          if (format === undefined) {
+            writeOut(table(rows));
+          }
+
+          return { extensions: rows };
+        },
+      }),
+
+      uninstall: command({
+        args: [{ desc: 'The name it is mounted under', name: '<mount>' }],
+        desc: 'Remove an installed or linked extension',
+        // spelled out: a command with no `options` infers its `argv` wide, and
+        // `argv.mount` would be `unknown`
+        options: {},
+
+        async run({ argv }) {
+          const { uninstallExtension } = await installer();
+
+          await uninstallExtension(argv.mount, { dir });
+          writeOut(`Removed ${escapeControls(argv.mount)}.\n`);
+        },
+      }),
+    },
+    desc: 'Install, link, list and remove extensions',
+  };
+}
+
+/** The line an install or a link ends with. */
+function announce({ mount, record }: InstalledExtension): string {
+  return `${record.linked ? 'Linked' : 'Installed'} ${escapeControls(mount)} ${escapeControls(record.version)} (${record.kind}) from ${escapeControls(where(record))}`;
+}
+
+/** Where a record's package came from, as one phrase. */
+function where({ source }: ExtensionRecord): string {
+  switch (source.type) {
+    case 'npm':
+      return `npm ${source.spec}`;
+    case 'url':
+      return `${source.url}${source.integrity ? '' : ' (unverified)'}`;
+    case 'file':
+      return source.path;
+    case 'link':
+      return `${source.path} (linked)`;
+  }
+}
+
+/** The rows as aligned columns, and what was skipped under them. */
+function table(rows: readonly Row[]): string {
+  if (rows.length === 0) {
+    return 'No extensions are installed.\n';
+  }
+
+  const head = ['NAME', 'PACKAGE', 'VERSION', 'KIND', 'SOURCE'];
+  const body = rows.map((row) => [row.mount, row.package, row.version, row.kind, row.source]);
+  const all = [head, ...body].map((line) => line.map(escapeControls));
+  const widths = head.map((_, at) => Math.max(...all.map((line) => line[at]!.length)));
+  const lines = all.map((line) =>
+    line
+      .map((cell, at) => cell.padEnd(widths[at]!))
+      .join('  ')
+      .trimEnd()
+  );
+
+  const skipped = rows
+    .filter((row) => row.problem)
+    .map((row) => `  ${escapeControls(row.mount)}: ${escapeControls(row.problem)}`);
+
+  return `${lines.join('\n')}\n${skipped.length ? `\nNot usable:\n${skipped.join('\n')}\n` : ''}`;
+}
