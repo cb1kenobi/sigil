@@ -213,8 +213,56 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `names.ts`, which neither `tar.ts` nor `store.ts` can import from the other:
   the mounted command's static graph holds one and not the other. Not done, and
   not an oversight: `list` pads by `.length` because `width/` would put a
-  Unicode table in the mount path's graph; the recorded URL is stored as given,
-  userinfo included.
+  Unicode table in the mount path's graph. (The recorded URL used to be stored as
+  given, userinfo included; see "A URL's credentials and query" below, SIG-1004.)
+
+### A URL's credentials and query are never kept or shown (SIG-1004)
+
+An address is where a token ends up when somebody pastes one, and an install
+writes it to a record on disk and prints it in the terminal's scrollback. Two
+rules, and they differ on purpose.
+
+- **A URL with userinfo is refused.** `https://user:password@host/x.tgz` and
+  `https://token@host/x.tgz` (and the empty `https://@host/`) throw a `CLIError`
+  from `parseSource()`, before anything is fetched, recorded or printed, and the
+  message does not echo the credential. `hasCredentials()` reads the authority the
+  way a WHATWG parser finds it -- ASCII tab, LF and CR removed first, since the
+  parser does, then after any run of `/` or `\`, up to the next
+  `/`, `\`, `?` or `#` -- so `https:////user@host/` is refused and an `@` in a path
+  or a query is not. Refused rather than stripped: stripping would fetch
+  something other than what was typed, anonymously, and answer `401` about it. There is no way to give
+  a download a credential yet (registry auth and `.npmrc` are a follow-up with
+  the same question), and a signed address does it in the query.
+  A source with a control character or a space at either end is refused, as
+  `trim()` already did, and `hasCredentials()` reads past them as the parser does.
+  One **inside** an https URL is refused with a message that echoes nothing: where
+  one sits, a parser may read a different authority than the text shows. A local
+  path with one in the middle is a path and is printed as one.
+- **A query string is used and never shown.** It is sent to `fetch` as typed,
+  because that is how a signed release URL works, and everywhere the address is
+  **printed or kept** it is `?…`: the install line, `list` and its `--json`, every
+  error (`answered 403`, `Could not reach`, too large, a refused redirect --
+  including the redirect's _target_, which is where a signed address usually is),
+  and every refusal of what was typed in `parseSource()` -- a stray space included --
+  and the engine's own message, which quotes the address it was given. A fragment is `#…` and userinfo `…@`. That is
+  `redactUrl()` in `download.ts`, which is also what `timedFetch()` uses, so
+  `sigil package` gets it for the same messages.
+  What cannot be told from text and is left alone: a password holding a raw `/`
+  (`https://tok/en@host/x` is a host `tok` and a path), which a parser reads the same
+  way, and anything with a space or control character that is **not** an https
+  URL (an `http://` or a git source being refused), which is best effort. A
+  `redactUrl()` over text looks for `scheme://…@` **anywhere** in it, so a quoted or
+  pasted address is covered, and is generous about what userinfo is, where
+  `hasCredentials()` is exact: the first only prints, the second decides.
+- **The record keeps the redacted form, because nothing re-fetches it.** The
+  record's comment says an upgrade starts from `source`, but there is no upgrade
+  command: `installExtension()` takes what it is given, and `list` only prints.
+  So `source.url` is `https://host/x.tgz?…`, which is no longer a URL that can be
+  fetched. When an `upgrade` is written it has to be told the address again, or
+  keep the query in a place that is not a file in the extensions directory;
+  recording it again is the thing this decision exists to prevent. `list` redacts
+  `source.url` when it prints as well, so a record an earlier version wrote, or
+  somebody edited, does not print its token either.
 
 ### The download kernel, shared with `sigil package`
 
