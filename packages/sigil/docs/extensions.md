@@ -431,8 +431,10 @@ An extension that fails while it is loading is not recorded as done, so a later 
 same process tries again -- every process starts afresh anyway -- and the app's own `--help` never imports one, so it works whatever is
 installed.
 
-The one place a broken extension can still reach the host is the shell completion
-script, which walks the tree and imports every sigil extension when it is printed.
+The shell completion script does not import one either: it lists each mounted sigil app by
+name and description, which the declaration and the manifest already say, and offers nothing
+under it, so a broken one cannot break the script and the script does not record what one
+machine happens to have installed.
 
 ## Asking from code
 

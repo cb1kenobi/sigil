@@ -36,6 +36,15 @@
  * here, and a module that throws takes the script with it rather than leaving a
  * gap nobody is told about. A completion script is installed once and forgotten,
  * so a silently incomplete one is the failure that lasts.
+ *
+ * ## ...except a sigil extension, which is listed and not imported (SIG-1002)
+ *
+ * An extension is whatever happens to be installed, and the rule for it is that it
+ * can only ever be absent. Importing one here would bake what one machine has into a
+ * script and would let a broken one take the script with it. So a mounted sigil
+ * extension is listed by name and description, both of which are known from the
+ * declaration and the manifest, and nothing under it is read. A node or executable
+ * extension has no module to import and is walked like any other command.
  */
 
 import { loadCommand } from '../parser/command/load-command.js';
@@ -388,6 +397,25 @@ export async function completionSpec(target: CompletionTarget): Promise<Completi
       }
 
       const { listed, segment, tokens } = offered;
+
+      // a mounted sigil app is the placeholder and nothing more: its name and
+      // description are the declaration's and the manifest's, and what it
+      // declares is not read, so a broken one cannot break the script and what one
+      // machine has installed is not baked into it
+      if (child[Internal].extension?.kind === 'sigil') {
+        if (child.hidden) {
+          continue;
+        }
+
+        subcommands.push({
+          desc: oneLine(child.desc),
+          listed,
+          name: segment,
+          tokens,
+        });
+        await walk(child, [...path, segment], chain);
+        continue;
+      }
 
       const loaded = await loadCommand(child, cmd);
 
