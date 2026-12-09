@@ -280,7 +280,13 @@ handed `state.passthrough`.
   `process.kill()` ends the process whatever listeners it has and `main()` would
   never finish -- the exit code is the whole answer there. Proved from a spawned process in
   `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
-  test runner that died.
+  test runner that died. The Windows half (SIG-1010) cannot be a child killing itself,
+  which is not how a child comes to end by a signal there, and nothing can send the host
+  one either, so `fixtures/signal-host.mjs` emits `SIGTERM` on itself and its own
+  listener forwards it. It asserts the exit code is `128 + n`, there is no signal, and the
+  line after `main()` was written -- a re-raise would have lost that line. It runs on every
+  platform, saying `win32` to `process.platform` where it is not, so the branch is
+  covered by the POSIX jobs too and is the real thing on the Windows ones.
 - **The interpreter is `process.execPath`, unless this is a packaged binary.**
   Inside one `process.execPath` is the app itself, so starting it would run the app
   again -- `compiledHost()` is the question, shared with the update check rather

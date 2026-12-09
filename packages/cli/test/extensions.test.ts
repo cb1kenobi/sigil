@@ -1,6 +1,7 @@
 import { run } from './spawned.ts';
 import { inspectExtension } from '@ttylabs/sigil/extensions';
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -14,6 +15,10 @@ import { describe, expect, it } from 'vitest';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const host = resolve(root, 'demos/extensions/01-host.js');
+const signalHost = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/signal-host.mjs');
+
+/** A program that stays alive for fifteen seconds, which is long enough to be signalled and no longer. */
+const lingers = ['native', '-e', 'setTimeout(() => {}, 15000)'];
 
 describe('an app that mounts extensions', () => {
   it('should tour a sigil app, a Node program and an executable, each answering through the host', async () => {
@@ -70,6 +75,35 @@ describe('an app that mounts extensions', () => {
       expect(code).toBeNull();
     }
   );
+
+  it.skipIf(process.platform === 'win32')(
+    'should re-raise the signal a forwarded one killed the program with',
+    async () => {
+      const { code, signal, stdout } = await run(signalHost, root, lingers);
+
+      expect(signal).toBe('SIGTERM');
+      expect(code).toBeNull();
+      // killed by the re-raise, which is before main() could say anything
+      expect(stdout).toBe('');
+    }
+  );
+
+  // on Windows this is the real thing, and the only place it can be: a signal there is
+  // `TerminateProcess()`, so a test cannot send one and the host signals itself. Elsewhere
+  // the fixture says `win32` to the one function that asks, which reaches the same branch
+  it('should end with 128 + n and not re-raise the signal, on Windows, where that would skip the rest of main()', async () => {
+    const { code, signal, stdout } = await run(
+      signalHost,
+      root,
+      lingers,
+      process.platform === 'win32' ? {} : { SIGIL_TEST_FORCE_WIN32: '1' }
+    );
+
+    // a re-raise is `TerminateProcess()` there, which is an exit code of 1 and no line after main()
+    expect(stdout).toBe('main finished\n');
+    expect(signal).toBeNull();
+    expect(code).toBe(128 + constants.signals.SIGTERM);
+  });
 
   it('should pass bytes through untouched, which a child with the terminal can write and a pipe cannot', async () => {
     const bytes = await new Promise<Buffer>((settle, fail) => {
