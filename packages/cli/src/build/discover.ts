@@ -1449,7 +1449,12 @@ function placeholderRouting(
     }
   }
 
-  const isDefault = unknown('default', 'the built app will not run it when argv names no command');
+  // the module's own `default` is no way round it: the registry reads a
+  // command's `default` when it registers it, before anything is loaded, so
+  // the placeholder is the only declaration that can route (SIG-1032)
+  const defaultConsequence =
+    'a "default" the command\'s own module declares does not route, so the built app will not run it when argv names no command';
+  const isDefault = unknown('default', defaultConsequence);
   if (isDefault) {
     const read = value(isDefault);
     const flag = read ? literalBoolean(read) : undefined;
@@ -1465,7 +1470,7 @@ function placeholderRouting(
     } else {
       diagnostics.push({
         ...locate(parsed, (read ?? isDefault).start),
-        message: `the "${name}" command's "default" is computed rather than a boolean literal, so it cannot be read at build time; ${refusal ?? 'the built app will not run it when argv names no command'}`,
+        message: `the "${name}" command's "default" is computed rather than a boolean literal, so it cannot be read at build time; ${refusal ?? defaultConsequence}`,
         severity: refusal ? 'error' : 'warning',
       });
     }
@@ -1505,8 +1510,10 @@ function placeholderPassthrough(
   nameString: string
 ): boolean | undefined {
   const { name } = commandName(nameString);
+  // the module is bundled and its own `passthrough` applies after the load, so
+  // what is certain is only what happens where it declares none (SIG-1032)
   const consequence =
-    "the built app will parse everything after its name as the host's own arguments";
+    "if the command's own module does not declare it, the built app will parse everything after its name as the host's own arguments";
   const spelled = readSpelled(object, 'passthrough', {
     consequence,
     diagnostics,
