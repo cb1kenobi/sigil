@@ -1,6 +1,6 @@
 import { linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -145,6 +145,15 @@ export default {
 
     const source = await run(join(app, 'dev.mjs'), app, ['greeter', 'hello']);
     const bundled = await run(join(app, 'dist', 'extension-app.mjs'), app, ['greeter', 'hello']);
+
+    // the claim the guide makes: the build leaves the call for node to answer, so it is the
+    // same path from source and built and not one baked in from the machine that built it
+    const chunks = readdirSync(join(app, 'dist', 'chunks')).filter((name) => name.endsWith('.mjs'));
+    expect(
+      chunks.some((name) =>
+        readFileSync(join(app, 'dist', 'chunks', name), 'utf-8').includes('import.meta.resolve(')
+      )
+    ).toBe(true);
 
     expect([source.stdout, bundled.stdout]).toEqual([
       'Hello from greeter\n',

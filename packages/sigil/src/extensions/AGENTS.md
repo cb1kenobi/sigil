@@ -385,9 +385,9 @@ one key of the app's manifest it is about without replacing the manifest. It sho
 ### A relative `extensions` path is resolved when the app runs (SIG-1014)
 
 `commands` is read by `sigil build` and baked, so `commands: './commands'` beside
-`baseDir: import.meta.dirname` works built. `extensions` is not read by the build at all --
-it reads the `sigil` key of an app's own manifest and nothing of what the app mounts -- and
-nothing is copied into `dist/`, where `import.meta.dirname` is `dist/chunks/`. So a relative
+`baseDir: import.meta.dirname` works built. `extensions` was not read by the build at all
+(it read the `sigil` key of an app's own manifest and nothing of what the app mounts, and SIG-1015's
+warning below is the first thing that does) and nothing is copied into `dist/`, where `import.meta.dirname` is `dist/chunks/`. So a relative
 path that works from source is `was not found at .../dist/chunks/...` built, and nothing in
 the replay of a guide can see it, because the replay runs from source. The guide works its
 paths out with `resolve()` against the working directory and was built and run for real to
@@ -432,9 +432,15 @@ loader resolves relative today.
   path fails: a `baseDir: process.cwd()` is a tool that works built, and only
   `import.meta.dirname` and an absolute string are read as a base (below). A sealed `const` that is spread and whose
   nested map is written through a shallow copy (`const b = { ...base }; b.extensions.a = x`) is
-  read as written. A numeric key a quoted one is also spelled as (`{ '1': a, 1: b }`) makes the
-  entry not literal, and `__proto__: value` is not a key. An `export const schema` is read where
-  there is no default export, since the generated entry takes `default ?? schema`.
+  read as written. A numeric key is the string it is spelled as (`1.0` is `'1'`), so `{ '1': a, 1: b }` is one
+  entry and the last spelling wins. `__proto__: value` is not a key and leaves the map
+  `complete: false`, which is conservative: nothing reads an inherited key today, and a reader
+  that trusts `complete` is told there may be more. An `export const schema` or `export { schema }`
+  is read where there is no default export, since the generated entry takes `default ?? schema` --
+  **only in the entry itself** (`namedExport`), because a module a named import was followed into may
+  export `schema` beside the schema the app uses. A numeric key inside a spread operand (`...(on ? { 1: x } : {})`)
+  is not followed, since the shared spread readers compare keys by `propertyKey()`; `['__proto__']`
+  is read as the prototype setter, which errs silent.
 - **The npm-dependency form is the app's line to get right.** `import.meta.resolve()` in the
   schema throws at module load when the dependency is missing or does not export
   `./package.json`, which takes the whole app down, and a packaged binary has no `node_modules`
