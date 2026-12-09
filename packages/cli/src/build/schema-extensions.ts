@@ -56,6 +56,7 @@ import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { readFileSync } from 'node:fs';
+import { dirname, isAbsolute } from 'node:path';
 import type { Expression } from 'oxc-parser';
 
 /** One entry of a schema's `extensions` map. */
@@ -83,6 +84,14 @@ export interface SchemaExtension {
 
 /** What a schema's `extensions` says. */
 export interface SchemaExtensions {
+  /**
+   * The directory a relative path in `extensions` resolves against, when the source
+   * says what it is: `baseDir: import.meta.dirname`, which is the directory the
+   * schema's module is in, or an absolute string. Absent when the schema sets none (a
+   * relative path is then the working directory's, which a build cannot know), and when
+   * what it sets is anything else or may have been replaced by a spread.
+   */
+  readonly baseDir?: string;
   /**
    * `false` when a spread of something that is not a literal, or a key computed by
    * an expression, may add entries that are not listed -- as `...installedExtensions(dir)`
@@ -184,7 +193,49 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
     entries.push(entryOf(parsed, members, member as Property, key, lacks));
   }
 
-  return { complete, entries, file };
+  const baseDir = baseDirIn(parsed, found.object, lacks);
+  return { ...(baseDir !== undefined && { baseDir }), complete, entries, file };
+}
+
+/**
+ * The directory the schema says its relative paths resolve against, when it says so
+ * in a way that can be read.
+ *
+ * `import.meta.dirname` is the directory of the module it is written in, and an
+ * absolute string literal is itself. Anything else -- a call, a name, a relative
+ * string, a `baseDir` a later spread may have replaced -- is not known, and a build
+ * that guessed would resolve a path to a directory the app never meant.
+ *
+ * @param parsed - The module.
+ * @param schema - The schema's object literal.
+ * @param lacks - Whether a name visibly holds no key.
+ * @returns The directory, or `undefined`.
+ */
+function baseDirIn(
+  parsed: ParsedModule,
+  schema: Parameters<typeof flatten>[0],
+  lacks: ReturnType<typeof lacksResolver>
+): string | undefined {
+  const field = fieldOf(flatten(schema, sealedResolver(parsed)), 'baseDir', lacks);
+  if (field.kind !== 'written') {
+    return undefined;
+  }
+
+  const value = unwrapShallow(field.node);
+  if (
+    value.type === 'MemberExpression' &&
+    !value.computed &&
+    value.object.type === 'MetaProperty' &&
+    value.object.meta.name === 'import' &&
+    value.object.property.name === 'meta' &&
+    value.property.type === 'Identifier' &&
+    value.property.name === 'dirname'
+  ) {
+    return dirname(parsed.file);
+  }
+
+  const text = literalString(value);
+  return text !== undefined && isAbsolute(text) ? text : undefined;
 }
 
 /**
