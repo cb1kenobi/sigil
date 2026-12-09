@@ -621,7 +621,12 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   else resolves as it always did, and an extension that did not qualify is not in the scope and
   keeps its own copy. The directory is asked as written **and as the file system resolves it**,
   because the bundler names a module by its real path and a linked extension would otherwise
-  fall outside it (measured: the link case fails without it). Its tests put the extension
+  fall outside it (measured: the link case fails without it).
+  The importer is asked as the bundler spelled it **and** as the file system does as well: all
+  three Windows jobs failed the link case on the first push, with the importer in `real/` and
+  the directory's real path not containing it, which is the spelling of one path (a junction
+  keeps the target as written, `RUNNER~1` for the runner's temp directory, where the kernel says
+  the long form). That is the reading the fix rests on, and only a Windows run can confirm it. Its tests put the extension
   **outside** the host: beside it, `@ttylabs/sigil` is found by walking up to the host's own
   `node_modules` and the plugin is vacuous -- only the link case failed with it removed.
   `BundledExtension.module` is the form imported, `.scope` is set only when it is the shared

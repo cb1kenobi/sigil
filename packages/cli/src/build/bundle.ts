@@ -2005,7 +2005,8 @@ const RUNTIME_IMPORT = new RegExp(`^${escapeRegExp(RUNTIME)}(?:/|$)`);
  * extension that did not qualify for sharing is not in `scopes` and keeps its own copy.
  * The directory is asked both as it was written and as the file system resolves it,
  * because the bundler names a module by its real path and an extension linked from
- * somewhere else is under a symbolic link.
+ * somewhere else is under a symbolic link -- and the importer is asked both ways as well,
+ * since the bundler's spelling of that real path is not always the file system's.
  *
  * @param scopes - The extensions' package directories.
  * @param from - A module of the app's own, which the specifier is resolved from.
@@ -2017,14 +2018,26 @@ function sharedRuntime(scopes: readonly string[], from: string): Plugin {
     return real === dir ? [dir] : [dir, real];
   });
 
+  // the importer as the file system names it, asked once per module: the bundler may spell
+  // a module's path as a link stored it (on Windows a junction keeps the target's 8.3
+  // short name, `RUNNER~1`), which is not the spelling `landsAt()` gives the directory
+  const landed = new Map<string, string>();
+  const within = (importer: string): boolean => {
+    if (roots.some((root) => isInside(root, importer))) {
+      return true;
+    }
+    let real = landed.get(importer);
+    if (real === undefined) {
+      real = landsAt(importer);
+      landed.set(importer, real);
+    }
+    return roots.some((root) => isInside(root, real));
+  };
+
   return {
     name: 'sigil:shared-runtime',
     async resolveId(source, importer, options) {
-      if (
-        importer === undefined ||
-        !RUNTIME_IMPORT.test(source) ||
-        !roots.some((root) => isInside(root, importer))
-      ) {
+      if (importer === undefined || !RUNTIME_IMPORT.test(source) || !within(importer)) {
         return null;
       }
 
