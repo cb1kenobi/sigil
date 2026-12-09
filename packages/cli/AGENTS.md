@@ -850,10 +850,11 @@ makes it testable with a fixture directory and no bundler at all.
   carrying `options`, was refused for a danger it cannot have. A shared array or
   object matters only where the build **read what it held**, since that is the
   only way a mutation through a copy makes a baked value wrong. What is read as a
-  value is the seven keys of a placeholder, `PLACEHOLDER_KEYS` in `literals.ts`,
+  value is the keys of a placeholder, `PLACEHOLDER_KEYS` in `literals.ts` (seven when
+  this was written, eight since `passthrough`, SIG-1003),
   and `commands`, which is walked into; `options`, `args`, `examples`, `hooks`,
   `run` and custom data are named by `warnUnbaked()` and never looked inside, so
-  `holdsReadObject()` in `bindings.ts` asks only the eight. That the list is
+  `holdsReadObject()` in `bindings.ts` asks only those and `commands`. That the list is
   complete was checked rather than assumed, by reading every consumer of a
   resolved list -- the seven placeholder reads, `factsOf()`'s `desc` and `hidden`,
   `unroutable()`, `warnUnbaked()` and the nested read, which are the only callers

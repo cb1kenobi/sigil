@@ -1773,11 +1773,12 @@ const NAME_UNREADABLE =
  *
  * What is carried is exactly what `readCommand()` reads: `desc` and `hidden`
  * (the lift), `alias`, `default` and `name` (routing), `path` and `load` (the
- * module), and `commands` when it is an object literal.
+ * module), `passthrough` (whether it claims argv, SIG-1003), and `commands` when it is
+ * an object literal.
  *
  * Properties only, of what the literal spells (`flatten()`). A spread or a
  * computed key that is not a literal can carry anything, and is reported here for nothing -- the reads above report it only for the `desc`,
- * `hidden`, `alias`, `default`, `name`, `path`, `load` and `commands` it may carry, the
+ * `hidden`, `alias`, `default`, `passthrough`, `name`, `path`, `load` and `commands` it may carry, the
  * `name`, `path` and `load` as errors.
  *
  * @param object - The command literal.
