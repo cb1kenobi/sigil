@@ -1,6 +1,7 @@
 import { resolveHelp } from '../../src/help/index.js';
 import main from '../../src/index.js';
 import { initOption } from '../../src/parser/option/init-option.js';
+import { OptionRegistry } from '../../src/parser/option/option-registry.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
 import { tempDir } from '../temp.js';
@@ -27,6 +28,7 @@ const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 export const PARSER_CLASSES: Record<string, ErrorConstructor> = {
   SIGIL_COMMANDS_MANIFEST_INVALID: TypeError,
   SIGIL_DECLARATION_TYPE: TypeError,
+  SIGIL_FOREIGN_INTERNAL: TypeError,
   SIGIL_OPTION_FORMAT_INVALID: TypeError,
   SIGIL_OUTPUT_FORMAT_INVALID: TypeError,
   SIGIL_OUTPUT_LOSSY: TypeError,
@@ -108,6 +110,11 @@ export async function parserSites(): Promise<Record<string, { code?: string; err
   );
   raised.SIGIL_DEFAULT_INVALID = await thrown(
     built({ options: { '--n <n>': { default: 'eight', type: 'int' } } })
+  );
+  // what another copy's `initOption()` hands back: parser state under *its* `Internal`,
+  // which is a different symbol with the same description
+  raised.SIGIL_FOREIGN_INTERNAL = await thrown(() =>
+    new OptionRegistry().add({ name: 'region', [Symbol('sigil.internal')]: {} } as never)
   );
   raised.SIGIL_HELP_HOOK_RECURSION = await thrown(async () => {
     const state = await parse({

@@ -120,7 +120,17 @@ export interface HelpRequest {
   via: 'command' | 'empty' | 'option';
 }
 
-export const Internal: unique symbol = Symbol();
+/**
+ * The key a built command, option or argument keeps its parser state under.
+ *
+ * Described rather than anonymous so that a **foreign** one can be told from any
+ * other symbol: an extension is built against its own copy of this package, and its
+ * copy's `Internal` is a different symbol with this description. A registry that is
+ * handed an object carrying one refuses it by name rather than failing on a missing
+ * property -- see `foreignInternal()` and "Two runtime copies" in
+ * `src/extensions/AGENTS.md`.
+ */
+export const Internal: unique symbol = Symbol('sigil.internal');
 
 /**
  * The key `parse()` stashes its in-flight `ParseState` under on any error it
@@ -329,6 +339,12 @@ export interface Command<
   desc?: string | DescThunk;
   examples?: CommandExample | CommandExample[];
   /**
+   * Other programs to mount under this command, each one a subcommand under
+   * its key. See {@link Schema.extensions}: this is how an extension mounts
+   * another, since a mounted schema's own `extensions` is read the same way.
+   */
+  extensions?: Record<string, ExtensionDeclaration>;
+  /**
    * Which output formats this command can present its return value in, which is
    * how it opts into `--format` and the `--json` sugar.
    *
@@ -478,6 +494,13 @@ export interface InternalCommandBase extends InternalBase {
   builtIn?: boolean;
   commands: CommandRegistry;
   /**
+   * What mounted this command, when it is an extension: its kind and where it is.
+   * `undefined` for every command the app declared. The marker a surface walk skips by
+   * default, a scoped `formats` lookup reads, and `loadCommand()` carries from the
+   * placeholder to the command it builds. See `src/extensions/AGENTS.md`.
+   */
+  extension?: MountedExtension;
+  /**
    * The directory this command discovers its subcommands in, walked one level
    * by `loadCommand()`. Set only for a command that *is* a directory, which is
    * a different thing from `baseDir`: that one says what a declaration's
@@ -539,6 +562,34 @@ export interface InternalCommandBase extends InternalBase {
    * spellings. A second marker there would be a guard that cannot fire.
    */
   needsNoValues?: boolean;
+  /**
+   * The extensions this command declared that were **not** mounted, and why: kept so
+   * that something can report them later, since mounting never fails the app.
+   * `undefined` where none was skipped.
+   */
+  skippedExtensions?: SkippedExtension[];
+  /**
+   * The extensions this command is inside, as real paths, outermost first: what a mount
+   * under it is asked before it is made, so that a cycle is refused wherever it closes.
+   */
+  mountChain?: readonly string[];
+}
+
+/** What marks a command as a mounted extension. */
+export interface MountedExtension {
+  kind: ExtensionKind;
+  /** The package directory, or the file, as resolved when it was mounted. */
+  path: string;
+}
+
+/** An extension a command declared and the tree did not get. */
+export interface SkippedExtension {
+  /** The name it was mounted under: the key it was declared under. */
+  name: string;
+  /** The path as it was declared. */
+  path: string;
+  /** Why, in a sentence for whoever reads the report. */
+  reason: string;
 }
 
 /**
@@ -977,6 +1028,31 @@ export interface SerializedError {
  */
 export type TopicSeparator = ' ' | ':';
 
+/**
+ * What a mounted extension is, decided from what is on disk.
+ *
+ * `sigil`: a package whose `package.json` has `"sigil": { "extension": "<module>" }`,
+ * mounted in-process. `node`: a package `bin` or a bare file ending in `.js`, `.mjs`,
+ * `.cjs`, `.ts`, `.mts` or `.cts`, spawned as `node <file>`. `executable`: anything else,
+ * spawned directly.
+ */
+export type ExtensionKind = 'executable' | 'node' | 'sigil';
+
+/**
+ * One value of `Schema.extensions`: a path to a package directory or to a file, or an
+ * object with the path and what to say about the mount.
+ *
+ * It does not name the mount: **the key it is declared under does**, always. That is
+ * the opposite of `commands`, where a key over a package registers the package's own
+ * name -- the name of a mount is the host's, and a package that renames itself must not
+ * move a command of somebody else's app. A sigil extension's own `name` is its program
+ * name and never renames the mount either. `desc`, `alias` and `hidden` mean what they
+ * do on a command, and `desc` falls back to the manifest's `description`.
+ */
+export type ExtensionDeclaration =
+  | string
+  | { alias?: string[]; desc?: string; hidden?: boolean; name?: never; path: string };
+
 export interface Schema {
   args?: (string | Argument)[];
   /**
@@ -1037,6 +1113,39 @@ export interface Schema {
    * a property the types name. See {@link DescThunk}.
    */
   desc?: string | DescThunk;
+  /**
+   * Other programs to mount as commands of this one, keyed by the name each is mounted
+   * under. A map and only a map: the key names the mount, so a list has nothing to say.
+   *
+   * An extension is a separate program that the app lists and does not contain:
+   * `mycli deploy ...` runs the `deploy` extension, whose commands live in the
+   * extension. What it is is decided from what is on disk, and never by importing
+   * it -- see {@link ExtensionDeclaration} and `@ttylabs/sigil/extensions`. A
+   * sigil app is mounted in-process, a Node program and a native executable are
+   * spawned with the rest of argv, verbatim.
+   *
+   * ```js
+   * export default {
+   *   name: 'mycli',
+   *   extensions: {
+   *     deploy: './node_modules/@acme/deploy',
+   *     lint: { path: './tools/lint.js', desc: 'Lint it' },
+   *   },
+   * };
+   * ```
+   *
+   * Where the paths come from is the app's business, and sigil never goes looking:
+   * a config file, an environment variable, or `installedExtensions()` over the
+   * directory an installer writes to -- `{ ...installedExtensions(dir), deploy: './deploy' }`.
+   * Mounting reads a manifest and nothing more; a
+   * sigil extension is imported when argv names it. A relative path is relative to
+   * `baseDir`, as `commands` is.
+   *
+   * An extension that cannot be mounted -- unreadable, or taking the name of one of
+   * the app's own commands -- is skipped rather than breaking the app. See
+   * `src/extensions/AGENTS.md`.
+   */
+  extensions?: Record<string, ExtensionDeclaration>;
   /**
    * Whether to add a `completion` command, which prints a shell completion
    * script for this app. On unless set to `false`; an app that declares its

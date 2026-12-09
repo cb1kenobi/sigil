@@ -1,5 +1,7 @@
 import debug from '../../debug/index.js';
+import { mountChains } from '../../extensions/extension.js';
 import { Command, Internal, InternalCommand } from '../../types.js';
+import { isCLIError } from '../../util/cli-error.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
@@ -67,7 +69,7 @@ function loaderMessage(e: unknown, path?: string): string {
  */
 async function fetchModule(
   cmd: InternalCommand
-): Promise<{ def: unknown; entryFile?: string } | undefined> {
+): Promise<{ baseDir?: string; def: unknown; entryFile?: string } | undefined> {
   const internal = cmd[Internal];
 
   if (internal.load) {
@@ -77,6 +79,13 @@ async function fetchModule(
     try {
       mod = await internal.load();
     } catch (e: unknown) {
+      // an extension's loader answers for itself: it runs because argv named the
+      // extension, so what failed is told to the person who typed it, in the words of
+      // a `CLIError` that names it -- wrapped in a crash it would be a stack
+      if (internal.extension && isCLIError(e)) {
+        throw e;
+      }
+
       throw diagnostic(
         Error,
         'SIGIL_COMMAND_MODULE_UNUSABLE',
@@ -96,7 +105,18 @@ async function fetchModule(
     // is already asking for a file that is not there, and resolving it from
     // the working directory -- which is wherever the user was standing -- is
     // the answer a schema written inline already gets
-    return { def };
+    //
+    // unless the module says where it is. A loaded declaration that is a schema carries
+    // `baseDir` as a schema does -- "the directory this schema's relative paths resolve
+    // against" -- and an extension's loader is what fills it in, since the file it
+    // imported is one only the loader knows. Read here and for a `load` alone: a module
+    // read from a `path` has a file to be relative to and keeps it
+    const baseDir =
+      def && typeof def === 'object' && typeof (def as Command).baseDir === 'string'
+        ? ((def as Command).baseDir as string)
+        : undefined;
+
+    return { baseDir, def };
   }
 
   if (internal.path) {
@@ -219,7 +239,20 @@ async function announceLoaded(
  * @returns The loaded command, which is a different object from `cmd` whenever
  *   a module was merged into it.
  */
-export async function loadCommand(
+export function loadCommand(
+  cmd: InternalCommand,
+  parent?: InternalCommand
+): Promise<InternalCommand> {
+  // everything a load builds -- the routes of a directory, the module's own commands,
+  // what they mount -- is inside the extensions the command was built inside
+  const chain = cmd[Internal].mountChain;
+
+  return chain && mountChains.getStore() !== chain
+    ? mountChains.run(chain, () => loadInChain(cmd, parent))
+    : loadInChain(cmd, parent);
+}
+
+async function loadInChain(
   cmd: InternalCommand,
   parent?: InternalCommand
 ): Promise<InternalCommand> {
@@ -240,7 +273,7 @@ export async function loadCommand(
   const fetched = await fetchModule(cmd);
 
   if (fetched) {
-    const { def, entryFile } = fetched;
+    const { baseDir, def, entryFile } = fetched;
     const source = entryFile ?? `the "${cmd.name}" command's loader`;
 
     // `typeof null` is `'object'` and so is an array, so a bare `typeof` check
@@ -283,16 +316,34 @@ export async function loadCommand(
           : (decl.commands ?? Object.fromEntries(internal.commands));
     } else if (decl.commands === undefined && internal.commands.size) {
       merged.commands = Object.fromEntries(internal.commands);
+    } else if (decl.commands !== undefined) {
+      // the module declares subcommands of its own and the placeholder's are dropped, which
+      // is the rule -- except the ones an `extensions` mounted: the placeholder's `extensions`
+      // is not read again (its paths are relative to the file that declared it), so they are
+      // the only copy of that declaration. They go first, so a command of the module's own
+      // that shares a spelling is registered after them and keeps it
+      const mounted = [...internal.commands]
+        .map(([, sub]) => sub)
+        .filter((sub) => sub[Internal].extension);
+      if (mounted.length) {
+        const own = decl.commands;
+        merged.commands = Array.isArray(own)
+          ? [...mounted, ...own]
+          : typeof own === 'string'
+            ? [...mounted, own]
+            : { ...Object.fromEntries(mounted.map((sub) => [sub.name, sub])), ...own };
+      }
     }
 
-    // every other key but `path` and `load`: those are how this module was
+    // every other key but `path`, `load` and `extensions`: those are how this module was
     // found rather than something the command it declares still needs, and
     // either one carried across would be read a second time -- a `path`
     // against this module rather than against the file that declared the
-    // placeholder, which is a different directory, and a `load` as a module to
-    // fetch all over again
+    // placeholder, which is a different directory, a `load` as a module to
+    // fetch all over again, and `extensions` as mounts that are already in the
+    // placeholder's registry, resolved against the wrong directory
     for (const [key, value] of Object.entries(cmd)) {
-      if (key !== 'path' && key !== 'load' && merged[key] === undefined) {
+      if (key !== 'path' && key !== 'load' && key !== 'extensions' && merged[key] === undefined) {
         merged[key] = value;
       }
     }
@@ -324,7 +375,20 @@ export async function loadCommand(
     // every path still left in `merged` is the module's own, so the module is
     // what they are relative to -- which is also the base a hook of the
     // module's reads off the command it is handed
-    const loaded = await initCommand(merged, entryFile, undefined, internal.aliases);
+    const loaded = await initCommand(merged, entryFile, baseDir, internal.aliases);
+
+    // what mounted it is not something its module can say, and is what a surface walk,
+    // a scoped `formats` lookup and a help screen ask of the command that loaded
+    loaded[Internal].extension = internal.extension;
+
+    // and what the placeholder left out: its `extensions` is not read a second time, so its
+    // record of the ones it skipped is the only one
+    if (internal.skippedExtensions) {
+      loaded[Internal].skippedExtensions = [
+        ...internal.skippedExtensions,
+        ...(loaded[Internal].skippedExtensions ?? []),
+      ];
+    }
 
     // ...and the same goes for the help label, **whether or not the module
     // renamed the command**. The label is what a listing publishes, and a
