@@ -372,9 +372,12 @@ the entry it belongs to.
   cluster holds a character that draws (a letter, a jamo, a symbol), and marked
   when the cluster is it alone, it with other such characters, or it with marks
   and spaces. Measured, not assumed: `e` U+034F is one cluster, U+034F `a` is
-  two, and U+1100 U+1160 U+11A8 and U+115F U+1161 U+11A8 are each one, so a
-  syllable keeps its fillers and a name that begins with a combining grapheme
-  joiner does not. It runs before the pattern pass and on the original text
+  two, and U+1100 U+1160 U+11A8 and U+115F U+1161 U+11A8 are each one. The first
+  is two columns and keeps its filler vowel; the second is **zero** columns under
+  `stringWidth()` (the lead filler is default-ignorable and the vowel and tail add
+  nothing to it), so a cluster is also marked when its width is 0, and the
+  replacement takes the column (Grok, round 1). A name that begins with a combining grapheme
+  joiner is marked too. It runs before the pattern pass and on the original text
   because the `�` that pass writes is itself a symbol and would read as a base.
   The test that asks for a cluster is skipped for a string with none of the
   three, so plain text builds no segmenter. The limit is that this is as good as

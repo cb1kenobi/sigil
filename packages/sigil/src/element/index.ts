@@ -1818,12 +1818,13 @@ const BASE = /[^\p{M}\p{Cc}\p{Cf}\p{Cn}\p{Cs}\p{Z}\u034F\u115F\u1160\u3164\uFFA0
 
 /**
  * Marks each clustered character that is alone in its grapheme cluster, or in
- * one with nothing that draws.
+ * one with nothing that draws: no base, or a width of no columns.
  *
  * Asked of the cluster rather than of the neighbouring code points because the
  * cluster is what the width code and the terminal read, so U+034F after a letter,
- * U+1100 U+1160 U+11A8 and U+115F U+1161 U+11A8 are left and U+034F before one is not, nor is a filler
- * between two spaces. It runs before the pattern pass, on the original text, so that the
+ * U+1100 U+1160 U+11A8 are left and U+034F before one is not, nor is a filler
+ * between two spaces, nor U+115F U+1161 U+11A8, which the width code measures as no
+ * column at all. It runs before the pattern pass, on the original text, so that the
  * replacement that pass writes is never taken for a base.
  *
  * @param text - The text.
@@ -1837,7 +1838,7 @@ function markClustered(text: string, keep: string): string {
   let result = '';
   for (const cluster of graphemes(text)) {
     result +=
-      CLUSTERED.test(cluster) && !BASE.test(cluster)
+      CLUSTERED.test(cluster) && (!BASE.test(cluster) || stringWidth(cluster) === 0)
         ? cluster.replace(/[\u034F\u115F\u1160]/g, (char) =>
             keep.includes(char) ? char : '\uFFFD'
           )
