@@ -117,7 +117,7 @@ The warning is a warning because a package often lists a script for a part the
 extension never loads. If it does not load, the extension has to bundle that
 dependency, or avoid it.
 
-A `.npmrc`, `.pnpmfile.cjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
+A `.npmrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
 `pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,
 not yours. A link to a directory outside the package, in `node_modules` -- `file:../x`, or a
 workspace -- is refused, since the installed copy is moved and the link would not

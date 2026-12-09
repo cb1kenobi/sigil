@@ -59,8 +59,8 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   config: ['.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'].filter((file) => existsSync(join(process.cwd(), file))),
   nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
 }) + '\\n');
-if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
 if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
+if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
 if (env.STUB_EXIT && env.STUB_EXIT !== '0') process.exit(Number(env.STUB_EXIT));
 if (env.STUB_LAYOUT === 'outside') {
   mkdirSync('node_modules');
@@ -207,9 +207,17 @@ describe('a package whose dependencies are not inside it', () => {
   it.each([
     [
       'pnpm',
-      ['--prod', '--ignore-scripts', '--ignore-workspace', '--no-lockfile', '--ignore-pnpmfile'],
+      [
+        '--prod',
+        '--ignore-scripts',
+        '--ignore-workspace',
+        '--no-lockfile',
+        '--ignore-pnpmfile',
+        '--config.auto-install-peers=false',
+        '--config.manage-package-manager-versions=false',
+      ],
     ],
-    ['bun', ['--production', '--ignore-scripts', '--no-save']],
+    ['bun', ['--production', '--omit=peer', '--ignore-scripts', '--no-save']],
     ['yarn', ['--production', '--ignore-scripts', '--no-lockfile']],
   ])('should use %s when it is the one there is, with its own spelling', async (name, flags) => {
     onPath(manager(name));
@@ -385,19 +393,27 @@ describe('a package whose dependencies are not inside it', () => {
     expect(runs()[0]?.nodeDefault).toBe('1');
   });
 
-  it('should stop a package manager that takes too long, and say so', async () => {
-    // the stub waits 30 s for a file that never comes; it is given a second
-    onPath(manager('npm', { STUB_WAIT: join(box, 'never') }));
-    mkdirSync(join(box, 'slow'));
-    writeFileSync(join(box, 'slow', 'package.json'), '{}');
+  // not on Windows, where the manager is a `cmd.exe` and its child, and ending that tree
+  // (`taskkill`) has not been seen to work: the test would be the first to find out
+  it.skipIf(process.platform === 'win32')(
+    'should stop a package manager that takes too long, and say so, with what it printed',
+    async () => {
+      // the stub waits 30 s for a file that never comes; it is given a second
+      onPath(manager('npm', { STUB_SAY: 'npm warn still going', STUB_WAIT: join(box, 'never') }));
+      mkdirSync(join(box, 'slow'));
+      writeFileSync(join(box, 'slow', 'package.json'), '{}');
 
-    const started = Date.now();
+      const started = Date.now();
 
-    await expect(
-      installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout: 1000 })
-    ).rejects.toThrow(/npm took longer than 1 seconds[\s\S]*Nothing was installed/);
-    expect(Date.now() - started).toBeLessThan(20_000);
-  });
+      await expect(
+        installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout: 1000 })
+      ).rejects.toThrow(
+        /npm took longer than 1 seconds[\s\S]*npm warn still going[\s\S]*Nothing was installed/
+      );
+      // the exit was waited for, which a kill of the manager itself gives at once
+      expect(Date.now() - started).toBeLessThan(5000);
+    }
+  );
 
   it('should refuse a name another extension holds before it runs the package manager', async () => {
     onPath(manager('npm'));

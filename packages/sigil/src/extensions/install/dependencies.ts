@@ -260,14 +260,21 @@ async function run(
         stopped = true;
         // through a shell the child is `cmd.exe` and the manager is its child, which
         // a kill of the first leaves running: Windows ends the tree
+        // by its full path, since a bare name is looked for in the working directory and
+        // `PATH`; and only then is the `cmd.exe` itself killed, because taskkill finds the
+        // tree through it
         if (shell && child.pid !== undefined) {
-          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
-            stdio: 'ignore',
-            windowsHide: true,
-          }).once('error', () => {});
+          spawn(
+            join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
+            ['/pid', String(child.pid), '/T', '/F'],
+            { stdio: 'ignore', windowsHide: true }
+          )
+            .once('error', () => child.kill())
+            .once('close', () => child.kill());
+        } else {
+          child.kill();
         }
 
-        child.kill();
         // `close` waits for the pipes, and a child that outlived the manager holds
         // them: what must not happen is the staging directory being removed while
         // something is still writing to it, so this waits for the exit, and only
@@ -372,15 +379,9 @@ function assertInstalled(dir: string, name: string, manager: string): void {
  */
 function assertContained(dir: string): void {
   const root = realpathSync(dir);
-  let seen = 0;
-
   const walk = (modules: string): void => {
     for (const entry of safeEntries(modules)) {
       const at = join(modules, entry.name);
-
-      if (++seen > SCANNED_MAX) {
-        return;
-      }
 
       if (entry.isSymbolicLink()) {
         let end: string | undefined;

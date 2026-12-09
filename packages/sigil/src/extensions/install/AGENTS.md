@@ -301,7 +301,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   beside an extension that peers on it -- measured: `--omit=peer` does **not** do
   this, npm 11 still resolves them), and for pnpm `--ignore-workspace`, because the
   extensions directory may sit inside a workspace and the install would go to its
-  root, and `--ignore-pnpmfile` and `manage-package-manager-versions=false`, because
+  root, and `--ignore-pnpmfile` and `manage-package-manager-versions=false`, and for bun
+  `--omit=peer` (accepted by bun 1.4.4; that it omits peers was not measured offline), because
   a `.pnpmfile.cjs` is code pnpm runs on install whatever `--ignore-scripts` says
   (found in review, by running it) and a `packageManager` field would have pnpm
   fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
@@ -348,7 +349,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   there and not where. A link that stays inside -- all of pnpm's layout -- is fine,
   so what is asked is where it ends (`realpath`), and a link to nothing is the
   same answer. The names `dependencies` lists are asked first, for the clearer
-  message; then the whole tree is read once without following a link, because a
+  message; then the whole tree is read once, with no limit on its size, without following a link, because a
   manager links more than that (found in review): an `optionalDependencies` entry
   written `file:/x`, an `overrides` entry, and npm's own `workspaces` linking a
   directory a `../*` pattern matches. A `file:` **tarball** is copied
@@ -371,7 +372,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   the child is `cmd.exe` and the manager its child; not verified there), with what it
   had printed, **and waited for** before the install says so,
   because the scratch directory is removed next and must not be written to (it is
-  given up on 10 s after the stop if a grandchild holds its pipes). One that cannot
+  given up on 10 s after the stop if a grandchild holds its pipes, and then that
+  grandchild is left running: a process group would end it, and is not done; the
+  message still says "was stopped"). One that cannot
   be started says why. The mount is also asked once, unlocked, before the manager runs, so
   a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
