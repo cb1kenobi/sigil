@@ -275,8 +275,10 @@ describe('what is left a mount made when the app runs', () => {
   });
 
   it('should escape what it quotes: the key and the path are the app source', () => {
+    // fully qualified on every platform, or a Windows build leaves it a run-time mount
+    const path = join(resolve('no'), 'where\u001b[2J');
     const { diagnostics } = appOf(
-      () => 'export default { extensions: { "a\\u001b[31mb": "/no\\u001b[2Jwhere" } };'
+      () => `export default { extensions: { "a\\u001b[31mb": ${lit(path)} } };`
     );
 
     expect(diagnostics).toHaveLength(1);

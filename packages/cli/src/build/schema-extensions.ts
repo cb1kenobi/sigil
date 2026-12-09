@@ -441,13 +441,7 @@ export function checkRelativeExtensions(
   const diagnostics: Diagnostic[] = [];
   for (const entry of found.entries) {
     const path = typeof entry.value === 'string' ? entry.value : entry.value?.path;
-    // a path rooted with no drive (Windows) is the base's drive's, which is no more known
-    const relative = path !== undefined && isRelativeExtensionPath(path);
-    if (
-      path === undefined ||
-      !(relative || (isAbsolute(path) && !isFullyQualified(path))) ||
-      settled.has(entry.key)
-    ) {
+    if (path === undefined || !isRelativeExtensionPath(path) || settled.has(entry.key)) {
       continue;
     }
 
@@ -456,7 +450,7 @@ export function checkRelativeExtensions(
       file: found.file,
       line: entry.line,
       message:
-        `the "${escapeControls(entry.key)}" extension is the ${relative ? 'relative path' : 'path with no drive'} ` +
+        `the "${escapeControls(entry.key)}" extension is the relative path ` +
         `"${escapeControls(path)}", which is resolved when the app runs -- against ` +
         '`baseDir`, or the working directory when there is none -- and sigil build copies ' +
         'nothing into dist/. With `baseDir: import.meta.dirname` the directory it is resolved ' +
