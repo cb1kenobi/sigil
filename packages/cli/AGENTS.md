@@ -43,6 +43,16 @@ makes it testable with a fixture directory and no bundler at all.
     the `--out` it was given, which is only known after the first report, so it is
     written and counted by `reportMore()`). A warning because the build is right
     about what it wrote and the author may publish from somewhere it is copied to.
+  - **A mountable app's `description` is checked too, and a scaffold writes it.** A
+    host lists a mounted extension in its help without importing it, so the line
+    comes from its declaration's `desc`, else the manifest's `description`; the
+    schema's own `desc` counts only once the module has loaded. `sigil new` wrote
+    `"description": ""` beside `desc: 'What <name> does'`, so a default scaffold
+    mounted with a blank line. Both now come from `appDesc()` in the scaffold, one
+    source rather than two literals, and `checkExtension()` warns -- never fails,
+    never rewrites -- when the key is there and the `description` is missing, not a
+    string or blank. Silent without the key: an app that does not ask to be mounted
+    owes no host a description.
   - **The file is always `extension.mjs`**, not named after the executable: the key
     says where to find it and a name that followed `--name` would make the key depend
     on it. Which is also why `--name extension` is refused -- the executable would be

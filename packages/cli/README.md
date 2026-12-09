@@ -72,6 +72,10 @@ are built together, so the commands and the runtime are one set of chunks.
   `sigil build` warn when it names a file the build does not write -- the build's
   output directory, `dist` unless `sigil.json` or `--out` says otherwise, plus
   `extension.mjs` -- or is not a path at all.
+- **A mountable app needs a `description` in `package.json`.** A host lists an
+  extension in its help without importing it, so its line comes from the host's own
+  declaration or from that field; `sigil check` and `sigil build` warn when it is
+  missing or blank. `sigil new` writes the same text there as in the schema's `desc`.
 - **ES modules only.** `sigil package` ignores the key: extensions stay outside
   packaged binaries.
 - **An executable of your own cannot be mounted.** `--bin` bundles a file that

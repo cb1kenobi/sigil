@@ -353,6 +353,22 @@ export function nameProblem(name: string): string | undefined {
   return undefined;
 }
 
+/**
+ * What a new app says it does, in both places that say so.
+ *
+ * The schema's `desc` and the manifest's `description` are one sentence, from
+ * here, because a host lists a mounted extension by the manifest's without
+ * importing it -- the schema's counts only once the module has loaded -- so an
+ * app whose manifest said `""` showed a blank line in its host's help (SIG-994).
+ * `name` is validated to hold nothing a string literal needs escaped.
+ *
+ * @param name - The app's name.
+ * @returns The text, for the author to replace.
+ */
+export function appDesc(name: string): string {
+  return `What ${name} does`;
+}
+
 /** The extension the app's modules take. */
 function ext(language: Language): string {
   return language === 'ts' ? 'ts' : 'js';
@@ -415,7 +431,7 @@ function manifest(opts: ScaffoldOptions): string {
     {
       bin: { [name]: `./dist/${name}.mjs` },
       dependencies: { '@ttylabs/sigil': version },
-      description: '',
+      description: appDesc(name),
       devDependencies: sorted(devDependencies),
       engines: { node: '>=22.19.0' },
       name,
@@ -535,7 +551,7 @@ function entry(opts: ScaffoldOptions): string {
     return `${header(name)}
 export default {
   name: '${name}',
-  desc: 'What ${name} does',
+  desc: '${appDesc(name)}',
 ${opensApp}};
 `;
   }
@@ -544,7 +560,7 @@ ${opensApp}};
     return `${header(name)}
 export default {
   name: '${name}',
-  desc: 'What ${name} does',
+  desc: '${appDesc(name)}',
   args: [{ name: '[who]', desc: 'Who to greet' }],
   options: {
     '-v, --verbose': { desc: 'Say more', type: 'bool' },
@@ -560,7 +576,7 @@ export default {
   return `${header(name)}
 export default {
   name: '${name}',
-  desc: 'What ${name} does',
+  desc: '${appDesc(name)}',
   options: {
     '-v, --verbose': { desc: 'Say more', type: 'bool' },
   },

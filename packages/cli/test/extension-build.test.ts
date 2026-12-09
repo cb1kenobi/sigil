@@ -3,7 +3,7 @@ import { discoverApp } from '../src/build/discover.ts';
 import { EXTENSION_FILE } from '../src/build/extension.ts';
 import { generateBin, generateExtension } from '../src/build/generate.ts';
 import { resolveCommandTree } from '../src/build/tree.ts';
-import { nameProblem, scaffold, type ScaffoldOptions } from '../src/scaffold/index.ts';
+import { appDesc, nameProblem, scaffold, type ScaffoldOptions } from '../src/scaffold/index.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
@@ -241,6 +241,76 @@ describe('the sigil key naming a file the build does not produce', () => {
   });
 });
 
+describe('a mountable app with no description', () => {
+  /** A copy whose manifest says `description` is `value`, or has none for `undefined`. */
+  function appWith(value: unknown, key = true): string {
+    const app = linkedFixture(fixture, 'sigil-extension-description-');
+    editManifest(app, (json) => {
+      if (value === undefined) {
+        delete json.description;
+      } else {
+        json.description = value;
+      }
+      if (!key) {
+        delete json.sigil;
+      }
+    });
+    return app;
+  }
+
+  it.each([[undefined], [''], ['   '], [42]])(
+    'should be a warning from check, saying why a host needs it: %j',
+    async (value) => {
+      const ran = await run(cli, appWith(value), ['check']);
+
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toContain('package.json: warning:');
+      expect(ran.stderr).toContain(
+        '"description" in package.json is missing, empty or not a string'
+      );
+      expect(ran.stderr).toContain('without importing the module');
+      expect(ran.stderr).toContain('1 warning');
+    }
+  );
+
+  it('should be a warning from build, which still writes the module and the manifest as it was', async () => {
+    const app = appWith('');
+    const before = readFileSync(join(app, 'package.json'), 'utf-8');
+    const ran = await run(cli, app, ['build', '--quiet']);
+
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stderr).toContain('"description" in package.json is missing, empty or not a string');
+    expect(existsSync(join(app, 'dist', 'extension.mjs'))).toBe(true);
+    expect(readFileSync(join(app, 'package.json'), 'utf-8')).toBe(before);
+  }, 60_000);
+
+  it('should be said beside a key that is wrong, not instead of it', async () => {
+    const app = appWith(undefined);
+    editManifest(app, (json) => {
+      json.sigil = { extension: './dist/ext.mjs' };
+    });
+    const ran = await run(cli, app, ['check']);
+
+    expect(ran.stderr).toContain('names ./dist/ext.mjs');
+    expect(ran.stderr).toContain('"description" in package.json is missing');
+    expect(ran.stderr).toContain('2 warnings');
+  });
+
+  it('should stay silent for an app that does not ask to be mounted', async () => {
+    const ran = await run(cli, appWith(undefined, false), ['check']);
+
+    expect(ran.stderr).not.toContain('warning');
+    expect(ran.code).toBe(0);
+  });
+
+  it('should stay silent when it has one', async () => {
+    const ran = await run(cli, appWith('Does a thing'), ['check']);
+
+    expect(ran.stderr).not.toContain('warning');
+    expect(ran.code).toBe(0);
+  });
+});
+
 describe('what a mountable build refuses', () => {
   it('should refuse an executable of the app’s own, which calls main() itself', async () => {
     const app = linkedFixture(fixture, 'sigil-extension-bin-');
@@ -386,6 +456,27 @@ describe('sigil new', () => {
 
     // the whole path, not the file name: `sigil build` writes into `dist` unless told otherwise
     expect(key).toBe(`./dist/${EXTENSION_FILE}`);
+  });
+
+  it.each(variants)(
+    'should describe the app in the manifest as the schema does, so a host has a line to list: $layout, $language',
+    ({ language, layout }) => {
+      const files = scaffold({ ...OPTIONS, language, layout });
+      const entry = files.find((f) => f.path === `src/index.${language}`)!.contents;
+      const schemaDesc = /^ {2}desc: '(.*)',$/m.exec(entry)?.[1];
+
+      expect(schemaDesc).toBe(appDesc('ext'));
+      expect(manifest({ language, layout }).description).toBe(schemaDesc);
+    }
+  );
+
+  it('should describe a full-screen app in the manifest as its schema does', () => {
+    for (const syntax of ['jsx', 'ui'] as const) {
+      const files = scaffold({ ...OPTIONS, syntax, tui: { at: 'root' } });
+      const entry = files.find((f) => f.path === 'src/index.ts')!.contents;
+
+      expect(/^ {2}desc: '(.*)',$/m.exec(entry)?.[1]).toBe(manifest().description);
+    }
   });
 
   it('should say what the key does, and how to opt out, in the readme', () => {

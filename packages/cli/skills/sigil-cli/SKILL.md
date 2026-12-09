@@ -141,8 +141,10 @@ These are the runtime's routing rules (its skill explains them); this is what
   them in `settings` on the schema.
 - **Warning:** a `"sigil": { "extension": ... }` key in `package.json` that is
   not a path, or that names a file other than `extension.mjs` in the build's
-  output directory (`./dist/extension.mjs` by default). The build checks the key
-  and never rewrites the manifest: change the key.
+  output directory (`./dist/extension.mjs` by default), or an app with that key
+  and no `description` in `package.json` (a host lists a mounted extension by it
+  without importing the module). The build checks and never rewrites the
+  manifest: change the key, or add the description.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 

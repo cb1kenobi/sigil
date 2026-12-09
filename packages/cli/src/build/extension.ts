@@ -55,18 +55,31 @@ export function wantsExtension(app: DiscoveredApp): boolean {
  * @returns Nothing for an app that does not ask to be mounted.
  */
 export function checkExtension(app: DiscoveredApp, out: string): Diagnostic[] {
-  const { extension, path } = app.manifest;
+  const { description, extension, path } = app.manifest;
   if (extension === undefined) {
     return [];
   }
 
   const file = (message: string): Diagnostic => ({ file: path, message, severity: 'warning' });
 
+  // a host lists a mounted extension by this, and it cannot import the module to
+  // ask for the schema's `desc` -- that is what mounting lazily is for -- so an
+  // extension with none is a blank line in its host's help
+  const blank =
+    typeof description === 'string' && description.trim() !== ''
+      ? []
+      : [
+          file(
+            'the "description" in package.json is missing, empty or not a string, and a host lists a mounted extension by it without importing the module, so its help would show none. Say what the app does in "description"'
+          ),
+        ];
+
   if (typeof extension !== 'string' || extension === '') {
     return [
       file(
         'the "sigil.extension" key must be the path of the module a host mounts, such as "./dist/extension.mjs"'
       ),
+      ...blank,
     ];
   }
 
@@ -75,7 +88,7 @@ export function checkExtension(app: DiscoveredApp, out: string): Diagnostic[] {
   // `c:\app` is `C:\App` where the file system is case-insensitive
   const produced = resolve(out, EXTENSION_FILE);
   if (relative(produced, resolve(app.root, extension)) === '') {
-    return [];
+    return blank;
   }
 
   const rel = relative(app.root, produced);
@@ -92,5 +105,6 @@ export function checkExtension(app: DiscoveredApp, out: string): Diagnostic[] {
     file(
       `the "sigil.extension" key names ${escapeControls(named)}, which sigil build does not produce: it writes the extension to ${escapeControls(where)}. Change the key to name that file`
     ),
+    ...blank,
   ];
 }
