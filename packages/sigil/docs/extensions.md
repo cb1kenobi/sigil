@@ -370,7 +370,7 @@ needed:
 ```console
 $ npm run build
 ...
-my-cli (src/index.ts): 1 command into dist/my-cli.mjs and dist/extension.mjs
+my-cli (src/index.ts): 1 command into dist/my-cli.mjs, dist/extension.mjs and dist/extension.shared.mjs
 ```
 
 What the module exports is the same plain object the app's schema always was: a
