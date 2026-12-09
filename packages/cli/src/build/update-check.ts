@@ -21,8 +21,8 @@ import { quote } from '../template/emit.ts';
 import { importBindings, importCall, type ImportBindings } from './bindings.ts';
 import type { Diagnostic } from './diagnostic.ts';
 import {
+  fieldOf,
   flatten,
-  lastReplacing,
   literalBoolean,
   literalString,
   literalType,
@@ -33,7 +33,6 @@ import {
   stringList,
   unwrapShallow,
   type Member,
-  type Property,
 } from './literals.ts';
 import { locate, parseModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
@@ -601,41 +600,6 @@ export function updateCheckVerdict(
       handCalledCheckWarning(config, bundle.importsCheck, schema),
     ].filter((note): note is string => note !== undefined),
   };
-}
-
-/** What a source read of one checker field came to. */
-type Field =
-  /** The checker does not spell it, and nothing may carry it. */
-  | { readonly kind: 'absent' }
-  /** Spelled, and the source is the value's. */
-  | { readonly kind: 'written'; readonly node: Expression }
-  /** A spread, a computed key or an accessor may say what it is. */
-  | { readonly kind: 'unknown' };
-
-/**
- * What an object literal says about one key, as the object it evaluates to would.
- *
- * The same question `lastReplacing()` answers for the module lift: the spelling
- * that runs is the last one, so a spread or computed key after it may have
- * replaced it.
- */
-function fieldOf(members: readonly Member[], key: string): Field {
-  const spelled = members.findLastIndex(
-    (member) => member.type !== 'SpreadElement' && propertyKey(member) === key
-  );
-
-  if (lastReplacing(members, key) > spelled) {
-    return { kind: 'unknown' };
-  }
-
-  if (spelled === -1) {
-    return { kind: 'absent' };
-  }
-
-  const property = members[spelled] as Property;
-  return property.kind === 'init' && !property.method
-    ? { kind: 'written', node: property.value as Expression }
-    : { kind: 'unknown' };
 }
 
 /** A URL and a path `checkedChecker()` accepts, for the field the source does not settle. */

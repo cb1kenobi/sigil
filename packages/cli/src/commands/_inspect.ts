@@ -27,6 +27,7 @@ import {
   checkExtension,
   checkCatalogs,
   checkMainSettings,
+  checkRelativeExtensions,
   checkSchemaUpdateCheck,
   compileTemplates,
   DiagnosticError,
@@ -164,6 +165,10 @@ export function inspect(options: InspectOptions): Inspection {
   // a `settings` passed to the app's own `main()` is lost in the built app, which
   // calls `main({ schema })` itself -- so say so, where the app has not moved it
   diagnostics.push(...checkMainSettings(app));
+
+  // a relative path in the schema's `extensions` works from source and is not found
+  // next to the built app, which copies nothing into dist/
+  diagnostics.push(...checkRelativeExtensions(app));
 
   // a checker the update check will refuse when the app runs, which `check()`
   // reports only under `DEBUG`: the toolchain is where an author is looking

@@ -431,11 +431,68 @@ one key of the app's manifest it is about without replacing the manifest. It sho
 ### A relative `extensions` path is resolved when the app runs (SIG-1014)
 
 `commands` is read by `sigil build` and baked, so `commands: './commands'` beside
-`baseDir: import.meta.dirname` works built. `extensions` is not read by the build at all --
-it reads the `sigil` key of an app's own manifest and nothing of what the app mounts -- and
-nothing is copied into `dist/`, where `import.meta.dirname` is `dist/chunks/`. So a relative
+`baseDir: import.meta.dirname` works built. `extensions` was not read by the build at all
+(it read the `sigil` key of an app's own manifest and nothing of what the app mounts, and SIG-1015's
+warning below is the first thing that does) and nothing is copied into `dist/`, where `import.meta.dirname` is `dist/chunks/`. So a relative
 path that works from source is `was not found at .../dist/chunks/...` built, and nothing in
 the replay of a guide can see it, because the replay runs from source. The guide works its
 paths out with `resolve()` against the working directory and was built and run for real to
-say so. A warning from `check` and `build` for a relative path in `extensions` would need the
-build to read that map statically, as it reads `commands`: not a small change, and not made.
+say so.
+
+**SIG-1015 made the warning.** `sigil check`, `sigil build` and `sigil package` read the schema's
+`extensions` statically, in `packages/cli/src/build/schema-extensions.ts`, and warn about an
+entry -- a string, or the `path` of an object -- that is **unambiguously relative**: it starts
+with `./` or `../` (or `.\` and `..\`), or is exactly `.` or `..`. That is the one place the
+rule is written (`isRelativeExtensionPath()`), and it is deliberately narrower than what the
+loader resolves relative today.
+
+- **A bare word is left alone.** `'extensions/shout.mjs'` is a relative path under the loader's
+  current rule and a package name under SIG-999's, which is being written in parallel. A warning
+  that has to be right under both says nothing about the spelling they disagree on, and a
+  warning that told an author to fix a package name would be one nobody could act on.
+- **Never on a computed value.** A call, a name, a template with a substitution, a member -- and
+  an entry that a later spread may have replaced, which is what `{ shout: './x',
+  ...installedExtensions(dir) }` is -- are reported as computed and not warned about: writing one
+  is saying you meant it. The same goes for a schema that is not a literal, one wrapped in a call,
+  and a `const` schema named anywhere but its declaration and the default export
+  (`schema.extensions = ...` is a different answer).
+- **A warning, not an error**, because a tool that is run beside its extensions is right to use a
+  relative path, and nothing here knows how the app is deployed. It is a warning for every command
+  that inspects the app, `package` included -- a packaged binary resolves it against the working
+  directory just as badly.
+- **The reader is its own module**, and is what a build that bundles a literal extension asks (SIG-1012):
+  `readSchemaExtensions(app)` and `extensionsIn(parsed)` return, per entry, the `key`, whether it is
+  `literal`, its `value` (the string, or `{ path }`) and its position, and whether the map is
+  `complete` -- `false` when a spread or a computed key may add entries it cannot list. `undefined`
+  means no `extensions` or no readable schema; `{ complete: false, entries: [] }` means there is
+  one and it is not a literal map. `fieldOf()` is the one definition of what a literal says about a
+  key, shared with the update-check reader. Only the **schema's** map is read: a command's own
+  `extensions`, in a command module or an inline command, is not.
+- **The message names the alternatives**: `installedExtensions(dir)`, an absolute path, a path the
+  app computes, and bundling it, which the build does not do yet. An extension that is one of the
+  app's npm dependencies is `dirname(fileURLToPath(import.meta.resolve('@acme/greeter/package.json')))`,
+  which is the same path from source and built (the build leaves `import.meta.resolve()` alone); the
+  guide shows it, and `extension-warning.test.ts` builds it and runs both.
+- **What it does not follow, and is silent about.** The `baseDir` is not read, so the message
+  says "with `baseDir: import.meta.dirname`" and not that every relative path fails: a
+  `baseDir: process.cwd()` is a tool that works built. A sealed `const` that is spread and whose
+  nested map is written through a shallow copy (`const b = { ...base }; b.extensions.a = x`) is
+  read as written. A numeric key is the string it is spelled as (`1.0` is `'1'`), so `{ '1': a, 1: b }` is one
+  entry and the last spelling wins. `__proto__: value` is not a key and leaves the map
+  `complete: false`, which is conservative: nothing reads an inherited key today, and a reader
+  that trusts `complete` is told there may be more. An `export const schema` or `export { schema }`
+  is read where there is no default export, since the generated entry takes `default ?? schema` --
+  **only in the entry itself** (`namedExport`), because a module a named import was followed into may
+  export `schema` beside the schema the app uses. A numeric key inside a spread operand (`...(on ? { 1: x } : {})`)
+  is not followed, since the shared spread readers compare keys by `propertyKey()`; `['__proto__']`
+  is read as the prototype setter, which errs silent.
+- **The npm-dependency form is the app's line to get right.** `import.meta.resolve()` in the
+  schema throws at module load when the dependency is missing or does not export
+  `./package.json`, which takes the whole app down, and a packaged binary has no `node_modules`
+  to resolve from (a CommonJS bundle rewrites `import.meta` to `{}`). The guide says both, and
+  the warning's own message does not recommend it.
+- **Pinned by** `packages/cli/test/build/schema-extensions.test.ts` (the reader and the warning) and
+  `extension-warning.test.ts` (through `check` and `build`, with a build whose output really cannot
+  find the extension). Sabotaged by narrowing the pattern to `./` (five cases), taking the call out
+  of `inspect()` (two), dropping the "named anywhere else" guard (one), reading a spread-replaced
+  entry as literal (one), and calling a bare word relative (eleven).

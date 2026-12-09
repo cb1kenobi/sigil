@@ -104,6 +104,54 @@ absolute path for each; [Letting users install extensions](installing-extensions
 that. Bundling an extension declared with a literal path into the build is not done yet
 (SIG-1012).
 
+**`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`
+without running it, as they read `commands`, and say so for each entry whose path is
+written down and starts with `./` or `../` (or is `.` or `..`), as a string or as the
+`path` of an object:
+
+```console
+src/index.ts:12:5: warning: the "shout" extension is the relative path "./extensions/shout.mjs", which is resolved when the app runs ...
+```
+
+A path the app computes is never reported -- `resolve(...)`, a variable, a template with a
+substitution -- since writing one is saying you meant it. Neither is a bare word such as
+`extensions/shout.mjs`, which a loader may read as a package name. It is resolved relative to
+`baseDir` today and fails built in the same way, so make it absolute. It is a warning and not an error:
+a tool that really is run beside its extensions is right to use a relative path.
+
+### An extension that ships as a dependency
+
+An extension can be one of the app's own npm dependencies, and then its path is neither
+the app's nor the working directory's: it is wherever the package manager put it. Ask
+node, which is what resolved the import in the first place:
+
+```js
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export default {
+  name: 'my-cli',
+  extensions: {
+    greeter: dirname(fileURLToPath(import.meta.resolve('@acme/greeter/package.json'))),
+  },
+};
+```
+
+That is the directory of the package, which is what a `sigil` extension is, and it is the
+same path from source and built: the build leaves `import.meta.resolve()` alone, and node
+resolves it from `dist/` up to the app's own `node_modules`. So `@acme/greeter` has to
+stay in the app's `dependencies`, and the app has to be installed with them -- a bundle
+is not a place to find one. Three limits, because the expression runs when the schema module loads and not when
+the extension is named:
+
+- A dependency that is not installed, or whose `exports` map does not list
+  `./package.json`, throws (`ERR_MODULE_NOT_FOUND`, `ERR_PACKAGE_PATH_NOT_EXPORTED`) as the
+  app starts, and that takes every command down with it, `--help` included. This is the one
+  way an extension can break the app that mounts it, and it is the app's own line that does.
+- A packaged binary cannot use it. `sigil package` bundles the schema into a file with no
+  `node_modules` beside it, so the call fails at startup whatever the extension is.
+- A packaged binary does not mount a `sigil` extension at all (see below), whatever the path.
+
 ## The three kinds
 
 What an extension is, is decided from what is on disk, in this order, and none of it
