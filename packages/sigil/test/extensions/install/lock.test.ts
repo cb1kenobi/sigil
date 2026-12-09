@@ -7,7 +7,7 @@ import { lockPath, withMountLock } from '../../../src/extensions/install/lock.js
 import { CLIError } from '../../../src/util/cli-error.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz } from './helpers.js';
-import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -124,6 +124,27 @@ describe('a lock on one mount', () => {
     first.open();
     await held;
   });
+
+  // root and Windows are not stopped by a mode, so there is nothing to provoke
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'should fail at once, and not wait, when the directory cannot be written',
+    async () => {
+      chmodSync(dir, 0o555);
+
+      try {
+        const started = Date.now();
+        const error = await withMountLock(dir, 'deploy', () => 'never', { wait: 5000 }).catch(
+          (e: unknown) => e
+        );
+
+        expect(error).not.toBeInstanceOf(CLIError);
+        expect((error as { code?: string }).code).toMatch(/^(EACCES|EPERM)$/);
+        expect(Date.now() - started).toBeLessThan(2000);
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+    }
+  );
 
   it('should leave alone a lock that a holder taken over from still has to release', async () => {
     const file = lockPath(dir, 'deploy');

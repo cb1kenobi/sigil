@@ -214,7 +214,8 @@ one install at a time and not for two: each moved its own version in, each wrote
 its record, and the sweep after the first write removed the directory the second
 record named. Measured by sabotage: five `installExtension()`s of one mount at
 once through `Promise.all`, with the lock removed, leave a record whose directory
-is gone.
+is gone or an install that fails outright (its record's temporary file swept by
+the other's sweep).
 
 - **What it holds is the mount's own part, and not the download.** The lock is
   taken after the tarball is verified, read and extracted into its `.partial-*`
@@ -241,8 +242,8 @@ is gone.
   one is synchronous and hard-links a staged file, and this is asynchronous, where
   a wait is a `setTimeout` and not a block. The age is the lock file's `mtime`,
   which is never renewed, so it rests on what is under the lock finishing in far
-  less than 30 s; `sweepMount()` is the longest part and retries for under a
-  second per entry. Nobody deletes a lock without reading its token back first,
+  less than 30 s; an uninstall's `rmSync()` with its retries is the longest
+  part, about a second and a half per entry that stays busy. Nobody deletes a lock without reading its token back first,
   both when taking one over and when releasing: a holder that was taken over
   leaves the new holder's lock alone. A window of a few microseconds remains
   between that read and the unlink, in which two waiters both finding one lock
@@ -250,9 +251,17 @@ is gone.
   stood 30 s and two waiters in the same instant, and the result is two installs
   that were already serialized only by age running together, which is what the
   store was before this.
-- **Windows.** `EEXIST`, `EPERM`, `EBUSY` and `EACCES` are all "held": the last
-  three are what a lock that is mid-delete answers, and the deadline ends them.
-  Anything else is thrown, since it is not an answer about the lock.
+- **Windows.** `EEXIST` is "held" everywhere; `EPERM`, `EBUSY` and `EACCES` are
+  too, **on Windows only**, where they are what a lock that is mid-delete or held
+  by a scanner answers, and the deadline ends them. Elsewhere they mean the
+  directory cannot be written -- a store installed with sudo -- and are thrown at
+  once: read as "held", a permission failure waited 45 s and then blamed another
+  install (found in review). Anything else is thrown, since it is not an answer
+  about the lock. Release retries those three for about a second, re-reading the
+  token each time, as `repl-history.ts` does; what still cannot be deleted goes
+  stale. The lock file is created with the umask's mode, not `0o600`: the token
+  is not a secret, and a second user of a shared store has to read it to take a
+  stale lock over.
 - **A timeout is a `CLIError` that names the file**, because the one way to be
   stuck is a lock a crash left that is not yet 30 s old, and the fix is to wait
   or remove it. `withMountLock()` takes its timings as a fourth argument so that

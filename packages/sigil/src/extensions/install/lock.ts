@@ -31,6 +31,9 @@ const WAIT = 45_000;
 /** The pause between looks, in ms. */
 const POLL = 50;
 
+/** What Windows answers for a file that is being deleted or is held by a scanner. */
+const BUSY: ReadonlySet<string> = new Set(['EACCES', 'EBUSY', 'EPERM']);
+
 /** What a caller may change about how long it waits, which is for a test to make short. */
 export interface LockTiming {
   /** How long a lock may stand before it is taken over, in ms. */
@@ -75,7 +78,7 @@ export async function withMountLock<T>(
 
     if (Date.now() >= deadline) {
       throw new CLIError(
-        `Another install of "${escapeControls(mount)}" is in progress and did not finish in ${Math.round(wait / 1000)} seconds. Try again; if none is running, remove ${escapeControls(file)}.`
+        `Another operation on "${escapeControls(mount)}" is in progress and did not finish in ${wait / 1000} seconds. Try again; if none is running, remove ${escapeControls(file)}.`
       );
     }
 
@@ -87,27 +90,28 @@ export async function withMountLock<T>(
   } finally {
     // only a lock that still holds our token: one we were taken over from is
     // somebody else's now
-    removeIf(file, token);
+    await release(file, token);
   }
 }
 
 /**
  * Makes the lock.
  *
- * `EEXIST` is the lock being held. So, on Windows, are `EPERM`, `EBUSY` and
- * `EACCES`, which is what a file that is being deleted answers; they are retried
- * like `EEXIST` and the deadline is what ends them. Anything else is not an
- * answer about the lock and is the caller's to hear.
+ * `EEXIST` is the lock being held. So, **on Windows only**, are `EPERM`, `EBUSY`
+ * and `EACCES`, which is what a file that is being deleted answers; they are
+ * retried like `EEXIST` and the deadline is what ends them. On every other
+ * platform they mean the directory cannot be written, which is not an answer
+ * about the lock and is the caller's to hear at once, not after the wait.
  */
 function tryCreate(file: string, token: string): boolean {
   try {
-    writeFileSync(file, token, { flag: 'wx', mode: 0o600 });
+    writeFileSync(file, token, { flag: 'wx' });
 
     return true;
   } catch (error) {
     const code = (error as { code?: string }).code;
 
-    if (code === 'EEXIST' || code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') {
+    if (code === 'EEXIST' || (process.platform === 'win32' && BUSY.has(code as string))) {
       return false;
     }
 
@@ -135,6 +139,30 @@ function takeOverIfStale(file: string, stale: number): void {
     removeIf(file, token);
   } catch {
     // gone already, or being deleted: the next create finds out
+  }
+}
+
+/**
+ * Gives the lock back, retrying for about a second where Windows refuses the delete.
+ *
+ * A refusal that outlasts that leaves the lock to go stale, which costs the next
+ * caller the wait rather than failing an operation that has already finished.
+ */
+async function release(file: string, token: string): Promise<void> {
+  for (let tries = 0; tries < 20; tries++) {
+    try {
+      if (readFileSync(file, 'utf8') === token) {
+        unlinkSync(file);
+      }
+
+      return;
+    } catch (error) {
+      if (!BUSY.has((error as { code?: string }).code as string)) {
+        return;
+      }
+    }
+
+    await new Promise((done) => setTimeout(done, POLL));
   }
 }
 
