@@ -29,6 +29,10 @@ describe('redactUrl()', () => {
     ['https://example.com/@scope/a', 'https://example.com/@scope/a'],
     ['https://example.com/a?email=x@y', 'https://example.com/a?…'],
     ['git+ssh://git@github.com/a/b.git', 'git+ssh://…@github.com/a/b.git'],
+    ["'https://user:pw@example.com/a?k=v'", "'https://…@example.com/a?…"],
+    ['see https://user:pw@example.com/a', 'see https://…@example.com/a'],
+    ['https://user:p?ss#x@example.com/a', 'https://…@example.com/a'],
+    ['npm:foo@1', 'npm:foo@1'],
   ])('should print %s as %s', (url, shown) => {
     expect(redactUrl(url)).toBe(shown);
   });

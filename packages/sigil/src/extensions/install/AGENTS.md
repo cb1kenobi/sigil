@@ -224,10 +224,11 @@ rules, and they differ on purpose.
   something other than what was typed, anonymously, and answer `401` about it. There is no way to give
   a download a credential yet (registry auth and `.npmrc` are a follow-up with
   the same question), and a signed address does it in the query.
-  A control character or a space at either end is stripped too, as the parser does,
-  and one **inside** an https URL is refused with a message that echoes nothing: where
+  A source with a control character or a space at either end is refused, as
+  `trim()` already did, and `hasCredentials()` reads past them as the parser does.
+  One **inside** an https URL is refused with a message that echoes nothing: where
   one sits, a parser may read a different authority than the text shows. A local
-  path that merely ends in `.tgz` is a path and is printed as one.
+  path with one in the middle is a path and is printed as one.
 - **A query string is used and never shown.** It is sent to `fetch` as typed,
   because that is how a signed release URL works, and everywhere the address is
   **printed or kept** it is `?…`: the install line, `list` and its `--json`, every
@@ -237,9 +238,13 @@ rules, and they differ on purpose.
   and the engine's own message, which quotes the address it was given. A fragment is `#…` and userinfo `…@`. That is
   `redactUrl()` in `download.ts`, which is also what `timedFetch()` uses, so
   `sigil package` gets it for the same messages.
-  Not covered: `pkg@https://user:secret@host/x`, which reads as the npm package
-  `pkg` with a URL for a version and is echoed by "No version matches". Left for the
-  spec parser's own ticket (SIG-1006), since the fix is in what a spec may be.
+  What cannot be told from text and is left alone: a password holding a raw `/`
+  (`https://tok/en@host/x` is a host `tok` and a path), which a parser reads the same
+  way, and anything with a space or control character that is **not** an https
+  URL (an `http://` or a git source being refused), which is best effort. A
+  `redactUrl()` over text looks for `scheme://…@` **anywhere** in it, so a quoted or
+  pasted address is covered, and is generous about what userinfo is, where
+  `hasCredentials()` is exact: the first only prints, the second decides.
 - **The record keeps the redacted form, because nothing re-fetches it.** The
   record's comment says an upgrade starts from `source`, but there is no upgrade
   command: `installExtension()` takes what it is given, and `list` only prints.

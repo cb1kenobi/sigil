@@ -358,6 +358,17 @@ describe('installExtension() from an https URL', () => {
     });
   });
 
+  it('should not echo a URL given as a package version, which is read as a spec', async () => {
+    publish('thing', { '1.0.0': sigilPkg('thing', '1.0.0') });
+
+    const failure = await installExtension('thing@https://user:hunter2@example.com/x?sig=hunter2', {
+      dir,
+    }).catch((error: Error) => error);
+
+    expect((failure as Error).message).toMatch(/No version of thing matches/);
+    expect((failure as Error).message).not.toContain('hunter2');
+  });
+
   it('should refuse credentials in the address before asking the network', async () => {
     await expect(
       installExtension('https://user:hunter2@downloads.example/ext.tgz', { dir })

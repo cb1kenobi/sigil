@@ -54,58 +54,37 @@ export interface TimedFetchOptions {
  * @returns The same address with what may carry a secret taken out.
  */
 export function redactUrl(url: string): string {
-  const { authority, location, scheme, tail } = split(url);
-  const at = scheme ? authority.lastIndexOf('@') : -1;
-  const shown = at === -1 ? location : `…@${location.slice(at + 1)}`;
+  // anywhere in the text, not only at its start: what is refused may be quoted,
+  // bracketed or pasted behind a word. And generous about what userinfo is --
+  // a `?` or `#` in it included -- because over-redacting a line of text costs
+  // nothing and a parser's idea of the authority is `hasCredentials()`'s job
+  const text = strip(url).replace(/([a-z][a-z0-9+.-]*:[/\\]+)[^/\\]*@/gi, '$1…@');
+  const end = text.search(/[?#]/);
+  const tail = end === -1 ? '' : text.slice(end);
 
-  return `${scheme}${shown}${tail.startsWith('?') ? '?…' : ''}${tail.includes('#') ? '#…' : ''}`;
+  return `${end === -1 ? text : text.slice(0, end)}${tail.startsWith('?') ? '?…' : ''}${tail.includes('#') ? '#…' : ''}`;
 }
 
-/**
- * Where a URL's parts are, found the way the WHATWG parser finds them.
- *
- * One definition of the authority for the two functions that ask, because they
- * have to agree: a spelling one calls userinfo and the other prints is a leak.
- * The parser **removes** ASCII tab, line feed and carriage return wherever they
- * are before it reads anything, and so does it with a control character or a space
- * at either end, so `https://\t/user:pw@host` is a URL with
- * userinfo, and so does this. The authority follows any run of slashes or
- * backslashes after the scheme and ends at the next one or a `?` or `#`.
- */
-function split(url: string): {
-  authority: string;
-  location: string;
-  scheme: string;
-  tail: string;
-} {
-  const [, scheme = '', rest = ''] = /^([a-z][a-z0-9+.-]*:[/\\]*)?([^]*)$/i.exec(
-    url.replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, '').replace(/[\t\n\r]/g, '')
-  )!;
-  const end = rest.search(/[?#]/);
-  const location = end === -1 ? rest : rest.slice(0, end);
-  const slash = location.search(/[/\\]/);
-
-  return {
-    authority: slash === -1 ? location : location.slice(0, slash),
-    location,
-    scheme,
-    tail: end === -1 ? '' : rest.slice(end),
-  };
+/** What the WHATWG parser removes before it reads anything: tab, LF and CR anywhere, and controls and spaces at either end. */
+function strip(url: string): string {
+  return url.replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, '').replace(/[\t\n\r]/g, '');
 }
 
 /**
  * Whether a URL has credentials in it: anything before an `@` in its authority.
  *
  * Read off the text, because that is what a person typed and what would be
- * recorded, and checked the way the WHATWG parser finds the authority (see
- * `split()`) -- so `https:////user@host/` and `https://host\\@x` are each what the
+ * recorded, and checked the way the WHATWG parser finds the authority -- so `https:////user@host/` and `https://host\\@x` are each what the
  * parser says they are. An empty `https://@host/` counts: there is nothing to keep it for.
  *
  * @param url - An absolute URL.
  * @returns `true` when the authority has userinfo.
  */
 export function hasCredentials(url: string): boolean {
-  return split(url).authority.includes('@');
+  // after `strip()`, which is what the parser does first; then the authority
+  // follows any run of slashes or backslashes after the scheme and ends at the
+  // next one or a `?` or `#`
+  return /^[a-z][a-z0-9+.-]*:[/\\]*[^/\\?#]*@/i.test(strip(url));
 }
 
 /**

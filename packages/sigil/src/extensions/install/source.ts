@@ -64,9 +64,11 @@ export function parseSource(
 ): ParsedSource {
   const windows = options.windows ?? process.platform === 'win32';
 
-  if (!text || text !== text.trim()) {
+  // a control character at either end is read past by a URL parser and is no
+  // path anybody meant, so it is refused with the space `trim()` would take
+  if (!text || /^[\p{Cc}\s]|[\p{Cc}\s]$/u.test(text)) {
     throw new CLIError(
-      `"${escapeControls(redactUrl(text.trim()))}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
+      `"${escapeControls(redactUrl(text))}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
     );
   }
 

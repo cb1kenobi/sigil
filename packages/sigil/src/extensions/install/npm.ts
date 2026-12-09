@@ -86,7 +86,7 @@ export async function resolvePackage(name: string, spec: string): Promise<Resolv
     const known = Object.keys(tags).sort().map(escapeControls);
 
     throw new CLIError(
-      `No version of ${shown} matches ${spec ? `"${escapeControls(spec)}"` : 'its latest tag'}. ` +
+      `No version of ${shown} matches ${spec ? `"${escapeControls(redactUrl(spec))}"` : 'its latest tag'}. ` +
         `It has ${Object.keys(versions).length} version${Object.keys(versions).length === 1 ? '' : 's'}` +
         `${known.length ? ` and the tags ${known.join(', ')}` : ''}.`
     );

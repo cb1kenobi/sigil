@@ -172,6 +172,8 @@ describe('parseSource()', () => {
       '\u0000https://user:hunter2@example.com/ext.tgz?sig=hunter2',
       '\u0001https://user:hunter2@example.com/pkg',
       '\u001fhttps://user:hunter2@example.com/pkg?sig=hunter2',
+      '\u0000https://user:hunter2@example.com/ext.tgz',
+      '\u0001https://user:hunter2@example.com/ext.tgz',
     ])(
       'should not echo a secret after a leading control character the URL parser strips: %j',
       (text) => {
@@ -185,9 +187,29 @@ describe('parseSource()', () => {
           message = (error as Error).message;
         }
 
+        expect(message).not.toBe('');
         expect(message).not.toContain('hunter2');
       }
     );
+
+    it.each([
+      "'https://user:hunter2@example.com/pkg'",
+      '"https://user:hunter2@example.com/pkg"',
+      '<https://user:hunter2@example.com/pkg>',
+      '\u200bhttps://user:hunter2@example.com/pkg',
+      'install https://user:hunter2@example.com/pkg',
+    ])('should not echo userinfo when the URL is not the whole of what was typed: %j', (text) => {
+      let message = '';
+
+      try {
+        parseSource(text);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).not.toBe('');
+      expect(message).not.toContain('hunter2');
+    });
 
     it.each([
       'https:// /user:hunter2@example.com/ext.tgz',

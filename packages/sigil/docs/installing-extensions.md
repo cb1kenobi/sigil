@@ -80,7 +80,7 @@ An **https URL** is installed with nothing verified unless you pass
 the archive is read. Without one, the command warns on stderr and the record has
 no `source.integrity`, which `list` shows as `(unverified)`.
 
-A URL may not carry credentials in it (`https://user:password@host/x.tgz`): it is
+An https URL has no space or control character in it (write a space as `%20`). A URL may not carry credentials in it (`https://user:password@host/x.tgz`): it is
 refused, because the address is kept in the record and printed. A signed address
 may carry its token in the query string, which is used to download and is never
 printed or recorded -- `list` and the install line show `https://host/x.tgz?…`.
