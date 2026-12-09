@@ -20,8 +20,8 @@ import { describe, expect, it } from 'vitest';
  */
 
 /** Reads `source` as a module and returns what it says about `extensions`. */
-function read(source: string): ReturnType<typeof extensionsIn> {
-  return extensionsIn(parseModule('index.ts', source));
+function read(source: string, namedExport = true): ReturnType<typeof extensionsIn> {
+  return extensionsIn(parseModule('index.ts', source), { namedExport });
 }
 
 /** A summary of the entries, which is what most of the tests compare. */
@@ -238,6 +238,18 @@ describe('what the object really says', () => {
     "const schema = { extensions: { a: './x' } };\nschema.extensions = { a: abs };\nexport { schema };",
     "const local = { extensions: { a: './x' } };\nlocal.extensions = { a: abs };\nexport { local as schema };",
   ])('should not read a schema export something else is done to: %s', (source) => {
+    expect(read(source)).toBeUndefined();
+  });
+
+  it('should read the schema export only for the entry itself', () => {
+    // a module a named import was followed into may export `schema` beside the one in use
+    expect(read("export const schema = { extensions: { a: './x' } };", false)).toBeUndefined();
+  });
+
+  it.each([
+    "export * as default from './real.ts';\nexport const schema = { extensions: { a: './x' } };",
+    "const d = {};\nexport { d as 'default' };\nexport const schema = { extensions: { a: './x' } };",
+  ])('should leave the schema export alone where a default export wins: %s', (source) => {
     expect(read(source)).toBeUndefined();
   });
 

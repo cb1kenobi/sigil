@@ -429,7 +429,11 @@ loader resolves relative today.
   entry and the last spelling wins. `__proto__: value` is not a key and leaves the map
   `complete: false`, which is conservative: nothing reads an inherited key today, and a reader
   that trusts `complete` is told there may be more. An `export const schema` or `export { schema }`
-  is read where there is no default export, since the generated entry takes `default ?? schema`.
+  is read where there is no default export, since the generated entry takes `default ?? schema` --
+  **only in the entry itself** (`namedExport`), because a module a named import was followed into may
+  export `schema` beside the schema the app uses. A numeric key inside a spread operand (`...(on ? { 1: x } : {})`)
+  is not followed, since the shared spread readers compare keys by `propertyKey()`; `['__proto__']`
+  is read as the prototype setter, which errs silent.
 - **The npm-dependency form is the app's line to get right.** `import.meta.resolve()` in the
   schema throws at module load when the dependency is missing or does not export
   `./package.json`, which takes the whole app down, and a packaged binary has no `node_modules`

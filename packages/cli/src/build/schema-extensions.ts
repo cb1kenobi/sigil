@@ -123,7 +123,11 @@ export function isRelativeExtensionPath(path: string): boolean {
 export function readSchemaExtensions(app: DiscoveredApp): SchemaExtensions | undefined {
   try {
     const file = schemaModule(app.entry);
-    return extensionsIn(parseModule(file, readFileSync(file, 'utf-8')));
+    // the `schema` export is the schema only of the entry itself: a module the walk followed a
+    // named import into may export it beside the one the app uses
+    return extensionsIn(parseModule(file, readFileSync(file, 'utf-8')), {
+      namedExport: file === app.entry,
+    });
   } catch {
     // a module that does not read or parse has been reported by what read it first
     return undefined;
@@ -134,13 +138,22 @@ export function readSchemaExtensions(app: DiscoveredApp): SchemaExtensions | und
  * Reads the `extensions` of the schema a module default-exports.
  *
  * @param parsed - The module.
+ * @param options - `namedExport`: also read an `export const schema` (or `export { schema }`) where
+ *   there is no default export, which is what the generated entry takes (`default ?? schema`). Off
+ *   by default, because a module a named import was followed into may export `schema` beside the
+ *   schema the app uses.
  * @returns What it says. `undefined` when there is no schema literal, or it does not
  *   spell `extensions`; `{ complete: false, entries: [] }` when it does and the value
  *   is not a literal map (`installedExtensions(dir)` on its own, say).
  */
-export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined {
+export function extensionsIn(
+  parsed: ParsedModule,
+  options: { readonly namedExport?: boolean } = {}
+): SchemaExtensions | undefined {
   // `calls: false`: a wrapper around the literal may return anything
-  const found = defaultObject(parsed, [], { calls: false }) ?? exportedSchema(parsed);
+  const found =
+    defaultObject(parsed, [], { calls: false }) ??
+    (options.namedExport ? exportedSchema(parsed) : undefined);
   if (!found) {
     return undefined;
   }
@@ -228,14 +241,18 @@ function numbered(member: Member): Member {
  * @param parsed - The module.
  * @returns The literal and the binding, as `defaultObject()` answers.
  */
+/** Whether an export's name is `default`, spelled as an identifier or as a string. */
+function isDefaultName(name: { type: string; name?: string; value?: unknown } | null): boolean {
+  return name?.type === 'Identifier' ? name.name === 'default' : name?.value === 'default';
+}
+
 function exportedSchema(parsed: ParsedModule): ReturnType<typeof defaultObject> {
   const hasDefault = parsed.program.body.some(
     (node) =>
       node.type === 'ExportDefaultDeclaration' ||
+      (node.type === 'ExportAllDeclaration' && isDefaultName(node.exported)) ||
       (node.type === 'ExportNamedDeclaration' &&
-        node.specifiers.some(
-          (spec) => spec.exported.type === 'Identifier' && spec.exported.name === 'default'
-        ))
+        node.specifiers.some((spec) => isDefaultName(spec.exported)))
   );
   // `export const schema = ...`, or `export { schema }` / `export { local as schema }`, with how
   // many times the binding is named by the export itself: the binding is known only if
