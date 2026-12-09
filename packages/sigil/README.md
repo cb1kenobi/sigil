@@ -10487,14 +10487,7 @@ begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused.
 
-**From git.** `github:` is GitHub's tarball and needs no `git`; every other address
-is fetched with `git`, which has to be on the `PATH`, and is never allowed to ask a
-question. The record's `version` is the full commit and its `source` is
-`{ type: 'git', url, ref? }`. A repository is installed **as committed**: nothing in
-it is built or run, so it has to commit the files the extension runs. A URL with
-credentials in it is refused, `integrity` is refused (pin a full commit hash after
-the `#`), and a private repository is installed over `git+https://` or
-`git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
+**From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is

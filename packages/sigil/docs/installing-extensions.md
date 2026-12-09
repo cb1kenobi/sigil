@@ -82,36 +82,26 @@ scp form `git@host:owner/repo.git` are fetched with `git`, which has to be on th
 
 ```
 mycli extensions install github:acme/deploy
-mycli extensions install acme/deploy#v1.4.0
 mycli extensions install git+ssh://git@git.example.com/acme/deploy.git#main
 mycli extensions install git@git.example.com:acme/deploy.git#3f2a...
 ```
 
-The record's `version` is the **full commit** that was installed, and its
-`source` says the address and the ref you typed, so `list` shows both. Installing
-the default branch again later is an upgrade to whatever commit it is then.
+The record's `version` is the **full commit** installed, and `source` keeps the
+address and the ref you typed.
 
-- **It is installed as committed.** Nothing is built and nothing is run, so the
-  repository has to commit the files the extension runs -- for a sigil extension
-  the built `dist/extension.mjs` its `package.json` names -- and a repository that
-  does not is refused, saying so. `export-ignore` in `.gitattributes` is honoured.
-- **`git` never asks.** It runs with no terminal prompt and with ssh in batch
-  mode, so a private repository works through a credential helper or an ssh agent
-  that is already set up and fails, rather than waiting, when it is not. A
-  private repository cannot be read through `github:`, which sends no token.
-- **No credentials in the address.** `git+https://user:password@host/...` and a
-  token before an `@` are refused, and a password in an ssh address; the `git@`
-  of an ssh address is a name and is kept. A query string is used and shown as
-  `?…`, as for a URL.
-- **A ref is a name, not an expression.** `#main`, `#v1.2.0` and `#feature/x` are
-  refs; `#semver:^1` and `#HEAD~1` are not, and neither is a short commit hash for
-  an address `git` fetches (`github:` resolves one). Pin a commit by its full
-  hash.
-- **`--integrity` is for downloads** and is refused here: the full commit hash is
-  the pin.
-- `github:` asks GitHub's API twice, which allows 60 requests an hour with no
-  token. A rate limit says so and names `git+https://github.com/owner/repo.git`,
-  which does not have it.
+- **It is installed as committed.** Nothing is built or run, so the repository has
+  to commit the files the extension runs (for a sigil extension, the built
+  `dist/extension.mjs` its `package.json` names), or it is refused, saying so.
+- **`git` never asks.** It has no terminal prompt and ssh runs in batch mode, so a
+  private repository works through a credential helper or an ssh agent that is set
+  up, and fails rather than waits when it is not. `github:` sends no token, and
+  its API allows 60 requests an hour without one.
+- **No credentials in the address** (a `user:password@`, a token before an `@`, a
+  password in an ssh address, a backslash). The `git@` of ssh is a name. A query is
+  used and shown as `?…`.
+- **A ref is a name:** `#main`, `#v1.2.0`, `#feature/x`. `#semver:^1`, `#HEAD~1` and,
+  for `git`, a short hash are not; pin a commit by its full hash. `--integrity` is
+  refused here for that reason.
 
 ## What is checked
 
