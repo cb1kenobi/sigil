@@ -3,12 +3,13 @@
  * it is complete.
  */
 
+import type { ExtensionKind } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { inspectExtension } from '../manifest.js';
 import { isInside } from './extract.js';
-import type { ExtensionKind } from './types.js';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** The parts of a `package.json` the installer reads. */
 export interface Manifest {
@@ -53,122 +54,35 @@ export function readManifest(dir: string): Manifest {
   return parsed as Manifest;
 }
 
-/** The scope taken off a package name: `@acme/deploy` is `deploy`. */
-export function unscoped(name: string): string {
-  return /^@[^/]+\//.test(name) ? name.slice(name.indexOf('/') + 1) : name;
-}
-
-/** The interpreter's files, which `sigil` spawns `node` for. */
-const NODE_FILE = /\.(?:[cm]?js|[cm]?ts)$/i;
-
 /**
- * Which kind an extension is, from what is on disk, and the file it runs.
+ * Which kind an extension is: the mount's own answer.
  *
- * The rule is the mount's -- `@ttylabs/sigil/extensions` decides it the same
- * way when argv names the extension -- and is written down again here because
- * the record says it, and an installer that recorded one kind while the host
- * mounted another would be telling `list` something false:
- *
- * 1. `"sigil": { "extension": "<module>" }` is a **sigil** extension.
- * 2. Otherwise the `bin` -- a string, the entry named for the package, or the
- *    only one. A `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` file is **node**
- *    and anything else is an **executable**.
- * 3. A `.cmd` or a `.bat` is refused: it cannot be spawned without a shell, and
- *    a shell is what "the rest of argv, verbatim" rules out.
- *
- * The file has to be there. A manifest that names a module the package does not
- * contain is a package that was built wrong, and finding out when argv names it
- * is finding out late.
+ * The record says it, and an installer that recorded one kind while the host
+ * mounted another would be telling `list` something false -- so this asks
+ * `inspectExtension()`, which is what the host mounts by, rather than deciding
+ * it a second time. What is added here is the one thing an install has to know
+ * that a mount does not: the module or the `bin` has to be **inside** the
+ * package, since a store directory that runs a file outside itself is not one
+ * complete directory. The file has to be there too, which the mount already
+ * refuses, so a package built wrong is found out at install rather than when
+ * argv names it.
  *
  * @param dir - The package directory.
- * @param manifest - Its manifest.
  * @returns The kind.
  * @throws A `CLIError` for a package that is none of the three, names a file it
  *   does not hold, or names one outside itself.
  */
-export function kindOf(dir: string, manifest: Manifest): ExtensionKind {
-  const shown = escapeControls(dir);
-  const sigil = manifest.sigil;
-  const module =
-    sigil !== null && typeof sigil === 'object'
-      ? (sigil as { extension?: unknown }).extension
-      : undefined;
+export function kindOf(dir: string): ExtensionKind {
+  const found = inspectExtension(dir);
+  const file = found.module ?? found.program;
 
-  if (typeof module === 'string' && module) {
-    assertHeld(dir, module, '"sigil.extension"');
-
-    return 'sigil';
-  }
-
-  const bin = binOf(manifest);
-
-  if (bin === undefined && manifest.bin !== undefined && manifest.bin !== null) {
+  if (file === undefined || !isInside(dir, file)) {
     throw new CLIError(
-      `The "bin" of ${shown} does not say which program is the extension: it is neither a string, nor an entry named for the package, nor the only entry.`
+      `${escapeControls(dir)} names ${escapeControls(file ?? '')} to run, which is not inside the package.`
     );
   }
 
-  if (bin === undefined) {
-    throw new CLIError(
-      `${shown} is neither a sigil extension nor a program: its package.json has no "sigil.extension" and no "bin". A sigil app names its schema module under "sigil.extension"; anything else runs from its "bin".`
-    );
-  }
-
-  assertHeld(dir, bin, '"bin"');
-
-  if (/\.(?:cmd|bat)$/i.test(bin)) {
-    throw new CLIError(
-      `The "bin" of ${shown} is ${escapeControls(bin)}, a batch file. It cannot be run without a shell, and a shell is what would change the arguments it is handed.`
-    );
-  }
-
-  return NODE_FILE.test(bin) ? 'node' : 'executable';
-}
-
-/** The one `bin` an extension runs, or `undefined`. */
-function binOf(manifest: Manifest): string | undefined {
-  const { bin, name } = manifest;
-
-  if (typeof bin === 'string') {
-    return bin;
-  }
-
-  if (bin === null || typeof bin !== 'object') {
-    return undefined;
-  }
-
-  const entries = Object.entries(bin as Record<string, unknown>).filter(
-    (entry): entry is [string, string] => typeof entry[1] === 'string'
-  );
-  const named =
-    typeof name === 'string' ? entries.find(([key]) => key === unscoped(name)) : undefined;
-
-  return (named ?? (entries.length === 1 ? entries[0] : undefined))?.[1];
-}
-
-/** Refuses a manifest path that leaves the package or names a file that is not there. */
-function assertHeld(dir: string, relativePath: string, what: string): void {
-  const target = resolve(dir, relativePath);
-
-  if (isAbsolute(relativePath) || !isInside(dir, target)) {
-    throw new CLIError(
-      `The ${what} of ${escapeControls(dir)} names ${escapeControls(relativePath)}, which is not inside the package.`
-    );
-  }
-
-  let isFile = false;
-
-  try {
-    isFile = statSync(target).isFile();
-  } catch {
-    // reported below
-  }
-
-  if (!isFile) {
-    throw new CLIError(
-      `The ${what} of ${escapeControls(dir)} names ${escapeControls(relativePath)}, which the package does not contain.`
-    );
-  }
+  return found.kind;
 }
 
 /**

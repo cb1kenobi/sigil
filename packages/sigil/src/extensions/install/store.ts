@@ -19,10 +19,11 @@
  */
 
 import { renameWithRetrySync, writeAtomic } from '../../config/atomic.js';
+import type { ExtensionKind } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import type { ExtensionRecord } from '../record.js';
 import { RESERVED } from './names.js';
-import type { ExtensionKind, ExtensionRecord } from './types.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 

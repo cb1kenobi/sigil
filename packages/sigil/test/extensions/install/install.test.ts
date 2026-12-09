@@ -1,3 +1,4 @@
+import { installedExtensions } from '../../../src/extensions/index.js';
 import {
   installExtension,
   linkExtension,
@@ -25,8 +26,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  *
  * Every claim about the store is made through `readRecords()`, which lists the
  * directory and parses `extension.json` itself, so a test that passes is a test
- * that the record is what SIG-992 reads and not that the installer agrees with
- * its own reader.
+ * that the record is what `installedExtensions()` reads and not that the installer
+ * agrees with its own reader.
  */
 
 let box: string;
@@ -61,7 +62,7 @@ function listing(): string[] {
 }
 
 describe('installExtension() from a .tgz', () => {
-  it('should extract it under <mount>/<version> and write the record SIG-992 reads', async () => {
+  it('should extract it under <mount>/<version> and write the record installedExtensions() reads', async () => {
     const file = pack(
       'deploy-1.4.0.tgz',
       sigilPkg('@acme/deploy', '1.4.0', { description: 'Deploy things' })
@@ -84,6 +85,10 @@ describe('installExtension() from a .tgz', () => {
       },
     });
     expect(installed.record).toEqual(readRecords(dir).deploy);
+    // and what the mount reads back from it, which is the point of the record
+    expect(installedExtensions(dir)).toEqual({
+      deploy: { desc: 'Deploy things', path: join(dir, 'deploy', '1.4.0') },
+    });
     expect(names(join(dir, 'deploy'))).toEqual(['1.4.0', 'extension.json']);
     expect(readFileSync(join(dir, 'deploy', '1.4.0', 'dist', 'extension.mjs'), 'utf-8')).toContain(
       'an extension'
@@ -198,7 +203,7 @@ describe('installExtension() from a .tgz', () => {
     const file = pack('nobin.tgz', pkg({ name: 'nobin', version: '1.0.0' }));
 
     await expect(installExtension(file, { dir })).rejects.toThrow(
-      /neither a sigil extension nor a program/
+      /no "sigil.extension" and no "bin"/
     );
     // no mount, and no scratch directory either
     expect(listing()).toEqual([]);
@@ -272,7 +277,7 @@ describe('what kind it is', () => {
         ),
         { dir }
       )
-    ).rejects.toThrow(/does not say which program is the extension/);
+    ).rejects.toThrow(/none is named for the package/);
   });
 
   it('should prefer sigil.extension over a bin', async () => {
@@ -297,7 +302,7 @@ describe('what kind it is', () => {
           pack('c.tgz', pkg({ bin, name: 'c', version: '1.0.0' }, { [bin.slice(2)]: '' })),
           { dir }
         )
-      ).rejects.toThrow(/a batch file/);
+      ).rejects.toThrow(/cannot start without a shell/);
     }
   });
 
@@ -307,17 +312,22 @@ describe('what kind it is', () => {
         pack('m.tgz', pkg({ name: 'm', sigil: { extension: './gone.mjs' }, version: '1.0.0' })),
         { dir }
       )
-    ).rejects.toThrow(
-      /"sigil.extension" of .* names \.\/gone\.mjs, which the package does not contain/
-    );
+    ).rejects.toThrow(/"sigil.extension" module as .*gone\.mjs, which is not a file/);
   });
 
   it('should refuse a manifest that names a file outside the package', async () => {
+    // a file that is there, so it is the place and not the absence that is refused
+    await expect(
+      installExtension(pack('m.tgz', pkg({ bin: process.execPath, name: 'm', version: '1.0.0' })), {
+        dir,
+      })
+    ).rejects.toThrow(/not inside the package/);
     await expect(
       installExtension(pack('m.tgz', pkg({ bin: '../outside.js', name: 'm', version: '1.0.0' })), {
         dir,
       })
-    ).rejects.toThrow(/not inside the package/);
+    ).rejects.toThrow(/which is not a file/);
+    expect(listing()).toEqual([]);
   });
 });
 

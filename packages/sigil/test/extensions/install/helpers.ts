@@ -125,9 +125,10 @@ export function sri(bytes: Buffer, algorithm: 'sha256' | 'sha384' | 'sha512' = '
  * A reader for what the installer wrote, **independent of the one in `src/`**.
  *
  * It lists the directory and parses each `extension.json` itself, which is what
- * the sibling ticket's `installedExtensions()` does -- so a test that reads
- * records through this is a test of the format and not of the installer agreeing
- * with itself.
+ * `installedExtensions()` does -- so a test that reads records through this is a
+ * test of the format and not of the installer agreeing with itself. The first
+ * install test also asks `installedExtensions()` itself, which is the reader that
+ * matters.
  */
 export function readRecords(dir: string): Record<string, Record<string, unknown>> {
   const found: Record<string, Record<string, unknown>> = {};

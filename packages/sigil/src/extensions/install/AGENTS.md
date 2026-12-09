@@ -15,8 +15,8 @@ directory, which has its own file.
 
 `installExtension(source, { dir })` puts an extension under `dir` and writes its
 record; `linkExtension()` and `uninstallExtension()` are the other two. The
-record is `<dir>/<mount>/extension.json`, in the format SIG-992 specifies and
-reads with `installedExtensions()`. Nothing is added to an app automatically.
+record is `<dir>/<mount>/extension.json`, in the format `@ttylabs/sigil/extensions`
+declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is added to an app automatically.
 
 - **Its own subpath, and the mount path never imports it.**
   `@ttylabs/sigil/extensions/install` is a subpath of its own so that mounting
@@ -144,22 +144,23 @@ reads with `installedExtensions()`. Nothing is added to an app automatically.
   is not checked: it is used where it is, and a workspace package's dependencies
   legitimately live in a parent's `node_modules`.
 
-- **The kind is decided here too, by the mount's rule, and that is a copy.**
-  `package.ts`'s `kindOf()` reads `sigil.extension` first, then the `bin` (a
-  string, the entry named for the unscoped package, or the only entry), `.cmd` and
-  `.bat` refused, a script is `node` and anything else `executable`. The record
-  says it, and an installer recording one kind while the host mounted another
-  would be telling `list` something false. It is a copy of SIG-992's rule because
-  that ticket's published interface (`extension()`, `installedExtensions()`) does
-  not expose the decision; one definition is the right end state, and the
-  follow-up is for the mount to export it and this to import it. The manifest's
-  paths are refused if they leave the package or name a file it does not hold,
-  which is found out at install rather than when argv names the extension.
+- **The kind is the mount's answer, asked rather than decided again.**
+  `package.ts`'s `kindOf()` calls `inspectExtension()` from
+  `@ttylabs/sigil/extensions`, which is what the host mounts by: the record says
+  the kind, and an installer recording one kind while the host mounted another
+  would be telling `list` something false. It was a copy of the mount's rule while
+  the two were separate branches, and the copy is gone, with `unscoped()` taken
+  from `routes.ts` the same way. What the installer adds is the one check a mount
+  does not make: the module or the `bin` has to be **inside** the package, since a
+  stored package that runs a file outside itself is not one complete directory. A
+  file the manifest names that is not there is refused by the mount's own check,
+  at install rather than when argv names the extension. The messages are the
+  mount's, so an install and a mount refuse one package in the same words.
 
-- **The record's types are written here, and `ExtensionKind` is a local copy.**
-  `ExtensionRecord` and `ExtensionKind` are in `types.ts` because this branch
-  landed with no `src/extensions/` to import them from; they are one definition
-  to be pointed at the mount's when the two meet.
+- **The record's types are the mount's.** `ExtensionRecord`, `ExtensionSource` and
+  `ExtensionKind` are declared once, in `src/extensions/`, and exported from
+  `@ttylabs/sigil/extensions`; this subpath exports only what is its own,
+  `InstalledExtension` and `InstallOptions`, so one type has one import path.
 
 - **What is verified.** An npm install is **always** verified, against
   `dist.integrity`, and a version with no integrity (an old package with only a
@@ -239,15 +240,18 @@ timed `fetch` with a redirect policy, and subresource integrity.
 mounts explicitly. `dir` is the same directory `installedExtensions()` is asked
 about; where it is, is the app's.
 
-- **`list` reports what is wrong with the records, and nothing about what the
-  mount skipped.** The ticket says `list` shows each record, "plus any extension
-  SIG-992 skipped and why". SIG-992's reporting hook does not exist on this
-  branch, so what `list` reports is the **record-level** problems the installer
-  can see itself: a record that is not JSON, one whose format is not 1, one whose
-  files or linked directory are gone. A mount-level skip -- a name that collides
-  with a host command, a module that will not import -- is SIG-992's to record,
-  and printing it is the one line to add here once it has a place to read it from.
-  (A decision to confirm.)
+- **`list` reports what is wrong with a record, and what the mount skipped.**
+  The record-level problems are the installer's to see: a record that is not
+  JSON, one whose format is not 1, one whose files or linked directory are gone.
+  A mount-level skip -- a name an app's own command has, one that is reserved, a
+  path that cannot be read -- is the mount's, and `list` reads it with
+  `skippedExtensions(state)`, so it is the run's own tree that is reported. A
+  skip under a mount the store holds is that row's problem, unless the record
+  already has one; a skip with no record -- an extension the app declared itself
+  -- is a row of its own, kind `unknown`, with the declared path as its source,
+  because `list` is the one place a person asks why an extension is not there.
+  The mount path is `import()`ed by `list`'s `run`, so the commands still load
+  nothing of it at import.
 
 - **`list` is `format: true`.** The human table is drawn only when no format was
   selected, which is the rule `state.format` exists for, and the rows are

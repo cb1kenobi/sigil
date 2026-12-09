@@ -27,13 +27,8 @@ export type {
   RedirectPolicy,
   TimedFetchOptions,
 } from './download.js';
-export type {
-  ExtensionKind,
-  ExtensionRecord,
-  ExtensionSource,
-  InstalledExtension,
-  InstallOptions,
-} from './types.js';
+// the record's own types are `@ttylabs/sigil/extensions`', which reads it back
+export type { InstalledExtension, InstallOptions } from './types.js';
 
 /**
  * Installs an extension under `dir`, and writes its record.

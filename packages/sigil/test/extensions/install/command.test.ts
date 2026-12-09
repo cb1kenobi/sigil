@@ -1,3 +1,4 @@
+import { installedExtensions } from '../../../src/extensions/index.js';
 import { extensionsCommand } from '../../../src/extensions/install/index.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { tempDir } from '../../temp.js';
@@ -250,6 +251,50 @@ describe('extensionsCommand()', () => {
       expect(ran.out).toMatch(
         /oldformat: its extension.json is unusable: its format is 2, and only 1 is read/
       );
+    });
+
+    it('should report what the mount left out, installed or declared by the app', async () => {
+      await run('install', pack('deploy'));
+      await run('install', pack('fine'));
+
+      const ran = await runCommand({
+        argv: ['extensions', 'list', '--json'],
+        schema: {
+          commands: {
+            // the app's own command takes the name, so the installed one is skipped
+            deploy: { desc: 'The app’s own', run: () => undefined },
+            extensions: extensionsCommand({ dir }),
+          },
+          extensions: { ...installedExtensions(dir), gone: join(box, 'not-there') },
+          name: 'host',
+        },
+      });
+      const { extensions } = JSON.parse(ran.out) as {
+        extensions: { mount: string; problem?: string; source: string }[];
+      };
+      const by = Object.fromEntries(extensions.map((row) => [row.mount, row]));
+
+      expect(ran.code).toBe(0);
+      // a sound record, and the reason the mount gave for leaving it out
+      expect(by.deploy?.problem).toMatch(/deploy/);
+      expect(by.fine?.problem).toBeUndefined();
+      // and one with no record at all, which is the app's own declaration
+      expect(by.gone?.problem).toMatch(/not found/);
+      expect(by.gone?.source).toBe(join(box, 'not-there'));
+
+      const human = await runCommand({
+        argv: ['extensions', 'list'],
+        schema: {
+          commands: {
+            deploy: { desc: 'The app’s own', run: () => undefined },
+            extensions: extensionsCommand({ dir }),
+          },
+          extensions: installedExtensions(dir),
+          name: 'host',
+        },
+      });
+
+      expect(human.out).toMatch(/Not usable:\n {2}deploy: /);
     });
 
     it('should report a record whose files are gone', async () => {

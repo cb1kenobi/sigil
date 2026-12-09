@@ -10383,6 +10383,7 @@ Installs an extension -- another CLI an app mounts as one of its own commands --
 and gives the app the commands to let its users do it.
 
 ```js
+import { installedExtensions } from '@ttylabs/sigil/extensions';
 import {
   extensionsCommand,
   installExtension,
@@ -10400,8 +10401,14 @@ await installExtension('https://example.com/deploy.tgz', { dir, integrity: 'sha5
 await linkExtension('./my-extension', { dir }); // a directory, used where it is
 await uninstallExtension('deploy', { dir });
 
-// `mycli extensions install | uninstall | list | link`, mounted explicitly
-await main({ schema: { commands: { extensions: extensionsCommand({ dir }) } } });
+// `mycli extensions install | uninstall | list | link`, mounted explicitly, and
+// what is installed mounted beside them
+await main({
+  schema: {
+    commands: { extensions: extensionsCommand({ dir }) },
+    extensions: installedExtensions(dir),
+  },
+});
 ```
 
 `installExtension(source, { dir, name?, integrity?, force? })` resolves to

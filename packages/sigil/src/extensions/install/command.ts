@@ -6,7 +6,8 @@ import { command } from '../../command.js';
 import { writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
 import { escapeControls } from '../../util/escape-controls.js';
-import type { ExtensionRecord, InstalledExtension } from './types.js';
+import type { ExtensionRecord } from '../record.js';
+import type { InstalledExtension } from './types.js';
 
 /** What `list` answers for each extension, and what `--json` says. */
 interface Row {
@@ -25,6 +26,9 @@ const installer = (): Promise<typeof import('./install.js')> => import('./instal
 
 /** The store, which is light and which `list` reads without the installer. */
 const store = (): Promise<typeof import('./store.js')> => import('./store.js');
+
+/** The mount path, for what it skipped: `list` is the one command that asks. */
+const mountPath = (): Promise<typeof import('../index.js')> => import('../index.js');
 
 /**
  * The commands that manage the extensions an app mounts.
@@ -101,8 +105,9 @@ export function extensionsCommand(options: { dir: string }): Command {
         desc: 'List the installed extensions',
         format: true,
 
-        async run({ format }) {
-          const { listMounts } = await store();
+        async run(state) {
+          const { format } = state;
+          const [{ listMounts }, { skippedExtensions }] = await Promise.all([store(), mountPath()]);
           const rows: Row[] = listMounts(dir).map(({ mount, problem, record }) => ({
             kind: record?.kind ?? 'unknown',
             linked: record?.linked ?? false,
@@ -113,6 +118,29 @@ export function extensionsCommand(options: { dir: string }): Command {
             ...(record?.desc ? { desc: record.desc } : {}),
             ...(problem ? { problem } : {}),
           }));
+
+          // what the mount left out of this run's tree, and why: a record can be
+          // sound and its extension still not mounted -- a name the app's own
+          // command has, a module that will not load -- and an extension the app
+          // declared itself is reported here too, as the one place to ask
+          for (const { name, path, reason } of skippedExtensions(state)) {
+            const at = rows.findIndex((row) => row.mount === name);
+            const row = rows[at];
+
+            if (row === undefined) {
+              rows.push({
+                kind: 'unknown',
+                linked: false,
+                mount: name,
+                package: '',
+                problem: reason,
+                source: path,
+                version: '',
+              });
+            } else if (row.problem === undefined) {
+              rows[at] = { ...row, problem: reason };
+            }
+          }
 
           // the human form only where nothing asked for data, which is the
           // question a command asks `state.format` and the rule `main()` gives

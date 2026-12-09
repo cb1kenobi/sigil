@@ -7,9 +7,11 @@
  * a byte of any of it.
  */
 
+import { unscoped } from '../../parser/command/routes.js';
 import { expand } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import type { ExtensionRecord, ExtensionSource } from '../record.js';
 import {
   digestOf,
   formatIntegrity,
@@ -21,7 +23,7 @@ import {
 } from './download.js';
 import { extractTo, isInside } from './extract.js';
 import { resolvePackage, unreachable } from './npm.js';
-import { assertComplete, kindOf, readManifest, unscoped, type Manifest } from './package.js';
+import { assertComplete, kindOf, readManifest, type Manifest } from './package.js';
 import { parseSource } from './source.js';
 import {
   assertMount,
@@ -38,12 +40,7 @@ import {
   writeRecord,
 } from './store.js';
 import { readTar } from './tar.js';
-import type {
-  ExtensionRecord,
-  ExtensionSource,
-  InstallOptions,
-  InstalledExtension,
-} from './types.js';
+import type { InstallOptions, InstalledExtension } from './types.js';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, type Stats } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -304,7 +301,7 @@ async function fromTarball(
     };
 
     const manifest = inArchive(() => readManifest(staging));
-    const kind = inArchive(() => kindOf(staging, manifest));
+    const kind = inArchive(() => kindOf(staging));
 
     inArchive(() => assertComplete(staging, manifest));
 
@@ -453,7 +450,7 @@ async function link(
   }
 
   const manifest = readManifest(path);
-  const kind = kindOf(path, manifest);
+  const kind = kindOf(path);
   const name = packageName(manifest, options.name);
   const mount = assertMount(options.name ?? unscoped(name));
 

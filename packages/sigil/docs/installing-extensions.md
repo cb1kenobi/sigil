@@ -12,10 +12,12 @@ mounts the commands that manage them.
 
 ```js
 import { main } from '@ttylabs/sigil';
+import { installedExtensions } from '@ttylabs/sigil/extensions';
 import { extensionsCommand } from '@ttylabs/sigil/extensions/install';
 import { data } from '@ttylabs/sigil/paths';
 
-// a directory of your app's own: the same one the mount is asked about
+// a directory of your app's own: the one the commands install into, and the one
+// the mount reads
 const dir = data('mycli', 'extensions');
 
 await main({
@@ -23,6 +25,8 @@ await main({
     commands: {
       extensions: extensionsCommand({ dir }),
     },
+    // what is installed, each under its mount name
+    extensions: installedExtensions(dir),
   },
 });
 ```
@@ -39,6 +43,11 @@ mycli extensions uninstall <name>
 The commands load the installer when one of them runs, so an app that mounts
 them and is never asked to install anything has not loaded a download, a tar
 reader or zlib.
+
+`list` shows every record, and under `Not usable:` what it cannot use and why:
+a record that is broken, files that are gone, and an extension the mount left
+out of this run -- one whose name a command of the app already has, or one the
+app declared that cannot be read.
 
 ## What can be installed from
 
