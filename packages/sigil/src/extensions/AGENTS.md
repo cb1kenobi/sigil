@@ -476,7 +476,10 @@ build in three, and none of the decisions is the obvious one.
   is the only one), whose path is **fully qualified** -- absolute on this platform, and on Windows a drive or a
   UNC share, because `/x` there names the current drive of whoever runs the app -- or
   **unambiguously** relative -- `./`, `../`, `.` -- beside a `baseDir` the source states. A
-  drive-less rooted path is resolved like a relative one, against `baseDir` or not at all. A bare word is a package name under
+  drive-less rooted path is resolved like a relative one, against `baseDir` or not at all, and
+  with no `baseDir` it is left a run-time mount **without a warning**: SIG-1015 pins that an
+  absolute path is never warned about, and a Windows-only exception to it was tried and
+  failed that suite on Windows. A bare word is a package name under
   SIG-999's rule and is left alone; it is not this change's to resolve. A computed entry,
   and one a later spread may have replaced, is not literal and is not bundled. A `node` or
   `executable` entry is run from disk and is never bundled, whatever its path.
