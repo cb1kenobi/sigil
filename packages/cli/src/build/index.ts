@@ -110,6 +110,7 @@ export {
   type DiscoveredApp,
   type DiscoverOptions,
 } from './discover.ts';
+export { planExtensions, type BundledExtension, type ExtensionPlan } from './bundled-extensions.ts';
 export { checkExtension, EXTENSION_FILE, wantsExtension } from './extension.ts';
 export { checkMainSettings, mainSettingsIn, type MainSettingsCall } from './main-settings.ts';
 export {

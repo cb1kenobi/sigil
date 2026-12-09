@@ -289,14 +289,23 @@ function entryOf(
  * import.meta.dirname` the directory a built app resolves against is
  * `dist/chunks/`, and without one it is wherever the person is standing.
  *
+ * What the build **does** bundle is not reported (SIG-1012): a sigil extension with a
+ * relative path and a `baseDir` the source states is resolved when the app is built, so
+ * it means what it meant from source. `settled` names those, and the ones the build
+ * tried and said something more specific about.
+ *
  * A warning rather than an error: the app may be one that really is run beside its
  * extensions (a tool that mounts the ones in the project it is run in), and a
  * computed path is never reported -- the author has said they compute it.
  *
  * @param app - The app.
+ * @param settled - The keys of the entries the build bundles, or has reported on.
  * @returns One warning per relative entry, in source order.
  */
-export function checkRelativeExtensions(app: DiscoveredApp): Diagnostic[] {
+export function checkRelativeExtensions(
+  app: DiscoveredApp,
+  settled: ReadonlySet<string> = new Set()
+): Diagnostic[] {
   const found = readSchemaExtensions(app);
   if (!found) {
     return [];
@@ -305,7 +314,7 @@ export function checkRelativeExtensions(app: DiscoveredApp): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const entry of found.entries) {
     const path = typeof entry.value === 'string' ? entry.value : entry.value?.path;
-    if (path === undefined || !isRelativeExtensionPath(path)) {
+    if (path === undefined || !isRelativeExtensionPath(path) || settled.has(entry.key)) {
       continue;
     }
 
@@ -321,7 +330,9 @@ export function checkRelativeExtensions(app: DiscoveredApp): Diagnostic[] {
         'works from source is reported as not found next to the built app. Use ' +
         '`installedExtensions(dir)`, an absolute path, a path the app computes ' +
         '(`resolve()` against the working directory, or `import.meta.resolve()` of a ' +
-        'dependency that ships one), or bundle it into the build, which it does not do yet',
+        'dependency that ships one). A sigil extension is bundled into the app instead when ' +
+        'the schema says what a relative path is relative to, with `baseDir: import.meta.dirname`; ' +
+        'a Node program or an executable is run from disk and is never bundled',
       severity: 'warning',
     });
   }
