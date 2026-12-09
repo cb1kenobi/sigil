@@ -6773,10 +6773,11 @@ about what a valid app is would be the worse half of the feature.
   somebody loosening the pattern without knowing what it was for. The tests stub
   `fetch` and mock `cache()`, and nothing is downloaded.
 
-  `isInside()` lives in `discover.ts` beside `isFile()`, and it is one definition
-  of a question that was written out twice before this needed it twice more:
-  `undo()` and `isAppsOwn()` in `bundle.ts` ask it now instead of spelling the
-  separator rule themselves. `assertCleanable()` asks the opposite question --
+  `isInside()` lives in `@ttylabs/sigil/paths` (SIG-1008; it was in `discover.ts`
+  beside `isFile()` until the installer wrote a second copy of it, with a
+  different answer for `..foo`), and it is one definition of a question that was
+  written out twice before this needed it twice more: `undo()` and `isAppsOwn()`
+  in `bundle.ts` ask it now instead of spelling the separator rule themselves. `assertCleanable()` asks the opposite question --
   whether the output directory is or holds the app, or anything the build
   reads, not whether a path is under a directory -- through `holds()`, which is
   `isInside()` plus the path itself, and by identity on disk; see "...and it

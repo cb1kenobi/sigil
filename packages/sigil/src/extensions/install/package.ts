@@ -3,11 +3,11 @@
  * it is complete.
  */
 
+import { isInside } from '../../paths.js';
 import type { ExtensionKind } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { inspectExtension } from '../manifest.js';
-import { isInside } from './extract.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 

@@ -1,4 +1,4 @@
-import { isInside } from '../../src/build/discover.ts';
+import { isInside } from '../src/paths.js';
 import { posix, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
 

@@ -77,7 +77,13 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   ending in a dot or a space). The last two are refused **on every platform**:
   an extension installed on a Mac and copied to a PC is the same extension.
   `isInside()` is asked again of every path written, which is the claim about
-  where a write lands rather than about what a path can say.
+  where a write lands rather than about what a path can say. It is the one in
+  `@ttylabs/sigil/paths` that `sigil build` asks too (SIG-1008), which is
+  strict -- the directory is not inside itself, so extraction no longer adds
+  `target === into` -- and which reads `..foo` as a child where the installer's
+  own copy took it for a climb. `link()` is the one caller that wants the mount
+  directory counted as well, since it is swept as a whole, and it says so with
+  a `relative()` of its own beside the call.
 
   What it reads: the ustar name and prefix, the pax `path` and `size` for the
   entry that follows, and GNU's long-name record. A pax **global** header is

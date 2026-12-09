@@ -36,7 +36,6 @@ import {
   exportsNoSchema,
   forgetParsedModules,
   isFatal,
-  isInside,
   landsAt,
   parseSpec,
   parseTarget,
@@ -62,6 +61,7 @@ import type { TextRun } from '@ttylabs/sigil/element';
 import { CLIError, escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
 import { SIGIL_KEYS } from '@ttylabs/sigil/i18n-keys';
 import { writeOut } from '@ttylabs/sigil/output';
+import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, lstatSync, readFileSync, rmSync, statSync, type BigIntStats } from 'node:fs';
 import nodePath, { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 

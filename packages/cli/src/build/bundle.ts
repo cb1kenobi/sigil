@@ -43,7 +43,7 @@ import {
   escapeMessage,
   type Diagnostic,
 } from './diagnostic.ts';
-import { isInside, landsAt, RUNTIME, type DiscoveredApp } from './discover.ts';
+import { landsAt, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { escapeChunks } from './escape-chunks.ts';
 import { EXTENSION_FILE } from './extension.ts';
 import { generateBin, generateExtension, specifier, type GenerateBinOptions } from './generate.ts';
@@ -66,6 +66,7 @@ import { realPathOf } from '@ttylabs/sigil/config';
 // aliased because `escapeChunks()` is the pass over the bundle's bytes, which is
 // not the same rule as escaping a value for a message
 import { CLIError, escapeControls as escapeValue } from '@ttylabs/sigil/error-handler';
+import { isInside } from '@ttylabs/sigil/paths';
 import { byCodeUnit, escapeRegExp } from '@ttylabs/sigil/reference';
 import { COMPONENT_NAMES } from '@ttylabs/sigil/renderer';
 import type { BakedUpdateConfig } from '@ttylabs/sigil/updates';
