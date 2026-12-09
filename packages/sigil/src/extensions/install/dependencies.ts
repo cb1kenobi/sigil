@@ -234,7 +234,7 @@ async function run(
           {
             cwd: dir,
             env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
-            shell,
+            shell: shell ? comspec() : false,
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
           }
@@ -321,6 +321,20 @@ async function run(
   throw failure(
     `${manager.name} could not install the package's dependencies (${ended.signal ? `stopped by ${ended.signal}` : `exit ${ended.code}`}).`,
     printed
+  );
+}
+
+/**
+ * Windows's command interpreter, by its path. Node would look for a bare `cmd.exe` on the
+ * `PATH` it is given, and the child's `PATH` is the user's: in a worker thread, where
+ * `process.env` is a copy that is not case-insensitive, node does not even find `ComSpec`
+ * (found by the Windows jobs, whose test `PATH` holds the stubs and nothing else).
+ */
+function comspec(): string {
+  return (
+    process.env.ComSpec ??
+    process.env.COMSPEC ??
+    join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows', 'System32', 'cmd.exe')
   );
 }
 
