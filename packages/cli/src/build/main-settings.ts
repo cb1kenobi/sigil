@@ -299,7 +299,7 @@ function schemaSettingsKeys(app: DiscoveredApp): ReadonlySet<string> | undefined
  * @param name - The name.
  * @returns The count.
  */
-function mentions(parsed: ParsedModule, name: string): number {
+export function mentions(parsed: ParsedModule, name: string): number {
   let count = 0;
 
   walk(parsed.program, (node) => {

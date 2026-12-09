@@ -1098,3 +1098,47 @@ export function isNoBaseDir(node: Expression): boolean {
         value.expressions.length === 0 &&
         value.quasis.every((quasi) => quasi.value.cooked === '');
 }
+
+/** What a source read of one key of an object literal came to. */
+export type Field =
+  /** The object does not spell it, and nothing may carry it. */
+  | { readonly kind: 'absent' }
+  /** Spelled, and the source is the value's. */
+  | { readonly kind: 'written'; readonly node: Expression }
+  /** A spread, a computed key or an accessor may say what it is. */
+  | { readonly kind: 'unknown' };
+
+/**
+ * What an object literal says about one key, as the object it evaluates to would.
+ *
+ * The same question `lastReplacing()` answers for the module lift: the spelling
+ * that runs is the last one, so a spread or computed key after it may have
+ * replaced it.
+ *
+ * One definition for the update-check's checker and for the schema's `extensions`: a
+ * second reader of "what does this literal say about a key" is how two of them come
+ * to disagree about a spread.
+ *
+ * @param members - The literal's members, as `flatten()` lists them.
+ * @param key - The key.
+ * @param lacks - Whether a name is a same-module object that visibly holds no `key`.
+ * @returns What the source says.
+ */
+export function fieldOf(members: readonly Member[], key: string, lacks?: Lacks): Field {
+  const spelled = members.findLastIndex(
+    (member) => member.type !== 'SpreadElement' && propertyKey(member) === key
+  );
+
+  if (lastReplacing(members, key, lacks) > spelled) {
+    return { kind: 'unknown' };
+  }
+
+  if (spelled === -1) {
+    return { kind: 'absent' };
+  }
+
+  const property = members[spelled] as Property;
+  return property.kind === 'init' && !property.method
+    ? { kind: 'written', node: property.value as Expression }
+    : { kind: 'unknown' };
+}
