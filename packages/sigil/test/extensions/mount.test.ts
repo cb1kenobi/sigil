@@ -693,13 +693,22 @@ describe('an extension that fails when argv names it', () => {
     expect((thrown as { cause?: Error }).cause?.message).toMatch(/SIGIL_DECLARATION_TYPE/u);
   });
 
-  it('should print the reason as it is, with its lines, and not escape the break between them', async () => {
+  it('should print the reason on one line, whatever it holds', async () => {
     const dir = sigilPackage('invalid-lines', { module: 'export default { extensions: [] };' });
+    const crash = sigilPackage('crash-lines', {
+      module: `export default { hooks: { init() { throw new Error('bad\\nError: forged'); } } };`,
+    });
 
-    const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
+    const coded = ((await ran(host({ deploy: dir }), ['deploy'])).thrown as Error).message;
+    const plain = ((await ran(host({ deploy: crash }), ['deploy'])).thrown as Error).message;
 
-    expect((thrown as Error).message).not.toContain('\\x0A');
-    expect((thrown as Error).message).toMatch(/cannot build: \[SIGIL_DECLARATION_TYPE\].*\nSee /u);
+    expect(coded).not.toMatch(/[\n\\]x0A/u);
+    expect(coded).toMatch(
+      /^The "deploy" extension has a schema the host cannot build: \[SIGIL_DECLARATION_TYPE\] [^\n]* \(see [^\n]*#sigil_declaration_type\)$/u
+    );
+    expect(plain).toBe(
+      'The "deploy" extension has a schema the host cannot build: bad\\x0AError: forged'
+    );
   });
 
   it('should not be recorded as loaded, so the same command is built again next time', async () => {

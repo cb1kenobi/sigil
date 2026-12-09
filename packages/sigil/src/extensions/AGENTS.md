@@ -255,8 +255,13 @@ the app does not control. The rule is that it can only ever be _absent_.
   running the schema's `init` hook, which is the extension's own code, and a report it
   throws on purpose -- with its own exit code -- is not a refusal of the schema, so
   rewriting it would print a false one. A hook that _crashes_ is wrapped like the rest,
-  with the cause kept for `DEBUG`. The message is escaped a line at a time, because a
-  coded diagnostic is two lines and escaping the break between them printed `\x0A`.
+  with the cause kept for `DEBUG`. The reason is **one line**: a coded diagnostic is read
+  with `splitDiagnostic()` and printed as `[CODE] sentence (see <guide>)`, anything else is
+  escaped whole. Escaping each line and joining them again was the first answer and let a
+  message holding a newline start a line of its own that reads as an `Error:` the framework
+  raised; escaping the lot printed the diagnostic's own break as `\x0A`. A system error the
+  schema's build reads (an unreadable `commands.json`) is wrapped too, and so stops being a
+  system error: the message names the extension, and the original is the `cause`.
   Scoped to the build of the mounted command itself, which includes the inline subcommands
   it declares; a subcommand that is a `path` or a `load` is built when _it_ loads and is
   an ordinary command's error, as it is for any app. Like the import failures it is not
