@@ -180,7 +180,7 @@ describe('the rarer invisible characters (SIG-901)', () => {
       expect(printable(`${flag}${of(0xe0067)}`)).toBe(`${flag}${MARK.repeat(2)}`);
     }
     // and a name holding a flag is still told from one without
-    expect(drawn(printable(`x${ENGLAND}`))).toBe(drawn(`x${ENGLAND}`));
+    expect(drawn(printable(`x${ENGLAND}`))).not.toBe(drawn('x'));
   });
 
   it('should mark tag characters that are not a whole flag', () => {
@@ -194,6 +194,11 @@ describe('the rarer invisible characters (SIG-901)', () => {
     expect(printable(`a${body}${of(0xe007f)}`)).toBe(`a${MARK.repeat(12)}`);
     const smile = of(0x1f600);
     expect(printable(smile + body + of(0xe007f))).toBe(smile + MARK.repeat(12));
+    // a hidden message in the shape of a flag: too long to be a subdivision
+    const message = of(...[...'thisisalonghiddenmessage'].map((c) => 0xe0000 + c.charCodeAt(0)));
+    expect(printable(of(0x1f3f4) + message + of(0xe007f))).toBe(of(0x1f3f4) + MARK.repeat(2 * 25));
+    // and one too short
+    expect(printable(of(0x1f3f4, 0xe0061, 0xe007f))).toBe(of(0x1f3f4) + MARK.repeat(4));
     // a cancel tag alone
     expect(printable(of(0xe007f))).toBe(MARK.repeat(2));
     // a tag that is not a letter or digit, inside what has the flag's shape
@@ -235,6 +240,11 @@ describe('the rarer invisible characters (SIG-901)', () => {
     expect(printable(`${vowel}a`)).toBe(`${MARK}a`);
     expect(printable(lead + vowel)).toBe(MARK + MARK);
     expect(printable(`x ${lead} y`)).toBe(`x ${MARK} y`);
+    // a filler beside a real jamo is part of what draws, and `keep` takes one
+    expect(printable(of(0xac00, 0x1160))).toBe(of(0xac00, 0x1160));
+    expect(printable(lead + vowel, lead + vowel)).toBe(lead + vowel);
+    // and a base that is private use draws, so it keeps the joiner
+    expect(printable(of(0xe0a0, 0x034f))).toBe(of(0xe0a0, 0x034f));
     // and a filler in a syllable inside a longer name
     expect(printable(`k${syllable}z${vowel}`)).toBe(`k${syllable}z${MARK}`);
   });
@@ -242,9 +252,11 @@ describe('the rarer invisible characters (SIG-901)', () => {
   it('should mark each new character one for one, so an offset survives', () => {
     for (const code of [...INVISIBLE, ...CLUSTERED, ...ASTRAL]) {
       const char = of(code);
-      const shown = printable(`ab${char}cd`);
-      expect(shown, code.toString(16)).toHaveLength(`ab${char}cd`.length);
+      const shown = printable(`ab ${char} cd`);
+      expect(shown, code.toString(16)).toHaveLength(`ab ${char} cd`.length);
       expect(shown.endsWith('cd')).toBe(true);
+      // the offset survives because the character was replaced, not left in
+      expect(shown, code.toString(16)).not.toContain(char);
     }
   });
 });

@@ -351,10 +351,13 @@ the entry it belongs to.
   is hidden inside an emoji, and no sequence the Unicode data lists has another
   base. An unterminated run, a stray run, a cancel tag alone and a run behind
   anything else are marked. A flag that is followed by more tags keeps the flag
-  and marks them. What this does not do is judge the letters: `gbxyz` is a flag
-  as far as this pattern goes, since which subdivisions exist is data
-  that moves, and the hiding it still allows is a few lowercase letters inside a
-  flag, which is the limit rather than something to widen the pattern around.
+  and marks them. The body is **three to six** characters, a region and a
+  subdivision code, so a long hidden message in flag clothing is marked (review
+  found the first version, an open `+`, passed any length). What this does not do
+  is judge the letters: `gbxyz` is a flag as far as this pattern goes, since which
+  subdivisions exist is data that moves, and the hiding it still allows is up to
+  six lowercase letters or digits inside a flag, which is the limit rather than
+  something to widen the pattern around.
 
   **Two code units, so two replacements.** The tag characters and U+E0001 are
   astral, and `printable()` promises one replacement per code unit so that an
@@ -378,7 +381,21 @@ the entry it belongs to.
   the cluster rules of the ICU the runtime carries: a conjoining syllable the
   engine does not join leaves the filler marked, which is the safe direction.
   U+3164 and U+FFA0 have no sequence they belong to and are marked everywhere,
-  and U+115F and U+1160 in a cluster with only fillers are marked.
+  and U+115F and U+1160 in a cluster with only fillers are marked. **The limit
+  is deliberate:** a cluster with any base keeps the character, so U+034F inside
+  `file` is left and `fi<U+034F>le` draws like `file`, and a filler after a complete
+  syllable is left too. Telling a joiner that does work from one that does none
+  needs the script's rules, not the cluster's, which is more than this check, and
+  the principle was to leave one that is in a cluster with a visible base. A
+  private use character counts as a base (a Nerd Font glyph draws); an unassigned
+  one does not.
+
+  **Considered and left, for a follow-up:** the other default-ignorable code points
+  that nothing assigns or uses, U+FFF0 to U+FFF8, U+E0000, U+E0002 to U+E001F and
+  U+E0080 and up, the musical and shorthand format controls (U+1D173 to U+1D17A,
+  U+1BCA0 to U+1BCA3), the Khmer inherent vowels U+17B4 and U+17B5, and the braille
+  blank U+2800. Each draws as nothing or blank, so each fits the principle; the
+  ticket named the set above and these were not in it.
 
   **The soft hyphen is marked, and prose shows it.** A terminal draws nothing for
   U+00AD in most fonts, which is the classic invisible difference between two

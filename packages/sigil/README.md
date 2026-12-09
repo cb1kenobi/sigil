@@ -3259,7 +3259,8 @@ marks (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the 
 format controls (U+206A to U+206F) and the unassigned U+2065, the soft hyphen (U+00AD), the Hangul
 fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB), U+E0001 and the
 tag characters (U+E0020 to U+E007F). The tag characters are left where they spell the England,
-Scotland or Wales flag, so those draw as they always did. U+034F, U+115F and U+1160 are marked only
+Scotland or Wales flag (a black flag, three to six tag letters or digits and the cancel tag),
+so those draw as they always did. U+034F, U+115F and U+1160 are marked only
 when nothing that draws shares their grapheme cluster, so they stay inside a letter or a Hangul
 syllable. A tag character takes two code units, so it is marked with two `�`.
 The joiners U+200D and U+200C, which emoji sequences and Persian words need, the

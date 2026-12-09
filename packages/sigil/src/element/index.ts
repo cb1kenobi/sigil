@@ -1790,11 +1790,12 @@ const TAGS = '\\u{E0001}\\u{E0020}-\\u{E007F}';
  * U+1F3F4, tag letters and digits, and U+E007F, the cancel tag. England, Scotland
  * and Wales are `gbeng`, `gbsct` and `gbwls`. Matched ahead of a lone tag character
  * so that it is left alone whole. The base is the black flag only and the body
- * is the tag digits and lowercase letters only, which is every sequence the
- * Unicode emoji data lists and nothing wider: a tag sequence behind any other
+ * is three to six tag digits and lowercase letters, the length of a region and a
+ * subdivision code, which is every sequence the Unicode emoji data lists and
+ * nothing much wider: a tag sequence behind any other
  * emoji is the way text is hidden in one, and is marked.
  */
-const FLAG = '\\u{1F3F4}[\\u{E0030}-\\u{E0039}\\u{E0061}-\\u{E007A}]+\\u{E007F}';
+const FLAG = '\\u{1F3F4}[\\u{E0030}-\\u{E0039}\\u{E0061}-\\u{E007A}]{3,6}\\u{E007F}';
 
 /** Every character `printable()` marks outright, or a flag, which it leaves. */
 const MARKED = new RegExp(`(${FLAG})|[${CONTROL.source}${INVISIBLE}]|[${TAGS}]`, 'gu');
@@ -1809,10 +1810,11 @@ const CLUSTERED = /[\u034F\u115F\u1160]/;
 
 /**
  * A character a cluster can be built on, which is anything that draws: not a
- * mark, a control or format character or a space, and not one of the clustered
+ * mark, a control, format, unassigned or surrogate character or a space (a
+ * private use character is let through, since a Nerd Font glyph draws), and not one of the clustered
  * characters or the fillers, since a cluster of those alone draws nothing.
  */
-const BASE = /[^\p{M}\p{C}\p{Z}\u034F\u115F\u1160\u3164\uFFA0]/u;
+const BASE = /[^\p{M}\p{Cc}\p{Cf}\p{Cn}\p{Cs}\p{Z}\u034F\u115F\u1160\u3164\uFFA0]/u;
 
 /**
  * Marks each clustered character that is alone in its grapheme cluster, or in
