@@ -243,6 +243,19 @@ the app does not control. The rule is that it can only ever be _absent_.
   with a stack, and this runs because a person typed the name. A failed load is not
   recorded as done, so the next run tries again. Help never imports it, so a broken
   extension is listed and the host's `--help` works.
+- **That includes the host refusing the schema the loader handed over (SIG-1001).** The
+  loader's `try` covers the import and the function; the build of what it returned is
+  `loadCommand()`'s own `initCommand()`, so an extension whose `extensions` is a list, or
+  that declares an option twice, reached the person as a crash with a stack. It is
+  wrapped there, for a command that carries `Internal.extension` only, in an
+  `ExtensionError` -- `The "<name>" extension has a schema the host cannot build: <the
+  host's message>` -- with the original as `cause`. Wrapped in `loadCommand()` rather than
+  in the loader because the loader must not build the command twice, and an
+  `ExtensionError` already is one is not wrapped again. Scoped to the build of the
+  mounted command itself, which includes the inline subcommands it declares; a subcommand
+  that is a `path` or a `load` is built when _it_ loads and is an ordinary command's
+  error, as it is for any app. Like the import failures it is not recorded as done, so
+  the next run tries again.
 - **A reference does not record what is installed.** `commandSurface()` skips a
   mounted command by default, before importing it, so a committed reference or a
   `--check` snapshot is the same on every machine; `{ extensions: true }` takes

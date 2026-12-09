@@ -675,6 +675,36 @@ describe('an extension that fails when argv names it', () => {
     expect(((await ran(schema, ['deploy'])).thrown as Error).message).toMatch(/later/u);
   });
 
+  it('should throw one naming it when the host cannot build the schema it exported', async () => {
+    // an `extensions` that is a list is a declaration the host's `initCommand()` refuses,
+    // which happens after the loader has handed the schema over
+    const dir = sigilPackage('invalid-schema', {
+      module: 'export default { extensions: [], commands: { hello: { run() {} } } };',
+    });
+
+    const { thrown } = await ran(host({ deploy: dir }), ['deploy', 'hello']);
+
+    expect(isCLIError(thrown)).toBe(true);
+    expect((thrown as Error).name).toBe('ExtensionError');
+    expect((thrown as Error).message).toMatch(
+      /The "deploy" extension has a schema the host cannot build.*SIGIL_DECLARATION_TYPE/su
+    );
+    expect((thrown as { cause?: Error }).cause?.message).toMatch(/SIGIL_DECLARATION_TYPE/u);
+  });
+
+  it('should try the build again the next time, as it does an import that threw', async () => {
+    const dir = sigilPackage('invalid-retry', {
+      module: 'export default { extensions: 7 };',
+    });
+    const schema = host({ deploy: dir });
+
+    for (let i = 0; i < 2; i++) {
+      expect(((await ran(schema, ['deploy'])).thrown as Error).message).toMatch(
+        /The "deploy" extension has a schema the host cannot build/u
+      );
+    }
+  });
+
   it('should not break the help of the host, which lists it without importing it', async () => {
     const dir = sigilPackage('broken-help', { module: "throw new Error('kaboom');" });
 
