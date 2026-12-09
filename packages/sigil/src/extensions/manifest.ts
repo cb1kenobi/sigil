@@ -10,7 +10,7 @@ import { CLIError } from '../util/cli-error.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 
 /**
@@ -343,11 +343,14 @@ function inspect(path: string, shown: string): ExtensionProgram {
       const other = (sigil as { shared?: unknown }).shared;
       // inside the package, because the host shares a runtime with the modules under that
       // directory and no others: one outside it would be imported with nothing to share
+      // and **really** inside it: a `dist` that is a link to somewhere else holds modules the host
+      // reaches by their real paths, which are outside the directory it shares a runtime with
       if (
         typeof other === 'string' &&
         other &&
         isInside(path, resolve(path, other)) &&
-        isFile(resolve(path, other))
+        isFile(resolve(path, other)) &&
+        isInside(realOf(path), realOf(resolve(path, other)))
       ) {
         shared = resolve(path, other);
       }
@@ -391,6 +394,15 @@ function programOf(file: string, shown: string): 'executable' | 'node' {
     );
   }
   return kind;
+}
+
+/** A path with its links followed, or as it is where that cannot be said. */
+function realOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 /** Whether a path is a file, which a path that is not there is not. */

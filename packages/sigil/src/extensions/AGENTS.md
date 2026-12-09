@@ -575,7 +575,10 @@ of it left as an import, and a host that can supply a compatible runtime bundles
 - **A `shared` that cannot be used is left out, with no error.** It is read only for a file that
   is there and **inside the package**: a host shares its runtime with the modules under the
   package's directory and no others, so one outside it would be imported with nothing to share.
-  An extension is not refused for a bad `shared`; `sigil check` and `sigil build` are what tell
+  A **link** is the other half of that: a `shared` whose real path is outside the package's real
+  path (a `dist` linked from elsewhere) is left out too, because the bundler names its modules by
+  real path and none would be in the plugin's scope -- an error where a mismatch must be a second
+  runtime. An extension is not refused for a bad `shared`; `sigil check` and `sigil build` are what tell
   its author.
 - **The range is `peerDependencies["@ttylabs/sigil"]` and nothing else.** "I need the host to
   provide this" is what a peer dependency says, and a `dependencies` entry would ask for a copy
@@ -585,7 +588,7 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   allowed only where the range wrote one), exported from `@ttylabs/sigil/extensions/install`
   with `isRange()` -- the subpath the installer's own semver already lives on.
   `sigil new` writes `^<version>` of the version it scaffolds with, so a 0.x minor bump is a
-  mismatch by default, and keeps `dependencies` exact beside it.
+  mismatch by default (at 0.0.x, every patch release), and keeps `dependencies` exact beside it.
 - **The host's version is the one its bundle inlines, found the way the bundler finds it.**
   `runtimeVersion()` walks up from the app for the nearest `node_modules/@ttylabs/sigil` and
   reads its manifest. `require.resolve()` was the first answer and is wrong: it also reads
@@ -598,10 +601,11 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   out for the module. `bundleApp({ shared: true })` is the same function over the same app with
   the runtime added to `external`, one entry, `extension.shared.mjs`; it is given no
   `beforeWrite` -- where the output directory is emptied, which the first pass did -- and no
-  update check. Chunks are content-hashed, so the two passes' chunks coexist in `chunks/`. A pass
-  that fails after the first succeeded leaves the first's files, which is as a failed
-  `sigil package` leaves a bundle; it is not expected, since the second runs the same plugins
-  over the same source. Written whenever `sigil.shared` is a path and `sigil.extension` is there;
+  update check. Chunks are content-hashed, so the two passes' chunks coexist in `chunks/`, and one with no
+  runtime in it is the same bytes under the same name in both (the size table lists it once). A
+  pass that fails after the write unwinds what it wrote, which can include such a chunk the first
+  pass needs; it is not expected, since the second runs the same plugins over the same source
+  and the gates the first passed. Written whenever `sigil.shared` is a path and `sigil.extension` is there;
   a key naming another file is a warning and the file is still `extension.shared.mjs`.
 - **A host that bundles an extension resolves the shared form's runtime imports to its own copy,
   scoped to the extension's directory.** `sigil:shared-runtime` in `bundle.ts` answers

@@ -47,7 +47,7 @@ function modules(dir: string): string[] {
     .map((it) => join(it.parentPath, it.name));
 }
 
-/** How many copies of the runtime a build holds, which is how many files hold the marker. */
+/** How many copies of the runtime a build holds, which is how many times the marker is written. */
 function copies(out: string): number {
   return modules(out).reduce(
     (count, file) => count + (readFileSync(file, 'utf-8').split(MARKER).length - 1),
@@ -115,6 +115,13 @@ describe('the shared form of an extension', () => {
         'into dist/extension-shared.mjs, dist/extension.mjs and dist/extension.shared.mjs'
       );
       expect(built.stderr).not.toContain('warning');
+    });
+
+    it('should list a chunk both passes wrote once in the size table', () => {
+      // no runtime in it, so the same bytes under the same name from either pass
+      const rows = built.stdout.split('\n').filter((line) => /chunks\/plain-\S+\.mjs/u.test(line));
+
+      expect(rows).toHaveLength(1);
     });
 
     it('should leave @ttylabs/sigil as an import and carry none of it', () => {
@@ -339,7 +346,9 @@ describe('the shared key naming something the build cannot honour', () => {
     const ran = await run(cli, appWith(edit), ['check']);
 
     expect(ran.code, ran.stderr).toBe(0);
-    expect(ran.stderr).toContain('declared without a range for the runtime in "peerDependencies"');
+    expect(ran.stderr).toContain(
+      'declared without a range this can read for the runtime in "peerDependencies"'
+    );
     expect(ran.stderr).toContain('1 warning');
   });
 
@@ -369,6 +378,16 @@ describe('the shared key naming something the build cannot honour', () => {
     const built = await run(cli, app, ['build', '--quiet']);
     expect(built.code, built.stderr).toBe(0);
     expect(existsSync(join(app, 'dist', 'extension.shared.mjs'))).toBe(false);
+  }, 60_000);
+
+  it('should refuse an executable named for the shared form, which it would be written over', async () => {
+    const app = appWith(() => undefined);
+
+    const ran = await run(cli, app, ['build', '--quiet', '--name', 'extension.shared']);
+
+    expect(ran.code).toBe(1);
+    expect(ran.stderr).toContain('the executable would be written over the extension');
+    expect(existsSync(join(app, 'dist'))).toBe(false);
   }, 60_000);
 
   it('should leave the manifest exactly as the author wrote it', async () => {

@@ -225,11 +225,7 @@ const build: AnyCommand = command({
     // here rather than inside each printer, because the question is "is this
     // progress" and the printers answer "here is a table"
     if (!isQuiet()) {
-      printSizes(
-        shared
-          ? [...result.chunks, ...shared.chunks].sort((a, b) => b.size - a.size)
-          : result.chunks
-      );
+      printSizes(shared ? mergeChunks(result.chunks, shared.chunks) : result.chunks);
       printInlined(result.inlined);
     }
     warnEmptyShake(result.styles);
@@ -272,6 +268,24 @@ const build: AnyCommand = command({
 });
 
 export default build;
+
+/**
+ * What two passes wrote, largest first, with a file both wrote listed once.
+ *
+ * A chunk with no runtime in it is the same bytes under the same name in both, and a name is a
+ * file.
+ *
+ * @param first - The first pass's chunks.
+ * @param second - The second's.
+ * @returns Both.
+ */
+function mergeChunks(first: readonly BuiltChunk[], second: readonly BuiltChunk[]): BuiltChunk[] {
+  const names = new Set(first.map((chunk) => chunk.name));
+
+  return [...first, ...second.filter((chunk) => !names.has(chunk.name))].sort(
+    (a, b) => b.size - a.size
+  );
+}
 
 /**
  * The files a build wrote, as the summary says them: `a`, `a and b`, `a, b and c`.

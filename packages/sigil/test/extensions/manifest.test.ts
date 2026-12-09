@@ -9,6 +9,7 @@ import {
 import { normalizeDeclaration, readExtension } from '../../src/extensions/manifest.js';
 import { isCLIError } from '../../src/util/cli-error.js';
 import { sigilPackage, tree } from './fixtures.js';
+import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -116,6 +117,24 @@ describe('what an extension is, from what is on disk', () => {
       });
 
       expect(read(dir).shared).toBeUndefined();
+    });
+
+    it('should be left out when a link puts the file outside the package, which the host names by real path', () => {
+      const elsewhere = tree('shared-link-target', {
+        'dist/extension.mjs': '',
+        'dist/extension.shared.mjs': '',
+      });
+      const dir = tree('shared-link', {
+        'package.json': {
+          name: 'x',
+          sigil: { extension: './dist/extension.mjs', shared: './dist/extension.shared.mjs' },
+        },
+      });
+      symlinkSync(join(elsewhere, 'dist'), join(dir, 'dist'), 'junction');
+
+      // lexically inside, and really not: the one the host would import is outside its scope
+      expect(read(dir).shared).toBeUndefined();
+      expect(read(dir)).toMatchObject({ kind: 'sigil' });
     });
 
     it('should read the peer range of this runtime and no other declaration', () => {

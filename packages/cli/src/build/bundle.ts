@@ -485,16 +485,18 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     throw new CLIError('Cannot build the shared form of an extension without the extension.');
   }
 
-  if (
-    extension &&
-    (bin !== undefined || cjs || `${binName}.mjs`.toLowerCase() === EXTENSION_FILE)
-  ) {
+  // the executable's name against the two files an extension build writes beside it
+  const reserved = [EXTENSION_FILE, SHARED_EXTENSION_FILE].find(
+    (file) => `${binName}.mjs`.toLowerCase() === file
+  );
+
+  if (extension && (bin !== undefined || cjs || reserved !== undefined)) {
     throw new CLIError(
       bin !== undefined
         ? 'Cannot build an extension from an executable of its own: it calls main() itself, so there is no schema for a host to mount.'
         : cjs
           ? 'Cannot build an extension as CommonJS: a mountable extension is an ES module, and extensions stay outside packaged binaries.'
-          : `Cannot build an extension named "${escapeValue(binName)}": the executable would be written over the extension, which is always ${EXTENSION_FILE}. Give the executable another name with --name.`
+          : `Cannot build an extension named "${escapeValue(binName)}": the executable would be written over the extension, whose files are always ${EXTENSION_FILE} and ${SHARED_EXTENSION_FILE}. Give the executable another name with --name.`
     );
   }
 

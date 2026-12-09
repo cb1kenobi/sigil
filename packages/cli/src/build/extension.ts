@@ -152,7 +152,7 @@ function checkShared(app: DiscoveredApp, out: string): string[] {
     ? found
     : [
         ...found,
-        'the "sigil.shared" key is declared without a range for the runtime in "peerDependencies" (`"@ttylabs/sigil": "^<version>"`), which is what a host checks its own against before sharing it, so no host would ever use it. Add the peer range, or drop "sigil.shared"',
+        'the "sigil.shared" key is declared without a range this can read for the runtime in "peerDependencies" (`"@ttylabs/sigil": "^<version>"`), which is what a host checks its own against before sharing it, so no host would ever use it. Add the peer range, or drop "sigil.shared"',
       ];
 }
 
