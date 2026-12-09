@@ -18,6 +18,95 @@ none of which runs any of it, and then rolldown. The bundler is stage five and
 is not written yet; everything below produces source and data, which is what
 makes it testable with a fixture directory and no bundler at all.
 
+- **A built app can be mounted by another, and the build writes the module a host
+  imports (SIG-994, under SIG-146).** The generated entry called `main()` at
+  module scope, so importing it ran the app, and nothing it wrote exported the
+  schema. An app whose `package.json` says `"sigil": { "extension":
+  "./dist/extension.mjs" }` now builds a second module, `extension.mjs`, beside the
+  executable: everything the entry had up to `compose()`, with a default export
+  `async () => compose(await <what the app exported>)`. The executable imports it
+  and keeps what has to be its own -- the shebang, `main()`, and the routing of
+  anything that goes wrong before `main()` exists to `errorHandler()`. They are two
+  rolldown inputs (`bin` and `extension`), so the commands and the runtime are one
+  set of chunks and not two copies; `generateExtension()` and `generateBin()` share
+  `bakedSchema()` and `DECLARED`, because a host and the app's own bin disagreeing
+  about what the schema is would be the defect. What was settled, and why:
+  - **Only when the key is there.** An app without it writes the one file it always
+    did, byte for byte; a second entry in every build would change the chunk table of an app that has not
+    asked for it, and `sigil new` is what asks on a new app's behalf. `extension` on `bundleApp()` is a boolean
+    the command answers from `wantsExtension()`.
+  - **The build checks the key and never writes it.** The manifest is the author's
+    -- published, reviewed, read by other tools -- and a build that rewrote it would
+    leave a diff nobody asked for. A key that is not a path, or that names a file
+    other than `extension.mjs` in the build's output directory, is a **warning** from
+    `sigil check` (asked of `sigil.json`'s directory) and from `sigil build` (asked of
+    the `--out` it was given, which is only known after the first report, so it is
+    written and counted by `reportMore()`). A warning because the build is right
+    about what it wrote and the author may publish from somewhere it is copied to.
+  - **A mountable app's `description` is checked too, and a scaffold writes it.** A
+    host lists a mounted extension in its help without importing it, so the line
+    comes from its declaration's `desc`, else the manifest's `description`; the
+    schema's own `desc` counts only once the module has loaded. `sigil new` wrote
+    `"description": ""` beside `desc: 'What <name> does'`, so a default scaffold
+    mounted with a blank line. Both now come from `appDesc()` in the scaffold, one
+    source rather than two literals, and `checkExtension()` warns -- never fails,
+    never rewrites -- when the key is there and the `description` is missing, not a
+    string or blank. Silent without the key: an app that does not ask to be mounted
+    owes no host a description.
+  - **The file is always `extension.mjs`**, not named after the executable: the key
+    says where to find it and a name that followed `--name` would make the key depend
+    on it. Which is also why `--name extension` is refused -- the executable would be
+    written over the extension. The comparison is case-insensitive, because a
+    case-insensitive disk (and rolldown's own output-name dedupe) treats
+    `Extension.mjs` as the same file and renamed the executable to `Extension2.mjs`
+    while `chmod` landed on the module -- an exit-0 build of an app that did nothing.
+    `sigil new extension` is refused for the same reason, and since every scaffold
+    carries the key now, it is refused for every scaffold -- in `nameProblem()`, so
+    the prompt refuses a typed one as the command refuses an argument.
+  - **"An app with its own `bin`" is `--bin`, the flag.** A manifest's `bin` field
+    only names the executable; an executable bundled from `--bin` calls `main()`
+    itself, so there is no schema to export, and combining it with the key is a
+    `CLIError` before anything is built.
+  - **ESM only.** `form: 'cjs'` is one file with `codeSplitting: false`, and
+    extensions stay outside packaged binaries, so `bundleApp()` refuses the pair
+    and `sigil package` never passes `extension` -- the key in a packaged app's
+    manifest is ignored, not refused.
+  - **No top-level `await` in `extension.mjs` or any chunk it reaches
+    statically (SIG-995).** In a Node single executable (25.9+) the only way to
+    load a module from disk is `createRequire(process.execPath)(file)`, which
+    fails with `ERR_REQUIRE_ASYNC_MODULE` on a module that awaits at module
+    scope. The module exports a function that awaits inside it, which is why it is
+    `async () => ...` and not a resolved value, and the executable's own `await`
+    stays in the executable. `test/extension-build.test.ts` `require()`s the built
+    file in a spawned node beside the `import()` test, which also reads the
+    shared chunks. Anything added to the generated module has to keep it so.
+  - **rolldown writes `extension.mjs` as a one-line re-export of a chunk**
+    (`export{t as default}from"./chunks/extension-<hash>.mjs"`), because the
+    executable imports the same module statically. That is rolldown's own choice and
+    costs a file, and `chunkLoads()` calls both `extension.mjs` and the executable an
+    `entry` -- accurate, since each is one, though only the executable is the process.
+  - **Every app `sigil new` scaffolds carries the key, and there is no flag for it
+    (SIG-994).** The first version was `sigil new --extension`, which wrote the key
+    and left out the manifest `bin`; an ordinary scaffold then mounted as a spawned
+    Node program, because a host with no key falls back to the package's `bin`, and
+    a child cannot know the host's path -- its help said `Usage: my-ext
+    [options] <command>` where mounted in-process it says `Usage: my-cli my-ext
+    [options] <command>`. So any sigil app is mountable in-process by default, and
+    deleting the key is the opt-out. The flag meant two things, "write the key" and
+    "no bin of its own", and the first is now the default and the second is not
+    worth a flag: an app that wants no executable deletes `bin` from its manifest,
+    and a second spelling of one thing is what this repository refuses. The
+    scaffold keeps its `bin`, and the key beside it is not a conflict -- only
+    `--bin`, the flag, is, because that bundles an executable that calls `main()`
+    itself. The scaffold's `dev` still builds to `dist/<name>.mjs`, and the README
+    and the agent instructions it writes say what the key does and how to remove it.
+    The cost is a second file in every scaffolded app's `dist/` and a build that
+    refuses `--bin` on a scaffold until the key is deleted.
+
+  Pinned by `test/extension-build.test.ts`, which builds a fixture, imports the
+  built `extension.mjs` in a spawned node, and asserts that nothing ran and the
+  schema came back.
+
 - **A build does not ask rolldown for its plugin timings (SIG-627).** rolldown
   warns when JavaScript callbacks take most of a build -- `[PLUGIN_TIMINGS]
   JavaScript callbacks ran for 3.4s of the 3.5s build (97%)` -- and every callback
