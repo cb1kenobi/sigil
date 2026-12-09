@@ -155,12 +155,12 @@ describe('extensionsCommand()', () => {
     function serve(registry: string, name: string): string[] {
       const asked: string[] = [];
       const bytes = tgz(sigilPkg(name, '1.0.0'));
-      const tarball = `https://files.acme.test/${name}-1.0.0.tgz`;
+      const tarball = `https://files.acme.test/${name.replace(/^@.*\//, '')}-1.0.0.tgz`;
 
       vi.stubGlobal('fetch', async (url: string) => {
         asked.push(url);
 
-        if (url === `${registry}/${name}`) {
+        if (url === `${registry}/${encodeURIComponent(name)}`) {
           return answer(
             JSON.stringify({
               'dist-tags': { latest: '1.0.0' },
@@ -188,11 +188,12 @@ describe('extensionsCommand()', () => {
       vi.stubEnv('npm_config_registry', 'https://mirror.test');
       vi.stubEnv('npm_config_@acme:registry', 'https://scoped.test');
 
-      const asked = serve('https://given.test', 'thing');
-      const ran = await run('install', 'thing', '--registry=https://given.test');
+      // a scoped package, so that the scope's variable is the one that applies
+      const asked = serve('https://given.test', '@acme/thing');
+      const ran = await run('install', '@acme/thing', '--registry=https://given.test');
 
       expect(ran.code).toBe(0);
-      expect(asked[0]).toBe('https://given.test/thing');
+      expect(asked[0]).toBe('https://given.test/%40acme%2Fthing');
     });
 
     it('should be read when the flag comes before the source', async () => {
@@ -225,11 +226,24 @@ describe('extensionsCommand()', () => {
       expect(ran.err).toMatch(/Missing value for option --registry/);
     });
 
-    it('should leave a file alone, which no registry is asked about', async () => {
-      const ran = await run('install', pack('deploy'), '--registry', 'https://acme.test');
+    it('should accept and ignore a bad value for a file or a URL, which no registry is asked about', async () => {
+      const file = await run('install', pack('deploy'), '--registry', 'http://bad.test');
 
-      expect(ran.err).toBe('');
-      expect(ran.code).toBe(0);
+      expect(file.err).toBe('');
+      expect(file.code).toBe(0);
+
+      const asked: string[] = [];
+
+      vi.stubGlobal('fetch', async (url: string) => {
+        asked.push(url);
+
+        return answer(tgz(sigilPkg('ext', '1.0.0')));
+      });
+
+      const url = await run('install', 'https://downloads.test/ext.tgz', '--registry', 'nope');
+
+      expect(url.code).toBe(0);
+      expect(asked).toEqual(['https://downloads.test/ext.tgz']);
     });
 
     it('should be in the help', async () => {
