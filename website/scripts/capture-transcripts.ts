@@ -71,7 +71,8 @@ for (const guide of GUIDES) {
         continue;
       }
       // a `$ npm test` step is the guide test's to run: its summary carries a
-      // start time and a duration, so there is no fixed output to capture
+      // start time and a duration, so there is no fixed output to capture. A
+      // `$ npm run build` step is too, for a table of file sizes
       if (step.kind !== 'run') {
         continue;
       }

@@ -1781,7 +1781,8 @@ it is the one place a tab runs your app.
 Regenerate it when the commands, options or `choices` change. The command
 imports every command module to read them, so generating a script runs whatever
 your modules do at import time — once, when you install completion, rather than
-on every tab.
+on every tab. A mounted sigil extension is the exception: it is listed by name and
+description and never imported.
 
 ### Values from live data
 
@@ -3249,8 +3250,14 @@ C1, all of which it drops but the newline and the tab. It also marks a short lis
 of invisible format characters, which a `text` draws as nothing, so two names
 that differ only by one would look identical: the bidi controls (U+061C, U+200E,
 U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-break
-marks (U+200B, U+2060, U+FEFF) the invisible operators (U+2061 to U+2064) and the deprecated format controls
-(U+206A to U+206F).
+marks (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the deprecated
+format controls (U+206A to U+206F) and the unassigned U+2065, the soft hyphen (U+00AD), the Hangul
+fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB), U+E0001 and the
+tag characters (U+E0020 to U+E007F). The tag characters are left where they spell the England,
+Scotland or Wales flag (a black flag, three to six tag letters or digits and the cancel tag),
+so those draw as they always did. U+034F, U+115F and U+1160 are marked only
+when nothing that draws shares their grapheme cluster, so they stay inside a letter or a Hangul
+syllable. A tag character takes two code units, so it is marked with two `�`.
 The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
 variation selectors and U+180E are left alone, so an emoji or a Persian word
 passes unchanged. `keep` names characters to leave alone, such as `'\n\t'` for a

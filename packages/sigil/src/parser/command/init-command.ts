@@ -26,6 +26,7 @@ import { CommandRegistry } from './command-registry.js';
 import {
   defaultTypeMessage,
   hiddenTypeMessage,
+  passthroughTypeMessage,
   ANNOTATIONS,
   annotationConflictMessage,
   annotationTypeMessage,
@@ -194,11 +195,7 @@ export async function initCommand(
   }
 
   if (decl.passthrough !== undefined && typeof decl.passthrough !== 'boolean') {
-    throw diagnostic(
-      TypeError,
-      'SIGIL_DECLARATION_TYPE',
-      `Expected "passthrough" in the "${escapeControls(decl.name)}" command to be a boolean`
-    );
+    throw diagnostic(TypeError, 'SIGIL_DECLARATION_TYPE', passthroughTypeMessage(decl.name));
   }
 
   // a command that claims the rest of argv never has the parser read any of it,

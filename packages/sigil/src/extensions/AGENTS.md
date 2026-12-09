@@ -262,17 +262,63 @@ the app does not control. The rule is that it can only ever be _absent_.
   with a stack, and this runs because a person typed the name. A failed load is not
   recorded as done, so the next run tries again. Help never imports it, so a broken
   extension is listed and the host's `--help` works.
+- **That includes the host refusing the schema the loader handed over (SIG-1001).** The
+  loader's `try` covers the import and the function; the build of what it returned is
+  `loadCommand()`'s own `initCommand()`, so an extension whose `extensions` is a list, or
+  whose options share a spelling, reached the person as a crash with a stack. It is
+  wrapped there, for a command that carries `Internal.extension` only, in an
+  `ExtensionError` -- `The "<name>" extension has a schema the host cannot build: <the
+  host's message>` -- with the original as `cause`. Wrapped in `loadCommand()` rather than
+  in the loader because the loader must not build the command twice.
+  **A `CLIError` passes through unchanged**, read off the brand: `initCommand()` ends by
+  running the schema's `init` hook, which is the extension's own code, and a report it
+  throws on purpose -- with its own exit code -- is not a refusal of the schema, so
+  rewriting it would print a false one. A hook that _crashes_ is wrapped like the rest,
+  with the cause kept for `DEBUG`. The reason is **one line**: a coded diagnostic is read
+  with `splitDiagnostic()` and printed as `[CODE] sentence (see <guide>)`, anything else is
+  escaped whole. Escaping each line and joining them again was the first answer and let a
+  message holding a newline start a line of its own that reads as an `Error:` the framework
+  raised; escaping the lot printed the diagnostic's own break as `\x0A`. A system error the
+  schema's build reads (an unreadable `commands.json`) is wrapped too, and so stops being a
+  system error: the message names the extension, and the original is the `cause`.
+  Scoped to the build of the mounted command itself, which includes the inline subcommands
+  it declares; a subcommand that is a `path` or a `load` is built when _it_ loads and is
+  an ordinary command's error, as it is for any app. Like the import failures it is not
+  recorded as done, so the next run tries again.
 - **A reference does not record what is installed.** `commandSurface()` skips a
   mounted command by default, before importing it, so a committed reference or a
   `--check` snapshot is the same on every machine; `{ extensions: true }` takes
   them in. The `schema` command asks without it, so the JSON Schema an agent reads
   is the app's own tools.
-- **Not done, and recorded.** The shell completion script walks the tree with
-  `loadCommand()` and so imports every sigil extension when it is printed and bakes
-  what it found; a broken one there throws where an ordinary command's module
-  would. Left alone because nothing asked for the completion script to skip them and
-  it is arguably right that it lists what is installed, but it is the one walk where
-  "never breaks the host" is not yet true.
+- **The completion script lists a sigil extension and imports nothing of it (SIG-1002).**
+  `completionSpec()` used to walk the tree with `loadCommand()` and so imported every mounted
+  sigil extension when the script was printed -- baking in what was installed on that
+  machine's declarations, and throwing for a broken one where the rule is that an extension can only be
+  absent. The walk now asks `cmd[Internal].extension?.kind === 'sigil'` and, for one, reads
+  the **placeholder**: its name and description are the declaration's and the manifest's,
+  which is all help has before argv names it, and nothing it declares is read, so the script
+  has an entry for `host deploy` and none for `host deploy up`, **even when an earlier parse in the
+  process loaded it** -- the marker is copied to the loaded command and the registry then holds
+  that, so the branch is a leaf either way. The name and description are still written into the
+  script, so it is printed again after one is installed or removed. A `node` or `executable`
+  extension has no module and is walked as any command is. A hidden mount is left out as
+  any hidden command is. Completing _inside_ an extension is not done and needs the script to
+  ask the app at the tab -- what a `complete` source already does -- which is a follow-up and
+  not a decision against it. The live REPL path (`command-line.ts`) is unchanged: it imports
+  a module only when the line being typed names it. Pinned by
+  `test/extensions/completion.test.ts`, sabotaged by taking the branch out (four cases fail).
+
+  **The limit, which is a contract and not a mechanism.** The branch reads the registry's
+  entry, so it is the declaration's and the manifest's only for a tree argv has not loaded the
+  extension in -- which is every tree the `completion` command prints from, since argv names
+  `completion`. A state whose parse did name the extension holds the loaded command, and a
+  programmatic `completionSpec()` over it is still a leaf with no subcommands and no options
+  of its own, but its `desc` is the **schema's** where the host gave none (the load keeps the
+  module's own over the manifest's). And a `subcommandLoaded` hook that returns a spread copy
+  loses the marker -- `Internal` is not enumerable -- so that tree is walked as an ordinary
+  command, from what the load already imported and not a second import. Both found by review
+  and reproduced; left, because closing them means the walk remembering what a declaration said
+  after the registry has replaced it, which is a mechanism for a caller that does not exist.
 
 ### Spawning: the terminal, the arguments and the exit are the child's
 
@@ -299,7 +345,13 @@ handed `state.passthrough`.
   `process.kill()` ends the process whatever listeners it has and `main()` would
   never finish -- the exit code is the whole answer there. Proved from a spawned process in
   `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
-  test runner that died.
+  test runner that died. The Windows half (SIG-1010) cannot be a child killing itself,
+  which is not how a child comes to end by a signal there, and nothing can send the host
+  one either, so `fixtures/signal-host.mjs` emits `SIGTERM` on itself and its own
+  listener forwards it. It asserts the exit code is `128 + n`, there is no signal, and the
+  line after `main()` was written -- a re-raise would have lost that line. It runs on every
+  platform, saying `win32` to `process.platform` where it is not, so the branch is
+  covered by the POSIX jobs too and is the real thing on the Windows ones.
 - **The interpreter is `process.execPath`, unless this is a packaged binary.**
   Inside one `process.execPath` is the app itself, so starting it would run the app
   again -- `compiledHost()` is the question, shared with the update check rather

@@ -51,7 +51,7 @@ import { raise } from '../signals/raise.js';
 import type { PropValues, Style, StyleState } from '../style/index.js';
 import { declare } from '../style/index.js';
 import { diagnostic } from '../util/diagnostic.js';
-import { maxOf, stringWidth } from '../width/index.js';
+import { graphemes, maxOf, stringWidth } from '../width/index.js';
 import { words as wordsOf } from '../wrap/breaks.js';
 import { wrap } from '../wrap/index.js';
 import { announceFocus, checkFocusWrite } from './focus.js';
@@ -1759,9 +1759,14 @@ const CONTROL = /\p{Cc}/gu;
  * can hold with nothing to show for it and that no word is spelled with:
  *
  * - the bidi controls U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069;
- * - the deprecated format controls U+206A to U+206F;
+ * - the deprecated format controls U+206A to U+206F, and U+2065, unassigned
+ *   between the isolates and them;
  * - the zero-width space and the no-break marks U+200B, U+2060 and U+FEFF;
- * - the invisible operators U+2061 to U+2064, which only mathematics uses.
+ * - the invisible operators U+2061 to U+2064, which only mathematics uses;
+ * - the soft hyphen U+00AD, which most terminals draw as nothing (SIG-901);
+ * - the Hangul fillers U+3164 and U+FFA0, which draw as blank space, and so
+ *   are a way to write a name that looks empty;
+ * - the interlinear annotation characters U+FFF9 to U+FFFB.
  *
  * U+180E, the Mongolian vowel separator, is left out: it is a format character
  * with no width, and traditional Mongolian still spells final vowels with it.
@@ -1770,14 +1775,81 @@ const CONTROL = /\p{Cc}/gu;
  * format character sits in this source, which `test/sources.test.ts` refuses.
  */
 const INVISIBLE =
-  '\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u206F\\uFEFF';
-
-/** Every character `printable()` marks: a control character, or one of {@link INVISIBLE}. */
-const MARKED = new RegExp(`[${CONTROL.source}${INVISIBLE}]`, 'gu');
+  '\\u00AD\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u206F\\u3164\\uFEFF\\uFFA0\\uFFF9-\\uFFFB';
 
 /**
- * Text with every control character, and a narrow set of invisible format
- * characters, drawn as `�` (U+FFFD), one for one.
+ * The astral half of the set: U+E0001, the deprecated language tag, and the tag
+ * characters U+E0020 to U+E007F (SIG-901). Two code units each, so marking one
+ * writes two replacements, which is what keeps an offset into the result an
+ * offset into the original.
+ */
+const TAGS = '\\u{E0001}\\u{E0020}-\\u{E007F}';
+
+/**
+ * A subdivision flag, which the tag characters are *for*: the black flag
+ * U+1F3F4, tag letters and digits, and U+E007F, the cancel tag. England, Scotland
+ * and Wales are `gbeng`, `gbsct` and `gbwls`. Matched ahead of a lone tag character
+ * so that it is left alone whole. The base is the black flag only and the body
+ * is three to six tag digits and lowercase letters, the length of a region and a
+ * subdivision code, which is every sequence the Unicode emoji data lists and
+ * nothing much wider: a tag sequence behind any other
+ * emoji is the way text is hidden in one, and is marked.
+ */
+const FLAG = '\\u{1F3F4}[\\u{E0030}-\\u{E0039}\\u{E0061}-\\u{E007A}]{3,6}\\u{E007F}';
+
+/** Every character `printable()` marks outright, or a flag, which it leaves. */
+const MARKED = new RegExp(`(${FLAG})|[${CONTROL.source}${INVISIBLE}]|[${TAGS}]`, 'gu');
+
+/**
+ * The characters whose answer is the cluster they sit in rather than themselves
+ * (SIG-901): the combining grapheme joiner U+034F, and the Hangul fillers
+ * U+115F and U+1160. Each is part of what draws inside a conjoining jamo
+ * syllable or on a base letter, and a blank on its own.
+ */
+const CLUSTERED = /[\u034F\u115F\u1160]/;
+
+/**
+ * A character a cluster can be built on, which is anything that draws: not a
+ * mark, a control, format, unassigned or surrogate character or a space (a
+ * private use character is let through, since a Nerd Font glyph draws), and not one of the clustered
+ * characters or the fillers, since a cluster of those alone draws nothing.
+ */
+const BASE = /[^\p{M}\p{Cc}\p{Cf}\p{Cn}\p{Cs}\p{Z}\u034F\u115F\u1160\u3164\uFFA0]/u;
+
+/**
+ * Marks each clustered character that is alone in its grapheme cluster, or in
+ * one with nothing that draws: no base, or a width of no columns.
+ *
+ * Asked of the cluster rather than of the neighbouring code points because the
+ * cluster is what the width code and the terminal read, so U+034F after a letter,
+ * U+1100 U+1160 U+11A8 are left and U+034F before one is not, nor is a filler
+ * between two spaces, nor U+115F U+1161 U+11A8, which the width code measures as no
+ * column at all. It runs before the pattern pass, on the original text, so that the
+ * replacement that pass writes is never taken for a base.
+ *
+ * @param text - The text.
+ * @param keep - Characters to leave as they are.
+ * @returns The text, with the lone ones marked.
+ */
+function markClustered(text: string, keep: string): string {
+  if (!CLUSTERED.test(text)) {
+    return text;
+  }
+  let result = '';
+  for (const cluster of graphemes(text)) {
+    result +=
+      CLUSTERED.test(cluster) && (!BASE.test(cluster) || stringWidth(cluster) === 0)
+        ? cluster.replace(/[\u034F\u115F\u1160]/g, (char) =>
+            keep.includes(char) ? char : '\uFFFD'
+          )
+        : cluster;
+  }
+  return result;
+}
+
+/**
+ * Text with every control character, and a set of invisible format characters,
+ * drawn as `�` (U+FFFD), one for one.
  *
  * A `text` element drops a control character before it is painted, so none
  * reaches the terminal either way -- but dropped, a file named
@@ -1790,13 +1862,17 @@ const MARKED = new RegExp(`[${CONTROL.source}${INVISIBLE}]`, 'gu');
  * of which a text drops but the newline it splits on and the tab it draws as a
  * space -- which is what `keep` is for. The invisible format characters are the
  * bidi controls (U+202E among them), the zero-width space and the no-break marks
- * (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064) and the
- * deprecated format controls (U+206A to U+206F): none
- * is drawn, so two names differing only by one look identical, and marking one
- * is what tells them apart. The joiners U+200D and U+200C, which emoji sequences
- * and Persian words need, and the variation selectors, are left alone. A lone
- * surrogate is not marked and already reaches the terminal as `�`, which is what
- * encoding it as UTF-8 writes.
+ * (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the
+ * deprecated format controls (U+206A to U+206F), the soft hyphen, the Hangul
+ * fillers U+3164 and U+FFA0, the interlinear annotation characters, U+E0001 and
+ * the tag characters U+E0020 to U+E007F. Three more are marked only when nothing
+ * that draws shares their grapheme cluster: U+034F, U+115F and U+1160. The tag
+ * characters are left where they spell a subdivision flag, whole. None
+ * of them is drawn, so two names differing only by one look identical, and
+ * marking one is what tells them apart. The joiners U+200D and U+200C, which
+ * emoji sequences and Persian words need, and the variation selectors, are left
+ * alone. A lone surrogate is not marked and already reaches the terminal as
+ * `�`, which is what encoding it as UTF-8 writes.
  *
  * @param text - The text, typically a file name.
  * @param keep - Characters to leave as they are: `'\n\t'` for a file's contents,
@@ -1805,7 +1881,9 @@ const MARKED = new RegExp(`[${CONTROL.source}${INVISIBLE}]`, 'gu');
  * @returns The text, with what is not kept marked.
  */
 export function printable(text: string, keep = ''): string {
-  return text.replace(MARKED, (char) => (keep.includes(char) ? char : '\uFFFD'));
+  return markClustered(text, keep).replace(MARKED, (match, flag?: string) =>
+    flag !== undefined || keep.includes(match) ? match : '\uFFFD'.repeat(match.length)
+  );
 }
 
 /**
