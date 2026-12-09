@@ -189,7 +189,7 @@ const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
  *
  * @param guide - The guide.
  * @param markdown - Its text.
- * @returns The writes, the runs and the test runs, in document order, and the
+ * @returns The writes, the runs, the builds and the test runs, in document order, and the
  *   `$` lines that were not runnable here.
  */
 export function steps(guide: Guide, markdown: string): { skipped: string[]; steps: Step[] } {
@@ -293,11 +293,11 @@ export function environment(
   // pnpm's shims set it to its private hoist directory, so whether the build finds
   // `typescript` -- and then fails on the scaffold's `@types/node` -- would be the
   // machine's answer rather than the guide's
-  for (const name of ['DEBUG', 'FORCE_COLOR', 'NODE_PATH', 'NO_COLOR', 'SIGIL_LOCALE']) {
-    delete env[name];
-  }
+  const fixed = new Set(['DEBUG', 'FORCE_COLOR', 'NODE_PATH', 'NO_COLOR', 'SIGIL_LOCALE']);
   for (const name of Object.keys(env)) {
-    if (name.toUpperCase().startsWith('VITEST')) {
+    // by upper-cased name, because the copy above is a plain object and Windows keeps a
+    // variable's spelling as whoever set it wrote it: `Node_Path` is `NODE_PATH` there
+    if (fixed.has(name.toUpperCase()) || name.toUpperCase().startsWith('VITEST')) {
       delete env[name];
     }
   }
