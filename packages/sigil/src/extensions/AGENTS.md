@@ -189,11 +189,9 @@ never crosses over. What does is the process: one terminal, one `--quiet`, one
   lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
   `add()` and `replace()` and `OptionRegistry.add()`; an argument is a plain list
   and has no registry to ask.
-- **The extension's strings stay English in v1.** Its `__` is its own copy's and
-  has no catalog, and the host's catalog keys the host's sentences. Nothing here
-  translates a string an extension wrote, and an extension that wants a language
-  has to bring it, which is what `locales` on its own schema would have done and is
-  ignored (below).
+- **The extension's strings are translated by the extension's own catalog**, which
+  its copy of the runtime reads and the host's does not -- see "An extension's own
+  strings are translated by its own catalog" below. This used to be "English in v1".
 - **Everything else the copies share already did.** A `CLIError` is read off a
   `Symbol.for()` brand, so one an extension throws is a report and not a crash in the
   host; `main()`'s output guard and the run-output slot are `Symbol.for()` keys.
@@ -209,7 +207,8 @@ refused**: a working app must not become unmountable for carrying a `version`.
   (`afterRun`, `beforeError`, `subcommandLoaded`, and `help`, `init` and `parse`),
   `baseDir`, and `formats` -- scoped, below.
 - **Dropped, and documented:** `settings`, `version`, `updateCheck`,
-  `topicSeparator`, `defaultLocale`, `locales`, and the `quiet`, `completion` and
+  `topicSeparator`, `defaultLocale`, `locales` (dropped from the **command**; the extension's
+  own runtime has already read it, below), and the `quiet`, `completion` and
   `schema` booleans; `help` **when it is a boolean** (a command's own `help` is a
   renderer or a string, and is kept); `beforeParse` and `afterParse`, which fire
   from the schema of the run and so are the host's alone. `alias`, `hidden` and
@@ -228,6 +227,62 @@ refused**: a working app must not become unmountable for carrying a `version`.
   `state.contexts`. A process-wide registry would be one two extensions could not
   both have a `yaml` in, and would offer an extension's serializer to the host's own
   commands. The extension's `yaml` wins its name **under the extension only**.
+
+### An extension's own strings are translated by its own catalog (SIG-1009)
+
+A mounted extension's `__` is its own copy's, so it read a catalog nothing ever loaded
+there, and the host's catalog keys the host's sentences. Its strings stayed English
+whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
+`asCommand()` with the rest of the root's.
+
+- **The host's locale crosses as an argument, and nothing else does.** `formats` crosses
+  as data the host builds from and quiet as a `Symbol.for()` slot, and neither would do:
+  a catalog is state in the _extension's_ copy, which only that copy's own code can set,
+  and a second global both copies agree on is the thing this section refuses. The one
+  place the host already calls into the extension is the function its module exports, so
+  `loadSchema()` calls it with `mountContext()` -- `{ copy, locale }` -- and the function
+  does `loadMountedCatalog(context, locales)`, in its own copy. `sigil build` writes that
+  call into the module it generates, once the schema is composed, which is where
+  `main()` loads a catalog. A hand-written extension that exports a function makes it
+  itself; one that exports an **object** has no call to hang it on and its `locales` are
+  ignored, so it stays English. The argument is plain data and is ignored by a function
+  that does not read it, so an extension built before this existed, and a host from
+  before it, each cost nothing: English, as before.
+- **`locale` is the tag the host was asked for**, not the one its own catalog was found
+  under. `LANG=de_AT` served by the host's `de` is still `de-AT`, so an extension that
+  ships `de-AT` is reached by the same chain the host's own is. It is kept by
+  `loadCatalog()` and `setLocale()` as a _question_ (`asked` in `i18n/index.ts`), answered
+  only when an extension is mounted, so a host that mounts nothing resolves nothing it did
+  not before -- `loadCatalog()` still skips resolving a locale for an app with no
+  `locales`, and a host with none of its own still has one to hand on. `saveLocale()` keeps
+  it with the rest, for a nested `main()`. A locale set by `setLocale()` **after** the
+  extension loaded does not reach it: the extension's catalog is chosen once, when argv
+  named it, as the host's own is chosen once for a parse error.
+- **Each side translates only its own.** Each copy reads only its own state, so the
+  host's catalog never translates the extension's sentences and the extension's never
+  translates the host's: a sentence the extension's catalog lacks is English in the
+  extension even where the host's has it. That is the property, and the case that proves
+  it is a sentence both say, translated two ways.
+- **A runtime the two share loads nothing.** `MountContext.copy` is a symbol each copy
+  makes for itself, and `loadMountedCatalog()` does nothing where the host's equals its
+  own: that is one module state, and loading the extension's catalog would take the host's
+  out of effect for the whole process. An extension that shares the host's runtime is
+  translated by what the host's catalog holds. Not a case this repository has yet -- a
+  built extension carries its own copy, a bundled one too -- and written so that SIG-1013's
+  shared form cannot silently turn the host's strings English.
+- **An extension with no `locales`, and a call with no context, load nothing.** The first
+  must not clear a catalog already in effect and the second is the extension run as the
+  program it also is, whose own `main()` loads its catalog.
+- **All three ways of mounting go through the one call.** From disk in a host run from
+  source, from disk in a built host, and bundled into a host (SIG-1012): `loadSchema()`
+  calls whatever the module exports, whichever way the module was reached.
+  `packages/cli/test/extension-locales.test.ts` builds an extension with a German catalog,
+  mounts it each of the three ways and spawns the host with `SIGIL_LOCALE` set, also for a
+  host that ships no catalog of its own; `test/extensions/locale.test.ts` holds the
+  module's half, with a second copy under `vi.resetModules()`.
+- **Help, errors and plurals follow with no more mechanism.** Help asks a `desc` thunk
+  when it is rendered, an error is translated where it is built, and a plural reads the
+  same copy's `Intl.PluralRules`.
 
 ### A broken or colliding extension never breaks the app
 
@@ -386,7 +441,8 @@ nowhere.
   the mount's, so `extensions list` and this say one thing. Both halves go through
   `escapeControls()`: the name is a key the app wrote but the reason carries a path, and a
   path is whatever the file system holds. English and not `__`, with every other message
-  in this directory ("The extension's strings stay English in v1").
+  in this directory: it is the host's sentence about the host's own mount, and the
+  host's catalog does not key it.
 - **Pinned by** `test/extensions/missing.test.ts`, which also holds the two in-process
   cases that were unasserted: a program removed between the mount and the spawn (`ENOENT`
   is an `ExtensionError` naming it) and a module removed between the mount and the load.

@@ -385,8 +385,18 @@ host's. A process-wide registry would be one two extensions could not both have 
 and the extension have two. They share what is the process's: one terminal, one
 `--quiet`, one exit code, and a `CLIError` an extension throws is reported as one by the
 host. They do not share an `Internal`, so an extension adds an option with
-`options.add(declaration)` and never one it built itself. Its strings stay English: its
-`__` has no catalog, and the host's catalog keys the host's sentences.
+`options.add(declaration)` and never one it built itself.
+
+**An extension's strings are translated by its own catalog**, picked by the host's locale.
+Declare `locales` on the extension's schema as an app does, and `sigil build` writes the
+call that loads the one the host asked for -- `SIGIL_LOCALE=de my-cli greeter` says
+it in German when the extension ships `de`, and `de_AT` reaches a `de` catalog as it does
+for the host. The host's catalog never translates the extension's sentences, nor the
+extension's the host's. An extension that exports a function (the built module does) is
+called with `{ copy, locale }`; one that writes its own module passes it to
+`loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`, and one that exports
+an object keeps its strings in English. The catalog is chosen when the extension loads,
+so a locale an app sets later does not reach it.
 
 ## Packaged binaries
 
