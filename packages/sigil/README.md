@@ -1781,7 +1781,8 @@ it is the one place a tab runs your app.
 Regenerate it when the commands, options or `choices` change. The command
 imports every command module to read them, so generating a script runs whatever
 your modules do at import time — once, when you install completion, rather than
-on every tab.
+on every tab. A mounted sigil extension is the exception: it is listed by name and
+description and never imported.
 
 ### Values from live data
 

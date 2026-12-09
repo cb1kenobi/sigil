@@ -433,8 +433,8 @@ installed.
 
 The shell completion script does not import one either: it lists each mounted sigil app by
 name and description, which the declaration and the manifest already say, and offers nothing
-under it, so a broken one cannot break the script and the script does not record what one
-machine happens to have installed.
+under it, so a broken one cannot break the script. Its name and description are still written
+into the script, so print it again after installing or removing one.
 
 ## Asking from code
 

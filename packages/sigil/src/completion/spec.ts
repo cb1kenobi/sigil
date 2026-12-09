@@ -40,10 +40,11 @@
  * ## ...except a sigil extension, which is listed and not imported (SIG-1002)
  *
  * An extension is whatever happens to be installed, and the rule for it is that it
- * can only ever be absent. Importing one here would bake what one machine has into a
+ * can only ever be absent. Importing one here would bake what it declares into a
  * script and would let a broken one take the script with it. So a mounted sigil
  * extension is listed by name and description, both of which are known from the
- * declaration and the manifest, and nothing under it is read. A node or executable
+ * declaration and the manifest -- and are still written into the script, which is
+ * regenerated after one is installed or removed -- and nothing under it is read. A node or executable
  * extension has no module to import and is walked like any other command.
  */
 
@@ -289,7 +290,8 @@ function argLiveOf(cmd: InternalCommand, fallback?: InternalCommand): boolean {
 /**
  * Reads a whole command tree into the data a script is printed from.
  *
- * Every module is imported, for the reason the module comment gives. The root
+ * Every module is imported, for the reason the module comment gives, except a
+ * mounted sigil extension's. The root
  * is read as it was handed over: it is the schema's own command, which `parse()`
  * built and whose own level a `commands: './dir'` declaration has already
  * expanded, so there is nothing left for it to wait for.
@@ -398,22 +400,26 @@ export async function completionSpec(target: CompletionTarget): Promise<Completi
 
       const { listed, segment, tokens } = offered;
 
-      // a mounted sigil app is the placeholder and nothing more: its name and
-      // description are the declaration's and the manifest's, and what it
-      // declares is not read, so a broken one cannot break the script and what one
-      // machine has installed is not baked into it
+      // a mounted sigil app is a leaf, whether or not an earlier parse in this
+      // process loaded it: its name and description are the declaration's and the
+      // manifest's, and what it declares is not read, so a broken one cannot break
+      // the script. The name and description are still written into it, so it is
+      // regenerated after one is installed or removed. Its own options are not
+      // offered, since they are among what is not read
       if (child[Internal].extension?.kind === 'sigil') {
-        if (child.hidden) {
-          continue;
-        }
-
         subcommands.push({
           desc: oneLine(child.desc),
           listed,
           name: segment,
           tokens,
         });
-        await walk(child, [...path, segment], chain);
+        commands.push({
+          argLive: false,
+          argValues: [],
+          options: optionsOf(chain),
+          path: [...path, segment],
+          subcommands: [],
+        });
         continue;
       }
 

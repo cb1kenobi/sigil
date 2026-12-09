@@ -62,6 +62,27 @@ describe('the completion script and mounted extensions', () => {
     expect(found.commands.map((cmd) => cmd.path.join(' '))).toContain('deploy');
   });
 
+  it('should stay a leaf when an earlier parse in the process had loaded the extension', async () => {
+    const dir = sigilPackage('loaded', {
+      module:
+        "export default { options: { '--target [t]': 'where' }, commands: { up: { run() {} }, down: { run() {} } } };",
+    });
+
+    const state = await parse({
+      argv: ['deploy', 'up'],
+      env: {},
+      schema: { extensions: { deploy: dir }, name: 'host' },
+    });
+    const found = await completionSpec(state);
+
+    expect(found.commands.map((cmd) => cmd.path.join(' '))).not.toContain('deploy up');
+    expect(
+      found.commands.find((cmd) => cmd.path.join(' ') === 'deploy')?.options
+    ).not.toContainEqual(
+      expect.objectContaining({ spellings: expect.arrayContaining(['--target']) })
+    );
+  });
+
   it('should build the script when a sigil extension is broken, rather than throw', async () => {
     const imports = key();
     const dir = sigilPackage('broken', {

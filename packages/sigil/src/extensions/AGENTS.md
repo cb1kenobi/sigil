@@ -250,12 +250,15 @@ the app does not control. The rule is that it can only ever be _absent_.
   is the app's own tools.
 - **The completion script lists a sigil extension and imports nothing of it (SIG-1002).**
   `completionSpec()` used to walk the tree with `loadCommand()` and so imported every mounted
-  sigil extension when the script was printed -- baking in whatever was installed on that
-  machine, and throwing for a broken one where the rule is that an extension can only be
+  sigil extension when the script was printed -- baking in what was installed on that
+  machine's declarations, and throwing for a broken one where the rule is that an extension can only be
   absent. The walk now asks `cmd[Internal].extension?.kind === 'sigil'` and, for one, reads
   the **placeholder**: its name and description are the declaration's and the manifest's,
   which is all help has before argv names it, and nothing it declares is read, so the script
-  has an entry for `host deploy` and none for `host deploy up`. A `node` or `executable`
+  has an entry for `host deploy` and none for `host deploy up`, **even when an earlier parse in the
+  process loaded it** -- the marker is copied to the loaded command and the registry then holds
+  that, so the branch is a leaf either way. The name and description are still written into the
+  script, so it is printed again after one is installed or removed. A `node` or `executable`
   extension has no module and is walked as any command is. A hidden mount is left out as
   any hidden command is. Completing _inside_ an extension is not done and needs the script to
   ask the app at the tab -- what a `complete` source already does -- which is a follow-up and
