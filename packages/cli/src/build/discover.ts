@@ -157,6 +157,22 @@ export interface AppManifest {
    * More than one is not an answer, so it is left to `--name`.
    */
   readonly bin?: string;
+  /**
+   * What `"sigil": { "extension" }` holds, as written and unread (SIG-994).
+   *
+   * Present when the manifest says it is a mountable extension. Left as it was
+   * found because a value that is not a path is a thing `sigil check` reports
+   * rather than one this refuses to read: the manifest is the author's, and the
+   * build never rewrites it.
+   */
+  readonly extension?: unknown;
+  /**
+   * What the `description` field holds, as written and unread (SIG-994).
+   *
+   * Left as found for the same reason `extension` is: a value that is not a
+   * string is a thing `sigil check` reports, not one this refuses to read.
+   */
+  readonly description?: unknown;
   /** What it calls itself. */
   readonly name?: string;
   /** Where the manifest is. */
@@ -278,9 +294,19 @@ export function readManifest(root: string): AppManifest {
     }
   }
 
+  // `sigil` is a key other tools put things under too, so it is read only as far
+  // as the one property the build asks of it
+  const sigil = json.sigil;
+  const extension =
+    sigil && typeof sigil === 'object' && !Array.isArray(sigil)
+      ? (sigil as Record<string, unknown>).extension
+      : undefined;
+
   return {
     bin: binName(json.bin),
     dependencies: [...dependencies],
+    ...(json.description !== undefined && { description: json.description }),
+    ...(extension !== undefined && { extension }),
     name: typeof json.name === 'string' ? json.name : undefined,
     path,
     version: typeof json.version === 'string' ? json.version : undefined,

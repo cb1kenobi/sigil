@@ -14,6 +14,10 @@
  * there is one does it go on to ask where it is launched from -- the app itself,
  * or a command of its own -- and which template syntax it is written in.
  *
+ * Whether the app can be mounted into another sigil app is not asked about
+ * either, and has no flag: every app is scaffolded mountable, and deleting the
+ * `sigil.extension` key from its `package.json` is the opt-out (SIG-994).
+ *
  * It does *not* ask about the package manager -- `npm_config_user_agent` says
  * which one invoked it, so asking would be asking a question whose answer is
  * already on the table. Nor about git, which it just does.

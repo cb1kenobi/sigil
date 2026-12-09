@@ -58,6 +58,10 @@ which provides the `sigil` command.
 - A prompt rejects with a `PromptError` from `@ttylabs/sigil/components/prompt` when
   stdin or stdout is not a terminal. Accept every answer as an argument or an
   option too, so that scripts and agents can skip the prompt.
+- `"sigil": { "extension": "./dist/extension.mjs" }` in `package.json` is what lets
+  another sigil app mount this one as a command: `sigil build` writes that file,
+  and `sigil new` puts the key in every app. Delete the key to opt out; keep it
+  pointing at that file otherwise.
 - Test with `runCommand()` from `@ttylabs/sigil/testing`, and always pass
   `argv`. `sigil check` reports what is wrong with the app without building it.
 - Docs for this version, as Markdown: {{site}}/llms.txt
