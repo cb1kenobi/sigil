@@ -1,0 +1,404 @@
+/**
+ * An extension's dependencies: found, installed by a package manager, and checked.
+ *
+ * A package that is not built -- an npm package with a `bin`, say -- names what it
+ * needs in `dependencies` and expects somebody to fetch it. This is that step, run
+ * in the directory an install has just extracted and before anything is moved into
+ * the store, so a failure leaves nothing behind.
+ */
+
+import { CLIError } from '../../util/cli-error.js';
+import { escapeControls } from '../../util/escape-controls.js';
+import { which } from '../../which.js';
+import type { Manifest } from './package.js';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
+
+/** The package managers that are tried, in order: npm ships with node. */
+interface Manager {
+  /** What it is called on `PATH`. */
+  readonly name: string;
+  /** What it is asked, which is the same four things in each one's own spelling. */
+  readonly args: readonly string[];
+}
+
+/**
+ * What is asked of each, and why each flag is there.
+ *
+ * Production dependencies only; **no install script**, which is the only thing
+ * between a package and a program run at install time; no lockfile written back,
+ * so the extension's directory holds what the package shipped plus `node_modules`;
+ * and no peer dependencies, which are the host's to provide -- npm would otherwise
+ * install a second `@ttylabs/sigil` beside an extension that peers on it. `pnpm`
+ * is told to ignore a workspace, since the extensions directory may sit inside
+ * one and the install would otherwise go to its root. `yarn` is the classic CLI's
+ * spelling, which Berry does not accept; the error says what it said.
+ */
+const MANAGERS: readonly Manager[] = [
+  {
+    args: [
+      'install',
+      '--omit=dev',
+      '--legacy-peer-deps',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      '--no-package-lock',
+      '--loglevel=error',
+    ],
+    name: 'npm',
+  },
+  {
+    args: [
+      'install',
+      '--prod',
+      '--ignore-scripts',
+      '--ignore-workspace',
+      '--no-lockfile',
+      '--config.auto-install-peers=false',
+    ],
+    name: 'pnpm',
+  },
+  { args: ['install', '--production', '--ignore-scripts', '--no-save'], name: 'bun' },
+  {
+    args: ['install', '--production', '--ignore-scripts', '--no-lockfile', '--non-interactive'],
+    name: 'yarn',
+  },
+];
+
+/**
+ * The configuration a package manager reads from the directory it runs in, which
+ * a downloaded package can carry and an install has no business honoring: a
+ * `registry` that sends the dependencies somewhere else, a `yarnPath` that is a
+ * script it will run. They are the publisher's repository's, and the user's own
+ * are in their home directory and in the environment, which is untouched.
+ */
+const PROJECT_CONFIG = ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'];
+
+/** How long a package manager has. Long, because the alternative to waiting is failing an install that was going to work. */
+const TIMEOUT = 10 * 60_000;
+
+/** How much of what it printed is kept: the end, which is where a failure is said. */
+const OUTPUT_MAX = 16 * 1024;
+
+/** How many packages are named in the warning about install scripts. */
+const NAMED = 8;
+
+/** The most packages looked at for an install script, so a pathological tree ends. */
+const SCANNED_MAX = 20_000;
+
+/** A package name as a directory under `node_modules`, scoped or not, and never a path. */
+const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
+
+/**
+ * Installs what a package depends on, if it is not already there.
+ *
+ * A no-op when every entry of `dependencies` is already inside `dir/node_modules`,
+ * which is a built sigil extension (it has none) and a package that ships its own
+ * (`bundleDependencies`). Otherwise a package manager is run in `dir` with the
+ * flags above, so the extension keeps a `node_modules` of its own and two
+ * extensions never share a version of anything.
+ *
+ * Nothing the packages declare is run. What that costs is a dependency that needs
+ * its install script to work -- a native addon -- and the answer is the warning
+ * that comes back: named, not refused, because a package can list one that its
+ * extension never loads.
+ *
+ * `.npmrc`, a private registry and a proxy are the package manager's own to read,
+ * which is a reason to use one: what comes out of this function is whatever
+ * `npm install` would have done in that directory.
+ *
+ * @param dir - The extracted package.
+ * @param manifest - Its manifest.
+ * @returns Warnings for the caller to show, which is empty when there is nothing to say.
+ * @throws A `CLIError` for a dependency whose name is not one, when no package
+ *   manager is on `PATH`, when one fails (with what it printed), and when a
+ *   dependency came out as a link to somewhere outside the package.
+ */
+export async function installDependencies(
+  dir: string,
+  manifest: Manifest
+): Promise<readonly string[]> {
+  const names = dependencyNames(manifest);
+
+  if (names.every((name) => present(dir, name))) {
+    return [];
+  }
+
+  const manager = await findManager();
+
+  await run(manager, dir);
+
+  for (const name of names) {
+    assertInstalled(dir, name, manager.name);
+  }
+
+  return warn(installScripts(dir));
+}
+
+/** The names `dependencies` lists, each one a name and none a path. */
+function dependencyNames(manifest: Manifest): string[] {
+  const { dependencies } = manifest;
+
+  if (dependencies === null || typeof dependencies !== 'object' || Array.isArray(dependencies)) {
+    return [];
+  }
+
+  const names = Object.keys(dependencies);
+
+  for (const name of names) {
+    if (!DEPENDENCY_NAME.test(name)) {
+      throw new CLIError(
+        `The package depends on ${escapeControls(name)}, which is not a name a package can have.`
+      );
+    }
+  }
+
+  return names;
+}
+
+/** Whether `node_modules` already holds a dependency. */
+function present(dir: string, name: string): boolean {
+  return existsSync(join(dir, 'node_modules', name, 'package.json'));
+}
+
+/** The first package manager on `PATH`, or the reason there is none. */
+async function findManager(): Promise<Manager & { readonly path: string }> {
+  for (const manager of MANAGERS) {
+    const path = await which(manager.name);
+
+    if (path !== undefined) {
+      return { ...manager, path };
+    }
+  }
+
+  throw new CLIError(
+    'The package depends on other packages, and installing them needs a package manager, and none is on PATH. Install npm (it comes with Node) and try again.'
+  );
+}
+
+/** Runs a package manager in `dir` and waits, refusing with what it said when it fails. */
+async function run(manager: Manager & { readonly path: string }, dir: string): Promise<void> {
+  const { spawn } = await import('node:child_process');
+
+  for (const file of PROJECT_CONFIG) {
+    rmSync(join(dir, file), { force: true, recursive: true });
+  }
+
+  // a `.cmd` is not something Windows can start without a shell, and node refuses
+  // to try; the arguments are the fixed ones above, so nothing is read twice
+  const shell = /\.(?:bat|cmd)$/iu.test(manager.path);
+  let printed = '';
+
+  // the end is what says why, so it is the beginning that goes
+  const keep = (chunk: string): void => {
+    printed = (printed + chunk).slice(-OUTPUT_MAX);
+  };
+
+  const ended = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+    (resolve, reject) => {
+      const child = spawn(shell ? `"${manager.path}"` : manager.path, [...manager.args], {
+        cwd: dir,
+        shell,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(
+          new CLIError(
+            `${manager.name} took longer than ${TIMEOUT / 60_000} minutes to install the package's dependencies and was stopped. Nothing was installed.`
+          )
+        );
+      }, TIMEOUT);
+
+      child.stdout.setEncoding('utf-8');
+      child.stderr.setEncoding('utf-8');
+      child.stdout.on('data', keep);
+      child.stderr.on('data', keep);
+      child.once('error', (error) => {
+        clearTimeout(timer);
+        reject(
+          new CLIError(
+            `Could not run ${manager.name} to install the package's dependencies: ${escapeControls(error.message)}`
+          )
+        );
+      });
+      child.once('close', (code, signal) => {
+        clearTimeout(timer);
+        resolve({ code, signal });
+      });
+    }
+  );
+
+  if (ended.code === 0) {
+    return;
+  }
+
+  const text = printed.trim();
+
+  throw new CLIError(
+    `${manager.name} could not install the package's dependencies (${ended.signal ? `stopped by ${ended.signal}` : `exit ${ended.code}`}).` +
+      (text
+        ? `\n${text
+            .split(/\r?\n/u)
+            .map((line) => `  ${escapeControls(line)}`)
+            .join('\n')}`
+        : '') +
+      '\n  Nothing was installed.'
+  );
+}
+
+/**
+ * Checks that a dependency came out as a directory **inside** the package.
+ *
+ * A manager can succeed and still leave one that does not survive the move into
+ * the store: `file:../x` is a symbolic link to a path relative to where it was
+ * installed, and npm writes `node_modules/x -> ../../x`. A link that stays inside
+ * the package is fine -- pnpm's whole layout is made of them -- so it is where the
+ * link *ends* that is asked.
+ */
+function assertInstalled(dir: string, name: string, manager: string): void {
+  const at = join(dir, 'node_modules', name);
+
+  if (!present(dir, name)) {
+    throw new CLIError(
+      `${manager} finished, and ${escapeControls(name)} is still not in the package's node_modules.`
+    );
+  }
+
+  const outside = relative(realpathSync(dir), realpathSync(at));
+
+  if (outside === '..' || outside.startsWith(`..${sep}`) || isAbsolute(outside)) {
+    throw new CLIError(
+      `The package depends on ${escapeControls(name)} through a link to somewhere outside itself, which a copy of the package would not keep. Depend on a published version, or a tarball.`
+    );
+  }
+}
+
+/** One warning for the packages that declared an install script, or none. */
+function warn(found: readonly string[]): readonly string[] {
+  if (found.length === 0) {
+    return [];
+  }
+
+  const shown = found.slice(0, NAMED).map(escapeControls).join(', ');
+  const more = found.length > NAMED ? ` and ${found.length - NAMED} more` : '';
+
+  return [
+    `install scripts are never run, and ${found.length === 1 ? 'this dependency declares one' : 'these dependencies declare one'}: ${shown}${more}. The extension may not load.`,
+  ];
+}
+
+/**
+ * Which installed packages declare something that was not run.
+ *
+ * A `preinstall`, `install` or `postinstall` script, or a `binding.gyp`, which npm
+ * builds with `node-gyp` when there is no `install` script. Found by reading
+ * `node_modules` rather than asking the manager, so it is the same answer
+ * whichever one ran: nested `node_modules` are walked, and so is pnpm's
+ * `.pnpm`, where the packages really are and the top level holds links to them.
+ * A symbolic link is never followed, so a package is read once.
+ *
+ * @param dir - The package.
+ * @returns `name@version`, sorted, once each.
+ */
+export function installScripts(dir: string): string[] {
+  const found = new Set<string>();
+  let scanned = 0;
+
+  const check = (at: string, depth: number): void => {
+    if (++scanned > SCANNED_MAX) {
+      return;
+    }
+
+    let manifest: Record<string, unknown> | undefined;
+
+    try {
+      manifest = JSON.parse(readFileSync(join(at, 'package.json'), 'utf-8')) as Record<
+        string,
+        unknown
+      >;
+    } catch {
+      // not a package: a directory somebody put in node_modules
+    }
+
+    if (manifest !== undefined && typeof manifest === 'object' && manifest !== null) {
+      const scripts = manifest.scripts;
+      const declared =
+        scripts !== null &&
+        typeof scripts === 'object' &&
+        ['preinstall', 'install', 'postinstall'].some(
+          (key) => typeof (scripts as Record<string, unknown>)[key] === 'string'
+        );
+
+      if (declared || (manifest.gypfile !== false && existsSync(join(at, 'binding.gyp')))) {
+        const name = typeof manifest.name === 'string' ? manifest.name : at;
+        const version = typeof manifest.version === 'string' ? `@${manifest.version}` : '';
+
+        found.add(`${name}${version}`);
+      }
+    }
+
+    walk(join(at, 'node_modules'), depth + 1);
+  };
+
+  const walk = (modules: string, depth: number): void => {
+    if (depth > 12) {
+      return;
+    }
+
+    let entries;
+
+    try {
+      entries = readdirSync(modules, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      // `isDirectory()` is false for a symbolic link, which is the point
+      if (!entry.isDirectory() || entry.name === '.bin') {
+        continue;
+      }
+
+      const at = join(modules, entry.name);
+
+      if (entry.name === '.pnpm') {
+        for (const store of safeList(at)) {
+          walk(join(at, store, 'node_modules'), depth + 1);
+        }
+      } else if (entry.name.startsWith('@')) {
+        for (const child of safeList(at)) {
+          if (isRealDirectory(join(at, child))) {
+            check(join(at, child), depth);
+          }
+        }
+      } else if (!entry.name.startsWith('.')) {
+        check(at, depth);
+      }
+    }
+  };
+
+  walk(join(dir, 'node_modules'), 0);
+
+  return [...found].sort();
+}
+
+/** The names in a directory, or none when it cannot be read. */
+function safeList(at: string): string[] {
+  try {
+    return readdirSync(at);
+  } catch {
+    return [];
+  }
+}
+
+/** A directory that is not a link to one. */
+function isRealDirectory(at: string): boolean {
+  try {
+    return lstatSync(at).isDirectory();
+  } catch {
+    return false;
+  }
+}

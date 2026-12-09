@@ -16,6 +16,12 @@ export interface InstalledExtension {
   readonly mount: string;
   /** What is on record. */
   readonly record: ExtensionRecord;
+  /**
+   * What the caller should be told that is not an error, once each: today, the
+   * dependencies that declare an install script, which was not run. Absent when
+   * there is nothing to say.
+   */
+  readonly warnings?: readonly string[];
 }
 
 /** What {@link installExtension} may be told. */

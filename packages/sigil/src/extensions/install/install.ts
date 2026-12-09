@@ -12,6 +12,7 @@ import { expand } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord, ExtensionSource } from '../record.js';
+import { installDependencies } from './dependencies.js';
 import {
   digestOf,
   formatIntegrity,
@@ -24,7 +25,7 @@ import {
 import { extractTo, isInside } from './extract.js';
 import { withMountLock } from './lock.js';
 import { resolvePackage, unreachable } from './npm.js';
-import { assertComplete, kindOf, readManifest, type Manifest } from './package.js';
+import { kindOf, readManifest, type Manifest } from './package.js';
 import { parseSource } from './source.js';
 import {
   assertMount,
@@ -63,8 +64,9 @@ const UNKNOWN = 'unknown';
  * anything else is an npm package name, resolved against the registry and
  * **always** verified against what the registry says it hashes to.
  *
- * Nothing in the package is run, and nothing is fetched beyond it: an extension
- * whose `dependencies` are not already inside it is refused.
+ * Nothing in the package is run. Its `dependencies`, when they are not already
+ * inside it, are installed by a package manager found on `PATH`, in the package's
+ * own directory and with install scripts off: see `installDependencies()`.
  *
  * @param source - What to install.
  * @param options - Where, and under what name.
@@ -303,22 +305,26 @@ async function fromTarball(
       try {
         return read();
       } catch (error) {
-        if (error instanceof CLIError) {
-          error.message = error.message.split(escapeControls(staging)).join('the package');
-        }
-
-        throw error;
+        throw hideStaging(error, staging);
       }
     };
 
     const manifest = inArchive(() => readManifest(staging));
     const kind = inArchive(() => kindOf(staging));
 
-    inArchive(() => assertComplete(staging, manifest));
-
+    // what is refused about the name comes before what takes minutes
     const name = packageName(manifest, options.name);
     const mount = assertMount(options.name ?? unscoped(name));
     const version = versionOf(manifest, bytes);
+
+    // the dependencies are installed here: in the package's own scratch directory,
+    // where nothing is shared, and **before** the mount's lock is taken, so that a
+    // waiter is never waiting on somebody else's package manager (SIG-1007's lock
+    // is for the rename and the record, which are bounded). A failure leaves
+    // nothing but the scratch directory, which the `finally` removes
+    const warnings = await installDependencies(staging, manifest).catch((error: unknown) => {
+      throw hideStaging(error, staging);
+    });
     const record: ExtensionRecord = {
       ...describe(manifest),
       format: 1,
@@ -354,11 +360,25 @@ async function fromTarball(
 
       sweepMount(dir, mount, committed);
 
-      return { dir: recordDir(dir, mount, committed), mount, record: committed };
+      return {
+        dir: recordDir(dir, mount, committed),
+        mount,
+        record: committed,
+        ...(warnings.length > 0 && { warnings }),
+      };
     });
   } finally {
     rmSync(staging, { force: true, recursive: true });
   }
+}
+
+/** An error about a package with the scratch directory it was unpacked in taken out of its message. */
+function hideStaging(error: unknown, staging: string): unknown {
+  if (error instanceof CLIError) {
+    error.message = error.message.split(escapeControls(staging)).join('the package');
+  }
+
+  return error;
 }
 
 /** Where a tarball came from, which is what its record keeps of it. */

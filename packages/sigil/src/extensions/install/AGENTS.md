@@ -134,13 +134,12 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   records `unknown` when the package has no version, because the field is always
   a string.
 
-- **v1 installs only what needs no install step.** A package whose
-  `dependencies` are not already inside it (`node_modules/<name>/package.json`)
-  is refused with a message saying why; a built extension has none, since
-  `sigil build` bundles them in. Install scripts are never run, because nothing
-  is. Git sources (SIG-996) and dependencies (SIG-997) are follow-ups. A **link**
-  is not checked: it is used where it is, and a workspace package's dependencies
-  legitimately live in a parent's `node_modules`.
+- **Dependencies are installed by a package manager, and only when they are not
+  already there** (SIG-997, below). It used to refuse a package whose
+  `dependencies` were not inside it; that refusal is gone and `dependencies.ts`
+  replaced it. Install scripts are still never run. Git sources (SIG-996) are
+  their own follow-up. A **link** is not checked: it is used where it is, and a
+  workspace package's dependencies legitimately live in a parent's `node_modules`.
 
 - **The kind is the mount's answer, asked rather than decided again.**
   `package.ts`'s `kindOf()` calls `inspectExtension()` from
@@ -277,6 +276,91 @@ the other's sweep).
   lock, which needs the directory to exist and would otherwise be made for a
   mount nothing is installed under, and again inside it, because the answer may
   have changed while it waited.
+
+### Installing an extension's dependencies (SIG-997)
+
+`dependencies.ts`'s `installDependencies(dir, manifest)` is the one step between
+"the package is extracted and its manifest read" and "it is moved into the store",
+for every source that extracts one: a tarball, a URL, an npm package. It is a
+no-op when every entry of `dependencies` is already in `node_modules` -- a built
+sigil extension has none, and `bundleDependencies` ships them -- and otherwise runs
+a package manager. It returns the warnings for the caller to show, which is
+`Promise<readonly string[]>` rather than `Promise<void>` because the install
+scripts it will not run are something a caller has to be told; they arrive as
+`InstalledExtension.warnings`, and `extensions install` prints each on stderr.
+
+- **The manager is found with `which()`, in the order npm, pnpm, bun, yarn.** npm
+  first because it ships with Node. None on `PATH` is a `CLIError` that names npm
+  as the thing to install. A packaged binary has no npm of its own and `PATH` is
+  still what answers. It is run in the **extension's own directory**, so each
+  extension has its own `node_modules` and A's C 1.x never meets B's C 2.x.
+- **What it is asked** is the same five things in each manager's spelling:
+  production dependencies, no install script (`--ignore-scripts`), no lockfile
+  written back, no peer dependencies (`--legacy-peer-deps`, `auto-install-peers=false`: a
+  peer is the host's to provide, and npm would install a second `@ttylabs/sigil`
+  beside an extension that peers on it -- measured: `--omit=peer` does **not** do
+  this, npm 11 still resolves them), and for pnpm `--ignore-workspace`, because the
+  extensions directory may sit inside a workspace and the install would go to its
+  root. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
+  shown as it came. The flags were each run against npm 11, pnpm 12 and bun 1.4
+  and nothing else.
+- **A `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` and `pnpm-workspace.yaml`
+  the package carries is deleted before it runs.** They are the publisher's
+  repository's and not the user's: a `registry` that sends the dependencies
+  elsewhere, a `yarnPath` that is a script the manager will run. The user's own
+  `.npmrc`, in their home directory and in the environment, is untouched.
+- **Private registries and `.npmrc` are the manager's to read, which is a reason
+  to use one.** An install that needs a token for a scoped registry works because
+  `npm install` would have worked in that directory. SIG-1005's direct registry
+  fetch -- of the **package itself**, before this step -- reads the environment
+  only (`npm_config_registry` and scoped registries) and no `.npmrc` and no token, so
+  a private package cannot be installed by name and its **dependencies** can; the
+  two are different code reading different things, and unifying them is a follow-up
+  with the credential question SIG-1004 raised.
+- **Install scripts are never run, and the extension is told.** After the install
+  `node_modules` is read for a `preinstall`, `install` or `postinstall` script and
+  for a `binding.gyp` (which npm would build with `node-gyp` when there is no
+  `install` script, unless `"gypfile": false`), and the packages are named in one
+  warning saying the extension may not load. Named, not refused, because a package
+  often lists a script for a part its extension never loads (`esbuild` has one that
+  only verifies its binary); and not run, which is the whole of the safety. It reads
+  `node_modules` itself rather than asking the manager, so the answer is the same
+  whichever one ran, and it walks nested `node_modules` and pnpm's `.pnpm` store and
+  never follows a symbolic link, so a package is read once.
+- **A dependency that came out as a link to somewhere outside the package is
+  refused.** `file:../x` is a symbolic link to a path relative to where it was
+  installed, and the install is then **moved** into the store: the link would
+  dangle, and `present()` would not notice, since it asks whether the package is
+  there and not where. A link that stays inside -- all of pnpm's layout -- is fine,
+  so what is asked is where it ends (`realpath`). A `file:` **tarball** is copied
+  and is allowed, which is what the real-npm test uses.
+- **It runs in the scratch directory, before the mount's lock is taken.** The
+  dependencies are installed into `.partial-*`, where nothing is shared, after the
+  manifest, the kind, the mount name and the version have been checked -- so a bad
+  `--name` is refused before minutes are spent -- and before `withMountLock()`,
+  because the lock is for a rename and a record write (SIG-1007), and a waiter must
+  not wait on somebody else's package manager.
+  `should not hold the mount's lock while the package manager runs` parks the stub
+  and uninstalls the same mount meanwhile, and was sabotaged by moving the call
+  inside the lock. A failed install leaves nothing but the scratch directory, which
+  the `finally` removes.
+- **What is shown when it fails** is the end of what the manager printed (16 KiB),
+  each line escaped -- it is text from a registry -- with the scratch directory's
+  name taken out like every other refusal about a package, and "Nothing was
+  installed". Its output is not shown when it succeeds. It has ten minutes; a
+  process that is slower is stopped, and one that cannot be started says why.
+  On Windows a `.cmd` is started through a shell, with the path quoted and the
+  arguments the fixed ones above, because node will not start one without.
+- **A dependency name that is a path is refused before anything is run**, as
+  `assertComplete()` did: the names are keys of `dependencies` and become
+  directories under `node_modules`.
+- **Not done, and not an oversight:** progress while the manager runs (the install
+  is silent until it ends); `optionalDependencies` and `bundledDependencies`
+  are the manager's and are not checked by the no-op test, which asks about
+  `dependencies` alone; pinning the manager's version; running an install script
+  the user opts into (`--allow-scripts`).
+- **Decisions to confirm:** the return type above; peers are not installed;
+  project configuration files in the package are deleted; the order of managers.
 
 ### The download kernel, shared with `sigil package`
 

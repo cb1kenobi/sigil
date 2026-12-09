@@ -279,7 +279,7 @@ still needs the `sigil.extension` key to be found. It also has no `main()` call 
 above, `extensions/greeter/extension.mjs`.
 
 The build bundles what the module needs, the runtime included, so an extension
-**depends on nothing** and an installer has no install step to run. That is also why it
+**depends on nothing** and an installer has no dependency step to run. That is also why it
 is a directory and not a single file: `dist/extension.mjs` imports the chunks beside it
 in `dist/chunks/`, so what is published is the directory, and a host mounts the package
 that holds it.
