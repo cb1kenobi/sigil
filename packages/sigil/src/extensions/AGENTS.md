@@ -246,16 +246,21 @@ the app does not control. The rule is that it can only ever be _absent_.
 - **That includes the host refusing the schema the loader handed over (SIG-1001).** The
   loader's `try` covers the import and the function; the build of what it returned is
   `loadCommand()`'s own `initCommand()`, so an extension whose `extensions` is a list, or
-  that declares an option twice, reached the person as a crash with a stack. It is
+  whose options share a spelling, reached the person as a crash with a stack. It is
   wrapped there, for a command that carries `Internal.extension` only, in an
   `ExtensionError` -- `The "<name>" extension has a schema the host cannot build: <the
   host's message>` -- with the original as `cause`. Wrapped in `loadCommand()` rather than
-  in the loader because the loader must not build the command twice, and an
-  `ExtensionError` already is one is not wrapped again. Scoped to the build of the
-  mounted command itself, which includes the inline subcommands it declares; a subcommand
-  that is a `path` or a `load` is built when _it_ loads and is an ordinary command's
-  error, as it is for any app. Like the import failures it is not recorded as done, so
-  the next run tries again.
+  in the loader because the loader must not build the command twice.
+  **A `CLIError` passes through unchanged**, read off the brand: `initCommand()` ends by
+  running the schema's `init` hook, which is the extension's own code, and a report it
+  throws on purpose -- with its own exit code -- is not a refusal of the schema, so
+  rewriting it would print a false one. A hook that _crashes_ is wrapped like the rest,
+  with the cause kept for `DEBUG`. The message is escaped a line at a time, because a
+  coded diagnostic is two lines and escaping the break between them printed `\x0A`.
+  Scoped to the build of the mounted command itself, which includes the inline subcommands
+  it declares; a subcommand that is a `path` or a `load` is built when _it_ loads and is
+  an ordinary command's error, as it is for any app. Like the import failures it is not
+  recorded as done, so the next run tries again.
 - **A reference does not record what is installed.** `commandSurface()` skips a
   mounted command by default, before importing it, so a committed reference or a
   `--check` snapshot is the same on every machine; `{ extensions: true }` takes

@@ -1,6 +1,7 @@
 import { installedExtensions, skippedExtensions } from '../../src/extensions/index.js';
 import main from '../../src/index.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
+import { loadCommand } from '../../src/parser/command/load-command.js';
 import { parse } from '../../src/parser/parse.js';
 import { commandSurface } from '../../src/reference/index.js';
 import { Internal, type InternalCommand, type Schema } from '../../src/types.js';
@@ -692,17 +693,42 @@ describe('an extension that fails when argv names it', () => {
     expect((thrown as { cause?: Error }).cause?.message).toMatch(/SIGIL_DECLARATION_TYPE/u);
   });
 
-  it('should try the build again the next time, as it does an import that threw', async () => {
-    const dir = sigilPackage('invalid-retry', {
-      module: 'export default { extensions: 7 };',
-    });
-    const schema = host({ deploy: dir });
+  it('should print the reason as it is, with its lines, and not escape the break between them', async () => {
+    const dir = sigilPackage('invalid-lines', { module: 'export default { extensions: [] };' });
+
+    const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
+
+    expect((thrown as Error).message).not.toContain('\\x0A');
+    expect((thrown as Error).message).toMatch(/cannot build: \[SIGIL_DECLARATION_TYPE\].*\nSee /u);
+  });
+
+  it('should not be recorded as loaded, so the same command is built again next time', async () => {
+    const dir = sigilPackage('invalid-retry', { module: 'export default { extensions: 7 };' });
+    const cmd = await root(host({ deploy: dir }));
+    const placeholder = cmd[Internal].commands.get('deploy')!;
 
     for (let i = 0; i < 2; i++) {
-      expect(((await ran(schema, ['deploy'])).thrown as Error).message).toMatch(
+      await expect(loadCommand(placeholder, cmd)).rejects.toThrow(
         /The "deploy" extension has a schema the host cannot build/u
       );
+      expect(placeholder[Internal].loaded).toBe(false);
     }
+  });
+
+  it('should leave a CLIError from the extension’s own init hook as it is, exit code and all', async () => {
+    const dir = sigilPackage('init-hook', {
+      // what another copy of the runtime throws: a brand and no class of ours
+      module: `export default { hooks: { init() {
+        throw Object.assign(new Error('Not logged in'), { exitCode: 3 }, { [Symbol.for('@ttylabs/sigil.CLIError')]: true });
+      } } };`,
+    });
+
+    const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
+
+    expect(isCLIError(thrown)).toBe(true);
+    expect((thrown as Error).name).not.toBe('ExtensionError');
+    expect((thrown as Error).message).toBe('Not logged in');
+    expect((thrown as { exitCode?: number }).exitCode).toBe(3);
   });
 
   it('should not break the help of the host, which lists it without importing it', async () => {

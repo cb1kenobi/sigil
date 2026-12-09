@@ -381,13 +381,18 @@ async function loadInChain(
       loaded = await initCommand(merged, entryFile, baseDir, internal.aliases);
     } catch (e: unknown) {
       // the loader handed over a schema and the host's own build refused it -- an
-      // `extensions` that is a list, an option declared twice. It runs because argv
+      // `extensions` that is a list, two options sharing a spelling. It runs because argv
       // named the extension, so it is told in the words of an error that names it, as
-      // an import that threw is: wrapped in a crash it would be a stack. A refusal
-      // that already is one stays as it is
-      if (internal.extension && !(e instanceof ExtensionError)) {
+      // an import that threw is: wrapped in a crash it would be a stack. A `CLIError`
+      // is a report somebody made on purpose -- an `init` hook of the extension's own
+      // runs inside this build and may throw one, with its own exit code -- and is
+      // not rewritten into a different report
+      if (internal.extension && !isCLIError(e)) {
+        // each line escaped on its own: a coded message is two, and escaping the
+        // newline between them would print it as `\x0A`
+        const reason = errorMessage(e).split(/\r?\n/u).map(escapeControls).join('\n');
         throw new ExtensionError(
-          `The "${escapeControls(cmd.name)}" extension has a schema the host cannot build: ${escapeControls(errorMessage(e))}`,
+          `The "${escapeControls(cmd.name)}" extension has a schema the host cannot build: ${reason}`,
           { cause: e }
         );
       }
