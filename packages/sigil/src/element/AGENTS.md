@@ -306,10 +306,7 @@ the entry it belongs to.
   from another and what it loses is nothing. **The deprecated format controls U+206A to U+206F are in** for the same reason, found by review: Unicode deprecated them and nothing is spelled with them, so a name holding one is a lookalike and nothing else. **U+180E is out:** it is a format
   character with no width since Unicode 6.3, but traditional Mongolian still
   spells final vowels with it, and a joiner is the shape of the case the list
-  exists to protect. Also not marked, and not asked for: U+2065 (unassigned), U+FFF9 to U+FFFB (interlinear annotation) and U+E0001, with U+00AD (a soft hyphen
-  shows at a line end), U+034F, the Hangul fillers and the tag characters (which
-  an emoji flag sequence of England or Scotland ends with); a name holding one
-  is a follow-up rather than a part of this list.
+  exists to protect. The rarer ones SIG-484 left out are decided by SIG-901, in the next entry.
 
   **A file's contents go through the same list**, because the preview passes
   `'\n\t'` as `keep` and nothing else. So an LRM or a zero-width space inside a
@@ -327,6 +324,75 @@ the entry it belongs to.
   `the one set of control characters` now asserts the difference between
   `printable()` and a text is exactly this list, for every code point, so a
   character joins it by an edit to the test too.
+
+- **The rarer invisible characters SIG-484 left out (SIG-901), and the principle
+  that sorted them.** `printable()` marks a character that **draws as nothing on
+  its own**, unless it is part of a sequence whose whole purpose is to draw
+  something visible. That is a question about what a name can hold with nothing
+  to show for it, and it is why the list is not `\p{Cf}`: a joiner draws in company.
+  Decided from the planner's reading of the ticket and open to Chris's review.
+
+  | characters             | decision                                                                   |
+  | ---------------------- | -------------------------------------------------------------------------- |
+  | U+2065                 | marked: unassigned, between the isolates and the deprecated controls       |
+  | U+FFF9 to U+FFFB       | marked: the interlinear annotation characters, which no name uses          |
+  | U+E0001                | marked: the deprecated language tag                                        |
+  | U+00AD                 | marked: the soft hyphen                                                    |
+  | U+3164, U+FFA0         | marked: the Hangul fillers of the compatibility block, which draw as blank |
+  | U+E0020 to U+E007F     | marked **outside a subdivision flag**, left inside one                     |
+  | U+034F, U+115F, U+1160 | marked only when nothing that draws shares their grapheme cluster          |
+
+  **Tag characters** are marked except in the sequence they exist for: U+1F3F4, then
+  tag digits and lowercase letters (U+E0030 to U+E0039, U+E0061 to U+E007A), then
+  the cancel tag U+E007F. England, Scotland and Wales are `gbeng`, `gbsct` and
+  `gbwls`, and pass through byte for byte and at their width of two. The base is
+  the black flag **only**, not any emoji, and that is narrower than the ticket's
+  "a base emoji" on purpose: a tag run behind a smiling face or a letter is how text
+  is hidden inside an emoji, and no sequence the Unicode data lists has another
+  base. An unterminated run, a stray run, a cancel tag alone and a run behind
+  anything else are marked. A flag that is followed by more tags keeps the flag
+  and marks them. What this does not do is judge the letters: `gbxyz` is a flag
+  as far as this pattern goes, since which subdivisions exist is data
+  that moves, and the hiding it still allows is a few lowercase letters inside a
+  flag, which is the limit rather than something to widen the pattern around.
+
+  **Two code units, so two replacements.** The tag characters and U+E0001 are
+  astral, and `printable()` promises one replacement per code unit so that an
+  offset into the result is an offset into the original. So one of them is
+  written `��`, two columns -- which is what the promise costs, and the other
+  reading (one `�` per code point) would have broken every offset after it.
+  `keep` takes an astral character whole.
+
+  **U+034F, U+115F and U+1160 are asked of the cluster, not of their
+  neighbours.** `graphemes()` is what the width code, the wrapper and the canvas
+  read, so a character is judged on the unit they draw: it is left when its
+  cluster holds a character that draws (a letter, a jamo, a symbol), and marked
+  when the cluster is it alone, it with other such characters, or it with marks
+  and spaces. Measured, not assumed: `e` U+034F is one cluster, U+034F `a` is
+  two, and U+1100 U+1160 U+11A8 and U+115F U+1161 U+11A8 are each one, so a
+  syllable keeps its fillers and a name that begins with a combining grapheme
+  joiner does not. It runs before the pattern pass and on the original text
+  because the `�` that pass writes is itself a symbol and would read as a base.
+  The test that asks for a cluster is skipped for a string with none of the
+  three, so plain text builds no segmenter. The limit is that this is as good as
+  the cluster rules of the ICU the runtime carries: a conjoining syllable the
+  engine does not join leaves the filler marked, which is the safe direction.
+  U+3164 and U+FFA0 have no sequence they belong to and are marked everywhere,
+  and U+115F and U+1160 in a cluster with only fillers are marked.
+
+  **The soft hyphen is marked, and prose shows it.** A terminal draws nothing for
+  U+00AD in most fonts, which is the classic invisible difference between two
+  names, and `printable()` is not a hyphenation engine. Text previewed through
+  `printable()` with a soft hyphen in it shows `�` there. That follows from
+  Chris's decision of 2026-12-05 that a file's contents keep going through
+  `printable()`, marks included, and is not reopened here.
+
+  Everything is in `test/element/printable.test.ts`, one test per group, the three
+  flags unchanged in bytes and in width, and each mark sabotaged: removing
+  it from the list, the tag class, the flag alternative, the cluster pass or the
+  filler's place in the base exclusion each fails a named test. `the one set of
+  control characters` still walks every code point and now expects exactly this
+  set, so a character joins it by an edit to the test too.
 
 - **A `nowrap` text's minimum is its widest line, not its whole string.**
   `stringWidth()` reads a newline as nothing, so a label broken over two lines
