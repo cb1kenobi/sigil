@@ -455,6 +455,22 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     await expect(installExtension(address, { dir })).rejects.toThrow(/insteadOf/);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    "should not run a hook in the source repository's own config when it fetches from it",
+    async () => {
+      const { address, at } = repo('hooked', built('ext', '1.0.0'));
+      const marker = join(box, 'hook-ran');
+
+      writeFileSync(
+        join(at, '.git', 'config'),
+        `${readFileSync(join(at, '.git', 'config'), 'utf-8')}[uploadpack]\n\tpackObjectsHook = touch ${marker}\n`
+      );
+      await installExtension(address, { dir });
+
+      expect(existsSync(marker)).toBe(false);
+    }
+  );
+
   it('should say git is needed, and that GitHub does not need it, when it is not installed', async () => {
     const empty = join(box, 'empty-path');
 
@@ -516,6 +532,19 @@ describe('what git is run with', () => {
       vi.stubEnv(name, join(box, 'somewhere'));
 
       expect(gitEnvironment()[name]).toBeUndefined();
+    }
+  );
+
+  it.each(['Git_Terminal_Prompt', 'git_terminal_prompt'])(
+    'should not leave %s beside the one that stops a prompt, which Windows would read first',
+    (name) => {
+      vi.stubEnv(name, '1');
+
+      const env = gitEnvironment();
+      const spellings = Object.keys(env).filter((key) => /^git_terminal_prompt$/i.test(key));
+
+      expect(spellings).toEqual(['GIT_TERMINAL_PROMPT']);
+      expect(env.GIT_TERMINAL_PROMPT).toBe('0');
     }
   );
 

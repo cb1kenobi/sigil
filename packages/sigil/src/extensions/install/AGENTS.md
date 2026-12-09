@@ -455,6 +455,12 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   read the same way by both halves. A `url.<base>.insteadOf` in the caller's config
   can rewrite an address to a transport that `protocol.allow=never` forbids, and
   the failure says so and names `insteadOf`.
+- **A `git+file://` repository's own config is not run.** `uploadpack.packObjectsHook`
+  is a shell command that `upload-pack` runs instead of `pack-objects`, and a local
+  fetch is served by the source repository's `upload-pack`. Git reads it from
+  protected configuration only (the system, the user's and the command line, not
+  the repository's `.git/config`): measured with git 2.54, a hook in the source
+  repository did not fire. An older git is outside what this has tested.
 - **Known and left:** the size limit is checked after `git` has written the archive,
   so a very large repository is bounded by the 180-second deadline and not by
   `DOWNLOAD_MAX`; and `github:` resolves a short hash (GitHub's commits endpoint

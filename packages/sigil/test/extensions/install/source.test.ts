@@ -422,6 +422,35 @@ describe('parseSource()', () => {
       }
     );
 
+    it.each(['#-x', '#a..b', '#semver:^1'])(
+      'should refuse a backslash before it names the address for a bad ref (%s)',
+      (ref) => {
+        for (const text of [
+          `git+https://x\\:hunter2@host.example/a/b.git${ref}`,
+          `git+ssh://user\\:hunter2@host.example/a.git${ref}`,
+        ]) {
+          let message = '';
+
+          try {
+            parseSource(text);
+          } catch (error) {
+            message = (error as Error).message;
+          }
+
+          expect(message).toMatch(/backslash/);
+          expect(message).not.toContain('hunter2');
+        }
+      }
+    );
+
+    it('should read an scp address to an IPv4 host, which has a dot and no letter', () => {
+      expect(parseSource('alice@10.1.2.3:srv/ext.git')).toMatchObject({
+        kind: 'git',
+        url: 'alice@10.1.2.3:srv/ext.git',
+      });
+      expect(() => parseSource('alice@1.2:x')).toThrow(/is not a version, a tag or a range/);
+    });
+
     it("should refuse npm's git+ssh://git@host:owner/repo.git, which ssh reads as a host called host:owner", () => {
       expect(() => parseSource('git+ssh://git@github.com:npm/cli.git#v1')).toThrow(
         /is a port and takes digits.*git@host:owner\/repo\.git/

@@ -276,6 +276,14 @@ export function gitEnvironment(): NodeJS.ProcessEnv {
     }
   }
 
+  // whatever case the caller's own were in: on Windows a second spelling of one
+  // name is passed on beside the first, and the first is what is read
+  for (const key of Object.keys(env)) {
+    if (/^(?:GIT_TERMINAL_PROMPT|GCM_INTERACTIVE)$/i.test(key)) {
+      delete env[key];
+    }
+  }
+
   env.GIT_TERMINAL_PROMPT = '0';
   env.GCM_INTERACTIVE = 'never';
 
@@ -336,6 +344,14 @@ function runGit(
             .slice(-6)
             .map((line) => escapeControls(line))
             .join(' | ');
+          // a `git.cmd` shim, which Windows refuses to run without a shell, can
+          // arrive here as well as be thrown
+          if ((error as { code?: unknown }).code === 'EINVAL') {
+            reject(notAProgram(git));
+
+            return;
+          }
+
           const timedOut = (error as { killed?: boolean }).killed === true;
           const refHint =
             what === 'fetch' && source.ref !== undefined
@@ -355,12 +371,7 @@ function runGit(
         }
       );
     } catch (error) {
-      // a `git.cmd` shim, which Windows will not run without a shell
-      reject(
-        new CLIError(
-          `Could not run git (${escapeControls(scrub((error as Error).message))}). Is "${escapeControls(git)}" a program rather than a script?`
-        )
-      );
+      reject(error instanceof CLIError ? error : notAProgram(git));
 
       return;
     }
@@ -368,4 +379,11 @@ function runGit(
     // nothing is typed to git: a helper that reads stdin gets the end of it
     child.stdin?.end();
   });
+}
+
+/** What a `git` that is a script and not a program says: Windows will not run one without a shell, and none is used. */
+function notAProgram(git: string): CLIError {
+  return new CLIError(
+    `Could not run git: "${escapeControls(git)}" is a script rather than a program, which is not run without a shell. Put a git.exe ahead of it on your PATH.`
+  );
 }

@@ -303,7 +303,10 @@ function parseGit(text: string): ParsedSource | undefined {
   const found = url ? null : SCP.exec(text);
   // `name@spec` with a colon in it is an alias, which is refused where npm names are read
   const scp =
-    found && (found[1] === 'git' || (/[A-Za-z]/.test(found[2]!) && found[2]!.includes('.')))
+    found &&
+    (found[1] === 'git' ||
+      (/[A-Za-z]/.test(found[2]!) && found[2]!.includes('.')) ||
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(found[2]!))
       ? found
       : null;
 
@@ -314,7 +317,6 @@ function parseGit(text: string): ParsedSource | undefined {
   // a ref follows a `#`, and what is before it is the address
   const hash = text.indexOf('#');
   const address = hash === -1 ? text : text.slice(0, hash);
-  const ref = readRef(hash === -1 ? undefined : text.slice(hash + 1), text);
 
   // a git address has no space or control character in it, and where one sits a
   // parser may read a different host than the text shows, so nothing is echoed
@@ -332,6 +334,10 @@ function parseGit(text: string): ParsedSource | undefined {
       'Refusing a git address with a backslash in it: a git address is written with /, and a \\ may hide a credential.'
     );
   }
+
+  // after both refusals, because a bad ref is refused by naming the address, and
+  // an address that has not been checked is one that may hold a credential
+  const ref = readRef(hash === -1 ? undefined : text.slice(hash + 1), text);
 
   if (scp) {
     // `git@host:path` has an ssh user and no password to have: nothing in it can be a credential
