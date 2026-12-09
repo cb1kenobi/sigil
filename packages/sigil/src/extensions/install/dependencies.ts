@@ -12,6 +12,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import type { Manifest } from './package.js';
 import type { ChildProcess } from 'node:child_process';
+import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
@@ -64,7 +65,10 @@ const MANAGERS: readonly Manager[] = [
     ],
     name: 'pnpm',
   },
-  { args: ['install', '--production', '--ignore-scripts', '--no-save'], name: 'bun' },
+  {
+    args: ['install', '--production', '--omit=peer', '--ignore-scripts', '--no-save'],
+    name: 'bun',
+  },
   {
     args: ['install', '--production', '--ignore-scripts', '--no-lockfile', '--non-interactive'],
     name: 'yarn',
@@ -146,6 +150,8 @@ export async function installDependencies(
   for (const name of names) {
     assertInstalled(dir, name, manager.name);
   }
+
+  assertContained(dir);
 
   return warn(installScripts(dir));
 }
@@ -244,13 +250,23 @@ async function run(
       }
 
       const timedOut = (): CLIError =>
-        new CLIError(
-          `${manager.name} took longer than ${Math.max(1, Math.round(timeout / 1000))} seconds to install the package's dependencies and was stopped. Nothing was installed.`
+        failure(
+          `${manager.name} took longer than ${Math.max(1, Math.round(timeout / 1000))} seconds to install the package's dependencies and was stopped.`,
+          printed
         );
       let stopped = false;
       let giveUp: NodeJS.Timeout | undefined;
       const timer = setTimeout(() => {
         stopped = true;
+        // through a shell the child is `cmd.exe` and the manager is its child, which
+        // a kill of the first leaves running: Windows ends the tree
+        if (shell && child.pid !== undefined) {
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          }).once('error', () => {});
+        }
+
         child.kill();
         // `close` waits for the pipes, and a child that outlived the manager holds
         // them: what must not happen is the staging directory being removed while
@@ -295,10 +311,18 @@ async function run(
     return;
   }
 
+  throw failure(
+    `${manager.name} could not install the package's dependencies (${ended.signal ? `stopped by ${ended.signal}` : `exit ${ended.code}`}).`,
+    printed
+  );
+}
+
+/** A refusal that says what the manager printed, which is the end of it and is escaped. */
+function failure(message: string, printed: string): CLIError {
   const text = printed.trim();
 
-  throw new CLIError(
-    `${manager.name} could not install the package's dependencies (${ended.signal ? `stopped by ${ended.signal}` : `exit ${ended.code}`}).` +
+  return new CLIError(
+    message +
       (text
         ? `\n${text
             .split(/\r?\n/u)
@@ -333,6 +357,60 @@ function assertInstalled(dir: string, name: string, manager: string): void {
     throw new CLIError(
       `The package depends on ${escapeControls(name)} through a link to somewhere outside itself, which a copy of the package would not keep. Depend on a published version, or a tarball.`
     );
+  }
+}
+
+/**
+ * Checks that **nothing** in `node_modules` is a link to outside the package.
+ *
+ * The check above is for the names `dependencies` lists, and a manager links more
+ * than those: an `optionalDependencies` entry written `file:/x`, a name `overrides`
+ * points elsewhere, and npm's own `workspaces` linking a directory a pattern like
+ * `../*` matches (found in review). So the whole tree is read, once, without
+ * following a link, and every link is asked where it ends -- a broken one included,
+ * which ends nowhere.
+ */
+function assertContained(dir: string): void {
+  const root = realpathSync(dir);
+  let seen = 0;
+
+  const walk = (modules: string): void => {
+    for (const entry of safeEntries(modules)) {
+      const at = join(modules, entry.name);
+
+      if (++seen > SCANNED_MAX) {
+        return;
+      }
+
+      if (entry.isSymbolicLink()) {
+        let end: string | undefined;
+
+        try {
+          end = relative(root, realpathSync(at));
+        } catch {
+          // a link to nothing
+        }
+
+        if (end === undefined || end === '..' || end.startsWith(`..${sep}`) || isAbsolute(end)) {
+          throw new CLIError(
+            `${escapeControls(relative(root, at))} in the package's node_modules is a link to somewhere outside it, which a copy of the package would not keep. Depend on published versions, or on a tarball.`
+          );
+        }
+      } else if (entry.isDirectory()) {
+        walk(at);
+      }
+    }
+  };
+
+  walk(join(root, 'node_modules'));
+}
+
+/** The entries of a directory, or none when it cannot be read. */
+function safeEntries(at: string): Dirent[] {
+  try {
+    return readdirSync(at, { withFileTypes: true });
+  } catch {
+    return [];
   }
 }
 

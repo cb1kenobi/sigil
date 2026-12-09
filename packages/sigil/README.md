@@ -10497,7 +10497,7 @@ them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
 yarn -- run in the extension's own directory, for production dependencies only
 and with install scripts off, so each extension keeps a `node_modules` of its
 own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
-settings are the manager's to read. A dependency that declares an install script
+settings are the manager's to read. A dependency it installed that declares an install script
 or a `binding.gyp` is named in `warnings` on what `installExtension()` returns,
 because it was not built and the extension may not load. A built extension
 (`sigil build`) has no dependencies and runs nothing.

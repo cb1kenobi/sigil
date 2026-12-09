@@ -101,12 +101,12 @@ what it printed, and nothing is installed.
 
 Your `.npmrc` is the manager's to read, so a private registry or a token you
 already use for `npm install` works for an extension's dependencies. (The
-extension **itself**, installed by name, is fetched by sigil directly and reads
-only `npm_config_registry` and its scoped forms from the environment.)
+extension **itself**, installed by name, is fetched by sigil directly, which reads
+no `.npmrc`.)
 
 **Install scripts are never run.** A dependency that needs one -- a native
 addon, say -- is installed unbuilt, and the command prints a warning on stderr
-naming each package that declares a `preinstall`, `install` or `postinstall`
+naming (up to eight of) the packages it installed that declare a `preinstall`, `install` or `postinstall`
 script or a `binding.gyp`:
 
 ```
@@ -119,8 +119,9 @@ dependency, or avoid it.
 
 A `.npmrc`, `.pnpmfile.cjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
 `pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,
-not yours. A dependency written as a link to a directory (`file:../x`) is refused,
-since the installed copy is moved and the link would not follow it.
+not yours. A link to a directory outside the package, in `node_modules` -- `file:../x`, or a
+workspace -- is refused, since the installed copy is moved and the link would not
+follow it.
 
 ## Where it goes
 

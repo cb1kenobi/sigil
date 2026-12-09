@@ -67,6 +67,14 @@ if (env.STUB_LAYOUT === 'outside') {
   symlinkSync(env.STUB_TARGET, join('node_modules', 'left'), 'dir');
   process.exit(0);
 }
+if (env.STUB_EXTRA) {
+  // a link the manifest does not name, which is what an optional dependency or a workspace is
+  mkdirSync(join('node_modules', 'left'), { recursive: true });
+  writeFileSync(join('node_modules', 'left', 'package.json'), '{"name":"left"}');
+  mkdirSync(join('node_modules', 'left', 'node_modules'), { recursive: true });
+  symlinkSync(env.STUB_TARGET === 'none' ? join(process.cwd(), 'nowhere') : env.STUB_TARGET, join('node_modules', 'left', 'node_modules', 'extra'), 'dir');
+  process.exit(0);
+}
 if (env.STUB_LAYOUT === 'pnpm') {
   const real = join('node_modules', '.pnpm', 'left', 'node_modules', 'left');
   mkdirSync(real, { recursive: true });
@@ -387,7 +395,7 @@ describe('a package whose dependencies are not inside it', () => {
 
     await expect(
       installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout: 1000 })
-    ).rejects.toThrow(/npm took longer than 1 seconds .* Nothing was installed/);
+    ).rejects.toThrow(/npm took longer than 1 seconds[\s\S]*Nothing was installed/);
     expect(Date.now() - started).toBeLessThan(20_000);
   });
 
@@ -421,6 +429,26 @@ describe('a package whose dependencies are not inside it', () => {
       await expect(installExtension(pack(), { dir })).rejects.toThrow(
         /depends on left through a link to somewhere outside itself/
       );
+      expect(readdirSync(dir)).toEqual([]);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should refuse a link anywhere in node_modules that leads outside, or leads nowhere',
+    async () => {
+      const outside = join(box, 'outside');
+
+      mkdirSync(outside);
+
+      for (const target of [outside, 'none']) {
+        vi.unstubAllEnvs();
+        onPath(manager('npm', { STUB_EXTRA: '1', STUB_TARGET: target }));
+
+        await expect(installExtension(pack(), { dir })).rejects.toThrow(
+          /node_modules\/left\/node_modules\/extra in the package's node_modules is a link to somewhere outside it/
+        );
+      }
+
       expect(readdirSync(dir)).toEqual([]);
     }
   );

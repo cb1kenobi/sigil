@@ -336,13 +336,22 @@ scripts it will not run are something a caller has to be told; they arrive as
   whichever one ran, and it walks nested `node_modules` and pnpm's `.pnpm` store and
   never follows a symbolic link, so a package is read once. A package with no name is
   named by its path inside the package, never the scratch directory. bun's isolated
-  linker store (`.bun`) is not walked: the default layout is.
-- **A dependency that came out as a link to somewhere outside the package is
+  linker store (`.bun`) is not walked: the default layout is. **The scan is of what the manager
+  installed**: a package that already carries every dependency it names runs
+  nothing, so nothing is scanned and nothing is warned about, and its configuration
+  files are kept (nothing reads them). A warning names up to eight packages and
+  counts the rest.
+- **A link to somewhere outside the package, anywhere in `node_modules`, is
   refused.** `file:../x` is a symbolic link to a path relative to where it was
   installed, and the install is then **moved** into the store: the link would
   dangle, and `present()` would not notice, since it asks whether the package is
   there and not where. A link that stays inside -- all of pnpm's layout -- is fine,
-  so what is asked is where it ends (`realpath`). A `file:` **tarball** is copied
+  so what is asked is where it ends (`realpath`), and a link to nothing is the
+  same answer. The names `dependencies` lists are asked first, for the clearer
+  message; then the whole tree is read once without following a link, because a
+  manager links more than that (found in review): an `optionalDependencies` entry
+  written `file:/x`, an `overrides` entry, and npm's own `workspaces` linking a
+  directory a `../*` pattern matches. A `file:` **tarball** is copied
   and is allowed, which is what the real-npm test uses.
 - **It runs in the scratch directory, before the mount's lock is taken.** The
   dependencies are installed into `.partial-*`, where nothing is shared, after the
@@ -358,7 +367,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   each line escaped -- it is text from a registry -- with the scratch directory's
   name taken out like every other refusal about a package, and "Nothing was
   installed". Its output is not shown when it succeeds. It has ten minutes; a
-  process that is slower is stopped, **and waited for** before the install says so,
+  process that is slower is stopped (through a shell, on Windows, `taskkill /T`, since
+  the child is `cmd.exe` and the manager its child; not verified there), with what it
+  had printed, **and waited for** before the install says so,
   because the scratch directory is removed next and must not be written to (it is
   given up on 10 s after the stop if a grandchild holds its pipes). One that cannot
   be started says why. The mount is also asked once, unlocked, before the manager runs, so
