@@ -171,6 +171,61 @@ export default schema;`)
   });
 });
 
+describe('what the object really says', () => {
+  it.each(['1: abs', '1.0: abs', '0x1: abs'])(
+    'should not call a key a number is also spelled as literal: %s',
+    (later) => {
+      const found = read(`export default { extensions: { '1': './x', ${later} } };`);
+
+      expect(found?.entries.map((entry) => [entry.key, entry.literal])).toEqual([['1', false]]);
+      expect(found?.complete).toBe(true);
+    }
+  );
+
+  it('should list a numeric key as the key it is', () => {
+    expect(summary("export default { extensions: { 1: './x' } };")).toEqual([
+      ['1', false, undefined],
+    ]);
+  });
+
+  it('should not take __proto__: value for a key, which sets the prototype', () => {
+    const found = read("export default { extensions: { __proto__: './x.mjs', b: './y' } };");
+
+    expect(found?.entries.map((entry) => entry.key)).toEqual(['b']);
+    expect(found?.complete).toBe(false);
+  });
+
+  it('should take a shorthand __proto__ for the key it is', () => {
+    expect(
+      read("const __proto__ = './x'; export default { extensions: { __proto__ } };")
+    ).toBeDefined();
+  });
+
+  it('should put the position at the spelling that runs', () => {
+    const found = read(`export default { extensions: {
+  shout: resolve('y'),
+
+  shout: './x.mjs',
+} };`);
+
+    expect(found?.entries.map((entry) => [entry.key, entry.literal, entry.line])).toEqual([
+      ['shout', true, 4],
+    ]);
+  });
+
+  it('should read an exported const called schema where there is no default export', () => {
+    expect(summary("export const schema = { extensions: { a: './x' } };")).toEqual([
+      ['a', true, './x'],
+    ]);
+  });
+
+  it('should leave the schema export alone where a default export wins', () => {
+    expect(
+      read("export const schema = { extensions: { a: './x' } };\nexport default makeSchema();")
+    ).toBeUndefined();
+  });
+});
+
 describe('what is computed', () => {
   it.each([
     ['a call', 'resolve("x")'],
@@ -280,7 +335,7 @@ describe('the warning', () => {
     expect(warning).toContain('an absolute path');
     expect(warning).toContain('a path the app computes');
     expect(warning).toContain('baseDir: import.meta.dirname');
-    expect(warning).toContain('is bundled into the app');
+    expect(warning).toContain('the build bundles it into the app');
   });
 
   it.each([

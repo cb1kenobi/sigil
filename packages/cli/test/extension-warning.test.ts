@@ -85,3 +85,71 @@ describe('a relative path in extensions', () => {
     expect(ran.stderr).not.toContain('relative path');
   });
 });
+
+/**
+ * An extension that ships as one of the app's npm dependencies, which is what the guide
+ * recommends and so is what it has to have run: the same path from source and built,
+ * and no warning, since it is computed.
+ */
+describe('an extension that is an npm dependency', () => {
+  /** A copy of the fixture with `@acme/greeter` installed beside it and mounted by resolving it. */
+  function appWithDependency(): string {
+    const app = appWith("'unused'");
+    const greeter = join(app, 'node_modules', '@acme', 'greeter');
+    mkdirSync(greeter, { recursive: true });
+    writeFileSync(
+      join(greeter, 'package.json'),
+      JSON.stringify({
+        description: 'Greet',
+        name: '@acme/greeter',
+        sigil: { extension: './extension.mjs' },
+        type: 'module',
+        version: '1.0.0',
+      })
+    );
+    writeFileSync(
+      join(greeter, 'extension.mjs'),
+      "export default { name: 'greeter', commands: { hello: { desc: 'Say hello', run() { console.log('Hello from greeter'); } } } };\n"
+    );
+    writeFileSync(
+      join(app, 'index.js'),
+      `import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+export default {
+  baseDir: import.meta.dirname,
+  commands: './commands',
+  desc: 'An app another one mounts',
+  extensions: {
+    greeter: dirname(fileURLToPath(import.meta.resolve('@acme/greeter/package.json'))),
+  },
+  name: 'extapp',
+};
+`
+    );
+    writeFileSync(
+      join(app, 'dev.mjs'),
+      "import { main } from '@ttylabs/sigil';\nimport schema from './index.js';\nawait main({ schema });\n"
+    );
+    return app;
+  }
+
+  it('should be mounted from source and built, with no warning', async () => {
+    const app = appWithDependency();
+
+    const checked = await run(cli, app, ['check']);
+    expect(checked.code, checked.stderr).toBe(0);
+    expect(checked.stderr).not.toContain('relative path');
+
+    const built = await run(cli, app, ['build', '--quiet']);
+    expect(built.code, built.stderr).toBe(0);
+
+    const source = await run(join(app, 'dev.mjs'), app, ['greeter', 'hello']);
+    const bundled = await run(join(app, 'dist', 'extension-app.mjs'), app, ['greeter', 'hello']);
+
+    expect([source.stdout, bundled.stdout]).toEqual([
+      'Hello from greeter\n',
+      'Hello from greeter\n',
+    ]);
+    expect([source.stderr, bundled.stderr]).toEqual(['', '']);
+  }, 60_000);
+});
