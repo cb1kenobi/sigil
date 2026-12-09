@@ -856,13 +856,13 @@ makes it testable with a fixture directory and no bundler at all.
   `run` and custom data are named by `warnUnbaked()` and never looked inside, so
   `holdsReadObject()` in `bindings.ts` asks only those and `commands`. That the list is
   complete was checked rather than assumed, by reading every consumer of a
-  resolved list -- the seven placeholder reads, `factsOf()`'s `desc` and `hidden`,
+  resolved list -- the placeholder reads, `factsOf()`'s `desc` and `hidden`,
   `unroutable()`, `warnUnbaked()` and the nested read, which are the only callers
   handed a resolver -- for a value they follow: `warnUnbaked()` reads a key's
   presence, which a copy fixes at the spread and no mutation of a nested value
   changes, and none of the others reads inside an `options` or an `args`. A key
   the build starts reading is a key added to that set, and the test that lists
-  the seven is what says so. `desc: []` and `name: {}` are refused as well though
+  the keys is what says so. `desc: []` and `name: {}` are refused as well though
   a runtime refuses them too, since the question asked is what the build reads and
   not what is plausible. A schema module could not hold a `commands` object in a
   const at all -- it was read as a second schema -- so that refusal was asserted

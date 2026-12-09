@@ -1483,7 +1483,8 @@ function placeholderRouting(
  * `undefined` -- so a module that says it itself needs nothing here, and a
  * placeholder that says it is the only declaration a built app has. Left out,
  * `tool: { path: './tool.js', passthrough: true }` claimed argv from source and
- * parsed it as the host's after a build, with the build silent about it.
+ * parsed it as the host's after a build, the build saying only that the key was one it
+ * does not carry (SIG-320).
  *
  * Read as `default` is, through `readSpelled()`: the last spelling, a computed
  * value and a spelling a later spread may replace bake nothing and warn, and a
