@@ -59,11 +59,10 @@ import {
   type Runtime,
   type Target,
 } from './compile.ts';
-import { isInside } from './discover.ts';
 import { renameWithRetrySync } from '@ttylabs/sigil/config';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { digestOf, parseIntegrity, timedFetch } from '@ttylabs/sigil/extensions/install';
-import { cache } from '@ttylabs/sigil/paths';
+import { cache, isInside } from '@ttylabs/sigil/paths';
 import { isFreshStamp } from '@ttylabs/sigil/updates';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';

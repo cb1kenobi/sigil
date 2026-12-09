@@ -171,6 +171,32 @@ describe('an app skill', () => {
       expect(ran.stderr).toContain('"files" does not include skills/annotated-app');
     });
 
+    it('should warn for a destination whose first segment starts with two dots, which is inside the app', async () => {
+      const dir = copyApp({
+        dependencies: { '@ttylabs/sigil': '*' },
+        files: ['dist'],
+        name: 'annotated-app',
+        type: 'module',
+      });
+
+      const ran = await spawnNode(cli, dir, ['reference', '--skill', '--out', '..skills']);
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toContain('"files" does not include');
+    });
+
+    it('should warn for a skill written at the app root, naming SKILL.md', async () => {
+      const dir = copyApp({
+        dependencies: { '@ttylabs/sigil': '*' },
+        files: ['dist'],
+        name: 'annotated-app',
+        type: 'module',
+      });
+
+      const ran = await spawnNode(cli, dir, ['reference', '--skill', '--out', '.']);
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toContain('"files" does not include SKILL.md');
+    });
+
     it('should say nothing where files covers it, or where there is no files list', async () => {
       const covered = copyApp({
         dependencies: { '@ttylabs/sigil': '*' },
