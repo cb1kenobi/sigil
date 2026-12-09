@@ -224,6 +224,10 @@ rules, and they differ on purpose.
   something other than what was typed, anonymously, and answer `401` about it. There is no way to give
   a download a credential yet (registry auth and `.npmrc` are a follow-up with
   the same question), and a signed address does it in the query.
+  A control character or a space at either end is stripped too, as the parser does,
+  and one **inside** an https URL is refused with a message that echoes nothing: where
+  one sits, a parser may read a different authority than the text shows. A local
+  path that merely ends in `.tgz` is a path and is printed as one.
 - **A query string is used and never shown.** It is sent to `fetch` as typed,
   because that is how a signed release URL works, and everywhere the address is
   **printed or kept** it is `?…`: the install line, `list` and its `--json`, every

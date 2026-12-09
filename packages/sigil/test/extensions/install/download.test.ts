@@ -38,6 +38,11 @@ describe('redactUrl()', () => {
     expect(hasCredentials('https://\n\\user:pw@example.com/a')).toBe(true);
   });
 
+  it('should read the authority past a control character or a space at either end', () => {
+    expect(redactUrl('\u0000https://user:pw@example.com/a')).toBe('https://…@example.com/a');
+    expect(hasCredentials(' https://user:pw@example.com/a ')).toBe(true);
+  });
+
   it('should leave text that is not a URL alone but for what follows a ? or #', () => {
     expect(redactUrl('deploy@^1')).toBe('deploy@^1');
     expect(redactUrl('a?b')).toBe('a?…');

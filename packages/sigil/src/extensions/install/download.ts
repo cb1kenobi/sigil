@@ -67,7 +67,8 @@ export function redactUrl(url: string): string {
  * One definition of the authority for the two functions that ask, because they
  * have to agree: a spelling one calls userinfo and the other prints is a leak.
  * The parser **removes** ASCII tab, line feed and carriage return wherever they
- * are before it reads anything, so `https://\t/user:pw@host` is a URL with
+ * are before it reads anything, and so does it with a control character or a space
+ * at either end, so `https://\t/user:pw@host` is a URL with
  * userinfo, and so does this. The authority follows any run of slashes or
  * backslashes after the scheme and ends at the next one or a `?` or `#`.
  */
@@ -78,7 +79,7 @@ function split(url: string): {
   tail: string;
 } {
   const [, scheme = '', rest = ''] = /^([a-z][a-z0-9+.-]*:[/\\]*)?([^]*)$/i.exec(
-    url.replace(/[\t\n\r]/g, '')
+    url.replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, '').replace(/[\t\n\r]/g, '')
   )!;
   const end = rest.search(/[?#]/);
   const location = end === -1 ? rest : rest.slice(0, end);

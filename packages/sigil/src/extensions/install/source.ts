@@ -100,6 +100,14 @@ export function parseSource(
       );
     }
 
+    // a URL has no space or control character in it, and where one sits a parser
+    // may read a different authority than the text shows, so nothing is echoed
+    if (/[\p{Cc}\s]/u.test(text)) {
+      throw new CLIError(
+        'Refusing an https URL with a space or a control character in it: write it percent-encoded, with %20 for a space.'
+      );
+    }
+
     return { kind: 'url', url: text };
   }
 

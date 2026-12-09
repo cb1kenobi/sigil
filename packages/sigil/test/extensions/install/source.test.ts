@@ -107,7 +107,7 @@ describe('parseSource()', () => {
       'https://user:hunter2@example.com/ext.tgz',
       'https://hunter2@example.com/ext.tgz',
       'https://:hunter2@example.com/ext.tgz',
-      'https://@example.com/ext.tgz',
+      'https://@example.com/ext.tgz?sig=hunter2',
       'https://example.com@example.org/ext.tgz?x=hunter2',
       'https:////user:hunter2@example.com/ext.tgz',
       'HTTPS://user:hunter2@example.com/ext.tgz',
@@ -167,6 +167,47 @@ describe('parseSource()', () => {
       expect(message).not.toBe('');
       expect(message).not.toContain('hunter2');
     });
+
+    it.each([
+      '\u0000https://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      '\u0001https://user:hunter2@example.com/pkg',
+      '\u001fhttps://user:hunter2@example.com/pkg?sig=hunter2',
+    ])(
+      'should not echo a secret after a leading control character the URL parser strips: %j',
+      (text) => {
+        expect(new URL(text).password).toBe('hunter2');
+
+        let message = '';
+
+        try {
+          parseSource(text);
+        } catch (error) {
+          message = (error as Error).message;
+        }
+
+        expect(message).not.toContain('hunter2');
+      }
+    );
+
+    it.each([
+      'https:// /user:hunter2@example.com/ext.tgz',
+      'https://\u0000/user:hunter2@example.com/ext.tgz',
+      'https://example.com/a b?sig=hunter2',
+    ])(
+      'should refuse an https URL with a space or control character, echoing nothing: %j',
+      (text) => {
+        let message = '';
+
+        try {
+          parseSource(text);
+        } catch (error) {
+          message = (error as Error).message;
+        }
+
+        expect(message).toMatch(/space or a control character/);
+        expect(message).not.toContain('hunter2');
+      }
+    );
 
     it('should not echo a query or credentials in the refusal of another scheme', () => {
       const http = () => parseSource('http://user:hunter2@example.com/ext.tgz?sig=hunter2');
