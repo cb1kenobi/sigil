@@ -385,5 +385,44 @@ nothing is copied into `dist/`, where `import.meta.dirname` is `dist/chunks/`. S
 path that works from source is `was not found at .../dist/chunks/...` built, and nothing in
 the replay of a guide can see it, because the replay runs from source. The guide works its
 paths out with `resolve()` against the working directory and was built and run for real to
-say so. A warning from `check` and `build` for a relative path in `extensions` would need the
-build to read that map statically, as it reads `commands`: not a small change, and not made.
+say so.
+
+**SIG-1015 made the warning.** `sigil check`, `sigil build` and `sigil package` read the schema's
+`extensions` statically, in `packages/cli/src/build/schema-extensions.ts`, and warn about an
+entry -- a string, or the `path` of an object -- that is **unambiguously relative**: it starts
+with `./` or `../` (or `.\` and `..\`), or is exactly `.` or `..`. That is the one place the
+rule is written (`isRelativeExtensionPath()`), and it is deliberately narrower than what the
+loader resolves relative today.
+
+- **A bare word is left alone.** `'extensions/shout.mjs'` is a relative path under the loader's
+  current rule and a package name under SIG-999's, which is being written in parallel. A warning
+  that has to be right under both says nothing about the spelling they disagree on, and a
+  warning that told an author to fix a package name would be one nobody could act on.
+- **Never on a computed value.** A call, a name, a template with a substitution, a member -- and
+  an entry that a later spread may have replaced, which is what `{ shout: './x',
+  ...installedExtensions(dir) }` is -- are reported as computed and not warned about: writing one
+  is saying you meant it. The same goes for a schema that is not a literal, one wrapped in a call,
+  and a `const` schema named anywhere but its declaration and the default export
+  (`schema.extensions = ...` is a different answer).
+- **A warning, not an error**, because a tool that is run beside its extensions is right to use a
+  relative path, and nothing here knows how the app is deployed. It is a warning for every command
+  that inspects the app, `package` included -- a packaged binary resolves it against the working
+  directory just as badly.
+- **The reader is its own module**, and is what a build that bundles a literal extension asks (SIG-1012):
+  `readSchemaExtensions(app)` and `extensionsIn(parsed)` return, per entry, the `key`, whether it is
+  `literal`, its `value` (the string, or `{ path }`) and its position, and whether the map is
+  `complete` -- `false` when a spread or a computed key may add entries it cannot list. `undefined`
+  means no `extensions` or no readable schema; `{ complete: false, entries: [] }` means there is
+  one and it is not a literal map. `fieldOf()` is the one definition of what a literal says about a
+  key, shared with the update-check reader. Only the **schema's** map is read: a command's own
+  `extensions`, in a command module or an inline command, is not.
+- **The message names the alternatives**: `installedExtensions(dir)`, an absolute path, a path the
+  app computes, and bundling it, which the build does not do yet. An extension that is one of the
+  app's npm dependencies is `dirname(fileURLToPath(import.meta.resolve('@acme/greeter/package.json')))`,
+  which is the same path from source and built (the build leaves `import.meta.resolve()` alone); the
+  guide shows it, and `extension-warning.test.ts` builds it and runs both.
+- **Pinned by** `packages/cli/test/build/schema-extensions.test.ts` (the reader and the warning) and
+  `extension-warning.test.ts` (through `check` and `build`, with a build whose output really cannot
+  find the extension). Sabotaged by narrowing the pattern to `./` (five cases), taking the call out
+  of `inspect()` (two), dropping the "named anywhere else" guard (one), reading a spread-replaced
+  entry as literal (one), and calling a bare word relative (eleven).
