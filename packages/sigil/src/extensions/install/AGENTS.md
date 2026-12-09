@@ -38,7 +38,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
 - **A source is read in an order that is the whole rule.** `source.ts`:
   1. A drive letter or a UNC path, **before any URL is parsed** --
      `new URL('C:\\x')` is a good URL whose scheme is `c:`. Then anything
-     starting with `.`, `/` or `\`, `~` or `~/` (`~user` is refused here, before
+     starting with `.`, `/` or `\`, `~`, `~/` or `~\` (`~user` is refused here, before
      the `file:` and `.tgz` rules), and a `file:` URL, which goes through
      `fileURLToPath()` and nothing else: slicing the scheme off turns
      `file:///C:/x` into `/C:/x`. A plain path and a `file://` URL are both
@@ -296,8 +296,8 @@ now either read as npm reads it or refused with a message that says why.
   falling through to the npm name pattern, which allows a `~`, and would have
   asked the registry for a package called `~user`. The check is before the
   `file:` and `.tgz` rules, so `~user/ext.tgz` is refused too and is not a
-  relative path with a tilde in it. A directory with that name is `./~user`, and
-  the message says so. A package genuinely called `~something` cannot be installed
+  relative path with a tilde in it. A directory with that name is written `./~user`, and
+  the message says to write `./` before it (it names `./~name`, not the typed text). A package genuinely called `~something` cannot be installed
   by name, `npm:` or not (the prefix is taken off first and the check is on what
   is left); none is known and the alternative is a typo that installs the wrong
   thing.

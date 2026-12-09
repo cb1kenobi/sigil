@@ -10474,7 +10474,7 @@ await main({
 `installExtension(source, { dir, name?, integrity?, force? })` resolves to
 `{ mount, record, dir }`: what it is mounted as, what was written, and where the
 package is. A source is tried in this order: a drive letter or UNC path, then a
-path starting `.`, `/` or `\`, or `~` or `~/` (not `~user`, which is refused), a `file:` URL, or a name ending in
+path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
 `https://` URL, downloaded and extracted, redirects followed; and anything else
 is an npm package name with an optional `@version`, tag or range, which may

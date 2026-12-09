@@ -44,7 +44,7 @@ const NPM_PREFIX = /^npm:/i;
  * In order, and the first match decides:
  *
  * 1. **A path.** A drive letter or a UNC path (checked first, as above), or
- *    anything starting with `.`, `/` or `\`, or `~` or `~/`, or a `file:` URL, or a name
+ *    anything starting with `.`, `/` or `\`, or `~`, `~/` or `~\`, or a `file:` URL, or a name
  *    ending in `.tgz`. A directory is linked and a file extracted, which is
  *    asked of the disk later; this only says it is local.
  * 2. **An `https://` URL.** Plain `http://` is refused: what is verified is read
