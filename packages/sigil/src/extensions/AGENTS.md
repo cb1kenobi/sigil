@@ -1,0 +1,295 @@
+# `packages/sigil/src/extensions` — deliberate decisions
+
+These are the decisions about this directory. Claude Code loads this file when
+it works with files here; other agents should read it before changing anything
+in this area. The root [AGENTS.md](../../../../AGENTS.md) holds the rules that
+apply everywhere and still applies in full.
+
+## Deliberate decisions — do not "fix" these
+
+### Mounting another program as a command (SIG-992)
+
+`Schema.extensions` and `Command.extensions` are an object of programs to mount,
+each one a subcommand under its key. This directory is the mount path --
+`installedExtensions()`, the manifest reader and the spawn -- and is what
+`@ttylabs/sigil/extensions` publishes. It fetches nothing and unpacks nothing;
+installing is `extensions/install`, whose decisions are in its own file.
+
+- **What an extension is, is decided from what is on disk, and nothing is
+  imported to find out.** An app run from source calls `main()` at the top of its
+  entry, so importing it to ask would run it. In order: a directory whose
+  `package.json` has `"sigil": { "extension": "<module>" }` is kind `sigil`;
+  otherwise the manifest's `bin` is the program -- a string, the entry named for
+  the package with its scope off, or the only one, and **two with neither is an
+  error** since picking the first would pick by key order -- or the path is a
+  bare file. A `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` is kind `node`, and
+  a declaration file is not one (`moduleName()`'s rule, so a route and an
+  extension agree about what a module is). Anything else is kind `executable`.
+  A `.cmd` or `.bat` is refused, whatever the platform: Windows cannot start one
+  without a shell, and a shell reads the arguments again, which is the one thing
+  a verbatim pass-through must not allow. A dependency on `@ttylabs/sigil` is not
+  the signal, because a built sigil app has no dependencies.
+- **A bare word is not looked up.** `process.execPath` is a path and `node` is a
+  word, and the second is not searched for on `PATH`: where a program is is the
+  app's to say, and a mount that depended on whichever `node` came first would
+  be a different mount on every machine.
+- **The key is the name, always -- and that is the opposite of `commands` on
+  purpose.** `extensions` is a map and only a map: `Record<string,
+  ExtensionDeclaration>`, as cli-kit's was. A list has no meaning of its own here
+  -- it would need a name from somewhere, and a second spelling of one thing is
+  what this repository refuses -- so a list, or any other non-object, is refused
+  with `SIGIL_DECLARATION_TYPE`, the message naming the shape that is. In
+  `commands`, a key over a path to a package registers **the package's own name**
+  (the entry "A package names itself" in the root `AGENTS.md`): there the package
+  is part of the app and its name is the app's own. A mount is somebody else's
+  program, and its name in the host's command set is the host's to choose: a
+  package that renames itself, or a new version that does, must not move a command
+  of an app that did not change. So the key wins over the package's name, over a
+  loaded schema's `name` (the **program's** name, which `asCommand()` writes the
+  mount's name over), and over a file's. The declaration has no `name`: one is
+  refused rather than ignored, because ignoring it is a rename that silently does
+  nothing. The key is validated like a route's name -- taken literally, with no
+  name-string syntax, so `'deploy, d'` is refused rather than read as an alias --
+  and is `SIGIL_COMMAND_NAME_INVALID`, the app's own mistake and thrown. An
+  `installedExtensions()` directory a mount could not be called is skipped and
+  logged, since it is whatever happens to be installed. `alias` and `hidden` are
+  stripped from a loaded schema for the same reason: the mount's identity is the
+  host's declaration's, and a schema that says `default: true` would otherwise
+  make itself the host's default command.
+- **`desc` is the declaration's, else the schema's, else the manifest's.**
+  Before anything loads, help lists the manifest's `description` (or the
+  declaration's `desc`), which is why help costs no import. After the load the
+  module's own `desc` wins, which is the rule a hand-declared placeholder has
+  always followed -- **except** that a `desc` the host's entry gave is the host
+  describing its own mount and beats the schema's, which `asCommand()` does by
+  writing it into what the loader returns.
+- **Mounting reads a manifest and imports nothing.** A sigil extension becomes a
+  `load` placeholder, imported through `importModule()` when argv names it -- so
+  a test, or a host that said how modules are imported, is obeyed, and the URL is
+  `pathToFileURL()`'s, which is what a Windows drive letter needs. The module's
+  `default` (else `schema`) may be an object, a function (async or not) or a
+  promise of one, which is everything the generated entry of a built app accepts.
+  A Node program or an executable becomes a `passthrough` command (SIG-991) whose
+  `run()` spawns it, through a dynamic import of `spawn.ts` so that
+  `node:child_process` is not on the main entry's graph.
+- **Where `extensions` is read is `initCommand()`, beside `commands`.** So
+  `parse()`, the completion command line and `commandSurface()` all honor it
+  without knowing about it, and a mounted extension's own `extensions` mount
+  under it. They are registered after the app's own commands, in the order the
+  object lists its keys. There is **no public `extension()`**: `extensions` is the one
+  way to mount, and a declaration placed in `commands` by hand would be a second
+  spelling of the same thing without the collision rule, the skip record or the
+  cycle guard. `mountExtension()` is the internal function the mount uses.
+- **What is thrown and what is skipped.** A declaration that is not one -- a list
+  for the map, a value that is not a path, an object with no `path` or with a
+  `name`, a key no route could be called -- is the app's own mistake and is
+  thrown (`SIGIL_DECLARATION_TYPE`, `SIGIL_COMMAND_NAME_INVALID`). A path that
+  cannot be mounted is _recorded_ -- see "A broken or colliding extension never
+  breaks the app".
+- **The base directory is a seam in `loadCommand()`, and it is the schema's own
+  `baseDir`.** A `load` placeholder has no `entryFile`, so a relative `commands`
+  in what it loaded resolved from the working directory -- which for an installed
+  CLI is wherever the user stood. A loaded declaration that is a schema carries
+  `baseDir` the way a schema does ("the directory this schema's relative paths
+  resolve against"), and `fetchModule()` reads it for a `load` and **only** for a
+  `load`: a module read from a `path` has a file to be relative to and keeps it.
+  The extension's loader fills it in as `schema.baseDir ?? dirname(<module>)`,
+  because the file it imported is one only the loader knows.
+- **A runtime cycle is refused where it is mounted, not where it is walked.** A
+  link or a hand-written `extensions` can make `a` mount `b` mount `a`, and every
+  walk -- help, completion, a surface -- would follow it for ever: each load builds
+  new placeholders, so the walks' existing `seen` sets, which are keyed on the
+  placeholder, never see one twice. The extensions a mount is inside are carried
+  as real paths on the declaration its loader returns (`MOUNT_CHAIN`), and
+  `mountExtension()` refuses one already in it. One check at the one place a mount
+  is made bounds every walk at once, and a symlink to a directory is the same
+  entry as the directory because the chain is `realpath()`s. A subcommand of a
+  mounted schema is a declaration of its own and carries nothing, so the chain
+  travels in an `AsyncLocalStorage` (`mountChains`): `initCommand()` runs the build
+  of a declaration that carries one inside it, a command keeps the chain it was
+  built under as `Internal.mountChain`, and `loadCommand()` runs the whole of a load
+  under it again -- the routes of a directory included, which are read there -- which
+  is what makes a `sub: { extensions: { nest: '.' } }` in the extension, or a
+  `commands/sub.mjs` that mounts its parent, a refusal and not a walk that never
+  ends.
+- **A command from an extension is marked, `cmd[Internal].extension`.** Set from a
+  `MOUNTED` symbol on the declaration `mountExtension()` returns, which `initCommand()`
+  reads into the command -- scoped formats, the surface skip and a failing load that is
+  a message all follow the marker. Copied to the loaded command by `loadCommand()` (as
+  `label` is, since the module cannot say what mounted it), and read by three things: the
+  surface skip, the scoped `formats`, and a help screen or `extensions list` that
+  wants to say what a command is.
+- **`extensions` beside a `path` is mounted once, by the placeholder.** The
+  placeholder's `extensions` is not carried across the merge (like `path` and `load`):
+  its paths are relative to the file that declared it, and the mounts are already in
+  its registry, and so is its record of what it skipped, which is carried too. Carried
+  instead is the registry's mounted commands, put _before_ a
+  module's own `commands` so a module's command that shares a spelling keeps it.
+- **A packaged binary cannot mount a sigil extension.** There is no module loader
+  for a file outside the binary, so the `load` of a `sigil` extension asks
+  `compiledHost()` and throws an `ExtensionError` that says so, when argv names it.
+  It is still listed in help. A `node` or `executable` extension works there, with
+  `which('node')` for the interpreter.
+- **An installed record's `desc` is the declaration's.** `installedExtensions()`
+  hands back the text its installer cached from the manifest as `desc`, which is the
+  host describing its own mount and so beats the schema's. The manifest is the
+  fallback only for a declaration that gave none.
+
+### Two copies of the runtime
+
+An extension is built against a copy of `@ttylabs/sigil` of its own, so a host
+and its extension have two. A command declaration is a plain object, so the
+host's own `initCommand()` builds the extension's tree and the host's `Internal`
+never crosses over. What does is the process: one terminal, one `--quiet`, one
+`process.exitCode`.
+
+- **Quiet is a slot, not a variable.** `style/output.ts` kept `let requested` and
+  `let wrote` per copy, so the host's `--quiet` reached a spinner the host drew and
+  not one the extension did -- a flag that parses and does nothing. Both now live in
+  one object under `Symbol.for('@ttylabs/sigil.quiet')` on `globalThis`, the way
+  `CLIError`'s brand and the run-output slot are shared, and the first copy to load
+  makes it. Two fields in one object rather than the value alone, so a copy built
+  before a field was added reads what it knows. Both copies write and both read:
+  tested by loading a second copy under `vi.resetModules()`, which is how
+  `error-handler.test.ts` proves the brand.
+- **A registry refuses what another copy built, with a code.** `Internal` is
+  `Symbol('sigil.internal')` -- described, because a description is the only thing
+  two copies of a symbol share -- and `foreignInternal()` asks whether an object
+  holds a symbol of that description that is not ours. A hook of an extension that
+  calls _its own_ copy's `initCommand()` or `initOption()` and adds the result to
+  the host's registry hands over an object whose state is under a key this copy
+  cannot read: a command died on `Cannot read properties of undefined (reading
+  'aliases')`, and an option was taken for a declaration and rebuilt without a word,
+  both of which say nothing of why. `SIGIL_FOREIGN_INTERNAL` says it and says what
+  to do: **an extension adds an option by declaration**, `options.add(decl)`, and
+  leaves building to the app that mounted it. A command has no such way in: the
+  registry takes an initialized command and the only `initCommand()` an extension
+  has is its own copy's, so a command of an extension is declared on its schema's
+  `commands` and the host builds it -- the message says that, rather than naming a
+  call that does not exist. "Lacks the host's `Internal`" would be wrong as the test: a plain declaration
+  lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
+  `add()` and `replace()` and `OptionRegistry.add()`; an argument is a plain list
+  and has no registry to ask.
+- **The extension's strings stay English in v1.** Its `__` is its own copy's and
+  has no catalog, and the host's catalog keys the host's sentences. Nothing here
+  translates a string an extension wrote, and an extension that wants a language
+  has to bring it, which is what `locales` on its own schema would have done and is
+  ignored (below).
+- **Everything else the copies share already did.** A `CLIError` is read off a
+  `Symbol.for()` brand, so one an extension throws is a report and not a crash in the
+  host; `main()`'s output guard and the run-output slot are `Symbol.for()` keys.
+
+### Schema-only properties
+
+A schema mounted as a command is a root program's declaration being used as
+somebody's subcommand, and some of what it says is the root's alone. **Nothing is
+refused**: a working app must not become unmountable for carrying a `version`.
+
+- **Carried:** `run`, `args`, `options`, `commands`, `extensions`, `desc`, the
+  annotations (`readOnly`, `destructive`, `idempotent`), the command hooks
+  (`afterRun`, `beforeError`, `subcommandLoaded`, and `help`, `init` and `parse`),
+  `baseDir`, and `formats` -- scoped, below.
+- **Dropped, and documented:** `settings`, `version`, `updateCheck`,
+  `topicSeparator`, `defaultLocale`, `locales`, and the `quiet`, `completion` and
+  `schema` booleans; `help` **when it is a boolean** (a command's own `help` is a
+  renderer or a string, and is kept); `beforeParse` and `afterParse`, which fire
+  from the schema of the run and so are the host's alone. `alias`, `hidden` and
+  `default` go too, for the reason the name entry gives.
+- **Dropped rather than left on the command.** `Command` has an index signature, so
+  a `version` left in place would be harmless to the types -- and several of these
+  are read off _any_ command a reader holds: `help` is a renderer there, `default`
+  marks the default among siblings. Taking them off is what makes "ignored" true of
+  every reader and not only the ones that were checked. Each has a test.
+- **`formats` is scoped to the subtree, not registered for the process.**
+  `outputFormats(schema, chain)` is the one function that answers which formats
+  exist: the host's, then the **nearest mounted extension's on the context chain**
+  laid over them. `detectFormat()`, `assertDeclared()` (which asks it from the
+  declaring command's own chain, so an extension's command may name a format its
+  extension brought), `main()` and the error renderer all call it with
+  `state.contexts`. A process-wide registry would be one two extensions could not
+  both have a `yaml` in, and would offer an extension's serializer to the host's own
+  commands. The extension's `yaml` wins its name **under the extension only**.
+
+### A broken or colliding extension never breaks the app
+
+An extension is whatever happens to be installed, so it is the part of the tree
+the app does not control. The rule is that it can only ever be _absent_.
+
+- **The app's own commands win a name, and so does the first extension.** Every
+  spelling is asked -- the name and each alias -- because a later registration wins
+  a shared one and the app's commands, and the extension before it, must not lose
+  theirs. Extensions register in the order the object lists its keys -- the order they were
+  written, except that an integer-like key is always listed first, which is the language's
+  rule and not ours -- and that is not the order a directory happens to be read in.
+- **`help`, `completion` and `schema` are refused as names.** The parser adds them
+  to every root _after_ the tree is built and an app that declares one keeps it, so
+  an extension called `completion` would have been the app's `completion`. They are
+  refused at every level rather than only the root, because `initCommand()` does not
+  know which it is building and a rule that depends on that is one nobody can state.
+- **Skipped where the tree is built, and recorded.** Unreadable, colliding,
+  reserved, or mounting something it is inside: `initCommand()` leaves it out, logs
+  it under `DEBUG=sigil:extensions`, and keeps `{ name, path, reason }` -- the name is
+  the key it was declared under -- on the
+  command it was declared by, `cmd[Internal].skippedExtensions`. **`skippedExtensions(state)`**
+  from `@ttylabs/sigil/extensions` is the reader -- the outermost command's first --
+  and it is what `extensions list` asks, so the person who installed one is told
+  why it is not there. The namespace is `sigil:extensions`, and one is also logged
+  by `installedExtensions()` for a record it could not read.
+- **One that fails when argv names it throws a `CLIError` naming it.** The loader
+  turns every failure -- an import that throws, a function that throws, a module with
+  no schema -- into an `ExtensionError` (a `CLIError`, code `extension-unusable`,
+  the cause kept), and `fetchModule()` lets a `CLIError` through **for an extension
+  only**: wrapped in the usual `SIGIL_COMMAND_MODULE_UNUSABLE` it would be a crash
+  with a stack, and this runs because a person typed the name. A failed load is not
+  recorded as done, so the next run tries again. Help never imports it, so a broken
+  extension is listed and the host's `--help` works.
+- **A reference does not record what is installed.** `commandSurface()` skips a
+  mounted command by default, before importing it, so a committed reference or a
+  `--check` snapshot is the same on every machine; `{ extensions: true }` takes
+  them in. The `schema` command asks without it, so the JSON Schema an agent reads
+  is the app's own tools.
+- **Not done, and recorded.** The shell completion script walks the tree with
+  `loadCommand()` and so imports every sigil extension when it is printed and bakes
+  what it found; a broken one there throws where an ordinary command's module
+  would. Left alone because nothing asked for the completion script to skip them and
+  it is arguably right that it lists what is installed, but it is the one walk where
+  "never breaks the host" is not yet true.
+
+### Spawning: the terminal, the arguments and the exit are the child's
+
+`spawn.ts` runs a `node` or `executable` extension. The kinds are `passthrough`
+commands, so the parser has read none of what follows the name and the child is
+handed `state.passthrough`.
+
+- **`stdio: 'inherit'`, and no shell.** The child sees a TTY, reads the keyboard
+  and writes binary unchanged; cli-kit piped its output through `toString()`, which
+  cost the child its TTY and broke binary output. The arguments are an array handed
+  to `spawn()`, so `$HOME` and `*` arrive as typed, and `--help` is the child's to
+  answer.
+- **Ctrl-C is the child's, the other two are forwarded.** The terminal sends SIGINT
+  to the whole foreground group, so both ends get it: the parent holds a **no-op**
+  listener while the child runs -- with none the default action ends it, which is
+  the one thing it must not do -- and SIGTERM and SIGHUP, which go to the parent
+  alone, are forwarded. All three come off whichever way the child ends.
+- **The exit is the child's.** A code becomes `process.exitCode`, so `main()`
+  finishes -- hooks, the update notice -- and the process ends the way any command's
+  does. A child a signal killed is mirrored: `process.exitCode` is set to `128 + n`
+  first, then the parent re-raises the signal on itself, so a shell watching it sees
+  what it would have from the child. The fallback is for where the re-raise cannot
+  kill: a listener somebody else holds. On Windows there is no re-raise at all, since
+  `process.kill()` ends the process whatever listeners it has and `main()` would
+  never finish -- the exit code is the whole answer there. Proved from a spawned process in
+  `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
+  test runner that died.
+- **The interpreter is `process.execPath`, unless this is a packaged binary.**
+  Inside one `process.execPath` is the app itself, so starting it would run the app
+  again -- `compiledHost()` is the question, shared with the update check rather
+  than copied, and the answer there is `which('node')`. No `node` is an
+  `ExtensionError` that says so.
+- **An extensionless `bin` is an `executable`, and that is Windows' problem.** A
+  `bin` of `./bin/cli` with a `#!/usr/bin/env node` line is the commonest shape on
+  npm and spawns directly on POSIX; Windows cannot start it. It fails when run,
+  with the system's own message. Reading the shebang to call it `node` was left
+  out: it is a guess about a file, and the way out is a `.js` or `.mjs` bin.
+- **A spawn that fails is a `CLIError` naming the extension.** `ENOENT` and
+  `EACCES` arrive as an `error` event, and the message carries the system's own.

@@ -238,9 +238,9 @@ export default 'build'; // refused
 
 A command name or alias was empty, malformed or one a route cannot have.
 
-A command's name and aliases are words typed at a prompt. This is raised for an empty name, for a name string that holds no name, for an alias that holds whitespace, a `,` or a leading `!` or `@`, or is empty, and for a route whose file, directory or package name would be read as one of those: a route is named exactly as the file system names it, with none of a name string's syntax.
+A command's name and aliases are words typed at a prompt. This is raised for an empty name, for a name string that holds no name, for an alias that holds whitespace, a `,` or a leading `!` or `@`, or is empty, and for a route whose file, directory or package name would be read as one of those: a route is named exactly as the file system names it, with none of a name string's syntax. The key an extension is declared under, and each alias in its declaration, is held to the same rule, and for the same reason.
 
-**Fix.** Rename the file or directory, or declare the command with a `name`. To alias or hide a route, use `commands.json` rather than the file name.
+**Fix.** Rename the file or directory, or declare the command with a `name`. For an extension, change the key it is declared under, which is the name it is mounted as. To alias or hide a route, use `commands.json` rather than the file name.
 
 ```js
 commands: { 'build, b': './build.js' } // fine: a name string
@@ -346,6 +346,23 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 
 ```js
 { format: '--mode <m>', choices: ['fast', 'safe'], default: 'quick' } // refused
+```
+
+## SIGIL_FOREIGN_INTERNAL
+
+An object built by another copy of sigil was handed to this one.
+
+An extension is built against a copy of `@ttylabs/sigil` of its own, and an app that mounts it runs its own. A command or an option is built by one copy and read by the same one, and the state it carries is kept under a key that is different in each. It is raised when a command or an option that the extension's copy built reaches the app's registry: typically a hook of the extension that called its own `initCommand()` or `initOption()` and added the result.
+
+**Fix.** Hand the registry the declaration, and let the app build it. A command is not added by a hook at all: declare it in the extension's schema under `commands`, and the app that mounted the extension builds it.
+
+```js
+hooks: {
+  init: async ({ options }) => {
+    await options.add(await initOption({ format: '--region <r>' })); // refused: built by this copy
+    await options.add({ format: '--region <r>' }); // fine: the app builds it
+  },
+}
 ```
 
 ## SIGIL_HELP_HOOK_RECURSION

@@ -74,7 +74,7 @@
  */
 
 import { __ } from './i18n/index.js';
-import type { OutputFormat, Schema } from './types.js';
+import { Internal, type InternalCommand, type OutputFormat, type Schema } from './types.js';
 import { isArrayIndex } from './util/array-index.js';
 import { diagnostic } from './util/diagnostic.js';
 import { escapeControls } from './util/escape-controls.js';
@@ -412,15 +412,54 @@ function json(value: unknown): string {
  * about a spelling an app has claimed, said about a name.
  *
  * @param schema - The schema, for `formats`.
+ * @param chain - The commands of the run, innermost first, when there are any: the nearest
+ *   mounted extension's `formats` are laid over the schema's.
  * @returns The registry, keyed by the name argv types.
  * @throws If `formats` is not an object of names and functions.
  */
-export function outputFormats(schema: Schema | undefined): Map<string, OutputFormat> {
+export function outputFormats(
+  schema: Schema | undefined,
+  chain: readonly InternalCommand[] = []
+): Map<string, OutputFormat> {
   const formats = new Map<string, OutputFormat>([['json', json]]);
-  const declared = schema?.formats;
 
+  addFormats(formats, schema?.formats, {
+    format: 'schema format',
+    formats: 'schema formats',
+  });
+
+  // scoped to a subtree rather than registered for the process: a mounted extension's
+  // serializers are for the commands under it, and a registry every extension wrote to
+  // would be one two of them could not both have a `yaml` in. The nearest mount on the
+  // chain is the one asked, and it is laid over the app's -- so the extension's own
+  // `yaml` is what its commands present, and the app's is what everything else does
+  const mounted = chain.find((cmd) => cmd[Internal].extension !== undefined);
+  if (mounted) {
+    const whose = `of the "${escapeControls(mounted.name)}" extension`;
+    addFormats(formats, mounted.formats, {
+      format: `format ${whose}`,
+      formats: `formats ${whose}`,
+    });
+  }
+
+  return formats;
+}
+
+/**
+ * Validates one declaration of formats and lays it over the registry.
+ *
+ * @param formats - The registry, written to.
+ * @param declared - What was declared, or `undefined` for nothing.
+ * @param label - How its messages name it, singular and plural.
+ * @throws If `declared` is not an object of names and functions.
+ */
+function addFormats(
+  formats: Map<string, OutputFormat>,
+  declared: unknown,
+  label: { format: string; formats: string }
+): void {
   if (declared === undefined) {
-    return formats;
+    return;
   }
 
   // a **record** rather than merely an object, which is three refusals rather
@@ -435,7 +474,7 @@ export function outputFormats(schema: Schema | undefined): Map<string, OutputFor
     throw diagnostic(
       TypeError,
       'SIGIL_OUTPUT_FORMAT_INVALID',
-      'Expected schema formats to be an object of names and functions, written as an object literal'
+      `Expected ${label.formats} to be an object of names and functions, written as an object literal`
     );
   }
 
@@ -447,7 +486,7 @@ export function outputFormats(schema: Schema | undefined): Map<string, OutputFor
       throw diagnostic(
         TypeError,
         'SIGIL_OUTPUT_FORMAT_INVALID',
-        'Expected every schema format to have a name: the empty string is not one a user can type'
+        `Expected every ${label.format} to have a name: the empty string is not one a user can type`
       );
     }
 
@@ -461,7 +500,7 @@ export function outputFormats(schema: Schema | undefined): Map<string, OutputFor
       throw diagnostic(
         TypeError,
         'SIGIL_OUTPUT_FORMAT_INVALID',
-        `Expected the schema format named ${escapeControls(JSON.stringify(name))} to have no control or format character in its name`
+        `Expected the ${label.format} named ${escapeControls(JSON.stringify(name))} to have no control or format character in its name`
       );
     }
 
@@ -469,14 +508,12 @@ export function outputFormats(schema: Schema | undefined): Map<string, OutputFor
       throw diagnostic(
         TypeError,
         'SIGIL_OUTPUT_FORMAT_INVALID',
-        `Expected the "${name}" schema format to be a function`
+        `Expected the "${name}" ${label.format} to be a function`
       );
     }
 
-    formats.set(name, serialize);
+    formats.set(name, serialize as OutputFormat);
   }
-
-  return formats;
 }
 
 /**
@@ -498,15 +535,17 @@ export function outputFormats(schema: Schema | undefined): Map<string, OutputFor
  * @param name - The name argv selected.
  * @param accepts - What the command accepts: `true` for every registered
  *   format, or the names it declared.
+ * @param chain - The commands of the run, innermost first, for the scoped registry.
  * @returns The serializer.
  * @throws If the name is not a format this command can present.
  */
 export function formatFor(
   schema: Schema | undefined,
   name: string,
-  accepts: true | readonly string[] = true
+  accepts: true | readonly string[] = true,
+  chain: readonly InternalCommand[] = []
 ): OutputFormat {
-  const formats = outputFormats(schema);
+  const formats = outputFormats(schema, chain);
   const available =
     accepts === true ? [...formats.keys()] : accepts.filter((it) => formats.has(it));
   const serialize = available.includes(name) ? formats.get(name) : undefined;

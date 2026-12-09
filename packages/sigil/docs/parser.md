@@ -172,24 +172,25 @@ declaring both throws.
 
 ### Command properties
 
-| Property      | Type                     | Notes                                                          |
-| ------------- | ------------------------ | -------------------------------------------------------------- |
-| `alias`       | `string \| string[]`     | Additional names, left out of help                             |
-| `args`        | `(string \| Argument)[]` | Positional arguments                                           |
-| `commands`    | `object \| string`       | Subcommands, or a path to load them from                       |
-| `default`     | `boolean`                | Runs when argv named no command — see below                    |
-| `desc`        | `string`                 | Description for help                                           |
-| `destructive` | `boolean`                | It may delete or overwrite something — see below               |
-| `format`      | `boolean \| string[]`    | Output formats this command presents — see below               |
-| `hidden`      | `boolean`                | Omit from help; a `!` name prefix sets it too                  |
-| `hooks`       | `object`                 | `init`, `parse`, `help`, `afterRun`, `beforeError` — see below |
-| `idempotent`  | `boolean`                | Running it again changes nothing more — see below              |
-| `load`        | `() => Promise<unknown>` | The module as a function, for a bundled app                    |
-| `options`     | `object`                 | Options scoped to this command and its children                |
-| `passthrough` | `boolean`                | Claims every token after its name — see below                  |
-| `path`        | `string`                 | A module to load the command from                              |
-| `readOnly`    | `boolean`                | It changes nothing — see below                                 |
-| `run`         | `(state) => unknown`     | Handler invoked by `main()` when this command wins             |
+| Property      | Type                               | Notes                                                          |
+| ------------- | ---------------------------------- | -------------------------------------------------------------- |
+| `alias`       | `string \| string[]`               | Additional names, left out of help                             |
+| `args`        | `(string \| Argument)[]`           | Positional arguments                                           |
+| `commands`    | `object \| string`                 | Subcommands, or a path to load them from                       |
+| `default`     | `boolean`                          | Runs when argv named no command — see below                    |
+| `desc`        | `string`                           | Description for help                                           |
+| `destructive` | `boolean`                          | It may delete or overwrite something — see below               |
+| `extensions`  | `Record<string, string \| object>` | Programs to mount, keyed by name — see below                   |
+| `format`      | `boolean \| string[]`              | Output formats this command presents — see below               |
+| `hidden`      | `boolean`                          | Omit from help; a `!` name prefix sets it too                  |
+| `hooks`       | `object`                           | `init`, `parse`, `help`, `afterRun`, `beforeError` — see below |
+| `idempotent`  | `boolean`                          | Running it again changes nothing more — see below              |
+| `load`        | `() => Promise<unknown>`           | The module as a function, for a bundled app                    |
+| `options`     | `object`                           | Options scoped to this command and its children                |
+| `passthrough` | `boolean`                          | Claims every token after its name — see below                  |
+| `path`        | `string`                           | A module to load the command from                              |
+| `readOnly`    | `boolean`                          | It changes nothing — see below                                 |
+| `run`         | `(state) => unknown`               | Handler invoked by `main()` when this command wins             |
 
 `readOnly`, `destructive` and `idempotent` are annotations: what running the
 command does, as its author says, for an agent or a person deciding whether to
@@ -364,6 +365,21 @@ It contradicts `args`, `options`, `commands` and `format` -- there is nothing
 left of the app's to declare them for -- so declaring one beside it throws
 `SIGIL_CONTRADICTORY_DECLARATION` where the schema is built, and for a lazily
 loaded command, when the module loads. Completion stops at the name too.
+
+### Mounting another program
+
+`extensions` on the schema or on a command is an object, keyed by the name each
+program is mounted under, that mounts programs as subcommands: a directory whose `package.json` says `"sigil": { "extension": "./x.js" }` runs
+in this process, a script runs as `node <file>`, anything else runs as itself,
+and the last two are `passthrough` commands that own the terminal and whose exit
+is the app's. The kind is read from disk and nothing is imported to decide it.
+The README has the whole of it under
+[Mounting another program as a command](../README.md#mounting-another-program-as-a-command).
+The key is always the name, where a key over a package in `commands` registers
+the package's own; a list is refused. What an installer wrote is spread in:
+`extensions: { ...installedExtensions(dir), greeter: './greeter' }`. A name the
+app already has is skipped, never overwritten, and a broken extension fails
+only the run that names it.
 
 ### The default command
 

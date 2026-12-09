@@ -52,6 +52,7 @@ export const DIAGNOSTICS = {
   SIGIL_DEFAULT_COMMAND_CONFLICT: 'Two sibling commands were both the default.',
   SIGIL_DEFAULT_COMMAND_CYCLE: 'Default commands led back to themselves.',
   SIGIL_DEFAULT_INVALID: 'A default was a value its own declaration refuses.',
+  SIGIL_FOREIGN_INTERNAL: 'An object built by another copy of sigil was handed to this one.',
   SIGIL_HELP_HOOK_RECURSION: 'A help hook asked for the help it was contributing to.',
   SIGIL_OPTION_FORMAT_INVALID: "An option's format, name or alias was malformed.",
   SIGIL_OPTION_SPELLING_TAKEN: 'Two options in one command declared the same spelling.',

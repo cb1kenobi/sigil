@@ -396,7 +396,7 @@ export function detectFormat(state: ParseState): void {
     // point is that the *same* function `main()` gets the serializer from is
     // what judged the name, so a parse that accepted a name cannot meet a
     // `main()` that has nothing to serialize it with
-    formatFor(state.schema, selected, governs);
+    formatFor(state.schema, selected, governs, state.contexts);
     state.format = selected;
   }
 }
@@ -425,7 +425,9 @@ function assertDeclared(
   // throws two different things: a name this command cannot present, and a
   // `schema.formats` that is not an object of functions. Catching would report
   // the second as the first, which is a message pointing at the wrong mistake
-  const formats = outputFormats(state.schema);
+  // asked in the scope the declaring command sits in, so a command of a mounted extension
+  // may name a format the extension brought
+  const formats = outputFormats(state.schema, state.contexts.slice(state.contexts.indexOf(cmd)));
 
   for (const name of accepts) {
     if (!formats.has(name)) {

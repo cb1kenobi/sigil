@@ -50,7 +50,10 @@ the entry it belongs to.
   available. It was the toolchain's own bin that did this, which is the same
   bug `--version` had: a built CLI printed nothing where the source printed
   help. Three things have to be true, and each of them is a test that said so.
-  The app declared `commands`, because a schema that declares none is one being
+  The app declared `commands` -- or `extensions`, which mount commands and are
+  all a host of mounts declares, so a bare `host deploy` over a mounted app of
+  nothing but subcommands printed nothing until this counted them -- because a
+  schema that declares neither is one being
   used as a parser and a help screen is not what that caller asked for -- and
   the `help` command added to every schema means the _registry_ is never empty,
   so the declaration is what has to be asked about. `help` is not `false`, since

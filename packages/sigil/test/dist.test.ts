@@ -1332,6 +1332,10 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/typewriter': [416, 212_588],
   element: [229, 117_143],
   'error-handler': [21, 10_554],
+  // SIG-992: the mount path, 24,248 B over twelve modules -- the manifest reader, the route
+  // name rules it shares with `routes.ts`, and the installed-record reader. The spawn is a
+  // chunk of its own that nothing here imports statically
+  extensions: [52, 26_146],
   help: [344, 175_816],
   i18n: [10, 5_094],
   // 9,446 B at 305 keys when SIG-328 set a ceiling of 18 KiB, 18,518 B at 480
