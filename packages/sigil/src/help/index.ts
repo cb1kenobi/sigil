@@ -182,7 +182,11 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
       }
     }
   }
-  const inherited = withoutTwins(shown(reachable));
+  // none for a command that claims the rest of argv: everything after its name is
+  // handed to it untouched (SIG-991), so no option of a command above it can be
+  // given there, and listing one -- or promising `[options]` in the usage line --
+  // would offer what the parser will not read. Completion makes the same call
+  const inherited = cmd.passthrough === true ? [] : withoutTwins(shown(reachable));
   const args = internal.args;
   // the names help may print, less the one the usage line already names -- and
   // a name that is nothing but an alias, `'@b'`, is that one. Asked of the

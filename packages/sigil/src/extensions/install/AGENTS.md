@@ -38,7 +38,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
 - **A source is read in an order that is the whole rule.** `source.ts`:
   1. A drive letter or a UNC path, **before any URL is parsed** --
      `new URL('C:\\x')` is a good URL whose scheme is `c:`. Then anything
-     starting with `.`, `/`, `\` or `~`, and a `file:` URL, which goes through
+     starting with `.`, `/` or `\`, `~`, `~/` or `~\` (`~user` is refused here, before
+     the `file:` and `.tgz` rules), and a `file:` URL, which goes through
      `fileURLToPath()` and nothing else: slicing the scheme off turns
      `file:///C:/x` into `/C:/x`. A plain path and a `file://` URL are both
      accepted for everything local, because both were asked for.
@@ -46,8 +47,10 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
      is read over the same channel as the download.
   3. A name ending in `.tgz` that has no scheme -- a file.
   4. Anything with a scheme left (`git+https://`, `github:u/r`, `ssh://`) is
-     refused as a git source, which is a follow-up (SIG-996).
-  5. Otherwise an npm name, with an optional `@version`, tag or range.
+     refused as a git source, which is a follow-up (SIG-996). `npm:` is not a
+     git source and is read below (SIG-1006).
+  5. Otherwise an npm name, with an optional `@version`, tag or range. `~user`
+     is refused first (SIG-1006, below).
 
   Bare `foo` is therefore always an npm name and never a relative directory:
   `./foo` is how a directory is named, which is npm's own rule. The Windows
@@ -77,7 +80,13 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   ending in a dot or a space). The last two are refused **on every platform**:
   an extension installed on a Mac and copied to a PC is the same extension.
   `isInside()` is asked again of every path written, which is the claim about
-  where a write lands rather than about what a path can say.
+  where a write lands rather than about what a path can say. It is the one in
+  `@ttylabs/sigil/paths` that `sigil build` asks too (SIG-1008), which is
+  strict -- the directory is not inside itself, so extraction no longer adds
+  `target === into` -- and which reads `..foo` as a child where the installer's
+  own copy took it for a climb. `link()` is the one caller that wants the mount
+  directory counted as well, since it is swept as a whole, and it says so with
+  a `relative()` of its own beside the call.
 
   What it reads: the ustar name and prefix, the pax `path` and `size` for the
   entry that follows, and GNU's long-name record. A pax **global** header is
@@ -176,7 +185,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `packumentURL()` beside `distTagsURL()` in `updates/registry.ts`, which encodes
   a scoped name's `/` the same way. A spec is tried as empty (the `latest` tag),
   an exact version the package has, a dist-tag, then a range. `range.ts` reads
-  `^`, `~`, `x`, `*`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
+  `^`, `~`, `x`, `*`, a leading `v`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
   range, with npm's pre-release rule (only where the range wrote one on the same
   `major.minor.patch`) and the update check's `isNewer()` for ordering. Anything
   else is "no version matches", not a guess. The registry is `registry.npmjs.org`:
@@ -337,3 +346,44 @@ about; where it is, is the app's.
 - **`options: {}` on `uninstall` is not decoration.** A command declared with
   `command()` and no `options` infers its `argv` wide, so `argv.mount` is
   `unknown`; spelling the empty options out is what narrows it.
+
+### What a spec may say, and the four forms that were read wrongly (SIG-1006)
+
+`range.ts` is a written-down subset of semver and `source.ts` decides what is a
+package at all. The SIG-993 review found four inputs they got wrong, and each is
+now either read as npm reads it or refused with a message that says why.
+
+- **`>*` and `<*` match nothing, and `>=*`, `<=*`, `^*`, `~*` match everything.**
+  `>*` was an empty comparator list, which is "anything", so a bound that says
+  "past every version" installed the newest one. npm reads both as `<0.0.0-0`;
+  here they are `<0.0.0-0`, the lowest version there is, which no listed version
+  satisfies -- not `<0.0.0`, which a `0.0.0-alpha` meets once another term of
+  the same set writes a pre-release on `0.0.0`. The
+  install then says "No version ... matches", which is the answer.
+- **A `v` prefix is read, as npm reads it, and the comment saying otherwise was the
+  bug.** `v1.2.3` is `1.2.3`, and so are `=v1.2.3`, `^v1.2.3` and `>=v1.2`:
+  `PARTIAL` always accepted the `v` and `maxSatisfying()` always honoured it.
+  Refusing it would have made it stricter than npm for no gain, and a tag called
+  `v2` is still a tag, since a tag is tried before a range. `isExactVersion()`
+  stays strict (`v1.2.3` is not a version a registry lists), so it goes through
+  the range path and picks the same `1.2.3`.
+- **`~user` is refused, with a message, rather than read as a package.** `~` and
+  `~/x` are the home directory and `~user` is a shell's way to somebody else's,
+  which `expand()` does not look up (see "Paths" in the root file). It was
+  falling through to the npm name pattern, which allows a `~`, and would have
+  asked the registry for a package called `~user`. The check is before the
+  `file:` and `.tgz` rules, so `~user/ext.tgz` is refused too and is not a
+  relative path with a tilde in it. A directory with that name is written `./~user`, and
+  the message says to write `./` before it (it names `./~name`, not the typed text). A package genuinely called `~something` cannot be installed
+  by name, `npm:` or not (the prefix is taken off first and the check is on what
+  is left); none is known and the alternative is a typo that installs the wrong
+  thing.
+- **`npm:foo@1` is `foo@1`; `alias@npm:foo@1` is refused.** The prefix was caught by
+  the scheme rule and reported as an unsupported git source. A leading `npm:` is
+  now taken off, which is what npm does for an argument with no alias, and the
+  record's `spec` holds the text **without** it (`foo@1`), so `list` shows what
+  was resolved. A spec with a `:` in it -- an alias, `name@github:u/r` -- is refused
+  where it is parsed: a version, a tag and a range have no colon, so it was a
+  guaranteed "No version matches" after a network round trip. An alias is not
+  supported because the mount is the package's own name; `--name` is the way to
+  another, and the message says so.

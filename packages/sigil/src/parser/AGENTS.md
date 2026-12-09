@@ -3779,6 +3779,11 @@ tests fail) and by honouring it outside its call (the singleton test fails).
   is `extra`: the host offers nothing in a line that is the command's. The REPL and the
   live completion source share that walk, so they follow, and `completionSpec()` lists
   no option for the command, which is what the static shell scripts are printed from.
+- **Help lists no inherited option for it either (SIG-1003).** The host's options cannot be
+  given after the name, so `helpView()` leaves out `Global options:` and `[options]` for
+  such a command. See "Help" in `packages/sigil/src/help/AGENTS.md`. The build carries a
+  placeholder's `passthrough` for the same reason (`packages/cli/AGENTS.md`, the entry
+  that begins "A placeholder's `passthrough` is baked").
 
 Covered by `test/parser/passthrough.test.ts`; each rule sabotaged and restored: the
 entry typed `Extra` (the defaults throw, nearly every test fails), `flatMap(whole)`

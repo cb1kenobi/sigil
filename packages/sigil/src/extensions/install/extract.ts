@@ -2,30 +2,12 @@
  * Putting an archive's entries on disk, and a directory's contents back in order.
  */
 
+import { isInside } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { TarEntry } from './tar.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative } from 'node:path';
-
-/**
- * Whether `target` is `dir` or somewhere under it.
- *
- * Asked of every path written, as well as of the archive's own paths -- a
- * pattern is a claim about what a path can say, and this is the claim about
- * where the write lands, which is the one that holds if the pattern is loosened
- * by somebody who did not know what it was for. `packages/cli`'s `isInside()` is
- * the same question; it is in the other package and this one cannot import it.
- *
- * @param dir - The directory.
- * @param target - The path.
- * @returns Whether the path is inside.
- */
-export function isInside(dir: string, target: string): boolean {
-  const rel = relative(dir, target);
-
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
+import { dirname, join } from 'node:path';
 
 /**
  * The leading directory an archive wraps everything in, if it does.
@@ -85,7 +67,8 @@ export function extractTo(entries: readonly TarEntry[], into: string): void {
 
     const target = join(into, ...segments);
 
-    if (!isInside(into, target) || target === into) {
+    // strictly inside: the directory itself is not a file the archive may write
+    if (!isInside(into, target)) {
       throw new CLIError(
         `Refusing the archive: "${escapeControls(entry.path)}" would be written outside where it is extracted. Nothing was installed.`
       );
