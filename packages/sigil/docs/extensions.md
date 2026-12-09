@@ -104,6 +104,39 @@ absolute path for each; [Letting users install extensions](installing-extensions
 that. Bundling an extension declared with a literal path into the build is not done yet
 (SIG-1012).
 
+### A package name
+
+A value that is not a path is a **package name**, and is looked for in `node_modules`:
+in the one beside `baseDir` (the working directory when there is none) and in every
+directory above it, the way `require()` looks. An app that ships an extension as a
+dependency names it and needs no path, and the name means the same from source and built,
+since `dist/chunks/` is inside the app that has the dependency:
+
+```ts
+export default {
+  name: 'my-cli',
+  baseDir: import.meta.dirname,
+  extensions: {
+    auth: '@acme/cli-auth',
+  },
+};
+```
+
+What is a path is what `extensions install` says is one, because the two read one value one
+way: a drive letter or a UNC path, anything starting with `.`, `/`, `\` or `~`, a `file:` URL,
+or a name ending in `.tgz`. **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
+is neither**: a slash in a name that is not scoped cannot be a package name, so it is
+refused with a message that says to write `./`. A name with a version (`cli-auth@1.0.0`)
+and a URL are refused too -- the version mounted is the one that is installed, and a mount
+reads what is on disk.
+
+The package is read like any directory: its `"sigil"` key, or its `bin`. It is found by
+looking at `node_modules` and not by `require.resolve()`, so a package whose `exports`
+leaves out `./package.json` is still one. What the mount holds is the package's real
+directory, so what a package manager links is followed to where its own dependencies are.
+A package that is not found is skipped like any other that cannot be mounted, with the
+directory it was looked for from in the reason.
+
 ## The three kinds
 
 What an extension is, is decided from what is on disk, in this order, and none of it

@@ -29,10 +29,12 @@ installing is `extensions/install`, whose decisions are in its own file.
   without a shell, and a shell reads the arguments again, which is the one thing
   a verbatim pass-through must not allow. A dependency on `@ttylabs/sigil` is not
   the signal, because a built sigil app has no dependencies.
-- **A bare word is not looked up.** `process.execPath` is a path and `node` is a
-  word, and the second is not searched for on `PATH`: where a program is is the
-  app's to say, and a mount that depended on whichever `node` came first would
-  be a different mount on every machine.
+- **A bare word is a package name, and never looked up on `PATH`.**
+  `process.execPath` is a path and `node` is a word, and the second is not searched
+  for on `PATH`: where a program is is the app's to say, and a mount that depended
+  on whichever `node` came first would be a different mount on every machine. What a
+  word is looked for in is `node_modules` -- see "A package name is a package name"
+  below.
 - **The key is the name, always -- and that is the opposite of `commands` on
   purpose.** `extensions` is a map and only a map: `Record<string,
   ExtensionDeclaration>`, as cli-kit's was. A list has no meaning of its own here
@@ -134,6 +136,54 @@ installing is `extensions/install`, whose decisions are in its own file.
   hands back the text its installer cached from the manifest as `desc`, which is the
   host describing its own mount and so beats the schema's. The manifest is the
   fallback only for a declaration that gave none.
+
+### A package name is a package name, found through `node_modules` (SIG-999)
+
+A declaration used to be a path whatever it said, so `extensions: { auth: '@acme/cli-auth' }`
+looked for `<baseDir>/@acme/cli-auth` and an app that ships first-party extensions as
+dependencies had no way to name them. `locate()` in `manifest.ts` is where a declared value
+becomes a directory or a file, for `readExtension()` and `inspectExtension()` alike.
+
+- **The classifier is the installer's, and it is called and not copied.** `locate()` asks
+  `parseSource()` from `install/source.ts`, so `extensions install <x>` and a hand-written
+  `extensions` read one value one way, and a change to that rule -- SIG-1006 is changing it --
+  moves both. `source.ts` imports `paths.ts`, `cli-error`, `escape-controls` and
+  `node:url` and nothing of the installer: it is the one file of `install/` the mount path may
+  import, and `install/index.ts`'s one-line `import()` wrappers are still what keep the tar
+  reader, zlib and the store off it. A `path` result is resolved against `baseDir` (the working
+  directory when there is none) exactly as before; `~` is now expanded and a `file:` URL is
+  read, which `resolve()` of either was never going to do.
+- **What the classifier refuses becomes an `ExtensionError`, with its own words.** `parseSource()`
+  throws a `CLIError` whose message is about installing, which is the wrong sentence to read
+  in `extensions list`. So a value that is neither a path nor a name (`extensions/shout.mjs`: a
+  slash in an unscoped name) is "neither a path nor a package name", saying a path is written
+  `./name`, the `CLIError` kept as the cause; a URL is refused, since a mount reads what is on
+  disk and installing is the installer's; and a name with a version (`pkg@1.0.0`) is refused,
+  since the version mounted is the one in `node_modules` and a second spelling of it would be
+  one that silently does nothing. All three are skipped and recorded like a path that is not
+  there, because they are the app's declaration of something it does not control.
+- **Found by looking, not by `require.resolve()`.** The walk is `node_modules/<name>` in
+  `baseDir` and every directory above it, skipping one that is itself a `node_modules`, taking
+  the first that is a directory. `require.resolve('<name>/package.json')` -- the ticket's
+  suggestion -- throws `ERR_PACKAGE_PATH_NOT_EXPORTED` for a package whose `exports` leaves
+  that out, and a mount needs the directory and not an export. The cost is that neither
+  `NODE_PATH` nor Yarn Plug'n'Play is read: both are `require()`'s and neither is what an app
+  that ships a dependency has.
+- **The answer is the real path.** A package manager that links (pnpm) puts the package in
+  `node_modules` as a link into its store, and the package's own dependencies are beside the
+  _store_ directory. The loader's default `baseDir` is `dirname(<module>)`, and a bare name
+  inside the extension is looked for from there, so the link's spelling would look in the
+  host's `node_modules` and find the wrong copy or none. `realpathSync()` is the same answer
+  `require.resolve()` gives. It also makes the mount-cycle guard see one package under two
+  names as one.
+- **A bare word that used to be a relative path is now refused, and that is the change.**
+  `'greeter'` beside a `greeter/` directory mounted it and now looks in `node_modules`;
+  `'extensions/greeter'` is refused with the message above. Nothing in the repository wrote
+  either (they were written `./` or absolute), the old spelling was the one npm itself
+  refuses to read as a path, and the way out is the same two characters in both cases.
+- **Not done, and left for what asks.** A `sigil build` that bundles a literal sigil
+  extension is SIG-1012. A warning from `check` and `build` for a relative path is SIG-1015's,
+  and is deliberately silent on a bare word, which is now a package name and can be right.
 
 ### Two copies of the runtime
 

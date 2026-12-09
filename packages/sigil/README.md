@@ -810,8 +810,12 @@ run from source does not run its own entry while mounting:
 | `executable` | anything else                                                      | the file itself, with no shell              |
 
 A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
-shell reads the arguments again. A bare word such as `node` is not searched for
-on `PATH`; give a path, as `process.execPath` is.
+shell reads the arguments again. A bare word is a **package name**, looked for in
+`node_modules` and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
+installed dependency, and a program is given as a path, as `process.execPath` is.
+A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
+path or a `file:` URL, which is the rule `extensions install` reads a source by --
+`./tools/greeter` is a path and `tools/greeter` is refused.
 
 A `sigil` extension's module default-exports a schema (or a function or promise
 of one), and what it declares -- `run`, `args`, `options`, `commands`, `desc`,
@@ -845,7 +849,8 @@ used: ...`, exit `1` -- and the [guide](docs/extensions.md#naming-one-that-is-no
 has what that covers and what it does not.
 
 A relative path is resolved **when the app runs**, against `baseDir` when the
-schema sets one and the working directory when it does not. A build bakes
+schema sets one and the working directory when it does not; a package name is looked
+for from the same directory, through `node_modules` and every one above it. A build bakes
 `commands` in and copies no extension, and `import.meta.dirname` is `dist/chunks/`
 in a built app, so a path relative to it that works from source does not work
 built: work the path out in the app, or use `installedExtensions()`.
