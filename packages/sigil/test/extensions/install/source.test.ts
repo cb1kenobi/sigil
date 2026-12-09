@@ -155,6 +155,8 @@ describe('parseSource()', () => {
       'h\tttps://user:hunter2@example.com/ext.tgz?sig=hunter2',
       'ext.tgz?sig=hunter2 ',
       'file://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      'ext@https://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      '@scope/ext@git+https://user:hunter2@example.com/ext.git',
     ])('should not echo a secret in any refusal of what was typed: %j', (text) => {
       let message = '';
 
@@ -275,6 +277,55 @@ describe('parseSource()', () => {
       // `./foo` is how a directory is named: npm's own rule
       expect(parseSource('foo')).toMatchObject({ kind: 'npm' });
       expect(parseSource('./foo')).toMatchObject({ kind: 'path' });
+    });
+
+    it('should read npm:deploy@1 as deploy@1, and record it without the prefix', () => {
+      expect(parseSource('npm:deploy@1')).toEqual({
+        kind: 'npm',
+        name: 'deploy',
+        spec: '1',
+        text: 'deploy@1',
+      });
+      expect(parseSource('NPM:@acme/deploy')).toEqual({
+        kind: 'npm',
+        name: '@acme/deploy',
+        spec: '',
+        text: '@acme/deploy',
+      });
+      expect(parseSource('npm:@acme/deploy@^1.2')).toMatchObject({
+        name: '@acme/deploy',
+        spec: '^1.2',
+      });
+    });
+
+    it.each(['npm:~user', 'npm:~user@1'])(
+      'should refuse %j, the prefix being no way round the ~ rule',
+      (text) => {
+        expect(() => parseSource(text)).toThrow(/does not start with a ~/);
+      }
+    );
+
+    it.each(['npm:', 'npm:a/b', 'npm:@acme'])('should refuse %j with a name message', (text) => {
+      expect(() => parseSource(text)).toThrow(/is not an npm package name/);
+    });
+
+    it.each(['alias@npm:deploy@1', '@acme/alias@npm:deploy', 'deploy@github:acme/deploy'])(
+      'should refuse the alias or source %j, which is not a spec',
+      (text) => {
+        expect(() => parseSource(text)).toThrow(/is not a version, a tag or a range/);
+      }
+    );
+
+    it.each(['~user', '~user@1.0.0', '~user/ext', '~user/ext.tgz', '~.tgz'])(
+      "should refuse %j rather than read it as a package or another user's home",
+      (text) => {
+        expect(() => parseSource(text)).toThrow(/`~user` is a shell's way/);
+      }
+    );
+
+    it('should still read ~ and ~/x as the home directory', () => {
+      expect(parseSource('~')).toEqual({ kind: 'path', path: expand('~') });
+      expect(parseSource('~/x')).toEqual({ kind: 'path', path: expand('~/x') });
     });
 
     it.each(['', ' deploy', 'a/b', '@acme', 'a b', 'foo/bar'])(

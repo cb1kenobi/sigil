@@ -1781,7 +1781,8 @@ it is the one place a tab runs your app.
 Regenerate it when the commands, options or `choices` change. The command
 imports every command module to read them, so generating a script runs whatever
 your modules do at import time — once, when you install completion, rather than
-on every tab.
+on every tab. A mounted sigil extension is the exception: it is listed by name and
+description and never imported.
 
 ### Values from live data
 
@@ -9973,6 +9974,7 @@ import {
   data,
   state,
   home,
+  isInside,
   tmp,
   configDirs,
   dataDirs,
@@ -10002,6 +10004,29 @@ for `data()` when you want the data directory.
 ```js
 baseDir(process.env.XDG_DATA_HOME) ?? expand('~/.local/share');
 ```
+
+`isInside(dir, target)` is whether `target` lies strictly under `dir`, by path
+arithmetic and not by looking at the disk. It is for a path that came from
+somebody else's data -- an archive entry, a registry path, a cache name --
+where a `..` is how a write lands outside the directory it was meant for.
+
+```js
+import { isInside } from '@ttylabs/sigil/paths';
+
+isInside('/app', '/app/dist/a.js'); // true
+isInside('/app', '/app'); // false: strictly under, never the directory itself
+isInside('/app/dist', '/app/dist-old/a.js'); // false: whole segments
+isInside('/app', '/app/..foo'); // true: a child called ..foo is a child
+isInside('/app', '/app/../other'); // false
+```
+
+It asks `relative()` rather than comparing prefixes, so it needs no trailing
+separator and compares the way `node:path` for the platform does -- `c:\app\x` is
+inside `C:\App` on Windows, and a case-insensitive macOS volume is not
+folded. A relative argument is resolved against the working
+directory, and a path on another drive is outside. A symlink is not followed: the
+guard is about what a path _says_. The third argument takes another platform's
+`node:path`, which is how both are tested on one machine.
 
 `configHome()` reads `XDG_CONFIG_HOME` and `configDirs()` reads
 `XDG_CONFIG_DIRS`, so each is named for its own variable. It was called
@@ -10474,12 +10499,13 @@ await main({
 `installExtension(source, { dir, name?, integrity?, force? })` resolves to
 `{ mount, record, dir }`: what it is mounted as, what was written, and where the
 package is. A source is tried in this order: a drive letter or UNC path, then a
-path starting `.`, `/`, `\` or `~`, a `file:` URL, or a name ending in
+path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
 `https://` URL, downloaded and extracted, redirects followed; and anything else
-is an npm package name with an optional `@version`, tag or range. A bare `foo`
-is an npm name and never a relative directory -- `./foo` is how one is named.
-Plain `http://` and git sources are refused.
+is an npm package name with an optional `@version`, tag or range, which may
+begin `npm:`. A bare `foo` is an npm name and never a relative directory --
+`./foo` is how one is named. Plain `http://`, git sources and an alias
+(`name@npm:other`) are refused.
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is

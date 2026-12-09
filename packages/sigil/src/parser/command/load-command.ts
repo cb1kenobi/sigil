@@ -1,8 +1,9 @@
 import debug from '../../debug/index.js';
 import { mountChains } from '../../extensions/extension.js';
+import { ExtensionError } from '../../extensions/manifest.js';
 import { Command, Internal, InternalCommand } from '../../types.js';
 import { isCLIError } from '../../util/cli-error.js';
-import { diagnostic } from '../../util/diagnostic.js';
+import { diagnostic, splitDiagnostic } from '../../util/diagnostic.js';
 import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { importModule } from './import-module.js';
@@ -375,7 +376,35 @@ async function loadInChain(
     // every path still left in `merged` is the module's own, so the module is
     // what they are relative to -- which is also the base a hook of the
     // module's reads off the command it is handed
-    const loaded = await initCommand(merged, entryFile, baseDir, internal.aliases);
+    let loaded: InternalCommand;
+    try {
+      loaded = await initCommand(merged, entryFile, baseDir, internal.aliases);
+    } catch (e: unknown) {
+      // the loader handed over a schema and the host's own build refused it -- an
+      // `extensions` that is a list, two options sharing a spelling. It runs because argv
+      // named the extension, so it is told in the words of an error that names it, as
+      // an import that threw is: wrapped in a crash it would be a stack. A `CLIError`
+      // is a report somebody made on purpose -- an `init` hook of the extension's own
+      // runs inside this build and may throw one, with its own exit code -- and is
+      // not rewritten into a different report
+      if (internal.extension && !isCLIError(e)) {
+        // one line, always: a coded diagnostic is two or three, and escaping the breaks
+        // between them printed `\x0A`, while keeping them let a message with a newline in
+        // it start a line of its own that reads as an error the framework raised. So the
+        // sentence is escaped whole and the guide, which is a path and an anchor that
+        // nothing in it is a terminal's, goes after it on the same line
+        const message = errorMessage(e);
+        const coded = splitDiagnostic(message);
+        const reason = coded
+          ? `${escapeControls(`[${coded.code}] ${coded.sentence}`)} (see ${coded.guide})`
+          : escapeControls(message);
+        throw new ExtensionError(
+          `The "${escapeControls(cmd.name)}" extension has a schema the host cannot build: ${reason}`,
+          { cause: e }
+        );
+      }
+      throw e;
+    }
 
     // what mounted it is not something its module can say, and is what a surface walk,
     // a scoped `formats` lookup and a help screen ask of the command that loaded

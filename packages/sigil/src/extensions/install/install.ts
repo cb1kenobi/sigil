@@ -8,7 +8,7 @@
  */
 
 import { unscoped } from '../../parser/command/routes.js';
-import { expand } from '../../paths.js';
+import { expand, isInside } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord, ExtensionSource } from '../record.js';
@@ -22,7 +22,7 @@ import {
   timedFetch,
   type Integrity,
 } from './download.js';
-import { extractTo, isInside } from './extract.js';
+import { extractTo } from './extract.js';
 import { resolvePackage, unreachable } from './npm.js';
 import { assertComplete, kindOf, readManifest, type Manifest } from './package.js';
 import { parseSource } from './source.js';
@@ -43,7 +43,7 @@ import {
 import { readTar } from './tar.js';
 import type { InstallOptions, InstalledExtension } from './types.js';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, type Stats } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 /** How long a tarball has to arrive. Long, because the alternative to waiting is failing an install that was going to work. */
 const DOWNLOAD_TIMEOUT = 120_000;
@@ -458,7 +458,9 @@ async function link(
 
   // an install's own directory is swept and replaced, and a link is never to
   // be touched: a directory inside the mount it would be linked as is both
-  if (isInside(mountDir(options.dir, mount), path)) {
+  const stored = mountDir(options.dir, mount);
+
+  if (relative(resolve(stored), resolve(path)) === '' || isInside(stored, path)) {
     throw new CLIError(
       `${escapeControls(path)} is inside the directory "${escapeControls(mount)}" is stored in, which is cleaned out when an extension is installed or removed. Link a directory somewhere else.`
     );

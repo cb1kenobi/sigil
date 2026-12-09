@@ -243,17 +243,63 @@ the app does not control. The rule is that it can only ever be _absent_.
   with a stack, and this runs because a person typed the name. A failed load is not
   recorded as done, so the next run tries again. Help never imports it, so a broken
   extension is listed and the host's `--help` works.
+- **That includes the host refusing the schema the loader handed over (SIG-1001).** The
+  loader's `try` covers the import and the function; the build of what it returned is
+  `loadCommand()`'s own `initCommand()`, so an extension whose `extensions` is a list, or
+  whose options share a spelling, reached the person as a crash with a stack. It is
+  wrapped there, for a command that carries `Internal.extension` only, in an
+  `ExtensionError` -- `The "<name>" extension has a schema the host cannot build: <the
+  host's message>` -- with the original as `cause`. Wrapped in `loadCommand()` rather than
+  in the loader because the loader must not build the command twice.
+  **A `CLIError` passes through unchanged**, read off the brand: `initCommand()` ends by
+  running the schema's `init` hook, which is the extension's own code, and a report it
+  throws on purpose -- with its own exit code -- is not a refusal of the schema, so
+  rewriting it would print a false one. A hook that _crashes_ is wrapped like the rest,
+  with the cause kept for `DEBUG`. The reason is **one line**: a coded diagnostic is read
+  with `splitDiagnostic()` and printed as `[CODE] sentence (see <guide>)`, anything else is
+  escaped whole. Escaping each line and joining them again was the first answer and let a
+  message holding a newline start a line of its own that reads as an `Error:` the framework
+  raised; escaping the lot printed the diagnostic's own break as `\x0A`. A system error the
+  schema's build reads (an unreadable `commands.json`) is wrapped too, and so stops being a
+  system error: the message names the extension, and the original is the `cause`.
+  Scoped to the build of the mounted command itself, which includes the inline subcommands
+  it declares; a subcommand that is a `path` or a `load` is built when _it_ loads and is
+  an ordinary command's error, as it is for any app. Like the import failures it is not
+  recorded as done, so the next run tries again.
 - **A reference does not record what is installed.** `commandSurface()` skips a
   mounted command by default, before importing it, so a committed reference or a
   `--check` snapshot is the same on every machine; `{ extensions: true }` takes
   them in. The `schema` command asks without it, so the JSON Schema an agent reads
   is the app's own tools.
-- **Not done, and recorded.** The shell completion script walks the tree with
-  `loadCommand()` and so imports every sigil extension when it is printed and bakes
-  what it found; a broken one there throws where an ordinary command's module
-  would. Left alone because nothing asked for the completion script to skip them and
-  it is arguably right that it lists what is installed, but it is the one walk where
-  "never breaks the host" is not yet true.
+- **The completion script lists a sigil extension and imports nothing of it (SIG-1002).**
+  `completionSpec()` used to walk the tree with `loadCommand()` and so imported every mounted
+  sigil extension when the script was printed -- baking in what was installed on that
+  machine's declarations, and throwing for a broken one where the rule is that an extension can only be
+  absent. The walk now asks `cmd[Internal].extension?.kind === 'sigil'` and, for one, reads
+  the **placeholder**: its name and description are the declaration's and the manifest's,
+  which is all help has before argv names it, and nothing it declares is read, so the script
+  has an entry for `host deploy` and none for `host deploy up`, **even when an earlier parse in the
+  process loaded it** -- the marker is copied to the loaded command and the registry then holds
+  that, so the branch is a leaf either way. The name and description are still written into the
+  script, so it is printed again after one is installed or removed. A `node` or `executable`
+  extension has no module and is walked as any command is. A hidden mount is left out as
+  any hidden command is. Completing _inside_ an extension is not done and needs the script to
+  ask the app at the tab -- what a `complete` source already does -- which is a follow-up and
+  not a decision against it. The live REPL path (`command-line.ts`) is unchanged: it imports
+  a module only when the line being typed names it. Pinned by
+  `test/extensions/completion.test.ts`, sabotaged by taking the branch out (four cases fail).
+
+  **The limit, which is a contract and not a mechanism.** The branch reads the registry's
+  entry, so it is the declaration's and the manifest's only for a tree argv has not loaded the
+  extension in -- which is every tree the `completion` command prints from, since argv names
+  `completion`. A state whose parse did name the extension holds the loaded command, and a
+  programmatic `completionSpec()` over it is still a leaf with no subcommands and no options
+  of its own, but its `desc` is the **schema's** where the host gave none (the load keeps the
+  module's own over the manifest's). And a `subcommandLoaded` hook that returns a spread copy
+  loses the marker -- `Internal` is not enumerable -- so that tree is walked as an ordinary
+  command, from what the load already imported and not a second import. Both found by review
+  and reproduced; left, because closing them means the walk remembering what a declaration said
+  after the registry has replaced it, which is a mechanism for a caller that does not exist.
 
 ### Spawning: the terminal, the arguments and the exit are the child's
 
@@ -280,7 +326,13 @@ handed `state.passthrough`.
   `process.kill()` ends the process whatever listeners it has and `main()` would
   never finish -- the exit code is the whole answer there. Proved from a spawned process in
   `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
-  test runner that died.
+  test runner that died. The Windows half (SIG-1010) cannot be a child killing itself,
+  which is not how a child comes to end by a signal there, and nothing can send the host
+  one either, so `fixtures/signal-host.mjs` emits `SIGTERM` on itself and its own
+  listener forwards it. It asserts the exit code is `128 + n`, there is no signal, and the
+  line after `main()` was written -- a re-raise would have lost that line. It runs on every
+  platform, saying `win32` to `process.platform` where it is not, so the branch is
+  covered by the POSIX jobs too and is the real thing on the Windows ones.
 - **The interpreter is `process.execPath`, unless this is a packaged binary.**
   Inside one `process.execPath` is the app itself, so starting it would run the app
   again -- `compiledHost()` is the question, shared with the update check rather
@@ -379,11 +431,68 @@ one key of the app's manifest it is about without replacing the manifest. It sho
 ### A relative `extensions` path is resolved when the app runs (SIG-1014)
 
 `commands` is read by `sigil build` and baked, so `commands: './commands'` beside
-`baseDir: import.meta.dirname` works built. `extensions` is not read by the build at all --
-it reads the `sigil` key of an app's own manifest and nothing of what the app mounts -- and
-nothing is copied into `dist/`, where `import.meta.dirname` is `dist/chunks/`. So a relative
+`baseDir: import.meta.dirname` works built. `extensions` was not read by the build at all
+(it read the `sigil` key of an app's own manifest and nothing of what the app mounts, and SIG-1015's
+warning below is the first thing that does) and nothing is copied into `dist/`, where `import.meta.dirname` is `dist/chunks/`. So a relative
 path that works from source is `was not found at .../dist/chunks/...` built, and nothing in
 the replay of a guide can see it, because the replay runs from source. The guide works its
 paths out with `resolve()` against the working directory and was built and run for real to
-say so. A warning from `check` and `build` for a relative path in `extensions` would need the
-build to read that map statically, as it reads `commands`: not a small change, and not made.
+say so.
+
+**SIG-1015 made the warning.** `sigil check`, `sigil build` and `sigil package` read the schema's
+`extensions` statically, in `packages/cli/src/build/schema-extensions.ts`, and warn about an
+entry -- a string, or the `path` of an object -- that is **unambiguously relative**: it starts
+with `./` or `../` (or `.\` and `..\`), or is exactly `.` or `..`. That is the one place the
+rule is written (`isRelativeExtensionPath()`), and it is deliberately narrower than what the
+loader resolves relative today.
+
+- **A bare word is left alone.** `'extensions/shout.mjs'` is a relative path under the loader's
+  current rule and a package name under SIG-999's, which is being written in parallel. A warning
+  that has to be right under both says nothing about the spelling they disagree on, and a
+  warning that told an author to fix a package name would be one nobody could act on.
+- **Never on a computed value.** A call, a name, a template with a substitution, a member -- and
+  an entry that a later spread may have replaced, which is what `{ shout: './x',
+  ...installedExtensions(dir) }` is -- are reported as computed and not warned about: writing one
+  is saying you meant it. The same goes for a schema that is not a literal, one wrapped in a call,
+  and a `const` schema named anywhere but its declaration and the default export
+  (`schema.extensions = ...` is a different answer).
+- **A warning, not an error**, because a tool that is run beside its extensions is right to use a
+  relative path, and nothing here knows how the app is deployed. It is a warning for every command
+  that inspects the app, `package` included -- a packaged binary resolves it against the working
+  directory just as badly.
+- **The reader is its own module**, and is what a build that bundles a literal extension asks (SIG-1012):
+  `readSchemaExtensions(app)` and `extensionsIn(parsed)` return, per entry, the `key`, whether it is
+  `literal`, its `value` (the string, or `{ path }`) and its position, and whether the map is
+  `complete` -- `false` when a spread or a computed key may add entries it cannot list. `undefined`
+  means no `extensions` or no readable schema; `{ complete: false, entries: [] }` means there is
+  one and it is not a literal map. `fieldOf()` is the one definition of what a literal says about a
+  key, shared with the update-check reader. Only the **schema's** map is read: a command's own
+  `extensions`, in a command module or an inline command, is not.
+- **The message names the alternatives**: `installedExtensions(dir)`, an absolute path, a path the
+  app computes, and bundling it, which the build does not do yet. An extension that is one of the
+  app's npm dependencies is `dirname(fileURLToPath(import.meta.resolve('@acme/greeter/package.json')))`,
+  which is the same path from source and built (the build leaves `import.meta.resolve()` alone); the
+  guide shows it, and `extension-warning.test.ts` builds it and runs both.
+- **What it does not follow, and is silent about.** The `baseDir` is not read, so the message
+  says "with `baseDir: import.meta.dirname`" and not that every relative path fails: a
+  `baseDir: process.cwd()` is a tool that works built. A sealed `const` that is spread and whose
+  nested map is written through a shallow copy (`const b = { ...base }; b.extensions.a = x`) is
+  read as written. A numeric key is the string it is spelled as (`1.0` is `'1'`), so `{ '1': a, 1: b }` is one
+  entry and the last spelling wins. `__proto__: value` is not a key and leaves the map
+  `complete: false`, which is conservative: nothing reads an inherited key today, and a reader
+  that trusts `complete` is told there may be more. An `export const schema` or `export { schema }`
+  is read where there is no default export, since the generated entry takes `default ?? schema` --
+  **only in the entry itself** (`namedExport`), because a module a named import was followed into may
+  export `schema` beside the schema the app uses. A numeric key inside a spread operand (`...(on ? { 1: x } : {})`)
+  is not followed, since the shared spread readers compare keys by `propertyKey()`; `['__proto__']`
+  is read as the prototype setter, which errs silent.
+- **The npm-dependency form is the app's line to get right.** `import.meta.resolve()` in the
+  schema throws at module load when the dependency is missing or does not export
+  `./package.json`, which takes the whole app down, and a packaged binary has no `node_modules`
+  to resolve from (a CommonJS bundle rewrites `import.meta` to `{}`). The guide says both, and
+  the warning's own message does not recommend it.
+- **Pinned by** `packages/cli/test/build/schema-extensions.test.ts` (the reader and the warning) and
+  `extension-warning.test.ts` (through `check` and `build`, with a build whose output really cannot
+  find the extension). Sabotaged by narrowing the pattern to `./` (five cases), taking the call out
+  of `inspect()` (two), dropping the "named anywhere else" guard (one), reading a spread-replaced
+  entry as literal (one), and calling a bare word relative (eleven).

@@ -1,7 +1,7 @@
 // spec: https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html
 
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, normalize } from 'node:path';
+import nodePath, { delimiter, isAbsolute, join, normalize } from 'node:path';
 
 const paths = {
   darwin: {
@@ -275,4 +275,51 @@ function resolveTypePath(type: string) {
   // `'~/Library/Caches'` -- not a path anything can open, and one that
   // `mkdirSync` turns into a directory named `~` in the working directory
   return dirs && baseDir(dirs);
+}
+
+/** The part of `node:path` that `isInside()` reads, so a caller can ask with the other platform's. */
+export type InsideRules = Pick<typeof nodePath, 'isAbsolute' | 'relative' | 'resolve' | 'sep'>;
+
+/**
+ * Whether a path lies strictly inside a directory, by path arithmetic alone.
+ *
+ * The one definition of a question that was written out in several places --
+ * `sigil build`'s bundle unwind, runtime cache and clean guard, the extension
+ * installer's archive reader and link guard, `sigil reference`'s publish
+ * warning and the file picker's confinement -- and each copy answered for a
+ * directory asked about itself, and for a child called `..foo`, in its own way.
+ * It is for input that came from somebody else's data, where a `..` is how a
+ * write lands outside the directory it was meant for.
+ *
+ * **Strictly** inside: the directory is not inside itself, because most callers
+ * ask about a file or a subdirectory below it. A caller that wants the directory
+ * counted too says so beside the call, by comparing the two itself rather than
+ * through a second path rule here.
+ *
+ * Asked of `relative()` rather than of a string prefix. A prefix needs a
+ * separator appended, so that `dist-old` is not read as inside `dist`, and the
+ * root is the one directory `resolve()` already ends in one. A prefix is also
+ * case-sensitive where Windows is not, so `c:\users\me\app\x` was outside
+ * `C:\Users\me\app`; `win32.relative()` compares the way that filesystem does.
+ * What `relative()` answers is the way down from `dir` to `target`, and `target`
+ * is inside when that is not empty (the directory itself), does not climb
+ * (`..` as a whole segment, so a child called `..foo` is a child), and is not
+ * absolute (another drive).
+ *
+ * Lexical rather than through `realpath`: a symlink somebody put inside the
+ * directory is a layout they chose, and what this guards against is a path that
+ * *says* it goes elsewhere.
+ *
+ * The path module is a parameter so both platforms' semantics can be asked on
+ * one machine; everything that is not a test takes the host's.
+ *
+ * @param dir - The directory.
+ * @param target - The path, relative to the working directory or absolute.
+ * @param path - The path semantics to ask with.
+ * @returns Whether `target` resolves to something under `dir`.
+ */
+export function isInside(dir: string, target: string, path: InsideRules = nodePath): boolean {
+  const rel = path.relative(path.resolve(dir), path.resolve(target));
+
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
