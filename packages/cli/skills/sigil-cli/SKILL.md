@@ -143,8 +143,11 @@ These are the runtime's routing rules (its skill explains them); this is what
   not a path, or that names a file other than `extension.mjs` in the build's
   output directory (`./dist/extension.mjs` by default), or an app with that key
   and no `description` in `package.json` (a host lists a mounted extension by it
-  without importing the module). The build checks and never rewrites the
-  manifest: change the key, or add the description.
+  without importing the module). Likewise a `"sigil": { "shared" }` key that is
+  not a path, names a file other than `extension.shared.mjs`, or has no
+  `peerDependencies["@ttylabs/sigil"]` range, or is there without `extension`.
+  The build checks and never rewrites the manifest: change the key, or add the
+  description.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 
@@ -213,6 +216,10 @@ does not run at build time. What follows from that:
   extensions stay outside packaged binaries. `--bin` with the key is an error:
   an executable of your own calls `main` itself, so there is no schema to
   export. So is `--name extension`, which would write the executable over it.
+- **A `sigil.shared` key makes it write `extension.shared.mjs` as well.** The
+  same schema with `@ttylabs/sigil` left as an import, which a host that bundles
+  the app uses when its own runtime satisfies `peerDependencies["@ttylabs/sigil"]`,
+  so the host holds one runtime. Any other host mounts `extension.mjs` as before.
 - `--bin <file>` bundles an executable of your own instead of the generated
   one, and is refused beside a commands directory, because a bundle has no
   directories to walk.
@@ -336,8 +343,9 @@ from source, tests, `sigil.json`, `AGENTS.md` and `CLAUDE.md`, and the release
 workflow. A full-screen app in JSX has no `dev` runner: Node cannot run JSX, so
 its `dev` script is `sigil build --quiet` and then the bundle.
 `--lang js` scaffolds JavaScript with no tsconfig, which means no type check.
-Every scaffold's manifest carries `"sigil": { "extension": "./dist/extension.mjs" }`,
-which makes the app mountable in another sigil app; delete the key to opt out, and
+Every scaffold's manifest carries `"sigil": { "extension": "./dist/extension.mjs" }`
+and a `shared` form beside it, which makes the app mountable in another sigil app;
+delete the keys to opt out, and
 `extension` is refused as a name. `--no-install` and `--no-git` skip the
 install and `git init`. See
 [Running without a terminal](#running-without-a-terminal) for the flags that

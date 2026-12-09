@@ -436,13 +436,18 @@ function manifest(opts: ScaffoldOptions): string {
       engines: { node: '>=22.19.0' },
       name,
       ...(exactPnpm === undefined ? {} : { packageManager: `pnpm@${exactPnpm}` }),
+      // the runtime a host may share with this app's shared form, which the key below
+      // names: a range, because it is what a host's own version is asked against, and
+      // `^` of the version scaffolded with, so the next minor of a 0.x is a mismatch
+      peerDependencies: { '@ttylabs/sigil': `^${version}` },
       private: true,
       scripts: sorted(scripts),
       // the key a host reads to recognise a mountable app without importing it,
       // naming the file `sigil build` writes beside the bundle. Every app has it
       // and deleting it is the opt-out; written here and only checked by the
       // build afterwards, which never rewrites a manifest
-      sigil: { extension: './dist/extension.mjs' },
+      // and a second form of it that leaves the runtime to the host (SIG-1013)
+      sigil: { extension: './dist/extension.mjs', shared: './dist/extension.shared.mjs' },
       type: 'module',
       version: '0.0.0',
     },
@@ -1088,7 +1093,10 @@ Another sigil app can mount this one as a command. \`package.json\` says so with
 \`"sigil": { "extension": "./dist/extension.mjs" }\`, and \`${run('build')}\` writes that
 file beside the bundle: importing it runs nothing, and what it exports is a function
 returning this app's schema. Delete the key to opt out, and keep it pointing at that
-file otherwise, since \`sigil check\` warns when it does not. Do not build with
+file otherwise, since \`sigil check\` warns when it does not. \`"shared"\` names a second
+form, \`dist/extension.shared.mjs\`, that leaves \`@ttylabs/sigil\` to the host: an app that
+bundles this one uses it when its runtime satisfies \`peerDependencies\`, and holds one
+runtime instead of two. Do not build with
 \`--bin\`: an executable of your own calls \`main()\` itself and cannot be mounted.
 \`sigil package\` ignores the key, since extensions stay outside packaged binaries.
 

@@ -122,7 +122,8 @@ a tool that really is run beside its extensions is right to use a relative path.
 ### A sigil extension with a literal path is bundled
 
 `sigil build` bundles one whose path is absolute or relative beside `baseDir:
-import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
+import.meta.dirname`. The rest, and `--bin`, mount when the app runs. A bundled extension
+shares the app's runtime when it can: see [Sharing the host's runtime](#sharing-the-hosts-runtime).
 
 ### An extension that ships as a dependency
 
@@ -335,6 +336,18 @@ The build bundles what the module needs, the runtime included, so an extension
 is a directory and not a single file: `dist/extension.mjs` imports the chunks beside it
 in `dist/chunks/`, so what is published is the directory, and a host mounts the package
 that holds it.
+
+### Sharing the host's runtime
+
+`extension.mjs` carries its own copy of the runtime, so an app that bundles it holds two.
+`sigil new` also writes `"shared": "./dist/extension.shared.mjs"` beside the key, and a
+`peerDependencies` range for `@ttylabs/sigil`, and `sigil build` writes that second module: the
+same schema with the runtime left as an import. A host whose own runtime satisfies the range
+bundles it in place of `extension.mjs` and resolves that import to its own copy, so it holds
+one. Otherwise it bundles `extension.mjs`: a mismatch costs a second runtime and is never an
+error, and an extension with only `extension` works as before. The host's copy needs every
+subpath the extension imports, which the range is there to promise. `sigil check` warns when
+`shared` names a file the build does not write or has no peer range.
 
 ### The description
 

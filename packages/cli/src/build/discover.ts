@@ -167,6 +167,21 @@ export interface AppManifest {
    */
   readonly extension?: unknown;
   /**
+   * What `peerDependencies["@ttylabs/sigil"]` holds, as written and unread (SIG-1013).
+   *
+   * The range a host checks its own runtime against before it shares it with the
+   * shared form, and nothing else is read for that. Left as found, for the reason
+   * `extension` is.
+   */
+  readonly peerRange?: unknown;
+  /**
+   * What `"sigil": { "shared" }` holds, as written and unread (SIG-1013).
+   *
+   * Present when the manifest names a second form of the extension that leaves the
+   * runtime as an import, which `sigil build` writes beside `extension.mjs`.
+   */
+  readonly shared?: unknown;
+  /**
    * What the `description` field holds, as written and unread (SIG-994).
    *
    * Left as found for the same reason `extension` is: a value that is not a
@@ -297,9 +312,16 @@ export function readManifest(root: string): AppManifest {
   // `sigil` is a key other tools put things under too, so it is read only as far
   // as the one property the build asks of it
   const sigil = json.sigil;
-  const extension =
+  const key =
     sigil && typeof sigil === 'object' && !Array.isArray(sigil)
-      ? (sigil as Record<string, unknown>).extension
+      ? (sigil as Record<string, unknown>)
+      : undefined;
+  const extension = key?.extension;
+  const shared = key?.shared;
+  const peers = json.peerDependencies;
+  const peerRange =
+    peers && typeof peers === 'object' && !Array.isArray(peers)
+      ? (peers as Record<string, unknown>)['@ttylabs/sigil']
       : undefined;
 
   return {
@@ -309,6 +331,8 @@ export function readManifest(root: string): AppManifest {
     ...(extension !== undefined && { extension }),
     name: typeof json.name === 'string' ? json.name : undefined,
     path,
+    ...(peerRange !== undefined && { peerRange }),
+    ...(shared !== undefined && { shared }),
     version: typeof json.version === 'string' ? json.version : undefined,
   };
 }

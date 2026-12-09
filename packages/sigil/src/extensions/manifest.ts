@@ -1,4 +1,5 @@
 import { moduleName, routeNameProblem, unscoped } from '../parser/command/routes.js';
+import { isInside } from '../paths.js';
 import {
   Internal,
   type ExtensionDeclaration,
@@ -340,7 +341,14 @@ function inspect(path: string, shown: string): ExtensionProgram {
       // the shared form is read here and nowhere else, so that what an installer
       // recorded and what a host builds with are one answer
       const other = (sigil as { shared?: unknown }).shared;
-      if (typeof other === 'string' && other && isFile(resolve(path, other))) {
+      // inside the package, because the host shares a runtime with the modules under that
+      // directory and no others: one outside it would be imported with nothing to share
+      if (
+        typeof other === 'string' &&
+        other &&
+        isInside(path, resolve(path, other)) &&
+        isFile(resolve(path, other))
+      ) {
         shared = resolve(path, other);
       }
 

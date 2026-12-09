@@ -43,12 +43,14 @@
 import {
   bakedUpdateCheck,
   bundleApp,
+  type BundleOptions,
   checkExtension,
   type BuiltChunk,
   displayPath,
   type InlinedPackage,
   type ResolvedTree,
   wantsExtension,
+  wantsShared,
 } from '../build/index.ts';
 import { readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeSummary } from '../report.ts';
@@ -172,7 +174,7 @@ const build: AnyCommand = command({
     // holds a module nothing else knew about -- see `clean()`
     assertCleanable(out, guard);
 
-    const result = await bundleApp({
+    const options = {
       app: found.app,
       beforeWrite: (modules) => clean(out, guard, modules),
       bin,
@@ -197,16 +199,37 @@ const build: AnyCommand = command({
         config: sigilConfig,
         packageName: found.app.manifest.name,
       }),
-    }).catch((e: unknown) => {
+    } satisfies BundleOptions;
+
+    const result = await bundleApp(options).catch((e: unknown) => {
       throw bundleFailure(found, counts, e);
     });
+
+    // the form of the extension that leaves the runtime to its host, written beside the
+    // first (SIG-1013): a second pass over the same app, because what is external is
+    // the whole bundle's. It empties nothing -- that was the first pass's -- and has no
+    // update check, which is a call the runtime makes and this form does not hold
+    const shared = wantsShared(found.app)
+      ? await bundleApp({
+          ...options,
+          beforeWrite: undefined,
+          shared: true,
+          updateCheck: undefined,
+        }).catch((e: unknown) => {
+          throw bundleFailure(found, counts, e);
+        })
+      : undefined;
 
     // the two tables are what the summary says at greater length -- what was
     // produced and what it costs -- so a quiet build loses them with it. Asked
     // here rather than inside each printer, because the question is "is this
     // progress" and the printers answer "here is a table"
     if (!isQuiet()) {
-      printSizes(result.chunks);
+      printSizes(
+        shared
+          ? [...result.chunks, ...shared.chunks].sort((a, b) => b.size - a.size)
+          : result.chunks
+      );
       printInlined(result.inlined);
     }
     warnEmptyShake(result.styles);
@@ -226,11 +249,9 @@ const build: AnyCommand = command({
         // because the runs are joined by a space off a terminal, and `, N
         // warnings` is what `main` wrote -- the byte-for-byte promise covers
         // `build` as well as `check`
-        `${displayPath(relative(found.app.root, result.bin) || result.bin)}${
-          result.extension
-            ? ` and ${displayPath(relative(found.app.root, result.extension) || result.extension)}`
-            : ''
-        }${result.styles || counts.warnings ? ',' : ''}`,
+        `${writtenFiles(found.app.root, [result.bin, result.extension, shared?.bin])}${
+          result.styles || counts.warnings ? ',' : ''
+        }`,
         // only when a sheet was actually shaken, which is only when the app
         // called `utilitySheet()`: saying nothing is the right answer for an
         // app with no utility sheet in its bundle, and `383 of 383` would be
@@ -251,6 +272,21 @@ const build: AnyCommand = command({
 });
 
 export default build;
+
+/**
+ * The files a build wrote, as the summary says them: `a`, `a and b`, `a, b and c`.
+ *
+ * @param root - The app, which they are shown relative to.
+ * @param files - Absolute paths, with the ones that were not written left `undefined`.
+ * @returns The sentence's list.
+ */
+function writtenFiles(root: string, files: readonly (string | undefined)[]): string {
+  const shown = files
+    .filter((file): file is string => file !== undefined)
+    .map((file) => displayPath(relative(root, file) || file));
+
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0]!;
+}
 
 /**
  * Refuses the combinations that would produce an executable that cannot work.

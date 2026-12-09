@@ -54,6 +54,83 @@ describe('what an extension is, from what is on disk', () => {
     });
   });
 
+  describe('its shared form (SIG-1013)', () => {
+    /** A sigil package whose manifest says `extra`, with the files it names. */
+    function shared(prefix: string, extra: object, files: Record<string, string> = {}): string {
+      return tree(prefix, {
+        'dist/extension.mjs': '',
+        'dist/extension.shared.mjs': '',
+        'package.json': { name: 'x', sigil: { extension: './dist/extension.mjs' }, ...extra },
+        ...files,
+      });
+    }
+
+    it('should be read beside the module, with the range the host checks its runtime against', () => {
+      const dir = shared('shared-read', {
+        peerDependencies: { '@ttylabs/sigil': '^1.2.0' },
+        sigil: { extension: './dist/extension.mjs', shared: './dist/extension.shared.mjs' },
+      });
+
+      expect(read(dir)).toMatchObject({
+        kind: 'sigil',
+        module: join(dir, 'dist', 'extension.mjs'),
+        peer: '^1.2.0',
+        shared: join(dir, 'dist', 'extension.shared.mjs'),
+      });
+    });
+
+    it('should be absent for an extension that names none, whatever its peer range says', () => {
+      const dir = shared('shared-none', { peerDependencies: { '@ttylabs/sigil': '^1' } });
+      const found = read(dir);
+
+      expect(found.shared).toBeUndefined();
+      expect(found.peer).toBe('^1');
+    });
+
+    it.each([
+      ['a file that is not there', './dist/missing.mjs'],
+      ['a directory', './dist'],
+      ['a value that is not a path', 3],
+      ['an empty path', ''],
+    ])('should be left out, with no error, for %s', (_, value) => {
+      const dir = shared('shared-bad', {
+        sigil: { extension: './dist/extension.mjs', shared: value },
+      });
+
+      // an optimisation with a fallback that always exists: a mismatch is a second runtime
+      expect(read(dir)).toMatchObject({
+        kind: 'sigil',
+        module: join(dir, 'dist', 'extension.mjs'),
+      });
+      expect(read(dir).shared).toBeUndefined();
+    });
+
+    it('should be left out for a file that is there but is not in the package', () => {
+      // a host shares its runtime with the modules under the package's directory and no others
+      const elsewhere = tree('shared-elsewhere', { 'extension.shared.mjs': '' });
+      const dir = shared('shared-outside', {
+        sigil: {
+          extension: './dist/extension.mjs',
+          shared: join(elsewhere, 'extension.shared.mjs'),
+        },
+      });
+
+      expect(read(dir).shared).toBeUndefined();
+    });
+
+    it('should read the peer range of this runtime and no other declaration', () => {
+      const dir = shared('shared-peer', {
+        dependencies: { '@ttylabs/sigil': '^1' },
+        devDependencies: { '@ttylabs/sigil': '^1' },
+        peerDependencies: { other: '^1' },
+      });
+      const none = shared('shared-peer-none', { peerDependencies: { '@ttylabs/sigil': 3 } });
+
+      expect(read(dir).peer).toBeUndefined();
+      expect(read(none).peer).toBeUndefined();
+    });
+  });
+
   describe('a Node program', () => {
     it('should be the package bin, as a string', () => {
       const dir = tree('bin-string', {

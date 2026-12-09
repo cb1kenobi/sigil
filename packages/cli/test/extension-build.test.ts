@@ -437,7 +437,10 @@ describe('sigil new', () => {
     ({ language, layout }) => {
       const json = manifest({ language, layout });
 
-      expect(json.sigil).toEqual({ extension: './dist/extension.mjs' });
+      expect(json.sigil).toEqual({
+        extension: './dist/extension.mjs',
+        shared: './dist/extension.shared.mjs',
+      });
       // and it is still a program of its own: the key is beside the bin
       expect(json.bin).toEqual({ ext: './dist/ext.mjs' });
     }
@@ -447,8 +450,20 @@ describe('sigil new', () => {
     for (const syntax of ['jsx', 'ui'] as const) {
       const json = manifest({ syntax, tui: { at: 'root' } });
 
-      expect(json.sigil).toEqual({ extension: './dist/extension.mjs' });
+      expect(json.sigil).toEqual({
+        extension: './dist/extension.mjs',
+        shared: './dist/extension.shared.mjs',
+      });
     }
+  });
+
+  it('should declare the runtime range a host checks, from the version it scaffolds with', () => {
+    // the one key a host reads for the shared form (SIG-1013), and a range rather than the
+    // exact version `dependencies` pins
+    expect(manifest().peerDependencies).toEqual({ '@ttylabs/sigil': '^0.0.1' });
+    expect(manifest({ version: '1.4.2' }).peerDependencies).toEqual({
+      '@ttylabs/sigil': '^1.4.2',
+    });
   });
 
   it('should name the file the build writes, so that check is quiet on a fresh scaffold', () => {
@@ -555,7 +570,10 @@ describe('sigil new', () => {
         sigil?: unknown;
       };
 
-      expect(written.sigil).toEqual({ extension: './dist/extension.mjs' });
+      expect(written.sigil).toEqual({
+        extension: './dist/extension.mjs',
+        shared: './dist/extension.shared.mjs',
+      });
       expect(written.bin).toEqual({ mounted: './dist/mounted.mjs' });
     });
 
@@ -563,6 +581,8 @@ describe('sigil new', () => {
       expect(built.code, built.stderr).toBe(0);
       expect(built.stderr).toBe('');
       expect(existsSync(join(app, 'dist', 'extension.mjs'))).toBe(true);
+      // and the shared form beside it, which the same key names (SIG-1013)
+      expect(existsSync(join(app, 'dist', 'extension.shared.mjs'))).toBe(true);
       expect(existsSync(join(app, 'dist', 'mounted.mjs'))).toBe(true);
     });
 

@@ -10361,7 +10361,7 @@ import {
 
 installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
 skippedExtensions(state); // what a command left out, and why
-inspectExtension('./tools/greeter'); // { kind: 'sigil', module, name, desc, path }
+inspectExtension('./tools/greeter'); // { kind: 'sigil', module, shared?, peer?, name, desc, path }
 programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
 ```
 
@@ -10498,7 +10498,8 @@ path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refus
 is an npm package name with an optional `@version`, tag or range, which may
 begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 `./foo` is how one is named. Plain `http://`, git sources and an alias
-(`name@npm:other`) are refused.
+(`name@npm:other`) are refused. `isRange(range)` and `satisfies(version, range)` are the semver
+subset a spec is read with, exported for asking a version against a range.
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is

@@ -534,7 +534,7 @@ build in three, and none of the decisions is the obvious one.
   carries its own runtime, so the app holds two copies, which is what "Two copies of the
   runtime" is for, and is larger by one. A source module is bundled as it stands, and
   `import.meta.dirname` in it is the chunk's: build it first. Sharing one runtime where
-  versions are compatible is a separate ticket. The module's `baseDir` is the schema's own, and
+  versions are compatible is SIG-1013, below. The module's `baseDir` is the schema's own, and
   `undefined` when it sets none: the directory it was built in is not one the app can name,
   which only matters to a module with a relative `commands` and no baked tree.
 - **Not bundled: `--bin`, which does not generate the entry.** An app that brings its own
@@ -556,3 +556,84 @@ build in three, and none of the decisions is the obvious one.
   `inspect()` (the `--bin` case, which plans nothing under it), and `isFullyQualified()` back to
   `isAbsolute()` in `resolution()`, which takes the platform for that reason (`baseDirIn()` does
   not, and its Windows wiring is checked by reading only).
+
+### The shared form of an extension, and the runtime a host shares with it (SIG-1013)
+
+`extension.mjs` carries its own copy of the runtime, so a host that bundles it holds two. A
+second module, the **shared form**, is the same schema with `@ttylabs/sigil` and every subpath
+of it left as an import, and a host that can supply a compatible runtime bundles that one.
+
+- **A second key beside the first, and the first stays required and self-contained.**
+  `"sigil": { "extension": "./dist/extension.mjs", "shared": "./dist/extension.shared.mjs" }`.
+  Every host can mount `extension`, whatever its version and whether it is built, packaged or
+  run from source; `shared` is used only where sharing is possible and never replaces it, so a
+  mismatch costs a second runtime and is **never an error**. Refused: one file with the runtime
+  external, which needs it installed beside the extension and a built host has none to give
+  (SIG-997 is therefore not a dependency of this), and an `exports` condition, which is a
+  second place to look when hosts read the `sigil` key. `inspectExtension()` is the one place
+  the key is read: `ExtensionProgram.shared` and `.peer`.
+- **A `shared` that cannot be used is left out, with no error.** It is read only for a file that
+  is there and **inside the package**: a host shares its runtime with the modules under the
+  package's directory and no others, so one outside it would be imported with nothing to share.
+  An extension is not refused for a bad `shared`; `sigil check` and `sigil build` are what tell
+  its author.
+- **The range is `peerDependencies["@ttylabs/sigil"]` and nothing else.** "I need the host to
+  provide this" is what a peer dependency says, and a `dependencies` entry would ask for a copy
+  beside the extension, which the shared form exists to avoid. No range, or one `isRange()` does
+  not read, and the host never shares. The check is `satisfies()` in `install/range.ts`, one
+  line over `maxSatisfying()` so that the two cannot disagree about a range (a pre-release is
+  allowed only where the range wrote one), exported from `@ttylabs/sigil/extensions/install`
+  with `isRange()` -- the subpath the installer's own semver already lives on.
+  `sigil new` writes `^<version>` of the version it scaffolds with, so a 0.x minor bump is a
+  mismatch by default, and keeps `dependencies` exact beside it.
+- **The host's version is the one its bundle inlines, found the way the bundler finds it.**
+  `runtimeVersion()` walks up from the app for the nearest `node_modules/@ttylabs/sigil` and
+  reads its manifest. `require.resolve()` was the first answer and is wrong: it also reads
+  `NODE_PATH`, which pnpm sets to its store, so it could name a copy the bundler never looks at.
+  A version it cannot read is a mismatch. **A mismatch is not reported**, because it is meant to
+  be an ordinary outcome and a warning on it would be noise on every host built against another
+  minor.
+- **`sigil build` writes the shared form in a second pass, not a third entry.** `external` is
+  the whole bundle's, so one graph cannot hold the runtime inlined for the executable and left
+  out for the module. `bundleApp({ shared: true })` is the same function over the same app with
+  the runtime added to `external`, one entry, `extension.shared.mjs`; it is given no
+  `beforeWrite` -- where the output directory is emptied, which the first pass did -- and no
+  update check. Chunks are content-hashed, so the two passes' chunks coexist in `chunks/`. A pass
+  that fails after the first succeeded leaves the first's files, which is as a failed
+  `sigil package` leaves a bundle; it is not expected, since the second runs the same plugins
+  over the same source. Written whenever `sigil.shared` is a path and `sigil.extension` is there;
+  a key naming another file is a warning and the file is still `extension.shared.mjs`.
+- **A host that bundles an extension resolves the shared form's runtime imports to its own copy,
+  scoped to the extension's directory.** `sigil:shared-runtime` in `bundle.ts` answers
+  `@ttylabs/sigil` and `@ttylabs/sigil/*` for an importer under that directory by resolving the
+  specifier **from the generated entry**, which is where the app's own copy is found; everything
+  else resolves as it always did, and an extension that did not qualify is not in the scope and
+  keeps its own copy. The directory is asked as written **and as the file system resolves it**,
+  because the bundler names a module by its real path and a linked extension would otherwise
+  fall outside it (measured: the link case fails without it). Its tests put the extension
+  **outside** the host: beside it, `@ttylabs/sigil` is found by walking up to the host's own
+  `node_modules` and the plugin is vacuous -- only the link case failed with it removed.
+  `BundledExtension.module` is the form imported, `.scope` is set only when it is the shared
+  one, and `.id` is still the digest of the **self-contained** module, so a directory has one id
+  whichever form is bundled and the cycle guard cannot tell them apart.
+- **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
+  host's output: two with the self-contained form, one with the shared form, two again with a
+  range that is not satisfied, and two with one extension that shares and one that cannot.
+- **Not done: the run-time half.** A built host has no runtime to share at run time -- the build
+  bundles and tree-shakes `@ttylabs/sigil` into the host's chunks, and nothing answers to its
+  subpaths -- so a built host mounting an installed extension keeps two copies, which is the
+  case where versions are likeliest to differ and loses little. A host run **from source** has the
+  real package and could redirect an extension's imports with `module.registerHooks()`, keyed on
+  the importer being inside the extension's directory and leaving every other importer alone,
+  with its own version read from its manifest; that only helps during development and is a
+  follow-up. A host whose copy lacks a subpath the shared form imports gets the unresolved-import
+  error the build already raises, which is the extension's range failing to promise what it
+  should have.
+- **Pinned by** `test/extension-shared.test.ts` in `packages/cli` (the build, the one-runtime
+  count, the fallbacks, the link and the warnings), `test/build/bundled-extensions.test.ts`
+  (which form is chosen and the version read), the "shared form" cases in
+  `test/extensions/manifest.test.ts` and `satisfies()` in `install/range.test.ts`. Sabotaged by
+  removing the plugin (three end-to-end cases), the real path from its scope (the link and two
+  more), the runtime from `external` (the form still holds a runtime, four cases), the second
+  pass from the command, `satisfies()` for `true` (both fallback cases), the `isInside()` of the
+  package (the outside file) and the `wantsExtension()` half of `wantsShared()`.

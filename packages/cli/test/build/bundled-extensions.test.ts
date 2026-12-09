@@ -1,4 +1,4 @@
-import { planExtensions, resolution } from '../../src/build/bundled-extensions.ts';
+import { planExtensions, resolution, runtimeVersion } from '../../src/build/bundled-extensions.ts';
 import { generateBin } from '../../src/build/generate.ts';
 import { checkRelativeExtensions } from '../../src/build/schema-extensions.ts';
 import { tempDir } from '../temp.ts';
@@ -438,5 +438,130 @@ describe('where a declared path is', () => {
   it('should not name a bare word, or a relative path with no base', () => {
     expect(resolution('ext', resolve('base'), false)).toBeUndefined();
     expect(resolution('./ext', undefined, false)).toBeUndefined();
+  });
+});
+
+/**
+ * Which form of a sigil extension is bundled (SIG-1013).
+ *
+ * The shared form is bundled only when the runtime this app inlines satisfies the range the
+ * extension declares, and every other answer is the self-contained form with nothing said:
+ * a mismatch costs a second runtime and is never an error.
+ */
+describe('which form of an extension is bundled', () => {
+  /** An extension with both forms, whose manifest says `peer`, and the app that mounts it. */
+  function plan(
+    peer: string | undefined,
+    runtime: string | undefined,
+    options: { shared?: boolean } = {}
+  ) {
+    const outside = tempDir('sigil-bundled-outside-');
+    const dir = join(outside, 'greeter');
+    mkdirSync(join(dir, 'dist'), { recursive: true });
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        description: 'Greets',
+        name: 'greeter',
+        ...(peer !== undefined && { peerDependencies: { '@ttylabs/sigil': peer } }),
+        sigil: {
+          extension: './dist/extension.mjs',
+          ...(options.shared !== false && { shared: './dist/extension.shared.mjs' }),
+        },
+      })
+    );
+    writeFileSync(join(dir, 'dist', 'extension.mjs'), 'export default () => ({});\n');
+    writeFileSync(join(dir, 'dist', 'extension.shared.mjs'), 'export default () => ({});\n');
+
+    const root = tempDir('sigil-bundled-shared-');
+    writeFileSync(join(root, 'index.mjs'), `export default { extensions: { hi: ${lit(dir)} } };`);
+    const app = {
+      entry: join(root, 'index.mjs'),
+      manifest: { dependencies: ['@ttylabs/sigil'], path: join(root, 'package.json') },
+      root,
+    };
+
+    return { app, bundled: planExtensions(app, runtime).bundled, dir };
+  }
+
+  it('should bundle the shared form when the runtime satisfies the range, scoped to the package', () => {
+    const { bundled, dir } = plan('^1.2.0', '1.4.0');
+
+    expect(bundled).toHaveLength(1);
+    expect(bundled[0]).toMatchObject({
+      module: join(dir, 'dist', 'extension.shared.mjs'),
+      scope: dir,
+    });
+  });
+
+  it('should give one directory one id whichever form is bundled', () => {
+    const { app } = plan('^1.2.0', '1.4.0');
+
+    // the id is the digest of the self-contained module and not of the file imported, so it
+    // does not move with the runtime that happens to be installed where the app is built
+    const shared = planExtensions(app, '1.4.0').bundled[0]!;
+    const alone = planExtensions(app, '2.0.0').bundled[0]!;
+
+    expect(shared.module).not.toBe(alone.module);
+    expect(shared.id).toBe(alone.id);
+  });
+
+  it.each([
+    ['a runtime outside the range', '^1.2.0', '2.0.0'],
+    ['a 0.x minor, which a caret does not cover', '^0.3.0', '0.4.0'],
+    // any range at all, so that a runtime read as some default would not be what failed this
+    ['a runtime the app cannot name', '*', undefined],
+    ['a range that is not one', 'latest', '1.4.0'],
+    ['no range', undefined, '1.4.0'],
+  ])('should bundle the self-contained form for %s', (_, peer, runtime) => {
+    const { bundled, dir } = plan(peer, runtime);
+
+    expect(bundled).toHaveLength(1);
+    expect(bundled[0]!.module).toBe(join(dir, 'dist', 'extension.mjs'));
+    expect(bundled[0]!.scope).toBeUndefined();
+  });
+
+  it('should bundle the self-contained form of an extension that names no shared form', () => {
+    const { bundled, dir } = plan('^1.2.0', '1.4.0', { shared: false });
+
+    expect(bundled[0]!.module).toBe(join(dir, 'dist', 'extension.mjs'));
+    expect(bundled[0]!.scope).toBeUndefined();
+  });
+});
+
+describe('the version of the runtime an app inlines', () => {
+  /** An app in a fresh directory whose `node_modules` holds a `@ttylabs/sigil` at `version`. */
+  function appWithRuntime(version: unknown): Parameters<typeof runtimeVersion>[0] {
+    const root = tempDir('sigil-runtime-version-');
+    const pkg = join(root, 'node_modules', '@ttylabs', 'sigil');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(
+      join(pkg, 'package.json'),
+      JSON.stringify({
+        exports: { './package.json': './package.json' },
+        name: '@ttylabs/sigil',
+        version,
+      })
+    );
+    return {
+      entry: join(root, 'index.mjs'),
+      manifest: { dependencies: [], path: join(root, 'package.json') },
+      root,
+    };
+  }
+
+  it("should be the one in the app's own node_modules, read from its manifest", () => {
+    expect(runtimeVersion(appWithRuntime('3.1.4'))).toBe('3.1.4');
+  });
+
+  it('should be nothing when the version is not a string, or no runtime is installed', () => {
+    expect(runtimeVersion(appWithRuntime(7))).toBeUndefined();
+    expect(
+      runtimeVersion({
+        entry: 'x',
+        manifest: { dependencies: [], path: '' },
+        root: tempDir('sigil-runtime-none-'),
+      })
+    ).toBeUndefined();
   });
 });
