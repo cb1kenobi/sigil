@@ -3711,6 +3711,82 @@ report. Covered by `beforeError through a nested main()` in
 `test/parser/hooks.test.ts`; sabotaged by dropping the record (the escaped-once
 tests fail) and by honouring it outside its call (the singleton test fails).
 
+### A command can claim the rest of argv (SIG-991)
+
+- **`passthrough: true` hands every token after the name over as `state.passthrough`,
+  and the walk stops.** It is the one parser feature an extension that is a
+  separate program needs (SIG-146): `mycli tool --help` is the tool's help, and
+  `mycli tool --verbose` is not an undeclared option on the host. It is
+  `parseArgv()`'s `claim()`, called at the match -- the ordinary one and the last
+  segment of a `:` path -- right after the `Command` entry, and it reads the
+  tokens before anything has looked at them, which is the whole mechanism:
+  `--help`, `--version` and `--quiet` are never `Option` entries on `state.$`, so
+  `detectHelp()`, `detectVersion()` and `detectQuiet()` have nothing to find. No
+  option is refused or special-cased after the name, and there is no list of
+  names the host stops reading.
+- **It is a `Passthrough` entry, not an `Extra` one.** An implicit `--` would
+  throw `Extra arguments are not allowed` under the defaults and land in
+  `state._`, mixed with the host's own positionals. It is built the way the `--`
+  branch builds its entry -- `$.slice(k).flatMap(whole)`, each token as typed, so
+  `--foo=bar` is one entry -- and `processArgs()` is its one reader: it copies the
+  tokens to `state.passthrough` and touches neither `state._` nor
+  `allowExtraArguments`. `state.passthrough` is set **only when such a command was
+  reached**, so an app with none never meets it.
+- **A `run()` sees `state.passthrough` and `state._` stays the host's** (decided
+  here; the ticket left it to settle). The only way to put something in `state._`
+  with such a command is a bare positional before its name, and the command
+  declares no argument for it, so that is `Unexpected argument` -- the host cannot
+  hand the command a positional it was not named for.
+- **`--` right after the name is another token** (decided here, as the ticket
+  recommended). The command is a different program, and a `--` is as much its
+  argv as `--help` is: `['--', 'a']` is what it gets.
+- **A `default` passthrough command gets `[]`.** Nothing named it, so there is no
+  "after its name". Reading the leftovers as its argv instead would mean the host
+  parses argv, keeps what it did not understand and hands that over -- a second
+  rule that contradicts "the host reads nothing the command owns". So the walk is
+  the host's as usual, and the command gets an empty array so that its `run()`
+  can read `state.passthrough` without asking how it was reached. This is a
+  limit and is written down as one; an app that wants the leftovers names the
+  command.
+- **The refusal is `initCommand()`'s, beside `path` and `run`.** `passthrough` with
+  `args`, `options`, `commands` or `format` is `SIGIL_CONTRADICTORY_DECLARATION`
+  (no new code: it is the same kind of mistake), and it is asked of what a lazily
+  loaded module merged into its placeholder came to, so a module that adds an
+  option to a placeholder that claims argv is refused when it loads. A property
+  counts when it is declared at all -- `options: {}` is refused -- because "declared
+  and empty" is a spelling the contradiction does not care about. A non-boolean
+  `passthrough` is `SIGIL_DECLARATION_TYPE`. An argument written into the name
+  (`'tool <file>'`) counts as `args`. `passthrough: false` beside all of
+  them is fine.
+- **The limit: the name has to be reached on the first pass that reads it.** The
+  tokens are unread only on the pass argv is first walked, and a command is
+  matched on a later pass only when it is a subcommand of a `default` command that
+  was typed without its parent -- `mycli tool --out=x` where `tool` lives under a
+  default `d`. By then pass 0 has read every token as the host's, so `claim()`
+  hands over what that left: `--out=x` as `--out` and `x`, `-ab` as `-a` and `-b`, a
+  `--` gone, and a host option that needed a value or a type can throw before
+  the command is reached. Not fixed, because the throw cannot be -- nothing
+  rebuilds a pass that has already failed -- and a half-fix that restores the
+  spelling but not the errors would read as a guarantee. A command mounted at the
+  root, under a namespace, or typed with its parent (`mycli d tool`) is always
+  first-pass, which is every use extensions have.
+- **The claim is asked of the loaded command, and a placeholder cannot make one.**
+  `loadCommand()` runs before the check, so a command whose module declares
+  `passthrough` claims argv exactly as an inline one does. The tokens before the
+  load were read by the host and the ones after are not.
+- **Completion stops at the name too.** `command-line.ts` has its own walk, and a
+  passthrough command sets `terminated` as `--` does, so every slot after the name
+  is `extra`: the host offers nothing in a line that is the command's. The REPL and the
+  live completion source share that walk, so they follow, and `completionSpec()` lists
+  no option for the command, which is what the static shell scripts are printed from.
+
+Covered by `test/parser/passthrough.test.ts`; each rule sabotaged and restored: the
+entry typed `Extra` (the defaults throw, nearly every test fails), `flatMap(whole)`
+replaced by `inputs` (the `=`-joined and the unknown-option tests fail), the claim
+skipped on the ordinary match and on the topic path (one each), the default's empty
+array dropped, the refusal dropped (four declarations, the loaded module, and an argument
+written into the name), and each completion rule dropped (the walk, the spec).
+
 ### Type inference
 
 - **`src/infer.ts` is `initOption()` and `initArg()` written again in the type

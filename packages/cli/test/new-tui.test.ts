@@ -1987,7 +1987,7 @@ describe('every variant, scaffolded and run', () => {
     '$name, $syntax, $language: should build or start, refuse a pipe, and pass its own tests',
     { timeout: 180_000 },
     async ({ language, layout, syntax, tui }, test) => {
-      const { node } = materialize({ language, layout, syntax, tui }, test);
+      const { app, node } = materialize({ language, layout, syntax, tui }, test);
       const argv = tui.at === 'command' ? [tui.command] : [];
 
       // the entry a person runs: the bundle for JSX, which is the only form it
@@ -1996,6 +1996,8 @@ describe('every variant, scaffolded and run', () => {
       if (syntax === 'jsx') {
         const built = await node(cli, 'build');
         expect(built.code, built.out).toBe(0);
+        // the manifest says it is mountable, and a full-screen app is no exception
+        expect(existsSync(join(app, 'dist', 'extension.mjs'))).toBe(true);
         start = [join('dist', 'demo.mjs')];
       } else {
         start = [`dev.${language}`];

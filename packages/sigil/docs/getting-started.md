@@ -401,13 +401,14 @@ that case, and how to test a prompt or a full-screen app.
 ```console
 $ npm run build
 ...
-my-cli (src/index.ts): 4 commands into dist/my-cli.mjs
+my-cli (src/index.ts): 4 commands into dist/my-cli.mjs and dist/extension.mjs
 ```
 
 `sigil build` type-checks the app with your `tsconfig.json`, then bundles it into
-`dist/my-cli.mjs` plus one chunk per command. The output has no dependencies,
-because `@ttylabs/sigil` is bundled into it. That file is the `bin` in
-`package.json`.
+`dist/my-cli.mjs` plus one chunk per command, and writes `dist/extension.mjs`
+beside it, the module another sigil app imports to mount this one. The output has
+no dependencies, because `@ttylabs/sigil` is bundled into it. `dist/my-cli.mjs` is
+the `bin` in `package.json`.
 
 ```console
 $ node dist/my-cli.mjs --help

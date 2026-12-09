@@ -369,6 +369,11 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
         stopped = true;
       } else {
         chain.unshift(cmd);
+        // the rest of the line is the command's own, as it is to a parse: the
+        // host reads nothing after the name, so it offers nothing there either
+        if (cmd.passthrough === true) {
+          terminated = true;
+        }
       }
     }
 
