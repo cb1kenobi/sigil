@@ -108,6 +108,34 @@ describe('a lock on one mount', () => {
     expect(existsSync(file)).toBe(false);
   });
 
+  it('should run, and not give up, when clearing a stale lock was the last thing the wait allowed', async () => {
+    const file = lockPath(dir, 'deploy');
+    const old = new Date(Date.now() - 10_000);
+
+    writeFileSync(file, 'left-behind');
+    utimesSync(file, old, old);
+    // the wait is over before the first look, so the only chance is the stale one
+    await expect(withMountLock(dir, 'deploy', () => 'ran', { stale: 1000, wait: 0 })).resolves.toBe(
+      'ran'
+    );
+  });
+
+  // a mode is no obstacle to root or on Windows
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'should take over a stale lock this process cannot read',
+    async () => {
+      const file = lockPath(dir, 'deploy');
+      const old = new Date(Date.now() - 120_000);
+
+      writeFileSync(file, '99999:left-behind');
+      chmodSync(file, 0o000);
+      utimesSync(file, old, old);
+      await expect(withMountLock(dir, 'deploy', () => 'taken', { wait: 5000 })).resolves.toBe(
+        'taken'
+      );
+    }
+  );
+
   it('should refuse, saying what to remove, when the lock is not free in time', async () => {
     const first = gate();
     const held = withMountLock(dir, 'deploy', () => first.opened);

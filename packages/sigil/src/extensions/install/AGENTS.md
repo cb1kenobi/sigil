@@ -243,7 +243,11 @@ the other's sweep).
   a wait is a `setTimeout` and not a block. The age is the lock file's `mtime`,
   which is never renewed, so it rests on what is under the lock finishing in far
   less than 30 s; an uninstall's `rmSync()` with its retries is the longest
-  part, about a second and a half per entry that stays busy. Nobody deletes a lock without reading its token back first,
+  part, about a second and a half per entry that stays busy. A lock this process cannot read (a mode, a second user) is taken over by age
+  alone, and a takeover that cleared the way asks for the lock again at once
+  rather than being judged by the deadline; a lock whose token could not be
+  written is removed by the call that made it. Nobody deletes a lock without
+  reading its token back first,
   both when taking one over and when releasing: a holder that was taken over
   leaves the new holder's lock alone. A window of a few microseconds remains
   between that read and the unlink, in which two waiters both finding one lock

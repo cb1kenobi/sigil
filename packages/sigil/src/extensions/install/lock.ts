@@ -19,7 +19,7 @@ import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { assertMount } from './store.js';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** How long a lock may stand before it is taken for a dead process's, in ms. */
@@ -74,7 +74,12 @@ export async function withMountLock<T>(
   const deadline = Date.now() + wait;
 
   while (!tryCreate(file, token)) {
-    takeOverIfStale(file, stale);
+    // a lock that was just removed is asked for again at once, whatever the
+    // clock says: giving up on the iteration that cleared the way would blame
+    // a lock that is no longer there
+    if (takeOverIfStale(file, stale)) {
+      continue;
+    }
 
     if (Date.now() >= deadline) {
       throw new CLIError(
@@ -104,10 +109,10 @@ export async function withMountLock<T>(
  * about the lock and is the caller's to hear at once, not after the wait.
  */
 function tryCreate(file: string, token: string): boolean {
-  try {
-    writeFileSync(file, token, { flag: 'wx' });
+  let fd: number;
 
-    return true;
+  try {
+    fd = openSync(file, 'wx');
   } catch (error) {
     const code = (error as { code?: string }).code;
 
@@ -116,6 +121,24 @@ function tryCreate(file: string, token: string): boolean {
     }
 
     throw error;
+  }
+
+  try {
+    writeSync(fd, token);
+
+    return true;
+  } catch (error) {
+    // the name exists and nobody holds it: a lock this call made and cannot
+    // use is removed here, since the release is for a lock that was got
+    try {
+      unlinkSync(file);
+    } catch {
+      // goes stale
+    }
+
+    throw error;
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -128,17 +151,34 @@ function tryCreate(file: string, token: string): boolean {
  * remains between the second read and the delete, which is a few microseconds
  * wide and requires two waiters to find one lock stale at once.
  */
-function takeOverIfStale(file: string, stale: number): void {
-  try {
-    const token = readFileSync(file, 'utf8');
+function takeOverIfStale(file: string, stale: number): boolean {
+  let token: string | undefined;
 
+  try {
+    token = readFileSync(file, 'utf8');
+  } catch (error) {
+    // gone: the next create finds out. Anything else is a lock this process
+    // cannot read -- a mode, a second user, a scanner -- which is no reason
+    // to leave it for ever: it is taken over by age alone
+    if ((error as { code?: string }).code === 'ENOENT') {
+      return false;
+    }
+  }
+
+  try {
     if (Date.now() - statSync(file).mtimeMs <= stale) {
-      return;
+      return false;
     }
 
-    removeIf(file, token);
+    if (token === undefined) {
+      unlinkSync(file);
+
+      return true;
+    }
+
+    return removeIf(file, token);
   } catch {
-    // gone already, or being deleted: the next create finds out
+    return false;
   }
 }
 
@@ -167,12 +207,16 @@ async function release(file: string, token: string): Promise<void> {
 }
 
 /** Deletes `file` if it still holds `token`, and says nothing if it does not. */
-function removeIf(file: string, token: string): void {
+function removeIf(file: string, token: string): boolean {
   try {
     if (readFileSync(file, 'utf8') === token) {
       unlinkSync(file);
+
+      return true;
     }
   } catch {
     // somebody else removed it, or it is held open on Windows and goes stale
   }
+
+  return false;
 }
