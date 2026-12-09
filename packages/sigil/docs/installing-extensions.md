@@ -67,8 +67,9 @@ A path to a **directory** is _linked_: the record holds its absolute path and th
 mount reads it from there, with no copy and no symbolic link, so an edit is live.
 A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
-npm's rule. `http://` and git sources (`git+https://`, `github:user/repo`) are
-refused.
+npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, git sources
+(`git+https://`, `github:user/repo`), `~user` (write `~/x` for your own home), and
+an alias such as `name@npm:other@1` are refused.
 
 ## What is checked
 

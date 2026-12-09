@@ -35,21 +35,30 @@ const NPM = /^((?:@[a-z0-9~-][a-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*)(?:@
 /** A scheme, which a package name cannot contain: it has a colon. */
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
+/** `npm:`, which is how npm says "the package called this, on the registry". */
+const NPM_PREFIX = /^npm:/i;
+
 /**
  * Reads a source.
  *
  * In order, and the first match decides:
  *
  * 1. **A path.** A drive letter or a UNC path (checked first, as above), or
- *    anything starting with `.`, `/`, `\` or `~`, or a `file:` URL, or a name
+ *    anything starting with `.`, `/` or `\`, or `~`, `~/` or `~\`, or a `file:` URL, or a name
  *    ending in `.tgz`. A directory is linked and a file extracted, which is
  *    asked of the disk later; this only says it is local.
  * 2. **An `https://` URL.** Plain `http://` is refused: what is verified is read
  *    over the same channel as what it verifies.
- * 3. **An npm name**, with an optional `@version`, tag or range.
+ * 3. **An npm name**, with an optional `@version`, tag or range, and with an
+ *    optional `npm:` in front of it: `npm:foo@1` is `foo@1`.
  *
  * Bare `foo` is therefore always an npm name and never a relative directory:
- * `./foo` is how a directory is named, which is npm's own rule.
+ * `./foo` is how a directory is named, which is npm's own rule. `~user` is
+ * neither, and is refused: it is a shell's way to a user's home directory, which
+ * nothing here looks up, and reading it as a package called `~user` would
+ * install something a person did not mean. An alias, `name@npm:other@1`, is
+ * refused too: the mount comes from the package's own name, and `--name` is the
+ * way to another.
  *
  * @param text - What was typed.
  * @param options - `windows` reads a `file:` URL as a Windows platform would,
@@ -78,6 +87,15 @@ export function parseSource(
     return { kind: 'path', path: text.startsWith('~') ? expand(text) : text };
   }
 
+  // `~user` and `~user/x` are a shell's spelling of somebody's home, and `~` and
+  // `~/x` were taken above; one that starts with `~` and is neither is refused
+  // rather than read as a package or a relative path called `~user`
+  if (text.startsWith('~')) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(text)}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./~name for a directory called that.`
+    );
+  }
+
   if (/^file:/i.test(text)) {
     // `file:./x` is how npm writes a relative path, and fileURLToPath() would
     // read it as `/x`: a different file than the one typed
@@ -100,7 +118,7 @@ export function parseSource(
     );
   }
 
-  if (SCHEME.test(text)) {
+  if (SCHEME.test(text) && !NPM_PREFIX.test(text)) {
     throw new CLIError(
       `Cannot install from ${escapeControls(text)}: git sources are not supported yet. Install from an npm package name, an https URL to a tarball, a .tgz file or a directory.`
     );
@@ -112,8 +130,17 @@ export function parseSource(
     return { kind: 'path', path: text };
   }
 
-  const at = text.indexOf('@', 1);
-  const match = NPM.exec(text);
+  // `npm:foo@1` names the registry's `foo`, which is what a bare `foo@1` does
+  const bare = text.replace(NPM_PREFIX, '');
+
+  if (bare.startsWith('~')) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(text)}: a package name does not start with a ~ here, and \`~user\` is a shell's way to another user's home directory.`
+    );
+  }
+
+  const at = bare.indexOf('@', 1);
+  const match = NPM.exec(bare);
 
   if (!match) {
     throw new CLIError(
@@ -121,14 +148,20 @@ export function parseSource(
     );
   }
 
-  return {
-    kind: 'npm',
-    name: match[1]!,
-    // the `@` that separates the name from its spec is the first one past the
-    // scope's own, which is what `indexOf('@', 1)` is
-    spec: at === -1 ? '' : text.slice(at + 1),
-    text,
-  };
+  // the `@` that separates the name from its spec is the first one past the
+  // scope's own, which is what `indexOf('@', 1)` is
+  const spec = at === -1 ? '' : bare.slice(at + 1);
+
+  // a version, a tag and a range have no colon, so a spec with one is something
+  // else spelled after a name: an alias (`name@npm:other@1`) or a source of
+  // another kind (`name@github:user/repo`)
+  if (spec.includes(':')) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(text)}: "${escapeControls(spec)}" is not a version, a tag or a range. An alias, \`name@npm:other\`, and a git or URL source after a name are not supported. Install the package by its own name, and use --name to mount it as something else.`
+    );
+  }
+
+  return { kind: 'npm', name: match[1]!, spec, text: bare };
 }
 
 /**
