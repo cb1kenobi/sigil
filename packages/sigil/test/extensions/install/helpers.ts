@@ -163,10 +163,9 @@ export function answer(
  * Takes every `npm_config_*` variable out of the environment, until
  * `vi.unstubAllEnvs()`.
  *
- * npm and pnpm both export their configuration to what they run, so a suite run
- * with `pnpm test` has `npm_config_registry` set, and on a machine with a private
- * registry it is not the default. An install reads it (SIG-1005), so a test that
- * asserts the address of the default registry has to start from none.
+ * A variable set in a shell, or exported by `npm run`, is read by an install
+ * (SIG-1005), so a test that asserts the address of the default registry has to
+ * start from none.
  */
 export function withoutNpmConfig(): void {
   for (const key of Object.keys(process.env)) {

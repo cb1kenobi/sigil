@@ -81,10 +81,16 @@ refused.
 | `npm_config_registry`                 | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
 
 So a company's private extensions can be installed by name with the scope's
-variable set: `npm_config_@acme:registry=https://npm.acme.example`, then
-`mycli extensions install @acme/deploy`. `npm` and `pnpm` export their configuration
-to whatever they run, so an app started with `npm run` or `pnpm run` already has
-them, a `.npmrc` included. An empty variable is the same as none.
+variable set. `@` and `:` are not legal in a shell's variable names, so in bash or zsh
+it is set with `env`:
+
+`env 'npm_config_@acme:registry=https://npm.acme.example' mycli extensions install @acme/deploy`
+
+`npm run` passes on the general `registry` of a `.npmrc` but never a scoped one, and
+`pnpm run` passes neither, so do not count on a `.npmrc` reaching an app this way.
+From code, the `registry` option needs no shell. An empty variable is the same as none.
+Whatever registry is in use is named in the errors about it, path included, so keep a
+token out of it.
 
 A registry is an `https://` URL, which may have a path
 (`https://acme.example/artifactory/api/npm/npm`) and may not have a user name, a

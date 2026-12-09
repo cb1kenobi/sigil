@@ -2,7 +2,8 @@ import { installExtension } from '../../../src/extensions/install/index.js';
 import { DEFAULT_REGISTRY, registryFor } from '../../../src/extensions/install/registry.js';
 import { tempDir } from '../../temp.js';
 import { answer, sigilPkg, sri, tgz, withoutNpmConfig } from './helpers.js';
-import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -34,13 +35,18 @@ describe('registryFor()', () => {
   });
 
   it('should prefer the lower case spelling when both are set', () => {
-    const env = {
+    const upperFirst = {
       NPM_CONFIG_REGISTRY: 'https://upper.test',
       npm_config_registry: 'https://lower.test',
     };
+    const lowerFirst = {
+      npm_config_registry: 'https://lower.test',
+      NPM_CONFIG_REGISTRY: 'https://upper.test',
+    };
 
-    expect(registryFor('thing', undefined, env)).toBe('https://lower.test');
-    expect(registryFor('thing', undefined, { ...env, npm_config_registry: '' })).toBe(
+    expect(registryFor('thing', undefined, upperFirst)).toBe('https://lower.test');
+    expect(registryFor('thing', undefined, lowerFirst)).toBe('https://lower.test');
+    expect(registryFor('thing', undefined, { ...upperFirst, npm_config_registry: '' })).toBe(
       'https://upper.test'
     );
   });
@@ -67,8 +73,12 @@ describe('registryFor()', () => {
   });
 
   it('should read an underscore in a scope the way npm does, as a dash', () => {
+    // the variable npm cannot tell from `@my-scope`, so it is found by either spelling
     expect(
-      registryFor('@my_scope/x', undefined, { 'npm_config_@my_scope:registry': 'https://a.test' })
+      registryFor('@my-scope/x', undefined, { 'npm_config_@my_scope:registry': 'https://a.test' })
+    ).toBe('https://a.test');
+    expect(
+      registryFor('@my_scope/x', undefined, { 'npm_config_@my-scope:registry': 'https://a.test' })
     ).toBe('https://a.test');
   });
 
@@ -103,6 +113,7 @@ describe('registryFor()', () => {
       'should refuse %s',
       (value) => {
         expect(bad(value)).toMatchObject({ name: 'CLIError' });
+        expect(bad(value).message).toMatch(/^The npm registry in npm_config_registry is not /);
       }
     );
 
@@ -247,6 +258,21 @@ describe('installExtension() against another registry', () => {
     );
   });
 
+  it('should say the same for a 403 and name the registry in a non-JSON answer', async () => {
+    vi.stubEnv('npm_config_registry', 'https://acme.test/npm');
+    serve('https://acme.test/npm', 'thing', { status: 403 });
+
+    await expect(installExtension('thing', { dir })).rejects.toThrow(
+      /answered 403 for thing\. It wants credentials/
+    );
+
+    vi.stubGlobal('fetch', async () => answer('<html>sign in</html>'));
+
+    await expect(installExtension('thing', { dir })).rejects.toThrow(
+      "The registry https://acme.test/npm's answer for thing is not JSON."
+    );
+  });
+
   it('should refuse a bad registry before the network is asked', async () => {
     serve(DEFAULT_REGISTRY, 'thing');
 
@@ -267,5 +293,14 @@ describe('installExtension() against another registry', () => {
     await installExtension('https://downloads.test/ext.tgz', { dir });
 
     expect(asked).toEqual(['https://downloads.test/ext.tgz']);
+
+    // and a file, which is never asked of a registry either
+    const file = join(dirname(dir), 'ext.tgz');
+
+    writeFileSync(file, tgz(sigilPkg('ext', '1.0.0')));
+
+    await expect(installExtension(file, { dir, force: true })).resolves.toMatchObject({
+      mount: 'ext',
+    });
   });
 });

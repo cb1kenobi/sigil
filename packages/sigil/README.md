@@ -10471,7 +10471,7 @@ await main({
 });
 ```
 
-`installExtension(source, { dir, name?, integrity?, force? })` resolves to
+`installExtension(source, { dir, name?, integrity?, force?, registry? })` resolves to
 `{ mount, record, dir }`: what it is mounted as, what was written, and where the
 package is. A source is tried in this order: a drive letter or UNC path, then a
 path starting `.`, `/`, `\` or `~`, a `file:` URL, or a name ending in
@@ -10479,7 +10479,9 @@ path starting `.`, `/`, `\` or `~`, a `file:` URL, or a name ending in
 `https://` URL, downloaded and extracted, redirects followed; and anything else
 is an npm package name with an optional `@version`, tag or range. A bare `foo`
 is an npm name and never a relative directory -- `./foo` is how one is named.
-Plain `http://` and git sources are refused.
+Plain `http://` and git sources are refused. An npm name is looked up in `registry` when
+given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
+`https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is

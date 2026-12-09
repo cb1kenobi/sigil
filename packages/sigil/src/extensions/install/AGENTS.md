@@ -290,10 +290,16 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   Both sides of the comparison go through that, so a scope is never a prefix of
   another (`@acme` and `@acme-corp`). When `npm_config_registry` and
   `NPM_CONFIG_REGISTRY` are both set the lower-case one wins, which is the one
-  npm itself writes. This is also why running under `npm run` or `pnpm run`
-  works: they export their configuration, `.npmrc` included, to what they run,
-  and this reads it back -- so a `.npmrc` is honoured when the app is launched
-  that way and not otherwise, which is the whole of what the environment can do.
+  npm itself writes. What launches the app decides what it has, and
+  it was measured rather than assumed: `npm run` (npm 11) exports the general
+  `registry` from a `.npmrc` as `npm_config_registry` but **never a scoped one**
+  (`@npmcli/config` drops any key that starts with `@`), and `pnpm run` (pnpm 12)
+  exports no registry at all. So the scoped variable is one somebody sets on
+  purpose. `@` and `:` are not legal in a POSIX shell variable name, so it is
+  written `env 'npm_config_@acme:registry=https://...' mycli ...` there (a plain
+  `VAR=x cmd` and `export` both fail), or set by the parent process that spawns
+  the app; the `registry` option is the way that needs no shell. That is a real
+  limit and the reason `--registry` is the first follow-up.
 - **A value is https, with no credentials, no query and no fragment, and is
   never printed.** `http://` is refused for the reason `parseSource()` gives an
   `http://` URL: the registry says what a tarball hashes to, so one read in the
@@ -314,7 +320,7 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   of a URL; it wants an answer of its own rather than one made up here. So a
   registry that answers `401` or `403` is told, in the message, that credentials
   are not read and that a downloaded file can be installed instead, which is
-  the thing that works. Follow-ups: `.npmrc` (user, project and global, and the
+  the thing that works. Follow-ups: a `--registry` flag on the commands, `.npmrc` (user, project and global, and the
   `${VAR}` expansion in it), `//host/:_authToken`, and whether the record should
   remember the registry an upgrade has to go back to -- it does not today: a
   record keeps the spec and the integrity, and an install reads the environment
@@ -324,9 +330,15 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   configured registry's host, for a mirror that returns the upstream addresses
   unchanged; that is not done, so such a mirror's tarballs are fetched from npm
   directly. The integrity is the registry's either way. A follow-up.
+- **An accepted registry is printed.** The refused value is never echoed, but an
+  accepted one is named in the messages that need it (a 404, a 401, "could not
+  reach"). Userinfo is refused, so what is left to leak is a token written into
+  the **path**, which is uncommon and which the same rule cannot catch.
+- **`new URL()`'s normalisation is accepted.** `https:host.test`, `https://0x7f.1`
+  and `..` segments are read as the URL parser reads them; https and a host are
+  enforced on the parsed result, which is the claim that matters.
 - **Tests start from no `npm_config_*` at all** (`withoutNpmConfig()` in the
-  helpers): `npm` and `pnpm` export theirs, so a suite run through `pnpm test` on
-  a machine with a private registry would otherwise ask it, and fail on an address
-  that is the point of the assertion. The message for a registry that is not npm
+  helpers): a variable set in a shell, or exported by `npm`, would otherwise be
+  asked by a test that asserts the address of the default registry. The message for a registry that is not npm
   names it (`The registry https://acme.test/npm has no package called x.`); the
   default's wording is unchanged.

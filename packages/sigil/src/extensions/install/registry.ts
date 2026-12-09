@@ -54,9 +54,9 @@ function fromEnv(
  * saying exactly where; the registry of the package's **scope**, from
  * `npm_config_@scope:registry`; the `npm_config_registry` variable (or
  * `NPM_CONFIG_REGISTRY`); and `https://registry.npmjs.org`. `.npmrc` files are
- * not read, and neither is anything that authenticates (SIG-1005): a value npm
- * itself exported to the program -- running under `npm run` or `pnpm run` does
- * -- is what arrives here, which is the environment variable doing the work.
+ * not read, and neither is anything that authenticates (SIG-1005). Only the
+ * environment is: `npm run` exports the general `registry` setting to what it
+ * runs (measured, npm 11), but not a scoped one, and `pnpm run` exports neither.
  *
  * @param name - The package name, scope included.
  * @param registry - An explicit registry, which applies to every package.
@@ -134,5 +134,12 @@ function check(text: string, source: string): string {
     return refuse('has a query or a fragment, which a registry address does not');
   }
 
-  return url.href.replace(/\/+$/, '');
+  let end = url.href.length;
+
+  // not `replace(/\/+$/)`, which backtracks quadratically on a long run of slashes
+  while (end > 0 && url.href[end - 1] === '/') {
+    end--;
+  }
+
+  return url.href.slice(0, end);
 }
