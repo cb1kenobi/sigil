@@ -250,6 +250,8 @@ describe('extensionsCommand()', () => {
       const ran = await run('install', '--help');
 
       expect(ran.out).toMatch(/--registry \[url\]/);
+      // the one place a person reads the ranking, which is not npm's; help wraps it
+      expect(ran.out.replace(/\s+/g, ' ')).toMatch(/outranks npm_config_registry and a scope/);
     });
   });
 
