@@ -523,6 +523,23 @@ describe('sigil new', () => {
     expect(nameProblem('extension')).toContain('reserved for the module a host mounts');
   });
 
+  it('should refuse the name of the shared form as well, which its build could not write either', async () => {
+    const ran = await run(cli, tempDir('sigil-extension-shared-called-'), [
+      'new',
+      'extension.shared',
+      '--yes',
+      '--no-install',
+      '--no-git',
+    ]);
+
+    expect(ran.code).toBe(1);
+    expect(ran.stderr).toContain('reserved for the module a host mounts');
+    expect(nameProblem('extension.shared')).toContain('reserved for the module a host mounts');
+    // only the exact names: a longer one is a name like any other
+    expect(nameProblem('extension.shared.x')).toBeUndefined();
+    expect(nameProblem('my.extension')).toBeUndefined();
+  });
+
   it('should have no flag for it any more, so that a script that passes one fails', async () => {
     const ran = await run(cli, tempDir('sigil-extension-flag-'), [
       'new',

@@ -596,6 +596,13 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   A version it cannot read is a mismatch. **A mismatch is not reported**, because it is meant to
   be an ordinary outcome and a warning on it would be noise on every host built against another
   minor.
+  **The limit:** the walk starts at the app root, and the plugin resolves from the generated entry
+  under `node_modules/.sigil/`, while the host's own sources resolve from the file that imports
+  the runtime. A `node_modules/@ttylabs/sigil` strictly under the source tree, at a version other
+  than the one at or above the app root, is a copy the host's `src` inlines and this never reads, so
+  the range would be checked against, and the extension pointed at, the other one. Not handled, and
+  not an installable layout (a package manager puts the one copy at the root or above); the cost
+  is two runtimes in one bundle, which a mismatch was always allowed to cost.
 - **`sigil build` writes the shared form in a second pass, not a third entry.** `external` is
   the whole bundle's, so one graph cannot hold the runtime inlined for the executable and left
   out for the module. `bundleApp({ shared: true })` is the same function over the same app with

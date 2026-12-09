@@ -215,7 +215,8 @@ does not run at build time. What follows from that:
   Without the key, nothing changes. `sigil package` ignores the key, since
   extensions stay outside packaged binaries. `--bin` with the key is an error:
   an executable of your own calls `main` itself, so there is no schema to
-  export. So is `--name extension`, which would write the executable over it.
+  export. So is `--name extension` or `--name extension.shared`, which would write
+  the executable over one of the two files.
 - **A `sigil.shared` key makes it write `extension.shared.mjs` as well.** The
   same schema with `@ttylabs/sigil` left as an import, which a host that bundles
   the app uses when its own runtime satisfies `peerDependencies["@ttylabs/sigil"]`,
@@ -346,7 +347,7 @@ its `dev` script is `sigil build --quiet` and then the bundle.
 Every scaffold's manifest carries `"sigil": { "extension": "./dist/extension.mjs" }`
 and a `shared` form beside it, which makes the app mountable in another sigil app;
 delete the keys to opt out, and
-`extension` is refused as a name. `--no-install` and `--no-git` skip the
+`extension` and `extension.shared` are refused as names. `--no-install` and `--no-git` skip the
 install and `git init`. See
 [Running without a terminal](#running-without-a-terminal) for the flags that
 replace each question.

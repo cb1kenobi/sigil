@@ -319,10 +319,11 @@ export interface ScaffoldFile {
  * npm's own rule, minus the parts that do not apply to something being created:
  * no uppercase, no leading dot or underscore, and nothing that needs escaping
  * in a path. A scope is refused rather than handled -- the name is also the
- * directory and the bin, and `@acme/thing` is neither. So is `extension`: every
- * app is scaffolded mountable, its build writes the module a host mounts as
- * `extension.mjs`, and the executable is named after the app, so one called that
- * could never be built (SIG-994). Asked of a typed name by the prompt as well as
+ * directory and the bin, and `@acme/thing` is neither. So are `extension` and
+ * `extension.shared`: every app is scaffolded mountable, its build writes the
+ * modules a host mounts as `extension.mjs` and `extension.shared.mjs`, and the
+ * executable is named after the app, so one called either could never be built
+ * (SIG-994, SIG-1013). Asked of a typed name by the prompt as well as
  * of an argument, which is why it lives here and not in the command.
  *
  * @param name - The proposed name.
@@ -347,7 +348,7 @@ export function nameProblem(name: string): string | undefined {
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(name)) {
     return 'A name may only hold lowercase letters, digits, dots, hyphens and underscores';
   }
-  if (name === 'extension') {
+  if (name === 'extension' || name === 'extension.shared') {
     return 'The name is reserved for the module a host mounts, which the executable would be written over';
   }
   return undefined;
