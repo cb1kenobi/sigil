@@ -570,7 +570,9 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     // left as imports rather than inlined. Rolldown does not report these as
     // unresolved, which is the point: an external is a deliberate answer to
     // "this cannot be inlined" and an unresolved import is the absence of one
-    external: [...external, ...(shared ? [RUNTIME] : [])].flatMap((name) => [
+    // a conditional rather than a spread, which reads a string as its letters: `flatMap()` on
+    // what is not an array throws, and a test holds that to be a build that leaves nothing
+    external: (shared ? [...external, RUNTIME] : external).flatMap((name) => [
       name,
       new RegExp(`^${escapeRegExp(name)}/`),
     ]),
