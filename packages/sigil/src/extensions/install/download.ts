@@ -54,12 +54,7 @@ export interface TimedFetchOptions {
  * @returns The same address with what may carry a secret taken out.
  */
 export function redactUrl(url: string): string {
-  const [, scheme = '', rest = ''] = /^([a-z][a-z0-9+.-]*:[/\\]*)?([^]*)$/i.exec(url)!;
-  const end = rest.search(/[?#]/);
-  const location = end === -1 ? rest : rest.slice(0, end);
-  const tail = end === -1 ? '' : rest.slice(end);
-  const slash = location.search(/[/\\]/);
-  const authority = slash === -1 ? location : location.slice(0, slash);
+  const { authority, location, scheme, tail } = split(url);
   const at = scheme ? authority.lastIndexOf('@') : -1;
   const shown = at === -1 ? location : `…@${location.slice(at + 1)}`;
 
@@ -67,22 +62,49 @@ export function redactUrl(url: string): string {
 }
 
 /**
+ * Where a URL's parts are, found the way the WHATWG parser finds them.
+ *
+ * One definition of the authority for the two functions that ask, because they
+ * have to agree: a spelling one calls userinfo and the other prints is a leak.
+ * The parser **removes** ASCII tab, line feed and carriage return wherever they
+ * are before it reads anything, so `https://\t/user:pw@host` is a URL with
+ * userinfo, and so does this. The authority follows any run of slashes or
+ * backslashes after the scheme and ends at the next one or a `?` or `#`.
+ */
+function split(url: string): {
+  authority: string;
+  location: string;
+  scheme: string;
+  tail: string;
+} {
+  const [, scheme = '', rest = ''] = /^([a-z][a-z0-9+.-]*:[/\\]*)?([^]*)$/i.exec(
+    url.replace(/[\t\n\r]/g, '')
+  )!;
+  const end = rest.search(/[?#]/);
+  const location = end === -1 ? rest : rest.slice(0, end);
+  const slash = location.search(/[/\\]/);
+
+  return {
+    authority: slash === -1 ? location : location.slice(0, slash),
+    location,
+    scheme,
+    tail: end === -1 ? '' : rest.slice(end),
+  };
+}
+
+/**
  * Whether a URL has credentials in it: anything before an `@` in its authority.
  *
  * Read off the text, because that is what a person typed and what would be
- * recorded, and checked the way the WHATWG parser finds the authority -- after
- * any run of slashes or backslashes, up to the next one or a `?` or `#` -- so
- * `https:////user@host/` and `https://host\\@x` are each what the parser says
- * they are. An empty `https://@host/` counts: there is nothing to keep it for.
+ * recorded, and checked the way the WHATWG parser finds the authority (see
+ * `split()`) -- so `https:////user@host/` and `https://host\\@x` are each what the
+ * parser says they are. An empty `https://@host/` counts: there is nothing to keep it for.
  *
  * @param url - An absolute URL.
  * @returns `true` when the authority has userinfo.
  */
 export function hasCredentials(url: string): boolean {
-  const rest = url.replace(/^[a-z][a-z0-9+.-]*:[/\\]*/i, '');
-  const authority = rest.split(/[/\\?#]/, 1)[0]!;
-
-  return authority.includes('@');
+  return split(url).authority.includes('@');
 }
 
 /**

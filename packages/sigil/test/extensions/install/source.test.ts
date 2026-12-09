@@ -134,6 +134,40 @@ describe('parseSource()', () => {
       }
     });
 
+    it.each([
+      'https://\t/user:hunter2@example.com/ext.tgz',
+      'https://\n\\user:hunter2@example.com/ext.tgz',
+      'https:///\t/hunter2@example.com/ext.tgz',
+    ])(
+      'should read the authority as the URL parser does, tabs and newlines removed: %j',
+      (text) => {
+        // what the parser makes of it, so the case is not a guess
+        expect(new URL(text).password + new URL(text).username).toContain('hunter2');
+        expect(() => parseSource(text)).toThrow(/credentials/);
+        expect(() => parseSource(text)).not.toThrow(/hunter2/);
+      }
+    );
+
+    it.each([
+      ' https://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      'https://user:hunter2@example.com/ext.tgz?sig=hunter2 ',
+      'https://user:hunter2@example.com/ext.tgz?sig=hunter2\n',
+      'h\tttps://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      'ext.tgz?sig=hunter2 ',
+      'file://user:hunter2@example.com/ext.tgz?sig=hunter2',
+    ])('should not echo a secret in any refusal of what was typed: %j', (text) => {
+      let message = '';
+
+      try {
+        parseSource(text);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).not.toBe('');
+      expect(message).not.toContain('hunter2');
+    });
+
     it('should not echo a query or credentials in the refusal of another scheme', () => {
       const http = () => parseSource('http://user:hunter2@example.com/ext.tgz?sig=hunter2');
       const git = () => parseSource('git+https://user:hunter2@example.com/ext.git?sig=hunter2');

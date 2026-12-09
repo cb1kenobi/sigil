@@ -335,6 +335,17 @@ describe('installExtension() from an https URL', () => {
       expect((failure as Error).message).not.toContain('hunter2');
     });
 
+    it('should not print it when the engine quotes the address in its own message', async () => {
+      vi.stubGlobal('fetch', async (url: string) => {
+        throw new TypeError(`Failed to parse URL from ${url}`);
+      });
+
+      const failure = await installExtension(SIGNED, { dir }).catch((error: Error) => error);
+
+      expect((failure as Error).message).toContain(`Could not reach ${URL_}?…`);
+      expect((failure as Error).message).not.toContain('hunter2');
+    });
+
     it('should not print it when the body is too large', async () => {
       routes.set(SIGNED, () =>
         answer('x', { headers: { 'content-length': String(500 * 1024 * 1024) } })

@@ -66,7 +66,7 @@ export function parseSource(
 
   if (!text || text !== text.trim()) {
     throw new CLIError(
-      `"${escapeControls(text)}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
+      `"${escapeControls(redactUrl(text.trim()))}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
     );
   }
 
@@ -84,7 +84,7 @@ export function parseSource(
     // read it as `/x`: a different file than the one typed
     if (!/^file:\//i.test(text)) {
       throw new CLIError(
-        `Cannot read ${escapeControls(text)} as a file path: a file: URL is absolute, file:///path. A relative path is written ./path.`
+        `Cannot read ${escapeControls(redactUrl(text))} as a file path: a file: URL is absolute, file:///path. A relative path is written ./path.`
       );
     }
 
@@ -126,7 +126,7 @@ export function parseSource(
 
   if (!match) {
     throw new CLIError(
-      `"${escapeControls(text)}" is not an npm package name. A relative directory is written ./name, and an https URL begins with https://.`
+      `"${escapeControls(redactUrl(text))}" is not an npm package name. A relative directory is written ./name, and an https URL begins with https://.`
     );
   }
 
@@ -152,7 +152,7 @@ function fileUrlPath(text: string, windows: boolean): string {
     return fileURLToPath(text, { windows });
   } catch (error) {
     throw new CLIError(
-      `Cannot read ${escapeControls(text)} as a file path: ${escapeControls((error as Error).message)}`
+      `Cannot read ${escapeControls(redactUrl(text))} as a file path: ${escapeControls(redactUrl((error as Error).message))}`
     );
   }
 }

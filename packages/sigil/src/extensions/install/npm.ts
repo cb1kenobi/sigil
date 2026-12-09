@@ -152,8 +152,11 @@ export function unreachable(url: string, error: unknown): CLIError {
   }
 
   const cause = (error as { cause?: { message?: unknown; code?: unknown } }).cause;
+  // an engine's message often quotes the address it was given
   const reason = escapeControls(
     String(cause?.message || cause?.code || (error as Error).message || error)
+      .split(url)
+      .join(redactUrl(url))
   );
 
   return new CLIError(

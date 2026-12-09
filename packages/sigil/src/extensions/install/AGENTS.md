@@ -217,7 +217,8 @@ rules, and they differ on purpose.
   `https://token@host/x.tgz` (and the empty `https://@host/`) throw a `CLIError`
   from `parseSource()`, before anything is fetched, recorded or printed, and the
   message does not echo the credential. `hasCredentials()` reads the authority the
-  way a WHATWG parser finds it -- after any run of `/` or `\`, up to the next
+  way a WHATWG parser finds it -- ASCII tab, LF and CR removed first, since the
+  parser does, then after any run of `/` or `\`, up to the next
   `/`, `\`, `?` or `#` -- so `https:////user@host/` is refused and an `@` in a path
   or a query is not. Refused rather than stripped: stripping would fetch
   something other than what was typed, anonymously, and answer `401` about it. There is no way to give
@@ -228,9 +229,13 @@ rules, and they differ on purpose.
   **printed or kept** it is `?…`: the install line, `list` and its `--json`, every
   error (`answered 403`, `Could not reach`, too large, a refused redirect --
   including the redirect's _target_, which is where a signed address usually is),
-  and the refusal of another scheme. A fragment is `#…` and userinfo `…@`. That is
+  and every refusal of what was typed in `parseSource()` -- a stray space included --
+  and the engine's own message, which quotes the address it was given. A fragment is `#…` and userinfo `…@`. That is
   `redactUrl()` in `download.ts`, which is also what `timedFetch()` uses, so
   `sigil package` gets it for the same messages.
+  Not covered: `pkg@https://user:secret@host/x`, which reads as the npm package
+  `pkg` with a URL for a version and is echoed by "No version matches". Left for the
+  spec parser's own ticket (SIG-1006), since the fix is in what a spec may be.
 - **The record keeps the redacted form, because nothing re-fetches it.** The
   record's comment says an upgrade starts from `source`, but there is no upgrade
   command: `installExtension()` takes what it is given, and `list` only prints.

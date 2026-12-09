@@ -33,6 +33,11 @@ describe('redactUrl()', () => {
     expect(redactUrl(url)).toBe(shown);
   });
 
+  it('should read the authority with tabs and newlines removed, as the URL parser does', () => {
+    expect(redactUrl('https://\t/user:pw@example.com/a')).toBe('https:///…@example.com/a');
+    expect(hasCredentials('https://\n\\user:pw@example.com/a')).toBe(true);
+  });
+
   it('should leave text that is not a URL alone but for what follows a ? or #', () => {
     expect(redactUrl('deploy@^1')).toBe('deploy@^1');
     expect(redactUrl('a?b')).toBe('a?…');

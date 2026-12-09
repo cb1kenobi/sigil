@@ -1,6 +1,6 @@
 import type { ExtensionKind } from '../types.js';
 
-/** Where an extension came from, which a `list` shows and an upgrade starts from. */
+/** Where an extension came from, which a `list` shows. A URL's is as it is printed, so it is not one to fetch again. */
 export type ExtensionSource =
   /** A directory used in place. */
   | { readonly path: string; readonly type: 'link' }
