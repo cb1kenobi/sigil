@@ -1052,7 +1052,13 @@ prompt, and a full-screen app.
   it warns that it did not type-check, and the warning is not on the page. So
   the page's claim that the build type-checks the app is not replayed: linking
   `typescript` into the scaffold, as vitest is, would do it, and is left for a
-  ticket of its own.
+  ticket of its own. The un-type-checked build is only true while `typescript` cannot be
+  resolved from the temporary app, and `NODE_PATH` can make it resolvable -- pnpm's
+  shims set it to the private hoist directory -- after which the build type-checks the
+  bare scaffold and fails on `@types/node`. `environment()` drops it, so the build
+  does not depend on the machine's answer; measured by running the guide test with
+  `NODE_PATH` pointing at `packages/cli/node_modules`, which fails both builds
+  without that and passes with it.
   Sabotaged by putting the old line back, `4 commands into dist/my-cli.mjs`, which
   fails the step.
 - **A guide imports a component from its own subpath.** SIG-330 made

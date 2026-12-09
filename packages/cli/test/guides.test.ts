@@ -56,7 +56,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
  *   still passes is to run it.
  *
  * A `$` line that runs anything else -- `npx`, `npm run check`, the bundle in
- * `dist/` -- is left alone. Those need a network, a package manager or a build,
+ * `dist/` -- is left alone. Those need a network or a package manager,
  * which is the `new.test.ts` reason for doing that half by hand, and the guides
  * show their output as illustration rather than as a claim this can check.
  *

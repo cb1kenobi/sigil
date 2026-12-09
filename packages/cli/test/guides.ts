@@ -273,7 +273,8 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
  * The environment a transcript is run in.
  *
  * Fixed rather than inherited for everything that changes what an app prints:
- * the width help wraps at, colour, sigil's own debug log, and every variable a
+ * the width help wraps at, colour, sigil's own debug log, where a module is
+ * resolved from, and every variable a
  * transcript in the guide sets -- so a `DEPLOY_RETRIES` left in somebody's shell
  * cannot change the answer to a line that does not set it. A caller that wants
  * colour adds `FORCE_COLOR` after this, which is what the capture script does.
@@ -288,7 +289,11 @@ export function environment(
   own: Readonly<Record<string, string>>
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const name of ['DEBUG', 'FORCE_COLOR', 'NO_COLOR', 'SIGIL_LOCALE']) {
+  // NODE_PATH is the one that decides what `sigil build` can resolve from a temporary app:
+  // pnpm's shims set it to its private hoist directory, so whether the build finds
+  // `typescript` -- and then fails on the scaffold's `@types/node` -- would be the
+  // machine's answer rather than the guide's
+  for (const name of ['DEBUG', 'FORCE_COLOR', 'NODE_PATH', 'NO_COLOR', 'SIGIL_LOCALE']) {
     delete env[name];
   }
   for (const name of Object.keys(env)) {
