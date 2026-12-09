@@ -9974,6 +9974,7 @@ import {
   data,
   state,
   home,
+  isInside,
   tmp,
   configDirs,
   dataDirs,
@@ -10003,6 +10004,29 @@ for `data()` when you want the data directory.
 ```js
 baseDir(process.env.XDG_DATA_HOME) ?? expand('~/.local/share');
 ```
+
+`isInside(dir, target)` is whether `target` lies strictly under `dir`, by path
+arithmetic and not by looking at the disk. It is for a path that came from
+somebody else's data -- an archive entry, a registry path, a cache name --
+where a `..` is how a write lands outside the directory it was meant for.
+
+```js
+import { isInside } from '@ttylabs/sigil/paths';
+
+isInside('/app', '/app/dist/a.js'); // true
+isInside('/app', '/app'); // false: strictly under, never the directory itself
+isInside('/app/dist', '/app/dist-old/a.js'); // false: whole segments
+isInside('/app', '/app/..foo'); // true: a child called ..foo is a child
+isInside('/app', '/app/../other'); // false
+```
+
+It asks `relative()` rather than comparing prefixes, so it needs no trailing
+separator and compares the way `node:path` for the platform does -- `c:\app\x` is
+inside `C:\App` on Windows, and a case-insensitive macOS volume is not
+folded. A relative argument is resolved against the working
+directory, and a path on another drive is outside. A symlink is not followed: the
+guard is about what a path _says_. The third argument takes another platform's
+`node:path`, which is how both are tested on one machine.
 
 `configHome()` reads `XDG_CONFIG_HOME` and `configDirs()` reads
 `XDG_CONFIG_DIRS`, so each is named for its own variable. It was called
