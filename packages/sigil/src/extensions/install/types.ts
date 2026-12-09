@@ -31,4 +31,10 @@ export interface InstallOptions {
   readonly integrity?: string;
   /** The mount name, when it is not the package's name with its scope removed. */
   readonly name?: string;
+  /**
+   * The npm registry to resolve a package against, an https URL. It applies to every npm
+   * package and outranks the environment; without it, `npm_config_@scope:registry`
+   * and then `npm_config_registry` are read, and then `https://registry.npmjs.org`.
+   */
+  readonly registry?: string;
 }

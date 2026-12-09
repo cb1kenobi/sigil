@@ -2,7 +2,7 @@ import { installedExtensions } from '../../../src/extensions/index.js';
 import { extensionsCommand } from '../../../src/extensions/install/index.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, sri, tgz } from './helpers.js';
+import { answer, readRecords, sigilPkg, sri, tgz, withoutNpmConfig } from './helpers.js';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,11 +18,13 @@ let dir: string;
 beforeEach(() => {
   box = tempDir('sigil-ext-command-');
   dir = join(box, 'extensions');
+  withoutNpmConfig();
 });
 
 afterEach(() => {
   expect(process.exitCode, 'a run left an exit code on the worker').toBeUndefined();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 /** Runs `host extensions <argv>`. */

@@ -70,6 +70,31 @@ an npm name and never a relative directory; `./foo` is how one is named, which i
 npm's rule. `http://` and git sources (`git+https://`, `github:user/repo`) are
 refused.
 
+## Which registry an npm name is looked up in
+
+`https://registry.npmjs.org`, unless something says otherwise. In this order:
+
+| Where                                 | What it says                                                     |
+| ------------------------------------- | ---------------------------------------------------------------- |
+| `installExtension(..., { registry })` | One registry for every npm package the call installs             |
+| `npm_config_@acme:registry`           | The registry for packages in the `@acme` scope                   |
+| `npm_config_registry`                 | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
+
+So a company's private extensions can be installed by name with the scope's
+variable set: `npm_config_@acme:registry=https://npm.acme.example`, then
+`mycli extensions install @acme/deploy`. `npm` and `pnpm` export their configuration
+to whatever they run, so an app started with `npm run` or `pnpm run` already has
+them, a `.npmrc` included. An empty variable is the same as none.
+
+A registry is an `https://` URL, which may have a path
+(`https://acme.example/artifactory/api/npm/npm`) and may not have a user name, a
+password, a query or a fragment. An error about one names where it was set and never
+what it was.
+
+`.npmrc` files are **not** read, and neither is anything that authenticates: no auth
+token is sent, so a registry that wants one answers `401` and the install says so.
+Download the package and install the file instead.
+
 ## What is checked
 
 An **npm** install is verified against the registry's `dist.integrity` every

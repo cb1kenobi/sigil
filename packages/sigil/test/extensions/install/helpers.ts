@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { vi } from 'vitest';
 
 /** One thing to write into a test archive. */
 export interface Member {
@@ -156,4 +157,21 @@ export function answer(
   }
 
   return response;
+}
+
+/**
+ * Takes every `npm_config_*` variable out of the environment, until
+ * `vi.unstubAllEnvs()`.
+ *
+ * npm and pnpm both export their configuration to what they run, so a suite run
+ * with `pnpm test` has `npm_config_registry` set, and on a machine with a private
+ * registry it is not the default. An install reads it (SIG-1005), so a test that
+ * asserts the address of the default registry has to start from none.
+ */
+export function withoutNpmConfig(): void {
+  for (const key of Object.keys(process.env)) {
+    if (/^npm_config_/i.test(key)) {
+      vi.stubEnv(key, undefined);
+    }
+  }
 }
