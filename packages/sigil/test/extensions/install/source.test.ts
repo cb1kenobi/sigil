@@ -151,6 +151,13 @@ describe('parseSource()', () => {
       });
     });
 
+    it.each(['npm:~user', 'npm:~user@1'])(
+      'should refuse %j, the prefix being no way round the ~ rule',
+      (text) => {
+        expect(() => parseSource(text)).toThrow(/does not start with a ~/);
+      }
+    );
+
     it.each(['npm:', 'npm:a/b', 'npm:@acme'])('should refuse %j with a name message', (text) => {
       expect(() => parseSource(text)).toThrow(/is not an npm package name/);
     });

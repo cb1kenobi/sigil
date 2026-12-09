@@ -122,10 +122,10 @@ function expandTerm(operator: string, partial: Partial): Comparator[] {
   const { major, minor, patch } = partial;
 
   // `*`, `x`, an empty term: anything -- except past or before it, which is
-  // nothing at all: `>*` and `<*` are `<0.0.0-0` in npm, and `>*` matching
+  // nothing at all: `>*` and `<*` are `<0.0.0-0` in npm, and here, and `>*` matching
   // everything is the opposite of what it says
   if (major === undefined) {
-    return operator === '<' || operator === '>' ? [{ bound: '0.0.0', op: '<' }] : [];
+    return operator === '<' || operator === '>' ? [{ bound: '0.0.0-0', op: '<' }] : [];
   }
 
   switch (operator) {

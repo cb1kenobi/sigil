@@ -92,7 +92,7 @@ export function parseSource(
   // rather than read as a package or a relative path called `~user`
   if (text.startsWith('~')) {
     throw new CLIError(
-      `Cannot install ${escapeControls(text)}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./${escapeControls(text)} for a directory called that.`
+      `Cannot install ${escapeControls(text)}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./~name for a directory called that.`
     );
   }
 
@@ -132,6 +132,13 @@ export function parseSource(
 
   // `npm:foo@1` names the registry's `foo`, which is what a bare `foo@1` does
   const bare = text.replace(NPM_PREFIX, '');
+
+  if (bare.startsWith('~')) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(text)}: a package name does not start with a ~ here, and \`~user\` is a shell's way to another user's home directory.`
+    );
+  }
+
   const at = bare.indexOf('@', 1);
   const match = NPM.exec(bare);
 

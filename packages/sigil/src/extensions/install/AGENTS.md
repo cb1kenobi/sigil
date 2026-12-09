@@ -38,7 +38,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
 - **A source is read in an order that is the whole rule.** `source.ts`:
   1. A drive letter or a UNC path, **before any URL is parsed** --
      `new URL('C:\\x')` is a good URL whose scheme is `c:`. Then anything
-     starting with `.`, `/`, `\` or `~`, and a `file:` URL, which goes through
+     starting with `.`, `/` or `\`, `~` or `~/` (`~user` is refused here, before
+     the `file:` and `.tgz` rules), and a `file:` URL, which goes through
      `fileURLToPath()` and nothing else: slicing the scheme off turns
      `file:///C:/x` into `/C:/x`. A plain path and a `file://` URL are both
      accepted for everything local, because both were asked for.
@@ -278,8 +279,9 @@ now either read as npm reads it or refused with a message that says why.
 - **`>*` and `<*` match nothing, and `>=*`, `<=*`, `^*`, `~*` match everything.**
   `>*` was an empty comparator list, which is "anything", so a bound that says
   "past every version" installed the newest one. npm reads both as `<0.0.0-0`;
-  here they are `<0.0.0`, which no listed version satisfies (a pre-release of
-  `0.0.0` is kept out by the pre-release rule, since a wildcard writes none). The
+  here they are `<0.0.0-0`, the lowest version there is, which no listed version
+  satisfies -- not `<0.0.0`, which a `0.0.0-alpha` meets once another term of
+  the same set writes a pre-release on `0.0.0`. The
   install then says "No version ... matches", which is the answer.
 - **A `v` prefix is read, as npm reads it, and the comment saying otherwise was the
   bug.** `v1.2.3` is `1.2.3`, and so are `=v1.2.3`, `^v1.2.3` and `>=v1.2`:
@@ -296,7 +298,9 @@ now either read as npm reads it or refused with a message that says why.
   `file:` and `.tgz` rules, so `~user/ext.tgz` is refused too and is not a
   relative path with a tilde in it. A directory with that name is `./~user`, and
   the message says so. A package genuinely called `~something` cannot be installed
-  by name; none is known and the alternative is a typo that installs the wrong thing.
+  by name, `npm:` or not (the prefix is taken off first and the check is on what
+  is left); none is known and the alternative is a typo that installs the wrong
+  thing.
 - **`npm:foo@1` is `foo@1`; `alias@npm:foo@1` is refused.** The prefix was caught by
   the scheme rule and reported as an unsupported git source. A leading `npm:` is
   now taken off, which is what npm does for an argument with no alias, and the
