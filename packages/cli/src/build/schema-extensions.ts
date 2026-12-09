@@ -164,12 +164,11 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
     return { complete: false, entries: [], file };
   }
 
-  const members = flatten(map, sealedResolver(parsed));
+  // a numeric key is the string it is spelled as (`1.0` and `0x1` are `'1'`), so `{ '1': a, 1: b }`
+  // is one key and the last spelling wins, as it does for the object
+  const members = flatten(map, sealedResolver(parsed)).map(numbered);
   const entries: SchemaExtension[] = [];
   let complete = true;
-
-  // `{ '1': a, 1: b }` is one key, which `propertyKey()` cannot say of the second spelling
-  const numbered = new Set(members.flatMap((member) => numericKey(member) ?? []));
 
   for (const member of members) {
     // `__proto__: value` sets the prototype and is not a key
@@ -178,8 +177,7 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
       continue;
     }
 
-    const key =
-      member.type === 'SpreadElement' ? undefined : (propertyKey(member) ?? numericKey(member));
+    const key = member.type === 'SpreadElement' ? undefined : propertyKey(member);
 
     // a spread that was not a literal, or a key that is an expression
     if (key === undefined) {
@@ -192,27 +190,33 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
       continue;
     }
 
-    const entry = entryOf(parsed, members, key, lacks);
-    // a key a number is also spelled as is one this does not follow
-    entries.push(numbered.has(key) ? { ...entry, literal: false, value: undefined } : entry);
+    entries.push(entryOf(parsed, members, key, lacks));
   }
 
   return { complete, entries, file };
 }
 
 /**
- * The key a numeric literal is, as the object it is in spells it: `1.0` and `0x1` are `'1'`.
+ * A member whose key is a numeric literal, with the key written as the string it is.
+ *
+ * Done to the members before anything reads a key, so that `fieldOf()` and
+ * `propertyKey()` see one spelling: `1.0` and `0x1` are `'1'`.
  *
  * @param member - A member of an object literal.
- * @returns The key, or `undefined` for any other member.
+ * @returns The member, rewritten when its key is a number.
  */
-function numericKey(member: Member): string | undefined {
+function numbered(member: Member): Member {
   if (member.type === 'SpreadElement' || member.computed || member.key.type !== 'Literal') {
-    return undefined;
+    return member;
   }
 
   const { value } = member.key;
-  return typeof value === 'number' || typeof value === 'bigint' ? String(value) : undefined;
+  return typeof value === 'number' || typeof value === 'bigint'
+    ? ({
+        ...member,
+        key: { ...member.key, raw: JSON.stringify(String(value)), value: String(value) },
+      } as Property)
+    : member;
 }
 
 /**
@@ -233,16 +237,36 @@ function exportedSchema(parsed: ParsedModule): ReturnType<typeof defaultObject> 
           (spec) => spec.exported.type === 'Identifier' && spec.exported.name === 'default'
         ))
   );
-  const exported = parsed.program.body.some(
-    (node) =>
-      node.type === 'ExportNamedDeclaration' &&
-      node.declaration?.type === 'VariableDeclaration' &&
-      node.declaration.declarations.some(
-        (each) => each.id.type === 'Identifier' && each.id.name === 'schema'
-      )
-  );
-  const object = !hasDefault && exported ? bindingObject(parsed, 'schema', false) : undefined;
-  return object && { binding: 'schema', object };
+  // `export const schema = ...`, or `export { schema }` / `export { local as schema }`, with how
+  // many times the binding is named by the export itself: the binding is known only if
+  // nothing else is done to it, as for a default export
+  const names = parsed.program.body.flatMap((node): { allowed: number; local: string }[] => {
+    if (node.type !== 'ExportNamedDeclaration') {
+      return [];
+    }
+    if (node.declaration?.type === 'VariableDeclaration') {
+      return node.declaration.declarations.flatMap((each) =>
+        each.id.type === 'Identifier' && each.id.name === 'schema'
+          ? [{ allowed: 1, local: 'schema' }]
+          : []
+      );
+    }
+    return node.source
+      ? []
+      : node.specifiers.flatMap((spec) =>
+          spec.exported.type === 'Identifier' &&
+          spec.exported.name === 'schema' &&
+          spec.local.type === 'Identifier'
+            ? // the declaration, the local name, and the exported one when it is the same word
+              [{ allowed: spec.local.name === 'schema' ? 3 : 2, local: spec.local.name }]
+            : []
+        );
+  });
+  const [only] = names;
+  const object =
+    !hasDefault && names.length === 1 ? bindingObject(parsed, only!.local, false) : undefined;
+
+  return object && mentions(parsed, only!.local) <= only!.allowed ? { object } : undefined;
 }
 
 /**
@@ -263,8 +287,7 @@ function entryOf(
   const field = fieldOf(members, key, lacks);
   // where the spelling that runs is, which is the one the warning quotes
   const spelled = members.findLast(
-    (member): member is Property =>
-      member.type !== 'SpreadElement' && (propertyKey(member) ?? numericKey(member)) === key
+    (member): member is Property => member.type !== 'SpreadElement' && propertyKey(member) === key
   )!;
   const node = (field.kind === 'written' ? field.node : spelled.value) as Expression;
   const { column, line } = locate(parsed, spelled.start);

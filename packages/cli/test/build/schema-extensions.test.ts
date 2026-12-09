@@ -173,7 +173,7 @@ export default schema;`)
 
 describe('what the object really says', () => {
   it.each(['1: abs', '1.0: abs', '0x1: abs'])(
-    'should not call a key a number is also spelled as literal: %s',
+    'should read a key a number is also spelled as once, and the last spelling wins: %s',
     (later) => {
       const found = read(`export default { extensions: { '1': './x', ${later} } };`);
 
@@ -182,9 +182,16 @@ describe('what the object really says', () => {
     }
   );
 
+  it('should read a number written last as what runs, which can be the relative one', () => {
+    expect(summary("export default { extensions: { '1': '/abs', 1: './one' } };")).toEqual([
+      ['1', true, './one'],
+    ]);
+  });
+
   it('should list a numeric key as the key it is', () => {
-    expect(summary("export default { extensions: { 1: './x' } };")).toEqual([
-      ['1', false, undefined],
+    expect(summary("export default { extensions: { 1: './x', 2.0: { path: './y' } } };")).toEqual([
+      ['1', true, './x'],
+      ['2', true, { path: './y' }],
     ]);
   });
 
@@ -196,9 +203,9 @@ describe('what the object really says', () => {
   });
 
   it('should take a shorthand __proto__ for the key it is', () => {
-    expect(
-      read("const __proto__ = './x'; export default { extensions: { __proto__ } };")
-    ).toBeDefined();
+    const found = read("const __proto__ = './x'; export default { extensions: { __proto__ } };");
+
+    expect(found?.entries.map((entry) => entry.key)).toEqual(['__proto__']);
   });
 
   it('should put the position at the spelling that runs', () => {
@@ -217,6 +224,21 @@ describe('what the object really says', () => {
     expect(summary("export const schema = { extensions: { a: './x' } };")).toEqual([
       ['a', true, './x'],
     ]);
+  });
+
+  it.each([
+    "const schema = { extensions: { a: './x' } };\nexport { schema };",
+    "const local = { extensions: { a: './x' } };\nexport { local as schema };",
+  ])('should read a schema exported by name: %s', (source) => {
+    expect(summary(source)).toEqual([['a', true, './x']]);
+  });
+
+  it.each([
+    "export const schema = { extensions: { a: './x' } };\nschema.extensions = { a: abs };",
+    "const schema = { extensions: { a: './x' } };\nschema.extensions = { a: abs };\nexport { schema };",
+    "const local = { extensions: { a: './x' } };\nlocal.extensions = { a: abs };\nexport { local as schema };",
+  ])('should not read a schema export something else is done to: %s', (source) => {
+    expect(read(source)).toBeUndefined();
   });
 
   it('should leave the schema export alone where a default export wins', () => {

@@ -116,7 +116,7 @@ src/index.ts:12:5: warning: the "shout" extension is the relative path "./extens
 A path the app computes is never reported -- `resolve(...)`, a variable, a template with a
 substitution -- since writing one is saying you meant it. Neither is a bare word such as
 `extensions/shout.mjs`, which a loader may read as a package name. It is resolved relative to
-`baseDir` today and fails built in the same way, so write it with `./` or make it absolute. It is a warning and not an error:
+`baseDir` today and fails built in the same way, so make it absolute. It is a warning and not an error:
 a tool that really is run beside its extensions is right to use a relative path.
 
 ### An extension that ships as a dependency
