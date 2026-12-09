@@ -1094,16 +1094,18 @@ export function mountContext(): MountContext {
  * with it. `sigil build` writes the call into the module it generates; a
  * hand-written extension makes it itself.
  *
- * Nothing is done for an extension that declares no `locales`, for a call with no
- * context -- a host from before this existed, or the extension run as the program
- * it also is, whose own `main()` loads its catalog -- or where the host is this
- * very copy. That last is a runtime the two share, where the module state is one
- * and loading the extension's catalog would take the host's out of effect; the
- * shared runtime keeps the host's, and the extension's strings are translated
- * only by what the host's catalog holds.
+ * Nothing is done for a call with no context -- a host from before this existed, or
+ * the extension run as the program it also is, whose own `main()` loads its catalog
+ * -- or where the host is this very copy. That last is a runtime the two share,
+ * where the module state is one and loading the extension's catalog would take the
+ * host's out of effect; the shared runtime keeps the host's, and the extension's
+ * strings are translated only by what the host's catalog holds. An extension that
+ * declares no `locales` puts English in effect in its own copy, so that what an
+ * earlier extension sharing the copy loaded does not translate it.
  *
  * The host's catalog never translates the extension's sentences and the
- * extension's never translates the host's, because each reads only its own copy.
+ * extension's never translates the host's, because each reads only its own copy --
+ * which is true of a runtime the extension carries, and not of one it shares.
  *
  * @param context - What the function was called with.
  * @param locales - The extension's `locales`.
@@ -1112,7 +1114,7 @@ export async function loadMountedCatalog(
   context: unknown,
   locales: Locales | undefined
 ): Promise<void> {
-  if (!locales || typeof context !== 'object' || context === null) {
+  if (typeof context !== 'object' || context === null) {
     return;
   }
 

@@ -270,9 +270,14 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   translated by what the host's catalog holds. Not a case this repository has yet -- a
   built extension carries its own copy, a bundled one too -- and written so that SIG-1013's
   shared form cannot silently turn the host's strings English.
-- **An extension with no `locales`, and a call with no context, load nothing.** The first
-  must not clear a catalog already in effect and the second is the extension run as the
-  program it also is, whose own `main()` loads its catalog.
+- **A call with no context loads nothing, and an extension with no `locales` loads English.**
+  The first is the extension run as the program it also is, whose own `main()` loads its
+  catalog. The second puts English in effect in its own copy, which is **not** the host's
+  (that case returned above), so it clears only what an earlier extension that shares the
+  copy -- two unbuilt extensions resolving one `@ttylabs/sigil` -- left there. Without it the
+  second said the first's German. A shared runtime is also where "never translates"
+  above stops being true: a hand-written extension run from source beside a host that
+  resolves the same package has one module state, and is translated by the host's catalog.
 - **All three ways of mounting go through the one call.** From disk in a host run from
   source, from disk in a built host, and bundled into a host (SIG-1012): `loadSchema()`
   calls whatever the module exports, whichever way the module was reached.
@@ -280,6 +285,9 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   mounts it each of the three ways and spawns the host with `SIGIL_LOCALE` set, also for a
   host that ships no catalog of its own; `test/extensions/locale.test.ts` holds the
   module's half, with a second copy under `vi.resetModules()`.
+- **Not covered:** an extension whose `run()` calls its own copy's `main()` has nothing in
+  flight there to put the host's locale back, so what it loads is the environment's. Nothing
+  asks for it, and it is where a locale the host got from `main({ locale })` would not reach.
 - **Help, errors and plurals follow with no more mechanism.** Help asks a `desc` thunk
   when it is rendered, an error is translated where it is built, and a plural reads the
   same copy's `Intl.PluralRules`.

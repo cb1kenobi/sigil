@@ -372,7 +372,7 @@ a working app does not become unmountable for carrying a `version`.
   annotations (`readOnly`, `destructive`, `idempotent`), the command hooks, `baseDir`,
   and `formats`, scoped to the extension.
 - **Dropped:** `settings`, `version`, `updateCheck`, `topicSeparator`, `defaultLocale`,
-  `locales`, the `quiet`, `completion` and `schema` booleans, a `help` that is a boolean,
+  `locales` (from the mounted command; the extension's own runtime reads them, below), the `quiet`, `completion` and `schema` booleans, a `help` that is a boolean,
   `beforeParse` and `afterParse` (which fire from the schema of the run, so are the
   host's), and `alias`, `hidden` and `default`, which are the host's declaration's to say.
 
@@ -392,11 +392,14 @@ Declare `locales` on the extension's schema as an app does, and `sigil build` wr
 call that loads the one the host asked for -- `SIGIL_LOCALE=de my-cli greeter` says
 it in German when the extension ships `de`, and `de_AT` reaches a `de` catalog as it does
 for the host. The host's catalog never translates the extension's sentences, nor the
-extension's the host's. An extension that exports a function (the built module does) is
+extension's the host's -- where the extension carries its own runtime, as a built one
+does. A hand-written extension run from source that resolves the host's own copy of the
+package shares one runtime with it, and is translated by the host's catalog alone. The
+extension's own `defaultLocale` is ignored; the host's locale decides. An extension that exports a function (the built module does) is
 called with `{ copy, locale }`; one that writes its own module passes it to
 `loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`, and one that exports
-an object keeps its strings in English. The catalog is chosen when the extension loads,
-so a locale an app sets later does not reach it.
+an object keeps its strings in English. The catalog is chosen each time the extension loads, so a
+locale an app sets after that does not reach it until the next parse.
 
 ## Packaged binaries
 

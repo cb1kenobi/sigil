@@ -110,13 +110,16 @@ describe('a locale handed to an extension', () => {
       expect(ext.__`Hello, ${'x'}!`).toBe('Hello, x!');
     });
 
-    it('should do nothing for an extension with no locales, and leave what was in effect', async () => {
+    it('should put English in effect for an extension with no locales, not what an earlier one left', async () => {
+      // two extensions that resolve one copy of the runtime, neither of them the host's
       const ext = await otherCopy();
-      await ext.loadCatalog({ de: async () => de }, { LANG: 'de' });
+      const context = { copy: Symbol('host'), locale: 'de' };
 
-      await ext.loadMountedCatalog({ copy: Symbol('host'), locale: 'fr' }, undefined);
-
+      await ext.loadMountedCatalog(context, { de: async () => de });
       expect(ext.__`Hello, ${'x'}!`).toBe('Hallo, x!');
+
+      await ext.loadMountedCatalog(context, undefined);
+      expect(ext.__`Hello, ${'x'}!`).toBe('Hello, x!');
     });
 
     it('should leave a runtime the host and the extension share alone, which is one module state', async () => {

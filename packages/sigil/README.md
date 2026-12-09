@@ -825,7 +825,8 @@ Its strings are translated by its **own** `locales`, picked by the host's locale
 host calls the function a module exports with `{ copy, locale }`; `sigil build` writes the
 call that loads the catalog, and a module you write makes it with
 `loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`. The host's catalog
-never translates the extension, nor the extension's the host.
+never translates the extension, nor the extension's the host, where the extension carries
+its own runtime.
 
 A `node` or `executable` extension is a command that
 [claims the rest of argv](#a-command-that-claims-the-rest-of-argv): it gets
