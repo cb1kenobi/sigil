@@ -479,9 +479,9 @@ paints, so none reaches the terminal. But dropping one changes what the reader
 sees: a file named `bad<ESC>[31mname` is drawn as `bad[31mname`, which is not
 its name. `printable()` from `@ttylabs/sigil/element` draws each control
 character as `�` instead, so the name shows that it holds something. It does the
-same for the invisible bidi controls and zero-width spaces, so two names that
-differ only by one do not look alike, and leaves the joiners emoji and Persian
-need alone. Pass text
+same for the invisible bidi controls, zero-width spaces, soft hyphens and tag
+characters, so two names that differ only by one do not look alike, and leaves
+the joiners emoji and Persian need, and the flags built from tag characters, alone. Pass text
 you did not write through it before you draw it. For a file's contents, pass
 `'\n\t'` as its second argument to keep the line breaks and tabs. The file
 manager and the disk usage example draw every name this way.

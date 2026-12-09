@@ -361,12 +361,35 @@ the app does not control. The rule is that it can only ever be _absent_.
   `--check` snapshot is the same on every machine; `{ extensions: true }` takes
   them in. The `schema` command asks without it, so the JSON Schema an agent reads
   is the app's own tools.
-- **Not done, and recorded.** The shell completion script walks the tree with
-  `loadCommand()` and so imports every sigil extension when it is printed and bakes
-  what it found; a broken one there throws where an ordinary command's module
-  would. Left alone because nothing asked for the completion script to skip them and
-  it is arguably right that it lists what is installed, but it is the one walk where
-  "never breaks the host" is not yet true.
+- **The completion script lists a sigil extension and imports nothing of it (SIG-1002).**
+  `completionSpec()` used to walk the tree with `loadCommand()` and so imported every mounted
+  sigil extension when the script was printed -- baking in what was installed on that
+  machine's declarations, and throwing for a broken one where the rule is that an extension can only be
+  absent. The walk now asks `cmd[Internal].extension?.kind === 'sigil'` and, for one, reads
+  the **placeholder**: its name and description are the declaration's and the manifest's,
+  which is all help has before argv names it, and nothing it declares is read, so the script
+  has an entry for `host deploy` and none for `host deploy up`, **even when an earlier parse in the
+  process loaded it** -- the marker is copied to the loaded command and the registry then holds
+  that, so the branch is a leaf either way. The name and description are still written into the
+  script, so it is printed again after one is installed or removed. A `node` or `executable`
+  extension has no module and is walked as any command is. A hidden mount is left out as
+  any hidden command is. Completing _inside_ an extension is not done and needs the script to
+  ask the app at the tab -- what a `complete` source already does -- which is a follow-up and
+  not a decision against it. The live REPL path (`command-line.ts`) is unchanged: it imports
+  a module only when the line being typed names it. Pinned by
+  `test/extensions/completion.test.ts`, sabotaged by taking the branch out (four cases fail).
+
+  **The limit, which is a contract and not a mechanism.** The branch reads the registry's
+  entry, so it is the declaration's and the manifest's only for a tree argv has not loaded the
+  extension in -- which is every tree the `completion` command prints from, since argv names
+  `completion`. A state whose parse did name the extension holds the loaded command, and a
+  programmatic `completionSpec()` over it is still a leaf with no subcommands and no options
+  of its own, but its `desc` is the **schema's** where the host gave none (the load keeps the
+  module's own over the manifest's). And a `subcommandLoaded` hook that returns a spread copy
+  loses the marker -- `Internal` is not enumerable -- so that tree is walked as an ordinary
+  command, from what the load already imported and not a second import. Both found by review
+  and reproduced; left, because closing them means the walk remembering what a declaration said
+  after the registry has replaced it, which is a mechanism for a caller that does not exist.
 
 ### Spawning: the terminal, the arguments and the exit are the child's
 
@@ -393,7 +416,13 @@ handed `state.passthrough`.
   `process.kill()` ends the process whatever listeners it has and `main()` would
   never finish -- the exit code is the whole answer there. Proved from a spawned process in
   `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
-  test runner that died.
+  test runner that died. The Windows half (SIG-1010) cannot be a child killing itself,
+  which is not how a child comes to end by a signal there, and nothing can send the host
+  one either, so `fixtures/signal-host.mjs` emits `SIGTERM` on itself and its own
+  listener forwards it. It asserts the exit code is `128 + n`, there is no signal, and the
+  line after `main()` was written -- a re-raise would have lost that line. It runs on every
+  platform, saying `win32` to `process.platform` where it is not, so the branch is
+  covered by the POSIX jobs too and is the real thing on the Windows ones.
 - **The interpreter is `process.execPath`, unless this is a packaged binary.**
   Inside one `process.execPath` is the app itself, so starting it would run the app
   again -- `compiledHost()` is the question, shared with the update check rather

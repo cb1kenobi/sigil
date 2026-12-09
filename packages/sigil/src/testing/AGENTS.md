@@ -1029,6 +1029,38 @@ prompt, and a full-screen app.
   answer, checked in both environments, and both sabotages still fail in the
   CI-like one. The app's own tests are unaffected: `runOnTerminal()` clears
   `NO_COLOR` in its child, and a test terminal reads no environment.
+- **A `$ npm run build` line is replayed too, and its summary line is the claim
+  (SIG-1011).** SIG-994 made the build write `dist/extension.mjs` beside the
+  executable and the page went on saying `dist/my-cli.mjs` alone, because the
+  line sat on the skipped list and nothing ran it: a reviewer found it by reading.
+  It is a step of its own, `build`, which runs `sigil build` from source over the
+  app the guide has written by then -- what the scaffold's `build` script runs, with
+  no `@ttylabs/cli` installed in the app, which the build does not need -- and has
+  to exit `0` with the transcript's lines in its output, in order. The transcript
+  elides the table of files with `...`, since it carries a size per file and moves
+  with every change to the runtime, so what is compared is the line under it: how
+  many commands were built and which files were written, which is the part that
+  went stale. Whole lines, so a summary naming one file where the build wrote two
+  fails. It is not a `run`, so the website's capture skips it and its transcripts
+  are unchanged -- there is no fixed output to capture, and nothing on the site
+  draws a build's colour. `SKIPPED` lost the line in both guides that show it
+  (Getting started and Extensions), and `BUILDS` says how many each guide shows, as
+  `NO_TESTS` does for tests, so a guide whose build stopped being replayed fails.
+  What is still skipped is every other `$` line that is not the app's bin: `npx`,
+  `npm run check`, and `node dist/my-cli.mjs`, which a built app could answer now
+  and is the obvious next step. The build runs without `typescript` in the app, so
+  it warns that it did not type-check, and the warning is not on the page. So
+  the page's claim that the build type-checks the app is not replayed: linking
+  `typescript` into the scaffold, as vitest is, would do it, and is left for a
+  ticket of its own. The un-type-checked build is only true while `typescript` cannot be
+  resolved from the temporary app, and `NODE_PATH` can make it resolvable -- pnpm's
+  shims set it to the private hoist directory -- after which the build type-checks the
+  bare scaffold and fails on `@types/node`. `environment()` drops it, so the build
+  does not depend on the machine's answer; measured by running the guide test with
+  `NODE_PATH` pointing at `packages/cli/node_modules`, which fails both builds
+  without that and passes with it.
+  Sabotaged by putting the old line back, `4 commands into dist/my-cli.mjs`, which
+  fails the step.
 - **A guide imports a component from its own subpath.** SIG-330 made
   `@ttylabs/sigil/components/<file>` the recommended import, and `guides.test.ts`
   refuses a guide block that imports from the barrel, as the website already
