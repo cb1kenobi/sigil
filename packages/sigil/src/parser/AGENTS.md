@@ -3199,6 +3199,40 @@ written in a vitest file is vite's import. What it took on this side:
   evaluation; vite's cache does the same. The test asserts the set of URLs, and
   pins the first import by a name only the importer's module carries.
 
+- **In a Node single executable the default is `require()`, not `import()`
+  (SIG-998).** On Node 25.9 and later an `import()` of a file on disk from the
+  embedded main script fails with `ERR_UNKNOWN_BUILTIN_MODULE`, and what loads one is
+  `createRequire(process.execPath)(file)` (measured in SIG-995, for ESM, CommonJS and
+  `.ts`, with the module's own imports and `node_modules`). The question is
+  `process.getBuiltinModule?.('node:sea')?.isSea()`, asked on every call: it is safe
+  everywhere (a Bun binary has no `node:sea`, and gets `import()` as before), loads
+  nothing it does not need, and the modules it then reaches for come through the same
+  `getBuiltinModule()`, so the file keeps its one import.
+  **The branch is a chunk of its own, `require-module.ts`,** imported only when the answer
+  is yes: the root entry's graph has a ceiling in `test/dist.test.ts` and the default
+  import is on every app's path, so what a Node single executable needs is not paid for by
+  the rest -- keeping it in this file put the entry over 30 KiB, and as a chunk it adds
+  about 180 B (the entry measured 30,689 B of its 30,720 B ceiling as of this change, which
+  is little room: the next addition to it should argue for a raise rather than squeeze).
+  A bundled app inlines the chunk, a single executable's only way to have one. Both importers above go
+  through `importModule()`, so a routed directory and a command package get the
+  branch as well as an extension -- which a built app seldom reaches, since its routes
+  are bundled, and an unbundled one packaged into a binary does. **A caller's importer
+  still wins**: the slot is read first. The result is shaped like `import()`'s: a
+  `require()` of ESM is already a namespace and is returned as it is, and one of
+  CommonJS is wrapped as `{ ...exports, default: exports }`, because every reader here
+  reads `default`. The one thing `require()` cannot load is a module with a top-level
+  `await` (`ERR_REQUIRE_ASYNC_MODULE`), and it is a `CLIError` naming the file and
+  saying a packaged binary cannot load a module that has one, with the original as its
+  `cause` -- it is the **module's** limit and not a crash of the framework's. A routed
+  module's `loadCommand()` wraps it like any failed import
+  (`Failed to load command module`), and an extension's `loadSchema()` as
+  `The "x" extension could not be loaded`. Covered by "importModule in a single
+  executable" in `test/parser/import-module.test.ts`, which stands in for `isSea()`
+  only (the loading is node's own), and in a **built** single executable by
+  `packages/cli/test/extension-bundled.test.ts`; sabotaged by making the default
+  `import()` again, which fails the unit cases and both Node-binary cases.
+
 Covered by `test/parser/import-module.test.ts`; each import site and the fresh
 slot were sabotaged once and each failed it. The end-to-end proof is
 `new-tui.test.ts` in `@ttylabs/cli`, which runs the scaffold's own test against an

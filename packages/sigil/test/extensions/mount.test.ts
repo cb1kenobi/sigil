@@ -686,24 +686,19 @@ describe('an extension that fails when argv names it', () => {
 });
 
 describe('a packaged binary', () => {
-  it('should say it cannot mount a sigil app, when argv names one', async () => {
+  it('should mount a sigil app it found when it ran, through the same loader as anywhere', async () => {
     const dir = sigilPackage('packaged', {});
     vi.stubGlobal('__SIGIL_UPDATE_CHECK__', JSON.stringify({ compiled: true }));
 
     try {
-      const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
+      // refused here until SIG-998: there was "no module loader for a file outside the
+      // binary", and `importModule()` is the loader that now has one
+      const { thrown } = await ran(host({ deploy: dir }), ['deploy', 'hello']);
 
-      expect(isCLIError(thrown)).toBe(true);
-      // the message says what is true of it: this one was found when the app ran, and a
-      // literal path in the schema is what the build bundles
-      expect((thrown as Error).message).toMatch(/packaged binary cannot import a file outside/u);
-      expect((thrown as Error).message).toMatch(/literal path.*is bundled by `sigil build`/su);
-      expect((thrown as Error).message).toMatch(/computes or installs cannot be mounted/u);
+      expect(thrown).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();
     }
-
-    expect((await ran(host({ deploy: dir }), ['deploy', 'hello'])).thrown).toBeUndefined();
   });
 });
 
@@ -754,7 +749,7 @@ describe('a bundled sigil app', () => {
     expect(recorded(runs)).toStrictEqual(['up']);
   });
 
-  it('should be mounted in a packaged binary, which has no module loader for a file outside it', async () => {
+  it('should be mounted in a packaged binary, from the chunk the build made of it', async () => {
     const imports = key();
     const declaration = bundled({
       load: async () => {

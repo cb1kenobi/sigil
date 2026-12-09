@@ -190,7 +190,6 @@ the extension is named:
   way an extension can break the app that mounts it, and it is the app's own line that does.
 - A packaged binary cannot use it. `sigil package` bundles the schema into a file with no
   `node_modules` beside it, so the call fails at startup whatever the extension is.
-- A packaged binary does not mount a `sigil` extension at all (see below), whatever the path.
 
 ## The three kinds
 
@@ -433,10 +432,11 @@ is the app and not an interpreter there.
 It can mount a **sigil app** that the schema declares with a literal path, because
 `sigil build` bundled it ([above](#a-sigil-extension-with-a-literal-path-is-bundled)).
 
-It cannot mount one the app **computes or installs**, such as
-`...installedExtensions(dir)`: there is no module loader for a file outside the binary, so
-naming one prints that and exits `1`; it is still listed in help. A `node` or `executable`
-extension works either way.
+It can mount one the app **computes or installs**, such as `...installedExtensions(dir)`, from
+disk: the binary loads it as an unpackaged app does. In a binary with Node inside, that is
+`require()` rather than `import()`, so the extension's module can have **no top-level
+`await`**. One that has one prints which file and why, and exits `1`; `sigil build` writes an
+extension with none. A `node` or `executable` extension works either way.
 
 ## When one is missing or broken
 

@@ -1,4 +1,4 @@
-import { binaryName, hostTarget, label } from '../src/build/compile.ts';
+import { binaryName, canBuildSea, hostTarget, label } from '../src/build/compile.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
@@ -157,11 +157,18 @@ describe('a sigil extension declared with a literal path', () => {
     expect(gone.stderr).toContain('The "ext" extension cannot be used');
   }, 120_000);
 
-  // the packaged binary is the case the ticket is about: it has no module loader for
-  // a file outside itself, so what is not in it cannot be mounted
-  it.skipIf(!hasBun)(
-    'should be mounted by a packaged binary, and a computed one still is not',
-    async () => {
+  // The packaged binary is the case SIG-1012 was about, and what SIG-998 finished. A literal
+  // path is bundled, so it needs nothing on disk. One the app computes is a mount made when
+  // the binary runs, and is loaded off disk by `importModule()`: with `import()` in a Bun
+  // binary, and with `require()` in a Node single executable, where `import()` of a file
+  // fails with `ERR_UNKNOWN_BUILTIN_MODULE` on Node 25.9 and later. Both runtimes are run
+  // where the machine can build one, which is every job on Node 26 for the second.
+  describe.each([
+    ['bun', hasBun],
+    ['node', canBuildSea()],
+  ] as const)('packaged with %s', (runtime, available) => {
+    /** The host, packaged for this machine, and where its computed extension is on disk. */
+    async function packaged(): Promise<{ binary: string; computed: string }> {
       const { app, ext } = host('{}');
       writeFileSync(
         join(app, 'index.js'),
@@ -179,39 +186,95 @@ export default {
 `
       );
 
+      // every cache a runtime writes goes under a directory of this test's own
       const cache = tempDir('sigil-bundled-cache-');
       const env = {
         BUN_INSTALL_CACHE_DIR: join(cache, 'bun'),
         XDG_CACHE_HOME: join(cache, 'xdg'),
       };
       const out = join(app, 'out');
-      const packaged = await execute(
+      const built = await execute(
         process.execPath,
-        [cli, 'package', app, '--runtime', 'bun', '--target', label(hostTarget()), '--out', out],
+        [cli, 'package', app, '--runtime', runtime, '--target', label(hostTarget()), '--out', out],
         env
       );
-      expect(packaged.code, packaged.stderr).toBe(0);
+      expect(built.code, built.stderr).toBe(0);
 
       // where the computed one is on disk, which is the whole of what a computed path is
       const computed = join(tempDir('sigil-bundled-computed-'), 'ext');
       copyFixture(ext, computed);
-
       rmSync(ext, { force: true, recursive: true });
 
-      const binary = join(out, binaryName('extension-host', hostTarget()));
-      const bundled = await execute(binary, ['literal', 'hello', '--loud']);
-      expect(bundled.stderr).toBe('');
-      expect(bundled.stdout).toBe('HELLO\n');
+      return { binary: join(out, binaryName('extension-host', hostTarget())), computed };
+    }
 
-      const refused = await execute(binary, ['computed', 'hello'], { EXTHOST_COMPUTED: computed });
-      expect(refused.code).not.toBe(0);
-      // what is true of it, and what to do: not "mount it as a Node program", which a
-      // host cannot do for an extension whose manifest decides what it is
-      expect(refused.stderr).toContain('The "computed" extension');
-      expect(refused.stderr).toContain('literal path');
-      expect(refused.stderr).toContain('is bundled by `sigil build`');
-      expect(refused.stderr).not.toContain('Mount it as a Node program');
-    },
-    240_000
-  );
+    it.skipIf(!available)(
+      'should mount a literal one from the binary and a computed one from disk',
+      async () => {
+        const { binary, computed } = await packaged();
+
+        const bundled = await execute(binary, ['literal', 'hello', '--loud']);
+        expect(bundled.stderr).toBe('');
+        expect(bundled.stdout).toBe('HELLO\n');
+
+        // it was refused here until SIG-998: "a packaged binary cannot import a file
+        // outside itself". It is a file outside the binary, which the extension was
+        // built to be, with a chunk beside it that it imports
+        const found = await execute(binary, ['computed', 'hello', '--loud'], {
+          EXTHOST_COMPUTED: computed,
+        });
+        expect(found.stderr).toBe('');
+        expect(found.stdout).toBe('HELLO\n');
+        expect(found.code).toBe(0);
+
+        // help lists it, and its own tree is part of the host's
+        const help = await execute(binary, ['computed', '--help'], { EXTHOST_COMPUTED: computed });
+        expect(help.stdout).toMatch(/^ {2}hello +say hello$/mu);
+      },
+      240_000
+    );
+
+    it.skipIf(!available)(
+      'should say what a module with a top-level await is, in the runtime that cannot load it',
+      async () => {
+        const { binary } = await packaged();
+
+        // hand-written rather than built: `sigil build` writes an extension with no
+        // top-level await on purpose (SIG-994), which is what this one is not
+        const awaits = join(tempDir('sigil-bundled-awaits-'), 'ext');
+        mkdirSync(awaits);
+        writeFileSync(
+          join(awaits, 'package.json'),
+          JSON.stringify({
+            name: 'awaits',
+            sigil: { extension: './extension.mjs' },
+            type: 'module',
+          })
+        );
+        writeFileSync(
+          join(awaits, 'extension.mjs'),
+          "await Promise.resolve();\nexport default { commands: { hi: { run() { console.log('hi'); } } } };\n"
+        );
+
+        const ran = await execute(binary, ['computed', 'hi'], { EXTHOST_COMPUTED: awaits });
+
+        if (runtime === 'bun') {
+          // Bun loads it, a top-level await included
+          expect(ran.stderr).toBe('');
+          expect(ran.stdout).toBe('hi\n');
+          return;
+        }
+
+        expect(ran.code).toBe(1);
+        expect(ran.stdout).toBe('');
+        // the extension, the file and the reason, as a message and not a stack
+        expect(ran.stderr).toContain('The "computed" extension could not be loaded from');
+        expect(ran.stderr).toContain('extension.mjs');
+        expect(ran.stderr).toContain('top-level `await`');
+        expect(ran.stderr).toContain('a packaged binary cannot load a module that has one');
+        expect(ran.stderr).not.toMatch(/^\s+at /mu);
+      },
+      240_000
+    );
+  });
 });
