@@ -3025,17 +3025,15 @@ than reaching `JSON.parse` as `Unexpected token /`.
 
 ## Extensions in a packaged app
 
-A binary made with `sigil package` does not contain the extensions an app installs: they
-are on disk beside it, like any other. What such a binary can mount from there depends
-on the kind of extension, and on which runtime `sigil package` put inside it. A sigil
-extension the schema declares with a literal path is the one kind that is in the binary:
-`sigil build` reads it when it builds and bundles its module (SIG-1012).
+A binary made with `sigil package` never contains its extensions: they are installed
+beside it, on disk, like any other. What such a binary can mount from there depends
+on the kind of extension, and on which runtime `sigil package` put inside it.
 
-| Kind                | In a binary                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A native executable | Supported, on both runtimes. It is spawned like anywhere else.                                                                                          |
-| A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`.                                                                                 |
-| A sigil app         | Supported when the schema declares it with a literal path: `sigil build` bundles it. One the app computes or installs throws a `CLIError` that says so. |
+| Kind                | In a binary                                                             |
+| ------------------- | ----------------------------------------------------------------------- |
+| A native executable | Supported, on both runtimes. It is spawned like anywhere else.          |
+| A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`. |
+| A sigil app         | Bundled with a literal path. Otherwise a `CLIError` says so.            |
 
 **A Node.js program is run by the `node` that `which('node')` finds, never by
 `process.execPath`.** In a packaged binary `process.execPath` is the binary itself, so
@@ -3053,8 +3051,8 @@ asynchronously with no `SIGINT` handler, is killed by the first Ctrl-C while the
 still running: spawn asynchronously and hold a `SIGINT` handler while the child runs.
 To pass a child's signal on, remove those handlers and signal yourself.
 
-**A sigil app the app installs or computes is possible, and is not built.** What a mount
-needs is to load a module off disk, and the two runtimes differ there:
+**A sigil app that is not bundled is possible, and is not built.** What a mount needs is
+to load a module off disk, and the two runtimes differ there:
 
 - **A Bun binary** loads it with `import()` or `require()` as an unpackaged app does, a
   module with a top-level `await` included.
