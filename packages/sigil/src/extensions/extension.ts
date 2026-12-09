@@ -255,7 +255,7 @@ async function loadSchema(
 
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
     throw new ExtensionError(
-      `The "${escapeControls(info.name)}" extension does not export a schema: expected its module ${from(info)} to have a default or a "schema" export that is an object, a function returning one, or a promise of one`
+      `The "${escapeControls(info.name)}" extension does not export a schema: expected ${info.module === undefined ? 'the module in the bundle' : `its module ${from(info)}`} to have a default or a "schema" export that is an object, a function returning one, or a promise of one`
     );
   }
 

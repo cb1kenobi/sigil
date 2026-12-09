@@ -424,11 +424,14 @@ function entryOf(
  *
  * @param app - The app.
  * @param settled - The keys of the entries the build bundles, or has reported on.
+ * @param ownBin - Whether the app's own executable is being built (`--bin`), which writes
+ *   no entry to bundle into: nothing is bundled and the message says so.
  * @returns One warning per relative entry, in source order.
  */
 export function checkRelativeExtensions(
   app: DiscoveredApp,
-  settled: ReadonlySet<string> = new Set()
+  settled: ReadonlySet<string> = new Set(),
+  ownBin: boolean = false
 ): Diagnostic[] {
   const found = readSchemaExtensions(app);
   if (!found) {
@@ -438,7 +441,13 @@ export function checkRelativeExtensions(
   const diagnostics: Diagnostic[] = [];
   for (const entry of found.entries) {
     const path = typeof entry.value === 'string' ? entry.value : entry.value?.path;
-    if (path === undefined || !isRelativeExtensionPath(path) || settled.has(entry.key)) {
+    // a path rooted with no drive (Windows) is the base's drive's, which is no more known
+    const relative = path !== undefined && isRelativeExtensionPath(path);
+    if (
+      path === undefined ||
+      !(relative || (isAbsolute(path) && !isFullyQualified(path))) ||
+      settled.has(entry.key)
+    ) {
       continue;
     }
 
@@ -447,16 +456,19 @@ export function checkRelativeExtensions(
       file: found.file,
       line: entry.line,
       message:
-        `the "${escapeControls(entry.key)}" extension is the relative path ` +
+        `the "${escapeControls(entry.key)}" extension is the ${relative ? 'relative path' : 'path with no drive'} ` +
         `"${escapeControls(path)}", which is resolved when the app runs -- against ` +
         '`baseDir`, or the working directory when there is none -- and sigil build copies ' +
         'nothing into dist/. With `baseDir: import.meta.dirname` the directory it is resolved ' +
         'against is `dist/chunks/` once built, so a path that works from source is reported as ' +
         'not found. Use `installedExtensions(dir)`, an absolute path, or a path the app computes ' +
-        '(`resolve()` against the working directory, say). A sigil extension is not affected ' +
-        'when the schema sets `baseDir: import.meta.dirname`: the build bundles it into the app, ' +
-        "and a path with no `baseDir` the build can read is the working directory's and is not " +
-        'bundled. A Node program or an executable is run from disk and is never bundled',
+        '(`resolve()` against the working directory, say). ' +
+        (ownBin
+          ? "Nothing is bundled under `--bin`: the app's own executable calls `main()` with its own schema"
+          : 'A sigil extension is not affected when the schema sets `baseDir: import.meta.dirname`: ' +
+            'the build bundles it into the app, and a path with no `baseDir` the build can read is ' +
+            "the working directory's and is not bundled. A Node program or an executable is run from " +
+            'disk and is never bundled'),
       severity: 'warning',
     });
   }

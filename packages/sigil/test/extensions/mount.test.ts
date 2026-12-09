@@ -822,6 +822,44 @@ describe('a bundled sigil app', () => {
   });
 });
 
+describe('a bundled sigil app that mounts a bundled one', () => {
+  /** A bundled declaration at `'./ext'` whose module's schema mounts `inner`. */
+  function nested(ids: { inner: string; outer: string }): Record<PropertyKey, unknown> {
+    const mark = Symbol.for('@ttylabs/sigil.bundledExtension');
+    const inner = {
+      path: './ext',
+      [mark]: { id: ids.inner, load: async () => ({ default: { commands: { y: { run() {} } } } }) },
+    };
+    return {
+      path: './ext',
+      [mark]: {
+        id: ids.outer,
+        load: async () => ({ default: { commands: { x: { run() {} } }, extensions: { inner } } }),
+      },
+    };
+  }
+
+  it('should refuse the one it is, by what the build called it', async () => {
+    const state = await parse({
+      argv: ['ext'],
+      schema: host({ ext: nested({ inner: 'same', outer: 'same' }) as never }),
+    });
+
+    expect(skippedExtensions(state)).toHaveLength(1);
+    expect(skippedExtensions(state)[0]!.reason).toMatch(/mounts itself/u);
+  });
+
+  it('should mount a different one declared at the same path, since a path is not what it is', async () => {
+    const state = await parse({
+      argv: ['ext'],
+      schema: host({ ext: nested({ inner: 'other', outer: 'same' }) as never }),
+    });
+
+    expect(skippedExtensions(state)).toHaveLength(0);
+    expect(state.cmd?.[Internal].commands.get('inner')).toBeDefined();
+  });
+});
+
 describe('a cycle', () => {
   it('should refuse an extension that mounts itself, where it is made', async () => {
     const dir = sigilPackage('self', {

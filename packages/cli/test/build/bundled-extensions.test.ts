@@ -1,4 +1,4 @@
-import { planExtensions } from '../../src/build/bundled-extensions.ts';
+import { planExtensions, resolution } from '../../src/build/bundled-extensions.ts';
 import { generateBin } from '../../src/build/generate.ts';
 import { checkRelativeExtensions } from '../../src/build/schema-extensions.ts';
 import { tempDir } from '../temp.ts';
@@ -418,5 +418,23 @@ describe('what the generated app does with what the schema declares', () => {
     ['a Date', new Date(0)],
   ])('should say nothing for %s, which the runtime refuses in its own words', (_, value) => {
     expect(bundleOf()(value)).toEqual({});
+  });
+});
+
+describe('where a declared path is', () => {
+  it("should not name a path with no drive on Windows without a base, which is the base drive's", () => {
+    expect(resolution('/opt/ext', undefined, true)).toBeUndefined();
+    expect(resolution('/opt/ext', undefined, false)).toBe(resolve('/opt/ext'));
+  });
+
+  it('should resolve a path with no drive against the base on Windows', () => {
+    expect(resolution('/opt/ext', resolve('base'), true)).toBe(
+      resolve(resolve('base'), '/opt/ext')
+    );
+  });
+
+  it('should not name a bare word, or a relative path with no base', () => {
+    expect(resolution('ext', resolve('base'), false)).toBeUndefined();
+    expect(resolution('./ext', undefined, false)).toBeUndefined();
   });
 });

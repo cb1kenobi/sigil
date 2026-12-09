@@ -164,7 +164,14 @@ schema it has, so nothing is bundled for it, and the build warns about a relativ
 it would for any entry it does not bundle. `sigil check` has no `--bin` and reports an app
 as it would be built without one.
 
-No path of the machine that built the app is written into it.
+No path of the machine that built the app is written into its code. A source map, if the
+build writes one, names the extension's files as relative to the app's, as it does any
+module outside it.
+
+A bundled extension that mounts itself is refused one level later than one read from disk,
+which is caught at once: the bundle knows the extension by a digest of its module and not by
+a directory it can ask the file system about, so the cycle is seen when the same module is
+mounted inside itself.
 
 ### An extension that ships as a dependency
 

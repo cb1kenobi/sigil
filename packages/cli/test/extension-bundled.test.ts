@@ -177,7 +177,7 @@ describe('a sigil extension declared with a literal path', () => {
       `export default {
   baseDir: import.meta.dirname,
   commands: { own: { desc: 'own', run: () => console.log('own') } },
-  extensions: { ext: './ext' },
+  extensions: { ext: './ext', gone: './not-there', abs: '/nowhere/at/all' },
   name: 'exthost',
 };
 `
@@ -193,6 +193,11 @@ await main({ schema });
     const built = await run(cli, app, ['build', '--quiet', '--bin', 'bin.js']);
     expect(built.code, built.stderr).toBe(0);
     expect(built.stderr).toContain('the "ext" extension is the relative path "./ext"');
+    // one warning for each relative entry, none of which claims a bundle there is not
+    expect(built.stderr.match(/the "gone" extension/gu)).toHaveLength(1);
+    expect(built.stderr).not.toContain('not bundled, because');
+    expect(built.stderr).not.toContain('the build bundles it');
+    expect(built.stderr).toContain('Nothing is bundled under `--bin`');
 
     // and what the warning says is true
     rmSync(ext, { force: true, recursive: true });

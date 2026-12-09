@@ -491,7 +491,11 @@ build in three, and none of the decisions is the obvious one.
   -- and `mountExtension()` builds `info` from it instead of reading the disk. **No path of the
   machine that built it is in the bundle**: the `id` is a digest of the module's path, which is
   all a cycle guard needs, and the specifier the bundler follows is the only path written.
-  An app is published and its bundle read by others, and a home directory in it is a leak. The digest is of the module's **real** path, because once the directory is gone the
+  An app is published and its bundle read by others, and a home directory in it is a leak. A
+  **source map** is outside that rule: it names the extension's files relative to the app's,
+  as for any module outside the app. A bundled extension that mounts a spelling of its own
+  directory is therefore refused one level deeper than an unbundled one, which `realpath()`
+  catches at once; bounded, and the tree it lists differs by one level. The digest is of the module's **real** path, because once the directory is gone the
   runtime's cycle guard cannot `realpath()` and two spellings of one directory (`/tmp/x`,
   `/private/tmp/x`) would otherwise read as two extensions. The key is a
   `Symbol.for()` because the generated entry is not written against this module and the
@@ -530,6 +534,9 @@ build in three, and none of the decisions is the obvious one.
   out of `compose()` (the generated-entry case and all four end-to-end cases), the
   `compiledHost()` bypass out of the mount (three cases), the `baseDir` requirement out of
   `resolution()` (the no-`baseDir` case), `settled` out of the relative check (two cases) and
-  the `declared` match out of `bundle()` (the changed-entry case), `ownBin` out of `inspect()`
-  (the `--bin` case), the plain-object test out of `bundle()` (the `Map` case), `real()` out of the id (the two-spellings case), and
-  `isFullyQualified()` back to `isAbsolute()` (the Windows cases, which pass the platform).
+  the `declared` match out of `bundle()` (the changed-entry case), the plain-object test out of
+  `bundle()` (the `Map` case), `real()` out of the id (the two-spellings case), the
+  `bundled:<id>` guard out of `mountExtension()` (the nested-bundle case), `ownBin` out of
+  `inspect()` (the `--bin` case, which plans nothing under it), and `isFullyQualified()` back to
+  `isAbsolute()` in `resolution()`, which takes the platform for that reason (`baseDirIn()` does
+  not, and its Windows wiring is checked by reading only).

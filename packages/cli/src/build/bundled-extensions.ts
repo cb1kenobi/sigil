@@ -152,12 +152,17 @@ export function planExtensions(app: DiscoveredApp): ExtensionPlan {
  *
  * @param declared - The path as written.
  * @param baseDir - What the source says a relative path is relative to.
+ * @param windows - Whether to apply the Windows rule for a path with no drive; this platform's by default.
  * @returns An absolute path, or `undefined` for one that is not to be bundled: a bare word,
  *   and a relative path with no base the source states.
  */
-function resolution(declared: string, baseDir: string | undefined): string | undefined {
+export function resolution(
+  declared: string,
+  baseDir: string | undefined,
+  windows: boolean = process.platform === 'win32'
+): string | undefined {
   // what the runtime does: `resolve(baseDir, path)`, where an absolute path wins
-  if (isFullyQualified(declared)) {
+  if (isFullyQualified(declared, windows)) {
     return resolve(declared);
   }
 
