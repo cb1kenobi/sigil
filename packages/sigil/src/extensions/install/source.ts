@@ -77,15 +77,16 @@ const GIT_URL = /^git(\+([A-Za-z][A-Za-z0-9.+-]*))?:\/\//i;
  * host has a dot in it: every real host, and no `name@github:user/repo`. A user
  * does not start with a `-`, since an address that did would be an option to `ssh`.
  */
-const SCP = /^([A-Za-z0-9_][A-Za-z0-9._-]*)@([A-Za-z0-9][A-Za-z0-9.-]*):([^#]+)(?:#([\s\S]*))?$/;
+const SCP =
+  /^([A-Za-z0-9_][A-Za-z0-9._-]*)@([A-Za-z0-9][A-Za-z0-9.-]*):([^#-][^#]*)(?:#([\s\S]*))?$/;
 
 /**
  * What a ref may be: a branch, a tag or a commit, written the way git writes a
  * reference name -- components of letters, digits and `._+-`, none starting with a
- * `.` or a `-`. Narrower than git on purpose: nothing that could be read as an
+ * `.`, a `-` or a `+` (a leading `+` is a forced refspec). Narrower than git on purpose: nothing that could be read as an
  * option, a revision expression (`^`, `~`, `@{`), a path, or a `:` is a ref.
  */
-const REF = /^[A-Za-z0-9_+][A-Za-z0-9._+-]*(?:\/[A-Za-z0-9_+][A-Za-z0-9._+-]*)*$/;
+const REF = /^[A-Za-z0-9_][A-Za-z0-9._+-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._+-]*)*$/;
 
 /** `npm:`, which is how npm says "the package called this, on the registry". */
 const NPM_PREFIX = /^npm:/i;
@@ -323,9 +324,24 @@ function parseGit(text: string): ParsedSource | undefined {
     );
   }
 
+  // the WHATWG parser ends an authority at a `\`, which is where credentials
+  // are looked for, and git and curl do not: `https://x\:token@host/` is a login
+  // to them and no credentials to that check. A git address has no backslash
+  if (address.includes('\\')) {
+    throw new CLIError(
+      'Refusing a git address with a backslash in it: a git address is written with /, and a \\ may hide a credential.'
+    );
+  }
+
   if (scp) {
     // `git@host:path` has an ssh user and no password to have: nothing in it can be a credential
-    return { kind: 'git', ...(ref === undefined ? {} : { ref }), shown: address, url: address };
+    return {
+      kind: 'git',
+      ...(ref === undefined ? {} : { ref }),
+      // a `?` in the path is sent to the server as typed and is not shown
+      shown: redactGitUrl(address),
+      url: address,
+    };
   }
 
   const scheme = (url![2] ?? 'git').toLowerCase();
@@ -358,9 +374,17 @@ function parseGit(text: string): ParsedSource | undefined {
         );
       }
 
-      if (!host || host.startsWith('-') || user.startsWith('-') || authority.includes('%')) {
+      if (!host || /^\[?-/.test(host) || user.startsWith('-') || authority.includes('%')) {
         throw new CLIError(
           `Cannot install ${escapeControls(shown())}: that is not a host and a user ssh can be given.`
+        );
+      }
+
+      // `git+ssh://git@github.com:owner/repo.git` is npm's documented spelling, and
+      // ssh reads `github.com:owner` as the host: a port is digits
+      if (/^[^[\]]*:(?!\d+$)/.test(host)) {
+        throw new CLIError(
+          `Cannot install ${escapeControls(shown())}: after the host, \`:\` is a port and takes digits. Write git@host:owner/repo.git, or git+ssh://git@host/owner/repo.git.`
         );
       }
 
@@ -393,7 +417,8 @@ function parseGit(text: string): ParsedSource | undefined {
     ...(ref === undefined ? {} : { ref }),
     shown: shown(),
     // what git is given has no `git+`: that is npm's way of saying the rest is a git address
-    url: address.replace(/^git\+/i, ''),
+    // and the scheme in lower case, which is the only case git's transport allow-list knows
+    url: address.replace(/^git\+/i, '').replace(/^[A-Za-z][A-Za-z0-9+.-]*/, (s) => s.toLowerCase()),
   };
 }
 

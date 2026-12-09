@@ -400,7 +400,9 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     git(at, 'update-index', '--add', '--cacheinfo', `120000,${blob},dist/link`);
     git(at, 'commit', '--quiet', '--message', 'a link');
 
-    await expect(installExtension(address, { dir })).rejects.toThrow(/symbolic link|link/i);
+    await expect(installExtension(address, { dir })).rejects.toThrow(
+      /"[^"]*dist\/link" is a symbolic link/
+    );
     expect(left()).toEqual([]);
   });
 
@@ -417,6 +419,40 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     // and the other repository was not made into the scratch one
     expect(git(other.at, 'rev-parse', 'HEAD')).toBe(other.first);
     expect(readdirSync(join(other.at, '.git')).filter((name) => name === 'FETCH_HEAD')).toEqual([]);
+  });
+
+  it('should read a repository whose only top-level entry is a directory as the GitHub half does, and refuse it', async () => {
+    // `pkg/package.json` is not at the root of the package in either case
+    const { address } = repo(
+      'nested',
+      Object.fromEntries(
+        Object.entries(built('ext', '1.0.0')).map(([path, data]) => [`pkg/${path}`, data])
+      )
+    );
+
+    await expect(installExtension(address, { dir })).rejects.toThrow(/package\.json/);
+    expect(left()).toEqual([]);
+  });
+
+  it('should write a text file as committed, whatever core.autocrlf the machine has', async () => {
+    const { address, first } = repo('eol', { ...built('ext', '1.0.0'), 'a.txt': 'a\nb\n' });
+
+    vi.stubEnv('GIT_CONFIG_COUNT', '1');
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'core.autocrlf');
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'true');
+    await installExtension(address, { dir });
+
+    expect(readFileSync(join(dir, 'ext', first, 'a.txt'), 'utf-8')).toBe('a\nb\n');
+  });
+
+  it('should say a url.<base>.insteadOf may be why a transport is not allowed', async () => {
+    const { address } = repo('rewritten', built('ext', '1.0.0'));
+
+    vi.stubEnv('GIT_CONFIG_COUNT', '1');
+    vi.stubEnv('GIT_CONFIG_KEY_0', `url.https://elsewhere.invalid/.insteadOf`);
+    vi.stubEnv('GIT_CONFIG_VALUE_0', address.replace(/^git\+/, '').replace(/[^/]*$/, ''));
+
+    await expect(installExtension(address, { dir })).rejects.toThrow(/insteadOf/);
   });
 
   it('should say git is needed, and that GitHub does not need it, when it is not installed', async () => {
@@ -462,7 +498,19 @@ describe('what git is run with', () => {
     expect(gitEnvironment().GIT_SSH_COMMAND).toBeUndefined();
   });
 
-  it.each(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY'])(
+  it.each([
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_COMMON_DIR',
+    'GIT_NAMESPACE',
+    'GIT_PREFIX',
+    'GIT_SHALLOW_FILE',
+    'GIT_GRAFT_FILE',
+    'GIT_CONFIG_PARAMETERS',
+  ])(
     'should not carry %s, which points git at a repository that is not the scratch one',
     (name) => {
       vi.stubEnv(name, join(box, 'somewhere'));

@@ -417,8 +417,13 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`,
   `GIT_NAMESPACE` and `GIT_PREFIX` are removed from the environment, since a
   program run from a git hook inherits them and `git init` would initialize that
-  repository instead. `git` runs with no shell, a 180-second deadline, and its
-  stdin ignored.
+  repository instead; `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE` and
+  `GIT_CONFIG_PARAMETERS` go too. `git` runs with no shell, a 180-second deadline,
+  and its stdin closed, so a helper that reads it gets the end of it. A `git.cmd`
+  shim, which Windows will not run without a shell, is a `CLIError` saying so.
+  `which()` searches the working directory first on Windows, as the shell does, so a
+  `git.exe` in the directory the command is run from is the one run: that is
+  `which`'s documented rule and is left to it.
 - **It never asks.** `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`, and
   `GIT_SSH_COMMAND` is `ssh -o BatchMode=yes` unless the caller set `GIT_SSH_COMMAND` or
   `GIT_SSH`, which are left alone: a wrapper may not take `-o`, and it is the
@@ -427,6 +432,33 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   thing a GitHub tarball cannot do. `GIT_ASKPASS` is not cleared: a program that
   graphically asks is the user's own configuration, and clearing it would break the
   caller who set it for this.
+- **An address holds no backslash, and `git+ssh://host:owner/repo` is refused.**
+  The parser that `hasCredentials()` follows ends an authority at a `\`, and git
+  and curl do not, so `git+https://x\:token@host/` is a login to them and no
+  credentials to that check -- reproduced against a local server that logged the
+  `Authorization` header. A git address is written with `/`, so a `\` is refused
+  without echoing the address. npm's documented `git+ssh://git@github.com:owner/repo.git`
+  is refused with a message naming the two spellings that work, since ssh reads
+  `github.com:owner` as the host. A host in brackets that starts with `-` and an
+  scp path that does are refused too, though git blocks both itself. The scheme
+  is written to git in lower case, which is all its transport list knows. A
+  `?` in an scp path is a query: used, and shown as `?…`. `name@spec` is told from the
+  scp form by the user being `git` or the host having a dot, so `git@github:u/r`
+  is an scp address to a host called `github`, which is what git would read it as.
+- **`git archive` runs the caller's own smudge and `eol` configuration, and nothing
+  can switch that off.** A machine with `git-lfs` installed globally runs it on a
+  repository that marks files `filter=lfs`. It is the caller's code and not the
+  repository's, so it is documented here rather than prevented; `core.autocrlf`
+  is set off for `archive` so the same commit is the same bytes on Windows, where
+  it is on by default. The tree is archived under a `repo/` directory, as GitHub's
+  tarball has its own, so a repository whose only top-level entry is a directory is
+  read the same way by both halves. A `url.<base>.insteadOf` in the caller's config
+  can rewrite an address to a transport that `protocol.allow=never` forbids, and
+  the failure says so and names `insteadOf`.
+- **Known and left:** the size limit is checked after `git` has written the archive,
+  so a very large repository is bounded by the 180-second deadline and not by
+  `DOWNLOAD_MAX`; and `github:` resolves a short hash (GitHub's commits endpoint
+  does) where `git` cannot.
 - **The version is the full commit, and the package's own is not kept.** The
   record's `version` and its directory are the 40 (or 64) hex digits, which is
   what ticket SIG-996 asked for and what makes the same commit the same install.

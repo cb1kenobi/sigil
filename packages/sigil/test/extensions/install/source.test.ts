@@ -401,6 +401,64 @@ describe('parseSource()', () => {
       expect(() => parseSource(text)).toThrow(/not a host and a user ssh can be given/);
     });
 
+    it.each([
+      'git+https://x\\:hunter2@host.example/a/b.git',
+      'git://host.example\\@x/a/b.git',
+      'git+ssh://git@host.example\\/a/b.git',
+      'git@host.example:a\\b.git',
+    ])(
+      'should refuse a backslash in %j, where the parser git and curl use finds no credentials',
+      (text) => {
+        let message = '';
+
+        try {
+          parseSource(text);
+        } catch (error) {
+          message = (error as Error).message;
+        }
+
+        expect(message).toMatch(/backslash/);
+        expect(message).not.toContain('hunter2');
+      }
+    );
+
+    it("should refuse npm's git+ssh://git@host:owner/repo.git, which ssh reads as a host called host:owner", () => {
+      expect(() => parseSource('git+ssh://git@github.com:npm/cli.git#v1')).toThrow(
+        /is a port and takes digits.*git@host:owner\/repo\.git/
+      );
+      // a real port, and a bracketed address, are what they were
+      expect(parseSource('git+ssh://git@host.example:2222/a/b.git')).toMatchObject({ kind: 'git' });
+      expect(parseSource('git+ssh://git@[::1]:2222/a/b.git')).toMatchObject({ kind: 'git' });
+    });
+
+    it('should write the scheme git is given in lower case, which is all its transport list knows', () => {
+      expect(parseSource('GIT+HTTPS://host.example/a/b.git')).toMatchObject({
+        url: 'https://host.example/a/b.git',
+      });
+      expect(parseSource('GIT://host.example/a/b.git')).toMatchObject({
+        url: 'git://host.example/a/b.git',
+      });
+    });
+
+    it('should refuse an ssh host that is an option in brackets, and an scp path that is one', () => {
+      expect(() => parseSource('git+ssh://[-oProxyCommand=x]/y')).toThrow(/not a host and a user/);
+      expect(() => parseSource('git@host.example:--upload-pack=x')).toThrow(CLIError);
+      expect(() => parseSource('git@host.example:-x')).toThrow(CLIError);
+    });
+
+    it('should not show a query in an scp address, and use it', () => {
+      expect(parseSource('git@host.example:a/b.git?token=hunter2#main')).toEqual({
+        kind: 'git',
+        ref: 'main',
+        shown: 'git@host.example:a/b.git?…',
+        url: 'git@host.example:a/b.git?token=hunter2',
+      });
+    });
+
+    it('should not read a leading + as a ref, which git would take for a forced refspec', () => {
+      expect(() => parseSource('acme/ext#+refs/heads/main')).toThrow(/is not a ref this can fetch/);
+    });
+
     it('should refuse a scp address whose user is an option to ssh', () => {
       // not read as scp at all, so it is no git source and no package name either
       expect(() => parseSource('-oProxyCommand=x@host.example:a/b')).toThrow(CLIError);

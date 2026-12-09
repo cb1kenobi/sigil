@@ -104,8 +104,9 @@ the default branch again later is an upgrade to whatever commit it is then.
   of an ssh address is a name and is kept. A query string is used and shown as
   `?…`, as for a URL.
 - **A ref is a name, not an expression.** `#main`, `#v1.2.0` and `#feature/x` are
-  refs; `#semver:^1`, `#HEAD~1` and a short commit hash are not. Pin a commit by
-  its full hash.
+  refs; `#semver:^1` and `#HEAD~1` are not, and neither is a short commit hash for
+  an address `git` fetches (`github:` resolves one). Pin a commit by its full
+  hash.
 - **`--integrity` is for downloads** and is refused here: the full commit hash is
   the pin.
 - `github:` asks GitHub's API twice, which allows 60 requests an hour with no

@@ -38,6 +38,9 @@ const GIT_TIMEOUT = 180_000;
 /** What a full commit hash is, in either of git's two hash sizes. */
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+/** The directory `git archive` puts the tree under, which the tar reader strips as it does GitHub's `<owner>-<repo>-<sha>`. */
+const PREFIX = 'repo';
+
 /** The unbuilt-source sentence a refusal of a git package ends with. */
 export const UNBUILT =
   ' This is a git source, installed as it is committed: nothing in it is built or run, so the repository has to commit the files the extension runs.';
@@ -149,7 +152,13 @@ async function githubGet(
  * Fetches a git repository's tree with `git`, at one commit.
  *
  * Not `git clone`: nothing is checked out, so nothing a repository holds is ever
- * written to the disk as a file, a link or a filter's output. An empty
+ * written to the disk as a file or a link, and no working tree is there for a
+ * hook or a checkout to act on. (`git archive` still runs the **caller's own**
+ * smudge and `eol` configuration over the files it writes, and git does not let
+ * that be switched off for it: a machine with `git-lfs` installed globally runs
+ * it on a repository that marks files `filter=lfs`. It is the caller's config and
+ * not the repository's code, and `core.autocrlf` is set off so that the same
+ * commit is the same bytes on Windows, where it is on by default.) An empty
  * repository is made in a scratch directory, the commit is fetched into it
  * with `--depth 1`, and `git archive` writes its tree as a tar -- which is then
  * read by the tar reader every other source goes through, and so refused the same
@@ -223,7 +232,21 @@ export async function fetchGit(
       throw new CLIError(`git did not name a commit for ${escapeControls(source.shown)}.`);
     }
 
-    await run(['archive', '--format=tar', `--output=${archive}`, commit], repo, 'archive');
+    // under a directory of its own, as GitHub's tarball is, so a repository whose
+    // only top-level entry is a directory is read the same way by both halves
+    await run(
+      [
+        '-c',
+        'core.autocrlf=false',
+        'archive',
+        '--format=tar',
+        `--prefix=${PREFIX}/`,
+        `--output=${archive}`,
+        commit,
+      ],
+      repo,
+      'archive'
+    );
 
     if (statSync(archive).size > DOWNLOAD_MAX) {
       throw new CLIError(
@@ -245,7 +268,7 @@ export function gitEnvironment(): NodeJS.ProcessEnv {
   // initialize that repository instead of the scratch one
   for (const key of Object.keys(env)) {
     if (
-      /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX)$/i.test(
+      /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|SHALLOW_FILE|GRAFT_FILE|CONFIG_PARAMETERS)$/i.test(
         key
       )
     ) {
@@ -256,7 +279,11 @@ export function gitEnvironment(): NodeJS.ProcessEnv {
   env.GIT_TERMINAL_PROMPT = '0';
   env.GCM_INTERACTIVE = 'never';
 
-  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH) {
+  // by name without regard to case, which is how Windows reads an environment
+  // that was copied into an object whose keys no longer are
+  const chosen = Object.keys(env).some((key) => /^GIT_SSH(?:_COMMAND)?$/i.test(key) && env[key]);
+
+  if (!chosen) {
     env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
   }
 
@@ -288,36 +315,57 @@ function runGit(
   };
 
   return new Promise((resolve, reject) => {
-    execFile(
-      git,
-      [...args],
-      { cwd, env, maxBuffer: 1024 * 1024, timeout: GIT_TIMEOUT, windowsHide: true },
-      (error, stdout, stderr) => {
-        if (!error) {
-          resolve(String(stdout));
+    let child: ReturnType<typeof execFile>;
 
-          return;
-        }
+    try {
+      child = execFile(
+        git,
+        [...args],
+        { cwd, env, maxBuffer: 1024 * 1024, timeout: GIT_TIMEOUT, windowsHide: true },
+        (error, stdout, stderr) => {
+          if (!error) {
+            resolve(String(stdout));
 
-        const said = scrub(String(stderr))
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .slice(-6)
-          .map((line) => escapeControls(line))
-          .join(' | ');
-        const timedOut = (error as { killed?: boolean }).killed === true;
-        const refHint =
-          what === 'fetch' && source.ref !== undefined
-            ? ` Is "${escapeControls(source.ref)}" a branch, a tag or a full commit hash the repository has? A short hash cannot be fetched.`
+            return;
+          }
+
+          const said = scrub(String(stderr))
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .slice(-6)
+            .map((line) => escapeControls(line))
+            .join(' | ');
+          const timedOut = (error as { killed?: boolean }).killed === true;
+          const refHint =
+            what === 'fetch' && source.ref !== undefined
+              ? ` Is "${escapeControls(source.ref)}" a branch, a tag or a full commit hash the repository has? A short hash cannot be fetched.`
+              : '';
+          // `url.<base>.insteadOf` in the caller's config rewrites an address to
+          // another transport, which the one this allows is not
+          const rewritten = /transport '[^']*' not allowed/.test(String(stderr))
+            ? ' A url.<base>.insteadOf in your git configuration may be rewriting this address to another transport: install from the address it becomes.'
             : '';
 
-        reject(
-          new CLIError(
-            `git ${what} failed for ${escapeControls(source.shown)}${timedOut ? ' (it took too long)' : ''}: ${said || escapeControls(scrub(error.message))}.${refHint}`
-          )
-        );
-      }
-    );
+          reject(
+            new CLIError(
+              `git ${what} failed for ${escapeControls(source.shown)}${timedOut ? ' (it took too long)' : ''}: ${said || escapeControls(scrub(error.message))}.${refHint}${rewritten}`
+            )
+          );
+        }
+      );
+    } catch (error) {
+      // a `git.cmd` shim, which Windows will not run without a shell
+      reject(
+        new CLIError(
+          `Could not run git (${escapeControls(scrub((error as Error).message))}). Is "${escapeControls(git)}" a program rather than a script?`
+        )
+      );
+
+      return;
+    }
+
+    // nothing is typed to git: a helper that reads stdin gets the end of it
+    child.stdin?.end();
   });
 }
