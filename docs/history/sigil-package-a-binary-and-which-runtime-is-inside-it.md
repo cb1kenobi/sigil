@@ -51,7 +51,10 @@ real SEA built with `node --build-sea`, ad-hoc signed so it would execute:
 | `createRequire(...)('./side/chunks/x.mjs')`                   | **works** — `require(esm)`                                          |
 
 So: the embedded main runs as CommonJS, the injected `require` resolves builtins
-only, and dynamic `import()` is unavailable in every spelling. `createRequire()`
+only, and dynamic `import()` is unavailable in every spelling -- on the Node this was
+measured on (26.10.0), and on 25.9.0, 26.12.1 and 26.13.1 since. SIG-995 found that
+25.5.0 allowed it, and that a module loaded through `createRequire()` can itself
+`import()` on every version, so the restriction is on the embedded main. `createRequire()`
 is the single escape hatch and is wide enough to have built a lazy loader on —
 it loads ESM off disk — which is exactly why it is worth recording as **not
 taken**: it would mean a bespoke module loader in the generated entry and chunks
