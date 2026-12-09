@@ -655,9 +655,8 @@ function bundledExtensions(options: GenerateBinOptions): string {
       const fields = [
         `    declared: ${quote(extension.declared)},`,
         ...(extension.desc === undefined ? [] : [`    desc: ${quote(extension.desc)},`]),
+        `    id: ${quote(extension.id)},`,
         `    load: () => import(${quote(moduleSpecifier(from, extension.module))}),`,
-        `    module: ${quote(extension.module)},`,
-        `    path: ${quote(extension.path)},`,
       ];
       return `  ${quoteKey(extension.key)}: {\n${fields.join('\n')}\n  },`;
     })
@@ -671,7 +670,8 @@ ${entries}
 
 // \`bundled\` written over what the schema declares, where it still declares what was read
 function bundle(extensions) {
-  if (typeof extensions !== 'object' || extensions === null || Array.isArray(extensions)) {
+  // a plain object only, as the runtime asks, so a Map or a list is refused there in its own words
+  if (Object.prototype.toString.call(extensions) !== '[object Object]') {
     return {};
   }
   const mounts = { ...extensions };

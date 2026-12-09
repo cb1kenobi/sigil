@@ -454,8 +454,10 @@ build in three, and none of the decisions is the obvious one.
 
 - **What is bundled: a literal, of the kind `sigil`, whose directory can be named.** A
   string or an object with a string `path` (SIG-1015's reader, `readSchemaExtensions()`,
-  is the only one), whose path is absolute, or **unambiguously** relative -- `./`, `../`,
-  `.` -- beside a `baseDir` the source states. A bare word is a package name under
+  is the only one), whose path is **fully qualified** -- absolute on this platform, and on Windows a drive or a
+  UNC share, because `/x` there names the current drive of whoever runs the app -- or
+  **unambiguously** relative -- `./`, `../`, `.` -- beside a `baseDir` the source states. A
+  drive-less rooted path is resolved like a relative one, against `baseDir` or not at all. A bare word is a package name under
   SIG-999's rule and is left alone; it is not this change's to resolve. A computed entry,
   and one a later spread may have replaced, is not literal and is not bundled. A `node` or
   `executable` entry is run from disk and is never bundled, whatever its path.
@@ -479,8 +481,13 @@ build in three, and none of the decisions is the obvious one.
   bundle it "once SIG-1012 lands".
 - **The declaration carries what the build read, under a `Symbol.for()` key.**
   `BUNDLED` (`@ttylabs/sigil.bundledExtension`) is written beside the schema's own
-  declaration by the `compose()` of the generated entry -- `{ desc, load, module, path }`
-  -- and `mountExtension()` reads `info` from it instead of from the disk. The key is a
+  declaration by the `compose()` of the generated entry -- `{ desc, id, load }`
+  -- and `mountExtension()` builds `info` from it instead of reading the disk. **No path of the
+  machine that built it is in the bundle**: the `id` is a digest of the module's path, which is
+  all a cycle guard needs, and the specifier the bundler follows is the only path written.
+  An app is published and its bundle read by others, and a home directory in it is a leak. The digest is of the module's **real** path, because once the directory is gone the
+  runtime's cycle guard cannot `realpath()` and two spellings of one directory (`/tmp/x`,
+  `/private/tmp/x`) would otherwise read as two extensions. The key is a
   `Symbol.for()` because the generated entry is not written against this module and the
   key is the whole of the contract, as the run-output slot is. `load` is
   `() => import('<relative specifier>')`, which rolldown follows and makes a lazy chunk,
@@ -493,18 +500,22 @@ build in three, and none of the decisions is the obvious one.
   leaves an entry that differs a mount made at run time. The declaration is copied, never
   edited, and its `alias`, `hidden` and `desc` are the host's and win over the manifest's
   (the host's declaration owns the mount's identity). A `schema.extensions` that is not a
-  plain object is not touched, and the runtime refuses it in its own words.
+  plain object is not touched, and the runtime refuses it in its own words; one that is a
+  `Map` or a `Date` is not copied into a plain one either, which `{ ...x }` would do.
+  So the way to opt an absolute literal out of bundling is to make it computed, and one that
+  is not on disk when the app is built is a warning rather than a silent mount.
 - **What is bundled is the extension's built module.** `extension.mjs` is self-contained and
   carries its own runtime, so the app holds two copies, which is what "Two copies of the
   runtime" is for, and is larger by one. A source module is bundled as it stands, and
   `import.meta.dirname` in it is the chunk's: build it first. Sharing one runtime where
-  versions are compatible is a separate ticket. The module's `baseDir` falls back to
-  `dirname(<module at build time>)`, a directory that need not exist where the app runs,
+  versions are compatible is a separate ticket. The module's `baseDir` is the schema's own, and
+  `undefined` when it sets none: the directory it was built in is not one the app can name,
   which only matters to a module with a relative `commands` and no baked tree.
 - **Not bundled: `--bin`, which does not generate the entry.** An app that brings its own
   executable calls `main()` itself with the schema it exports, so there is no `compose()`
-  to write the table in. `sigil check` does not know `--bin` and still treats a relative
-  sigil entry beside a readable `baseDir` as bundled.
+  to write the table in. `sigil build --bin` therefore does not settle its entries, and
+  warns as it did before; `sigil check` has no `--bin` and cannot know, so it reports an
+  app as it would be built without one.
 - **Pinned by** `test/extension-bundled.test.ts` in `packages/cli`, which builds an
   extension and a host, **deletes the extension's directory**, and runs the built app, and
   with Bun installed packages the host for this machine and runs the binary naming the
@@ -513,4 +524,6 @@ build in three, and none of the decisions is the obvious one.
   out of `compose()` (the generated-entry case and all four end-to-end cases), the
   `compiledHost()` bypass out of the mount (three cases), the `baseDir` requirement out of
   `resolution()` (the no-`baseDir` case), `settled` out of the relative check (two cases) and
-  the `declared` match out of `bundle()` (the changed-entry case).
+  the `declared` match out of `bundle()` (the changed-entry case), `ownBin` out of `inspect()`
+  (the `--bin` case), the plain-object test out of `bundle()` (the `Map` case), `real()` out of the id (the two-spellings case), and
+  `isFullyQualified()` back to `isAbsolute()` (the Windows cases, which pass the platform).

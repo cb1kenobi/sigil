@@ -714,15 +714,15 @@ describe('a bundled sigil app', () => {
     load: () => Promise<unknown>;
     path?: string;
     declared?: Record<string, unknown>;
+    id?: string;
   }): Record<PropertyKey, unknown> {
     return {
       path: options.path ?? '/nowhere/on/this/machine',
       ...options.declared,
       [Symbol.for('@ttylabs/sigil.bundledExtension')]: {
         desc: options.desc,
+        id: options.id ?? 'a1b2c3',
         load: options.load,
-        module: '/nowhere/on/this/machine/dist/extension.mjs',
-        path: '/nowhere/on/this/machine',
       },
     };
   }

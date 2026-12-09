@@ -56,16 +56,19 @@ export const MOUNTED: unique symbol = Symbol('sigil.mounted');
  */
 export const BUNDLED: unique symbol = Symbol.for('@ttylabs/sigil.bundledExtension');
 
-/** What a bundled declaration carries under {@link BUNDLED}. */
+/**
+ * What a bundled declaration carries under {@link BUNDLED}.
+ *
+ * No path: the directory the extension was built from is the builder's, and an app that
+ * carried it would publish the layout of a machine it never ran on and name it in an error.
+ */
 export interface Bundled {
   /** What the extension is for, from its manifest as it was when the app was built. */
   desc?: string;
+  /** Tells this extension from another in the cycle guard: a digest, never a path. */
+  id: string;
   /** Imports the module the build bundled, which is a chunk of the host. */
   load: () => Promise<unknown>;
-  /** Where the module was when the app was built, which is what its own `baseDir` falls back to. */
-  module: string;
-  /** The extension's directory when the app was built. */
-  path: string;
 }
 
 /** What a mount is: the command to register, and what it was read as. */
@@ -139,7 +142,8 @@ export function mountExtension(
   }
 
   if (info.kind === 'sigil') {
-    const here = realPath(info.path);
+    // a bundled one has no directory here to ask about, and its digest is what it is
+    const here = bundled === undefined ? realPath(info.path) : `bundled:${bundled.id}`;
     if (chain.includes(here)) {
       throw new ExtensionError(
         `The extension "${escapeControls(info.name)}" mounts itself: ${[...chain, here].map(escapeControls).join(' -> ')}`
@@ -191,10 +195,15 @@ function bundledInfo(name: string, entry: ExtensionEntry, bundled: Bundled): Ext
     desc: entry.desc ?? bundled.desc,
     hidden: entry.hidden,
     kind: 'sigil',
-    module: bundled.module,
     name,
-    path: bundled.path,
+    // as the app declared it, which is how `skippedExtensions()` and a message name it
+    path: entry.path,
   };
+}
+
+/** Where a module came from, as a message says it: its file, or the bundle for a bundled one. */
+function from(info: ExtensionInfo): string {
+  return info.module === undefined ? 'the bundle' : escapeControls(info.module);
 }
 
 /** A real path, or the path itself where there is no such file. */
@@ -239,14 +248,14 @@ async function loadSchema(
     schema = typeof schema === 'function' ? await schema() : await schema;
   } catch (cause) {
     throw new ExtensionError(
-      `The "${escapeControls(info.name)}" extension could not be loaded from ${escapeControls(info.module!)}: ${escapeControls(errorMessage(cause))}`,
+      `The "${escapeControls(info.name)}" extension could not be loaded from ${from(info)}: ${escapeControls(errorMessage(cause))}`,
       { cause }
     );
   }
 
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
     throw new ExtensionError(
-      `The "${escapeControls(info.name)}" extension does not export a schema: expected its module ${escapeControls(info.module!)} to have a default or a "schema" export that is an object, a function returning one, or a promise of one`
+      `The "${escapeControls(info.name)}" extension does not export a schema: expected its module ${from(info)} to have a default or a "schema" export that is an object, a function returning one, or a promise of one`
     );
   }
 
@@ -306,10 +315,16 @@ function asCommand(
   }
 
   // what a relative `commands` or `extensions` of the schema is relative to: the schema
-  // says, and otherwise it is the directory its module sits in. `loadCommand()` takes
-  // it from here, because a command a `load` fetched has no file to ask
+  // says, and otherwise it is the directory its module sits in -- which a bundled one
+  // has none of: its module is a chunk, and a relative path in it is the working
+  // directory's, as an inline schema's is. `loadCommand()` takes it from here, because
+  // a command a `load` fetched has no file to ask
   command.baseDir =
-    typeof schema.baseDir === 'string' && schema.baseDir ? schema.baseDir : dirname(info.module!);
+    typeof schema.baseDir === 'string' && schema.baseDir
+      ? schema.baseDir
+      : info.module === undefined
+        ? undefined
+        : dirname(info.module);
 
   command[MOUNT_CHAIN] = chain;
 

@@ -1,5 +1,5 @@
 import { parseModule } from '../../src/build/parse-module.ts';
-import { extensionsIn } from '../../src/build/schema-extensions.ts';
+import { extensionsIn, isFullyQualified } from '../../src/build/schema-extensions.ts';
 import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -58,4 +58,30 @@ describe('the base directory of a schema', () => {
       dirname(file)
     );
   });
+});
+
+describe('a path that names one place', () => {
+  it.each(['/opt/ext', '/', '/a/b'])('should be absolute on a POSIX platform: %s', (path) => {
+    expect(isFullyQualified(path, false)).toBe(true);
+  });
+
+  it.each(['./x', '../x', 'x', ''])('should not be absolute on a POSIX platform: %j', (path) => {
+    expect(isFullyQualified(path, false)).toBe(false);
+  });
+
+  it.each(['C:\\ext', 'c:/ext', 'D:\\', '\\\\host\\share\\ext', '//host/share/ext'])(
+    'should be fully qualified on Windows: %s',
+    (path) => {
+      expect(isFullyQualified(path, true)).toBe(true);
+    }
+  );
+
+  // `/opt/ext` is on the drive of whoever resolves it, and a build on C: reading an app on D:
+  // would take the other directory
+  it.each(['/opt/ext', '\\opt\\ext', 'C:ext', './x', 'x'])(
+    'should not be on Windows, where it has no drive: %j',
+    (path) => {
+      expect(isFullyQualified(path, true)).toBe(false);
+    }
+  );
 });

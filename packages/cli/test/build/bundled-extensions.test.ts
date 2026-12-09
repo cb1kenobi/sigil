@@ -2,7 +2,7 @@ import { planExtensions } from '../../src/build/bundled-extensions.ts';
 import { generateBin } from '../../src/build/generate.ts';
 import { checkRelativeExtensions } from '../../src/build/schema-extensions.ts';
 import { tempDir } from '../temp.ts';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -63,12 +63,24 @@ describe('what is bundled', () => {
       {
         declared: dir,
         desc: 'Say hello',
+        id: expect.stringMatching(/^[0-9a-f]{16}$/u),
         key: 'hi',
         module: join(dir, 'dist', 'extension.mjs'),
-        path: dir,
       },
     ]);
     expect([...settled]).toEqual(['hi']);
+  });
+
+  it('should give two spellings of one directory one id, since the runtime cannot follow a link there', () => {
+    const outside = tempDir('sigil-bundled-outside-');
+    const dir = sigilExtension(outside, 'greeter');
+    const link = join(outside, 'link');
+    symlinkSync(dir, link, 'junction');
+
+    const direct = appOf(() => `export default { extensions: { hi: ${lit(dir)} } };`);
+    const linked = appOf(() => `export default { extensions: { hi: ${lit(link)} } };`);
+
+    expect(linked.bundled.map((one) => one.id)).toEqual(direct.bundled.map((one) => one.id));
   });
 
   it('should bundle the `path` of an object entry, and keep the path as written', () => {
@@ -96,7 +108,6 @@ describe('what is bundled', () => {
       expect.objectContaining({
         declared: './extensions-greeter',
         module: join(root, 'extensions-greeter', 'dist', 'extension.mjs'),
-        path: join(root, 'extensions-greeter'),
       }),
     ]);
   });
@@ -109,7 +120,9 @@ describe('what is bundled', () => {
       () => `export default { baseDir: ${lit(outside)}, extensions: { hi: './greeter' } };`
     );
 
-    expect(bundled.map((one) => one.path)).toEqual([join(outside, 'greeter')]);
+    expect(bundled.map((one) => one.module)).toEqual([
+      join(outside, 'greeter', 'dist', 'extension.mjs'),
+    ]);
   });
 
   it('should not bundle an entry a later spread may have replaced', () => {
@@ -294,9 +307,9 @@ describe('the app it writes', () => {
       {
         declared: './greeter',
         desc: 'Say hello',
+        id: 'a1b2c3',
         key: 'hi',
         module: resolve('ext', 'dist', 'extension.mjs'),
-        path: resolve('ext'),
       },
     ]);
 
@@ -306,15 +319,30 @@ describe('the app it writes', () => {
     expect(source).toContain("Symbol.for('@ttylabs/sigil.bundledExtension')");
     expect(source).toContain('...bundle(schema.extensions),');
     expect(source).toContain('desc: "Say hello"');
+    expect(source).toContain('id: "a1b2c3"');
+  });
+
+  it('should write no path of the machine that built it, but the specifier the bundler follows', () => {
+    const module = resolve('ext', 'dist', 'extension.mjs');
+    const source = generated([{ declared: './greeter', id: 'a1b2c3', key: 'hi', module }]);
+
+    // the table holds what the app needs and the bundler's import, and a bundle that
+    // carried the builder's directory would publish a layout and name it in an error
+    expect(source).not.toContain(resolve('ext'));
+    const table = source.slice(
+      source.indexOf('const bundled = {'),
+      source.indexOf('function bundle')
+    );
+    expect(table).not.toMatch(/\b(module|path):/u);
   });
 
   it('should write a key that is not an identifier as a key', () => {
     const source = generated([
       {
         declared: '/x',
+        id: 'a1b2c3',
         key: 'my-ext',
         module: resolve('ext', 'extension.mjs'),
-        path: resolve('ext'),
       },
     ]);
 
@@ -332,9 +360,9 @@ describe('what the generated app does with what the schema declares', () => {
         {
           declared: './greeter',
           desc: 'Say hello',
+          id: 'a1b2c3',
           key: 'hi',
           module: resolve('ext', 'extension.mjs'),
-          path: resolve('ext'),
         },
       ],
       from: resolve('app', 'work'),
@@ -355,7 +383,7 @@ describe('what the generated app does with what the schema declares', () => {
     expect(extensions?.hi).toMatchObject({ path: './greeter' });
     expect((extensions!.hi as Record<symbol, unknown>)[BAKED]).toMatchObject({
       desc: 'Say hello',
-      module: resolve('ext', 'extension.mjs'),
+      id: 'a1b2c3',
     });
   });
 
@@ -386,6 +414,8 @@ describe('what the generated app does with what the schema declares', () => {
     ['a list', ['./greeter']],
     ['null', null],
     ['a string', './greeter'],
+    ['a Map', new Map([['hi', './greeter']])],
+    ['a Date', new Date(0)],
   ])('should say nothing for %s, which the runtime refuses in its own words', (_, value) => {
     expect(bundleOf()(value)).toEqual({});
   });

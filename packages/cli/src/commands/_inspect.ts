@@ -117,6 +117,12 @@ export interface InspectOptions {
   readonly cwd: string;
   /** The schema module, when the conventions find the wrong one. */
   readonly entry?: string;
+  /**
+   * Whether the build is of an executable of the app's own (`--bin`), which calls `main()`
+   * itself with the schema it has: there is no generated entry to bundle an extension
+   * into, so none is said to be bundled.
+   */
+  readonly ownBin?: boolean;
 }
 
 /**
@@ -171,7 +177,10 @@ export function inspect(options: InspectOptions): Inspection {
   // not and has a relative path works from source and is not found next to the built
   // app, which copies nothing into dist/
   const extensions = planExtensions(app);
-  diagnostics.push(...extensions.diagnostics, ...checkRelativeExtensions(app, extensions.settled));
+  diagnostics.push(
+    ...extensions.diagnostics,
+    ...checkRelativeExtensions(app, options.ownBin ? new Set() : extensions.settled)
+  );
 
   // a checker the update check will refuse when the app runs, which `check()`
   // reports only under `DEBUG`: the toolchain is where an author is looking

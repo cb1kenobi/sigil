@@ -132,7 +132,10 @@ help lists it without importing it.
 
 A literal is a string or an object with a string `path`, and the path is either:
 
-- **absolute**, which is the same directory on the machine that builds and is read there;
+- **absolute** (on Windows, with a drive or a share: `/x` names the current drive of whoever
+  runs the app, so it is treated as relative), which is the same directory on the machine
+  that builds and is read there. An absolute path that is not on disk when the app is built
+  is a warning, and the way to keep a path out of the bundle is to compute it;
 - **relative, beside a `baseDir` the build can read**: `baseDir: import.meta.dirname`, or an
   absolute string. The path is resolved against it **when the app is built**, so
   `'./extensions/greeter'` means the directory it meant from source, and `dist/chunks/` has
@@ -157,7 +160,11 @@ What is **not** bundled stays a mount made when the app runs, exactly as before:
   bundled and why, and it is mounted from the path when the app runs.
 
 `sigil build --bin` is the app's own executable, which calls `main()` itself with the
-schema it has, so nothing is bundled for it.
+schema it has, so nothing is bundled for it, and the build warns about a relative path as
+it would for any entry it does not bundle. `sigil check` has no `--bin` and reports an app
+as it would be built without one.
+
+No path of the machine that built the app is written into it.
 
 ### An extension that ships as a dependency
 

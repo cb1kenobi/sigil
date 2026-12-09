@@ -248,7 +248,30 @@ function baseDirIn(
   }
 
   const text = literalString(value);
-  return text !== undefined && isAbsolute(text) ? text : undefined;
+  return text !== undefined && isFullyQualified(text) ? text : undefined;
+}
+
+/**
+ * Whether a path names one place wherever the process is standing.
+ *
+ * An absolute path does, except on Windows, where `/opt/ext` is rooted and **has no
+ * drive**: it is on whichever drive the working directory is on, and `resolve(base, '/x')`
+ * takes the base's. A build on `C:` and an app on `D:` would read two different
+ * directories, so such a path is not known and is not bundled. One with a drive letter, or
+ * a UNC name, is.
+ *
+ * @param path - The path as written.
+ * @param windows - Whether to apply the Windows rule; this platform's by default.
+ * @returns Whether it is.
+ */
+export function isFullyQualified(
+  path: string,
+  windows: boolean = process.platform === 'win32'
+): boolean {
+  if (!windows) {
+    return isAbsolute(path);
+  }
+  return /^(?:[A-Za-z]:[\\/]|[\\/]{2})/u.test(path);
 }
 
 /**
