@@ -358,6 +358,23 @@ describe('a command as JSON Schema', () => {
     });
   });
 
+  it('should offer no inherited option under a command that claims the rest of argv', async () => {
+    // SIG-1031: everything after its name is its own (SIG-991), so the host's options
+    // cannot be given there -- an MCP tool built from this schema would offer an agent
+    // an argument the command never receives
+    const app: Schema = {
+      commands: {
+        db: { commands: { tool: { passthrough: true, run() {} } }, options: { '--url [u]': {} } },
+        plain: { run() {} },
+        tool: { passthrough: true, run() {} },
+      },
+      options: { '--config [file]': {} },
+    };
+    expect(Object.keys((await schemaAt(app, 'tool')).properties ?? {})).toEqual([]);
+    expect(Object.keys((await schemaAt(app, 'db tool')).properties ?? {})).toEqual([]);
+    expect(Object.keys((await schemaAt(app, 'plain')).properties ?? {})).toEqual(['config']);
+  });
+
   it('should leave out a hidden option unless asked', async () => {
     const app = await surface({ options: { '--secret [s]': { hidden: true }, '--shown [s]': {} } });
     expect(Object.keys(inputSchema(app, app.commands[0]).properties ?? {})).toEqual(['shown']);

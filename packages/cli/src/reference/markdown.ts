@@ -39,6 +39,7 @@ import { formatValue, listedSpellings } from '@ttylabs/sigil/help';
 import {
   type CommandSurface,
   descriptionLine,
+  optionChain,
   type SurfaceArgument,
   type SurfaceCommand,
   type SurfaceOption,
@@ -794,14 +795,14 @@ function page(
   // The first version read the root alone, so a nested page said `mycli db
   // migrate` on its usage line over a `--conn` the parse accepts. Root first,
   // which is the order help prints `Global options` in. Found by review
-  const inherited = surface.commands
-    .filter(
-      (it) =>
-        it.path.length < cmd.path.length &&
-        key(it.path) === key(cmd.path.slice(0, it.path.length)) &&
-        it.options.some((opt) => !opt.hidden)
-    )
-    .sort((a, b) => a.path.length - b.path.length);
+  //
+  // asked of `optionChain()`, which is the JSON Schema's question too and answers
+  // none for a command that claims the rest of argv (SIG-1031): everything after
+  // its name is its own, so a page that said "every option `mycli` declares
+  // resolves here too" would promise what the parser will not read
+  const inherited = optionChain(surface, cmd).filter(
+    (it) => it !== cmd && it.options.some((opt) => !opt.hidden)
+  );
   const options = cmd.options.filter((opt) => !opt.hidden);
   // `code()` rather than a hand-written pair of backticks, for the reason every
   // other code span here goes through it: a name holding one closes the span and

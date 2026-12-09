@@ -824,6 +824,29 @@ describe('the markdown reference', () => {
     );
   });
 
+  it('should offer no inherited option under a command that claims the rest of argv', async () => {
+    // everything after its name is its own (SIG-991) and the host reads none of it, so
+    // `mycli tool --far` is not the root's option; help says so (SIG-1003) and the
+    // page said the opposite, on the usage line and in the sentence below it
+    const it = await surface({
+      commands: {
+        db: { commands: { migrate: { run() {} } }, options: { '--conn [url]': {} } },
+        plain: { run() {} },
+        tool: { desc: 'Runs the tool.', passthrough: true, run() {} },
+      },
+      options: { '--far': { type: 'bool' } },
+    });
+    const pages = referencePages(it);
+    const body = pageFor(pages, 'tool.md');
+
+    expect(body).toContain('mycli tool');
+    expect(body).not.toContain('[options]');
+    expect(body).not.toContain('resolves here too');
+    // and a sibling that does not claim argv still takes the root's option
+    expect(pageFor(pages, 'plain.md')).toContain('mycli plain [options]');
+    expect(pageFor(pages, 'plain.md')).toContain('resolves here too');
+  });
+
   it('should say on the page which command a bare invocation runs', async () => {
     // both fields were recorded in the snapshot and printed nowhere, which is a
     // field the reference parses and does nothing with -- and each is a thing a
@@ -1070,6 +1093,23 @@ describe('the markdown reference', () => {
 });
 
 describe('the command surface snapshot', () => {
+  it('should see passthrough flip, and say nothing of it where it is off', async () => {
+    const entry = async (passthrough: boolean) => {
+      const it = snapshotOf(await surface({ commands: { tool: { passthrough, run() {} } } })) as {
+        commands: Record<string, unknown>[];
+      };
+      return it.commands.find((cmd) => (cmd.path as string[]).join(' ') === 'tool');
+    };
+
+    expect(await entry(true)).toMatchObject({ passthrough: true });
+    // absent rather than `false`: a key on every command would fail every committed
+    // snapshot once on upgrade for a fact none of them has
+    expect(await entry(false)).not.toHaveProperty('passthrough');
+    expect(
+      snapshotJson(await surface({ commands: { tool: { passthrough: true, run() {} } } }))
+    ).not.toBe(snapshotJson(await surface({ commands: { tool: { run() {} } } })));
+  });
+
   it('should sort every key, however deep', async () => {
     const it = snapshotOf(
       await surface({ commands: { go: { args: ['<x>'], options: { '--y': {} }, run() {} } } })
@@ -1114,6 +1154,7 @@ describe('the command surface snapshot', () => {
       hidden: false,
       listed: path.slice(-1),
       options: [],
+      passthrough: false,
       path,
       runnable: true,
       tokens: path.slice(-1),

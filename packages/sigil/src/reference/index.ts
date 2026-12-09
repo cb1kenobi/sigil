@@ -11,6 +11,7 @@
 
 export {
   commandSurface,
+  optionChain,
   type CommandSurface,
   type SurfaceArgument,
   type SurfaceCommand,

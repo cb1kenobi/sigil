@@ -309,6 +309,15 @@ export interface SurfaceCommand {
    */
   readonly path: readonly string[];
   /**
+   * Whether it claims the rest of argv (SIG-991, SIG-1031).
+   *
+   * Part of the surface because it changes what argv accepts under it: every token
+   * after its name goes to the command untouched, so no option of a command above it
+   * can be given there. Flipping it is a surface change for that reason, and
+   * {@link optionChain} is how every reader asks which options apply.
+   */
+  readonly passthrough: boolean;
+  /**
    * Whether it changes nothing, as the declaration said. See
    * {@link SurfaceCommand.destructive}.
    */
@@ -347,6 +356,37 @@ export interface CommandSurface {
   readonly commands: readonly SurfaceCommand[];
   /** What the program is called, which is the schema's `name`. */
   readonly program: string;
+}
+
+/**
+ * The commands whose options can be given at a command: the root, every ancestor and
+ * the command itself, outermost first -- or the command alone when it claims the rest
+ * of argv (SIG-1031).
+ *
+ * Options resolve across the whole context chain, so an ancestor's option is typable
+ * under a command, except under one with `passthrough`: argv after its name is the
+ * command's and the host reads none of it, so an ancestor's option cannot be given
+ * there and is not offered. Help makes the same call. **One function**, asked by the
+ * JSON Schema and by the markdown reference, because the rule is the parser's and
+ * two readers that each worked it out would be two answers.
+ *
+ * Read off the surface by path, which is unique: the walk that wrote it skips a
+ * command it has already visited.
+ *
+ * @param surface - The surface.
+ * @param command - The command.
+ * @returns The chain.
+ */
+export function optionChain(surface: CommandSurface, command: SurfaceCommand): SurfaceCommand[] {
+  if (command.passthrough) {
+    return [command];
+  }
+  const above = surface.commands.filter(
+    (it) =>
+      it.path.length < command.path.length &&
+      it.path.every((segment, i) => segment === command.path[i])
+  );
+  return [...above.sort((a, b) => a.path.length - b.path.length), command];
 }
 
 /**
@@ -514,6 +554,7 @@ function commandOf(
     idempotent: annotationOf(cmd.idempotent),
     listed,
     options: [...internal.options.values()].map((opt) => optionOf(opt, internal.options)),
+    passthrough: cmd.passthrough === true,
     path,
     readOnly: annotationOf(cmd.readOnly),
     runnable: typeof cmd.run === 'function',
