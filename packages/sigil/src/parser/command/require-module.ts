@@ -47,7 +47,9 @@ export async function requireModule(url: string): Promise<unknown> {
   }
 
   return {
-    ...(exported !== null && typeof exported === 'object' ? exported : {}),
+    ...(exported !== null && (typeof exported === 'object' || typeof exported === 'function')
+      ? exported
+      : {}),
     default: exported,
   };
 }

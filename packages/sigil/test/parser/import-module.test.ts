@@ -307,6 +307,24 @@ describe('importModule in a single executable', () => {
     expect(loaded.name).toBe('cjs');
   });
 
+  it('should keep the properties of a CommonJS function export, as import() does', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'fn.cjs');
+    write(
+      file,
+      "function create() { return { from: 'fn' }; }\nmodule.exports = create;\nmodule.exports.desc = 'seen';\n"
+    );
+    asSea(true);
+
+    const loaded = (await importModule(pathToFileURL(file).href)) as {
+      default: () => unknown;
+      desc: string;
+    };
+
+    expect(loaded.default()).toEqual({ from: 'fn' });
+    expect(loaded.desc).toBe('seen');
+  });
+
   it('should refuse a module with a top-level await, naming the file and the reason', async () => {
     const dir = tempDir('sigil-import-module-sea-');
     const file = join(dir, 'awaits.mjs');
