@@ -101,13 +101,13 @@ for a tool that mounts the extensions of the project it is run in and is the sam
 from source and built. An app installed once for a user keeps its extensions somewhere
 that belongs to it, and reads them with `installedExtensions(dir)`, which holds an
 absolute path for each; [Letting users install extensions](installing-extensions.md) is
-that. A **sigil** extension declared with a literal path is the exception, and is
+that, except a sigil extension with a literal path, which is
 [bundled](#a-sigil-extension-with-a-literal-path-is-bundled).
 
 **`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`
 without running it, as they read `commands`, and say so for each entry whose path is
 written down and starts with `./` or `../` (or is `.` or `..`), as a string or as the
-`path` of an object, unless the build bundles it (below):
+`path` of an object, unless it is bundled (below):
 
 ```console
 src/index.ts:12:5: warning: the "shout" extension is the relative path "./extensions/shout.mjs", which is resolved when the app runs ...
@@ -116,48 +116,13 @@ src/index.ts:12:5: warning: the "shout" extension is the relative path "./extens
 A path the app computes is never reported -- `resolve(...)`, a variable, a template with a
 substitution -- since writing one is saying you meant it. Neither is a bare word such as
 `extensions/shout.mjs`, which a loader may read as a package name. It is resolved relative to
-`baseDir` today and fails built in the same way, so write it with `./` or make it absolute. It is a warning and not an error:
+`baseDir` today and fails built in the same way, so make it absolute. It is a warning and not an error:
 a tool that really is run beside its extensions is right to use a relative path.
 
 ### A sigil extension with a literal path is bundled
 
-`sigil build` reads `extensions` statically, the way it reads `commands`. A **sigil**
-extension -- one whose `package.json` has the `sigil` key -- that the schema declares
-with a literal path is read when the app is built: its manifest, its description, and the
-module the manifest names. The module goes into the bundle as a chunk and is imported
-when argv names the extension, so the built app and the binary `sigil package` makes of
-it need nothing on disk to mount it. Everything a mount does still applies: the key names
-it, the host's `desc`, `alias` and `hidden` win, `formats` is scoped to its subtree, and
-help lists it without importing it.
-
-A literal is a string or an object with a string `path`, and the path is either:
-
-- **absolute**, which is the same directory on the machine that builds and is read there;
-- **relative, beside a `baseDir` the build can read**: `baseDir: import.meta.dirname`, or an
-  absolute string. The path is resolved against it **when the app is built**, so
-  `'./extensions/greeter'` means the directory it meant from source, and `dist/chunks/` has
-  nothing to do with it.
-
-What is bundled is the extension's **built** module -- what `sigil build` wrote for the
-`sigil.extension` key -- which carries a copy of the runtime of its own. So the app holds
-two, which is what a host and an extension are built for, and it is the larger for it.
-An extension that is a module written by hand and relies on `import.meta.dirname` or on
-files beside it has those where the bundle is and not where it was; build it first.
-
-What is **not** bundled stays a mount made when the app runs, exactly as before:
-
-- an entry the app computes -- a call, a name, a spread such as
-  `...installedExtensions(dir)`, a template with a substitution;
-- a relative path when the schema sets no `baseDir` the build can read, since the
-  directory it means is the working directory of whoever runs the app. The build warns, and
-  says to add `baseDir: import.meta.dirname`;
-- a bare word such as `'extensions/greeter'`;
-- a **Node program** or an **executable**, which are run from disk whatever the path is;
-- a path the build cannot read a sigil extension at. The build warns that it is not
-  bundled and why, and it is mounted from the path when the app runs.
-
-`sigil build --bin` is the app's own executable, which calls `main()` itself with the
-schema it has, so nothing is bundled for it.
+`sigil build` bundles one whose path is absolute or relative beside `baseDir:
+import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
 
 ### An extension that ships as a dependency
 
@@ -429,14 +394,8 @@ A host packaged with `sigil package` can mount a **Node program** and an **execu
 as it can anywhere: a Node program needs a `node` on `PATH`, since `process.execPath`
 is the app and not an interpreter there.
 
-It can mount a **sigil app** that the schema declares with a literal path, because
-`sigil build` bundled it ([above](#a-sigil-extension-with-a-literal-path-is-bundled)).
-
-It can mount one the app **computes or installs**, such as `...installedExtensions(dir)`, from
-disk: the binary loads it as an unpackaged app does. In a binary with Node inside, that is
-`require()` rather than `import()`, so the extension's module can have **no top-level
-`await`**. One that has one prints which file and why, and exits `1`; `sigil build` writes an
-extension with none. A `node` or `executable` extension works either way.
+It can mount a **sigil app**, [bundled](#a-sigil-extension-with-a-literal-path-is-bundled) or
+loaded from disk. A Node binary loads it with `require()`, so it can have no top-level `await`.
 
 ## When one is missing or broken
 

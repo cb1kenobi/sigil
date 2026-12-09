@@ -132,7 +132,11 @@ export function isRelativeExtensionPath(path: string): boolean {
 export function readSchemaExtensions(app: DiscoveredApp): SchemaExtensions | undefined {
   try {
     const file = schemaModule(app.entry);
-    return extensionsIn(parseModule(file, readFileSync(file, 'utf-8')));
+    // the `schema` export is the schema only of the entry itself: a module the walk followed a
+    // named import into may export it beside the one the app uses
+    return extensionsIn(parseModule(file, readFileSync(file, 'utf-8')), {
+      namedExport: file === app.entry,
+    });
   } catch {
     // a module that does not read or parse has been reported by what read it first
     return undefined;
@@ -143,13 +147,22 @@ export function readSchemaExtensions(app: DiscoveredApp): SchemaExtensions | und
  * Reads the `extensions` of the schema a module default-exports.
  *
  * @param parsed - The module.
+ * @param options - `namedExport`: also read an `export const schema` (or `export { schema }`) where
+ *   there is no default export, which is what the generated entry takes (`default ?? schema`). Off
+ *   by default, because a module a named import was followed into may export `schema` beside the
+ *   schema the app uses.
  * @returns What it says. `undefined` when there is no schema literal, or it does not
  *   spell `extensions`; `{ complete: false, entries: [] }` when it does and the value
  *   is not a literal map (`installedExtensions(dir)` on its own, say).
  */
-export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined {
+export function extensionsIn(
+  parsed: ParsedModule,
+  options: { readonly namedExport?: boolean } = {}
+): SchemaExtensions | undefined {
   // `calls: false`: a wrapper around the literal may return anything
-  const found = defaultObject(parsed, [], { calls: false }) ?? exportedSchema(parsed);
+  const found =
+    defaultObject(parsed, [], { calls: false }) ??
+    (options.namedExport ? exportedSchema(parsed) : undefined);
   if (!found) {
     return undefined;
   }
@@ -173,12 +186,11 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
     return { complete: false, entries: [], file };
   }
 
-  const members = flatten(map, sealedResolver(parsed));
+  // a numeric key is the string it is spelled as (`1.0` and `0x1` are `'1'`), so `{ '1': a, 1: b }`
+  // is one key and the last spelling wins, as it does for the object
+  const members = flatten(map, sealedResolver(parsed)).map(numbered);
   const entries: SchemaExtension[] = [];
   let complete = true;
-
-  // `{ '1': a, 1: b }` is one key, which `propertyKey()` cannot say of the second spelling
-  const numbered = new Set(members.flatMap((member) => numericKey(member) ?? []));
 
   for (const member of members) {
     // `__proto__: value` sets the prototype and is not a key
@@ -187,8 +199,7 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
       continue;
     }
 
-    const key =
-      member.type === 'SpreadElement' ? undefined : (propertyKey(member) ?? numericKey(member));
+    const key = member.type === 'SpreadElement' ? undefined : propertyKey(member);
 
     // a spread that was not a literal, or a key that is an expression
     if (key === undefined) {
@@ -201,9 +212,7 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
       continue;
     }
 
-    const entry = entryOf(parsed, members, key, lacks);
-    // a key a number is also spelled as is one this does not follow
-    entries.push(numbered.has(key) ? { ...entry, literal: false, value: undefined } : entry);
+    entries.push(entryOf(parsed, members, key, lacks));
   }
 
   const baseDir = baseDirIn(parsed, found.object, lacks);
@@ -248,22 +257,53 @@ function baseDirIn(
   }
 
   const text = literalString(value);
-  return text !== undefined && isAbsolute(text) ? text : undefined;
+  return text !== undefined && isFullyQualified(text) ? text : undefined;
 }
 
 /**
- * The key a numeric literal is, as the object it is in spells it: `1.0` and `0x1` are `'1'`.
+ * Whether a path names one place wherever the process is standing.
+ *
+ * An absolute path does, except on Windows, where `/opt/ext` is rooted and **has no
+ * drive**: it is on whichever drive the working directory is on, and `resolve(base, '/x')`
+ * takes the base's. A build on `C:` and an app on `D:` would read two different
+ * directories, so such a path is not known and is not bundled. One with a drive letter, or
+ * a UNC name, is.
+ *
+ * @param path - The path as written.
+ * @param windows - Whether to apply the Windows rule; this platform's by default.
+ * @returns Whether it is.
+ */
+export function isFullyQualified(
+  path: string,
+  windows: boolean = process.platform === 'win32'
+): boolean {
+  if (!windows) {
+    return isAbsolute(path);
+  }
+  return /^(?:[A-Za-z]:[\\/]|[\\/]{2})/u.test(path);
+}
+
+/**
+ * A member whose key is a numeric literal, with the key written as the string it is.
+ *
+ * Done to the members before anything reads a key, so that `fieldOf()` and
+ * `propertyKey()` see one spelling: `1.0` and `0x1` are `'1'`.
  *
  * @param member - A member of an object literal.
- * @returns The key, or `undefined` for any other member.
+ * @returns The member, rewritten when its key is a number.
  */
-function numericKey(member: Member): string | undefined {
+function numbered(member: Member): Member {
   if (member.type === 'SpreadElement' || member.computed || member.key.type !== 'Literal') {
-    return undefined;
+    return member;
   }
 
   const { value } = member.key;
-  return typeof value === 'number' || typeof value === 'bigint' ? String(value) : undefined;
+  return typeof value === 'number' || typeof value === 'bigint'
+    ? ({
+        ...member,
+        key: { ...member.key, raw: JSON.stringify(String(value)), value: String(value) },
+      } as Property)
+    : member;
 }
 
 /**
@@ -275,25 +315,49 @@ function numericKey(member: Member): string | undefined {
  * @param parsed - The module.
  * @returns The literal and the binding, as `defaultObject()` answers.
  */
+/** Whether an export's name is `default`, spelled as an identifier or as a string. */
+function isDefaultName(name: { type: string; name?: string; value?: unknown } | null): boolean {
+  return name?.type === 'Identifier' ? name.name === 'default' : name?.value === 'default';
+}
+
 function exportedSchema(parsed: ParsedModule): ReturnType<typeof defaultObject> {
   const hasDefault = parsed.program.body.some(
     (node) =>
       node.type === 'ExportDefaultDeclaration' ||
+      (node.type === 'ExportAllDeclaration' && isDefaultName(node.exported)) ||
       (node.type === 'ExportNamedDeclaration' &&
-        node.specifiers.some(
-          (spec) => spec.exported.type === 'Identifier' && spec.exported.name === 'default'
-        ))
+        node.specifiers.some((spec) => isDefaultName(spec.exported)))
   );
-  const exported = parsed.program.body.some(
-    (node) =>
-      node.type === 'ExportNamedDeclaration' &&
-      node.declaration?.type === 'VariableDeclaration' &&
-      node.declaration.declarations.some(
-        (each) => each.id.type === 'Identifier' && each.id.name === 'schema'
-      )
-  );
-  const object = !hasDefault && exported ? bindingObject(parsed, 'schema', false) : undefined;
-  return object && { binding: 'schema', object };
+  // `export const schema = ...`, or `export { schema }` / `export { local as schema }`, with how
+  // many times the binding is named by the export itself: the binding is known only if
+  // nothing else is done to it, as for a default export
+  const names = parsed.program.body.flatMap((node): { allowed: number; local: string }[] => {
+    if (node.type !== 'ExportNamedDeclaration') {
+      return [];
+    }
+    if (node.declaration?.type === 'VariableDeclaration') {
+      return node.declaration.declarations.flatMap((each) =>
+        each.id.type === 'Identifier' && each.id.name === 'schema'
+          ? [{ allowed: 1, local: 'schema' }]
+          : []
+      );
+    }
+    return node.source
+      ? []
+      : node.specifiers.flatMap((spec) =>
+          spec.exported.type === 'Identifier' &&
+          spec.exported.name === 'schema' &&
+          spec.local.type === 'Identifier'
+            ? // the declaration, the local name, and the exported one when it is the same word
+              [{ allowed: spec.local.name === 'schema' ? 3 : 2, local: spec.local.name }]
+            : []
+        );
+  });
+  const [only] = names;
+  const object =
+    !hasDefault && names.length === 1 ? bindingObject(parsed, only!.local, false) : undefined;
+
+  return object && mentions(parsed, only!.local) <= only!.allowed ? { object } : undefined;
 }
 
 /**
@@ -314,8 +378,7 @@ function entryOf(
   const field = fieldOf(members, key, lacks);
   // where the spelling that runs is, which is the one the warning quotes
   const spelled = members.findLast(
-    (member): member is Property =>
-      member.type !== 'SpreadElement' && (propertyKey(member) ?? numericKey(member)) === key
+    (member): member is Property => member.type !== 'SpreadElement' && propertyKey(member) === key
   )!;
   const node = (field.kind === 'written' ? field.node : spelled.value) as Expression;
   const { column, line } = locate(parsed, spelled.start);
@@ -361,11 +424,14 @@ function entryOf(
  *
  * @param app - The app.
  * @param settled - The keys of the entries the build bundles, or has reported on.
+ * @param ownBin - Whether the app's own executable is being built (`--bin`), which writes
+ *   no entry to bundle into: nothing is bundled and the message says so.
  * @returns One warning per relative entry, in source order.
  */
 export function checkRelativeExtensions(
   app: DiscoveredApp,
-  settled: ReadonlySet<string> = new Set()
+  settled: ReadonlySet<string> = new Set(),
+  ownBin: boolean = false
 ): Diagnostic[] {
   const found = readSchemaExtensions(app);
   if (!found) {
@@ -375,7 +441,13 @@ export function checkRelativeExtensions(
   const diagnostics: Diagnostic[] = [];
   for (const entry of found.entries) {
     const path = typeof entry.value === 'string' ? entry.value : entry.value?.path;
-    if (path === undefined || !isRelativeExtensionPath(path) || settled.has(entry.key)) {
+    // a path rooted with no drive (Windows) is the base's drive's, which is no more known
+    const relative = path !== undefined && isRelativeExtensionPath(path);
+    if (
+      path === undefined ||
+      !(relative || (isAbsolute(path) && !isFullyQualified(path))) ||
+      settled.has(entry.key)
+    ) {
       continue;
     }
 
@@ -384,16 +456,19 @@ export function checkRelativeExtensions(
       file: found.file,
       line: entry.line,
       message:
-        `the "${escapeControls(entry.key)}" extension is the relative path ` +
+        `the "${escapeControls(entry.key)}" extension is the ${relative ? 'relative path' : 'path with no drive'} ` +
         `"${escapeControls(path)}", which is resolved when the app runs -- against ` +
         '`baseDir`, or the working directory when there is none -- and sigil build copies ' +
         'nothing into dist/. With `baseDir: import.meta.dirname` the directory it is resolved ' +
         'against is `dist/chunks/` once built, so a path that works from source is reported as ' +
         'not found. Use `installedExtensions(dir)`, an absolute path, or a path the app computes ' +
-        '(`resolve()` against the working directory, say). A sigil extension is not affected ' +
-        'when the schema sets `baseDir: import.meta.dirname`: the build bundles it into the app, ' +
-        "and a path with no `baseDir` the build can read is the working directory's and is not " +
-        'bundled. A Node program or an executable is run from disk and is never bundled',
+        '(`resolve()` against the working directory, say). ' +
+        (ownBin
+          ? "Nothing is bundled under `--bin`: the app's own executable calls `main()` with its own schema"
+          : 'A sigil extension is not affected when the schema sets `baseDir: import.meta.dirname`: ' +
+            'the build bundles it into the app, and a path with no `baseDir` the build can read is ' +
+            "the working directory's and is not bundled. A Node program or an executable is run from " +
+            'disk and is never bundled'),
       severity: 'warning',
     });
   }

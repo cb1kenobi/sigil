@@ -35,12 +35,15 @@
 import type { Diagnostic } from './diagnostic.ts';
 import type { DiscoveredApp } from './discover.ts';
 import {
+  isFullyQualified,
   isRelativeExtensionPath,
   readSchemaExtensions,
   type SchemaExtension,
 } from './schema-extensions.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { inspectExtension } from '@ttylabs/sigil/extensions';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 /** A sigil extension the build bundles. */
@@ -53,12 +56,19 @@ export interface BundledExtension {
   readonly declared: string;
   /** What the manifest says the extension is for, which help lists before it is imported. */
   readonly desc?: string;
+  /**
+   * A name for this extension that says nothing about where it was: a digest of its module's
+   * path on the machine that built. The built app tells two bundled extensions apart by it
+   * (the cycle guard), and carries no path of the builder's.
+   */
+  readonly id: string;
   /** The mount name: the key. */
   readonly key: string;
-  /** The module the extension's manifest names, absolute, on the machine that built. */
+  /**
+   * The module the extension's manifest names, absolute, on the machine that built. It
+   * is what the build imports, and **it is not written into the app**.
+   */
   readonly module: string;
-  /** The extension's directory, absolute, on the machine that built. */
-  readonly path: string;
 }
 
 /** What the build decided about a schema's `extensions`. */
@@ -128,9 +138,9 @@ export function planExtensions(app: DiscoveredApp): ExtensionPlan {
     bundled.push({
       declared,
       ...(program.desc !== undefined && { desc: program.desc }),
+      id: createHash('sha256').update(real(program.module)).digest('hex').slice(0, 16),
       key: entry.key,
       module: program.module,
-      path: program.path,
     });
   }
 
@@ -142,20 +152,43 @@ export function planExtensions(app: DiscoveredApp): ExtensionPlan {
  *
  * @param declared - The path as written.
  * @param baseDir - What the source says a relative path is relative to.
+ * @param windows - Whether to apply the Windows rule for a path with no drive; this platform's by default.
  * @returns An absolute path, or `undefined` for one that is not to be bundled: a bare word,
  *   and a relative path with no base the source states.
  */
-function resolution(declared: string, baseDir: string | undefined): string | undefined {
-  if (isAbsolute(declared)) {
+export function resolution(
+  declared: string,
+  baseDir: string | undefined,
+  windows: boolean = process.platform === 'win32'
+): string | undefined {
+  // what the runtime does: `resolve(baseDir, path)`, where an absolute path wins
+  if (isFullyQualified(declared, windows)) {
     return resolve(declared);
   }
 
-  return isRelativeExtensionPath(declared) && baseDir !== undefined
-    ? resolve(baseDir, declared)
-    : undefined;
+  // a path rooted with no drive (Windows) is the base's drive's, so it needs one
+  const known = isRelativeExtensionPath(declared) || isAbsolute(declared);
+  return known && baseDir !== undefined ? resolve(baseDir, declared) : undefined;
 }
 
 /** A warning at an entry. */
 function at(entry: SchemaExtension, file: string, message: string): Diagnostic {
   return { column: entry.column, file, line: entry.line, message, severity: 'warning' };
+}
+
+/**
+ * A path with its symbolic links followed, so that two spellings of one module name one id.
+ *
+ * The id is what the runtime's cycle guard compares once the directory is gone, where
+ * `realpath()` cannot be asked at run time, so it is asked here.
+ *
+ * @param path - A file that was just read, so it exists.
+ * @returns The path the file system resolves it to, or the path if it cannot say.
+ */
+function real(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }

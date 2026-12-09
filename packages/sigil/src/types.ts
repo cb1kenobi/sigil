@@ -578,7 +578,10 @@ export interface InternalCommandBase extends InternalBase {
 /** What marks a command as a mounted extension. */
 export interface MountedExtension {
   kind: ExtensionKind;
-  /** The package directory, or the file, as resolved when it was mounted. */
+  /**
+   * The package directory, or the file, as resolved when it was mounted -- or, for one
+   * `sigil build` bundled, the path as the schema declared it.
+   */
   path: string;
 }
 

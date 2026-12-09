@@ -711,15 +711,15 @@ describe('a bundled sigil app', () => {
     load: () => Promise<unknown>;
     path?: string;
     declared?: Record<string, unknown>;
+    id?: string;
   }): Record<PropertyKey, unknown> {
     return {
       path: options.path ?? '/nowhere/on/this/machine',
       ...options.declared,
       [Symbol.for('@ttylabs/sigil.bundledExtension')]: {
         desc: options.desc,
+        id: options.id ?? 'a1b2c3',
         load: options.load,
-        module: '/nowhere/on/this/machine/dist/extension.mjs',
-        path: '/nowhere/on/this/machine',
       },
     };
   }
@@ -816,6 +816,44 @@ describe('a bundled sigil app', () => {
     expect(isCLIError(thrown)).toBe(true);
     expect((thrown as Error).message).toMatch(/The "deploy" extension could not be loaded/u);
     expect((thrown as Error).message).toMatch(/chunk is gone/u);
+  });
+});
+
+describe('a bundled sigil app that mounts a bundled one', () => {
+  /** A bundled declaration at `'./ext'` whose module's schema mounts `inner`. */
+  function nested(ids: { inner: string; outer: string }): Record<PropertyKey, unknown> {
+    const mark = Symbol.for('@ttylabs/sigil.bundledExtension');
+    const inner = {
+      path: './ext',
+      [mark]: { id: ids.inner, load: async () => ({ default: { commands: { y: { run() {} } } } }) },
+    };
+    return {
+      path: './ext',
+      [mark]: {
+        id: ids.outer,
+        load: async () => ({ default: { commands: { x: { run() {} } }, extensions: { inner } } }),
+      },
+    };
+  }
+
+  it('should refuse the one it is, by what the build called it', async () => {
+    const state = await parse({
+      argv: ['ext'],
+      schema: host({ ext: nested({ inner: 'same', outer: 'same' }) as never }),
+    });
+
+    expect(skippedExtensions(state)).toHaveLength(1);
+    expect(skippedExtensions(state)[0]!.reason).toMatch(/mounts itself/u);
+  });
+
+  it('should mount a different one declared at the same path, since a path is not what it is', async () => {
+    const state = await parse({
+      argv: ['ext'],
+      schema: host({ ext: nested({ inner: 'other', outer: 'same' }) as never }),
+    });
+
+    expect(skippedExtensions(state)).toHaveLength(0);
+    expect(state.cmd?.[Internal].commands.get('inner')).toBeDefined();
   });
 });
 

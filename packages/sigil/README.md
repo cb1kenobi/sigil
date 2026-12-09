@@ -118,7 +118,7 @@ await main({
   argv?: string[],      // defaults to process.argv.slice(2)
   schema?: Schema,
   settings?: Settings,
-  importModule?: (url: string) => Promise<unknown>, // defaults to node's import(); require() in a Node single executable
+  importModule?: (url: string) => Promise<unknown>, // defaults to node's import()
   input?: Record<string, unknown>, // values by destination, given as data
   stdout?: { write(text: string): unknown }, // defaults to process.stdout
   stderr?: { write(text: string): unknown }, // defaults to process.stderr
@@ -3025,17 +3025,15 @@ than reaching `JSON.parse` as `Unexpected token /`.
 
 ## Extensions in a packaged app
 
-A binary made with `sigil package` does not contain the extensions an app installs: they
-are on disk beside it, like any other. What such a binary can mount from there depends
-on the kind of extension, and on which runtime `sigil package` put inside it. A sigil
-extension the schema declares with a literal path is the one kind that is in the binary:
-`sigil build` reads it when it builds and bundles its module (SIG-1012).
+A binary made with `sigil package` never contains its extensions: they are installed
+beside it, on disk, like any other. What such a binary can mount from there depends
+on the kind of extension, and on which runtime `sigil package` put inside it.
 
-| Kind                | In a binary                                                                                                                                                                                          |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A native executable | Supported, on both runtimes. It is spawned like anywhere else.                                                                                                                                       |
-| A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`.                                                                                                                              |
-| A sigil app         | Supported, on both runtimes. A literal path in the schema is bundled by `sigil build`; one the app computes or installs is loaded from disk. A Node binary cannot load one with a top-level `await`. |
+| Kind                | In a binary                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| A native executable | Supported, on both runtimes. It is spawned like anywhere else.                        |
+| A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`.               |
+| A sigil app         | Supported, on both runtimes: bundled with a literal path, otherwise loaded from disk. |
 
 **A Node.js program is run by the `node` that `which('node')` finds, never by
 `process.execPath`.** In a packaged binary `process.execPath` is the binary itself, so
@@ -3053,23 +3051,15 @@ asynchronously with no `SIGINT` handler, is killed by the first Ctrl-C while the
 still running: spawn asynchronously and hold a `SIGINT` handler while the child runs.
 To pass a child's signal on, remove those handlers and signal yourself.
 
-**A sigil app the app installs or computes is mounted from disk, in both.** What a mount
-needs is to load a module off disk, which `main()`'s default `importModule` does in a
-packaged binary as it does anywhere, and the two runtimes differ in how:
+**A sigil app the app installs or computes is loaded from disk, by `importModule`.**
 
-- **A Bun binary** loads it with `import()`, as an unpackaged app does, a module with a
-  top-level `await` included.
-- **A Node binary** cannot rely on `import()`: on Node 25.9.0, 26.12.1 and 26.13.1 it fails
-  with `ERR_UNKNOWN_BUILTIN_MODULE` for every file, although 25.5.0 allowed it. So in a Node
-  single executable (`process.getBuiltinModule('node:sea')?.isSea()`) the default is
-  `createRequire(process.execPath)(file)`, which loads ESM, CommonJS and TypeScript from disk
-  along with the module's own relative imports, its `node_modules` and its own dynamic
-  `import()`. The module has to have **no top-level `await`**, which `require()` refuses with
-  `ERR_REQUIRE_ASYNC_MODULE`: for an extension that is an error naming the file and saying so,
-  and an extension built by `sigil build` has none. The routed directories and command
-  packages an app did not bundle are loaded the same way, and one of those with a top-level
-  `await` is a crash, which a built app prints as its generic line (`DEBUG=sigil:error` says
-  which).
+- **A Bun binary** uses `import()` as an unpackaged app does, a top-level `await` included.
+- **A Node binary** cannot: on Node 25.9.0 and later `import()` of a file fails with
+  `ERR_UNKNOWN_BUILTIN_MODULE`. In a Node single executable the default is
+  `createRequire(process.execPath)(file)`, which loads ESM, CommonJS and TypeScript with
+  their own imports. The module has to have **no top-level `await`**
+  (`ERR_REQUIRE_ASYNC_MODULE`): an extension that has one is refused with a message naming
+  the file, and `sigil build` writes one with none.
 
 ---
 

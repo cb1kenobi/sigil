@@ -4,7 +4,7 @@ import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -76,16 +76,27 @@ describe('a sigil extension declared with a literal path', () => {
   }
 
   it.each([
-    ['a relative path beside `baseDir: import.meta.dirname`', "{ ext: './ext' }"],
-    ['the `path` of an object entry', "{ ext: { path: './ext', desc: 'The host says' } }"],
+    [
+      'a relative path beside `baseDir: import.meta.dirname`',
+      "{ ext: './ext' }",
+      'An app another one mounts',
+    ],
+    [
+      'the `path` of an object entry',
+      "{ ext: { path: './ext', desc: 'The host says' } }",
+      'The host says',
+    ],
   ])(
     'should be mounted by a built app once the directory is gone: %s',
-    async (_, extensions) => {
+    async (_, extensions, desc) => {
       const { app, ext } = host(extensions);
       const built = await run(cli, app, ['build', '--quiet']);
       expect(built.code, built.stderr).toBe(0);
       // a relative path it bundles is not a warning: it means what it meant from source
       expect(built.stderr).not.toContain('relative path');
+
+      // and the bundle holds nothing of this machine's layout: the module is a chunk of it
+      expect(readFileSync(join(app, 'dist', 'extension-host.mjs'), 'utf-8')).not.toContain(ext);
 
       rmSync(ext, { force: true, recursive: true });
       expect(existsSync(ext)).toBe(false);
@@ -97,7 +108,7 @@ describe('a sigil extension declared with a literal path', () => {
 
       // help lists it without importing it, from what the manifest said at build time
       const help = await run(bin, app, ['--help']);
-      expect(help.stdout).toMatch(/^ {2}ext +(An app another one mounts|The host says)$/mu);
+      expect(help.stdout).toMatch(new RegExp(`^ {2}ext +${desc}$`, 'mu'));
       // the extension's own tree is a part of the host's
       expect((await run(bin, app, ['ext', '--help'])).stdout).toMatch(/^ {2}hello +say hello$/mu);
       // and the host's own commands are untouched
@@ -155,6 +166,44 @@ describe('a sigil extension declared with a literal path', () => {
     const gone = await run(join(app, 'dist', 'extension-host.mjs'), app, ['ext', 'hello']);
     expect(gone.code).not.toBe(0);
     expect(gone.stderr).toContain('The "ext" extension cannot be used');
+  }, 120_000);
+
+  // an executable of the app's own calls `main()` with its own schema, so there is no entry
+  // to bundle into, and saying nothing would be a build that exits 0 over an app that fails
+  it("should not be called bundled, and should still warn, for an executable of the app's own", async () => {
+    const { app, ext } = host('{}');
+    writeFileSync(
+      join(app, 'index.js'),
+      `export default {
+  baseDir: import.meta.dirname,
+  commands: { own: { desc: 'own', run: () => console.log('own') } },
+  extensions: { ext: './ext', gone: './not-there', abs: '/nowhere/at/all' },
+  name: 'exthost',
+};
+`
+    );
+    writeFileSync(
+      join(app, 'bin.js'),
+      `import { main } from '@ttylabs/sigil';
+import schema from './index.js';
+await main({ schema });
+`
+    );
+
+    const built = await run(cli, app, ['build', '--quiet', '--bin', 'bin.js']);
+    expect(built.code, built.stderr).toBe(0);
+    expect(built.stderr).toContain('the "ext" extension is the relative path "./ext"');
+    // one warning for each relative entry, none of which claims a bundle there is not
+    expect(built.stderr.match(/the "gone" extension/gu)).toHaveLength(1);
+    expect(built.stderr).not.toContain('not bundled, because');
+    expect(built.stderr).not.toContain('the build bundles it');
+    expect(built.stderr).toContain('Nothing is bundled under `--bin`');
+
+    // and what the warning says is true
+    rmSync(ext, { force: true, recursive: true });
+    const ran = await run(join(app, 'dist', 'extension-host.mjs'), app, ['ext', 'hello']);
+    expect(ran.code).not.toBe(0);
+    expect(ran.stderr).toContain('The "ext" extension cannot be used');
   }, 120_000);
 
   // The packaged binary is the case SIG-1012 was about, and what SIG-998 finished. A literal
