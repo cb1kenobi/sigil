@@ -2,7 +2,7 @@
  * An app that mounts the binary running it as the `native` command, and signals itself
  * while that command runs.
  *
- *   node signal-host.mjs native -e 'setTimeout(() => {}, 15000)'
+ *   node signal-host.mjs native -e 'setTimeout(() => {}, 5000)'
  *
  * For `extensions.test.ts`, which asks what a host does when the program it mounted is
  * ended by a signal. Nothing can send the host a SIGTERM on Windows -- a signal sent to a

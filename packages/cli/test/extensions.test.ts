@@ -10,15 +10,16 @@ import { describe, expect, it } from 'vitest';
  * What an app that mounts extensions does as a **process**, which the suite in
  * `packages/sigil` cannot see from inside one: the exit code a mounted program ends the
  * host with, the signal it dies of, and the bytes it writes -- all of it through
- * `demos/extensions/01-host.js`, which mounts one extension of each kind.
+ * `demos/extensions/01-host.js`, which mounts one extension of each kind, and `fixtures/signal-host.mjs`
+ * for the signal tests.
  */
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const host = resolve(root, 'demos/extensions/01-host.js');
 const signalHost = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/signal-host.mjs');
 
-/** A program that stays alive for fifteen seconds, which is long enough to be signalled and no longer. */
-const lingers = ['native', '-e', 'setTimeout(() => {}, 15000)'];
+/** A program that stays alive for five seconds: well inside the test timeout, so a signal that never arrives fails an assertion rather than the clock. */
+const lingers = ['native', '-e', 'setTimeout(() => {}, 5000)'];
 
 describe('an app that mounts extensions', () => {
   it('should tour a sigil app, a Node program and an executable, each answering through the host', async () => {
@@ -90,7 +91,7 @@ describe('an app that mounts extensions', () => {
 
   // on Windows this is the real thing, and the only place it can be: a signal there is
   // `TerminateProcess()`, so a test cannot send one and the host signals itself. Elsewhere
-  // the fixture says `win32` to the one function that asks, which reaches the same branch
+  // the fixture says `win32` to `process.platform`, which `runProgram()` reads, and so reaches the same branch
   it('should end with 128 + n and not re-raise the signal, on Windows, where that would skip the rest of main()', async () => {
     const { code, signal, stdout } = await run(
       signalHost,
