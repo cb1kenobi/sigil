@@ -8534,16 +8534,17 @@ two packages is one definition in the package both depend on.
   enumerates them, and the tests that wanted only the app's own commands gained
   `schema: false` beside their `completion: false`, which is the existing shape.
 
-- **The page says an ancestor's option is read only before a passthrough command's name, and the
+- **The page says an ancestor's option cannot be given after a passthrough command's name, and the
   JSON Schema keeps it (SIG-1031).** `passthrough: true` hands every token after the name over
   untouched (SIG-991), so an option of a command above it cannot be given **there**; help dropped
   its inherited block for that reason (SIG-1003), and the markdown page went on printing
   `mycli tool [options]` and "every option `mycli` declares resolves here too". It does neither
   now: the usage line has no `[options]` (for the inherited ones; an own option would still count,
   though `initCommand()` refuses one), the page says "Everything after `mycli tool` is passed to it
-  untouched", and where an ancestor declares options, "Every option `mycli` declares is read only
-  before the command name" -- true rather than silent, since a required host option is still
-  validated and has to be typed first.
+  untouched", and where an ancestor declares options, "Every option `mycli` declares cannot be given after the
+  command name" -- "cannot be given after" and not "only before", because the environment, a
+  `default` and `input` still fill the destination (found by review); a required host option is
+  still validated, which is why the page says something rather than nothing.
 
   **`inputSchemas()` is deliberately not changed, and the ticket was wrong to ask for it.** "After
   the name" is a fact about argv position, and a schema is keyed by destination and delivered by an
@@ -8558,9 +8559,10 @@ two packages is one definition in the package both depend on.
   every command would fail every committed snapshot of every app once, on upgrade, for a fact none
   of them has, while flipping the flag still adds or removes a key and fails `--check`. The
   toolchain's own `command-surface.json` has no passthrough command and did not change. A
-  `default` passthrough command is read as help reads it: the page drops the inherited sentence,
-  although a bare `mycli ns --url u` does reach it -- the same limit SIG-991 records for its empty
-  argv. Covered by `should not say an inherited option resolves under a command that claims the rest
+  `default` passthrough command is **not** told apart: the page describes it as it does a named one,
+  and drops the inherited sentence as help drops the block, although it was never named and a bare
+  `mycli ns --url u` does reach the host's option -- the limit SIG-991 records for its empty argv, left
+  alone rather than half-fixed here. Covered by `should not say an inherited option resolves under a command that claims the rest
   of argv` and the snapshot test in `reference.test.ts`, `should keep an ancestor's options under a
   command that claims the rest of argv` in `reference-json-schema.test.ts`, and the surface test;
   sabotaged by dropping each half of the page rule and the snapshot key.

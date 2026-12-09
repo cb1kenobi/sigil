@@ -961,10 +961,11 @@ function page(
   // `--conn` has to know which page to open
   //
   // a command that claims the rest of argv (SIG-1031) is the one exception: everything
-  // after its name is its own, so an ancestor's option does not "resolve here" -- it is
-  // read only before the name, and a page that said otherwise would promise what the
-  // parser will not read. It says what happens instead, since a required option of the
-  // app's is still validated and has to be typed first
+  // after its name is its own, so an ancestor's option does not "resolve here" -- it
+  // cannot be typed after the name, and a page that said otherwise would promise what
+  // the parser will not read. "Cannot be given after" rather than "only before": the
+  // environment, a default and `input` still fill the destination. A required option of
+  // the app's is still validated, so the page has to say where it can go
   if (cmd.passthrough) {
     lines.push('', `Everything after ${code(title)} is passed to it untouched.`);
   }
@@ -975,7 +976,7 @@ function page(
     lines.push(
       '',
       cmd.passthrough
-        ? `Every option ${list(names)} ${declares} is read only before the command name.`
+        ? `Every option ${list(names)} ${declares} cannot be given after the command name.`
         : `Every option ${list(names)} ${declares} resolves here too.`
     );
   }

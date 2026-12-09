@@ -843,7 +843,7 @@ describe('the markdown reference', () => {
     expect(body).not.toContain('resolves here too');
     expect(body).toContain('Everything after `mycli tool` is passed to it untouched.');
     expect(body).toContain(
-      'Every option [`mycli`](index.md) declares is read only before the command name.'
+      'Every option [`mycli`](index.md) declares cannot be given after the command name.'
     );
     // and a sibling that does not claim argv still takes the root's option
     expect(pageFor(pages, 'plain.md')).toContain('mycli plain [options]');
@@ -856,7 +856,7 @@ describe('the markdown reference', () => {
       'tool.md'
     );
     expect(bare).toContain('passed to it untouched');
-    expect(bare).not.toContain('before the command name');
+    expect(bare).not.toContain('after the command name');
   });
 
   it('should say on the page which command a bare invocation runs', async () => {
