@@ -67,10 +67,11 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Building a full-screen app](docs/full-screen-apps.md) — the whole terminal, in JSX and in the `ui` tag
 - [Telemetry](docs/telemetry.md) — usage data from `afterRun` and `beforeError`, asked for first and sent without waiting
 - [Making a CLI agent-friendly](docs/agent-friendly.md) — input schemas, annotations, prompts that never wait, skills, MCP
+- [Letting users install extensions](docs/installing-extensions.md) — `extensionsCommand()`, and what an install checks
 - [The root entry](#the-root-entry) — `main()`, `command()`, `options()`, errors
 - [Declaring options](#declaring-options)
 - [Declaring arguments](#declaring-arguments)
-- [Declaring commands](#declaring-commands) — nesting, a single-command app, lazy loading, running one from another
+- [Declaring commands](#declaring-commands) — nesting, a single-command app, lazy loading, mounting another program, running one from another
 - [Settings](#settings)
 - [Hooks](#hooks) — `afterRun`, `beforeError`, and what a hook may not do
 - [Output formats](#output-formats) — `--json`, `--format`, and a serialized error
@@ -83,7 +84,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `resetEffects()`, `KEYS`
 - [Config files](#config-files) — `createConfig()`, layers, a schema, dotted paths, `save()`
 - [Extensions in a packaged app](#extensions-in-a-packaged-app) — which kinds a `sigil package` binary can mount
-- [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`
+- [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`, `extensions`
 
 ---
 
@@ -724,22 +725,23 @@ hook already are that moment.
 
 ### Command properties
 
-| Property                      | Purpose                                                                          |
-| ----------------------------- | -------------------------------------------------------------------------------- |
-| `run`                         | `(state) => any`; the handler                                                    |
-| `desc`                        | what help prints; a function for a translated one                                |
-| `args`, `options`, `commands` | as above                                                                         |
-| `default`                     | dispatch when argv named no command                                              |
-| `alias`                       | extra names that stay out of help; one a route name could not be throws          |
-| `hidden`                      | keep it out of help                                                              |
-| `help`                        | a string that replaces the screen, or a renderer that receives the generated one |
-| `hooks`                       | `init`, `parse`, `help`, `afterRun`, `beforeError`, `subcommandLoaded`           |
-| `path`                        | a module to load the command from, resolved from the file that declared it       |
-| `load`                        | that module as a function -- `() => import('./build.js')` -- for a bundled app   |
-| `examples`                    | `{ label, text }` pairs for help                                                 |
-| `readOnly`, `destructive`     | it changes nothing, or it may delete or overwrite something; not both            |
-| `idempotent`                  | running it again with the same input changes nothing more                        |
-| `passthrough`                 | claim every token after its name, as `state.passthrough`; see below              |
+| Property                      | Purpose                                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `run`                         | `(state) => any`; the handler                                                                                           |
+| `desc`                        | what help prints; a function for a translated one                                                                       |
+| `args`, `options`, `commands` | as above                                                                                                                |
+| `default`                     | dispatch when argv named no command                                                                                     |
+| `alias`                       | extra names that stay out of help; one a route name could not be throws                                                 |
+| `hidden`                      | keep it out of help                                                                                                     |
+| `help`                        | a string that replaces the screen, or a renderer that receives the generated one                                        |
+| `hooks`                       | `init`, `parse`, `help`, `afterRun`, `beforeError`, `subcommandLoaded`                                                  |
+| `path`                        | a module to load the command from, resolved from the file that declared it                                              |
+| `load`                        | that module as a function -- `() => import('./build.js')` -- for a bundled app                                          |
+| `examples`                    | `{ label, text }` pairs for help                                                                                        |
+| `readOnly`, `destructive`     | it changes nothing, or it may delete or overwrite something; not both                                                   |
+| `idempotent`                  | running it again with the same input changes nothing more                                                               |
+| `passthrough`                 | claim every token after its name, as `state.passthrough`; see below                                                     |
+| `extensions`                  | programs to mount as subcommands, keyed by name; see [Mounting another program](#mounting-another-program-as-a-command) |
 
 `readOnly`, `destructive` and `idempotent` say what running the command does,
 for an agent or a person deciding whether to let it run. The parser enforces
@@ -777,6 +779,87 @@ the app's, and its required options are still checked. A command that is the
 
 `passthrough` beside `args`, `options`, `commands` or `format` throws, as
 `path` beside `run` does. Completion offers nothing after the name.
+
+### Mounting another program as a command
+
+`extensions` is an object of programs to mount, each one a subcommand under its
+key. It is the one way to give an app a command that is somebody else's program
+-- another sigil app, a script, a binary -- without writing a wrapper:
+
+```js
+import { main } from '@ttylabs/sigil';
+
+await main({
+  name: 'mycli',
+  extensions: {
+    greeter: './tools/greeter', // a directory with a package.json
+    lint: { path: './scripts/lint.mjs', desc: 'Lint everything' },
+    search: '/usr/local/bin/ripgrep',
+  },
+});
+```
+
+What each one is, is read from disk and never imported to find out, so an app
+run from source does not run its own entry while mounting:
+
+| Kind         | Found as                                                           | Run as                                      |
+| ------------ | ------------------------------------------------------------------ | ------------------------------------------- |
+| `sigil`      | a package whose `package.json` has `"sigil": { "extension": "x" }` | in this process, as a lazily loaded command |
+| `node`       | a `bin`, or a bare `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`  | `node <file> ...args`, with no shell        |
+| `executable` | anything else                                                      | the file itself, with no shell              |
+
+A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
+shell reads the arguments again. A bare word such as `node` is not searched for
+on `PATH`; give a path, as `process.execPath` is.
+
+A `sigil` extension's module default-exports a schema (or a function or promise
+of one), and what it declares -- `run`, `args`, `options`, `commands`, `desc`,
+`hooks` -- becomes the mounted command. What belongs to a whole app does not
+travel: `version`, `settings`, `completion`, `schema`, `quiet`, `locales` and the
+`beforeParse` and `afterParse` hooks are dropped, as are the schema's `alias`,
+`hidden` and `default`, which would let it rename itself or take over the host.
+Its `formats` apply to it and its subcommands only.
+
+A `node` or `executable` extension is a command that
+[claims the rest of argv](#a-command-that-claims-the-rest-of-argv): it gets
+every token after its name untouched, owns the terminal (`stdio` is inherited),
+and its exit code is the app's. A signal that ends it ends the app the same way.
+`SIGINT` is left to the child, which is in the same process group and has
+already had it.
+
+The key is the name, always. It is not the package's name and it is not the
+loaded schema's: a package that renames itself does not move a command of your
+app, which is the opposite of `commands`, where a key over a package registers
+the package's own name. A list is refused, and so is a key that is not a plain
+name (`'deploy, d'`, a space, a leading `!` or `@`), the way a route name is. A
+value is a path or `{ path, desc, alias, hidden }`, with no `name`. A name an
+app command already has, or any spelling of one, is **skipped** and the app
+goes on; `help`, `completion` and `schema` are never mounted. A skipped one,
+and one whose manifest cannot be read, is logged under `DEBUG=sigil:extensions`
+and listed by `skippedExtensions(state)`. An extension that is broken **and
+named in argv** fails that run with an `ExtensionError`, a message for the
+person running it, and not before.
+
+`installedExtensions(dir)` reads what an installer wrote, one record per
+extension at `<dir>/<mount>/extension.json`, and answers with the same object,
+keyed by mount (`{}` when the directory is missing). So an app spreads it, and
+what is written after the spread wins a name it shares:
+
+```js
+import { installedExtensions } from '@ttylabs/sigil/extensions';
+
+await main({
+  name: 'mycli',
+  extensions: { ...installedExtensions(extensionsDir), greeter: './tools/greeter' },
+});
+```
+
+It also holds when the app and the extension each bundle their own copy of
+sigil: an object built by the other copy is refused with
+[`SIGIL_FOREIGN_INTERNAL`](docs/errors.md#sigil_foreign_internal), and `--quiet`
+is shared through the process rather than through either copy.
+
+`demos/extensions/01-host.js` mounts one of each kind.
 
 ### Running one command from another
 
@@ -10230,6 +10313,30 @@ one, and an observer that throws is skipped without failing the work. It is what
 [`@ttylabs/mcp`](../mcp) forwards to a client as MCP progress; `reportProgress()`
 is the other half, for work of your own.
 
+### `sigil/extensions`
+
+Mounts another program as a command: a sigil app in this process, a Node script
+or an executable as a child that owns the terminal. [Mounting another program as
+a command](#mounting-another-program-as-a-command) has the rules; this is the
+API an app or a tool reaches for.
+
+```js
+import {
+  inspectExtension,
+  installedExtensions,
+  programKind,
+  skippedExtensions,
+} from '@ttylabs/sigil/extensions';
+
+installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
+skippedExtensions(state); // what a command left out, and why
+inspectExtension('./tools/greeter'); // { kind: 'sigil', module, name, desc, path }
+programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
+```
+
+`inspectExtension()` and `programKind()` are the rule that decides a kind, for an
+installer that records one; the `ExtensionRecord` type is the record it writes.
+
 ### `sigil/which`
 
 Resolves an executable name against `PATH`, the way the `which` command does.
@@ -10316,6 +10423,81 @@ says why: a program can read the Trash only with Full Disk Access, and even then
 Finder keeps where each item came from in records of its own that are not read
 here -- so restoring on macOS is an undo of what `trash()` just moved, which
 needs neither.
+
+### `sigil/extensions/install`
+
+Installs an extension -- another CLI an app mounts as one of its own commands --
+and gives the app the commands to let its users do it.
+
+```js
+import { installedExtensions } from '@ttylabs/sigil/extensions';
+import {
+  extensionsCommand,
+  installExtension,
+  linkExtension,
+  uninstallExtension,
+} from '@ttylabs/sigil/extensions/install';
+import { data } from '@ttylabs/sigil/paths';
+
+const dir = data('mycli', 'extensions');
+
+await installExtension('@acme/deploy', { dir }); // from npm, always verified
+await installExtension('@acme/deploy@^1', { dir }); // a version, a tag or a range
+await installExtension('./deploy-1.4.0.tgz', { dir }); // a file, as a path or a file: URL
+await installExtension('https://example.com/deploy.tgz', { dir, integrity: 'sha512-…' });
+await linkExtension('./my-extension', { dir }); // a directory, used where it is
+await uninstallExtension('deploy', { dir });
+
+// `mycli extensions install | uninstall | list | link`, mounted explicitly, and
+// what is installed mounted beside them
+await main({
+  schema: {
+    commands: { extensions: extensionsCommand({ dir }) },
+    extensions: installedExtensions(dir),
+  },
+});
+```
+
+`installExtension(source, { dir, name?, integrity?, force? })` resolves to
+`{ mount, record, dir }`: what it is mounted as, what was written, and where the
+package is. A source is tried in this order: a drive letter or UNC path, then a
+path starting `.`, `/`, `\` or `~`, a `file:` URL, or a name ending in
+`.tgz` (a **directory** is linked in place and a **file** is extracted); an
+`https://` URL, downloaded and extracted, redirects followed; and anything else
+is an npm package name with an optional `@version`, tag or range. A bare `foo`
+is an npm name and never a relative directory -- `./foo` is how one is named.
+Plain `http://` and git sources are refused.
+
+**Verified.** An npm install is checked against the registry's `dist.integrity`
+every time. An https URL is checked when `integrity` is given, and otherwise is
+installed with nothing verified -- the `extensions install` command warns on
+stderr, and the record has no `source.integrity`. The digest is checked before
+the archive is read.
+
+**The archive.** It is read by a tar reader of the package's own, which refuses a
+symbolic link, a hard link, a device, an absolute path, a `..`, a backslash, a
+`:` in a name and a name Windows will not write, **before** anything is written
+to disk. Install scripts are never run, and a package whose `dependencies` are
+not already inside it is refused: bundle them in (`sigil build` does) or ship
+them in its `node_modules`.
+
+**On disk**, under `dir`: `<mount>/extension.json` is the record and
+`<mount>/<version>/` is one complete install. There is no shared index, so two
+installs never write one file. An upgrade extracts beside the old version,
+rewrites the record atomically, then deletes the old version; one that cannot be
+deleted -- Windows, an executable still running -- is swept by the next install of
+that name. The mount name is the package's name with its scope removed, unless
+`name` gives one; a name held by a **different** package is refused unless
+`force` is set, and the same package is an upgrade.
+
+The path that **mounts** what this writes -- `@ttylabs/sigil/extensions` -- never
+imports this one, so an app that only mounts loads no fetch, no tar reader and no
+zlib. The functions load the installer when they are first called.
+
+The download helpers the installer and `sigil package` share are exported with it:
+`timedFetch()` (https only, with a deadline and a redirect policy),
+`parseIntegrity()`, `digestOf()`, `matches()`, `formatIntegrity()` and
+`readBody()`.
 
 ### `sigil/coerce`
 

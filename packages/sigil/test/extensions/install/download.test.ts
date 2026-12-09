@@ -1,0 +1,159 @@
+import {
+  digestOf,
+  formatIntegrity,
+  matches,
+  parseIntegrity,
+  readBody,
+  timedFetch,
+} from '../../../src/extensions/install/download.js';
+import { answer, sri } from './helpers.js';
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/**
+ * The download kernel, which `sigil package` and the installer both read.
+ * No network: `fetch` is stubbed with what each origin would answer.
+ */
+describe('parseIntegrity()', () => {
+  const bytes = Buffer.from('hello');
+
+  it('should read an SRI string into the digest it names', () => {
+    expect(parseIntegrity(sri(bytes))).toEqual({
+      algorithm: 'sha512',
+      hex: createHash('sha512').update(bytes).digest('hex'),
+    });
+  });
+
+  it('should prefer the strongest algorithm present, whatever the order', () => {
+    expect(
+      parseIntegrity(`${sri(bytes, 'sha256')} ${sri(bytes, 'sha512')} ${sri(bytes, 'sha384')}`)
+        ?.algorithm
+    ).toBe('sha512');
+    expect(parseIntegrity(`${sri(bytes, 'sha256')} ${sri(bytes, 'sha384')}`)?.algorithm).toBe(
+      'sha384'
+    );
+  });
+
+  it('should skip a digest that is the wrong length, and one that is not base64', () => {
+    const short = `sha512-${Buffer.alloc(10).toString('base64')}`;
+
+    expect(parseIntegrity(`${short} ${sri(bytes, 'sha256')}`)?.algorithm).toBe('sha256');
+    expect(parseIntegrity(short)).toBeUndefined();
+    expect(parseIntegrity('sha512-!!!!')).toBeUndefined();
+  });
+
+  it('should read nothing from sha1 or an unknown algorithm, so there is nothing weak to check against', () => {
+    expect(parseIntegrity(`sha1-${Buffer.alloc(20).toString('base64')}`)).toBeUndefined();
+    expect(parseIntegrity('md5-abc=')).toBeUndefined();
+    expect(parseIntegrity('')).toBeUndefined();
+  });
+
+  it('should ignore the options after a ?', () => {
+    expect(parseIntegrity(`${sri(bytes)}?ct=application/gzip`)?.algorithm).toBe('sha512');
+  });
+
+  it('should accept only the algorithms the caller allows', () => {
+    expect(parseIntegrity(sri(bytes, 'sha256'), ['sha512'])).toBeUndefined();
+    expect(parseIntegrity(`${sri(bytes, 'sha256')} ${sri(bytes)}`, ['sha512'])?.algorithm).toBe(
+      'sha512'
+    );
+  });
+
+  it('should write back what it read', () => {
+    expect(formatIntegrity(parseIntegrity(sri(bytes))!)).toBe(sri(bytes));
+  });
+});
+
+describe('matches() and digestOf()', () => {
+  it('should say whether bytes hash to a digest', () => {
+    const integrity = parseIntegrity(sri(Buffer.from('a')))!;
+
+    expect(matches(Buffer.from('a'), integrity)).toBe(true);
+    expect(matches(Buffer.from('b'), integrity)).toBe(false);
+    expect(digestOf(Buffer.from('a'), 'sha256')).toBe(
+      createHash('sha256').update('a').digest('hex')
+    );
+  });
+});
+
+describe('timedFetch()', () => {
+  it('should pass the redirect policy and a deadline to fetch', async () => {
+    const fetch = vi.fn(async () => answer('ok'));
+
+    vi.stubGlobal('fetch', fetch);
+    await timedFetch('https://example.com/a', {
+      headers: { accept: 'x' },
+      redirect: 'error',
+      timeout: 5000,
+    });
+
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+
+    expect(url).toBe('https://example.com/a');
+    expect(init.redirect).toBe('error');
+    expect(init.headers).toEqual({ accept: 'x' });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('should refuse a URL that is not https without asking the network', async () => {
+    const fetch = vi.fn();
+
+    vi.stubGlobal('fetch', fetch);
+
+    for (const url of ['http://example.com/a', 'file:///etc/passwd', 'ftp://example.com/a']) {
+      await expect(timedFetch(url, { redirect: 'follow', timeout: 1000 }), url).rejects.toThrow(
+        /only https URLs are fetched/
+      );
+    }
+
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('should refuse a followed redirect that ended somewhere that is not https', async () => {
+    vi.stubGlobal('fetch', async () => answer('ok', { url: 'http://elsewhere.example/a' }));
+
+    await expect(
+      timedFetch('https://example.com/a', { redirect: 'follow', timeout: 1000 })
+    ).rejects.toThrow(/redirected to http:\/\/elsewhere.example\/a, which is not https/);
+  });
+
+  it('should allow a followed redirect that stayed on https', async () => {
+    vi.stubGlobal('fetch', async () => answer('ok', { url: 'https://cdn.example/a' }));
+
+    await expect(
+      timedFetch('https://example.com/a', { redirect: 'follow', timeout: 1000 })
+    ).resolves.toBeInstanceOf(Response);
+  });
+
+  it('should let fetch refuse a redirect when the policy is error', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('fetch failed', { cause: new Error('unexpected redirect') });
+    });
+
+    await expect(
+      timedFetch('https://example.com/a', { redirect: 'error', timeout: 1000 })
+    ).rejects.toThrow('fetch failed');
+  });
+});
+
+describe('readBody()', () => {
+  it('should read a body in full', async () => {
+    expect((await readBody(answer('hello'), 100, 'x')).toString()).toBe('hello');
+  });
+
+  it('should refuse a body the response says is too large, before reading it', async () => {
+    const response = answer('x'.repeat(50), { headers: { 'content-length': '50' } });
+
+    await expect(readBody(response, 10, 'https://example.com/a')).rejects.toThrow(/larger than/);
+  });
+
+  it('should count what arrives when the response says nothing, or lies', async () => {
+    const response = answer('x'.repeat(5000), { headers: { 'content-length': '3' } });
+
+    await expect(readBody(response, 1024, 'a')).rejects.toThrow(/larger than/);
+  });
+});

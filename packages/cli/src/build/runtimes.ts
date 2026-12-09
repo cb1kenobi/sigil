@@ -62,6 +62,7 @@ import {
 import { isInside } from './discover.ts';
 import { renameWithRetrySync } from '@ttylabs/sigil/config';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { digestOf, parseIntegrity, timedFetch } from '@ttylabs/sigil/extensions/install';
 import { cache } from '@ttylabs/sigil/paths';
 import { isFreshStamp } from '@ttylabs/sigil/updates';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -661,7 +662,7 @@ async function latestBun(): Promise<Release[]> {
  * @throws If it could not be read in time.
  */
 async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(LIST_TIMEOUT) });
+  const response = await timedFetch(url, { redirect: 'follow', timeout: LIST_TIMEOUT });
 
   if (!response.ok) {
     throw new CLIError(`${url} answered ${response.status}`);
@@ -882,7 +883,7 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
 
     // before the bytes are written, let alone extracted: `tar` parses what it is
     // handed, and nothing here has decided yet that it should
-    const actual = createHash(expected.algorithm).update(bytes).digest('hex');
+    const actual = digestOf(bytes, expected.algorithm);
     if (actual !== expected.hex) {
       throw new CLIError(
         `Refusing ${runtime} ${version}: ${basename(url)} does not match the ${expected.algorithm} digest ${expected.source} publishes for it.\n  expected ${expected.algorithm}:${expected.hex}\n  got      ${expected.algorithm}:${actual}\n  Nothing was extracted or run, and nothing was cached. Try again; if this repeats, something between here and the origin is serving a different file.`
@@ -1013,7 +1014,7 @@ async function get(
   let response: Response;
 
   try {
-    response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(TIMEOUT) });
+    response = await timedFetch(url, { redirect: 'error', timeout: TIMEOUT });
   } catch (error) {
     throw failed(runtime, version, url, error, 'could not be fetched');
   }
@@ -1160,19 +1161,17 @@ async function originDigest(runtime: Runtime, version: string, url: string): Pro
     dist?: { integrity?: unknown };
   } | null;
   const integrity = typeof meta?.dist?.integrity === 'string' ? meta.dist.integrity : '';
-  const sri = integrity
-    .split(/\s+/)
-    .map((one) => /^sha512-([A-Za-z0-9+/]+={0,2})$/.exec(one)?.[1])
-    .find((one) => one !== undefined);
+  // sha512 only, which is all npm has ever published for this and all this has
+  // ever accepted: the shared reader would take a weaker one if it were offered
+  const digest = parseIntegrity(integrity, ['sha512']);
 
-  const hex = sri === undefined ? '' : Buffer.from(sri, 'base64').toString('hex');
-  if (hex.length !== 128) {
+  if (!digest) {
     throw new CLIError(
       `Refusing ${runtime} ${version}: ${doc} publishes no sha512 integrity for ${file}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
     );
   }
 
-  return { algorithm: 'sha512', hex, source: doc };
+  return { algorithm: 'sha512', hex: digest.hex, source: doc };
 }
 
 /** The sha256 of a file, as hex. */

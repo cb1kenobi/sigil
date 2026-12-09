@@ -1,6 +1,7 @@
 import { Internal, InternalCommand } from '../../types.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { assertOwnCopy } from '../../util/foreign-internal.js';
 
 export class CommandRegistry extends Map<string, InternalCommand> {
   // null-prototype: a command really can be named `__proto__`, and on a plain
@@ -12,6 +13,11 @@ export class CommandRegistry extends Map<string, InternalCommand> {
   #default: string | undefined;
 
   add(cmd: InternalCommand): void {
+    // before anything is read off it: another copy's command has no state under *this*
+    // copy's `Internal`, and reading it is a `TypeError` about `undefined` that says
+    // nothing of why
+    assertOwnCopy(cmd, 'command', cmd.name);
+
     const { name } = cmd;
 
     this.assertReachable(cmd);
@@ -49,6 +55,8 @@ export class CommandRegistry extends Map<string, InternalCommand> {
    * @param loaded - What `loadCommand()` made of it.
    */
   replace(placeholder: InternalCommand, loaded: InternalCommand): void {
+    assertOwnCopy(loaded, 'command', loaded.name);
+
     const from = placeholder.name;
     const to = loaded.name;
 

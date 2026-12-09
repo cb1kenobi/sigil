@@ -1,0 +1,74 @@
+/**
+ * `@ttylabs/sigil/extensions/install`: put an extension under a directory, and
+ * the commands an app mounts to let its users do it.
+ *
+ * Its own subpath so that mounting -- `@ttylabs/sigil/extensions` -- never
+ * imports a fetch, a tar reader or zlib. What is here that is heavy is loaded
+ * by the first call that needs it: the three functions are asynchronous already,
+ * so loading the module they live in on the way in costs nothing a caller can
+ * see. `AGENTS.md` beside this file has the decisions.
+ */
+
+import type { InstalledExtension, InstallOptions } from './types.js';
+
+export { extensionsCommand } from './command.js';
+export {
+  digestOf,
+  formatIntegrity,
+  INTEGRITY_ALGORITHMS,
+  matches,
+  parseIntegrity,
+  readBody,
+  timedFetch,
+} from './download.js';
+export type {
+  Integrity,
+  IntegrityAlgorithm,
+  RedirectPolicy,
+  TimedFetchOptions,
+} from './download.js';
+// the record's own types are `@ttylabs/sigil/extensions`', which reads it back
+export type { InstalledExtension, InstallOptions } from './types.js';
+
+/**
+ * Installs an extension under `dir`, and writes its record.
+ *
+ * @param source - An npm package name with an optional `@version`, tag or range;
+ *   an `https://` URL; a `.tgz` file; or a directory, which is linked where it
+ *   is. A path may be written as a plain path or as a `file:` URL.
+ * @param opts - Where to install, and optionally the name to mount it under, an
+ *   `integrity` to verify the download against, and whether to replace a
+ *   different extension that holds the name.
+ * @returns What was installed.
+ * @throws A `CLIError` for anything the caller has to fix.
+ */
+export async function installExtension(
+  source: string,
+  opts: InstallOptions
+): Promise<InstalledExtension> {
+  return (await import('./install.js')).installExtension(source, opts);
+}
+
+/**
+ * Removes an installed or linked extension.
+ *
+ * @param mount - The name it is mounted under.
+ * @param opts - The directory.
+ */
+export async function uninstallExtension(mount: string, opts: { dir: string }): Promise<void> {
+  return (await import('./install.js')).uninstallExtension(mount, opts);
+}
+
+/**
+ * Uses a directory as an extension, where it is, with no copy.
+ *
+ * @param path - The package directory.
+ * @param opts - The extensions directory, and optionally a name.
+ * @returns What was linked.
+ */
+export async function linkExtension(
+  path: string,
+  opts: { dir: string; name?: string }
+): Promise<InstalledExtension> {
+  return (await import('./install.js')).linkExtension(path, opts);
+}

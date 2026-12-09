@@ -725,7 +725,7 @@ interface NameProblem {
  * @param name - The name, scope already removed.
  * @returns The reason, which finishes the sentence "the name ..." or "it ...".
  */
-function routeNameProblem(name: string): string | undefined {
+export function routeNameProblem(name: string): string | undefined {
   return nameProblem(name)?.reason;
 }
 
@@ -818,7 +818,7 @@ function nameProblem(name: string): NameProblem | undefined {
  * @param name - The manifest's `name`.
  * @returns What follows the scope, or the name as it was when it has none.
  */
-function unscoped(name: string): string {
+export function unscoped(name: string): string {
   return /^@[^/]+\//.test(name) ? name.slice(name.indexOf('/') + 1) : name;
 }
 

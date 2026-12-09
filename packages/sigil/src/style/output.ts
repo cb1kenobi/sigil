@@ -95,15 +95,34 @@ export type OutputLevel = 'live' | 'quiet' | 'reduce';
  * reached a component which ignored it would be a flag that parses and does
  * nothing, which this repository calls worse than no flag at all.
  */
-let requested: boolean | undefined;
+const quiet = slot();
 
 /**
- * How many times `setQuiet()` has been called.
+ * The statement and how many times it has been written, kept where **every copy** of
+ * this package in the process reads it.
  *
- * The only thing that can tell "nobody has written since" from "somebody wrote
- * the same value", which is what a restore has to ask. See `quietGeneration()`.
+ * Process-wide has to mean the process and not the copy. An extension is built
+ * against a copy of this package of its own, and the `--quiet` the host parsed
+ * is stated in the host's copy while a spinner the extension draws asks its own --
+ * so with two module variables the flag reached nothing the extension drew. The
+ * slot is a `Symbol.for()` key on `globalThis`, which is how `CLIError`'s brand and
+ * the run-output slot are shared for the same reason; the first copy to load makes
+ * it, and every later one finds it. It holds two fields rather than being the value,
+ * so that a copy built before one was added reads what it knows and ignores the rest.
+ *
+ * `wrote` is how many times `setQuiet()` has been called: the only thing that can
+ * tell "nobody has written since" from "somebody wrote the same value", which is
+ * what a restore has to ask. See `quietGeneration()`.
  */
-let wrote = 0;
+interface QuietSlot {
+  requested: boolean | undefined;
+  wrote: number;
+}
+
+function slot(): QuietSlot {
+  const shared = globalThis as unknown as Record<symbol, QuietSlot | undefined>;
+  return (shared[Symbol.for('@ttylabs/sigil.quiet')] ??= { requested: undefined, wrote: 0 });
+}
 
 /**
  * Records that this process was asked to be quiet, or that it was not.
@@ -127,8 +146,8 @@ let wrote = 0;
  * @param on - Whether to be quiet, or `undefined` for nobody having said.
  */
 export function setQuiet(on: boolean | undefined): void {
-  requested = asked(on, 'setQuiet');
-  wrote += 1;
+  quiet.requested = asked(on, 'setQuiet');
+  quiet.wrote += 1;
 }
 
 /**
@@ -150,7 +169,7 @@ export function setQuiet(on: boolean | undefined): void {
  * @returns The token, which moves on every write.
  */
 export function quietGeneration(): number {
-  return wrote;
+  return quiet.wrote;
 }
 
 /**
@@ -183,8 +202,8 @@ export function quietGeneration(): number {
  * @param token - The token it was made under.
  */
 export function rewindQuiet(on: boolean | undefined, token: number): void {
-  requested = asked(on, 'rewindQuiet');
-  wrote = token;
+  quiet.requested = asked(on, 'rewindQuiet');
+  quiet.wrote = token;
 }
 
 /**
@@ -226,7 +245,7 @@ function asked(value: unknown, where: string): boolean | undefined {
  * @returns Whether quiet was asked for, or `undefined` where nobody said.
  */
 export function getQuiet(): boolean | undefined {
-  return requested;
+  return quiet.requested;
 }
 
 /**
@@ -266,7 +285,7 @@ export function resolveOutput(input: {
   // boolean, so what reaches this is `true`, `false` or nothing. A `=== true`
   // beside it was written and deleted again for being unable to change an
   // answer, which is the call this repository makes on a guard that cannot
-  if (asked(input.quiet, 'quiet') ?? requested) {
+  if (asked(input.quiet, 'quiet') ?? quiet.requested) {
     return 'quiet';
   }
 

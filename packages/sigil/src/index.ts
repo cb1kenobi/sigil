@@ -312,7 +312,10 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
     // help means. And nothing already answered: a command with a `run`, a
     // `default` command, a `run` on the schema, `--help` and `--version` all
     // leave before here.
-    const declaredCommands = state.schema.commands !== undefined;
+    // `extensions` count: a mount is a command, and a host that declares nothing else is
+    // all subcommands -- naming a mounted app with nothing after it printed nothing
+    const declaredCommands =
+      state.schema.commands !== undefined || state.schema.extensions !== undefined;
 
     if (declaredCommands && state.schema.help !== false && state.version === undefined) {
       await printHelp({ ...state, help: { contexts: state.contexts, via: 'empty' } });
@@ -400,7 +403,7 @@ function writeFormatted(state: ParseState, cmd: InternalCommand, value: unknown)
   // the narrowing again would mean carrying it on the state -- a second field
   // answering a question already answered -- and `true` is a superset of it, so
   // the two cannot disagree about which serializer this name names
-  const text = assertSerialized(formatFor(state.schema, name)(value), name);
+  const text = assertSerialized(formatFor(state.schema, name, true, state.contexts)(value), name);
 
   // exactly one trailing newline, which is `errorHandler()`'s own rule: a
   // line-oriented consumer wants one and a serializer that already ended with

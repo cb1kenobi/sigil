@@ -1,0 +1,107 @@
+import { isExactVersion, isRange, maxSatisfying } from '../../../src/extensions/install/range.js';
+import { describe, expect, it } from 'vitest';
+
+const ALL = [
+  '0.0.3',
+  '0.1.0',
+  '0.2.3',
+  '0.2.9',
+  '0.3.0',
+  '1.0.0',
+  '1.2.0',
+  '1.2.3',
+  '1.2.4',
+  '1.3.0',
+  '1.9.9',
+  '2.0.0-beta.1',
+  '2.0.0',
+  '2.1.0',
+  '3.0.0-rc.1',
+];
+
+describe('maxSatisfying()', () => {
+  it.each([
+    ['*', '2.1.0'],
+    ['', '2.1.0'],
+    ['x', '2.1.0'],
+    ['1', '1.9.9'],
+    ['1.x', '1.9.9'],
+    ['1.2', '1.2.4'],
+    ['1.2.x', '1.2.4'],
+    ['1.2.3', '1.2.3'],
+    ['=1.2.3', '1.2.3'],
+    ['^1', '1.9.9'],
+    ['^1.2.3', '1.9.9'],
+    ['^1.2.4', '1.9.9'],
+    ['^1.3', '1.9.9'],
+    ['^0.2.3', '0.2.9'],
+    ['^0.2', '0.2.9'],
+    ['^0.0.3', '0.0.3'],
+    ['^0', '0.3.0'],
+    ['~1.2.3', '1.2.4'],
+    ['~1.2', '1.2.4'],
+    ['~1', '1.9.9'],
+    ['~0.2.3', '0.2.9'],
+    ['>=1.2.3', '2.1.0'],
+    ['>1.2.3', '2.1.0'],
+    ['>1.2', '2.1.0'],
+    ['>1', '2.1.0'],
+    ['>=1 <2', '1.9.9'],
+    ['>1.2.3 <=1.3.0', '1.3.0'],
+    ['<1.2.3', '1.2.0'],
+    ['<1.2', '1.0.0'],
+    ['<=1.2', '1.2.4'],
+    ['<=1.2.3', '1.2.3'],
+    ['1.2 - 1.3', '1.3.0'],
+    ['1.0.0 - 1.2.3', '1.2.3'],
+    ['^1.0.0 || ^2.0.0', '2.1.0'],
+    ['0.0.3 || 1.2.3', '1.2.3'],
+    ['~>1.2.3', '1.2.4'],
+  ])('should pick for %j the version %s', (range, expected) => {
+    expect(maxSatisfying(ALL, range), range).toBe(expected);
+  });
+
+  it('should leave a pre-release alone unless the range wrote one on the same version', () => {
+    // `^2` must not install an unfinished 2.0.0-beta.1 over nothing newer than 1.x...
+    expect(maxSatisfying(['1.9.9', '2.0.0-beta.1'], '^1')).toBe('1.9.9');
+    expect(maxSatisfying(['2.0.0-beta.1'], '^2')).toBeUndefined();
+    expect(maxSatisfying(['2.0.0-beta.1', '2.0.0-beta.3'], '^2.0.0-beta.1')).toBe('2.0.0-beta.3');
+    // ...and a pre-release of a different version is not let in by naming one
+    expect(maxSatisfying(['2.1.0-beta.1'], '^2.0.0-beta.1')).toBeUndefined();
+  });
+
+  it('should order a pre-release below its release', () => {
+    expect(maxSatisfying(['2.0.0-beta.1', '2.0.0'], '>=2.0.0-beta.1')).toBe('2.0.0');
+  });
+
+  it('should say nothing for a range that matches nothing, or that is not one', () => {
+    expect(maxSatisfying(ALL, '^9')).toBeUndefined();
+    expect(maxSatisfying(ALL, 'latest')).toBeUndefined();
+    expect(maxSatisfying(ALL, '>=1 <foo')).toBeUndefined();
+  });
+
+  it('should ignore a listed version that is not semver', () => {
+    expect(maxSatisfying(['1.0.0', 'banana', '1.0'], '*')).toBe('1.0.0');
+  });
+
+  it('should compare numbers as numbers', () => {
+    expect(maxSatisfying(['1.9.0', '1.10.0'], '^1')).toBe('1.10.0');
+  });
+});
+
+describe('isRange() and isExactVersion()', () => {
+  it('should tell a range from a tag', () => {
+    expect(isRange('^1.2')).toBe(true);
+    expect(isRange('>=1 <2 || 3')).toBe(true);
+    expect(isRange('>= 1.2.3')).toBe(true);
+    expect(isRange('next')).toBe(false);
+    expect(isRange('latest')).toBe(false);
+  });
+
+  it('should take only a complete version as exact', () => {
+    expect(isExactVersion('1.2.3')).toBe(true);
+    expect(isExactVersion('1.2.3-beta.1')).toBe(true);
+    expect(isExactVersion('1.2')).toBe(false);
+    expect(isExactVersion('^1.2.3')).toBe(false);
+  });
+});

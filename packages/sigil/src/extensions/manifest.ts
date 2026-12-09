@@ -1,0 +1,382 @@
+import { moduleName, routeNameProblem, unscoped } from '../parser/command/routes.js';
+import type { ExtensionDeclaration, ExtensionKind } from '../types.js';
+import { CLIError } from '../util/cli-error.js';
+import { diagnostic } from '../util/diagnostic.js';
+import { errorMessage } from '../util/error-message.js';
+import { escapeControls } from '../util/escape-controls.js';
+import { readFileSync, statSync } from 'node:fs';
+import { basename, extname, join, resolve } from 'node:path';
+
+/**
+ * What a path is, read off disk: the kind of extension, and what it runs.
+ *
+ * Nothing in it is imported: a manifest is a file read and a `stat`, which is what
+ * lets an app mount a hundred extensions and pay for the ones argv names.
+ */
+export interface ExtensionProgram {
+  /** What the extension is for: the manifest's `description`. */
+  desc?: string;
+  kind: ExtensionKind;
+  /** The module a sigil extension exports its schema from, absolute. */
+  module?: string;
+  /**
+   * What the program calls itself: the package's name with its scope removed, or the
+   * file's name without its extension. A **default for whoever has to pick a mount name**
+   * -- an installer -- and never what the mount is called once there is a key.
+   */
+  name: string;
+  /** The package directory or the file that was asked about, absolute. */
+  path: string;
+  /** What a node or executable extension runs, absolute. */
+  program?: string;
+}
+
+/** What a declaration came to: {@link ExtensionProgram}, under the name it is mounted as. */
+export interface ExtensionInfo extends ExtensionProgram {
+  /** `alias`, as declared. */
+  alias?: string[];
+  /** What the extension is for, from the declaration or the manifest. */
+  desc?: string;
+  /** `hidden`, as declared. */
+  hidden?: boolean;
+  /** What the mount is called: the key it was declared under. */
+  name: string;
+}
+
+/** The declaration with its string form written out. */
+export type ExtensionEntry = Exclude<ExtensionDeclaration, string>;
+
+/**
+ * Why an extension cannot be mounted, as something a person can read.
+ *
+ * A `CLIError` because it is addressed to whoever installed or listed the extension,
+ * and is printed alone when argv names one that fails; it is **caught** where the tree
+ * is built, which is the whole of "a broken extension never breaks the host".
+ */
+export class ExtensionError extends CLIError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, { cause: options?.cause, code: 'extension-unusable' });
+    this.name = 'ExtensionError';
+  }
+}
+
+/**
+ * Checks the shape of a declaration, which is the app's own mistake and so is thrown
+ * rather than skipped.
+ *
+ * @param decl - One entry of `extensions`.
+ * @param where - What declared it, for the message: `the "deploy" command`.
+ * @returns The declaration as an object.
+ */
+export function normalizeDeclaration(decl: unknown, where = 'extensions'): ExtensionEntry {
+  const entry = typeof decl === 'string' ? { path: decl } : decl;
+
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected each value of ${where} to be a path or an object with a path`
+    );
+  }
+
+  const it = entry as Record<string, unknown>;
+
+  if (typeof it.path !== 'string' || !it.path) {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected an extension's path to be a non-empty string in ${where}`
+    );
+  }
+
+  if ('name' in it) {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `An extension has no "name" in ${where}: the key it is declared under is the name it is mounted as`
+    );
+  }
+
+  if (it.desc !== undefined && typeof it.desc !== 'string') {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected an extension's desc to be a string in ${where}`
+    );
+  }
+
+  if (it.hidden !== undefined && typeof it.hidden !== 'boolean') {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected an extension's hidden to be a boolean in ${where}`
+    );
+  }
+
+  if (
+    it.alias !== undefined &&
+    (!Array.isArray(it.alias) || it.alias.some((alias) => typeof alias !== 'string'))
+  ) {
+    throw diagnostic(
+      TypeError,
+      'SIGIL_DECLARATION_TYPE',
+      `Expected an extension's alias to be a list of strings in ${where}`
+    );
+  }
+
+  for (const alias of (it.alias ?? []) as string[]) {
+    const problem = routeNameProblem(alias);
+    if (problem !== undefined) {
+      throw diagnostic(
+        TypeError,
+        'SIGIL_COMMAND_NAME_INVALID',
+        `The extension alias "${escapeControls(alias)}" in ${where} ${problem}. An alias is taken literally, like the name it is for`
+      );
+    }
+  }
+
+  return it as ExtensionEntry;
+}
+
+/**
+ * Which kind a file is, from its name.
+ *
+ * `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts` are Node programs, run as `node
+ * <file>`: the same six a route is, and the same exclusion of a declaration file.
+ * `.cmd` and `.bat` are refused, because Windows cannot start one without a shell and
+ * a shell reads the arguments again, which is the one thing a verbatim pass-through
+ * must not allow. Anything else is run as it is -- a native binary, or a script with
+ * a shebang -- and a file that is not executable fails when it is run, with the
+ * system's own message.
+ *
+ * @param file - The path.
+ * @returns The kind, or `undefined` for one that cannot be spawned.
+ */
+export function programKind(file: string): 'executable' | 'node' | undefined {
+  if (moduleName(file) !== undefined) {
+    return 'node';
+  }
+
+  // case-insensitively, since a Windows file system is
+  return /^\.(?:cmd|bat)$/iu.test(extname(file)) ? undefined : 'executable';
+}
+
+/**
+ * What a bare file is called when nothing else says: its name without the extension.
+ *
+ * A module's own extension goes, as a route's does, and so does `.exe` -- which is what
+ * a native binary is called on Windows and what nobody types.
+ */
+function fileName(file: string): string {
+  const name = basename(file);
+  return moduleName(name) ?? name.replace(/\.exe$/iu, '');
+}
+
+/** A `package.json`, read as far as an extension needs. */
+interface Manifest {
+  bin?: unknown;
+  description?: unknown;
+  name?: unknown;
+  sigil?: unknown;
+}
+
+/**
+ * Reads what a path is: a sigil app, a Node program or an executable.
+ *
+ * The decision is made from what is on disk, in order. A directory whose `package.json`
+ * has `"sigil": { "extension": "<module>" }` is a sigil app. Otherwise the manifest's
+ * `bin` is the program -- a string, the entry named for the package, or the only one --
+ * and a bare file is the program itself. Whether that is a Node program or an
+ * executable is its extension. This is the rule an installer records a kind by, so that
+ * what it recorded and what the host mounts cannot be two answers.
+ *
+ * @param path - A package directory or a file.
+ * @param baseDir - What a relative path is relative to: the working directory when
+ *   there is none.
+ * @returns What it is.
+ * @throws {ExtensionError} If there is nothing here that can be mounted.
+ */
+export function inspectExtension(path: string, baseDir?: string): ExtensionProgram {
+  return inspect(baseDir ? resolve(baseDir, path) : resolve(path), escapeControls(path));
+}
+
+/**
+ * Reads a declaration into what it is mounted as.
+ *
+ * @param name - The mount name: the key the declaration was under, already checked.
+ * @param declaration - The value of `extensions` for it, already checked.
+ * @param baseDir - What a relative path is relative to: the working directory when
+ *   there is none, as for `commands`.
+ * @returns What it is.
+ * @throws {ExtensionError} If there is nothing here that can be mounted.
+ */
+export function readExtension(
+  name: string,
+  declaration: ExtensionEntry,
+  baseDir?: string
+): ExtensionInfo {
+  const program = inspect(
+    baseDir ? resolve(baseDir, declaration.path) : resolve(declaration.path),
+    escapeControls(declaration.path)
+  );
+
+  return {
+    ...program,
+    alias: declaration.alias,
+    desc: declaration.desc ?? program.desc,
+    hidden: declaration.hidden,
+    name,
+  };
+}
+
+function inspect(path: string, shown: string): ExtensionProgram {
+  let stats;
+  try {
+    stats = statSync(path);
+  } catch (cause) {
+    throw new ExtensionError(`The extension "${shown}" was not found at ${escapeControls(path)}`, {
+      cause,
+    });
+  }
+
+  let kind: ExtensionKind;
+  let module: string | undefined;
+  let program: string | undefined;
+  let desc: string | undefined;
+  let name: string | undefined;
+
+  if (stats.isDirectory()) {
+    const manifest = readManifest(path, shown);
+    desc = typeof manifest.description === 'string' ? manifest.description : undefined;
+
+    if (manifest.name !== undefined && typeof manifest.name !== 'string') {
+      throw new ExtensionError(
+        `The extension "${shown}" has a package.json whose name is not a string`
+      );
+    }
+    name = manifest.name === undefined ? undefined : unscoped(manifest.name);
+
+    const sigil = manifest.sigil;
+    if (sigil !== undefined) {
+      const entry =
+        sigil && typeof sigil === 'object' ? (sigil as { extension?: unknown }).extension : null;
+      if (typeof entry !== 'string' || !entry) {
+        throw new ExtensionError(
+          `The extension "${shown}" has a "sigil" key in its package.json that does not name a module: expected { "extension": "./dist/extension.mjs" }`
+        );
+      }
+
+      module = resolve(path, entry);
+      requireFile(module, shown, `its "sigil.extension" module`);
+      kind = 'sigil';
+    } else {
+      program = resolve(path, binOf(manifest, shown));
+      requireFile(program, shown, 'its "bin"');
+      kind = programOf(program, shown);
+    }
+  } else if (stats.isFile()) {
+    program = path;
+    kind = programOf(path, shown);
+  } else {
+    throw new ExtensionError(`The extension "${shown}" is neither a directory nor a file`);
+  }
+
+  return { desc, kind, module, name: name ?? fileName(path), path, program };
+}
+
+/** The kind of a program, or an error saying why it cannot be spawned. */
+function programOf(file: string, shown: string): 'executable' | 'node' {
+  const kind = programKind(file);
+  if (kind === undefined) {
+    throw new ExtensionError(
+      `The extension "${shown}" is a ${extname(file).toLowerCase()} file, which Windows cannot start without a shell, and a shell would read its arguments again. Point at the program it runs, or at an executable`
+    );
+  }
+  return kind;
+}
+
+/** Refuses a path that is not a file, naming what pointed at it. */
+function requireFile(file: string, shown: string, what: string): void {
+  let isFile = false;
+  try {
+    isFile = statSync(file).isFile();
+  } catch {
+    // not there, and the message below says so
+  }
+
+  if (!isFile) {
+    throw new ExtensionError(
+      `The extension "${shown}" names ${what} as ${escapeControls(file)}, which is not a file`
+    );
+  }
+}
+
+/** Reads and parses the manifest of a directory that is to be an extension. */
+function readManifest(dir: string, shown: string): Manifest {
+  const file = join(dir, 'package.json');
+
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (cause) {
+    throw new ExtensionError(
+      `The extension "${shown}" has no package.json, so it is neither a sigil app nor a package with a "bin"`,
+      { cause }
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (cause) {
+    throw new ExtensionError(
+      `The extension "${shown}" has a package.json that is not JSON: ${escapeControls(errorMessage(cause))}`,
+      { cause }
+    );
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new ExtensionError(`The extension "${shown}" has a package.json that is not an object`);
+  }
+
+  return parsed as Manifest;
+}
+
+/**
+ * Which program a manifest's `bin` names.
+ *
+ * A string is the program. A map is read the way npm names a package's own command:
+ * the entry named for the package, scope off, and failing that the only one. A map of
+ * several with none named for the package is ambiguous, and picking the first would
+ * pick by key order.
+ */
+function binOf(manifest: Manifest, shown: string): string {
+  const { bin } = manifest;
+
+  if (typeof bin === 'string' && bin) {
+    return bin;
+  }
+
+  if (bin && typeof bin === 'object' && !Array.isArray(bin)) {
+    const map = bin as Record<string, unknown>;
+    const named = typeof manifest.name === 'string' ? unscoped(manifest.name) : undefined;
+    const entries = Object.entries(map).filter(([, file]) => typeof file === 'string' && file);
+
+    const match = named === undefined ? undefined : entries.find(([key]) => key === named);
+    if (match) {
+      return match[1] as string;
+    }
+    if (entries.length === 1) {
+      return entries[0]![1] as string;
+    }
+    if (entries.length > 1) {
+      throw new ExtensionError(
+        `The extension "${shown}" has ${entries.length} entries in its "bin" and none is named for the package, so which one to run is ambiguous`
+      );
+    }
+  }
+
+  throw new ExtensionError(
+    `The extension "${shown}" has no "sigil.extension" and no "bin" in its package.json, so there is nothing to mount`
+  );
+}

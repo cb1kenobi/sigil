@@ -1,0 +1,351 @@
+/**
+ * The store: one record per extension, and what sits beside it.
+ *
+ * ```
+ * <dir>/
+ *   a/extension.json    the record: mount name, package, version, kind, source
+ *   a/1.4.0/            one complete install
+ *   b/extension.json
+ *   b/2.0.0/
+ * ```
+ *
+ * There is **no shared index**, which is what makes two installs never race on
+ * one file: each owns `<dir>/<mount>/` and nothing else is written by either. An
+ * upgrade extracts beside the old version, rewrites the record atomically, and
+ * then removes the old version -- so at every instant the record names a
+ * directory that is complete, and a process that dies between any two of those
+ * steps leaves an extension that works and, at worst, a directory nothing
+ * names, which the next install sweeps.
+ */
+
+import { renameWithRetrySync, writeAtomic } from '../../config/atomic.js';
+import type { ExtensionKind } from '../../types.js';
+import { CLIError } from '../../util/cli-error.js';
+import { escapeControls } from '../../util/escape-controls.js';
+import type { ExtensionRecord } from '../record.js';
+import { RESERVED } from './names.js';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
+
+/** The record's file name. */
+export const RECORD_FILE = 'extension.json';
+
+/** The prefix of a directory an install is being built in. */
+const PARTIAL = '.partial-';
+
+/** How old a `.partial-*` directory must be before it is taken for an interrupted install's. */
+const STALE_PARTIAL = 60 * 60 * 1000;
+
+/**
+ * What a mount name may be, which is a good deal narrower than what a route may.
+ *
+ * It is a directory name on every platform as well as a command name, so the
+ * rule is the intersection: letters, numbers and `. _ ~ -`, starting with a
+ * letter or a number, and none of the names Windows will not make. A package's
+ * name has no more than this in it already, and `--name` is how somebody gets a
+ * different one.
+ */
+const MOUNT = /^[\p{L}\p{N}][\p{L}\p{N}._~-]*$/u;
+
+/**
+ * Refuses a name that cannot be a mount.
+ *
+ * @param name - The name.
+ * @returns The name.
+ * @throws A `CLIError` saying what is wrong with it and how to give another.
+ */
+export function assertMount(name: string): string {
+  if (!MOUNT.test(name) || /[. ]$/.test(name) || RESERVED.test(name)) {
+    throw new CLIError(
+      `"${escapeControls(name)}" cannot be the name of an extension: it has to be a plain word -- letters, numbers and ". _ ~ -", starting with a letter or a number -- because it is a directory and a command. Give one with --name.`
+    );
+  }
+
+  return name;
+}
+
+/** The directory an extension's files and record live in. */
+export function mountDir(dir: string, mount: string): string {
+  return join(dir, assertMount(mount));
+}
+
+/** Whether a version names a directory safely, which `package.json`'s `version` is not promised to. */
+export function isDirectoryVersion(version: string): boolean {
+  return (
+    /^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version) &&
+    !version.endsWith('.') &&
+    !RESERVED.test(version) &&
+    version !== RECORD_FILE
+  );
+}
+
+const KINDS: readonly ExtensionKind[] = ['executable', 'node', 'sigil'];
+
+/**
+ * Checks that a parsed value is a record this version reads.
+ *
+ * @param value - Whatever the file held.
+ * @returns The record, or the reason it is not one.
+ */
+export function readRecordValue(value: unknown): ExtensionRecord | string {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return 'it is not a JSON object';
+  }
+
+  const record = value as Record<string, unknown>;
+
+  if (record.format !== 1) {
+    return `its format is ${escapeControls(JSON.stringify(record.format))}, and only 1 is read`;
+  }
+
+  for (const key of ['name', 'version', 'path'] as const) {
+    if (typeof record[key] !== 'string' || !record[key]) {
+      return `"${key}" is missing`;
+    }
+  }
+
+  if (!KINDS.includes(record.kind as ExtensionKind)) {
+    return `"kind" is ${escapeControls(JSON.stringify(record.kind))}, which is none of ${KINDS.join(', ')}`;
+  }
+
+  if (typeof record.linked !== 'boolean') {
+    return '"linked" is not true or false';
+  }
+
+  const source = record.source as { type?: unknown } | null;
+
+  if (
+    source === null ||
+    typeof source !== 'object' ||
+    !['file', 'link', 'npm', 'url'].includes(source.type as string)
+  ) {
+    return '"source" is missing or of a kind this does not know';
+  }
+
+  if (record.desc !== undefined && typeof record.desc !== 'string') {
+    return '"desc" is not a string';
+  }
+
+  return record as unknown as ExtensionRecord;
+}
+
+/**
+ * Reads one mount's record.
+ *
+ * @param dir - The extensions directory.
+ * @param mount - The mount name.
+ * @returns The record; `undefined` when there is none; or the reason there is a file and it is no record.
+ */
+export function readRecord(dir: string, mount: string): ExtensionRecord | string | undefined {
+  let text: string;
+
+  try {
+    text = readFileSync(join(mountDir(dir, mount), RECORD_FILE), 'utf-8');
+  } catch (error) {
+    // absent is none, and so is a directory that is not one: the same answer
+    // as nobody having installed anything under this name. Anything else --
+    // a permission, a disk -- is a record that is there and cannot be read
+    const code = (error as { code?: unknown }).code;
+
+    return code === 'ENOENT' || code === 'ENOTDIR'
+      ? undefined
+      : `it cannot be read (${escapeControls((error as Error).message)})`;
+  }
+
+  try {
+    return readRecordValue(JSON.parse(text));
+  } catch {
+    return 'it is not valid JSON';
+  }
+}
+
+/** One entry of the directory: a record, or why there is not one. */
+export interface Listed {
+  /** The mount name, which is the directory's. */
+  readonly mount: string;
+  /** Why a record that is there cannot be used, when it cannot. */
+  readonly problem?: string;
+  /** The record, when it can. */
+  readonly record?: ExtensionRecord;
+}
+
+/**
+ * Every mount in the directory, sorted by name.
+ *
+ * A directory with no record is not an entry -- an install in progress has one,
+ * and so does what an interrupted one left -- and a record that is there but
+ * cannot be used is, with the reason, so that `list` can say what it skipped
+ * and why rather than pretending it was never there.
+ *
+ * @param dir - The extensions directory.
+ * @returns What is installed; `[]` when the directory does not exist.
+ */
+export function listMounts(dir: string): Listed[] {
+  let names: string[];
+
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+
+  const listed: Listed[] = [];
+
+  for (const mount of names.sort()) {
+    if (mount.startsWith('.') || !MOUNT.test(mount)) {
+      continue;
+    }
+
+    const record = readRecord(dir, mount);
+
+    if (record === undefined) {
+      continue;
+    }
+
+    if (typeof record === 'string') {
+      listed.push({ mount, problem: `its ${RECORD_FILE} is unusable: ${record}` });
+      continue;
+    }
+
+    const at = recordDir(dir, mount, record);
+
+    listed.push(
+      existsSync(at)
+        ? { mount, record }
+        : {
+            mount,
+            problem: `${record.linked ? 'the linked directory' : 'its files'} ${escapeControls(at)} is missing`,
+            record,
+          }
+    );
+  }
+
+  return listed;
+}
+
+/** Where a record's package is, absolute. */
+export function recordDir(dir: string, mount: string, record: ExtensionRecord): string {
+  return isAbsolute(record.path) ? record.path : join(mountDir(dir, mount), record.path);
+}
+
+/**
+ * A directory name for a version under a mount that is not taken.
+ *
+ * The version itself when free, and `<version>.1`, `<version>.2` when it is --
+ * which is a reinstall of the version that is current, extracted beside it so
+ * that the record only moves once the new copy is whole.
+ *
+ * @param mountPath - The mount's directory.
+ * @param version - The version.
+ * @returns A name that does not exist under it.
+ */
+export function freeName(mountPath: string, version: string): string {
+  let name = version;
+
+  for (let n = 1; existsSync(join(mountPath, name)); n++) {
+    name = `${version}.${n}`;
+  }
+
+  return name;
+}
+
+/**
+ * Writes a record, atomically.
+ *
+ * @param dir - The extensions directory.
+ * @param mount - The mount name.
+ * @param record - The record.
+ */
+export async function writeRecord(
+  dir: string,
+  mount: string,
+  record: ExtensionRecord
+): Promise<void> {
+  await writeAtomic(
+    join(mountDir(dir, mount), RECORD_FILE),
+    `${JSON.stringify(record, null, 2)}\n`
+  );
+}
+
+/**
+ * Removes what a mount holds that its record does not name.
+ *
+ * What is left behind by an upgrade -- the old version, which Windows will not
+ * delete while an executable in it is running -- is removed by the next install
+ * under the name. Best effort and silent, **per entry**: one that cannot be
+ * removed must not stop the rest being tidied, and must not fail an install
+ * that succeeded.
+ *
+ * It removes everything in the mount's directory but the record and the
+ * directory the record names, which is safe because that directory is the
+ * installer's and nothing else lives in it.
+ *
+ * @param dir - The extensions directory.
+ * @param mount - The mount name.
+ * @param record - The current record.
+ */
+export function sweepMount(dir: string, mount: string, record: ExtensionRecord): void {
+  const at = mountDir(dir, mount);
+  const keep = new Set([RECORD_FILE, record.linked ? undefined : record.path]);
+
+  for (const entry of safeList(at)) {
+    // the temporary `writeAtomic()` renames over the record is its own, and
+    // one a crash left behind is swept with the rest
+    if (keep.has(entry)) {
+      continue;
+    }
+
+    try {
+      rmSync(join(at, entry), { force: true, maxRetries: 3, recursive: true, retryDelay: 50 });
+    } catch {
+      // swept again next time
+    }
+  }
+}
+
+/**
+ * Removes the scratch directories interrupted installs left in the store.
+ *
+ * Ctrl-C ends node without running a `finally`, so an install killed while
+ * extracting leaves its `.partial-*` directory for good. Only ones an hour old
+ * are removed: a live install touches its directory far more often than that,
+ * and a younger one may be another process's.
+ *
+ * @param dir - The extensions directory.
+ */
+export function sweepPartials(dir: string): void {
+  for (const entry of safeList(dir)) {
+    try {
+      const at = join(dir, entry);
+
+      if (entry.startsWith(PARTIAL) && Date.now() - statSync(at).mtimeMs > STALE_PARTIAL) {
+        rmSync(at, { force: true, recursive: true });
+      }
+    } catch {
+      // tidying is not the job
+    }
+  }
+}
+
+/** A directory listing that is empty rather than thrown when there is none. */
+function safeList(at: string): string[] {
+  try {
+    return readdirSync(at);
+  } catch {
+    return [];
+  }
+}
+
+/** The prefix a scratch directory is made with. */
+export const PARTIAL_PREFIX: string = PARTIAL;
+
+/**
+ * Moves a finished directory into place, retrying what Windows refuses as busy.
+ *
+ * @param from - The directory.
+ * @param to - Where it goes, whose parent is made.
+ */
+export function moveInto(from: string, to: string): void {
+  mkdirSync(dirname(to), { recursive: true });
+  renameWithRetrySync(from, to);
+}
