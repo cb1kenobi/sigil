@@ -176,6 +176,18 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   host's `node_modules` and find the wrong copy or none. `realpathSync()` is the same answer
   `require.resolve()` gives. It also makes the mount-cycle guard see one package under two
   names as one.
+- **Two limits, inherited from the classifier and left.** A value with whitespace at either
+  end is refused by `parseSource()` before it classifies, so a path written `'./x '` or an
+  absolute one that ends in a space is "neither a path nor a package name", where `resolve()`
+  took it before. And a name is matched by the file system as it is spelled, so `CLI-AUTH`
+  finds `cli-auth` on macOS and Windows and not on Linux, as `require()` does; the real path
+  is what `realpathSync()` says and keeps the declared case, so the cycle guard does not see
+  those two spellings as one package. Neither was worth a second classifier.
+- **`installedExtensions(dir)` resolves a relative `dir`.** It joined, and `join()` drops a
+  leading `./`, so `installedExtensions('./store')` handed back `store/x/1.0.0`: a path
+  before, and a refused one now. It is `resolve()`, so every record is absolute as the guide
+  says. `~` expansion in a declaration is the classifier's and is not pinned by a test here,
+  since `os.homedir()` is the platform's to answer.
 - **A bare word that used to be a relative path is now refused, and that is the change.**
   `'greeter'` beside a `greeter/` directory mounted it and now looks in `node_modules`;
   `'extensions/greeter'` is refused with the message above. Nothing in the repository wrote

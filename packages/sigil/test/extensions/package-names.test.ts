@@ -1,9 +1,9 @@
-import { inspectExtension } from '../../src/extensions/index.js';
+import { inspectExtension, installedExtensions } from '../../src/extensions/index.js';
 import { ExtensionError, readExtension } from '../../src/extensions/manifest.js';
 import main from '../../src/index.js';
 import { recorded, sigilPackage, tree } from './fixtures.js';
 import { realpathSync, symlinkSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -177,5 +177,33 @@ describe('a package name in extensions', () => {
       spy.mockRestore();
     }
     expect(recorded(imports)).toStrictEqual(['imported']);
+  });
+});
+
+describe('a package name, in the places that read one', () => {
+  it('should not be looked for inside a directory that is itself a node_modules', () => {
+    const dir = app('nested', 'cli-auth', {
+      'node_modules/node_modules/cli-auth/bin.mjs': '',
+      'node_modules/node_modules/cli-auth/package.json': { bin: './bin.mjs', name: 'cli-auth' },
+    });
+
+    // from inside node_modules, the package beside it is the one found: never node_modules/node_modules
+    expect(inspectExtension('cli-auth', join(dir, 'node_modules')).kind).toBe('sigil');
+  });
+
+  it('should be an absolute path from installedExtensions() given a relative directory, which is a path and not a name', () => {
+    const dir = tree('installed-relative', {
+      'store/deploy/extension.json': { format: 1, path: 'pkg' },
+      'store/deploy/pkg/bin.mjs': '',
+      'store/deploy/pkg/package.json': { bin: './bin.mjs', name: 'pkg' },
+    });
+    // relative to the working directory, which a test cannot change from a worker
+    const store = join(relative(process.cwd(), dir), 'store');
+
+    const found = installedExtensions(store);
+    const deploy = found.deploy as { path: string };
+
+    expect(deploy.path).toBe(join(dir, 'store', 'deploy', 'pkg'));
+    expect(inspectExtension(deploy.path).kind).toBe('node');
   });
 });

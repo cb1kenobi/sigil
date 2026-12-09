@@ -127,7 +127,7 @@ way: a drive letter or a UNC path, anything starting with `.`, `/`, `\` or `~`, 
 or a name ending in `.tgz`. **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
 is neither**: a slash in a name that is not scoped cannot be a package name, so it is
 refused with a message that says to write `./`. A name with a version (`cli-auth@1.0.0`)
-and a URL are refused too -- the version mounted is the one that is installed, and a mount
+and an `https://` URL are refused too -- the version mounted is the one that is installed, and a mount
 reads what is on disk.
 
 The package is read like any directory: its `"sigil"` key, or its `bin`. It is found by
@@ -156,9 +156,10 @@ with neither is an error, since picking the first would be picking by key order.
 `.cmd` or `.bat` file is refused on every platform: Windows cannot start one without a
 shell, and a shell would read the arguments again.
 
-A **bare word is not looked up** on `PATH`. `process.execPath` is a path and `node` is
-a word, and where a program is is the app's to say: a mount that depended on whichever
-`node` came first would be a different mount on every machine.
+A **bare word is not looked up** on `PATH`: it is a package name, and is looked for in
+`node_modules`. `process.execPath` is a path and `node` is a word, and where a program is
+is the app's to say: a mount that depended on whichever `node` came first would be a
+different mount on every machine.
 
 A native binary is the third kind. `process.execPath` is one every machine has, so it
 makes a short example:

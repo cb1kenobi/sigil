@@ -812,9 +812,10 @@ run from source does not run its own entry while mounting:
 A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
 shell reads the arguments again. A bare word is a **package name**, looked for in
 `node_modules` and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
-installed dependency, and a program is given as a path, as `process.execPath` is.
+installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
+directory), and a program is given as a path, as `process.execPath` is.
 A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
-path or a `file:` URL, which is the rule `extensions install` reads a source by --
+path, a `file:` URL or a name ending in `.tgz`, which is the rule `extensions install` reads a source by --
 `./tools/greeter` is a path and `tools/greeter` is refused.
 
 A `sigil` extension's module default-exports a schema (or a function or promise

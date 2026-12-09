@@ -123,7 +123,7 @@ export function normalizeDeclaration(decl: unknown, where = 'extensions'): Exten
     throw diagnostic(
       TypeError,
       'SIGIL_DECLARATION_TYPE',
-      `Expected each value of ${where} to be a path or an object with a path`
+      `Expected each value of ${where} to be a path, a package name or an object with one`
     );
   }
 
