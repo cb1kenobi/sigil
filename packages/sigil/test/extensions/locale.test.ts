@@ -55,6 +55,16 @@ describe('a locale handed to an extension', () => {
       expect(mountContext().locale).toBe('it');
     });
 
+    it('should be the environment the catalog was chosen from, not the one at the mount', async () => {
+      const env: Record<string, string> = { SIGIL_LOCALE: 'de' };
+      await loadCatalog(undefined, env);
+
+      // a hook that runs between the two
+      env.SIGIL_LOCALE = 'fr';
+
+      expect(mountContext().locale).toBe('de');
+    });
+
     it('should follow setLocale(), and English where it was cleared', async () => {
       await loadCatalog({ de: async () => de }, {});
       await setLocale('de_DE');

@@ -1,5 +1,6 @@
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
+import { tempDir } from './temp.ts';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -191,5 +192,28 @@ describe('a mounted extension with a catalog of its own', () => {
     }, 120_000);
 
     claims(() => ({ cwd: app, file: join(app, 'dist', 'extension-lang-host.mjs') }), true);
+  });
+
+  it('should load the catalog when the module is loaded by require(), as a packaged binary does', async () => {
+    // a Node single executable can only require() a module, and the catalog is a chunk the
+    // function imports when it runs: neither the load nor the chunk may need anything else
+    const file = join(tempDir('sigil-extension-lang-require-'), 'host.cjs');
+    writeFileSync(
+      file,
+      `const mod = require(process.argv[2]);
+mod.default({ copy: Symbol('host'), locale: 'de' })
+  .then((schema) => schema.commands.greet.load())
+  .then((loaded) => loaded.default.run({ argv: {} }));`
+    );
+
+    const ran = await run(
+      file,
+      extension,
+      [join(extension, 'dist', 'extension.mjs')],
+      locale('de')
+    );
+
+    expect(ran.stderr).toBe('');
+    expect(ran.stdout).toBe(GREET_DE);
   });
 });

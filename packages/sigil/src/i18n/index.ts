@@ -943,7 +943,10 @@ export async function loadCatalog(
   fallback?: string
 ): Promise<void> {
   registered = locales;
-  asked = () => resolveLocale(env, explicit, fallback);
+  // the variables as they are now: the catalog below is chosen from these, and an
+  // extension mounted after a hook has changed the environment must be told the same locale
+  const { SIGIL_LOCALE, LC_ALL, LC_MESSAGES, LANG } = env;
+  asked = () => resolveLocale({ SIGIL_LOCALE, LC_ALL, LC_MESSAGES, LANG }, explicit, fallback);
 
   // an app with no catalogs has nothing to resolve a locale *for*, which is
   // most apps -- so the common path never asks `Intl.getCanonicalLocales()`

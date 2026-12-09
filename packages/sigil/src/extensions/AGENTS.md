@@ -288,6 +288,14 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
 - **Not covered:** an extension whose `run()` calls its own copy's `main()` has nothing in
   flight there to put the host's locale back, so what it loads is the environment's. Nothing
   asks for it, and it is where a locale the host got from `main({ locale })` would not reach.
+  Nor is a nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
+  reach the extension's, which stays on what the nested call loaded until the next load. And
+  two unbuilt extensions that resolve one copy of the runtime that is not the host's share its
+  one catalog slot, so the later load wins for both until the next. Built extensions each carry
+  a copy and are neither.
+- **`asked` is the environment as `loadCatalog()` saw it**, four values copied, and not the live
+  object: a hook that changes `SIGIL_LOCALE` after the host's catalog was chosen must not hand
+  an extension a different locale from the one the host is speaking.
 - **Help, errors and plurals follow with no more mechanism.** Help asks a `desc` thunk
   when it is rendered, an error is translated where it is built, and a plural reads the
   same copy's `Intl.PluralRules`.
