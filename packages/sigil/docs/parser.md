@@ -353,7 +353,11 @@ separate program needs, and it is not an implicit `--`:
   options are still validated. A bare positional before the name is an
   unexpected argument, since the command declares no arguments.
 
-`state.passthrough` is set only when such a command was reached. A passthrough
+The name has to be typed with its parents: a passthrough command under a
+`default` command that argv reached without naming it (`mycli tool` for
+`mycli d tool`) is matched on a later pass, after the tokens were already read
+as the app's, and gets what that left. `state.passthrough` is set only when such
+a command was reached. A passthrough
 command that is the `default` of its parent was never named, so nothing follows
 its name: it is `[]`, and everything argv holds is read by the app as usual.
 

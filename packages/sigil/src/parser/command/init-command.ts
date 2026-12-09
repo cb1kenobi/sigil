@@ -296,6 +296,16 @@ export async function initCommand(
       );
     }
     argDecls = parsed.args;
+
+    // the `args` half of the refusal above, for the spelling it cannot see: an
+    // argument written into the name, `'tool <file>'`, is read from the name
+    if (decl.passthrough === true) {
+      throw diagnostic(
+        Error,
+        'SIGIL_CONTRADICTORY_DECLARATION',
+        `Cannot combine "passthrough" with inline arguments in the "${escapeControls(decl.name)}" command: a passthrough command is handed the rest of argv untouched, so nothing in it is read as an argument`
+      );
+    }
   }
 
   if (argDecls !== undefined) {

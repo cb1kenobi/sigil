@@ -417,7 +417,10 @@ export async function completionSpec(target: CompletionTarget): Promise<Completi
       // takes the root's choices and `sh serve --mode fast` takes serve's,
       // over the same two declarations -- so the default is the last resort
       // here and the nearest once its name has been typed
-      options: optionsOf(fallback ? [...chain, fallback] : chain),
+      //
+      // none for a command that claims the rest of argv: the parser reads nothing
+      // after its name, so an option offered there is one it would not read
+      options: cmd.passthrough === true ? [] : optionsOf(fallback ? [...chain, fallback] : chain),
       path,
       subcommands,
     });

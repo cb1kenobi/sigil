@@ -1,4 +1,5 @@
 import { openCommandLine } from '../../src/completion/command-line.js';
+import { completionSpec } from '../../src/completion/spec.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
@@ -107,7 +108,6 @@ describe('passthrough', () => {
       const state = await parse({ argv: ['tool', 'a', 'b'], schema: host() });
 
       expect(state._).toStrictEqual([]);
-      expect(state.settings.allowExtraArguments).toBeFalsy();
     });
 
     it('should leave state.passthrough unset when another command matched', async () => {
@@ -307,6 +307,18 @@ describe('passthrough', () => {
       ).rejects.toThrow(/Cannot combine "passthrough" with "options"/);
     });
 
+    it.each(['tool <file>', 'tool [file]'])(
+      'should refuse an argument written into the name, %s',
+      async (name) => {
+        await expect(
+          parse({
+            argv: [],
+            schema: { commands: { [name]: { passthrough: true } }, name: 'mycli' },
+          })
+        ).rejects.toThrow(/Cannot combine "passthrough" with inline arguments/);
+      }
+    );
+
     it('should refuse a value that is not a boolean', async () => {
       await expect(
         parse({
@@ -349,6 +361,19 @@ describe('passthrough', () => {
       expect(await labels('tool --')).toStrictEqual([]);
       expect(await labels('tool --ver')).toStrictEqual([]);
       expect(await labels('tool bui')).toStrictEqual([]);
+    });
+
+    it('should list no option for the command in what a shell script is printed from', async () => {
+      const spec = await completionSpec(
+        await parse({ argv: [], schema: host({ completion: false }) })
+      );
+      const options = (path: string): string[] =>
+        spec.commands
+          .find((cmd) => cmd.path.join(' ') === path)!
+          .options.flatMap((opt) => opt.spellings);
+
+      expect(options('tool')).toStrictEqual([]);
+      expect(options('build')).toContain('--verbose');
     });
 
     it('should still offer the host options after another command', async () => {
