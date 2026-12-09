@@ -46,10 +46,13 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   2. An `https://` URL. `http://` is refused, because what verifies a download
      is read over the same channel as the download.
   3. A name ending in `.tgz` that has no scheme -- a file.
-  4. Anything with a scheme left (`git+https://`, `github:u/r`, `ssh://`) is
-     refused as a git source, which is a follow-up (SIG-996). `npm:` is not a
-     git source and is read below (SIG-1006).
-  5. Otherwise an npm name, with an optional `@version`, tag or range. `~user`
+  4. A git source (SIG-996, below): `github:u/r`, `git+https://`, `git+ssh://`,
+     `git+file://`, `git://` and `git@host:path`, each with an optional `#ref`. Any
+     other scheme (`ssh://`, `ftp://`) is refused, naming what is read. `npm:` is
+     not a scheme in that sense and is read below (SIG-1006).
+  5. A bare `owner/repo`, which is GitHub as npm reads it, after the `.tgz` rule so
+     `a/b.tgz` is still a file.
+  6. Otherwise an npm name, with an optional `@version`, tag or range. `~user`
      is refused first (SIG-1006, below).
 
   Bare `foo` is therefore always an npm name and never a relative directory:
@@ -143,7 +146,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `dependencies` are not already inside it (`node_modules/<name>/package.json`)
   is refused with a message saying why; a built extension has none, since
   `sigil build` bundles them in. Install scripts are never run, because nothing
-  is. Git sources (SIG-996) and dependencies (SIG-997) are follow-ups. A **link**
+  is. Dependencies (SIG-997) are a follow-up; git sources (SIG-996) are below. A **link**
   is not checked: it is used where it is, and a workspace package's dependencies
   legitimately live in a parent's `node_modules`.
 
@@ -358,3 +361,107 @@ now either read as npm reads it or refused with a message that says why.
   guaranteed "No version matches" after a network round trip. An alias is not
   supported because the mount is the package's own name; `--name` is the way to
   another, and the message says so.
+
+### A git source: a tarball from GitHub, or an archive from `git` (SIG-996)
+
+`github:owner/repo[#ref]`, a bare `owner/repo[#ref]`, `git+https://`, `git+ssh://`,
+`git+file://`, `git://` and the scp form `git@host:owner/repo.git`, each with an
+optional `#ref`. Both halves end as the bytes of a tar archive and the full commit
+they are of, and go through the pipeline every other source does -- the tar reader,
+the manifest checks, the store -- so nothing about a clone is special once it is
+fetched. `git.ts` is the fetch, `source.ts` the reading.
+
+- **Bare `owner/repo` is GitHub, as npm reads it, and the order is what makes that
+  safe.** It is tried after the path rules and after the `.tgz` rule, and before the
+  npm name: a relative `a/b.tgz` is still a file, `./a/b` still a path, and a scoped
+  `@acme/ext` cannot be one because an owner cannot start with an `@`. Nothing is
+  ambiguous that was not already refused -- `a/b` was "not an npm package name" --
+  so no directory that used to install now installs from GitHub. What it costs is a
+  typo: `extensions/thing` meant as a directory asks GitHub for it, so the 404
+  says "A directory is written ./extensions/thing", and only for the bare spelling.
+- **`name@github:u/r` is still refused, and its message says what to write.** The
+  mount comes from the package's own name, and a source written after a name would
+  be a second place to say it. The scp form is told apart from it by its user being
+  `git` or its host having a dot and a letter in it, which is every real host and
+  no `name@spec`. SIG-1006's message now names `github:user/repo` as the way.
+- **GitHub: two requests, the second by the commit the first named.** The commits
+  endpoint with `Accept: application/vnd.github.sha` turns a branch, a tag, a short
+  hash or `HEAD` into one full hash, and the tarball is asked for **by that hash**,
+  so the record's version is the commit of the bytes it holds and a push between
+  the two cannot split them. The cheaper way is the tarball's own pax global
+  header, which carries the commit (`git get-tar-commit-id` reads it) and is one
+  request fewer; it rests on how GitHub builds an archive and this rests on a
+  documented API, and the tar reader skips a global header on purpose. The cost is
+  two of an unauthenticated 60 an hour. No token is sent: credentials are the
+  follow-up SIG-1004 and SIG-1005 name, and a **private** repository goes over
+  `git+https://` or `git+ssh://`, which is what the 404 and the rate-limit
+  message say.
+- **Everything else is `git init`, `git fetch --depth=1` and `git archive`, not
+  `git clone`.** `git` is found by `which()`, and no `git` is a `CLIError` that
+  says GitHub does not need it. Nothing is checked out, so nothing a repository
+  holds is ever written as a file, a link or a filter's output, and the tree
+  comes out as a tar that the tar reader refuses the usual things of: a symbolic
+  link, a `..`, a name Windows will not write. `export-ignore` is honoured, as
+  GitHub's own tarball does. A ref is passed to `fetch` as a refspec, so a branch,
+  a tag and a full commit hash work and a **short hash cannot** (the server is not
+  asked to expand one, and the message says so).
+- **What `git` is run with.** The address and the ref follow a `--`. The ref
+  is held to a branch-or-tag spelling before anything runs: components of letters,
+  digits and `._+-`, none starting with `.` or `-`, no `..`, `.lock` or trailing `.`,
+  and no `:`, `^`, `~`, `@{` or space -- narrower than git, so nothing that could be
+  an option or a revision expression gets through, and `#semver:^1` is refused by
+  name. An ssh address is refused if its host or user starts with `-` or
+  contains a `%`, which `ssh` would read as an option. `-c protocol.allow=never`
+  and the one transport the address named are set, so a redirect cannot move the
+  fetch to another. `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+  `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`,
+  `GIT_NAMESPACE` and `GIT_PREFIX` are removed from the environment, since a
+  program run from a git hook inherits them and `git init` would initialize that
+  repository instead. `git` runs with no shell, a 180-second deadline, and its
+  stdin ignored.
+- **It never asks.** `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`, and
+  `GIT_SSH_COMMAND` is `ssh -o BatchMode=yes` unless the caller set `GIT_SSH_COMMAND` or
+  `GIT_SSH`, which are left alone: a wrapper may not take `-o`, and it is the
+  caller's chosen transport. A credential helper or an ssh agent that is already
+  set up still answers, which is what a private repository needs and the one
+  thing a GitHub tarball cannot do. `GIT_ASKPASS` is not cleared: a program that
+  graphically asks is the user's own configuration, and clearing it would break the
+  caller who set it for this.
+- **The version is the full commit, and the package's own is not kept.** The
+  record's `version` and its directory are the 40 (or 64) hex digits, which is
+  what ticket SIG-996 asked for and what makes the same commit the same install.
+  `list` shows all of it. What is typed after the `#` is the record's
+  `source.ref`, so the record says both what was asked for and what it was. A
+  reinstall of the same commit is `<sha>.1`, as for any version.
+- **`--integrity` is refused for a git source.** A digest of an archive that `git`
+  or GitHub built says nothing about the commit, and the same commit is not the
+  same bytes across git versions. The pin is a full commit hash after the `#`, and
+  the message says so. There is no `(unverified)` and no stderr warning for it
+  either: a ref that is a branch is a moving target on purpose, and one that is a
+  hash is pinned.
+- **Credentials follow SIG-1004's rule, and one thing differs.** `git+https://` and
+  `git://` refuse userinfo with `hasCredentials()`, and a query is used and shown as
+  `?…`. An ssh address's **user** is kept, because `git@` is how every host is
+  reached and `…@` over it would hide which one -- that is `redactGitUrl()` in
+  `download.ts`, beside `redactUrl()` -- but a **password** in one is refused. What
+  `git` prints is scrubbed too: it quotes the address, and for a `file:` URL it
+  quotes the _path_, so the query is taken out of its output as text rather than
+  by matching the address, which a test found leaking before this was written.
+- **A repository that needs a build is refused, with a sentence that says why.**
+  A clone is unbuilt source, nothing in it is run, and there is no build step: a
+  package whose manifest names `./dist/extension.mjs` that the repository does not
+  commit fails `kindOf()`, and the refusal ends "This is a git source, installed as it
+  is committed: nothing in it is built or run, so the repository has to commit the
+  files the extension runs." (`UNBUILT`, said of that failure only.) A repository
+  whose `dependencies` are not in it is refused by the existing check until
+  SIG-997's dependency step replaces it, which is where a clone gets it without
+  calling it. Not decided here: whether `sigil build` should be told to commit
+  `dist/`.
+- **Tested with `fetch` stubbed and `git` for real.** `timedFetch()` is https
+  only, so a local HTTP server would have been a test of the stub rather than of
+  the fetch; the GitHub half stubs `fetch` as the npm tests do. The `git` half runs
+  the real thing against a repository made in the test's own directory and reached
+  as `git+file:///...`, gated on `git` being on the `PATH`, and the symbolic link
+  is written into the index with `update-index` so a platform that cannot make one
+  can still test refusing one. The environment, the `GIT_DIR` strip and the ssh
+  default are asserted on `gitEnvironment()` directly.

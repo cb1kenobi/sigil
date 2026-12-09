@@ -10458,6 +10458,8 @@ await installExtension('@acme/deploy', { dir }); // from npm, always verified
 await installExtension('@acme/deploy@^1', { dir }); // a version, a tag or a range
 await installExtension('./deploy-1.4.0.tgz', { dir }); // a file, as a path or a file: URL
 await installExtension('https://example.com/deploy.tgz', { dir, integrity: 'sha512-…' });
+await installExtension('github:acme/deploy#v1.4.0', { dir }); // a git repository: GitHub's tarball, no git needed
+await installExtension('git+ssh://git@git.example.com/acme/deploy.git', { dir }); // fetched with git
 await linkExtension('./my-extension', { dir }); // a directory, used where it is
 await uninstallExtension('deploy', { dir });
 
@@ -10476,11 +10478,23 @@ await main({
 package is. A source is tried in this order: a drive letter or UNC path, then a
 path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
-`https://` URL, downloaded and extracted, redirects followed; and anything else
+`https://` URL, downloaded and extracted, redirects followed; a git repository
+(`github:owner/repo`, a bare `owner/repo`, `git+https://`, `git+ssh://`, `git://`,
+`git@host:owner/repo.git`, each with an optional `#ref`); and anything else
 is an npm package name with an optional `@version`, tag or range, which may
 begin `npm:`. A bare `foo` is an npm name and never a relative directory --
-`./foo` is how one is named. Plain `http://`, git sources and an alias
+`./foo` is how one is named, and a bare `owner/repo` is GitHub, so a
+directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused.
+
+**From git.** `github:` is GitHub's tarball and needs no `git`; every other address
+is fetched with `git`, which has to be on the `PATH`, and is never allowed to ask a
+question. The record's `version` is the full commit and its `source` is
+`{ type: 'git', url, ref? }`. A repository is installed **as committed**: nothing in
+it is built or run, so it has to commit the files the extension runs. A URL with
+credentials in it is refused, `integrity` is refused (pin a full commit hash after
+the `#`), and a private repository is installed over `git+https://` or
+`git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is
