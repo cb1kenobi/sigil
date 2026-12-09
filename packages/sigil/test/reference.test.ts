@@ -4,7 +4,6 @@ import { initCommand } from '../src/parser/command/init-command.js';
 import { parse } from '../src/parser/parse.js';
 import {
   commandSurface,
-  optionChain,
   type CommandSurface,
   type SurfaceCommand,
 } from '../src/reference/index.js';
@@ -383,9 +382,10 @@ describe('the command surface', () => {
   });
 
   describe('a command', () => {
-    it('should record whether it claims the rest of argv, and offer it no inherited option', async () => {
+    it('should record whether it claims the rest of argv', async () => {
       // SIG-1031: a surface that did not know could not say that `mycli tool --far` is
-      // the tool's and not the root's, and a snapshot could not see the flag flip
+      // the tool's and not the root's, and a snapshot could not see the flag flip. The
+      // options are still recorded where they were declared
       const it = await surface({
         commands: { plain: { run() {} }, tool: { passthrough: true, run() {} } },
         options: { '--far': { type: 'bool' } },
@@ -394,11 +394,7 @@ describe('the command surface', () => {
       expect(at(it, 'tool').passthrough).toBe(true);
       expect(at(it, 'plain').passthrough).toBe(false);
       expect(at(it, '').passthrough).toBe(false);
-      expect(optionChain(it, at(it, 'tool')).map((cmd) => cmd.path)).toStrictEqual([['tool']]);
-      expect(optionChain(it, at(it, 'plain')).map((cmd) => cmd.path)).toStrictEqual([
-        [],
-        ['plain'],
-      ]);
+      expect(at(it, '').options).toHaveLength(1);
     });
 
     it('should record every token that reaches it, the name first', async () => {

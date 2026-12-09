@@ -497,8 +497,8 @@ the entry it belongs to.
   line, which are exactly what the parser would not read. `helpView()` drops the
   inherited block for such a command, which also takes `[options]` off the usage
   line, since that is asked of what is listed. `completionSpec()` and the live
-  completion walk already made the same call. The markdown reference, `inputSchemas()` and the surface snapshot
-  follow the same rule (SIG-1031), through `optionChain()` -- see "A markdown command
+  completion walk already made the same call. The markdown reference follows it, and the surface snapshot records the
+  flag (SIG-1031); `inputSchemas()` deliberately does not -- see "A markdown command
   reference, and a surface snapshot" in `packages/cli/AGENTS.md`. The command's own sections and any a
   `help` hook contributes are still printed: a passthrough command declares no
   option of its own (that is refused), and a hook is the command's own words about

@@ -8534,30 +8534,36 @@ two packages is one definition in the package both depend on.
   enumerates them, and the tests that wanted only the app's own commands gained
   `schema: false` beside their `completion: false`, which is the existing shape.
 
-- **A command that claims the rest of argv is offered no inherited option, by one function
-  (SIG-1031).** `passthrough: true` hands every token after the name over untouched
-  (SIG-991), so an option of a command above it cannot be given there; help dropped its
-  inherited block for that reason (SIG-1003) and the other three readers of the tree went on
-  offering them -- the page printed `mycli tool [options]` and "every option `mycli`
-  declares resolves here too", `inputSchemas()` (so an MCP tool) listed the host's options
-  as arguments the command would never receive, and the snapshot did not see the flag flip.
-  **`optionChain()`, exported from `@ttylabs/sigil/reference`, is the one answer to "whose
-  options apply here"**: the root, every ancestor and the command, outermost first, or the
-  command alone when it has `passthrough`. The JSON Schema and the markdown both ask it where
-  each had its own copy of the walk (`chainOf()`, and a filter in `page()`), so the
-  rule is written once. A passthrough command's **own** options are still listed, though
-  `initCommand()` refuses a declaration that has any, so there are none to show today.
-  `SurfaceCommand.passthrough` is a boolean on every command, like `default` and
-  `runnable`. **The snapshot writes `passthrough: true` only where it is true**, unlike
-  those two: a key on every command would fail every committed snapshot of every app once, on
-  upgrade, for a fact none of them has, while flipping the flag still adds or removes a key and
-  fails `--check`. The toolchain's own `command-surface.json` has no passthrough command and
-  did not change. The `@ttylabs/mcp` server reads `inputSchemas()` and needed no change. A
-  `default` command that claims argv is treated as help treats it: no inherited option.
-  Covered by `should offer no inherited option under a command that claims the rest of argv`
-  in `reference.test.ts` and `reference-json-schema.test.ts`, and the surface and snapshot
-  tests beside them; sabotaged by making `optionChain()` ignore the flag and by dropping the
-  snapshot key.
+- **The page says an ancestor's option is read only before a passthrough command's name, and the
+  JSON Schema keeps it (SIG-1031).** `passthrough: true` hands every token after the name over
+  untouched (SIG-991), so an option of a command above it cannot be given **there**; help dropped
+  its inherited block for that reason (SIG-1003), and the markdown page went on printing
+  `mycli tool [options]` and "every option `mycli` declares resolves here too". It does neither
+  now: the usage line has no `[options]` (for the inherited ones; an own option would still count,
+  though `initCommand()` refuses one), the page says "Everything after `mycli tool` is passed to it
+  untouched", and where an ancestor declares options, "Every option `mycli` declares is read only
+  before the command name" -- true rather than silent, since a required host option is still
+  validated and has to be typed first.
+
+  **`inputSchemas()` is deliberately not changed, and the ticket was wrong to ask for it.** "After
+  the name" is a fact about argv position, and a schema is keyed by destination and delivered by an
+  MCP call as `main()`'s `input`, not as tokens. Measured: `main({ argv: ['tool'], input: { token: 'x' } })`
+  reaches a passthrough command with `argv.token` set, and `input: {}` throws `Missing required
+  options: --token` when the root declares `--token <t>`. Dropping the inherited options from the
+  schema made it refuse the one argument that makes the call work, which breaks its own promise that
+  whatever it accepts the parser accepts. `@ttylabs/mcp` therefore needed no change. Found by review.
+
+  `SurfaceCommand.passthrough` is a boolean on every command, like `default` and `runnable`.
+  **The snapshot writes `passthrough: true` only where it is true**, unlike those two: a key on
+  every command would fail every committed snapshot of every app once, on upgrade, for a fact none
+  of them has, while flipping the flag still adds or removes a key and fails `--check`. The
+  toolchain's own `command-surface.json` has no passthrough command and did not change. A
+  `default` passthrough command is read as help reads it: the page drops the inherited sentence,
+  although a bare `mycli ns --url u` does reach it -- the same limit SIG-991 records for its empty
+  argv. Covered by `should not say an inherited option resolves under a command that claims the rest
+  of argv` and the snapshot test in `reference.test.ts`, `should keep an ancestor's options under a
+  command that claims the rest of argv` in `reference-json-schema.test.ts`, and the surface test;
+  sabotaged by dropping each half of the page rule and the snapshot key.
 
 > Moved: _What the sabotage pass found, and the litter it left twice_, _What review round 1 found, and the two it was right about by the wrong reason_, _What review round 2 found, pointed at round 1's fixes and round 1's skipped list_, _What review round 3 found, pointed at round 2's fixes and round 2's skipped list_, _What review round 4 found, and the pattern across four of them_, _What CI found that four review rounds and five sabotage passes did not_, _What the PR review round found: the one string never cleaned_ — see [docs/history/a-markdown-command-reference-and-a-surface-snapshot.md](../../docs/history/a-markdown-command-reference-and-a-surface-snapshot.md).
 

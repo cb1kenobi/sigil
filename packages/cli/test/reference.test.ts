@@ -824,13 +824,13 @@ describe('the markdown reference', () => {
     );
   });
 
-  it('should offer no inherited option under a command that claims the rest of argv', async () => {
+  it('should not say an inherited option resolves under a command that claims the rest of argv', async () => {
     // everything after its name is its own (SIG-991) and the host reads none of it, so
     // `mycli tool --far` is not the root's option; help says so (SIG-1003) and the
-    // page said the opposite, on the usage line and in the sentence below it
+    // page said the opposite, on the usage line and in the sentence below it. The
+    // option is still the app's before the name, so the page says that instead
     const it = await surface({
       commands: {
-        db: { commands: { migrate: { run() {} } }, options: { '--conn [url]': {} } },
         plain: { run() {} },
         tool: { desc: 'Runs the tool.', passthrough: true, run() {} },
       },
@@ -839,12 +839,24 @@ describe('the markdown reference', () => {
     const pages = referencePages(it);
     const body = pageFor(pages, 'tool.md');
 
-    expect(body).toContain('mycli tool');
     expect(body).not.toContain('[options]');
     expect(body).not.toContain('resolves here too');
+    expect(body).toContain('Everything after `mycli tool` is passed to it untouched.');
+    expect(body).toContain(
+      'Every option [`mycli`](index.md) declares is read only before the command name.'
+    );
     // and a sibling that does not claim argv still takes the root's option
     expect(pageFor(pages, 'plain.md')).toContain('mycli plain [options]');
     expect(pageFor(pages, 'plain.md')).toContain('resolves here too');
+    expect(pageFor(pages, 'plain.md')).not.toContain('passed to it untouched');
+
+    // with nothing to inherit, only the first sentence
+    const bare = pageFor(
+      referencePages(await surface({ commands: { tool: { passthrough: true, run() {} } } })),
+      'tool.md'
+    );
+    expect(bare).toContain('passed to it untouched');
+    expect(bare).not.toContain('before the command name');
   });
 
   it('should say on the page which command a bare invocation runs', async () => {

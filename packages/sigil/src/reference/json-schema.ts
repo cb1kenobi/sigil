@@ -52,7 +52,6 @@
 
 import { escapeUnsafeJson } from '../util/escape-controls.js';
 import { checkValue, DATE_PATTERN } from '../util/transform.js';
-import { optionChain } from './surface.js';
 import type { CommandSurface, SurfaceArgument, SurfaceCommand, SurfaceOption } from './surface.js';
 
 /** The dialect every schema here is written in. */
@@ -398,11 +397,30 @@ function argumentProperty(arg: SurfaceArgument): Property {
 }
 
 /**
+ * The commands whose options reach a command: the root, every ancestor, and the
+ * command itself, outermost first.
+ *
+ * Read off the surface by path, which is unique: the walk that wrote it skips a
+ * command it has already visited.
+ *
+ * @param surface - The surface.
+ * @param command - The command.
+ * @returns The chain.
+ */
+function chainOf(surface: CommandSurface, command: SurfaceCommand): SurfaceCommand[] {
+  const above = surface.commands.filter(
+    (it) =>
+      it.path.length < command.path.length &&
+      it.path.every((segment, i) => segment === command.path[i])
+  );
+  return [...above.sort((a, b) => a.path.length - b.path.length), command];
+}
+
+/**
  * A command's input as a JSON Schema object.
  *
  * One property per `argv` destination: every option of the command **and of
- * each command above it**, because options resolve across the whole chain (none of them
- * under a command that claims the rest of argv, SIG-1031), and
+ * each command above it**, because options resolve across the whole chain, and
  * the command's own positional arguments -- an ancestor's are never read once a
  * subcommand is dispatched. A nearer declaration of a destination replaces an
  * outer one, as it does in the parse, and an argument replaces an option of the
@@ -424,7 +442,7 @@ export function inputSchema(
 ): JsonSchema {
   const properties = new Map<string, Property>();
 
-  for (const cmd of optionChain(surface, command)) {
+  for (const cmd of chainOf(surface, command)) {
     // grouped per command, in declaration order, so a twin pairs with the twin
     // declared beside it and never with a namesake further up the chain
     const groups = new Map<string, SurfaceOption[]>();

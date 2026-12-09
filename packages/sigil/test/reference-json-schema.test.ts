@@ -1,3 +1,4 @@
+import { parse } from '../src/parser/parse.js';
 import {
   commandSurface,
   inputSchema,
@@ -358,21 +359,32 @@ describe('a command as JSON Schema', () => {
     });
   });
 
-  it('should offer no inherited option under a command that claims the rest of argv', async () => {
-    // SIG-1031: everything after its name is its own (SIG-991), so the host's options
-    // cannot be given there -- an MCP tool built from this schema would offer an agent
-    // an argument the command never receives
+  it("should keep an ancestor's options under a command that claims the rest of argv", async () => {
+    // SIG-1031, and the opposite of what the ticket first asked for. Nothing can follow
+    // the name, but a schema is keyed by destination and an MCP call delivers it as
+    // `input`, not as tokens -- so the host's options are still the command's to be
+    // given, and a required one is still validated (`main({ argv: ['tool'], input: {} })`
+    // throws `Missing required options`). Dropping them made the schema refuse the one
+    // argument that makes the call work
     const app: Schema = {
-      commands: {
-        db: { commands: { tool: { passthrough: true, run() {} } }, options: { '--url [u]': {} } },
-        plain: { run() {} },
-        tool: { passthrough: true, run() {} },
-      },
-      options: { '--config [file]': {} },
+      commands: { tool: { passthrough: true, run() {} } },
+      options: { '--config [file]': {}, '--token <t>': {} },
     };
-    expect(Object.keys((await schemaAt(app, 'tool')).properties ?? {})).toEqual([]);
-    expect(Object.keys((await schemaAt(app, 'db tool')).properties ?? {})).toEqual([]);
-    expect(Object.keys((await schemaAt(app, 'plain')).properties ?? {})).toEqual(['config']);
+    const schema = await schemaAt(app, 'tool');
+    expect(Object.keys(schema.properties ?? {})).toEqual(['config', 'token']);
+    expect(schema.required).toEqual(['token']);
+
+    // and the parser agrees: the schema's own arguments reach the command
+    const parsed = await parse({
+      argv: ['tool'],
+      input: { config: 'c', token: 't' },
+      schema: { name: 'mycli', ...app },
+    });
+    expect(parsed.argv).toMatchObject({ config: 'c', token: 't' });
+    expect(parsed.passthrough).toEqual([]);
+    await expect(
+      parse({ argv: ['tool'], input: {}, schema: { name: 'mycli', ...app } })
+    ).rejects.toThrow(/token/);
   });
 
   it('should leave out a hidden option unless asked', async () => {

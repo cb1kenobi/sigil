@@ -39,7 +39,6 @@ import { formatValue, listedSpellings } from '@ttylabs/sigil/help';
 import {
   type CommandSurface,
   descriptionLine,
-  optionChain,
   type SurfaceArgument,
   type SurfaceCommand,
   type SurfaceOption,
@@ -795,14 +794,14 @@ function page(
   // The first version read the root alone, so a nested page said `mycli db
   // migrate` on its usage line over a `--conn` the parse accepts. Root first,
   // which is the order help prints `Global options` in. Found by review
-  //
-  // asked of `optionChain()`, which is the JSON Schema's question too and answers
-  // none for a command that claims the rest of argv (SIG-1031): everything after
-  // its name is its own, so a page that said "every option `mycli` declares
-  // resolves here too" would promise what the parser will not read
-  const inherited = optionChain(surface, cmd).filter(
-    (it) => it !== cmd && it.options.some((opt) => !opt.hidden)
-  );
+  const inherited = surface.commands
+    .filter(
+      (it) =>
+        it.path.length < cmd.path.length &&
+        key(it.path) === key(cmd.path.slice(0, it.path.length)) &&
+        it.options.some((opt) => !opt.hidden)
+    )
+    .sort((a, b) => a.path.length - b.path.length);
   const options = cmd.options.filter((opt) => !opt.hidden);
   // `code()` rather than a hand-written pair of backticks, for the reason every
   // other code span here goes through it: a name holding one closes the span and
@@ -837,7 +836,9 @@ function page(
         program,
         cmd,
         children.length > 0,
-        options.length > 0 || inherited.length > 0,
+        // not an inherited option under a command that claims the rest of argv, which
+        // is the usage line help prints (SIG-1003): none can follow the name
+        options.length > 0 || (inherited.length > 0 && !cmd.passthrough),
         fallback !== undefined
       )
     )
@@ -958,12 +959,24 @@ function page(
   // inheritance is a fact about the parser, not about any one command -- and it
   // names **each** ancestor that declares one, because a reader looking for
   // `--conn` has to know which page to open
+  //
+  // a command that claims the rest of argv (SIG-1031) is the one exception: everything
+  // after its name is its own, so an ancestor's option does not "resolve here" -- it is
+  // read only before the name, and a page that said otherwise would promise what the
+  // parser will not read. It says what happens instead, since a required option of the
+  // app's is still validated and has to be typed first
+  if (cmd.passthrough) {
+    lines.push('', `Everything after ${code(title)} is passed to it untouched.`);
+  }
   if (inherited.length > 0) {
     const names = inherited.map((it) => linked([program, ...it.path].join(' '), it.path, link));
+    const declares = inherited.length === 1 ? 'declares' : 'declare';
 
     lines.push(
       '',
-      `Every option ${list(names)} ${inherited.length === 1 ? 'declares' : 'declare'} resolves here too.`
+      cmd.passthrough
+        ? `Every option ${list(names)} ${declares} is read only before the command name.`
+        : `Every option ${list(names)} ${declares} resolves here too.`
     );
   }
 

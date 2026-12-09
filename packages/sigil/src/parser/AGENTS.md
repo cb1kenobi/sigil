@@ -3783,9 +3783,10 @@ tests fail) and by honouring it outside its call (the singleton test fails).
   given after the name, so `helpView()` leaves out `Global options:` and `[options]` for
   such a command. See "Help" in `packages/sigil/src/help/AGENTS.md`. The build carries a
   placeholder's `passthrough` for the same reason (`packages/cli/AGENTS.md`, the entry
-  that begins "A placeholder's `passthrough` is baked"), and the markdown reference, `inputSchemas()`
-  and the surface snapshot follow it too (SIG-1031, "A command that claims the rest of argv is
-  offered no inherited option" in the same file).
+  that begins "A placeholder's `passthrough` is baked"), and the markdown reference and the surface
+  snapshot follow it too, while `inputSchemas()` keeps the host's options because an MCP call
+  delivers them as `input` (SIG-1031, "The page says an ancestor's option is read only before a
+  passthrough command's name" in `packages/cli/AGENTS.md`).
 
 Covered by `test/parser/passthrough.test.ts`; each rule sabotaged and restored: the
 entry typed `Extra` (the defaults throw, nearly every test fails), `flatMap(whole)`

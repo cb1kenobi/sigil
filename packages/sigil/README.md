@@ -10234,11 +10234,7 @@ one command's, and `inputSchemasJson(surface)` is the document as text, with
 every character `escapeControls()` would escape written as a `\u` escape so it is
 safe to print. A property is named after the `argv` destination, so what a
 caller sends and what `run()` reads are one vocabulary, and a command's schema
-holds the options of every command above it, since those resolve too -- except under a
-command with `passthrough: true`, whose tokens after its name are its own, so it is
-offered none of them. `optionChain(surface, command)` is that question as a function:
-the commands whose options apply at `command`, outermost first, which is what the
-schema and the markdown reference both ask.
+holds the options of every command above it, since those resolve too.
 
 It describes the **typed** form, which `checkValue()` judges: `int` is an
 `integer` within the safe range, `bool` and `yesno` are `boolean`, `date` is a
