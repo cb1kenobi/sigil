@@ -110,9 +110,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   by the next install **under that name**, on the precedent of `runtimes.ts`'s
   `sweep()`; a `.partial-*` directory an hour old is swept by any install, since
   Ctrl-C ends node without running a `finally`. Two installs of the **same**
-  mount at once are not locked: the last record wins and the other's directory is
-  swept by the next install. Recorded rather than fixed, because a lock file is
-  the shared state the layout exists to avoid.
+  mount at once take a lock first (SIG-1007, below).
 
 - **A name taken by the same package is an upgrade; by another is refused.**
   "A name already taken is refused, unless `--force`" is read as being about a
@@ -206,6 +204,63 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   not an oversight: `list` pads by `.length` because `width/` would put a
   Unicode table in the mount path's graph; the recorded URL is stored as given,
   userinfo included.
+
+### A lock per mount, held while its directory is changed (SIG-1007)
+
+`lock.ts`'s `withMountLock(dir, mount, run)` is what two installs, an upgrade, a
+link and an uninstall of **one** mount take turns through. It exists because the
+layout's promise -- that the record names a directory that is whole -- held for
+one install at a time and not for two: each moved its own version in, each wrote
+its record, and the sweep after the first write removed the directory the second
+record named. Measured by sabotage: five `installExtension()`s of one mount at
+once through `Promise.all`, with the lock removed, leave a record whose directory
+is gone.
+
+- **What it holds is the mount's own part, and not the download.** The lock is
+  taken after the tarball is verified, read and extracted into its `.partial-*`
+  directory and the manifest and mount name are known, and released after
+  `sweepMount()`. Fetching and extracting touch nothing shared and take minutes;
+  what is under the lock is `assertFree`, the move, the record and the sweep, which
+  is bounded -- so a waiter waits for a rename and a write, and not for somebody
+  else's network. (The ticket said "for the duration of an install"; this is that
+  read as the part of it that needs excluding. A decision to confirm.) The mount
+  name is not known any earlier than the extraction, so there is nothing to lock
+  before it.
+- **It is a file beside the mount, and not in it.** `<dir>/.lock-<mount>`, made
+  with an exclusive create and holding a token (`<pid>:<random>`). An uninstall
+  removes the mount's directory, so a lock inside it would be removed by its own
+  holder; the dot is what `listMounts()` and `installedExtensions()` already read
+  past, and no mount can start with one. It is the one shared file the store has,
+  and it is not an index: it holds no state and is gone when nobody is changing
+  that mount. A different mount's lock is a different file, so installs of
+  different extensions still never wait for each other.
+- **Stale by age, taken over inside the wait.** A lock older than 30 s is taken for
+  a dead process's and removed; a caller waits up to 45 s, so a lock that was left
+  behind is always one a waiter takes over rather than gives up on. That is
+  `repl-history.ts`'s ordering and its token rule, and not its mechanism: that
+  one is synchronous and hard-links a staged file, and this is asynchronous, where
+  a wait is a `setTimeout` and not a block. The age is the lock file's `mtime`,
+  which is never renewed, so it rests on what is under the lock finishing in far
+  less than 30 s; `sweepMount()` is the longest part and retries for under a
+  second per entry. Nobody deletes a lock without reading its token back first,
+  both when taking one over and when releasing: a holder that was taken over
+  leaves the new holder's lock alone. A window of a few microseconds remains
+  between that read and the unlink, in which two waiters both finding one lock
+  stale could remove a lock the first of them had just made; it needs a lock that
+  stood 30 s and two waiters in the same instant, and the result is two installs
+  that were already serialized only by age running together, which is what the
+  store was before this.
+- **Windows.** `EEXIST`, `EPERM`, `EBUSY` and `EACCES` are all "held": the last
+  three are what a lock that is mid-delete answers, and the deadline ends them.
+  Anything else is thrown, since it is not an answer about the lock.
+- **A timeout is a `CLIError` that names the file**, because the one way to be
+  stuck is a lock a crash left that is not yet 30 s old, and the fix is to wait
+  or remove it. `withMountLock()` takes its timings as a fourth argument so that
+  a test is not a 45-second one.
+- **An uninstall asks twice.** Whether the record is there is asked before the
+  lock, which needs the directory to exist and would otherwise be made for a
+  mount nothing is installed under, and again inside it, because the answer may
+  have changed while it waited.
 
 ### The download kernel, shared with `sigil package`
 
