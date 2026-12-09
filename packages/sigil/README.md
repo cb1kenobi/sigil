@@ -67,6 +67,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Building a full-screen app](docs/full-screen-apps.md) — the whole terminal, in JSX and in the `ui` tag
 - [Telemetry](docs/telemetry.md) — usage data from `afterRun` and `beforeError`, asked for first and sent without waiting
 - [Making a CLI agent-friendly](docs/agent-friendly.md) — input schemas, annotations, prompts that never wait, skills, MCP
+- [Extensions](docs/extensions.md) — mounting a sigil app, a Node program or a binary as a command, and writing, building and debugging one
 - [Letting users install extensions](docs/installing-extensions.md) — `extensionsCommand()`, and what an install checks
 - [The root entry](#the-root-entry) — `main()`, `command()`, `options()`, errors
 - [Declaring options](#declaring-options)
@@ -838,7 +839,19 @@ goes on; `help`, `completion` and `schema` are never mounted. A skipped one,
 and one whose manifest cannot be read, is logged under `DEBUG=sigil:extensions`
 and listed by `skippedExtensions(state)`. An extension that is broken **and
 named in argv** fails that run with an `ExtensionError`, a message for the
-person running it, and not before.
+person running it, and not before. A skipped one named where an `Unexpected
+argument` would have been says why instead -- `The "deploy" extension cannot be
+used: ...`, exit `1` -- and the [guide](docs/extensions.md#naming-one-that-is-not-there)
+has what that covers and what it does not.
+
+A relative path is resolved **when the app runs**, against `baseDir` when the
+schema sets one and the working directory when it does not. A build bakes
+`commands` in and copies no extension, and `import.meta.dirname` is `dist/chunks/`
+in a built app, so a path relative to it that works from source does not work
+built: work the path out in the app, or use `installedExtensions()`.
+
+The [Extensions guide](docs/extensions.md) covers all of this, and writing an
+extension of your own.
 
 `installedExtensions(dir)` reads what an installer wrote, one record per
 extension at `<dir>/<mount>/extension.json`, and answers with the same object,

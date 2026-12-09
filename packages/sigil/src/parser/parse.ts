@@ -1,5 +1,6 @@
 import debug from '../debug/index.js';
 import { attachState, fireBeforeError } from '../error-hooks.js';
+import { unusableExtension } from '../extensions/manifest.js';
 import { outputFormats } from '../format.js';
 import { __, inEnglish } from '../i18n/index.js';
 import {
@@ -1415,6 +1416,38 @@ function parseUnknownOptions(state: ParseState): void {
 }
 
 /**
+ * The contexts a token that matched no command could have named an extension in.
+ *
+ * The innermost, where commands resolve -- and, when argv never named it, the one above
+ * it, since a default command is dispatched without a token and the name would have
+ * matched in its parent. An argument of the innermost context takes the token and the
+ * innermost context's own skips are then not asked, as a positional of a command beats a
+ * word it has no command for; a parent's are, since the argument of a default command
+ * taking the name of an extension is the command silently doing the wrong thing.
+ *
+ * @param state - The parse state.
+ * @param taken - Whether an argument of the innermost context takes the token.
+ * @returns The contexts to ask, in order.
+ */
+function namingContexts(state: ParseState, taken: boolean): InternalCommand[] {
+  const chain: InternalCommand[] = [];
+
+  for (const [i, ctx] of state.contexts.entries()) {
+    chain.push(ctx);
+    // a context argv named is where its own token resolved, and nothing above it is a
+    // place this one could have meant
+    if (
+      i === state.contexts.length - 1 ||
+      state.$.some((it) => it.type === 'Command' && it.cmd === ctx)
+    ) {
+      break;
+    }
+  }
+
+  return taken ? chain.slice(1) : chain;
+}
+
+/**
  * Populates the resulting parsed argument values from all unknown and extra
  * arguments while setting defaults, resolving environment variables, and
  * transforming values.
@@ -1449,6 +1482,18 @@ export async function processArgs(state: ParseState): Promise<void> {
       // one had each already been given back. A copy, because coercion below
       // writes into it and `state.$` is what argv said
       inputs = [...whole(parsed)];
+
+      // the name of an extension the tree was built without is not a mistyped command: the
+      // person typed what the app declared, and the reason it is not there is what they need,
+      // which a usage error about the word would hide. Asked before the argument, for a
+      // default command that nobody named: the name would have matched in its parent, and
+      // an argument taking it instead is the command silently doing the wrong thing
+      if (!state.settings?.allowUnexpectedArguments) {
+        const unusable = unusableExtension(inputs[0], namingContexts(state, arg !== undefined));
+        if (unusable !== undefined) {
+          throw unusable;
+        }
+      }
 
       if (!state.settings?.allowUnexpectedArguments && !arg) {
         throw new UsageError(

@@ -467,6 +467,8 @@ here with this version's number filled in.
 - [`sigil/components`](../README.md#sigilcomponents): spinners, progress bars,
   tables and prompts.
 - [Config files](../README.md#config-files): layered config with a schema.
+- [Extensions](extensions.md): mount another program as one of the app's own
+  commands, and make the app mountable.
 - [`sigil/updates`](../README.md#sigilupdates): tell users when a newer version
   is published.
 - [Shell completion](../README.md#shell-completion) and

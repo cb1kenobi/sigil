@@ -293,3 +293,97 @@ handed `state.passthrough`.
   out: it is a guess about a file, and the way out is a `.js` or `.mjs` bin.
 - **A spawn that fails is a `CLIError` naming the extension.** `ENOENT` and
   `EACCES` arrive as an `error` event, and the message carries the system's own.
+
+### Naming an extension that is not there (SIG-1014)
+
+A skipped extension is left out of the tree, so argv that names it reached `processArgs()`
+as a token with no command and no argument to take it: `Unexpected argument "missing"`,
+a `UsageError`, exit `2`. The name was in the person's own configuration and they typed it
+right, and the reason the mount recorded was in `cmd[Internal].skippedExtensions` and said
+nowhere.
+
+- **Asked where `Unexpected argument` is thrown, of the contexts the name could have
+  matched in.** `unusableExtension()` in `manifest.ts`, called by `processArgs()` just
+  before the `UsageError`, and by `resolveCommandPath()` for `help <name>` -- one function,
+  so `missing --help` and `help missing` cannot come to say different things. Commands
+  resolve against the innermost context, so one a subcommand declared is not a word at the
+  root, and `sub missing` is the message while `missing` is still `Unexpected argument`.
+  **Except above a default command nobody typed**: it is dispatched without a token, so the
+  name would have matched in its parent and the parent's skips are asked too
+  (`namingContexts()`: the chain up to the first context argv named, or the root). The
+  default command's own argument is **not** a reason to take the word: `missing` becoming
+  the argument of `build` is the command silently doing the wrong thing, which is the case
+  the check exists for. A positional of the context that declared the skip still takes the
+  token -- the root's `[who]` with a skipped `missing` is `who: 'missing'` -- since there
+  is no reading in which that context both has the extension and was asked for a value.
+  `skippedExtensions(state)` is deliberately **not** the question: it reads the whole chain,
+  which is what `extensions list` wants and the wrong scope for "what would have matched
+  here". `allowUnexpectedArguments` still asks for no error.
+- **A declared alias is the extension.** The skip record carries `alias` (only when the
+  declaration gave one; `normalizeDeclaration()` has already refused one that is not a list
+  of strings), so `host m` for `{ alias: ['m'] }` is named as `host missing` is.
+- **What it does not cover, and the guide says so once.** A later token that is one of the
+  app's commands moves the context there (`missing build` runs `build` with `missing` as its
+  word), the `missing:x` topic form is not looked up, and an argument takes a word first.
+  Those are the ordinary rules of where a word goes, and a check that overrode them would be
+  guessing at intent.
+- **Measured (SIG-1014):** the root entry is 30,573 B over 23 modules before and after. The
+  parse chunk is 91,396 B before and 91,642 B after (+246 B, the same 34 modules and the same
+  node builtins): `manifest.ts` was already on its graph through `init-command.ts`, so the
+  import adds a function and nothing else. No lighter home was needed.
+- **An `ExtensionError`, exit `1`, code `extension-unusable` -- not a `UsageError`.**
+  The line "Three kinds of failure" draws is whose input is wrong. Here argv is not: the
+  token is a name the app declared, spelled as declared, and what failed is the program
+  behind it, which is the installation's to repair. A `UsageError` would also tell a
+  script reading `code` that the invocation was malformed and exit `2`, which a retry
+  with different arguments cannot fix. It is the class every other failure of an
+  extension that argv named already is (`could not be loaded`, `could not be started`), so
+  one name has one answer whichever way the extension was found to be unusable. It is
+  **not** offered a "Did you mean": the name is right.
+- **The message is `The "<name>" extension cannot be used: <reason>`**, the reason being
+  the mount's, so `extensions list` and this say one thing. Both halves go through
+  `escapeControls()`: the name is a key the app wrote but the reason carries a path, and a
+  path is whatever the file system holds. English and not `__`, with every other message
+  in this directory ("The extension's strings stay English in v1").
+- **Pinned by** `test/extensions/missing.test.ts`, which also holds the two in-process
+  cases that were unasserted: a program removed between the mount and the spawn (`ENOENT`
+  is an `ExtensionError` naming it) and a module removed between the mount and the load.
+  Sabotaged by taking the call out of `processArgs()` (six cases fail), by asking only the
+  innermost context (the two default-command cases), by taking the alias match or the `help`
+  call out (one case each) and by taking the two `escapeControls()` calls out of
+  `unusableExtension()` (the case that hands it a record with control characters in both
+  halves -- nothing the mount records reaches it raw, because the mount escapes what it
+  writes, so only a record from elsewhere can).
+
+### A native binary is tested through a host, in a process of its own (SIG-1014)
+
+`process.execPath` is a real native executable on every platform and `echo` is not one on
+Windows, so a test of "a native binary, spawned" mounts the interpreter that is running it.
+`packages/cli/test/extensions.test.ts` does it through `fixtures/native-host.mjs` and
+asserts the kind (`inspectExtension()`), every argument arriving as typed -- `--help`, a
+host flag, `$HOME`, `*`, a space, an empty string and a `--` among them, after node's own
+`--` that ends **its** options -- the stdout, and the exit code. The child inherits the
+terminal, so its stdout is only readable from outside the host's process.
+
+### The guide is replayed, and a JSON file is named on its fence
+
+`docs/extensions.md` is in `GUIDES` (`packages/cli/test/guides.ts`), so every `my-cli`
+command it shows is run against the files it shows. Its extensions are written by the
+page: a `js` block with a `// <path>` heading, and a **`json` block with
+`title="<path>"`**, since JSON has no comment to carry one and the site already reads
+that meta as the file's name. A title that is not nothing but a path -- `title="package.json,
+the relevant part"` -- is an excerpt and is not written, which is how the page shows the
+one key of the app's manifest it is about without replacing the manifest. It shows no
+`$ npm test` and says so in `NO_TESTS`, where every other guide must.
+
+### A relative `extensions` path is resolved when the app runs (SIG-1014)
+
+`commands` is read by `sigil build` and baked, so `commands: './commands'` beside
+`baseDir: import.meta.dirname` works built. `extensions` is not read by the build at all --
+it reads the `sigil` key of an app's own manifest and nothing of what the app mounts -- and
+nothing is copied into `dist/`, where `import.meta.dirname` is `dist/chunks/`. So a relative
+path that works from source is `was not found at .../dist/chunks/...` built, and nothing in
+the replay of a guide can see it, because the replay runs from source. The guide works its
+paths out with `resolve()` against the working directory and was built and run for real to
+say so. A warning from `check` and `build` for a relative path in `extensions` would need the
+build to read that map statically, as it reads `commands`: not a small change, and not made.

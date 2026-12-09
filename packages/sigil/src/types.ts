@@ -588,6 +588,11 @@ export interface SkippedExtension {
   name: string;
   /** The path as it was declared. */
   path: string;
+  /**
+   * The aliases the declaration gave, which are spellings of the name: naming one is
+   * naming the extension. Absent where it gave none.
+   */
+  alias?: string[];
   /** Why, in a sentence for whoever reads the report. */
   reason: string;
 }
@@ -1138,12 +1143,15 @@ export interface Schema {
    * a config file, an environment variable, or `installedExtensions()` over the
    * directory an installer writes to -- `{ ...installedExtensions(dir), deploy: './deploy' }`.
    * Mounting reads a manifest and nothing more; a
-   * sigil extension is imported when argv names it. A relative path is relative to
-   * `baseDir`, as `commands` is.
+   * sigil extension is imported when argv names it. A relative path is resolved when the
+   * app runs, against `baseDir` when the schema sets one and the working directory when it
+   * does not -- which is not what `commands` does built, since a build bakes `commands` in
+   * and copies no extension, and `import.meta.dirname` is `dist/chunks/` there.
    *
    * An extension that cannot be mounted -- unreadable, or taking the name of one of
-   * the app's own commands -- is skipped rather than breaking the app. See
-   * `src/extensions/AGENTS.md`.
+   * the app's own commands -- is skipped rather than breaking the app. Naming one that was
+   * skipped says why where an unexpected argument would have been -- see the Extensions
+   * guide for what that covers. See `src/extensions/AGENTS.md`.
    */
   extensions?: Record<string, ExtensionDeclaration>;
   /**

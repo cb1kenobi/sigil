@@ -83,7 +83,15 @@ const SKIPPED: Readonly<Record<string, readonly string[]>> = {
   ],
   'testing.md': [],
   'telemetry.md': [],
+  'extensions.md': ['npm run build', 'npm run check', 'node dist/my-cli.mjs stub hi'],
 };
+
+/**
+ * The guides that show no `$ npm test`, which every other one does. Named rather than
+ * inferred, so that a guide which stopped showing its tests is a failure and one that
+ * never did is a decision somebody made.
+ */
+const NO_TESTS: ReadonlySet<string> = new Set(['extensions.md']);
 
 for (const guide of GUIDES) {
   const markdown = readGuide(guide.file);
@@ -102,7 +110,11 @@ for (const guide of GUIDES) {
       // a format change that matched nothing would pass every case below
       expect(all.filter((step) => step.kind === 'write').length).toBeGreaterThan(2);
       expect(all.filter((step) => step.kind === 'run').length).toBeGreaterThan(5);
-      expect(all.filter((step) => step.kind === 'test').length).toBeGreaterThan(0);
+      if (NO_TESTS.has(guide.file)) {
+        expect(all.filter((step) => step.kind === 'test')).toEqual([]);
+      } else {
+        expect(all.filter((step) => step.kind === 'test').length).toBeGreaterThan(0);
+      }
       // and a `$` line that silently stopped being runnable is the same hole
       // from the other side, so what is skipped is written down
       expect(skipped).toEqual(SKIPPED[guide.file]);

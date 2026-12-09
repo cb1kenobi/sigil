@@ -63,11 +63,14 @@ export const GUIDES: readonly Guide[] = [
   { file: 'getting-started.md', scaffold: 'my-cli' },
   { file: 'testing.md', scaffold: 'my-cli' },
   { file: 'telemetry.md', scaffold: 'my-cli' },
+  { file: 'extensions.md', scaffold: 'my-cli' },
 ];
 
 export interface Block {
   readonly body: string;
   readonly info: string;
+  /** What follows the language on the fence line: `title="src/x/package.json"`. */
+  readonly meta: string;
   /** The line of the markdown file the opening fence is on, counting from 1. */
   readonly line: number;
 }
@@ -75,9 +78,9 @@ export interface Block {
 /** Every fenced block in a markdown file, in order. */
 export function blocks(markdown: string): Block[] {
   const found: Block[] = [];
-  for (const match of markdown.matchAll(/^```(\S*)[^\n]*\n([\s\S]*?)^```$/gm)) {
+  for (const match of markdown.matchAll(/^```(\S*)([^\n]*)\n([\s\S]*?)^```$/gm)) {
     const line = markdown.slice(0, match.index).split('\n').length;
-    found.push({ body: match[2]!, info: match[1]!, line });
+    found.push({ body: match[3]!, info: match[1]!, line, meta: match[2]!.trim() });
   }
   return found;
 }
@@ -104,6 +107,9 @@ export type Step =
  * on a block's first line, and `misplaced()` looks for it on the others.
  */
 const PATH = /^\/\/ ([\w./-]+\.(?:[cm]?[jt]s))$/;
+
+/** A fence's `title="<path>"`, only where the title is nothing but a path. */
+const TITLE = /(?:^|\s)title="([\w./-]+\.json)"/;
 
 /** Whether a fence's language is one whose blocks can be files. */
 function isFile(info: string): boolean {
@@ -165,12 +171,21 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
   const out: Step[] = [];
   const skipped: string[] = [];
 
-  for (const { body, info } of blocks(markdown)) {
+  for (const { body, info, meta } of blocks(markdown)) {
     if (isFile(info)) {
       const path = PATH.exec(body.split('\n', 1)[0]!)?.[1];
       if (path !== undefined) {
         out.push({ body: body.slice(body.indexOf('\n') + 1), kind: 'write', path });
       }
+      continue;
+    }
+    // JSON has no comment to carry a path, so a file is named on the fence line, the way
+    // the site names one (`title="..."`). A title that is not a bare path -- `package.json,
+    // the relevant part` -- is an excerpt and is not written, so a page can show the one
+    // key of a manifest it is about without replacing the manifest
+    const title = info === 'json' ? TITLE.exec(meta)?.[1] : undefined;
+    if (title !== undefined) {
+      out.push({ body, kind: 'write', path: title });
       continue;
     }
     if (info !== 'console') {

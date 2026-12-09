@@ -1,4 +1,5 @@
 import { run } from './spawned.ts';
+import { inspectExtension } from '@ttylabs/sigil/extensions';
 import { spawn } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -98,5 +99,55 @@ describe('an app that mounts extensions', () => {
     ]);
 
     expect(stdout).toBe('$HOME|*|a b|--help\n');
+  });
+});
+
+describe('a native binary', () => {
+  const native = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/native-host.mjs');
+
+  /**
+   * A program that says what it was handed, as JSON, and exits as asked. The `--` ends
+   * node's own options, which would otherwise read `--help` and `--version` itself.
+   */
+  const echo = (code: number): string[] => [
+    '-e',
+    `process.stdout.write(JSON.stringify(process.argv.slice(1))); process.exit(${code})`,
+    '--',
+  ];
+
+  it('should be mounted as the executable kind, which is decided from what is on disk', () => {
+    expect(inspectExtension(process.execPath)).toMatchObject({
+      kind: 'executable',
+      program: process.execPath,
+    });
+  });
+
+  it('should be handed every argument as it was typed, and have its stdout and exit code be the host’s', async () => {
+    // what a host's own flags, a shell and a quote would each change if they got a look
+    const typed = [
+      '--help',
+      '-h',
+      '--version',
+      '--format=json',
+      '$HOME',
+      '*',
+      'a b',
+      '',
+      '--',
+      '-x',
+    ];
+
+    const { code, stderr, stdout } = await run(native, root, ['native', ...echo(7), ...typed]);
+
+    expect(JSON.parse(stdout)).toStrictEqual(typed);
+    expect(stderr).toBe('');
+    expect(code).toBe(7);
+  });
+
+  it('should leave the host’s exit code at zero when it succeeds', async () => {
+    const { code, stdout } = await run(native, root, ['native', ...echo(0), 'ok']);
+
+    expect(JSON.parse(stdout)).toStrictEqual(['ok']);
+    expect(code).toBe(0);
   });
 });

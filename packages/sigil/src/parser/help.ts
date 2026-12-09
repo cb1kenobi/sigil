@@ -1,3 +1,4 @@
+import { unusableExtension } from '../extensions/manifest.js';
 import { __ } from '../i18n/index.js';
 import {
   type HelpRequest,
@@ -239,7 +240,11 @@ export async function resolveCommandPath(
     // `resolveTopic()` grows -- so the walk puts what it resolved on the front
     // of it and takes it back off again where the path is refused
     if (!(segments && (await resolveTopic(chain, segments)))) {
-      throw new UsageError(unknownCommand(name, parent, state.settings), 'unknown-command');
+      // the name of an extension that was left out is the same answer here as it is typed
+      throw (
+        unusableExtension(name, [parent]) ??
+        new UsageError(unknownCommand(name, parent, state.settings), 'unknown-command')
+      );
     }
   }
 

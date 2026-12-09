@@ -574,6 +574,7 @@ describe('a broken or colliding extension never breaks the host', () => {
     expect(cmd[Internal].commands.has('two')).toBe(false);
     expect(cmd[Internal].skippedExtensions).toStrictEqual([
       {
+        alias: ['t'],
         name: 'two',
         path: second,
         reason: expect.stringMatching(/already has a command called "t"/u),
