@@ -18,6 +18,7 @@ import {
   matches,
   parseIntegrity,
   readBody,
+  redactUrl,
   timedFetch,
   type Integrity,
 } from './download.js';
@@ -109,7 +110,8 @@ export async function installExtension(
 
     return fromTarball(
       bytes,
-      { type: 'url', url: parsed.url },
+      // recorded as it is printed: what fetched it is not kept
+      { type: 'url', url: redactUrl(parsed.url) },
       { given, options: { ...options, dir } }
     );
   }
@@ -249,10 +251,10 @@ async function download(url: string): Promise<Buffer> {
     const response = await timedFetch(url, { redirect: 'follow', timeout: DOWNLOAD_TIMEOUT });
 
     if (!response.ok) {
-      throw new CLIError(`${escapeControls(url)} answered ${response.status}.`);
+      throw new CLIError(`${escapeControls(redactUrl(url))} answered ${response.status}.`);
     }
 
-    return await readBody(response, DOWNLOAD_MAX, url);
+    return await readBody(response, DOWNLOAD_MAX, redactUrl(url));
   } catch (error) {
     throw unreachable(url, error);
   }

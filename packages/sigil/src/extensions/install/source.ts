@@ -10,6 +10,7 @@
 import { expand } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { hasCredentials, redactUrl } from './download.js';
 import { fileURLToPath } from 'node:url';
 
 /** What a source is, before anything has been fetched or read. */
@@ -72,9 +73,11 @@ export function parseSource(
 ): ParsedSource {
   const windows = options.windows ?? process.platform === 'win32';
 
-  if (!text || text !== text.trim()) {
+  // a control character at either end is read past by a URL parser and is no
+  // path anybody meant, so it is refused with the space `trim()` would take
+  if (!text || /^[\p{Cc}\s]|[\p{Cc}\s]$/u.test(text)) {
     throw new CLIError(
-      `"${escapeControls(text)}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
+      `"${escapeControls(redactUrl(text))}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
     );
   }
 
@@ -92,7 +95,7 @@ export function parseSource(
   // rather than read as a package or a relative path called `~user`
   if (text.startsWith('~')) {
     throw new CLIError(
-      `Cannot install ${escapeControls(text)}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./~name for a directory called that.`
+      `Cannot install ${escapeControls(redactUrl(text))}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./~name for a directory called that.`
     );
   }
 
@@ -101,7 +104,7 @@ export function parseSource(
     // read it as `/x`: a different file than the one typed
     if (!/^file:\//i.test(text)) {
       throw new CLIError(
-        `Cannot read ${escapeControls(text)} as a file path: a file: URL is absolute, file:///path. A relative path is written ./path.`
+        `Cannot read ${escapeControls(redactUrl(text))} as a file path: a file: URL is absolute, file:///path. A relative path is written ./path.`
       );
     }
 
@@ -109,18 +112,34 @@ export function parseSource(
   }
 
   if (/^https:\/\//i.test(text)) {
+    // before anything is fetched, recorded or printed: a token in a URL is one
+    // that would sit in a file on disk and in the terminal's scrollback
+    if (hasCredentials(text)) {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(text))}: a URL with credentials in it (user:password@ or token@) is not installed from, because the address is kept in the extension's record and printed. Download the file and install that, or use a signed address that carries its token in the query string, which is used and never shown.`
+      );
+    }
+
+    // a URL has no space or control character in it, and where one sits a parser
+    // may read a different authority than the text shows, so nothing is echoed
+    if (/[\p{Cc}\s]/u.test(text)) {
+      throw new CLIError(
+        'Refusing an https URL with a space or a control character in it: write it percent-encoded, with %20 for a space.'
+      );
+    }
+
     return { kind: 'url', url: text };
   }
 
   if (/^http:\/\//i.test(text)) {
     throw new CLIError(
-      `Refusing ${escapeControls(text)}: only https URLs are installed from, because what is verified is read over the same connection as what it verifies.`
+      `Refusing ${escapeControls(redactUrl(text))}: only https URLs are installed from, because what is verified is read over the same connection as what it verifies.`
     );
   }
 
   if (SCHEME.test(text) && !NPM_PREFIX.test(text)) {
     throw new CLIError(
-      `Cannot install from ${escapeControls(text)}: git sources are not supported yet. Install from an npm package name, an https URL to a tarball, a .tgz file or a directory.`
+      `Cannot install from ${escapeControls(redactUrl(text))}: git sources are not supported yet. Install from an npm package name, an https URL to a tarball, a .tgz file or a directory.`
     );
   }
 
@@ -135,7 +154,7 @@ export function parseSource(
 
   if (bare.startsWith('~')) {
     throw new CLIError(
-      `Cannot install ${escapeControls(text)}: a package name does not start with a ~ here, and \`~user\` is a shell's way to another user's home directory.`
+      `Cannot install ${escapeControls(redactUrl(text))}: a package name does not start with a ~ here, and \`~user\` is a shell's way to another user's home directory.`
     );
   }
 
@@ -144,7 +163,7 @@ export function parseSource(
 
   if (!match) {
     throw new CLIError(
-      `"${escapeControls(text)}" is not an npm package name. A relative directory is written ./name, and an https URL begins with https://.`
+      `"${escapeControls(redactUrl(text))}" is not an npm package name. A relative directory is written ./name, and an https URL begins with https://.`
     );
   }
 
@@ -157,7 +176,7 @@ export function parseSource(
   // another kind (`name@github:user/repo`)
   if (spec.includes(':')) {
     throw new CLIError(
-      `Cannot install ${escapeControls(text)}: "${escapeControls(spec)}" is not a version, a tag or a range. An alias, \`name@npm:other\`, and a git or URL source after a name are not supported. Install the package by its own name, and use --name to mount it as something else.`
+      `Cannot install ${escapeControls(redactUrl(text))}: "${escapeControls(redactUrl(spec))}" is not a version, a tag or a range. An alias, \`name@npm:other\`, and a git or URL source after a name are not supported. Install the package by its own name, and use --name to mount it as something else.`
     );
   }
 
@@ -176,7 +195,7 @@ function fileUrlPath(text: string, windows: boolean): string {
     return fileURLToPath(text, { windows });
   } catch (error) {
     throw new CLIError(
-      `Cannot read ${escapeControls(text)} as a file path: ${escapeControls((error as Error).message)}`
+      `Cannot read ${escapeControls(redactUrl(text))} as a file path: ${escapeControls(redactUrl((error as Error).message))}`
     );
   }
 }
