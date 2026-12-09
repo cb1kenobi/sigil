@@ -419,6 +419,24 @@ export interface Command<
   options?: O;
   path?: string;
   /**
+   * Claims the rest of argv: every token after this command's name is handed
+   * to it untouched, as `state.passthrough`, and the host reads none of them.
+   * That is what a command that is a *different program* needs -- `mycli tool
+   * --help` is the tool's help rather than the host's, and `mycli tool
+   * --verbose` is not an undeclared option on the host.
+   *
+   * Tokens before the name are still the host's: `mycli --quiet tool --help -x`
+   * gives the host `--quiet` and the command `['--help', '-x']`. It is not an
+   * implicit `--`: nothing lands in `state._`, and `allowExtraArguments` is not
+   * asked. A command that is the `default` of its parent was not named, so
+   * nothing follows its name and `state.passthrough` is `[]`.
+   *
+   * Contradicts `args`, `options`, `commands` and `format` -- there is nothing
+   * of the host's left to declare them for -- so declaring one beside it throws.
+   * See "A command can claim the rest of argv" in `src/parser/AGENTS.md`.
+   */
+  passthrough?: boolean;
+  /**
    * Whether it changes nothing: no file, no remote state, no setting (SIG-718).
    * The question an agent's permission system asks first, which is why it is
    * worth declaring on every command that can say yes. An annotation, like
@@ -775,7 +793,13 @@ export interface ParseOptions {
   settings?: Settings;
 }
 
-export type ParsedType = 'Command' | 'Extra' | 'Option' | 'Unknown' | 'UnknownOption';
+export type ParsedType =
+  | 'Command'
+  | 'Extra'
+  | 'Option'
+  | 'Passthrough'
+  | 'Unknown'
+  | 'UnknownOption';
 
 export interface ParsedBase {
   inputs: (string | undefined)[];
@@ -805,6 +829,14 @@ export interface ParsedOption extends ParsedBase {
   value?: unknown;
 }
 
+/**
+ * Everything after the name of a command that declared `passthrough`, one entry
+ * for the lot, each token as it was typed. See {@link Command.passthrough}.
+ */
+export interface ParsedPassthrough extends ParsedBase {
+  type: 'Passthrough';
+}
+
 export interface ParsedUnknown extends ParsedBase {
   type: 'Unknown';
 }
@@ -823,6 +855,7 @@ export type ParsedValue =
   | ParsedCommand
   | ParsedExtra
   | ParsedOption
+  | ParsedPassthrough
   | ParsedUnknown
   | ParsedUnknownOption;
 
@@ -864,6 +897,14 @@ export interface ParseState<Argv = Record<string, unknown>> {
    * using `parse()` on its own decides for itself, through `setQuiet()`.
    */
   quiet?: boolean;
+  /**
+   * What argv said after the name of a command that declared `passthrough`,
+   * each token exactly as typed -- `--foo=bar` is one entry. Set only when such
+   * a command was reached, so an app with none never meets it; `[]` when it was
+   * reached as a `default` and so was never named. The command's `run()` reads
+   * it; `state._` holds none of it.
+   */
+  passthrough?: string[];
   schema: Schema;
   settings: Settings;
   /**
