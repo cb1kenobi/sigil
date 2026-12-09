@@ -207,3 +207,46 @@ describe('a package name, in the places that read one', () => {
     expect(inspectExtension(deploy.path).kind).toBe('node');
   });
 });
+
+describe('a package name, found the way require() finds one', () => {
+  it('should be looked for from the real path of a base directory that is a link', () => {
+    const real = tree('real-base', {
+      'app/.keep': '',
+      'node_modules/cli-auth/extension.mjs': 'export default {};',
+      'node_modules/cli-auth/package.json': {
+        name: 'cli-auth',
+        sigil: { extension: './extension.mjs' },
+      },
+    });
+    const links = tree('link-base', {
+      'node_modules/cli-auth/bin.mjs': '',
+      'node_modules/cli-auth/package.json': { bin: './bin.mjs', name: 'cli-auth' },
+    });
+    symlinkSync(join(real, 'app'), join(links, 'app'), 'junction');
+
+    // the link's own parent holds a different package of that name; the target's parent is the one
+    expect(inspectExtension('cli-auth', join(links, 'app')).kind).toBe('sigil');
+  });
+
+  // a file symlink needs a privilege on Windows that a junction does not
+  it.skipIf(process.platform === 'win32')(
+    'should refuse an entry that is there and cannot be read, and not use a parent copy',
+    () => {
+      const dir = tree('loop', {
+        'app/node_modules/.keep': '',
+        'node_modules/cli-auth/bin.mjs': '',
+        'node_modules/cli-auth/package.json': { bin: './bin.mjs', name: 'cli-auth' },
+      });
+      // a link that points at itself: stat() says ELOOP, and the copy above must not answer
+      const entry = join(dir, 'app', 'node_modules', 'cli-auth');
+      symlinkSync(entry, entry);
+
+      expect(refusal('cli-auth', join(dir, 'app')).message).toContain('which cannot be read');
+    }
+  );
+
+  it('should say why http:// and a git source are not read', () => {
+    expect(refusal('http://example.com/ext.tgz').message).toContain('only https URLs');
+    expect(refusal('git+https://github.com/acme/ext.git').message).toContain('git sources');
+  });
+});

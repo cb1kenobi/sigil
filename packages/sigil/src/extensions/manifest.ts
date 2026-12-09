@@ -297,7 +297,7 @@ function locate(declared: string, baseDir?: string): string {
     source = parseSource(declared);
   } catch (cause) {
     throw new ExtensionError(
-      `The extension "${shown}" is neither a path nor a package name. A path is written ./name or an absolute path, and a package is written as it is in node_modules`,
+      `The extension "${shown}" is neither a path nor a package name (${escapeControls(errorMessage(cause))}). A path is written ./name or an absolute path, and a package is written as it is in node_modules`,
       { cause }
     );
   }
@@ -318,7 +318,7 @@ function locate(declared: string, baseDir?: string): string {
     );
   }
 
-  const from = baseDir ? resolve(baseDir) : resolve('.');
+  const from = realDirectory(baseDir ? resolve(baseDir) : resolve('.'));
   const found = findPackage(source.name, from);
   if (found === undefined) {
     throw new ExtensionError(
@@ -328,6 +328,15 @@ function locate(declared: string, baseDir?: string): string {
   return found;
 }
 
+/** A directory by its real path, as `require()` reads the directory it walks from; as given when it has none. */
+function realDirectory(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
 /**
  * A package's directory as `require()` finds it: `node_modules/<name>` in `from` and each
  * directory above it, skipping one that is itself a `node_modules`. Its real path, so the
@@ -335,14 +344,24 @@ function locate(declared: string, baseDir?: string): string {
  */
 function findPackage(name: string, from: string): string | undefined {
   for (let dir = from; ; dir = dirname(dir)) {
-    if (basename(dir) !== 'node_modules') {
+    // Windows compares the segment without regard to case, as it does every name
+    const segment = process.platform === 'win32' ? basename(dir).toLowerCase() : basename(dir);
+    if (segment !== 'node_modules') {
       const candidate = join(dir, 'node_modules', ...name.split('/'));
       try {
         if (statSync(candidate).isDirectory()) {
           return realpathSync(candidate);
         }
-      } catch {
-        // not here: the next directory up
+      } catch (cause) {
+        // absent is the next directory up; anything else (EACCES, ELOOP) is an entry that is
+        // there and cannot be read, which a parent's copy must not quietly stand in for
+        const code = (cause as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          throw new ExtensionError(
+            `The extension "${escapeControls(name)}" is in ${escapeControls(candidate)}, which cannot be read: ${escapeControls(errorMessage(cause))}`,
+            { cause }
+          );
+        }
       }
     }
 

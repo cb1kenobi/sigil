@@ -176,6 +176,18 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   host's `node_modules` and find the wrong copy or none. `realpathSync()` is the same answer
   `require.resolve()` gives. It also makes the mount-cycle guard see one package under two
   names as one.
+- **The walk starts from the real path of `baseDir`, and an entry that is there and cannot be
+  read stops it.** `require()` realpaths the directory it walks from, so a `baseDir` that is
+  a symlink must not find the `node_modules` beside the link in preference to the one beside
+  its target. And only `ENOENT` and `ENOTDIR` mean "not here": an `EACCES` or an `ELOOP` on
+  `node_modules/<name>` is an `ExtensionError` naming it, where climbing on would have mounted
+  a different package from a parent directory and said nothing. The `node_modules` skip is
+  case-insensitive on Windows, where every name is. The classifier's own reason is carried in
+  the "neither a path nor a package name" message, since `extensions list` shows the
+  message and not the `cause`: it is what says `http://` and a git source are not read, and
+  that `file:./x` is not a path. A drive-relative or root-relative record path (`C:pkg`, `\pkg`)
+  in an `extension.json` is read as `resolve()` reads it, which is not where `join()` put it;
+  no installer writes one.
 - **Two limits, inherited from the classifier and left.** A value with whitespace at either
   end is refused by `parseSource()` before it classifies, so a path written `'./x '` or an
   absolute one that ends in a space is "neither a path nor a package name", where `resolve()`
