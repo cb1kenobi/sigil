@@ -293,3 +293,61 @@ handed `state.passthrough`.
   out: it is a guess about a file, and the way out is a `.js` or `.mjs` bin.
 - **A spawn that fails is a `CLIError` naming the extension.** `ENOENT` and
   `EACCES` arrive as an `error` event, and the message carries the system's own.
+
+### Naming an extension that is not there (SIG-1014)
+
+A skipped extension is left out of the tree, so argv that names it reached `processArgs()`
+as a token with no command and no argument to take it: `Unexpected argument "missing"`,
+a `UsageError`, exit `2`. The name was in the person's own configuration and they typed it
+right, and the reason the mount recorded was in `cmd[Internal].skippedExtensions` and said
+nowhere.
+
+- **Asked where `Unexpected argument` is thrown, of the innermost context only.**
+  `unusableExtension()` in `manifest.ts`, called by `processArgs()` just before the
+  `UsageError`. Commands resolve against the innermost context, so one a subcommand
+  declared is not a word at the root, and `sub missing` is the message while `missing` is
+  still `Unexpected argument` -- which is what the root would have said about a word it has
+  never heard of. `skippedExtensions(state)` is deliberately **not** the question: it
+  reads the whole chain, which is what `extensions list` wants and is the wrong scope for
+  "what would have matched here". A positional argument that takes the token still takes
+  it, and `allowUnexpectedArguments` still asks for no error, since neither is the throw
+  that was reached.
+- **An `ExtensionError`, exit `1`, code `extension-unusable` -- not a `UsageError`.**
+  The line "Three kinds of failure" draws is whose input is wrong. Here argv is not: the
+  token is a name the app declared, spelled as declared, and what failed is the program
+  behind it, which is the installation's to repair. A `UsageError` would also tell a
+  script reading `code` that the invocation was malformed and exit `2`, which a retry
+  with different arguments cannot fix. It is the class every other failure of an
+  extension that argv named already is (`could not be loaded`, `could not be started`), so
+  one name has one answer whichever way the extension was found to be unusable. It is
+  **not** offered a "Did you mean": the name is right.
+- **The message is `The "<name>" extension cannot be used: <reason>`**, the reason being
+  the mount's, so `extensions list` and this say one thing. Both halves go through
+  `escapeControls()`: the name is a key the app wrote but the reason carries a path, and a
+  path is whatever the file system holds. English and not `__`, with every other message
+  in this directory ("The extension's strings stay English in v1").
+- **Pinned by** `test/extensions/missing.test.ts`, which also holds the two in-process
+  cases that were unasserted: a program removed between the mount and the spawn (`ENOENT`
+  is an `ExtensionError` naming it) and a module removed between the mount and the load.
+  Sabotaged by taking the call out of `processArgs()`: six of its cases fail.
+
+### A native binary is tested through a host, in a process of its own (SIG-1014)
+
+`process.execPath` is a real native executable on every platform and `echo` is not one on
+Windows, so a test of "a native binary, spawned" mounts the interpreter that is running it.
+`packages/cli/test/extensions.test.ts` does it through `fixtures/native-host.mjs` and
+asserts the kind (`inspectExtension()`), every argument arriving as typed -- `--help`, a
+host flag, `$HOME`, `*`, a space, an empty string and a `--` among them, after node's own
+`--` that ends **its** options -- the stdout, and the exit code. The child inherits the
+terminal, so its stdout is only readable from outside the host's process.
+
+### The guide is replayed, and a JSON file is named on its fence
+
+`docs/extensions.md` is in `GUIDES` (`packages/cli/test/guides.ts`), so every `my-cli`
+command it shows is run against the files it shows. Its extensions are written by the
+page: a `js` block with a `// <path>` heading, and a **`json` block with
+`title="<path>"`**, since JSON has no comment to carry one and the site already reads
+that meta as the file's name. A title that is not nothing but a path -- `title="package.json,
+the relevant part"` -- is an excerpt and is not written, which is how the page shows the
+one key of the app's manifest it is about without replacing the manifest. It shows no
+`$ npm test` and says so in `NO_TESTS`, where every other guide must.

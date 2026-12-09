@@ -1142,8 +1142,9 @@ export interface Schema {
    * `baseDir`, as `commands` is.
    *
    * An extension that cannot be mounted -- unreadable, or taking the name of one of
-   * the app's own commands -- is skipped rather than breaking the app. See
-   * `src/extensions/AGENTS.md`.
+   * the app's own commands -- is skipped rather than breaking the app. Naming one in
+   * argv says why, as an `ExtensionError` that exits `1`, rather than as an unexpected
+   * argument. See `src/extensions/AGENTS.md`.
    */
   extensions?: Record<string, ExtensionDeclaration>;
   /**

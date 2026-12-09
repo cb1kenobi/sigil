@@ -2,8 +2,10 @@
 
 An extension is another CLI that your app mounts as one of its own commands, so
 `mycli deploy ...` runs the `deploy` extension. Mounting what is installed is
-`@ttylabs/sigil/extensions`; this page is the other half, which is putting
-extensions where the mount looks, with `@ttylabs/sigil/extensions/install`.
+`@ttylabs/sigil/extensions` and has [its own guide](extensions.md), which covers the
+three kinds, writing an extension, and what happens when one is missing; this page is
+the other half, which is putting extensions where the mount looks, with
+`@ttylabs/sigil/extensions/install`.
 
 Nothing here happens on its own. Your app says where its extensions live and
 mounts the commands that manage them.

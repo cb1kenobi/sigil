@@ -1,0 +1,34 @@
+{
+  "guide": "packages/sigil/docs/extensions.md",
+  "columns": 80,
+  "runs": [
+    {
+      "command": "my-cli --help",
+      "output": "\u001b[1mUsage: \u001b[22mmy-cli [options] <command>\n\nWhat my-cli does\n\n\u001b[1mCommands:\u001b[0m\n  completion  Print a shell completion script\n  hello\n  help        Show help for a command\n  schema      Print each command's input as JSON Schema\n  shout       Say it louder\n\n\u001b[1mOptions:\u001b[0m\n  -v, --verbose  Say more\n  -h, --help     Show help for a command\n  -q, --quiet    Suppress progress, not results"
+    },
+    {
+      "command": "my-cli shout hello there",
+      "output": "HELLO THERE"
+    },
+    {
+      "command": "my-cli shout --help",
+      "output": "--HELP"
+    },
+    {
+      "command": "my-cli greeter hello Ada",
+      "output": "Hello, Ada!"
+    },
+    {
+      "command": "my-cli greeter hello --help",
+      "output": "\u001b[1mUsage: \u001b[22mmy-cli greeter hello [options] [who]\n\nSay hello to somebody\n\n\u001b[1mArguments:\u001b[0m\n  [who]\n\n\u001b[1mGlobal options:\u001b[0m\n  -v, --verbose  Say more\n  -h, --help     Show help for a command\n  -q, --quiet    Suppress progress, not results"
+    },
+    {
+      "command": "my-cli runtime -p 6+7",
+      "output": "\u001b[33m13\u001b[39m"
+    },
+    {
+      "command": "my-cli stub hi",
+      "output": "Error: The \"stub\" extension cannot be used: The extension \"./extensions/stub\" has no \"sigil.extension\" and no \"bin\" in its package.json, so there is nothing to mount"
+    }
+  ]
+}

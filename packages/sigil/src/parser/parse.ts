@@ -1,5 +1,6 @@
 import debug from '../debug/index.js';
 import { attachState, fireBeforeError } from '../error-hooks.js';
+import { unusableExtension } from '../extensions/manifest.js';
 import { outputFormats } from '../format.js';
 import { __, inEnglish } from '../i18n/index.js';
 import {
@@ -1451,6 +1452,13 @@ export async function processArgs(state: ParseState): Promise<void> {
       inputs = [...whole(parsed)];
 
       if (!state.settings?.allowUnexpectedArguments && !arg) {
+        // the name of an extension the tree was built without is not a mistyped command:
+        // the person typed what the app declared, and the reason it is not there is what
+        // they need, which a usage error about the word would hide
+        const unusable = unusableExtension(inputs[0], ctx);
+        if (unusable !== undefined) {
+          throw unusable;
+        }
         throw new UsageError(
           unexpectedArgument(inputs[0], ctx, state.settings),
           'unexpected-argument'

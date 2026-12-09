@@ -1,5 +1,10 @@
 import { moduleName, routeNameProblem, unscoped } from '../parser/command/routes.js';
-import type { ExtensionDeclaration, ExtensionKind } from '../types.js';
+import {
+  Internal,
+  type ExtensionDeclaration,
+  type ExtensionKind,
+  type InternalCommand,
+} from '../types.js';
 import { CLIError } from '../util/cli-error.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { errorMessage } from '../util/error-message.js';
@@ -58,6 +63,41 @@ export class ExtensionError extends CLIError {
     super(message, { cause: options?.cause, code: 'extension-unusable' });
     this.name = 'ExtensionError';
   }
+}
+
+/**
+ * The error for a token that names an extension the tree was built without.
+ *
+ * An extension that could not be mounted is left out and recorded, so the parser has
+ * never heard of its name and a person who types it would get `Unexpected argument` --
+ * a usage error about a word they can read in their own configuration, with no reason.
+ * This is asked where that error would be thrown, of the innermost context only, since
+ * commands resolve against it and a token that does not match there is not matched by
+ * the context above either.
+ *
+ * An `ExtensionError` and not a `UsageError`: argv is not what is wrong. The name is
+ * one the app declared and the person typed it correctly; what failed is the program
+ * behind it, which is the installation's to repair and not the person's arguments to
+ * retype, and a `UsageError` exits `2` and says as much to a script that reads the
+ * code. It exits `1`, like every other failure of an extension that argv named.
+ *
+ * @param subject - The token, as argv had it.
+ * @param ctx - The innermost context.
+ * @returns The error, or `undefined` when the token is not the name of a skipped one.
+ */
+export function unusableExtension(
+  subject: unknown,
+  ctx: InternalCommand
+): ExtensionError | undefined {
+  if (typeof subject !== 'string') {
+    return undefined;
+  }
+  const skipped = ctx[Internal].skippedExtensions?.find((it) => it.name === subject);
+  return skipped === undefined
+    ? undefined
+    : new ExtensionError(
+        `The "${escapeControls(skipped.name)}" extension cannot be used: ${escapeControls(skipped.reason)}`
+      );
 }
 
 /**

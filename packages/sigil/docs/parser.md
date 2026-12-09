@@ -373,7 +373,8 @@ program is mounted under, that mounts programs as subcommands: a directory whose
 in this process, a script runs as `node <file>`, anything else runs as itself,
 and the last two are `passthrough` commands that own the terminal and whose exit
 is the app's. The kind is read from disk and nothing is imported to decide it.
-The README has the whole of it under
+The [Extensions guide](extensions.md) has the whole of it, and the README has the
+reference under
 [Mounting another program as a command](../README.md#mounting-another-program-as-a-command).
 The key is always the name, where a key over a package in `commands` registers
 the package's own; a list is refused. What an installer wrote is spread in:
