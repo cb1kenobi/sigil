@@ -421,6 +421,18 @@ loader resolves relative today.
   app's npm dependencies is `dirname(fileURLToPath(import.meta.resolve('@acme/greeter/package.json')))`,
   which is the same path from source and built (the build leaves `import.meta.resolve()` alone); the
   guide shows it, and `extension-warning.test.ts` builds it and runs both.
+- **What it does not follow, and is silent about.** The `baseDir` is not read, so the message
+  says "with `baseDir: import.meta.dirname`" and not that every relative path fails: a
+  `baseDir: process.cwd()` is a tool that works built. A sealed `const` that is spread and whose
+  nested map is written through a shallow copy (`const b = { ...base }; b.extensions.a = x`) is
+  read as written. A numeric key a quoted one is also spelled as (`{ '1': a, 1: b }`) makes the
+  entry not literal, and `__proto__: value` is not a key. An `export const schema` is read where
+  there is no default export, since the generated entry takes `default ?? schema`.
+- **The npm-dependency form is the app's line to get right.** `import.meta.resolve()` in the
+  schema throws at module load when the dependency is missing or does not export
+  `./package.json`, which takes the whole app down, and a packaged binary has no `node_modules`
+  to resolve from (a CommonJS bundle rewrites `import.meta` to `{}`). The guide says both, and
+  the warning's own message does not recommend it.
 - **Pinned by** `packages/cli/test/build/schema-extensions.test.ts` (the reader and the warning) and
   `extension-warning.test.ts` (through `check` and `build`, with a build whose output really cannot
   find the extension). Sabotaged by narrowing the pattern to `./` (five cases), taking the call out

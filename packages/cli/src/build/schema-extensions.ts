@@ -43,6 +43,7 @@ import type { Diagnostic } from './diagnostic.ts';
 import type { DiscoveredApp } from './discover.ts';
 import { defaultObject } from './extract.ts';
 import {
+  bindingObject,
   fieldOf,
   flatten,
   literalString,
@@ -51,7 +52,7 @@ import {
   type Member,
   type Property,
 } from './literals.ts';
-import { mentions } from './main-settings.ts';
+import { isProtoSetter, mentions } from './main-settings.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -139,7 +140,7 @@ export function readSchemaExtensions(app: DiscoveredApp): SchemaExtensions | und
  */
 export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined {
   // `calls: false`: a wrapper around the literal may return anything
-  const found = defaultObject(parsed, [], { calls: false });
+  const found = defaultObject(parsed, [], { calls: false }) ?? exportedSchema(parsed);
   if (!found) {
     return undefined;
   }
@@ -167,8 +168,18 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
   const entries: SchemaExtension[] = [];
   let complete = true;
 
+  // `{ '1': a, 1: b }` is one key, which `propertyKey()` cannot say of the second spelling
+  const numbered = new Set(members.flatMap((member) => numericKey(member) ?? []));
+
   for (const member of members) {
-    const key = member.type === 'SpreadElement' ? undefined : propertyKey(member);
+    // `__proto__: value` sets the prototype and is not a key
+    if (isProtoSetter(member as Property)) {
+      complete = false;
+      continue;
+    }
+
+    const key =
+      member.type === 'SpreadElement' ? undefined : (propertyKey(member) ?? numericKey(member));
 
     // a spread that was not a literal, or a key that is an expression
     if (key === undefined) {
@@ -181,10 +192,57 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
       continue;
     }
 
-    entries.push(entryOf(parsed, members, member as Property, key, lacks));
+    const entry = entryOf(parsed, members, key, lacks);
+    // a key a number is also spelled as is one this does not follow
+    entries.push(numbered.has(key) ? { ...entry, literal: false, value: undefined } : entry);
   }
 
   return { complete, entries, file };
+}
+
+/**
+ * The key a numeric literal is, as the object it is in spells it: `1.0` and `0x1` are `'1'`.
+ *
+ * @param member - A member of an object literal.
+ * @returns The key, or `undefined` for any other member.
+ */
+function numericKey(member: Member): string | undefined {
+  if (member.type === 'SpreadElement' || member.computed || member.key.type !== 'Literal') {
+    return undefined;
+  }
+
+  const { value } = member.key;
+  return typeof value === 'number' || typeof value === 'bigint' ? String(value) : undefined;
+}
+
+/**
+ * The object an `export const schema` holds, when the module has no default export.
+ *
+ * The generated entry takes `default ?? schema`, so `schema` is read only where there is no
+ * default to win.
+ *
+ * @param parsed - The module.
+ * @returns The literal and the binding, as `defaultObject()` answers.
+ */
+function exportedSchema(parsed: ParsedModule): ReturnType<typeof defaultObject> {
+  const hasDefault = parsed.program.body.some(
+    (node) =>
+      node.type === 'ExportDefaultDeclaration' ||
+      (node.type === 'ExportNamedDeclaration' &&
+        node.specifiers.some(
+          (spec) => spec.exported.type === 'Identifier' && spec.exported.name === 'default'
+        ))
+  );
+  const exported = parsed.program.body.some(
+    (node) =>
+      node.type === 'ExportNamedDeclaration' &&
+      node.declaration?.type === 'VariableDeclaration' &&
+      node.declaration.declarations.some(
+        (each) => each.id.type === 'Identifier' && each.id.name === 'schema'
+      )
+  );
+  const object = !hasDefault && exported ? bindingObject(parsed, 'schema', false) : undefined;
+  return object && { binding: 'schema', object };
 }
 
 /**
@@ -192,7 +250,6 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
  *
  * @param parsed - The module.
  * @param members - The map's members.
- * @param first - Where the key first appears, which is where the object lists it.
  * @param key - The key.
  * @param lacks - Whether a name visibly holds no `key`.
  * @returns The entry.
@@ -200,13 +257,17 @@ export function extensionsIn(parsed: ParsedModule): SchemaExtensions | undefined
 function entryOf(
   parsed: ParsedModule,
   members: readonly Member[],
-  first: Property,
   key: string,
   lacks: ReturnType<typeof lacksResolver>
 ): SchemaExtension {
   const field = fieldOf(members, key, lacks);
-  const node = (field.kind === 'written' ? field.node : first.value) as Expression;
-  const { column, line } = locate(parsed, first.start);
+  // where the spelling that runs is, which is the one the warning quotes
+  const spelled = members.findLast(
+    (member): member is Property =>
+      member.type !== 'SpreadElement' && (propertyKey(member) ?? numericKey(member)) === key
+  )!;
+  const node = (field.kind === 'written' ? field.node : spelled.value) as Expression;
+  const { column, line } = locate(parsed, spelled.start);
   const unread: SchemaExtension = { column, key, line, literal: false, node };
 
   if (field.kind !== 'written') {
@@ -266,11 +327,11 @@ export function checkRelativeExtensions(app: DiscoveredApp): Diagnostic[] {
         `the "${escapeControls(entry.key)}" extension is the relative path ` +
         `"${escapeControls(path)}", which is resolved when the app runs -- against ` +
         '`baseDir`, or the working directory when there is none -- and sigil build copies ' +
-        'nothing into dist/. Built, `import.meta.dirname` is `dist/chunks/`, so a path that ' +
-        'works from source is reported as not found next to the built app. Use ' +
-        '`installedExtensions(dir)`, an absolute path, a path the app computes ' +
-        '(`resolve()` against the working directory, or `import.meta.resolve()` of a ' +
-        'dependency that ships one), or bundle it into the build, which it does not do yet',
+        'nothing into dist/. With `baseDir: import.meta.dirname` the directory it is resolved ' +
+        'against is `dist/chunks/` once built, so a path that works from source is reported as ' +
+        'not found. Use `installedExtensions(dir)`, an absolute path, a path the app computes ' +
+        '(`resolve()` against the working directory, say), or bundle it into the build, which ' +
+        'it does not do yet',
       severity: 'warning',
     });
   }
