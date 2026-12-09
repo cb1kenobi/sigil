@@ -1449,11 +1449,10 @@ function placeholderRouting(
     }
   }
 
-  // the module's own `default` is no way round it: the registry reads a
-  // command's `default` when it registers it, before anything is loaded, so
-  // the placeholder is the only declaration that can route (SIG-1032)
+  // a command's `default` is read when it is registered, before anything is
+  // loaded, so on a bare argv only the placeholder's can route (SIG-1032)
   const defaultConsequence =
-    'a "default" the command\'s own module declares does not route, so the built app will not run it when argv names no command';
+    'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command';
   const isDefault = unknown('default', defaultConsequence);
   if (isDefault) {
     const read = value(isDefault);

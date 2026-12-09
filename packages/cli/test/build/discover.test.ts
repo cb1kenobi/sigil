@@ -460,7 +460,7 @@ export default {
           `the "${name}" command spreads another object, which may carry ${key === 'alias' ? 'an' : 'a'} "${key}" this cannot see; ${consequence}`;
         const alias = 'the built app will not answer to the alias the app runs with';
         const isDefault =
-          'a "default" the command\'s own module declares does not route, so the built app will not run it when argv names no command';
+          'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command';
         expect(
           withoutPlacement(diagnostics, ['async', 'number'])
             // a spread may carry `commands` too, which is asked in its own test (SIG-726),
@@ -557,7 +557,7 @@ export default {
           ],
           [
             'warning',
-            'the "quiet" command spreads another object, which may carry a "default" this cannot see; a "default" the command\'s own module declares does not route, so the built app will not run it when argv names no command',
+            'the "quiet" command spreads another object, which may carry a "default" this cannot see; a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command',
           ],
         ]);
         expect(at(list, 'keyed').desc).toBe('Build the app');
@@ -709,7 +709,7 @@ export default {
           ],
           [
             'warning',
-            'the "spread" command spreads another object, which may carry a "default" this cannot see; a "default" the command\'s own module declares does not route, so the built app will not run it when argv names no command',
+            'the "spread" command spreads another object, which may carry a "default" this cannot see; a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command',
           ],
         ]);
         expect(at(list, 'spread').desc).toBeUndefined();
@@ -1658,7 +1658,7 @@ export default {
           `the "${name}" command spreads another object, which may carry ${key === 'alias' ? 'an' : 'a'} "${key}" this cannot see; ${consequence}`;
         const alias = 'the built app will not answer to the alias the app runs with';
         const isDefault =
-          'a "default" the command\'s own module declares does not route, so the built app will not run it when argv names no command';
+          'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command';
         expect(
           withoutPlacement(diagnostics, ['purge', 'stage', 'carried'])
             // `desc` and `hidden` say what they always said about a spread, and

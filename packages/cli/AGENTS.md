@@ -4389,20 +4389,26 @@ other is refused with numbers.
   dropped` in `test/build-command.test.ts`, which builds and runs
   `fixtures/discover/placeholder-passthrough` beside the source.
 
-  **The two "computed" warnings say only what is certain (SIG-1032).** They were written as
+  **The "computed" warnings say only what is certain (SIG-1032).** They were written as
   "the built app will parse everything after its name as the host's own arguments", which is
   false where the command's own module declares `passthrough`: the module is bundled and its
   value applies after the load, so the build not reading the placeholder's is no claim about
   the app. It says "if the command's own module does not declare it" now, in the one
-  `consequence` that the computed, replaced and spread-carried messages share. `default` is
-  worded to match and is **not** conditional, because the same ticket's premise did not hold
-  for it: measured, a module whose own export says `default: true` is not dispatched when argv
-  names no command -- the registry reads `default` when it registers the placeholder, before
-  any load, so only the placeholder's can route (pinned by `should ignore a default declared
-  inside a module that is only a path` in `test/parser/default-command.test.ts`) -- and the
-  message now says so instead of leaving the reader to wonder. The `refusal` text of a package a schema key points at is
-  untouched. Pinned by the strings in `baked the passthrough a placeholder declared` and the
-  `default` warning cases in `test/build/discover.test.ts`.
+  `consequence` that the computed, replaced and spread-carried messages share (measured on a
+  built app both ways). The wording is the same for an inline command, which has no module,
+  where the condition is vacuously true. `default` is worded to match and is **not**
+  conditional, because the ticket's premise did not hold for it: a module whose own export
+  says `default: true` is not dispatched when argv names no command, since a command's
+  `default` is read when the placeholder is registered, before any load (pinned by
+  `should ignore a default declared inside a module that is only a path` in
+  `test/parser/default-command.test.ts`). So its message says the default is read from the
+  placeholder before the module loads, and does not claim that a module's can never route:
+  review found one case where it does. With `topicSeparator: ':'`, `app d:bogus` loads `d`
+  during the topic walk, `replace()` re-reads the module's `default`, and the claim outlives
+  the refused walk, so `d` is dispatched -- a leak in the runtime, left alone here and a
+  follow-up. The `refusal` text of a package a schema key points at is untouched. Pinned by
+  the strings in `baked the passthrough a placeholder declared` and the `default` warning cases
+  in `test/build/discover.test.ts`.
 
 ### Writing the CLI in sigil
 
