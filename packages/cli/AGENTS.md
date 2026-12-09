@@ -4792,7 +4792,7 @@ other is refused with numbers.
   That fixes a second hole in the same line: a prefix is case-sensitive and
   Windows is not, so `--out c:\users` was not read as above `C:\Users\me\app`,
   and `win32.relative()` already compares the way that filesystem does. That
-  rule is `isInside()`'s now, in `src/build/discover.ts`, and `holdsApp()` is
+  rule is `isInside()`'s now, in `@ttylabs/sigil/paths` (SIG-1008), and `holdsApp()` is
   `isInside()` plus the directory itself (SIG-274): `isInside()` was a second
   copy of the question still answered with a prefix, guarding the bundle
   unwind, the runtime cache and the registry's paths, so it had the

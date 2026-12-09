@@ -10020,8 +10020,9 @@ isInside('/app', '/app/../other'); // false
 ```
 
 It asks `relative()` rather than comparing prefixes, so it needs no trailing
-separator and compares the way the platform's file system does -- `c:\app\x` is
-inside `C:\App` on Windows. A relative argument is resolved against the working
+separator and compares the way `node:path` for the platform does -- `c:\app\x` is
+inside `C:\App` on Windows, and a case-insensitive macOS volume is not
+folded. A relative argument is resolved against the working
 directory, and a path on another drive is outside. A symlink is not followed: the
 guard is about what a path _says_. The third argument takes another platform's
 `node:path`, which is how both are tested on one machine.

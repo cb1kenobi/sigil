@@ -194,7 +194,10 @@ function said(kind: Change['kind'], refresh: string): string {
  */
 function warnUnpublished(manifest: string, root: string, dest: string): void {
   // a destination outside the app is the author's to place; `isInside()` reads a
-  // child called `..skills` as a child, which a `startsWith('..')` did not
+  // child called `..skills` as a child, which a `startsWith('..')` did not. The
+  // app root itself is outside too -- a skill written there names no path to
+  // tell the author to add to `files`, which the message this used to print
+  // for it left empty
   if (!isInside(root, dest)) {
     return;
   }
