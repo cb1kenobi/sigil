@@ -1,9 +1,9 @@
 import { mountExtension } from '../../src/extensions/extension.js';
 import { installedExtensions } from '../../src/extensions/index.js';
-import { readExtension } from '../../src/extensions/manifest.js';
+import { readExtension, unusableExtension } from '../../src/extensions/manifest.js';
 import { runProgram } from '../../src/extensions/spawn.js';
 import { runCommand } from '../../src/testing/command.js';
-import type { Schema } from '../../src/types.js';
+import { Internal, type InternalCommand, type Schema } from '../../src/types.js';
 import { UsageError } from '../../src/util/usage-error.js';
 import { sigilPackage, tree } from './fixtures.js';
 import { rmSync } from 'node:fs';
@@ -84,7 +84,7 @@ describe('naming an extension that is not there', () => {
       schema: host({ broken: join(dir, 'broken') }),
     });
 
-    expect(ran.err).toMatch(/The "broken" extension cannot be used: /u);
+    expect(ran.err).toMatch(/The "broken" extension cannot be used: .*not JSON/u);
     expect(ran.err).not.toMatch(/Unexpected argument/u);
   });
 
@@ -124,15 +124,25 @@ describe('naming an extension that is not there', () => {
   it('should leave it to allowUnexpectedArguments, which asked for no such error', async () => {
     const dir = tree('missing-allowed', {});
 
-    const ran = await runCommand({
+    const ran: string[] = [];
+
+    const result = await runCommand({
       argv: ['missing'],
       schema: host(
         { missing: join(dir, 'missing') },
-        { settings: { allowUnexpectedArguments: true } }
+        {
+          run() {
+            ran.push('root');
+          },
+          settings: { allowUnexpectedArguments: true },
+        }
       ),
     });
 
-    expect(ran.code).toBe(0);
+    // the token was taken, and the root answered for it
+    expect(ran).toStrictEqual(['root']);
+    expect(result.err).toBe('');
+    expect(result.code).toBe(0);
   });
 
   it('should be asked of the innermost command, where commands resolve', async () => {
@@ -170,6 +180,154 @@ describe('naming an extension that is not there', () => {
 
     expect((error as Error).message).toMatch(/was not found at .*gone\\x1B\]0;PWNED\\x07/u);
     expect((error as Error).message).not.toMatch(/\p{Cc}/u);
+  });
+
+  it('should escape the name and the reason itself, whatever put a control character in one', async () => {
+    // the mount escapes what it writes, so nothing it records reaches here raw -- which is
+    // what makes the two calls in `unusableExtension()` the only thing standing between a
+    // record from anywhere else (a hook, a merge, a later mount) and the terminal
+    const ctx = {
+      [Internal]: {
+        skippedExtensions: [
+          { name: 'bad\u001b]0;PWNED\u0007', path: '/x', reason: 'why\u001b[31m red' },
+        ],
+      },
+    } as unknown as InternalCommand;
+
+    const error = unusableExtension('bad\u001b]0;PWNED\u0007', [ctx])!;
+
+    expect(error.message).toBe(
+      'The "bad\\x1B]0;PWNED\\x07" extension cannot be used: why\\x1B[31m red'
+    );
+    expect(error.message).not.toMatch(/\p{Cc}/u);
+  });
+});
+
+describe('where the name would have matched', () => {
+  it('should be named under a default command nobody typed, which is where it would have matched', async () => {
+    const dir = tree('missing-default', {});
+    const ran: string[] = [];
+    const schema = host(
+      { missing: join(dir, 'missing') },
+      {
+        commands: {
+          build: {
+            default: true,
+            run() {
+              ran.push('build');
+            },
+          },
+        },
+      }
+    );
+
+    const result = await runCommand({ argv: ['missing', 'hi'], schema });
+
+    expect(result.error).toMatchObject({ code: 'extension-unusable', exitCode: 1 });
+    expect(result.err).toMatch(/^Error: The "missing" extension cannot be used: /u);
+    expect(ran).toStrictEqual([]);
+    expect(result.code).toBe(1);
+  });
+
+  it('should win over the argument of a default command, which would take the name and run', async () => {
+    const dir = tree('missing-default-arg', {});
+    const ran: unknown[] = [];
+    const schema = host(
+      { missing: join(dir, 'missing') },
+      {
+        commands: {
+          build: {
+            args: ['[a]'],
+            default: true,
+            run({ argv }) {
+              ran.push(argv.a);
+            },
+          },
+        },
+      }
+    );
+
+    const result = await runCommand({ argv: ['missing'], schema });
+
+    expect(result.error).toMatchObject({ name: 'ExtensionError' });
+    expect(ran).toStrictEqual([]);
+  });
+
+  it('should leave the argument of a default command the words that are not an extension', async () => {
+    const dir = tree('missing-default-word', {});
+    const ran: unknown[] = [];
+    const schema = host(
+      { missing: join(dir, 'missing') },
+      {
+        commands: {
+          build: {
+            args: ['[a]'],
+            default: true,
+            run({ argv }) {
+              ran.push(argv.a);
+            },
+          },
+        },
+      }
+    );
+
+    await runCommand({ argv: ['other'], schema });
+
+    expect(ran).toStrictEqual(['other']);
+  });
+
+  it('should not look above a command argv named', async () => {
+    const dir = tree('missing-named', {});
+    const schema = host({ missing: join(dir, 'missing') }, { commands: { build: { run() {} } } });
+
+    const result = await runCommand({ argv: ['build', 'missing'], schema });
+
+    // `build` is where commands resolve now, and has never heard of it
+    expect(result.error).toBeInstanceOf(UsageError);
+    expect(result.code).toBe(2);
+  });
+
+  it('should be named by an alias the declaration gave', async () => {
+    const dir = tree('missing-alias', {});
+
+    const result = await runCommand({
+      argv: ['m'],
+      schema: host({ missing: { alias: ['m', 'mm'], path: join(dir, 'missing') } }),
+    });
+
+    expect(result.err).toMatch(/^Error: The "missing" extension cannot be used: /u);
+    expect(result.code).toBe(1);
+  });
+
+  it('should be named by help, which asks the same question as the name typed', async () => {
+    const dir = tree('missing-help', {});
+    const schema = host({ missing: join(dir, 'missing') });
+
+    const ran = await runCommand({ argv: ['help', 'missing'], schema });
+
+    expect(ran.err).toMatch(/^Error: The "missing" extension cannot be used: /u);
+    expect(ran.err).not.toMatch(/Unknown command/u);
+    expect(ran.code).toBe(1);
+  });
+
+  it('should be named by help below the command that declared it, and not above it', async () => {
+    const dir = tree('missing-help-nested', {});
+    const schema: Schema = host(
+      {},
+      {
+        commands: {
+          sub: { extensions: { missing: join(dir, 'missing') }, run() {} },
+        },
+      }
+    );
+
+    const inside = await runCommand({ argv: ['help', 'sub', 'missing'], schema });
+    const outside = await runCommand({ argv: ['help', 'missing'], schema });
+
+    expect(inside.err).toMatch(/The "missing" extension cannot be used: /u);
+    expect(inside.code).toBe(1);
+    expect(outside.err).toMatch(/Unknown command "missing"/u);
+    expect(outside.code).toBe(2);
   });
 });
 

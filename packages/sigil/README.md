@@ -839,9 +839,16 @@ goes on; `help`, `completion` and `schema` are never mounted. A skipped one,
 and one whose manifest cannot be read, is logged under `DEBUG=sigil:extensions`
 and listed by `skippedExtensions(state)`. An extension that is broken **and
 named in argv** fails that run with an `ExtensionError`, a message for the
-person running it, and not before. So does naming one that was skipped, which
-says why -- `The "deploy" extension cannot be used: ...` and exit `1`, rather
-than an `Unexpected argument` about a name the app declared.
+person running it, and not before. A skipped one named where an `Unexpected
+argument` would have been says why instead -- `The "deploy" extension cannot be
+used: ...`, exit `1` -- and the [guide](docs/extensions.md#naming-one-that-is-not-there)
+has what that covers and what it does not.
+
+A relative path is resolved **when the app runs**, against `baseDir` when the
+schema sets one and the working directory when it does not. A build bakes
+`commands` in and copies no extension, and `import.meta.dirname` is `dist/chunks/`
+in a built app, so a path relative to it that works from source does not work
+built: work the path out in the app, or use `installedExtensions()`.
 
 The [Extensions guide](docs/extensions.md) covers all of this, and writing an
 extension of your own.

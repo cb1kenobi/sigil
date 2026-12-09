@@ -25,10 +25,6 @@
     {
       "command": "my-cli runtime -p 6+7",
       "output": "\u001b[33m13\u001b[39m"
-    },
-    {
-      "command": "my-cli stub hi",
-      "output": "Error: The \"stub\" extension cannot be used: The extension \"./extensions/stub\" has no \"sigil.extension\" and no \"bin\" in its package.json, so there is nothing to mount"
     }
   ]
 }

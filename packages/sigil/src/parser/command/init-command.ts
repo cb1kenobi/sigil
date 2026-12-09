@@ -636,7 +636,13 @@ async function mountExtensions(
     const entry = normalizeDeclaration(value, where);
     const note = (reason: string): void => {
       extensionLog(`Skipping the extension "${mountName}" (${entry.path}): ${reason}`);
-      skipped.push({ name: mountName, path: entry.path, reason });
+      // what was declared, so that a typed alias is known for the extension it names
+      skipped.push({
+        name: mountName,
+        path: entry.path,
+        ...(entry.alias?.length ? { alias: [...entry.alias] } : {}),
+        reason,
+      });
     };
 
     let built: InternalCommand;

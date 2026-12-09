@@ -23,12 +23,14 @@ what to say about it.
 A program that is a Node script is the simplest one to start with:
 
 ```js
-// src/extensions/shout.mjs
+// extensions/shout.mjs
 console.log(process.argv.slice(2).join(' ').toUpperCase());
 ```
 
 ```ts
 // src/index.ts
+import { resolve } from 'node:path';
+
 export default {
   name: 'my-cli',
   desc: 'What my-cli does',
@@ -38,13 +40,12 @@ export default {
   baseDir: import.meta.dirname,
   commands: './commands',
   extensions: {
-    shout: { path: './extensions/shout.mjs', desc: 'Say it louder' },
+    shout: { path: resolve('extensions/shout.mjs'), desc: 'Say it louder' },
   },
 };
 ```
 
-A relative path is relative to `baseDir`, as `commands` is. The program is listed in
-help and run when its name is typed:
+The program is listed in help and run when its name is typed:
 
 ```console
 $ my-cli --help
@@ -84,6 +85,25 @@ That is `--help` going to the program, which is the point: the program's own hel
 the program's. The arguments are an array handed to the process and no shell reads
 them, so `$HOME` and `*` arrive as those characters.
 
+### Where the path comes from
+
+**A relative path in `extensions` is resolved when the app runs**, against `baseDir` when
+the schema sets one and the working directory when it does not. That is unlike
+`commands`, which `sigil build` reads and bakes into the bundle, so `commands: './commands'`
+beside `baseDir: import.meta.dirname` works built. Nothing copies an extension into
+`dist/`, and in a built app `import.meta.dirname` is `dist/chunks/`, so
+`'./extensions/shout.mjs'` beside it works from source and fails once built, with
+`was not found at .../dist/chunks/extensions/shout.mjs`.
+
+So the path is one the app works out for itself, and which one is the app's business. The
+example above resolves it against the working directory with `resolve()`, which is right
+for a tool that mounts the extensions of the project it is run in and is the same path
+from source and built. An app installed once for a user keeps its extensions somewhere
+that belongs to it, and reads them with `installedExtensions(dir)`, which holds an
+absolute path for each; [Letting users install extensions](installing-extensions.md) is
+that. Bundling an extension declared with a literal path into the build is not done yet
+(SIG-1012).
+
 ## The three kinds
 
 What an extension is, is decided from what is on disk, in this order, and none of it
@@ -91,8 +111,9 @@ is imported to find out:
 
 - A **directory whose `package.json` has `"sigil": { "extension": "<module>" }`** is a
   `sigil` extension: a sigil app, mounted in this process as part of the app.
-- Otherwise the program is the manifest's `bin`, or the path itself when it is a file.
-  A `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` file is a `node` extension, run as
+- With no `sigil` key, the program is the manifest's `bin`, or the path itself when it is a
+  file. (A `sigil` key that does not name a module is refused, and does not fall through to
+  `bin`.) A `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` file is a `node` extension, run as
   `node <file> ...` in a child. A declaration file is not one.
 - Anything else is an `executable`, a native binary run as it is, in a child.
 
@@ -111,6 +132,8 @@ makes a short example:
 
 ```ts
 // src/index.ts
+import { resolve } from 'node:path';
+
 export default {
   name: 'my-cli',
   desc: 'What my-cli does',
@@ -120,16 +143,16 @@ export default {
   baseDir: import.meta.dirname,
   commands: './commands',
   extensions: {
-    greeter: './extensions/greeter',
+    greeter: resolve('extensions/greeter'),
     runtime: { path: process.execPath, desc: 'A native executable' },
-    shout: { path: './extensions/shout.mjs', desc: 'Say it louder' },
+    shout: { path: resolve('extensions/shout.mjs'), desc: 'Say it louder' },
   },
 };
 ```
 
 and the third is the one that is a sigil app, which is a directory with a manifest:
 
-```json title="src/extensions/greeter/package.json"
+```json title="extensions/greeter/package.json"
 {
   "name": "@acme/greeter",
   "version": "1.0.0",
@@ -140,7 +163,7 @@ and the third is the one that is a sigil app, which is a directory with a manife
 ```
 
 ```js
-// src/extensions/greeter/extension.mjs
+// extensions/greeter/extension.mjs
 export default {
   name: 'greeter-program',
   commands: {
@@ -194,7 +217,7 @@ what they mean on a command:
 
 ```js
 extensions: {
-  deploy: { path: './extensions/deploy', alias: ['d'], desc: 'Ship it', hidden: false },
+  deploy: { path: resolve('extensions/deploy'), alias: ['d'], desc: 'Ship it', hidden: false },
 }
 ```
 
@@ -251,9 +274,9 @@ my-cli (src/index.ts): 1 command into dist/my-cli.mjs and dist/extension.mjs
 
 What the module exports is the same plain object the app's schema always was: a
 `default` (or a `schema`) that is an object, a function returning one, or a promise of
-one. That is the shape cli-kit's extensions had, which is why one needs no changes to
-be mounted. It also has no `main()` call in it. A hand-written extension is the module
-above, `src/extensions/greeter/extension.mjs`.
+one. That is the shape cli-kit's extensions had, so the module carries over; a package
+still needs the `sigil.extension` key to be found. It also has no `main()` call in it. A hand-written extension is the module
+above, `extensions/greeter/extension.mjs`.
 
 The build bundles what the module needs, the runtime included, so an extension
 **depends on nothing** and an installer has no install step to run. That is also why it
@@ -342,15 +365,21 @@ The reason is not lost:
 - `skippedExtensions(state)` from `@ttylabs/sigil/extensions` returns them, with the path
   as it was declared. It is what `extensions list` reads, so the person who installed an
   extension is told why it is not there.
-- **Naming one says why.** The extension is declared, so the person typed what the app
-  says exists:
+- **Naming one says why**, which is the next part.
 
-```json title="src/extensions/stub/package.json"
+### Naming one that is not there
+
+The extension is declared, so a person who types its name typed what the app says
+exists:
+
+```json title="extensions/stub/package.json"
 { "name": "stub", "version": "1.0.0" }
 ```
 
 ```ts
 // src/index.ts
+import { resolve } from 'node:path';
+
 export default {
   name: 'my-cli',
   desc: 'What my-cli does',
@@ -360,28 +389,46 @@ export default {
   baseDir: import.meta.dirname,
   commands: './commands',
   extensions: {
-    greeter: './extensions/greeter',
+    greeter: resolve('extensions/greeter'),
     runtime: { path: process.execPath, desc: 'A native executable' },
-    shout: { path: './extensions/shout.mjs', desc: 'Say it louder' },
-    stub: './extensions/stub',
+    shout: { path: resolve('extensions/shout.mjs'), desc: 'Say it louder' },
+    stub: resolve('extensions/stub'),
   },
 };
 ```
 
+Built, and run with the path the person's machine has:
+
 ```console
-$ my-cli stub hi
-Error: The "stub" extension cannot be used: The extension "./extensions/stub" has no "sigil.extension" and no "bin" in its package.json, so there is nothing to mount
+$ node dist/my-cli.mjs stub hi
+Error: The "stub" extension cannot be used: The extension "/home/you/my-cli/extensions/stub" has no "sigil.extension" and no "bin" in its package.json, so there is nothing to mount
 ```
 
 That is an error that exits `1`, not a usage error that exits `2`: the person typed
-the name correctly, and what is wrong is the program behind it. It is the same
-error an extension gives when it fails once argv has named it, whether the module
+the name correctly, and what is wrong is the program behind it. `my-cli help stub` says
+the same, and so does typing an `alias` declared for the extension.
+
+**What this covers, and what it does not.** It is asked where `Unexpected argument` would
+have been, so it covers a name that nothing else took:
+
+- `my-cli stub build` is not covered. `build` is one of the app's commands, so the context
+  moves to it, and `stub` is then a word for `build` -- its argument, or an unexpected one
+  of its own.
+- The topic-separator form, `my-cli stub:x`, is not looked up.
+- An argument of the command that was reached takes the word first, and so does
+  `allowUnexpectedArguments`. A default command is the exception: nobody typed its name, so
+  `stub` would have matched in its parent, and the parent's extension wins over the default
+  command's own argument.
+- It is the extension that is declared where the word is typed: one declared by a
+  subcommand is named under that subcommand, and not at the top.
+
+The error is the kind an extension gives when it fails once argv has named it, whether the module
 throws, exports no schema, or was removed after the app started; a program that was
 removed before it was spawned is `The "deploy" extension could not be started`, with
 the system's own reason.
 
-An extension that fails while it is loading is not recorded as done, so the next run
-tries again, and the app's own `--help` never imports one, so it works whatever is
+An extension that fails while it is loading is not recorded as done, so a later parse in the
+same process tries again -- every process starts afresh anyway -- and the app's own `--help` never imports one, so it works whatever is
 installed.
 
 The one place a broken extension can still reach the host is the shell completion
@@ -396,7 +443,16 @@ an app that wants to say more than the mount does:
 import { ExtensionError, inspectExtension, skippedExtensions } from '@ttylabs/sigil/extensions';
 
 // what a path is, read off disk and never imported: its kind, and what it would run
-const { kind, program } = inspectExtension('./src/extensions/shout.mjs');
+try {
+  const { kind, program } = inspectExtension('./extensions/shout.mjs');
+  console.log(kind, program);
+} catch (error) {
+  // there is nothing at that path that can be mounted
+  if (!(error instanceof ExtensionError)) {
+    throw error;
+  }
+  console.log(error.message);
+}
 
 export default {
   name: 'my-cli',
@@ -413,6 +469,7 @@ export default {
 };
 ```
 
-`inspectExtension()` and a mount fail with an `ExtensionError` when there is nothing to
-mount, which is a `CLIError`: its message is written for the person at the terminal and
-is printed alone.
+`inspectExtension()` throws an `ExtensionError` when there is nothing to mount. A mount does
+not: it skips the extension and records why, which is what `skippedExtensions()` reads.
+An `ExtensionError` is a `CLIError`, so its message is written for the person at the
+terminal and is printed alone.

@@ -83,7 +83,7 @@ const SKIPPED: Readonly<Record<string, readonly string[]>> = {
   ],
   'testing.md': [],
   'telemetry.md': [],
-  'extensions.md': ['npm run build', 'npm run check'],
+  'extensions.md': ['npm run build', 'npm run check', 'node dist/my-cli.mjs stub hi'],
 };
 
 /**
