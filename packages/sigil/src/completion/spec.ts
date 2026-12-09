@@ -296,7 +296,9 @@ function argLiveOf(cmd: InternalCommand, fallback?: InternalCommand): boolean {
  * built and whose own level a `commands: './dir'` declaration has already
  * expanded, so there is nothing left for it to wait for.
  *
- * @param target - A parse state, or anything carrying a context chain.
+ * @param target - A parse state, or anything carrying a context chain. It should be
+ *   one whose parse did not name a mounted sigil extension: the description of one it
+ *   did is what its load produced, and see "The limit" in `src/extensions/AGENTS.md`.
  * @returns The spec.
  * @throws If the schema names no program, since a script has to register itself
  *   for something; or whatever loading a command module threw.

@@ -264,7 +264,19 @@ the app does not control. The rule is that it can only ever be _absent_.
   ask the app at the tab -- what a `complete` source already does -- which is a follow-up and
   not a decision against it. The live REPL path (`command-line.ts`) is unchanged: it imports
   a module only when the line being typed names it. Pinned by
-  `test/extensions/completion.test.ts`, sabotaged by taking the branch out (three cases fail).
+  `test/extensions/completion.test.ts`, sabotaged by taking the branch out (four cases fail).
+
+  **The limit, which is a contract and not a mechanism.** The branch reads the registry's
+  entry, so it is the declaration's and the manifest's only for a tree argv has not loaded the
+  extension in -- which is every tree the `completion` command prints from, since argv names
+  `completion`. A state whose parse did name the extension holds the loaded command, and a
+  programmatic `completionSpec()` over it is still a leaf with no subcommands and no options
+  of its own, but its `desc` is the **schema's** where the host gave none (the load keeps the
+  module's own over the manifest's). And a `subcommandLoaded` hook that returns a spread copy
+  loses the marker -- `Internal` is not enumerable -- so that tree is walked as an ordinary
+  command, from what the load already imported and not a second import. Both found by review
+  and reproduced; left, because closing them means the walk remembering what a declaration said
+  after the registry has replaced it, which is a mechanism for a caller that does not exist.
 
 ### Spawning: the terminal, the arguments and the exit are the child's
 
