@@ -110,11 +110,13 @@ export {
   type DiscoveredApp,
   type DiscoverOptions,
 } from './discover.ts';
+export { checkExtension, EXTENSION_FILE, wantsExtension } from './extension.ts';
 export { checkMainSettings, mainSettingsIn, type MainSettingsCall } from './main-settings.ts';
 export { extractCommand, factsOf, type CommandFacts, type Extracted } from './extract.ts';
 export {
   generateBin,
   generateCommands,
+  generateExtension,
   specifier,
   type GenerateBinOptions,
   type GenerateOptions,

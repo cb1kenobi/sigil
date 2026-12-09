@@ -33,6 +33,7 @@ import { writeSummary } from '../report.ts';
 import {
   appRuns,
   checkConfig,
+  checkExtensionKey,
   commandsFound,
   failure,
   inspect,
@@ -90,7 +91,11 @@ const check: AnyCommand = command({
     // reported with the rest rather than found out at the end of a build
     const found = {
       ...inspected,
-      diagnostics: [...inspected.diagnostics, ...checkConfig(inspected)],
+      diagnostics: [
+        ...inspected.diagnostics,
+        ...checkConfig(inspected),
+        ...checkExtensionKey(inspected),
+      ],
     };
 
     if (argv.tree) {

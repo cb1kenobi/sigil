@@ -43,10 +43,12 @@
 import {
   bakedUpdateCheck,
   bundleApp,
+  checkExtension,
   type BuiltChunk,
   displayPath,
   type InlinedPackage,
   type ResolvedTree,
+  wantsExtension,
 } from '../build/index.ts';
 import { readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeSummary } from '../report.ts';
@@ -64,6 +66,7 @@ import {
   failure,
   inspect,
   reportDiagnostics,
+  reportMore,
   resolveOut,
   utilityRules,
   warnEmptyShake,
@@ -119,9 +122,9 @@ const build: AnyCommand = command({
       entry: argv.entry as string | undefined,
     });
 
-    const counts = reportDiagnostics(found);
-    if (counts.fatal) {
-      throw failure(found, counts);
+    const reported = reportDiagnostics(found);
+    if (reported.fatal) {
+      throw failure(found, reported);
     }
 
     const bin = argv.bin === undefined ? undefined : resolve(found.app.root, String(argv.bin));
@@ -149,6 +152,11 @@ const build: AnyCommand = command({
       String(argv.out === DEFAULT_BUILD_OUT ? (config.out ?? DEFAULT_BUILD_OUT) : argv.out)
     );
 
+    // the `sigil` key is about where this build writes, which is only known
+    // now. A warning, written and counted with the rest: the build is right
+    // about what it writes and the manifest is the author's to change
+    const counts = reportMore(found, checkExtension(found.app, out), reported);
+
     const name = binName(found, (argv.name as string | undefined) ?? config.name);
 
     const guard = {
@@ -170,6 +178,7 @@ const build: AnyCommand = command({
       binName: name,
       crashes: sigilConfig.crashes,
       defaultLocale: sigilConfig.locale,
+      extension: wantsExtension(found.app),
       external: (argv.external as string[] | undefined) ?? config.external ?? [],
       out,
       // what `sigil.json` says this app builds into, which the style shake
@@ -217,8 +226,10 @@ const build: AnyCommand = command({
         // warnings` is what `main` wrote -- the byte-for-byte promise covers
         // `build` as well as `check`
         `${displayPath(relative(found.app.root, result.bin) || result.bin)}${
-          result.styles || counts.warnings ? ',' : ''
-        }`,
+          result.extension
+            ? ` and ${displayPath(relative(found.app.root, result.extension) || result.extension)}`
+            : ''
+        }${result.styles || counts.warnings ? ',' : ''}`,
         // only when a sheet was actually shaken, which is only when the app
         // called `utilitySheet()`: saying nothing is the right answer for an
         // app with no utility sheet in its bundle, and `383 of 383` would be
@@ -257,6 +268,14 @@ export default build;
 function assertBuildable(found: Inspection, bin: string | undefined): void {
   if (!bin) {
     return;
+  }
+
+  // an executable of the app's own calls `main()` itself, so there is no schema
+  // for a host to mount: the manifest asks for something this cannot make
+  if (wantsExtension(found.app)) {
+    throw new CLIError(
+      'Cannot combine --bin with the "sigil.extension" key in package.json: an executable of your own calls main() itself, so there is no schema for a host to mount. Drop --bin and let the build generate the executable, or drop the key.'
+    );
   }
 
   // `kind` is `inline` for a command the schema wrote out and one of the route

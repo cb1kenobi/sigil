@@ -50,6 +50,48 @@ Not done: a bundle-only dev build that skips the type check, and
 `jsx: "react-jsxdev"` in the scaffold's tsconfig, which would ship file names in
 the release bundle.
 
+## An app another one mounts
+
+A sigil app can be mounted into another one as a command, and `sigil build` is
+what makes one mountable. The app says so in its `package.json`:
+
+```json
+{ "sigil": { "extension": "./dist/extension.mjs" } }
+```
+
+`sigil build` then writes that file beside the executable. It is the generated
+entry split in two: `extension.mjs` holds the app's schema with its command tree
+baked in and exports a function returning it, and the executable imports that and
+calls `main()`. Importing `extension.mjs` runs nothing, which is the point -- a
+host recognises an extension by reading the key, never by importing the app. Both
+are built together, so the commands and the runtime are one set of chunks.
+
+- **It is written only when the key is there.** An app without it builds exactly
+  what it always did.
+- **The build checks the key and never rewrites it.** `sigil check` and
+  `sigil build` warn when it names a file the build does not write -- the build's
+  output directory, `dist` unless `sigil.json` or `--out` says otherwise, plus
+  `extension.mjs` -- or is not a path at all.
+- **A mountable app needs a `description` in `package.json`.** A host lists an
+  extension in its help without importing it, so its line comes from the host's own
+  declaration or from that field; `sigil check` and `sigil build` warn when it is
+  missing or blank. `sigil new` writes the same text there as in the schema's `desc`.
+- **ES modules only.** `sigil package` ignores the key: extensions stay outside
+  packaged binaries.
+- **An executable of your own cannot be mounted.** `--bin` bundles a file that
+  calls `main()` itself, so there is no schema to export, and combining it with
+  the key is refused. So is `--name extension`, which would write the executable
+  over the extension.
+
+`sigil new` writes the key into every app it scaffolds, so any sigil app is
+mountable in-process by default, and deleting the key is the opt-out. An app with no
+key can still be mounted, but as a Node program that is spawned: the child cannot
+know the path it was mounted at, so its help says `Usage: my-ext` and not
+`Usage: my-cli my-ext`. The scaffold's entry already exports the schema without
+running it, so there is nothing else to change. Because the build writes
+`extension.mjs` beside the executable, `sigil new extension` is refused: the
+executable, named after the app, would be written over it.
+
 ## Packaging a binary
 
 `sigil build` leaves you an app that still needs a runtime installed.

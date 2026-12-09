@@ -739,6 +739,7 @@ hook already are that moment.
 | `examples`                    | `{ label, text }` pairs for help                                                 |
 | `readOnly`, `destructive`     | it changes nothing, or it may delete or overwrite something; not both            |
 | `idempotent`                  | running it again with the same input changes nothing more                        |
+| `passthrough`                 | claim every token after its name, as `state.passthrough`; see below              |
 
 `readOnly`, `destructive` and `idempotent` say what running the command does,
 for an agent or a person deciding whether to let it run. The parser enforces
@@ -746,6 +747,36 @@ none of them. They reach [`schema`](#describing-the-app-to-an-agent) as MCP's
 `readOnlyHint`, `destructiveHint` and `idempotentHint`, and the reference page
 for the command. Declare them in the command's module: `sigil build` carries
 the module, and warns about one declared on a placeholder in the schema.
+
+### A command that claims the rest of argv
+
+A command that is a different program -- a script, an executable, another CLI
+mounted as a command -- needs every token after its name untouched. Declare
+`passthrough: true` and it gets them as `state.passthrough`:
+
+```js
+const schema = {
+  commands: {
+    tool: {
+      desc: 'Run the tool',
+      passthrough: true,
+      run: ({ passthrough }) => spawnTool(passthrough),
+    },
+  },
+  options: { '--quiet': 'Say less' },
+};
+```
+
+`mycli --quiet tool --help -x` gives the app `--quiet` and the command
+`['--help', '-x']`. After the name, `--help`, `--version` and `--quiet` do
+nothing on the app, an option the app declared is not read, and an option nobody
+declared is not an `Unknown option`. It is not an implicit `--`: nothing lands
+in `state._` and `allowExtraArguments` is not asked. Tokens before the name are
+the app's, and its required options are still checked. A command that is the
+`default` of its parent was never named, so its `state.passthrough` is `[]`.
+
+`passthrough` beside `args`, `options`, `commands` or `format` throws, as
+`path` beside `run` does. Completion offers nothing after the name.
 
 ### Running one command from another
 
