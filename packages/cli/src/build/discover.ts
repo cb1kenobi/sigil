@@ -84,6 +84,7 @@ import {
 } from '@ttylabs/sigil/error-handler';
 import {
   defaultTypeMessage,
+  passthroughTypeMessage,
   descReturnMessage,
   descTypeMessage,
   hiddenTypeMessage,
@@ -835,6 +836,7 @@ function readCommand(
   });
   const own = placeholderFacts(object, parsed, diagnostics, named);
   const routing = placeholderRouting(object, parsed, diagnostics, named);
+  const passthrough = placeholderPassthrough(object, parsed, diagnostics, named);
   warnUnbaked(object, parsed, diagnostics, named);
 
   // what the *placeholder* declares is what help shows before the module loads,
@@ -882,6 +884,7 @@ function readCommand(
     kind: 'inline',
     module: facts.module,
     name: named,
+    ...(passthrough !== undefined ? { passthrough } : {}),
   };
 }
 
@@ -1050,7 +1053,7 @@ function placeholderFacts(
  * `undefined`, and never reads a module's `alias` or `default` for routing --
  * so it is unknown, and nothing else is baked in its place.
  *
- * One function for the seven keys the baked tree takes off a placeholder, so
+ * One function for the eight keys the baked tree takes off a placeholder, so
  * what help lists, what routes and which module is bundled cannot come to
  * disagree about which spelling runs (SIG-430, SIG-433, SIG-434). It reads
  * `flatten()`'s list rather than the source's: a spread of an object literal is
@@ -1427,6 +1430,79 @@ function placeholderRouting(
 }
 
 /**
+ * Whether a placeholder claims the rest of argv, which a module cannot say for
+ * it once it is merged.
+ *
+ * The parser asks the **loaded** command (SIG-991), and `loadCommand()` fills a
+ * module's `passthrough` in from the placeholder only where the module left it
+ * `undefined` -- so a module that says it itself needs nothing here, and a
+ * placeholder that says it is the only declaration a built app has. Left out,
+ * `tool: { path: './tool.js', passthrough: true }` claimed argv from source and
+ * parsed it as the host's after a build, the build saying only that the key was one it
+ * does not carry (SIG-320).
+ *
+ * Read as `default` is, through `readSpelled()`: the last spelling, a computed
+ * value and a spelling a later spread may replace bake nothing and warn, and a
+ * literal that is not a boolean fails the build in the runtime's own words,
+ * since the app would throw at every start.
+ *
+ * @param object - The command literal.
+ * @param parsed - The module, for positions.
+ * @param diagnostics - Where to report.
+ * @param nameString - The name string it is registered under, for the messages.
+ * @returns The flag, or `undefined` where the placeholder declares none or the
+ *   build cannot read it.
+ */
+function placeholderPassthrough(
+  object: ObjectExpression,
+  parsed: ParsedModule,
+  diagnostics: Diagnostic[],
+  nameString: string
+): boolean | undefined {
+  const { name } = commandName(nameString);
+  const consequence =
+    "the built app will parse everything after its name as the host's own arguments";
+  const spelled = readSpelled(object, 'passthrough', {
+    consequence,
+    diagnostics,
+    name,
+    parsed,
+    severity: 'warning',
+  });
+  if (!spelled) {
+    return undefined;
+  }
+
+  // an accessor's value is whatever it returns when the runtime reads it, and a
+  // method is a function, which a boolean is not
+  const read = spelled.kind === 'init' && !spelled.method ? spelled.value : undefined;
+  if (read && isUndefined(read)) {
+    return undefined;
+  }
+
+  const flag = read ? literalBoolean(read) : undefined;
+  if (flag !== undefined) {
+    return flag;
+  }
+
+  if (spelled.method || (read && isWrongType(read, 'boolean'))) {
+    diagnostics.push({
+      ...locate(parsed, (read ?? spelled).start),
+      message: passthroughTypeMessage(escapeControls(nameString)),
+      severity: 'error',
+    });
+  } else {
+    diagnostics.push({
+      ...locate(parsed, (read ?? spelled).start),
+      message: `the "${name}" command's "passthrough" is computed rather than a boolean literal, so it cannot be read at build time; ${consequence}`,
+      severity: 'warning',
+    });
+  }
+
+  return undefined;
+}
+
+/**
  * The name string a placeholder is registered under, and the module it is
  * reached by: the two things a build has to read exactly, because a built app
  * that guessed is a different app.
@@ -1653,11 +1729,12 @@ const NAME_UNREADABLE =
  *
  * What is carried is exactly what `readCommand()` reads: `desc` and `hidden`
  * (the lift), `alias`, `default` and `name` (routing), `path` and `load` (the
- * module), and `commands` when it is an object literal.
+ * module), `passthrough` (whether it claims argv, SIG-1003), and `commands` when it is
+ * an object literal.
  *
  * Properties only, of what the literal spells (`flatten()`). A spread or a
  * computed key that is not a literal can carry anything, and is reported here for nothing -- the reads above report it only for the `desc`,
- * `hidden`, `alias`, `default`, `name`, `path`, `load` and `commands` it may carry, the
+ * `hidden`, `alias`, `default`, `passthrough`, `name`, `path`, `load` and `commands` it may carry, the
  * `name`, `path` and `load` as errors.
  *
  * @param object - The command literal.

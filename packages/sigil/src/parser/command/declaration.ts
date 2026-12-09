@@ -156,3 +156,13 @@ export function annotationConflictMessage(name: string): string {
 export function defaultTypeMessage(name: string): string {
   return `Expected default in "${escapeControls(name)}" command to be a boolean`;
 }
+
+/**
+ * What a `passthrough` that is not a boolean is refused with.
+ *
+ * @param name - The name string as declared, which is what the runtime names.
+ * @returns The message.
+ */
+export function passthroughTypeMessage(name: string): string {
+  return `Expected "passthrough" in the "${escapeControls(name)}" command to be a boolean`;
+}
