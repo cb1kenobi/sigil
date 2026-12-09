@@ -80,6 +80,11 @@ An **https URL** is installed with nothing verified unless you pass
 the archive is read. Without one, the command warns on stderr and the record has
 no `source.integrity`, which `list` shows as `(unverified)`.
 
+A URL may not carry credentials in it (`https://user:password@host/x.tgz`): it is
+refused, because the address is kept in the record and printed. A signed address
+may carry its token in the query string, which is used to download and is never
+printed or recorded -- `list` and the install line show `https://host/x.tgz?…`.
+
 The archive is read by a tar reader that refuses, before it writes anything, a
 symbolic link, a hard link, a device or a pipe, an absolute path, a `..`, a
 backslash, a `:` in a name, a control character, and a name Windows will not

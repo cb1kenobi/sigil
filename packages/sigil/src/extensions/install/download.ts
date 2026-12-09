@@ -40,6 +40,52 @@ export interface TimedFetchOptions {
 }
 
 /**
+ * A URL as it may be printed or recorded: no credentials, no query, no fragment.
+ *
+ * A URL is where a token ends up when somebody pastes one -- a signed query
+ * string, an access key, `user:password@` -- and then it is in a terminal's
+ * scrollback and in a file on disk. The query is still **used** to fetch, which
+ * is what it is for; what is never done is to show it, so it reads `?…` and the
+ * reader can still tell there was one. Userinfo reads `…@`. Written over the
+ * string rather than `new URL()` because this is also asked of text that is not
+ * a URL yet -- a source being refused -- and of a record somebody else wrote.
+ *
+ * @param url - A URL, or text that may be one.
+ * @returns The same address with what may carry a secret taken out.
+ */
+export function redactUrl(url: string): string {
+  const [, scheme = '', rest = ''] = /^([a-z][a-z0-9+.-]*:[/\\]*)?([^]*)$/i.exec(url)!;
+  const end = rest.search(/[?#]/);
+  const location = end === -1 ? rest : rest.slice(0, end);
+  const tail = end === -1 ? '' : rest.slice(end);
+  const slash = location.search(/[/\\]/);
+  const authority = slash === -1 ? location : location.slice(0, slash);
+  const at = scheme ? authority.lastIndexOf('@') : -1;
+  const shown = at === -1 ? location : `…@${location.slice(at + 1)}`;
+
+  return `${scheme}${shown}${tail.startsWith('?') ? '?…' : ''}${tail.includes('#') ? '#…' : ''}`;
+}
+
+/**
+ * Whether a URL has credentials in it: anything before an `@` in its authority.
+ *
+ * Read off the text, because that is what a person typed and what would be
+ * recorded, and checked the way the WHATWG parser finds the authority -- after
+ * any run of slashes or backslashes, up to the next one or a `?` or `#` -- so
+ * `https:////user@host/` and `https://host\\@x` are each what the parser says
+ * they are. An empty `https://@host/` counts: there is nothing to keep it for.
+ *
+ * @param url - An absolute URL.
+ * @returns `true` when the authority has userinfo.
+ */
+export function hasCredentials(url: string): boolean {
+  const rest = url.replace(/^[a-z][a-z0-9+.-]*:[/\\]*/i, '');
+  const authority = rest.split(/[/\\?#]/, 1)[0]!;
+
+  return authority.includes('@');
+}
+
+/**
  * `fetch` over https with a deadline and a redirect policy.
  *
  * Https only, and the check is here rather than at each caller because it is
@@ -61,7 +107,7 @@ export interface TimedFetchOptions {
 export async function timedFetch(url: string, options: TimedFetchOptions): Promise<Response> {
   if (!/^https:\/\//i.test(url)) {
     throw new CLIError(
-      `Refusing to fetch ${escapeControls(url)}: only https URLs are fetched, because what is verified is read over the same connection as what it verifies.`
+      `Refusing to fetch ${escapeControls(redactUrl(url))}: only https URLs are fetched, because what is verified is read over the same connection as what it verifies.`
     );
   }
 
@@ -77,7 +123,7 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
     void response.body?.cancel().catch(() => undefined);
 
     throw new CLIError(
-      `Refusing ${escapeControls(url)}: it redirected to ${escapeControls(response.url)}, which is not https.`
+      `Refusing ${escapeControls(redactUrl(url))}: it redirected to ${escapeControls(redactUrl(response.url))}, which is not https.`
     );
   }
 

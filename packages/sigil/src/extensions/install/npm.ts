@@ -5,7 +5,7 @@
 import { packumentURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
-import { parseIntegrity, readBody, timedFetch, type Integrity } from './download.js';
+import { parseIntegrity, readBody, redactUrl, timedFetch, type Integrity } from './download.js';
 import { isExactVersion, isRange, maxSatisfying } from './range.js';
 
 /** How long the registry has to answer with a package's versions. */
@@ -157,7 +157,7 @@ export function unreachable(url: string, error: unknown): CLIError {
   );
 
   return new CLIError(
-    `Could not reach ${escapeControls(url)} (${reason}). Installing from a registry or a URL needs the network.`,
+    `Could not reach ${escapeControls(redactUrl(url))} (${reason}). Installing from a registry or a URL needs the network.`,
     { cause: error }
   );
 }

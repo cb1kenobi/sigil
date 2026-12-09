@@ -96,6 +96,54 @@ describe('parseSource()', () => {
       });
     });
 
+    it('should keep a query string, which is how a signed address carries its token', () => {
+      expect(parseSource('https://example.com/a/ext.tgz?sig=abc&exp=1')).toEqual({
+        kind: 'url',
+        url: 'https://example.com/a/ext.tgz?sig=abc&exp=1',
+      });
+    });
+
+    it.each([
+      'https://user:hunter2@example.com/ext.tgz',
+      'https://hunter2@example.com/ext.tgz',
+      'https://:hunter2@example.com/ext.tgz',
+      'https://@example.com/ext.tgz',
+      'https://example.com@example.org/ext.tgz?x=hunter2',
+      'https:////user:hunter2@example.com/ext.tgz',
+      'HTTPS://user:hunter2@example.com/ext.tgz',
+    ])('should refuse a URL with credentials in it, and never print them: %s', (text) => {
+      let message = '';
+
+      try {
+        parseSource(text);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).toMatch(/credentials/);
+      expect(message).not.toContain('hunter2');
+    });
+
+    it('should not take an @ in the path or the query for credentials', () => {
+      for (const text of [
+        'https://example.com/@scope/ext.tgz',
+        'https://example.com/ext.tgz?email=a@b.example',
+        'https://example.com/ext.tgz#a@b',
+      ]) {
+        expect(parseSource(text), text).toEqual({ kind: 'url', url: text });
+      }
+    });
+
+    it('should not echo a query or credentials in the refusal of another scheme', () => {
+      const http = () => parseSource('http://user:hunter2@example.com/ext.tgz?sig=hunter2');
+      const git = () => parseSource('git+https://user:hunter2@example.com/ext.git?sig=hunter2');
+
+      for (const read of [http, git]) {
+        expect(read).toThrow(/example\.com/);
+        expect(read).not.toThrow(/hunter2/);
+      }
+    });
+
     it('should refuse plain http, saying why', () => {
       expect(() => parseSource('http://example.com/ext.tgz')).toThrow(/only https URLs/);
     });

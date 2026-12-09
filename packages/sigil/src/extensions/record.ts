@@ -12,7 +12,10 @@ export type ExtensionSource =
    * install is never unverified.
    */
   | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
-  /** An https URL. `integrity` is present only when the caller gave one to check against. */
+  /**
+   * An https URL, as it is printed: its query is `?…`, since a token in a record
+   * is one on disk. `integrity` is present only when the caller gave one to check against.
+   */
   | { readonly integrity?: string; readonly type: 'url'; readonly url: string };
 
 /**

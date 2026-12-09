@@ -10,6 +10,7 @@
 import { expand } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { hasCredentials, redactUrl } from './download.js';
 import { fileURLToPath } from 'node:url';
 
 /** What a source is, before anything has been fetched or read. */
@@ -91,18 +92,26 @@ export function parseSource(
   }
 
   if (/^https:\/\//i.test(text)) {
+    // before anything is fetched, recorded or printed: a token in a URL is one
+    // that would sit in a file on disk and in the terminal's scrollback
+    if (hasCredentials(text)) {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(text))}: a URL with credentials in it (user:password@ or token@) is not installed from, because the address is kept in the extension's record and printed. Download the file and install that, or use a signed address that carries its token in the query string, which is used and never shown.`
+      );
+    }
+
     return { kind: 'url', url: text };
   }
 
   if (/^http:\/\//i.test(text)) {
     throw new CLIError(
-      `Refusing ${escapeControls(text)}: only https URLs are installed from, because what is verified is read over the same connection as what it verifies.`
+      `Refusing ${escapeControls(redactUrl(text))}: only https URLs are installed from, because what is verified is read over the same connection as what it verifies.`
     );
   }
 
   if (SCHEME.test(text)) {
     throw new CLIError(
-      `Cannot install from ${escapeControls(text)}: git sources are not supported yet. Install from an npm package name, an https URL to a tarball, a .tgz file or a directory.`
+      `Cannot install from ${escapeControls(redactUrl(text))}: git sources are not supported yet. Install from an npm package name, an https URL to a tarball, a .tgz file or a directory.`
     );
   }
 
