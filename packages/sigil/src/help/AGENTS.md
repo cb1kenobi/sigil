@@ -488,3 +488,16 @@ the entry it belongs to.
   Pinned by `help showed a routed module's name alias, but the alias did not
   run` in `test/parser/regressions.test.ts`, with the two SIG-239 cases that
   asserted the opposite rewritten rather than deleted.
+
+- **A command that claims the rest of argv lists no inherited option
+  (SIG-1003).** `passthrough: true` hands every token after the name over
+  untouched (SIG-991), so nothing of a command above it can be given there -- and
+  the screen a reader gets with `mycli --help tool` or `mycli help tool` still
+  listed the host's options under `Global options:`, and `[options]` on the usage
+  line, which are exactly what the parser would not read. `helpView()` drops the
+  inherited block for such a command, which also takes `[options]` off the usage
+  line, since that is asked of what is listed. `completionSpec()` and the live
+  completion walk already made the same call. The command's own sections and any a
+  `help` hook contributes are still printed: a passthrough command declares no
+  option of its own (that is refused), and a hook is the command's own words about
+  itself. Covered by `helping` in `test/parser/passthrough.test.ts`.

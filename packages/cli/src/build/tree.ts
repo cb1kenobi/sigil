@@ -117,6 +117,15 @@ export interface ResolvedCommand {
   readonly module?: string;
   /** What the user types. */
   readonly name: string;
+  /**
+   * Whether it claims the rest of argv (SIG-991), as its placeholder declared.
+   *
+   * A placeholder's own and never a module's: the module is bundled and its
+   * `passthrough` is read when it loads, where the placeholder's is the only
+   * declaration a built app has and is merged over a module that left it
+   * `undefined`. A routed or walked command has no placeholder to write it on.
+   */
+  readonly passthrough?: boolean;
 }
 
 /** A whole tree, and everything reading it turned up. */

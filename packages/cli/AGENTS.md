@@ -4358,6 +4358,36 @@ other is refused with numbers.
   the direction this file records everywhere. Covered by `an entry that exports no
   schema, however it reaches main()` in `test/build/schema-module.test.ts`.
 
+- **A placeholder's `passthrough` is baked, and a module's is not lifted
+  (SIG-1003).** `PLACEHOLDER_KEYS` is eight keys now, and `passthrough` is the one
+  that is neither description nor routing: the parser asks the **loaded** command
+  whether it claims argv (SIG-991), and `loadCommand()` fills a module's
+  `passthrough` in from the placeholder only where the module left it `undefined`.
+  So `tool: { path: './tool.js', passthrough: true }` claimed argv from source and,
+  built, parsed `tool --verbose` as the host's own option -- the key was in no
+  list, so `warnUnbaked()` reported it as one more property a built app does not carry
+  (SIG-320) -- a warning about a key that is a claim on argv rather than a feature
+  the app could do without. It is read by
+  `placeholderPassthrough()` as `default` is, through `readSpelled()`: the last
+  spelling, a computed value or a spelling a later spread may replace bakes nothing
+  and warns, and a literal that is not a boolean **fails the build** in the
+  runtime's own words (`passthroughTypeMessage()`, now one definition shared with
+  `initCommand()`), since the app would throw at every start. It is read for an
+  inline placeholder only and not through `placeholderRouting()`, which a package a
+  schema key points at also goes through: that module is bundled and says its own.
+  What is **not** done is lifting a module's own `passthrough` the way `desc` and
+  `hidden` are, because nothing before the load reads it -- the completion walk and
+  help both load the module first, so the module's declaration reaches them as it
+  reaches the parse. The build does not refuse `passthrough` beside `options`,
+  `args` or `commands` on a placeholder: the runtime does, from source, and a built
+  app is told that those are not carried (SIG-320) while the claim is. A spread that
+  may carry the key now adds a third warning beside `alias` and `default`, for the
+  same reason: a mixin that claims argv is the case where silence is wrong. Covered
+  by `baked the passthrough a placeholder declared` in `test/build/discover.test.ts`,
+  the emitter case in `test/build/tree.test.ts`, and `a placeholder's passthrough was
+  dropped` in `test/build-command.test.ts`, which builds and runs
+  `fixtures/discover/placeholder-passthrough` beside the source.
+
 ### Writing the CLI in sigil
 
 - **The toolchain routes its own commands, and that is what the acceptance test

@@ -206,6 +206,13 @@ function printCommand(command: ResolvedCommand, from: string, depth: number): st
     fields.push(`${pad}hidden: ${command.hidden},`);
   }
 
+  // read where argv is matched, off the loaded command, and a placeholder's is what
+  // the merge hands a module that left it `undefined` -- so a built app that did not
+  // carry it would parse the rest of argv as its own
+  if (command.passthrough !== undefined) {
+    fields.push(`${pad}passthrough: ${command.passthrough},`);
+  }
+
   if (command.module) {
     fields.push(`${pad}load: () => import(${quote(specifier(from, command.module))}),`);
   }

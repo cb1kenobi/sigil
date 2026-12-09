@@ -475,8 +475,9 @@ function relocated<T>(node: T, at: { end: number; start: number }): T {
 }
 
 /**
- * The seven keys a placeholder is read for, which a built app carries: what help
- * lists, what routes and which module it holds.
+ * The eight keys a placeholder is read for, which a built app carries: what help
+ * lists, what routes, which module it holds and whether it claims the rest of
+ * argv.
  */
 export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
   'alias',
@@ -485,6 +486,7 @@ export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
   'hidden',
   'load',
   'name',
+  'passthrough',
   'path',
 ]);
 
@@ -496,7 +498,7 @@ export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
  * the runtime registers: then it is not known to be what runs. A key spelled
  * nowhere that a spread may carry is unknown too. Read off `flatten()`'s list,
  * so a spread of a literal, or of a const the resolver answers for, is what it
- * holds. One function for a placeholder's seven keys and its nested `commands`,
+ * holds. One function for a placeholder's eight keys and its nested `commands`,
  * and for what a routed module declares that cannot route, so the three cannot
  * come to disagree about which spelling runs (SIG-430, SIG-433, SIG-434,
  * SIG-726).
