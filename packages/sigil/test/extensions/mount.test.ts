@@ -694,12 +694,131 @@ describe('a packaged binary', () => {
       const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
 
       expect(isCLIError(thrown)).toBe(true);
-      expect((thrown as Error).message).toMatch(/packaged binary cannot mount one/u);
+      // the message says what is true of it: this one was found when the app ran, and a
+      // literal path in the schema is what the build bundles
+      expect((thrown as Error).message).toMatch(/packaged binary cannot import a file outside/u);
+      expect((thrown as Error).message).toMatch(/literal path.*is bundled by `sigil build`/su);
+      expect((thrown as Error).message).toMatch(/computes or installs cannot be mounted/u);
     } finally {
       vi.unstubAllGlobals();
     }
 
     expect((await ran(host({ deploy: dir }), ['deploy', 'hello'])).thrown).toBeUndefined();
+  });
+});
+
+describe('a bundled sigil app', () => {
+  /** The declaration `sigil build` writes: the path as declared, and the symbol beside it. */
+  function bundled(options: {
+    desc?: string;
+    load: () => Promise<unknown>;
+    path?: string;
+    declared?: Record<string, unknown>;
+  }): Record<PropertyKey, unknown> {
+    return {
+      path: options.path ?? '/nowhere/on/this/machine',
+      ...options.declared,
+      [Symbol.for('@ttylabs/sigil.bundledExtension')]: {
+        desc: options.desc,
+        load: options.load,
+        module: '/nowhere/on/this/machine/dist/extension.mjs',
+        path: '/nowhere/on/this/machine',
+      },
+    };
+  }
+
+  it('should mount from what the build wrote, with nothing on disk to read', async () => {
+    const runs = key();
+    const declaration = bundled({
+      desc: 'Deploy things',
+      load: async () => ({
+        default: {
+          commands: {
+            up: { run: () => (globalThis as never as Record<string, unknown[]>)[runs]!.push('up') },
+          },
+        },
+      }),
+    });
+    (globalThis as never as Record<string, unknown[]>)[runs] = [];
+
+    const { out } = await ran(host({ deploy: declaration as never }), ['--help']);
+    expect(out).toMatch(/^ {2}deploy +Deploy things$/mu);
+
+    const state = await parse({
+      argv: ['deploy', 'up'],
+      schema: host({ deploy: declaration as never }),
+    });
+    await state.cmd!.run!(state);
+
+    expect(state.cmd?.name).toBe('up');
+    expect(recorded(runs)).toStrictEqual(['up']);
+  });
+
+  it('should be mounted in a packaged binary, which has no module loader for a file outside it', async () => {
+    const imports = key();
+    const declaration = bundled({
+      load: async () => {
+        ((globalThis as never as Record<string, unknown[]>)[imports] ??= []).push('imported');
+        return { default: { commands: { up: { run() {} } } } };
+      },
+    });
+    vi.stubGlobal('__SIGIL_UPDATE_CHECK__', JSON.stringify({ compiled: true }));
+
+    try {
+      const state = await parse({
+        argv: ['deploy', 'up'],
+        schema: host({ deploy: declaration as never }),
+      });
+      expect(state.cmd?.name).toBe('up');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(recorded(imports)).toStrictEqual(['imported']);
+  });
+
+  it('should not import the module to list it', async () => {
+    const imports = key();
+    const declaration = bundled({
+      desc: 'Deploy things',
+      load: async () => {
+        ((globalThis as never as Record<string, unknown[]>)[imports] ??= []).push('imported');
+        return { default: {} };
+      },
+    });
+
+    await ran(host({ deploy: declaration as never }), ['--help']);
+
+    expect(recorded(imports)).toStrictEqual([]);
+  });
+
+  it('should keep what the host declared: its `desc`, its alias and `hidden`', async () => {
+    const declaration = bundled({
+      declared: { alias: ['d'], desc: 'The host says so', hidden: true },
+      desc: 'The manifest says so',
+      load: async () => ({ default: { commands: { up: { run() {} } } } }),
+    });
+
+    const built = await root(host({ deploy: declaration as never }));
+    const command = built[Internal].commands.get('deploy');
+
+    expect([...command![Internal].aliases]).toStrictEqual(['d']);
+    expect(command?.desc).toBe('The host says so');
+    expect(command?.hidden).toBe(true);
+  });
+
+  it('should say which extension it is and what failed when the bundled module throws', async () => {
+    const declaration = bundled({
+      load: async () => {
+        throw new Error('chunk is gone');
+      },
+    });
+
+    const { thrown } = await ran(host({ deploy: declaration as never }), ['deploy']);
+
+    expect(isCLIError(thrown)).toBe(true);
+    expect((thrown as Error).message).toMatch(/The "deploy" extension could not be loaded/u);
+    expect((thrown as Error).message).toMatch(/chunk is gone/u);
   });
 });
 

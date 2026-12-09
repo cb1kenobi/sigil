@@ -45,6 +45,29 @@ export const mountChains: AsyncLocalStorage<readonly string[]> = new AsyncLocalS
  */
 export const MOUNTED: unique symbol = Symbol('sigil.mounted');
 
+/**
+ * What `sigil build` writes beside a declaration whose extension it bundled (SIG-1012).
+ *
+ * Under a `Symbol.for()` key on the declaration, because the generated entry of a built
+ * app is not written against this module and the key is the whole of the contract. A
+ * declaration that carries one is mounted from what it says rather than from what is on
+ * disk, which is the point: the extension was read when the app was built, and the machine
+ * it runs on has no such directory.
+ */
+export const BUNDLED: unique symbol = Symbol.for('@ttylabs/sigil.bundledExtension');
+
+/** What a bundled declaration carries under {@link BUNDLED}. */
+export interface Bundled {
+  /** What the extension is for, from its manifest as it was when the app was built. */
+  desc?: string;
+  /** Imports the module the build bundled, which is a chunk of the host. */
+  load: () => Promise<unknown>;
+  /** Where the module was when the app was built, which is what its own `baseDir` falls back to. */
+  module: string;
+  /** The extension's directory when the app was built. */
+  path: string;
+}
+
 /** What a mount is: the command to register, and what it was read as. */
 export interface Mounted {
   command: Command;
@@ -100,7 +123,9 @@ export function mountExtension(
   chain: readonly string[] = []
 ): Mounted {
   const entry = normalizeDeclaration(declaration);
-  const info = readExtension(name, entry, baseDir);
+  const bundled = (entry as { [BUNDLED]?: Bundled })[BUNDLED];
+  const info =
+    bundled === undefined ? readExtension(name, entry, baseDir) : bundledInfo(name, entry, bundled);
 
   const command: Command = { name: info.name };
   if (info.desc !== undefined) {
@@ -122,11 +147,16 @@ export function mountExtension(
     }
 
     command.load = async () => {
+      // a bundled one is part of the app, so there is nothing outside the binary to ask for
+      if (bundled !== undefined) {
+        return loadSchema(info, entry, [...chain, here], bundled.load);
+      }
+
       // asked here and not when the app starts, so an app that mounts none never asks
       const { compiledHost } = await import('../updates/host.js');
       if (await compiledHost()) {
         throw new ExtensionError(
-          `The "${escapeControls(info.name)}" extension is a sigil app, and a packaged binary cannot mount one: it has no module loader for a file outside itself. Mount it as a Node program, or build it into the app`
+          `The "${escapeControls(info.name)}" extension is a sigil app that was found when the app ran, and a packaged binary cannot import a file outside itself. A sigil extension declared with a literal path in the schema's \`extensions\` is bundled by \`sigil build\` and works here; one the app computes or installs cannot be mounted in a packaged binary`
         );
       }
 
@@ -145,6 +175,26 @@ export function mountExtension(
   (command as { [MOUNTED]?: MountedExtension })[MOUNTED] = { kind: info.kind, path: info.path };
 
   return { command, info };
+}
+
+/**
+ * What a bundled declaration is, without asking the disk.
+ *
+ * @param name - The mount name.
+ * @param entry - The declaration.
+ * @param bundled - What the build wrote on it.
+ * @returns The same shape `readExtension()` gives for a sigil extension.
+ */
+function bundledInfo(name: string, entry: ExtensionEntry, bundled: Bundled): ExtensionInfo {
+  return {
+    alias: entry.alias,
+    desc: entry.desc ?? bundled.desc,
+    hidden: entry.hidden,
+    kind: 'sigil',
+    module: bundled.module,
+    name,
+    path: bundled.path,
+  };
 }
 
 /** A real path, or the path itself where there is no such file. */
@@ -168,17 +218,20 @@ function realPath(path: string): string {
  * @param info - What was mounted.
  * @param entry - The declaration, for the properties it owns.
  * @param chain - The extensions the schema's own `extensions` would be inside.
+ * @param fetch - How to import the module. `importModule()` of the file by default; a
+ *   bundled extension's is the chunk the build made of it.
  * @returns The module, as `load` wants it.
  */
 async function loadSchema(
   info: ExtensionInfo,
   entry: ExtensionEntry,
-  chain: readonly string[]
+  chain: readonly string[],
+  fetch: () => Promise<unknown> = () => importModule(pathToFileURL(info.module!).href)
 ): Promise<{ default: Command }> {
   let schema: unknown;
 
   try {
-    const module = (await importModule(pathToFileURL(info.module!).href)) as {
+    const module = (await fetch()) as {
       default?: unknown;
       schema?: unknown;
     };
