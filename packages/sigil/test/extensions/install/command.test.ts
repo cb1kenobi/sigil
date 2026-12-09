@@ -1,0 +1,350 @@
+import { installedExtensions } from '../../../src/extensions/index.js';
+import { extensionsCommand } from '../../../src/extensions/install/index.js';
+import { runCommand } from '../../../src/testing/command.js';
+import { tempDir } from '../../temp.js';
+import { answer, readRecords, sigilPkg, sri, tgz } from './helpers.js';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * The `extensions` commands an app mounts, driven through the real `main()`
+ * and reading back what a user would see: stdout, stderr, the exit code.
+ */
+
+let box: string;
+let dir: string;
+
+beforeEach(() => {
+  box = tempDir('sigil-ext-command-');
+  dir = join(box, 'extensions');
+});
+
+afterEach(() => {
+  expect(process.exitCode, 'a run left an exit code on the worker').toBeUndefined();
+  vi.unstubAllGlobals();
+});
+
+/** Runs `host extensions <argv>`. */
+function run(...argv: string[]): ReturnType<typeof runCommand> {
+  return runCommand({
+    argv: ['extensions', ...argv],
+    schema: { commands: { extensions: extensionsCommand({ dir }) }, name: 'host' },
+  });
+}
+
+/** A `.tgz` in the box. */
+function pack(name: string, members = sigilPkg(name, '1.0.0')): string {
+  const at = join(box, `${name}.tgz`);
+
+  writeFileSync(at, tgz(members));
+
+  return at;
+}
+
+describe('extensionsCommand()', () => {
+  it('should be one command with install, link, list and uninstall under it', async () => {
+    const ran = await run('--help');
+
+    expect(ran.out).toMatch(/install/);
+    expect(ran.out).toMatch(/uninstall/);
+    expect(ran.out).toMatch(/list/);
+    expect(ran.out).toMatch(/link/);
+    expect(ran.code).toBe(0);
+  });
+
+  it('should install, and say what it installed', async () => {
+    const ran = await run('install', pack('deploy'));
+
+    expect(ran.out).toBe(`Installed deploy 1.0.0 (sigil) from ${pack('deploy')}\n`);
+    expect(ran.err).toBe('');
+    expect(ran.code).toBe(0);
+    expect(Object.keys(readRecords(dir))).toEqual(['deploy']);
+  });
+
+  it('should take --name and --force', async () => {
+    await run('install', pack('deploy'));
+
+    const taken = await run(
+      'install',
+      pack('other', sigilPkg('other', '1.0.0')),
+      '--name',
+      'deploy'
+    );
+
+    expect(taken.err).toMatch(/"deploy" is already installed, as deploy/);
+    expect(taken.code).toBe(1);
+
+    const forced = await run(
+      'install',
+      pack('other', sigilPkg('other', '1.0.0')),
+      '--name',
+      'deploy',
+      '--force'
+    );
+
+    expect(forced.out).toMatch(/Installed deploy 1.0.0/);
+    expect(readRecords(dir).deploy!.name).toBe('other');
+  });
+
+  it('should check a download against --integrity', async () => {
+    const file = pack('deploy');
+    const { readFileSync } = await import('node:fs');
+    const ok = await run('install', file, '--integrity', sri(readFileSync(file)));
+
+    expect(ok.code).toBe(0);
+
+    const bad = await run('install', file, '--integrity', sri(Buffer.from('x')));
+
+    expect(bad.err).toMatch(/does not match the sha512 digest it was given/);
+    expect(bad.code).toBe(1);
+  });
+
+  it('should warn on stderr that a URL install was not verified, and not for one that was', async () => {
+    const bytes = tgz(sigilPkg('ext', '1.0.0'));
+
+    vi.stubGlobal('fetch', async () => answer(bytes));
+
+    const unverified = await run('install', 'https://downloads.example/ext.tgz');
+
+    expect(unverified.code).toBe(0);
+    expect(unverified.err).toBe(
+      'warning: nothing verified this download. Pass --integrity sha512-<base64> to check it against a digest you trust.\n'
+    );
+    expect(unverified.out).toMatch(/\(unverified\)/);
+
+    const verified = await run(
+      'install',
+      'https://downloads.example/ext.tgz',
+      '--integrity',
+      sri(bytes),
+      '--force'
+    );
+
+    expect(verified.err).toBe('');
+  });
+
+  it('should not warn for a npm install, which is always verified', async () => {
+    const bytes = tgz(sigilPkg('thing', '1.0.0'));
+
+    vi.stubGlobal('fetch', async (url: string) =>
+      url === 'https://registry.npmjs.org/thing'
+        ? answer(
+            JSON.stringify({
+              'dist-tags': { latest: '1.0.0' },
+              versions: {
+                '1.0.0': {
+                  dist: { integrity: sri(bytes), tarball: 'https://registry.npmjs.org/thing.tgz' },
+                },
+              },
+            })
+          )
+        : answer(bytes)
+    );
+
+    const ran = await run('install', 'thing');
+
+    expect(ran.err).toBe('');
+    expect(ran.out).toBe('Installed thing 1.0.0 (sigil) from npm thing\n');
+  });
+
+  it('should say a refusal in one line and exit 1', async () => {
+    const ran = await run('install', join(box, 'nope.tgz'));
+
+    expect(ran.code).toBe(1);
+    expect(ran.err).toMatch(/no such file or directory/);
+    expect(ran.err).not.toMatch(/at .*\.ts:\d+/);
+  });
+
+  it('should link a directory', async () => {
+    const at = join(box, 'dev');
+
+    mkdirSync(at);
+    writeFileSync(
+      join(at, 'package.json'),
+      JSON.stringify({ bin: 'cli.js', name: 'dev', version: '0.1.0' })
+    );
+    writeFileSync(join(at, 'cli.js'), '');
+
+    const ran = await run('link', at);
+
+    expect(ran.out).toBe(`Linked dev 0.1.0 (node) from ${at} (linked)\n`);
+    expect(readRecords(dir).dev!.linked).toBe(true);
+  });
+
+  it('should uninstall', async () => {
+    await run('install', pack('deploy'));
+
+    const ran = await run('uninstall', 'deploy');
+
+    expect(ran.out).toBe('Removed deploy.\n');
+    expect(existsSync(join(dir, 'deploy'))).toBe(false);
+
+    const again = await run('uninstall', 'deploy');
+
+    expect(again.err).toMatch(/No extension is installed as "deploy"/);
+    expect(again.code).toBe(1);
+  });
+
+  describe('list', () => {
+    it('should say there are none when the directory is not there', async () => {
+      const ran = await run('list');
+
+      expect(ran.out).toBe('No extensions are installed.\n');
+      expect(ran.code).toBe(0);
+    });
+
+    it('should show each record: mount, package, version, kind and source', async () => {
+      await run('install', pack('deploy', sigilPkg('@acme/deploy', '1.4.0')));
+
+      const at = join(box, 'dev');
+
+      mkdirSync(at);
+      writeFileSync(
+        join(at, 'package.json'),
+        JSON.stringify({ bin: 'cli.js', name: 'dev', version: '0.1.0' })
+      );
+      writeFileSync(join(at, 'cli.js'), '');
+      await run('link', at);
+
+      const ran = await run('list');
+      const lines = ran.out.trimEnd().split('\n');
+
+      expect(lines[0]).toMatch(/^NAME\s+PACKAGE\s+VERSION\s+KIND\s+SOURCE$/);
+      expect(lines[1]).toMatch(/^deploy\s+@acme\/deploy\s+1\.4\.0\s+sigil\s+.*deploy\.tgz$/);
+      expect(lines[2]).toMatch(/^dev\s+dev\s+0\.1\.0\s+node\s+.* \(linked\)$/);
+    });
+
+    it('should list as data with --json, and print no table beside it', async () => {
+      await run('install', pack('deploy', sigilPkg('@acme/deploy', '1.4.0')));
+
+      const ran = await run('list', '--json');
+
+      expect(JSON.parse(ran.out)).toEqual({
+        extensions: [
+          {
+            kind: 'sigil',
+            linked: false,
+            mount: 'deploy',
+            package: '@acme/deploy',
+            source: pack('deploy'),
+            version: '1.4.0',
+          },
+        ],
+      });
+    });
+
+    it('should report what it cannot use and why, rather than leaving it out', async () => {
+      await run('install', pack('good'));
+
+      mkdirSync(join(dir, 'broken'));
+      writeFileSync(join(dir, 'broken', 'extension.json'), '{ nope');
+
+      mkdirSync(join(dir, 'oldformat'));
+      writeFileSync(join(dir, 'oldformat', 'extension.json'), JSON.stringify({ format: 2 }));
+
+      const ran = await run('list');
+
+      expect(ran.out).toMatch(/^good\s/m);
+      expect(ran.out).toMatch(/Not usable:/);
+      expect(ran.out).toMatch(/broken: its extension.json is unusable: it is not valid JSON/);
+      expect(ran.out).toMatch(
+        /oldformat: its extension.json is unusable: its format is 2, and only 1 is read/
+      );
+    });
+
+    it('should report what the mount left out, installed or declared by the app', async () => {
+      await run('install', pack('deploy'));
+      await run('install', pack('fine'));
+
+      const ran = await runCommand({
+        argv: ['extensions', 'list', '--json'],
+        schema: {
+          commands: {
+            // the app's own command takes the name, so the installed one is skipped
+            deploy: { desc: 'The app’s own', run: () => undefined },
+            extensions: extensionsCommand({ dir }),
+          },
+          extensions: { ...installedExtensions(dir), gone: join(box, 'not-there') },
+          name: 'host',
+        },
+      });
+      const { extensions } = JSON.parse(ran.out) as {
+        extensions: { mount: string; problem?: string; source: string }[];
+      };
+      const by = Object.fromEntries(extensions.map((row) => [row.mount, row]));
+
+      expect(ran.code).toBe(0);
+      // a sound record, and the reason the mount gave for leaving it out
+      expect(by.deploy?.problem).toMatch(/deploy/);
+      expect(by.fine?.problem).toBeUndefined();
+      // and one with no record at all, which is the app's own declaration
+      expect(by.gone?.problem).toMatch(/not found/);
+      expect(by.gone?.source).toBe(join(box, 'not-there'));
+
+      const human = await runCommand({
+        argv: ['extensions', 'list'],
+        schema: {
+          commands: {
+            deploy: { desc: 'The app’s own', run: () => undefined },
+            extensions: extensionsCommand({ dir }),
+          },
+          extensions: installedExtensions(dir),
+          name: 'host',
+        },
+      });
+
+      expect(human.out).toMatch(/Not usable:\n {2}deploy: /);
+    });
+
+    it('should report a record whose files are gone', async () => {
+      await run('install', pack('deploy'));
+
+      const { rmSync } = await import('node:fs');
+
+      rmSync(join(dir, 'deploy', '1.0.0'), { force: true, recursive: true });
+
+      const ran = await run('list');
+
+      expect(ran.out).toMatch(/deploy: its files .* is missing/);
+    });
+
+    it('should say a linked directory that moved away is missing', async () => {
+      const at = join(box, 'dev');
+
+      mkdirSync(at);
+      writeFileSync(
+        join(at, 'package.json'),
+        JSON.stringify({ bin: 'cli.js', name: 'dev', version: '0.1.0' })
+      );
+      writeFileSync(join(at, 'cli.js'), '');
+      await run('link', at);
+
+      const { rmSync } = await import('node:fs');
+
+      rmSync(at, { force: true, recursive: true });
+
+      expect((await run('list')).out).toMatch(/dev: the linked directory .* is missing/);
+    });
+
+    it('should escape what a record holds before it reaches the terminal', async () => {
+      mkdirSync(join(dir, 'odd'), { recursive: true });
+      writeFileSync(
+        join(dir, 'odd', 'extension.json'),
+        JSON.stringify({
+          format: 1,
+          kind: 'node',
+          linked: false,
+          name: 'odd\u001b[31m',
+          path: 'x',
+          source: { type: 'url', url: 'https://x.example/\u001b[31m' },
+          version: '1\u001b[0m',
+        })
+      );
+
+      const ran = await run('list');
+
+      expect(ran.out).not.toContain('\u001b');
+    });
+  });
+});

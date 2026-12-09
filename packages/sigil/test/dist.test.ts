@@ -1336,6 +1336,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // name rules it shares with `routes.ts`, and the installed-record reader. The spawn is a
   // chunk of its own that nothing here imports statically
   extensions: [52, 26_146],
+  // SIG-993: the commands, the kernel and what they print with, and none of the installer: 8,299 B over
+  // seven modules. The installer is behind an `import()`, which `extensions/install` in `test/extensions/install/dist.test.ts` holds
+  'extensions/install': [17, 8_299],
   help: [344, 175_816],
   i18n: [10, 5_094],
   // 9,446 B at 305 keys when SIG-328 set a ceiling of 18 KiB, 18,518 B at 480

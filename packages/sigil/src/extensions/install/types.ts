@@ -1,0 +1,34 @@
+/**
+ * What the installer returns and is told.
+ *
+ * The record it writes is `ExtensionRecord`, which `@ttylabs/sigil/extensions`
+ * declares and `installedExtensions()` reads back: one definition, so the
+ * installer and the mount cannot come to disagree about its shape.
+ */
+
+import type { ExtensionRecord } from '../record.js';
+
+/** What an install, a link or a read of the store answers. */
+export interface InstalledExtension {
+  /** The package directory, absolute: the version directory, or the linked path. */
+  readonly dir: string;
+  /** The name it is mounted under. */
+  readonly mount: string;
+  /** What is on record. */
+  readonly record: ExtensionRecord;
+}
+
+/** What {@link installExtension} may be told. */
+export interface InstallOptions {
+  /** The extensions directory. */
+  readonly dir: string;
+  /** Replace what is installed under the name, if it is a different package. */
+  readonly force?: boolean;
+  /**
+   * An SRI string -- `sha512-...` -- the bytes must match. Without one, an https URL is
+   * installed with nothing verified; an npm install is verified against the registry's.
+   */
+  readonly integrity?: string;
+  /** The mount name, when it is not the package's name with its scope removed. */
+  readonly name?: string;
+}

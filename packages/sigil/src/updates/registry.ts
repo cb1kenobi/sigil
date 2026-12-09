@@ -44,3 +44,21 @@ export function cacheFileName(packageName: string, distTag: string): string {
   const enc = (s: string) => encodeURIComponent(s).replace(/\*/g, '%2A');
   return `${enc(packageName)}@${enc(distTag)}.json`;
 }
+
+/**
+ * Builds the npm registry endpoint that serves a package's packument: every
+ * version it has published, each with its tarball URL and `dist.integrity`.
+ *
+ * Beside {@link distTagsURL} because both turn a package name into a path
+ * segment and the rule for a scoped name is the same one: the `/` in
+ * `@scope/name` is `%2F`, so the name stays one segment (SIG-993). A packument
+ * is megabytes for a package with a long history, which is why an install asks
+ * for the abbreviated form with an `Accept` header and this does not say so --
+ * a URL is a location and the header is the caller's.
+ */
+export function packumentURL(
+  packageName: string,
+  registryURL: string = defaultRegistryURL
+): string {
+  return `${registryURL.replace(/\/$/, '')}/${encodeURIComponent(packageName)}`;
+}

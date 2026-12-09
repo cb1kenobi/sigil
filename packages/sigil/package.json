@@ -437,6 +437,10 @@
       "types": "./dist/extensions.d.mts",
       "default": "./dist/extensions.mjs"
     },
+    "./extensions/install": {
+      "types": "./dist/extensions/install.d.mts",
+      "default": "./dist/extensions/install.mjs"
+    },
     "./form": {
       "types": "./dist/form.d.mts",
       "default": "./dist/form.mjs"
