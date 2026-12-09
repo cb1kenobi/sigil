@@ -13,10 +13,11 @@ export const DEFAULT_REGISTRY: string = defaultRegistryURL;
 const PREFIX = /^npm_config_/i;
 
 /**
- * A setting's name, the way npm spells it after reading it out of the
+ * A variable's setting name, the way npm spells it after reading it out of the
  * environment: lower case, with an underscore past the first character a dash.
- * Both sides of a comparison go through it, so the scope `my_scope` is found by
- * the variable that npm would read as `@my-scope:registry`.
+ * Only the **variable** goes through it, as in npm: the package's scope is looked
+ * up as written, so `npm_config_@my_scope:registry` is the setting
+ * `@my-scope:registry` and applies to `@my-scope/x` and not to `@my_scope/x`.
  */
 function settingName(text: string): string {
   return text.replace(/(?!^)_/g, '-').toLowerCase();
@@ -27,7 +28,7 @@ function fromEnv(
   env: NodeJS.ProcessEnv,
   setting: string
 ): { name: string; value: string } | undefined {
-  const wanted = settingName(setting);
+  const wanted = setting.toLowerCase();
   let found: { name: string; value: string } | undefined;
 
   for (const [key, value] of Object.entries(env)) {

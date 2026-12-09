@@ -73,13 +73,16 @@ describe('registryFor()', () => {
   });
 
   it('should read an underscore in a scope the way npm does, as a dash', () => {
-    // the variable npm cannot tell from `@my-scope`, so it is found by either spelling
+    // the variable is read as `@my-scope:registry`; the package's scope is not rewritten
     expect(
       registryFor('@my-scope/x', undefined, { 'npm_config_@my_scope:registry': 'https://a.test' })
     ).toBe('https://a.test');
     expect(
+      registryFor('@my_scope/x', undefined, { 'npm_config_@my_scope:registry': 'https://a.test' })
+    ).toBe(DEFAULT_REGISTRY);
+    expect(
       registryFor('@my_scope/x', undefined, { 'npm_config_@my-scope:registry': 'https://a.test' })
-    ).toBe('https://a.test');
+    ).toBe(DEFAULT_REGISTRY);
   });
 
   it('should let the option outrank every variable, for every package', () => {

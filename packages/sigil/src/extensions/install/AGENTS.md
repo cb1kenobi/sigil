@@ -285,12 +285,16 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
 - **The variable is read the way npm reads it.** The prefix is matched in either
   case, an empty value is **unset** (which is npm's rule and this file's rule for
   every environment variable), and the name after the prefix is lower-cased with
-  an underscore past the first character read as a dash -- so the scope `my_scope`
-  is set by `npm_config_@my_scope:registry`, which npm reads as `@my-scope`.
-  Both sides of the comparison go through that, so a scope is never a prefix of
-  another (`@acme` and `@acme-corp`). When `npm_config_registry` and
+  an underscore past the first character read as a dash -- so
+  `npm_config_@my_scope:registry` is the setting `@my-scope:registry`. Only the
+  variable goes through that, as in npm; the package's scope is looked up as
+  written, so that variable applies to `@my-scope/x` and **not** to `@my_scope/x`
+  (which cannot be set from the environment at all, which is npm's limit too).
+  A scope is never a prefix of another (`@acme` and `@acme-corp`). When `npm_config_registry` and
   `NPM_CONFIG_REGISTRY` are both set the lower-case one wins, which is the one
-  npm itself writes. What launches the app decides what it has, and
+  npm itself writes. (npm's own reader keeps whichever `Object.entries` yields
+  last; a rule that does not depend on insertion order was preferred, and both
+  spellings being set is a mistake either way.) What launches the app decides what it has, and
   it was measured rather than assumed: `npm run` (npm 11) exports the general
   `registry` from a `.npmrc` as `npm_config_registry` but **never a scoped one**
   (`@npmcli/config` drops any key that starts with `@`), and `pnpm run` (pnpm 12)
