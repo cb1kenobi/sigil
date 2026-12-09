@@ -1,10 +1,10 @@
 import { binaryName, hostTarget, label } from '../src/build/compile.ts';
-import { linkedFixture } from './copy-fixture.ts';
+import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { execFile } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -71,10 +71,7 @@ describe('a sigil extension declared with a literal path', () => {
 
     const ext = join(app, 'ext');
     mkdirSync(ext);
-    cpSync(extension, ext, {
-      filter: (path) => !path.split(/[\\/]/u).includes('node_modules'),
-      recursive: true,
-    });
+    copyFixture(extension, ext);
     return { app, ext };
   }
 
@@ -197,7 +194,7 @@ export default {
 
       // where the computed one is on disk, which is the whole of what a computed path is
       const computed = join(tempDir('sigil-bundled-computed-'), 'ext');
-      cpSync(ext, computed, { recursive: true });
+      copyFixture(ext, computed);
 
       rmSync(ext, { force: true, recursive: true });
 
