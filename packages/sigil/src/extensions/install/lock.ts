@@ -73,11 +73,15 @@ export async function withMountLock<T>(
   const token = `${process.pid}:${randomBytes(8).toString('hex')}`;
   const deadline = Date.now() + wait;
 
+  let cleared = false;
+
   while (!tryCreate(file, token)) {
     // a lock that was just removed is asked for again at once, whatever the
     // clock says: giving up on the iteration that cleared the way would blame
     // a lock that is no longer there
-    if (takeOverIfStale(file, stale)) {
+    // (once per sleep, so a delete that does not clear the name cannot spin)
+    if (!cleared && takeOverIfStale(file, stale)) {
+      cleared = true;
       continue;
     }
 
@@ -87,6 +91,7 @@ export async function withMountLock<T>(
       );
     }
 
+    cleared = false;
     await new Promise((done) => setTimeout(done, POLL));
   }
 
@@ -146,7 +151,8 @@ function tryCreate(file: string, token: string): boolean {
  * Removes the lock when it is older than `stale`, and only that lock.
  *
  * The token is read before the age is asked and again before the delete, and the
- * file is deleted only if both reads agree: a lock taken a moment after the first
+ * file is deleted only if both reads agree (a lock that cannot be read is judged by
+ * its age alone): a lock taken a moment after the first
  * read is a different one with a different token, and is left alone. A window
  * remains between the second read and the delete, which is a few microseconds
  * wide and requires two waiters to find one lock stale at once.
@@ -197,7 +203,8 @@ async function release(file: string, token: string): Promise<void> {
 
       return;
     } catch (error) {
-      if (!BUSY.has((error as { code?: string }).code as string)) {
+      // a refusal is transient only on Windows; elsewhere it is an answer
+      if (process.platform !== 'win32' || !BUSY.has((error as { code?: string }).code as string)) {
         return;
       }
     }

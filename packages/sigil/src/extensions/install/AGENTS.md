@@ -246,10 +246,13 @@ the other's sweep).
   part, about a second and a half per entry that stays busy. A lock this process cannot read (a mode, a second user) is taken over by age
   alone, and a takeover that cleared the way asks for the lock again at once
   rather than being judged by the deadline; a lock whose token could not be
-  written is removed by the call that made it. Nobody deletes a lock without
-  reading its token back first,
+  written is removed by the call that made it. Except for a lock that
+  cannot be read, nobody deletes one without reading its token back first,
   both when taking one over and when releasing: a holder that was taken over
-  leaves the new holder's lock alone. A window of a few microseconds remains
+  leaves the new holder's lock alone. The age is the file system's `mtime` against this machine's clock, so a store on
+  a network share whose server clock is more than 30 s off is read wrongly in
+  either direction; the store is expected to be local, as the config stores are.
+  A window of a few microseconds remains
   between that read and the unlink, in which two waiters both finding one lock
   stale could remove a lock the first of them had just made; it needs a lock that
   stood 30 s and two waiters in the same instant, and the result is two installs
