@@ -4406,7 +4406,9 @@ other is refused with numbers.
   review found one case where it does. With `topicSeparator: ':'`, `app d:bogus` loads `d`
   during the topic walk, `replace()` re-reads the module's `default`, and the claim outlives
   the refused walk, so `d` is dispatched -- a leak in the runtime, left alone here and a
-  follow-up. The `refusal` text of a package a schema key points at is untouched. Pinned by
+  follow-up. A package a schema key points at is the other exception: its entry is imported when
+  it is registered, so its `default` does route -- which is why that case is refused by
+  `refusal` rather than given this warning, and the text of that refusal is untouched. Pinned by
   the strings in `baked the passthrough a placeholder declared` and the `default` warning cases
   in `test/build/discover.test.ts`.
 
