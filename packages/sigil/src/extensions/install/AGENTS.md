@@ -294,21 +294,29 @@ scripts it will not run are something a caller has to be told; they arrive as
   as the thing to install. A packaged binary has no npm of its own and `PATH` is
   still what answers. It is run in the **extension's own directory**, so each
   extension has its own `node_modules` and A's C 1.x never meets B's C 2.x.
-- **What it is asked** is the same five things in each manager's spelling:
+- **What it is asked** is the same things in each manager's spelling:
   production dependencies, no install script (`--ignore-scripts`), no lockfile
   written back, no peer dependencies (`--legacy-peer-deps`, `auto-install-peers=false`: a
   peer is the host's to provide, and npm would install a second `@ttylabs/sigil`
   beside an extension that peers on it -- measured: `--omit=peer` does **not** do
   this, npm 11 still resolves them), and for pnpm `--ignore-workspace`, because the
   extensions directory may sit inside a workspace and the install would go to its
-  root. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
+  root, and `--ignore-pnpmfile` and `manage-package-manager-versions=false`, because
+  a `.pnpmfile.cjs` is code pnpm runs on install whatever `--ignore-scripts` says
+  (found in review, by running it) and a `packageManager` field would have pnpm
+  fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
   shown as it came. The flags were each run against npm 11, pnpm 12 and bun 1.4
   and nothing else.
-- **A `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` and `pnpm-workspace.yaml`
-  the package carries is deleted before it runs.** They are the publisher's
+- **A `.npmrc`, `.pnpmfile.cjs` and `.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` and
+  `pnpm-workspace.yaml` the package carries is deleted before it runs.** They are the publisher's
   repository's and not the user's: a `registry` that sends the dependencies
   elsewhere, a `yarnPath` that is a script the manager will run. The user's own
-  `.npmrc`, in their home directory and in the environment, is untouched.
+  `.npmrc`, in their home directory and in the environment, is untouched. The
+  manifest is the package's own and is left as it is, which is the limit: its
+  `overrides`, `resolutions` and `workspaces` are read by the manager, and a
+  `packageManager` is read by a corepack shim. The child's environment sets
+  `NoDefaultCurrentDirectoryInExePath`, so that on Windows a shim's bare `node` is not
+  looked for in the package's directory first (not verified on Windows).
 - **Private registries and `.npmrc` are the manager's to read, which is a reason
   to use one.** An install that needs a token for a scoped registry works because
   `npm install` would have worked in that directory. SIG-1005's direct registry
@@ -326,7 +334,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   only verifies its binary); and not run, which is the whole of the safety. It reads
   `node_modules` itself rather than asking the manager, so the answer is the same
   whichever one ran, and it walks nested `node_modules` and pnpm's `.pnpm` store and
-  never follows a symbolic link, so a package is read once.
+  never follows a symbolic link, so a package is read once. A package with no name is
+  named by its path inside the package, never the scratch directory. bun's isolated
+  linker store (`.bun`) is not walked: the default layout is.
 - **A dependency that came out as a link to somewhere outside the package is
   refused.** `file:../x` is a symbolic link to a path relative to where it was
   installed, and the install is then **moved** into the store: the link would
@@ -348,7 +358,11 @@ scripts it will not run are something a caller has to be told; they arrive as
   each line escaped -- it is text from a registry -- with the scratch directory's
   name taken out like every other refusal about a package, and "Nothing was
   installed". Its output is not shown when it succeeds. It has ten minutes; a
-  process that is slower is stopped, and one that cannot be started says why.
+  process that is slower is stopped, **and waited for** before the install says so,
+  because the scratch directory is removed next and must not be written to (it is
+  given up on 10 s after the stop if a grandchild holds its pipes). One that cannot
+  be started says why. The mount is also asked once, unlocked, before the manager runs, so
+  a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
   arguments the fixed ones above, because node will not start one without.
 - **A dependency name that is a path is refused before anything is run**, as

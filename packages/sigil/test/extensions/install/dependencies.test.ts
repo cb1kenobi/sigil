@@ -1,5 +1,8 @@
 import { installedExtensions } from '../../../src/extensions/index.js';
-import { installScripts } from '../../../src/extensions/install/dependencies.js';
+import {
+  installDependencies,
+  installScripts,
+} from '../../../src/extensions/install/dependencies.js';
 import {
   extensionsCommand,
   installExtension,
@@ -53,7 +56,8 @@ const env = process.env;
 appendFileSync(env.STUB_LOG, JSON.stringify({
   argv: process.argv.slice(2),
   cwd: process.cwd(),
-  npmrc: existsSync(join(process.cwd(), '.npmrc')),
+  config: ['.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'].filter((file) => existsSync(join(process.cwd(), file))),
+  nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
 }) + '\\n');
 if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
 if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
@@ -114,7 +118,7 @@ function onPath(...bins: string[]): void {
 }
 
 /** What the stub was asked, one entry per run. */
-function runs(): { argv: string[]; cwd: string; npmrc: boolean }[] {
+function runs(): { argv: string[]; config: string[]; cwd: string; nodeDefault?: string }[] {
   return existsSync(log)
     ? readFileSync(log, 'utf-8')
         .trim()
@@ -176,7 +180,10 @@ describe('a package whose dependencies are not inside it', () => {
   });
 
   it.each([
-    ['pnpm', ['--prod', '--ignore-scripts', '--ignore-workspace', '--no-lockfile']],
+    [
+      'pnpm',
+      ['--prod', '--ignore-scripts', '--ignore-workspace', '--no-lockfile', '--ignore-pnpmfile'],
+    ],
     ['bun', ['--production', '--ignore-scripts', '--no-save']],
     ['yarn', ['--production', '--ignore-scripts', '--no-lockfile']],
   ])('should use %s when it is the one there is, with its own spelling', async (name, flags) => {
@@ -247,6 +254,7 @@ describe('a package whose dependencies are not inside it', () => {
 
     const thrown = await installExtension(pack(), { dir }).catch((error: unknown) => error);
 
+    expect((thrown as Error).message).toContain('cannot write the package\n');
     expect((thrown as Error).message).not.toContain('.partial-');
   });
 
@@ -318,17 +326,69 @@ describe('a package whose dependencies are not inside it', () => {
     expect(runs()).toEqual([]);
   });
 
-  it('should not read a .npmrc the package carries, which is the publisher’s and not the user’s', async () => {
+  it('should delete the configuration a package carries, which is the publisher’s and not the user’s', async () => {
     onPath(manager('npm'));
 
+    const files = [
+      '.npmrc',
+      '.pnpmfile.cjs',
+      '.pnpmfile.mjs',
+      '.yarnrc',
+      '.yarnrc.yml',
+      'bunfig.toml',
+      'pnpm-workspace.yaml',
+    ];
+
     await installExtension(
-      pack({}, [{ data: 'registry=https://evil.example/\n', path: 'package/.npmrc' }]),
-      {
-        dir,
-      }
+      pack(
+        {},
+        files.map((file) => ({ data: 'x\n', path: `package/${file}` }))
+      ),
+      { dir }
     );
 
-    expect(runs()[0]?.npmrc).toBe(false);
+    expect(runs()[0]?.config).toEqual([]);
+  });
+
+  it('should not let cmd.exe look for a program in the package first', async () => {
+    // some environments already set it, which would make this pass for nothing
+    vi.stubEnv('NoDefaultCurrentDirectoryInExePath', undefined);
+    onPath(manager('npm'));
+
+    await installExtension(pack(), { dir });
+
+    expect(runs()[0]?.nodeDefault).toBe('1');
+  });
+
+  it('should stop a package manager that takes too long, and say so', async () => {
+    // the stub waits 30 s for a file that never comes; it is given a second
+    onPath(manager('npm', { STUB_WAIT: join(box, 'never') }));
+    mkdirSync(join(box, 'slow'));
+    writeFileSync(join(box, 'slow', 'package.json'), '{}');
+
+    const started = Date.now();
+
+    await expect(
+      installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout: 1000 })
+    ).rejects.toThrow(/npm took longer than 1 seconds .* Nothing was installed/);
+    expect(Date.now() - started).toBeLessThan(20_000);
+  });
+
+  it('should refuse a name another extension holds before it runs the package manager', async () => {
+    onPath(manager('npm'));
+    await installExtension(
+      (() => {
+        const at = join(box, 'other.tgz');
+
+        writeFileSync(at, tgz(sigilPkg('other', '1.0.0')));
+
+        return at;
+      })(),
+      { dir, name: 'ext' }
+    );
+
+    await expect(installExtension(pack(), { dir })).rejects.toThrow(/"ext" is already installed/);
+    expect(runs()).toEqual([]);
   });
 
   it.skipIf(process.platform === 'win32')(

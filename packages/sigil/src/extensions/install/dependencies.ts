@@ -11,6 +11,7 @@ import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import type { Manifest } from './package.js';
+import type { ChildProcess } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
@@ -18,7 +19,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 interface Manager {
   /** What it is called on `PATH`. */
   readonly name: string;
-  /** What it is asked, which is the same four things in each one's own spelling. */
+  /** What it is asked, which is the same things in each one's own spelling. */
   readonly args: readonly string[];
 }
 
@@ -56,6 +57,10 @@ const MANAGERS: readonly Manager[] = [
       '--ignore-workspace',
       '--no-lockfile',
       '--config.auto-install-peers=false',
+      // a `.pnpmfile.cjs` is code pnpm runs on install, `--ignore-scripts` or not; and a
+      // `packageManager` field would have pnpm fetch and switch to another pnpm
+      '--ignore-pnpmfile',
+      '--config.manage-package-manager-versions=false',
     ],
     name: 'pnpm',
   },
@@ -70,10 +75,18 @@ const MANAGERS: readonly Manager[] = [
  * The configuration a package manager reads from the directory it runs in, which
  * a downloaded package can carry and an install has no business honoring: a
  * `registry` that sends the dependencies somewhere else, a `yarnPath` that is a
- * script it will run. They are the publisher's repository's, and the user's own
+ * script it will run, a `.pnpmfile.cjs` that is one. They are the publisher's repository's, and the user's own
  * are in their home directory and in the environment, which is untouched.
  */
-const PROJECT_CONFIG = ['.npmrc', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'];
+const PROJECT_CONFIG = [
+  '.npmrc',
+  '.pnpmfile.cjs',
+  '.pnpmfile.mjs',
+  '.yarnrc',
+  '.yarnrc.yml',
+  'bunfig.toml',
+  'pnpm-workspace.yaml',
+];
 
 /** How long a package manager has. Long, because the alternative to waiting is failing an install that was going to work. */
 const TIMEOUT = 10 * 60_000;
@@ -117,7 +130,8 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  */
 export async function installDependencies(
   dir: string,
-  manifest: Manifest
+  manifest: Manifest,
+  options: { readonly timeout?: number } = {}
 ): Promise<readonly string[]> {
   const names = dependencyNames(manifest);
 
@@ -127,7 +141,7 @@ export async function installDependencies(
 
   const manager = await findManager();
 
-  await run(manager, dir);
+  await run(manager, dir, options.timeout ?? TIMEOUT);
 
   for (const name of names) {
     assertInstalled(dir, name, manager.name);
@@ -178,7 +192,11 @@ async function findManager(): Promise<Manager & { readonly path: string }> {
 }
 
 /** Runs a package manager in `dir` and waits, refusing with what it said when it fails. */
-async function run(manager: Manager & { readonly path: string }, dir: string): Promise<void> {
+async function run(
+  manager: Manager & { readonly path: string },
+  dir: string,
+  timeout: number
+): Promise<void> {
   const { spawn } = await import('node:child_process');
 
   for (const file of PROJECT_CONFIG) {
@@ -197,27 +215,63 @@ async function run(manager: Manager & { readonly path: string }, dir: string): P
 
   const ended = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
     (resolve, reject) => {
-      const child = spawn(shell ? `"${manager.path}"` : manager.path, [...manager.args], {
-        cwd: dir,
-        shell,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
-      const timer = setTimeout(() => {
-        child.kill();
+      let child: ChildProcess;
+
+      try {
+        // through a shell the arguments are the fixed ones above, joined into the
+        // command: an argument array with `shell` set is DEP0190 on current node.
+        // `NoDefaultCurrentDirectoryInExePath` is cmd.exe's: without it a bare `node`
+        // in a shim is looked for in the package's directory before `PATH`
+        child = spawn(
+          shell ? [`"${manager.path}"`, ...manager.args].join(' ') : manager.path,
+          shell ? [] : [...manager.args],
+          {
+            cwd: dir,
+            env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
+            shell,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true,
+          }
+        );
+      } catch (error) {
         reject(
           new CLIError(
-            `${manager.name} took longer than ${TIMEOUT / 60_000} minutes to install the package's dependencies and was stopped. Nothing was installed.`
+            `Could not run ${manager.name} to install the package's dependencies: ${escapeControls((error as Error).message)}`
           )
         );
-      }, TIMEOUT);
 
-      child.stdout.setEncoding('utf-8');
-      child.stderr.setEncoding('utf-8');
-      child.stdout.on('data', keep);
-      child.stderr.on('data', keep);
+        return;
+      }
+
+      const timedOut = (): CLIError =>
+        new CLIError(
+          `${manager.name} took longer than ${Math.max(1, Math.round(timeout / 1000))} seconds to install the package's dependencies and was stopped. Nothing was installed.`
+        );
+      let stopped = false;
+      let giveUp: NodeJS.Timeout | undefined;
+      const timer = setTimeout(() => {
+        stopped = true;
+        child.kill();
+        // `close` waits for the pipes, and a child that outlived the manager holds
+        // them: what must not happen is the staging directory being removed while
+        // something is still writing to it, so this waits for the exit, and only
+        // gives up on it after a while
+        setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+        giveUp = setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          reject(timedOut());
+        }, 10_000);
+        giveUp.unref();
+      }, timeout);
+
+      child.stdout?.setEncoding('utf-8');
+      child.stderr?.setEncoding('utf-8');
+      child.stdout?.on('data', keep);
+      child.stderr?.on('data', keep);
       child.once('error', (error) => {
         clearTimeout(timer);
+        clearTimeout(giveUp);
         reject(
           new CLIError(
             `Could not run ${manager.name} to install the package's dependencies: ${escapeControls(error.message)}`
@@ -226,7 +280,13 @@ async function run(manager: Manager & { readonly path: string }, dir: string): P
       });
       child.once('close', (code, signal) => {
         clearTimeout(timer);
-        resolve({ code, signal });
+        clearTimeout(giveUp);
+
+        if (stopped) {
+          reject(timedOut());
+        } else {
+          resolve({ code, signal });
+        }
       });
     }
   );
@@ -333,7 +393,7 @@ export function installScripts(dir: string): string[] {
         );
 
       if (declared || (manifest.gypfile !== false && existsSync(join(at, 'binding.gyp')))) {
-        const name = typeof manifest.name === 'string' ? manifest.name : at;
+        const name = typeof manifest.name === 'string' ? manifest.name : relative(dir, at);
         const version = typeof manifest.version === 'string' ? `@${manifest.version}` : '';
 
         found.add(`${name}${version}`);

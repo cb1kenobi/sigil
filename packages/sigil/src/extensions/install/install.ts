@@ -43,7 +43,15 @@ import {
 } from './store.js';
 import { readTar } from './tar.js';
 import type { InstallOptions, InstalledExtension } from './types.js';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, type Stats } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  type Stats,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 /** How long a tarball has to arrive. Long, because the alternative to waiting is failing an install that was going to work. */
@@ -317,14 +325,6 @@ async function fromTarball(
     const mount = assertMount(options.name ?? unscoped(name));
     const version = versionOf(manifest, bytes);
 
-    // the dependencies are installed here: in the package's own scratch directory,
-    // where nothing is shared, and **before** the mount's lock is taken, so that a
-    // waiter is never waiting on somebody else's package manager (SIG-1007's lock
-    // is for the rename and the record, which are bounded). A failure leaves
-    // nothing but the scratch directory, which the `finally` removes
-    const warnings = await installDependencies(staging, manifest).catch((error: unknown) => {
-      throw hideStaging(error, staging);
-    });
     const record: ExtensionRecord = {
       ...describe(manifest),
       format: 1,
@@ -335,6 +335,20 @@ async function fromTarball(
       source: sourceRecord(origin, given),
       version,
     };
+
+    // the mount is asked about once before the minutes are spent, and again under the
+    // lock, which is the answer that counts: a name held by another extension is refused
+    // here rather than after the package manager has run
+    await assertFree(dir, mount, record, options.force);
+
+    // the dependencies are installed here: in the package's own scratch directory,
+    // where nothing is shared, and **before** the mount's lock is taken, so that a
+    // waiter is never waiting on somebody else's package manager (SIG-1007's lock
+    // is for the rename and the record, which are bounded). A failure leaves
+    // nothing but the scratch directory, which the `finally` removes
+    const warnings = await installDependencies(staging, manifest).catch((error: unknown) => {
+      throw hideStaging(error, staging);
+    });
 
     // everything above is the package's own and shared with nobody; from here
     // on the mount's directory is read and written, so it is taken in turn
@@ -375,10 +389,23 @@ async function fromTarball(
 /** An error about a package with the scratch directory it was unpacked in taken out of its message. */
 function hideStaging(error: unknown, staging: string): unknown {
   if (error instanceof CLIError) {
-    error.message = error.message.split(escapeControls(staging)).join('the package');
+    // the real path is what a package manager prints (a store reached through a link, /var on
+    // a Mac), and it is asked first because the made one can be the end of it
+    for (const name of new Set([realpathOrSelf(staging), staging])) {
+      error.message = error.message.split(escapeControls(name)).join('the package');
+    }
   }
 
   return error;
+}
+
+/** A path with its links resolved, or as it was when it cannot be. */
+function realpathOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 /** Where a tarball came from, which is what its record keeps of it. */
