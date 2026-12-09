@@ -233,7 +233,7 @@ describe('importModule', () => {
  *
  * `process.getBuiltinModule()` is what answers "is this a SEA", so it is what is
  * stood in for -- `isSea()` is the one thing a test process cannot be, and the
- * real thing is proved in a built binary by `packages/cli/test/extension-sea.test.ts`.
+ * real thing is proved in a built binary by `packages/cli/test/extension-bundled.test.ts`.
  * Everything below the question is real: node's own `createRequire()` loads the
  * files, so what is compared is what a caller of `import()` would have read.
  */

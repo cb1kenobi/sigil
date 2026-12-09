@@ -3065,9 +3065,11 @@ packaged binary as it does anywhere, and the two runtimes differ in how:
   `createRequire(process.execPath)(file)`, which loads ESM, CommonJS and TypeScript from disk
   along with the module's own relative imports, its `node_modules` and its own dynamic
   `import()`. The module has to have **no top-level `await`**, which `require()` refuses with
-  `ERR_REQUIRE_ASYNC_MODULE`: that is a `CLIError` naming the file and saying so, and an
-  extension built by `sigil build` has none. The routed directories and command packages an
-  app did not bundle are loaded the same way.
+  `ERR_REQUIRE_ASYNC_MODULE`: for an extension that is an error naming the file and saying so,
+  and an extension built by `sigil build` has none. The routed directories and command
+  packages an app did not bundle are loaded the same way, and one of those with a top-level
+  `await` is a crash, which a built app prints as its generic line (`DEBUG=sigil:error` says
+  which).
 
 ---
 

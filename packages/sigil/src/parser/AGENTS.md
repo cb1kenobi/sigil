@@ -3224,10 +3224,18 @@ written in a vitest file is vite's import. What it took on this side:
   reads `default`. The one thing `require()` cannot load is a module with a top-level
   `await` (`ERR_REQUIRE_ASYNC_MODULE`), and it is a `CLIError` naming the file and
   saying a packaged binary cannot load a module that has one, with the original as its
-  `cause` -- it is the **module's** limit and not a crash of the framework's. A routed
+  `cause` (Node's own message, which advises flags a packaged binary's user cannot pass,
+  is left there rather than in the text) -- it is the **module's** limit and not a crash of
+  the framework's. An extension's `loadSchema()` wraps it as
+  `The "x" extension could not be loaded`, which is how it reaches a person. A routed
   module's `loadCommand()` wraps it like any failed import
-  (`Failed to load command module`), and an extension's `loadSchema()` as
-  `The "x" extension could not be loaded`. Covered by "importModule in a single
+  (`Failed to load command module`), a crash, so in a built app **a routed module with a
+  top-level `await` prints the generic crash line** and the message is under
+  `DEBUG=sigil:error`. That is left: `loadCommand()` wraps every import failure the same way,
+  an app's own routes are bundled by `sigil build` where this branch is never reached, and
+  letting a `CLIError` through there would also let a module that throws one while it
+  evaluates change from a crash to a report. A **routed module of an extension** found when
+  the app ran is the case that reaches it. Covered by "importModule in a single
   executable" in `test/parser/import-module.test.ts`, which stands in for `isSea()`
   only (the loading is node's own), and in a **built** single executable by
   `packages/cli/test/extension-bundled.test.ts`; sabotaged by making the default

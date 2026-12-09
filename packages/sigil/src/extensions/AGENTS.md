@@ -520,10 +520,10 @@ build in three, and none of the decisions is the obvious one.
   sigil entry beside a readable `baseDir` as bundled.
 - **Pinned by** `test/extension-bundled.test.ts` in `packages/cli`, which builds an
   extension and a host, **deletes the extension's directory**, and runs the built app, and
-  with Bun installed packages the host for this machine and runs the binary naming the
-  extension; and by `test/build/bundled-extensions.test.ts` and the "a bundled sigil app"
+  with Bun installed, or Node 25.5 or later, packages the host for this machine with each
+  and runs the binary naming the extension; and by `test/build/bundled-extensions.test.ts` and the "a bundled sigil app"
   cases in `test/extensions/mount.test.ts`. Sabotaged by taking `...bundle(schema.extensions)`
   out of `compose()` (the generated-entry case and all four end-to-end cases), the
-  the `bundled.load` branch out of the mount (three cases), the `baseDir` requirement out of
+  `bundled.load` branch out of the mount (three cases), the `baseDir` requirement out of
   `resolution()` (the no-`baseDir` case), `settled` out of the relative check (two cases) and
   the `declared` match out of `bundle()` (the changed-entry case).

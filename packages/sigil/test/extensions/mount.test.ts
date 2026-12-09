@@ -686,7 +686,9 @@ describe('an extension that fails when argv names it', () => {
 });
 
 describe('a packaged binary', () => {
-  it('should mount a sigil app it found when it ran, through the same loader as anywhere', async () => {
+  // `compiled: true` is what a refusal would read, so this fails if one comes back; the loading
+  // itself is proved in a built binary by `packages/cli/test/extension-bundled.test.ts`
+  it('should not refuse a sigil app it found when it ran, which a packaged binary once did', async () => {
     const dir = sigilPackage('packaged', {});
     vi.stubGlobal('__SIGIL_UPDATE_CHECK__', JSON.stringify({ compiled: true }));
 
