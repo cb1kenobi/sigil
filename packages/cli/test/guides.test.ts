@@ -42,13 +42,20 @@ import { beforeAll, describe, expect, it } from 'vitest';
  *   app's bin is run from source, with the lines under it as the output it must
  *   print -- stdout, then stderr, since a transcript has no way to say which
  *   stream a line went to;
+ * - a `$ npm run build` line builds the app, with the toolchain from source, and
+ *   has to exit `0` and print the lines the transcript shows after its `...`.
+ *   The table of files above them carries a size per file and is the part that
+ *   changes with the runtime, so it is elided and the summary line is the claim:
+ *   how many commands were built, and which files were written. A page that
+ *   still said `dist/my-cli.mjs` alone after the build began writing
+ *   `dist/extension.mjs` too (SIG-994) was found by a reviewer reading it;
  * - a `$ npm test` line runs the app's own vitest over every test file the
  *   guide has written so far, and has to pass, with the lines the transcript
  *   shows in its summary. This is what makes a guide about testing checkable at
  *   all: its examples are tests, and the only way to know a test on the page
  *   still passes is to run it.
  *
- * A `$` line that runs anything else -- `npx`, `npm run build`, the bundle in
+ * A `$` line that runs anything else -- `npx`, `npm run check`, the bundle in
  * `dist/` -- is left alone. Those need a network, a package manager or a build,
  * which is the `new.test.ts` reason for doing that half by hand, and the guides
  * show their output as illustration rather than as a claim this can check.
@@ -77,13 +84,23 @@ const require = createRequire(import.meta.url);
 const SKIPPED: Readonly<Record<string, readonly string[]>> = {
   'getting-started.md': [
     'npx @ttylabs/cli new my-cli --yes',
-    'npm run build',
     'node dist/my-cli.mjs --help',
     'node dist/my-cli.mjs --version',
   ],
   'testing.md': [],
   'telemetry.md': [],
-  'extensions.md': ['npm run build', 'npm run check', 'node dist/my-cli.mjs stub hi'],
+  'extensions.md': ['npm run check', 'node dist/my-cli.mjs stub hi'],
+};
+
+/**
+ * How many `$ npm run build` lines each guide shows, written down so that a guide that
+ * stopped showing its build, or whose build stopped being replayed, is a failure.
+ */
+const BUILDS: Readonly<Record<string, number>> = {
+  'getting-started.md': 1,
+  'testing.md': 0,
+  'telemetry.md': 0,
+  'extensions.md': 1,
 };
 
 /**
@@ -115,6 +132,7 @@ for (const guide of GUIDES) {
       } else {
         expect(all.filter((step) => step.kind === 'test').length).toBeGreaterThan(0);
       }
+      expect(all.filter((step) => step.kind === 'build').length).toBe(BUILDS[guide.file]);
       // and a `$` line that silently stopped being runnable is the same hole
       // from the other side, so what is skipped is written down
       expect(skipped).toEqual(SKIPPED[guide.file]);
@@ -142,6 +160,21 @@ for (const guide of GUIDES) {
           const ran = await run(dir, step.argv, environment(all, step.env));
           expect(ran.output).toBe(step.expected);
         });
+      } else if (step.kind === 'build') {
+        it(`should print what it shows for \`$ ${step.typed}\``, async () => {
+          upTo(index);
+          const ran = await run(dir, step.argv, environment(all, TEST_ENV));
+
+          // the whole output on failure, since it is what says what the build refused
+          expect(ran.code, ran.output).toBe(0);
+          // the lines the page shows, in the order it shows them: what they are
+          // picked out of opens with a table of sizes. Whole lines rather than a
+          // prefix, so that a summary naming one file where the build wrote two
+          // is not the line the page shows
+          const shown = ran.output.split('\n').filter((line) => step.expected.includes(line));
+          expect(shown, ran.output).toEqual(step.expected);
+          expect(step.expected.length).toBeGreaterThan(0);
+        }, 120_000);
       } else if (step.kind === 'test') {
         it(`should pass the tests it shows for \`$ ${step.typed}\``, async () => {
           upTo(index);

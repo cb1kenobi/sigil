@@ -89,6 +89,13 @@ export type Step =
   | { readonly kind: 'write'; readonly body: string; readonly path: string }
   | {
       readonly argv: readonly string[];
+      /** The lines the transcript shows, in order, with every `...` taken out. */
+      readonly expected: readonly string[];
+      readonly kind: 'build';
+      readonly typed: string;
+    }
+  | {
+      readonly argv: readonly string[];
       readonly env: Readonly<Record<string, string>>;
       readonly expected: string;
       readonly kind: 'run';
@@ -146,6 +153,16 @@ export function misplaced(guide: Guide, markdown: string): string[] {
   return found;
 }
 
+/**
+ * The argv that builds a scaffolded app, from the app's directory: what its
+ * `build` script runs, `sigil build`, with node directly and the toolchain
+ * from source, as `pnpm --filter @ttylabs/cli dev` runs it. The app has no
+ * `@ttylabs/cli` installed in it, and does not need one: the build reads the
+ * app off disk and bundles `@ttylabs/sigil` from the copy `prepare()` put under
+ * its `node_modules`.
+ */
+const BUILD: readonly string[] = [join(root, 'packages/cli/src/sigil.ts'), 'build'];
+
 /** A leading `NAME=value` on a transcript line. */
 const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
 
@@ -156,6 +173,14 @@ const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
  *   path, replacing whatever an earlier block wrote there;
  * - a `console` block is a transcript, and every `$` line in it that calls the
  *   app's bin is a run, with the lines under it as the output it must print;
+ * - a `$ npm run build` line is the app's build, run over every file written so
+ *   far, with the toolchain from source -- what the app's `build` script runs,
+ *   `sigil build`. Its output opens with a table of every file written and its
+ *   size, which changes with every edit to the runtime, so the transcript elides
+ *   it with `...` and what it does show has to appear in the output, in order:
+ *   the summary line, which is what says how many commands were built and which
+ *   files were written. A step of its own rather than a run, for the reason a
+ *   test run is: the output is not fixed, so there is nothing to capture;
  * - a `$ npm test` line is the app's test suite, run over every file written
  *   so far. A vitest summary carries a start time and a duration, so the
  *   transcript elides with `...` and what it does show has to appear in the
@@ -215,6 +240,15 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
           argv: OWN_SUITE,
           expected: rest.filter((line) => line !== '...'),
           kind: 'test',
+          typed,
+        });
+        continue;
+      }
+      if (Object.keys(env).length === 0 && words.join(' ') === 'npm run build') {
+        out.push({
+          argv: BUILD,
+          expected: rest.filter((line) => line !== '...'),
+          kind: 'build',
           typed,
         });
         continue;
