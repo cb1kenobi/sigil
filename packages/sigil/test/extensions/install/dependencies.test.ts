@@ -12,8 +12,8 @@ import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
+import { spawnSync } from 'node:child_process';
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -85,6 +85,24 @@ for (const name of Object.keys(manifest.dependencies ?? {})) {
 `;
 
 /**
+ * Writes a script the test is about to run, without this process ever holding the file
+ * open for writing: `packages/cli/test/executable.ts`'s `writeExecutable()`, which is
+ * why (SIG-482, `ETXTBSY` on Linux), and which is not imported because it is another
+ * package's test helper and is imported there with a `.ts` extension this package's
+ * tsconfig refuses. The mode is set by the shell for the same reason.
+ */
+function writeStub(path: string, contents: string): void {
+  const wrote = spawnSync('/bin/sh', ['-c', 'cat > "$1" && chmod 755 "$1"', 'sh', path], {
+    encoding: 'utf-8',
+    input: contents,
+  });
+
+  if (wrote.status !== 0) {
+    throw new Error(`Could not write ${path}: ${wrote.stderr}`);
+  }
+}
+
+/**
  * Puts a package manager called `name` on a `PATH` of its own, which is that
  * directory and nothing else. A `.cmd` on Windows, where that is what a manager
  * is and what `which()` finds.
@@ -99,8 +117,7 @@ function manager(name: string, env: Record<string, string> = {}): string {
   if (process.platform === 'win32') {
     writeFileSync(join(bin, `${name}.cmd`), `@"${process.execPath}" "${body}" %*\r\n`);
   } else {
-    writeFileSync(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${body}" "$@"\n`);
-    chmodSync(join(bin, name), 0o755);
+    writeStub(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${body}" "$@"\n`);
   }
 
   vi.stubEnv('STUB_LOG', log);
