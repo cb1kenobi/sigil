@@ -1,7 +1,8 @@
 import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
 import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
 import { spawn } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { type AddressInfo, createServer, type Socket } from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * A program run into an emulator over pipes: what it sees, what reaches the
@@ -160,23 +161,78 @@ describe('spawnInEmulator', () => {
     }
   );
 
+  // SIG-1055: this used to have a grandchild write a letter every 100 ms and compare the
+  // whole against the 250 ms grace, which left 150 ms of timer slack. A host whose event
+  // loop was held for that long went round to its timers before its pipes, gave up with the
+  // letters still unread, and failed as `expected 'go' to be 'go abcd'`. Now nothing
+  // waits on a clock: the grandchild writes what the test sends it, over a socket of its
+  // own because the parent's stdin is closed when the parent exits, and the grace's timer
+  // and the clock it measures the cap by are faked, so how long a gap lasted is a number
+  // the test chose rather than a thing the machine measured
   it.skipIf(process.platform === 'win32')(
     'should wait for a child that has exited while its pipes are still producing output',
     async () => {
-      // the grandchild says it is running on a pipe of its own before the parent leaves,
-      // so how long node takes to start is not what is being timed; then it writes a
-      // letter every 100 ms, which is less than the grace
-      const grandchild = `require('node:fs').writeSync(3, 'x'); [100, 200, 300, 400].forEach((t, i) => setTimeout(() => process.stdout.write('abcd'[i]), t))`;
       const vt = createEmulator({ cols: 40, rows: 6 });
-      const child = spawnInEmulator(vt, process.execPath, [
-        '-e',
-        `const g = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['ignore', 'inherit', 'inherit', 'pipe'] });
+      // the real timer, for waiting on a real process while the clock the grace reads is fake
+      const realSetTimeout = globalThis.setTimeout;
+      const waitFor = async (ready: () => boolean): Promise<void> => {
+        const giveUp = performance.now() + 4000;
+        while (!ready()) {
+          if (performance.now() > giveUp) {
+            throw new Error(`never ready: ${JSON.stringify(vt.text()[0])}`);
+          }
+          await new Promise((resolve) => realSetTimeout(resolve, 5));
+        }
+      };
+      let sender: Socket | undefined;
+      const server = createServer((socket) => {
+        sender = socket;
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        // the grandchild says it is running on a pipe of its own before the parent leaves,
+        // so how long node takes to start is not what is being timed. It puts on its stdout
+        // whatever the test sends it, which is how a letter arrives when the test says and
+        // not when a timer does, and it ends when the test lets go of the socket
+        const { port } = server.address() as AddressInfo;
+        const grandchild = `const fs = require('node:fs'); require('node:net').connect(${port}, '127.0.0.1', () => fs.writeSync(3, 'x')).on('data', (chunk) => process.stdout.write(chunk))`;
+        const child = spawnInEmulator(vt, process.execPath, [
+          '-e',
+          `const g = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['ignore', 'inherit', 'inherit', 'pipe'] });
          g.unref(); g.stdio[3].once('data', () => { g.stdio[3].unref(); process.stdout.write('go '); });`,
-      ]);
-      track(child);
-      await child.exited;
+        ]);
+        track(child);
+        let reported = false;
+        void child.exited.then(() => {
+          reported = true;
+        });
+        let gone = false;
+        child.process.once('exit', () => {
+          gone = true;
+        });
+        // the parent has left and its words are on the screen: from here only the grace holds
+        // `exited` back, and it is the fake clock that decides when it is over
+        await waitFor(() => gone && vt.text()[0] === 'go' && sender !== undefined);
 
-      expect(vt.text()[0]).toBe('go abcd');
+        // each gap is under the grace and the four together are over it: the grace that began
+        // when the parent left would have ended during the second, so each read has to begin
+        // it again
+        for (const letter of ['a', 'b', 'c', 'd']) {
+          sender?.write(letter);
+          await waitFor(() => vt.text()[0]?.endsWith(letter) ?? false);
+          await vi.advanceTimersByTimeAsync(200);
+          expect(reported).toBe(false);
+        }
+        await vi.advanceTimersByTimeAsync(250);
+
+        expect(reported).toBe(true);
+        expect(vt.text()[0]).toBe('go abcd');
+      } finally {
+        vi.useRealTimers();
+        sender?.destroy();
+        server.close();
+      }
     }
   );
 

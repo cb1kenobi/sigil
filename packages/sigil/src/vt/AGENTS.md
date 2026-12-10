@@ -504,6 +504,30 @@ interface rather than inventing one. They are written for the surface
   the second test fails if that moves to `exit`), and load (eight busy loops did not
   produce it; the race is a few microtasks wide).
 
+- **A test of the grace drives the grandchild and fakes the clock, because a stall in
+  the host is what broke it** (SIG-1055). `should wait for a child that has exited while
+  its pipes are still producing output` once had a grandchild write a letter every
+  100 ms against the 250 ms grace, and failed on macOS CI as `expected 'go' to be
+  'go abcd'` and `expected 'go abc' to be 'go abcd'`. The cause is not the gaps being
+  long: it is the host's event loop being held for longer than the grace after the
+  child exits. A loop that wakes late runs its **timers before it polls its pipes**, so
+  the grace fires with the letters still unread and `exited` is reported without them.
+  Reproduced exactly, with no load at all, by blocking the test's own loop for 300 ms
+  from an `exit` listener (`Atomics.wait`): `expected 'go' to be 'go abcd'`. Eight to
+  twenty-four busy loops and sixty copies of the file at once did **not** produce it
+  on a quiet machine, so a count under load is weak evidence either way. The test now
+  has the grandchild put on its stdout what the test sends it over a loopback socket
+  (the parent's own stdin is destroyed at its `exit`, so it cannot be the channel), and
+  fakes `setTimeout`, `clearTimeout` and `Date` with `vi.useFakeTimers()`: each letter
+  is waited for on the screen with a real timer, then the fake clock moves 200 ms and
+  `exited` must still be pending, four times over -- 800 ms against a 250 ms grace,
+  which only holds if every read restarted it -- and one more 250 ms ends it. The
+  restart is still what is pinned: with `reading = settle` removed the test fails on the
+  second letter, and a stalled loop no longer changes the answer. What it does **not**
+  cover is the product behaviour behind the flake, that a host stalled past the grace
+  can give up with data in the pipe; that is left as it was, since a host that was away
+  for 250 ms has reached the pipes late on any reading of the rule.
+
 ### Follow-ups, and what is deliberately not here
 
 - **The Kitty keyboard protocol's event types and alternate keys (flags 2 and 4)**, which
