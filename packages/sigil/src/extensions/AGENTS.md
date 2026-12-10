@@ -183,11 +183,11 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   there, because they are the app's declaration of something it does not control.
 - **Found by looking, not by `require.resolve()`.** The walk is `node_modules/<name>` in
   `baseDir` and every directory above it, skipping one that is itself a `node_modules`, taking
-  the first that is a directory. `require.resolve('<name>/package.json')` -- the ticket's
+  the first that is a directory. `NODE_PATH` and Yarn Plug'n'Play are read as well, see
+  the entry below. `require.resolve('<name>/package.json')` -- the ticket's
   suggestion -- throws `ERR_PACKAGE_PATH_NOT_EXPORTED` for a package whose `exports` leaves
-  that out, and a mount needs the directory and not an export. The cost is that neither
-  `NODE_PATH` nor Yarn Plug'n'Play is read: both are `require()`'s and neither is what an app
-  that ships a dependency has.
+  that out, and a mount needs the directory and not an export. That was
+  first written with neither `NODE_PATH` nor Yarn Plug'n'Play read, which SIG-1023 reversed.
 - **The answer is the real path.** A package manager that links (pnpm) puts the package in
   `node_modules` as a link into its store, and the package's own dependencies are beside the
   _store_ directory. The loader's default `baseDir` is `dirname(<module>)`, and a bare name
@@ -227,6 +227,40 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
 - **Not done, and left for what asks.** A `sigil build` that bundles a literal sigil
   extension is SIG-1012. A warning from `check` and `build` for a relative path is SIG-1015's,
   and is deliberately silent on a bare word, which is now a package name and can be right.
+
+### `NODE_PATH` and Yarn Plug'n'Play are read, because `require()` reads them (SIG-1023)
+
+SIG-999 left both out, and an app installed with Yarn PnP -- which has no `node_modules` --
+could not name a dependency as an extension. `findPackage()` in `manifest.ts` now asks, in
+`require()`'s order: Yarn, the `node_modules` walk, `NODE_PATH`.
+
+- **Yarn is asked through `pnpapi`, and nothing of Yarn is depended on.** The gate is
+  `process.versions.pnp`, which Yarn's runtime sets and nothing else does, so a run without
+  Yarn never builds a require function and never loads anything. Under it,
+  `createRequire(join(from, 'noop.js'))('pnpapi').resolveToUnqualified(name, from + sep)` is
+  the call that returns a package's directory **without** needing it to export a file --
+  the same reason the walk was not `require.resolve()` -- and the issuer is the real
+  directory with a trailing separator, since Yarn reads an issuer without one as a file. The
+  answer is statted and realpathed like any other candidate; a path inside a zip is the
+  patched `fs`'s to answer, which Yarn installs when its runtime is loaded.
+- **Yarn's refusal is a "not found" that says what Yarn said, and is not final.** Yarn throws
+  for a name the app does not declare, which is how PnP stops a package reaching one it did
+  not ask for, and that message is exactly what the person needs: it is kept in the
+  "is not in any node_modules" error as `(Yarn Plug'n'Play: ...)`, escaped. It does not stop the
+  walk: a project whose `.pnp.cjs` does not cover `baseDir`, or a PnP run that also has a
+  `node_modules`, loses nothing it had, which is the one place this is looser than
+  `require()` -- chosen over refusing a package that is plainly there.
+- **`NODE_PATH` is split on the platform's `delimiter` and read at the call.** An empty entry
+  is skipped, a relative one is the working directory's (`resolve()`), and it comes after every
+  `node_modules`. `$HOME/.node_modules`, `$HOME/.node_libraries` and `$PREFIX/lib/node`, the
+  other three places `require()` reads, are deprecated and not read. Only the package's
+  _directory_ comes from `NODE_PATH`: the ES module loader does not read it, so an
+  extension's own imports are still looked for from its real path, as before.
+- **Tested without Yarn.** A `pnpapi` package is written under the base directory's
+  `node_modules` for the test and `process.versions.pnp` is set around the call, so the code
+  under test runs unchanged and asks for the module as it would of Yarn; nothing is stubbed in
+  `src/`. That proves the contract as written here and not Yarn's own behaviour, which no
+  test in this repository runs.
 
 ### Two copies of the runtime
 
