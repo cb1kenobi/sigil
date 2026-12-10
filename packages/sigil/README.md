@@ -840,6 +840,15 @@ call that loads the catalog, and a module you write makes it with
 never translates the extension, nor the extension's the host, where the extension carries
 its own runtime.
 
+A schema that is a **function** receives that same `{ copy, locale }` as its argument, so
+`export default (context) => ({ ... })` can read the host's locale. It does when the host
+loads the module from source and when the module was built, since the built module passes
+on the context it was called with. The app's own bin has nothing mounting it and calls the
+function with no argument, so write `context?.locale`. A schema that is an object has no
+code to read it. An app that declares `locales` and a `sigil.shared` form is
+warned about by `sigil build` and `sigil check`: a host that shares its runtime never loads
+that catalog, so a sentence the host's own lacks stays in English.
+
 A `node` or `executable` extension is a command that
 [claims the rest of argv](#a-command-that-claims-the-rest-of-argv): it gets
 every token after its name untouched, owns the terminal (`stdio` is inherited),
@@ -10556,8 +10565,8 @@ begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 `./foo` is how one is named, and a bare `owner/repo` is GitHub, so a
 directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused. An npm name is looked up in `registry` when
-given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
-`https://registry.npmjs.org`. The project's, the user's and (when `NPM_CONFIG_GLOBALCONFIG` names one) the global `.npmrc` are read too, for `registry`, `@scope:registry` and `//host/path/:_authToken`, with the environment above them; a token is sent as a bearer header to the address its key covers and never recorded, printed or forwarded across a redirect. See [installing extensions](./docs/installing-extensions.md#private-registries).
+given, else `npm_config_@scope:registry`, else `@scope:registry` in a `.npmrc`, else
+`npm_config_registry`, else `registry` in a `.npmrc`, else `https://registry.npmjs.org`. The project's, the user's and (when `NPM_CONFIG_GLOBALCONFIG` names one) the global `.npmrc` are the files read, for those two settings and `//host/path/:_authToken`; a token is sent as a bearer header to the address its key covers and never recorded, printed or forwarded across a redirect. The registry an npm package was resolved from is on its record as `source.registry`, and `list` shows it when it is not npm's. See [installing extensions](./docs/installing-extensions.md#private-registries).
 `isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
 with, exported for asking a version against a range.
 

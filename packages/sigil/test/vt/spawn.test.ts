@@ -23,6 +23,7 @@ const execFileAsync = promisify(execFile);
 const bun = bunPty(whichSync('bun'));
 
 const bunHost = join(dirname(fileURLToPath(import.meta.url)), 'bun-stall-host.ts');
+const bunQuietHost = join(dirname(fileURLToPath(import.meta.url)), 'bun-quiet-host.ts');
 
 const running: EmulatorChild[] = [];
 
@@ -300,6 +301,28 @@ describe('spawnInEmulator', () => {
     20_000
   );
 
+  // SIG-1079: a host stalled past the cap and the 500 ms after it still reads **both** pipes. The
+  // read that ends a starved wait must not be the first one after the stall: that destroyed the
+  // pipes after one chunk of one of them and lost the other's, with no flood at all
+  it.skipIf(process.platform === 'win32')(
+    'should deliver what a grandchild wrote to both pipes while the host was stalled well past the cap',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-stall-'));
+      try {
+        const { text } = await stallScenario(
+          { execPath: process.execPath, dir, stallMs: 3000, stderr: 'ERR' },
+          track
+        );
+
+        expect(text).toContain('tail');
+        expect(text).toContain('ERR');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    20_000
+  );
+
   // SIG-1072: Bun reads a pipe later in its loop than Node does, which is why the grace
   // yields twice, and until now that was a probe and not a test. The host here is a Bun
   // process running `stallScenario()`, once with the stall of the test above it and once
@@ -329,7 +352,67 @@ describe('spawnInEmulator', () => {
         }
       }, 20_000);
     }
+
+    // SIG-1079: the cap under Bun for a pipe that never goes quiet. Without the fix `exited`
+    // arrived 5 to 44 s late on 1.4.4 (about one run in three was on time, so this fails on
+    // most runs of the defect and passes on every run of the fix): Bun's reads of a busy pipe
+    // starve its timers and immediates, and what awaits `exited` is not run until they stop.
+    // The wait ends 500 ms past the cap, from a read, and the pipes are closed so that the
+    // child's `close` follows and its hooks on the process are let go -- a paused pipe ended
+    // the wait and never did that
+    it('should report the exit at the cap under a Bun host although the pipes never go quiet', async () => {
+      const { stdout } = await execFileAsync(bun.bun!, [bunQuietHost, process.execPath], {
+        timeout: 30_000,
+      });
+      const result = JSON.parse(stdout) as Record<string, unknown>;
+
+      expect(result.runtime).toBe('bun');
+      expect(result.read, 'the grandchild never wrote, so the pipe was never busy').toBe(true);
+      expect(result.waited).toBeGreaterThanOrEqual(1900);
+      expect(result.waited).toBeLessThan(5000);
+      expect(result.closed, 'the child never closed').toBe(true);
+      expect(result.left, 'the hooks were left on the process').toBe(0);
+    }, 40_000);
   });
+
+  // SIG-1079: the same grandchild under Node on a real clock. Node's cap timer is late there
+  // too -- the reads of a flooded pipe are slow enough to hold it past the cap -- and a read
+  // that finds it 500 ms late ends the wait and closes the pipes, so the wait is bounded and
+  // the child still closes. The stub emulator counts what it was written
+  it.skipIf(process.platform === 'win32')(
+    'should report the exit and then close although the pipes never go quiet, on a real clock',
+    async () => {
+      let reads = 0;
+      const vt = {
+        cols: 80,
+        rows: 6,
+        write: () => {
+          reads++;
+        },
+        on: () => () => {},
+      } as unknown as Emulator;
+      const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go();`;
+      const child = spawnInEmulator(vt, process.execPath, [
+        '-e',
+        `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
+      ]);
+      track(child);
+      let exitedAt = 0;
+      child.process.once('exit', () => {
+        exitedAt = performance.now();
+      });
+      await child.exited;
+      const waited = performance.now() - exitedAt;
+      child.kill();
+
+      expect(reads).toBeGreaterThan(0);
+      expect(waited).toBeGreaterThanOrEqual(1900);
+      expect(waited).toBeLessThan(5000);
+      // `afterEach` waits for the close, which is the assertion that it comes
+      await closes.get(child);
+    },
+    20_000
+  );
 
   // SIG-1065: the figure itself, which the test above only brackets between 200 and 250 ms.
   // The clock is faked, so 249 ms is not 250 whatever the machine was doing

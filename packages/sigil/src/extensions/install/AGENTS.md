@@ -318,11 +318,32 @@ rules, and they differ on purpose.
   in a query with no path before it, `https://host?mail=a@b`, prints as
   `https://…@b` -- a password may hold a `?` or a `#` and what is printed errs
   towards hiding it, at the price of that host. `https://host/p?mail=a@b` is
-  `https://host/p?…` as before. Still quadratic, and not new: a very long token
-  with no colon (`'a'.repeat(100_000)` is seconds), which the unanchored scheme
-  pattern retries from each offset. `manifest.ts`'s `shownValue()` decides whether a
-  declared value is an address with its own test that wants a slash, so a
-  slashless one there is shown whole, which is a follow-up.
+  `https://host/p?…` as before. **One rule for "is this an address", and a search that is linear
+  (SIG-1067).** `isAddress()` asks the same heads `redactUrl()` finds userinfo
+  after, so `manifest.ts`'s `shownValue()` no longer has a test of its own: it used to
+  want a slash after the colon, and a declared `https:user:pw@host` was printed whole
+  in an error. A bare `https:` is an address to it, a drive (`C:\x`) and a path are not, and
+  a path is shown whole, `?` and `#` included, except where it reads as an address: a drive written with two separators (`C://x`, `C:\\x`, which is how a scheme of one letter is written) and a word that starts like a special scheme (`ftp:notes#1`) are cut at the `?` or `#`, which is what the rule says and a rare thing to name a file. The old pattern was quadratic
+  twice over, which is not what the `ws:` fix reached: a scheme that may start at any
+  offset of a word scans to the end of it from every one (`'a'.repeat(100_000)` was
+  four seconds, twenty-two on `main`), and a head with no `@` after it scans to the
+  next slash, so `'https:a '.repeat(n)` did a scan per word. So a head starts only
+  at the start of a word -- a maximal run of scheme characters, with leading digits
+  and `+.-` allowed, so that `1https://@h` is read as it always was -- and the userinfo is the last `@` before the
+  next slash, found **once** for each stretch of text between slashes and shared by
+  every head that reaches it (a stretch ends at a slash, at a backslash too for a special
+  scheme or a run of slashes, and at whitespace as well for a special scheme, which is
+  SIG-1061's rule carried over). It is a loop and not a pattern
+  because a pattern has nowhere to put that sharing. The output is the old
+  pattern's on every input that was tried -- a throwaway run of 1.5 million random
+  strings of schemes, slashes, `@`, `?`, spaces and digits, which found no
+  difference -- and a test builds every spelling of an authority the parser reads
+  from its parts and asserts that none of its secret survives. `strip()` was the third: the pattern for the two ends of the text is tried from
+  every start inside a long run of spaces or controls, so it is a loop now, and
+  `isAddress()` would otherwise have put it in front of every declared value. The timing tests are
+  sized to what the old pattern spent seconds on, and a regression costs a suite
+  that long: the million characters the ticket asked for would be ten minutes
+  of a failing run, so it is a quarter of that.
 - **The record keeps the redacted form, so a URL with a query is not fetched again.**
   `source.url` is `https://host/x.tgz?…`, which is no longer a URL that can be
   fetched. `extensions upgrade` (SIG-1035, below) skips such a record and says to
@@ -554,7 +575,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   pipes are gone, by pid; it is the only proof, since the `taskkill` was never seen to
   work before. A group of its own costs a terminal's `^C` and a hangup, which no longer
   reach the manager by themselves, so while it runs the process listens for `SIGINT`,
-  `SIGTERM` and `SIGHUP` and signals the group with the same one. If another listener
+  `SIGTERM`, `SIGHUP` and, off Windows, `SIGQUIT` (`^\\`, SIG-1063: the group is
+  why a terminal's `^\\` no longer reaches the manager) and signals the group with the same one. If another listener
   exists the host handles the signal: every listener stays, so a later signal is passed on
   too (a host that reloads on `SIGHUP` is still forwarded the `SIGTERM` after it), and
   the host is not sent the signal again. If none does, the listeners come off and the
@@ -572,12 +594,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   a host's listener registered with `once()` **before** the install has already removed
   itself when the check is made, so it reads as "nothing else listens" and the signal is
   re-raised; a listener in a Node worker thread is not run for a signal at all, so a worker
-  that installs has no `^C` forwarding; `SIGQUIT` (`^\\`) and `SIGTSTP` are not forwarded; and
-  `detached` is `setsid()`, so the manager has **no controlling terminal** -- a
-  `git+ssh` dependency that wants a passphrase on `/dev/tty` fails, as it does in
-  `vt/spawn.ts`'s children. Windows, where there is no group, runs `taskkill /T /F` on the
-  child of whatever manager it is (a program as well as a `.cmd`; only the `.cmd` is
-  exercised by a test); if `taskkill` fails the message says something it started may not
+  that installs has no `^C` forwarding; `SIGTSTP` is not forwarded (a stopped installer leaves
+  the manager running in a group the terminal no longer stops); and a `SIGQUIT` that is
+  forwarded is also the default's, so a host with no listener of its own ends by it, with
+  the core dump that signal asks for. Windows has no `SIGQUIT`, and the list there is the
+  other three. Windows, where there is no group, runs `taskkill /T /F` on the
+  child of whatever manager it is (a program as well as a `.cmd`); if `taskkill` fails the message says something it started may not
   have ended, and the helper has no deadline of its own. A grandchild that left the group (its own `setsid`) is not
   reached: the install is given up on 10 s after the stop if one holds the pipes, that
   message says "was stopped, but something it started did not end" rather than only "was
@@ -587,6 +609,52 @@ scripts it will not run are something a caller has to be told; they arrive as
   a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
   arguments the fixed ones above, because node will not start one without.
+- **A manager that is a program, and a manager with no terminal (SIG-1063).** Three things
+  the step above had no answer for, and what each one turned out to be.
+  - **`SIGQUIT` is forwarded** like the other three, off Windows. `should end the package
+    manager and what it started when the terminal sends Ctrl-backslash` is the `SIGTERM`
+    test with a real `SIGQUIT`: the host dies of it and both pids are gone. Sabotaged by
+    leaving it out of the list, which leaves the manager running. The host in those tests
+    runs in the scratch directory, since the default for the signal is a core dump and it
+    is written where the process is.
+  - **A real `.exe` manager is not reachable, so a copy of `node` stands in for one.** The
+    Windows jobs have npm (a `.cmd`) and node, and `.github/workflows/test.yml` installs bun
+    only off Windows (`runner.os != 'Windows'`), so no manager there is a native executable; `taskkill` against one would need
+    that installed, which the workflow does not do and which this ticket was told not to add.
+    What a native manager is **to the installer** is a program started by node directly, with
+    no shell and no script, so `manager(name, env, true)` copies `process.execPath` to
+    `<bin>/npm.exe` (`npm` off Windows) and preloads a file through `NODE_OPTIONS` that makes
+    it the stub when it was started the way a manager is -- a word where a script would be --
+    and plain `node` when it was started with a script, which is what the child the stub
+    starts is. Two tests use it, on every platform and not only Windows: one that the install
+    runs and the stub's `process.execPath` is that executable, and the timeout test over both
+    kinds of manager, asserting the manager **and** the child holding its pipes are gone by pid.
+    On Windows that is the first time `taskkill /T /F` is run against a process node started
+    without a shell, once the Windows jobs show the test ran. What it cannot show is how a particular real manager behaves under
+    `taskkill` (a launcher that starts the real one, say): that is the stand-in's limit, and so is a first argument that is not a word
+    (`--version`, which node answers itself, or an option): only `install` and `config`
+    are asked of it, and a package holding a file of that name would be run instead. On POSIX it
+    adds nothing the shell shim does not cover, since both are started directly in a group of
+    their own: it is there so the helper is exercised wherever the suite runs.
+    Sabotaged on POSIX by dropping
+    `detached`, which fails both timeout cases; the Windows half is proven only by the
+    Windows jobs' log.
+  - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
+    be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
+    terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
+    `detached` (which is `setsid()`) gets `ENXIO`, and so does a child of a host with no
+    terminal at all. That is what `ssh` reads a passphrase through, so a `git+ssh` dependency
+    of an extension whose key has a passphrase fails to authenticate where it would have
+    asked, and the manager reports the git failure. Not measured: Linux (POSIX gives the
+    same `ENXIO` for a process with no session terminal, but nothing here ran it) and a real
+    `ssh` against a server. What a user does is what they already do for a non-interactive
+    git: put the key in `ssh-agent` (`SSH_AUTH_SOCK` is passed on, since the manager's
+    environment is the user's) or use an unencrypted deploy key. `SSH_ASKPASS` is passed on
+    too and is a way to a prompt, but ssh uses it only with `SSH_ASKPASS_REQUIRE` set or a `DISPLAY`,
+    which is ssh's rule and not measured here. Not fixed, because giving the manager
+    the terminal means not putting it in a group of its own, which is what the timeout's
+    "stopped means the whole tree" depends on; the two cannot both hold for a manager
+    that wants `/dev/tty`.
 - **Yarn 2 and later is refused, not supported (SIG-1046).** The flags are the classic
   CLI's -- `--production` and `--non-interactive` mean nothing to Berry, which also
   links packages by default with Plug'n'Play rather than writing `node_modules`, which
@@ -955,7 +1023,10 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   the text: a placeholder is not a credential. `${VAR?}` is empty when the variable
   is not set, as in npm. An **empty value is kept** and replaces what a lower file
   said, as in npm -- a project file can blank the user's token -- and whatever reads
-  it takes empty as unset. (A decision to confirm.)
+  it takes empty as unset. (A decision to confirm.) An empty **token** is passed over
+  for a broader key, as npm passes it over: `//acme.test/npm/:_authToken=${NPM_TOKEN?}`
+  with the variable unset leaves `//acme.test/:_authToken` to be sent, where returning
+  at the first key sent nothing and blamed the empty one (found in #988's review).
 - **A project `.npmrc` is trusted as npm trusts it, and that is a risk this
   records rather than removes.** The working directory had no say in an install
   before; now a checkout's `.npmrc` can name a registry and a token, and `${VAR}` in
@@ -1017,7 +1088,12 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   sent, it says the token under that key was not accepted, so a wrong or expired token
   is not mistaken for a missing one; with one configured as `${VAR}` for a variable
   that is not set -- the usual cause of a `401` in CI -- it names the key, the file and
-  the variable. For a tarball on another host the key it names is that host's. The same words follow a tarball host's refusal.
+  the variable. The key it names is the registry's only when the refused address is
+  under the registry's path, and the host's otherwise: `//acme.test/npm/` does not cover
+  a tarball at `//acme.test/blobs/`, so naming it was advice that could not work. And it is
+  said of the address that **answered**, after any redirect, so a CDN's `403` for an
+  expired signed link is not reported as the registry refusing the token the CDN was
+  never sent (both found in #988's review). The same words follow a tarball host's refusal.
   Not done: a token from the environment as `npm_config_//host/:_authToken`, which
   npm reads through a rule that turns the `_` in `_authToken` into a dash, so a
   variable named that way is not the setting it looks like; a token is written in a
@@ -1084,6 +1160,60 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   asked by a test that asserts the address of the default registry. The message for a registry that is not npm
   names it (`The registry https://acme.test/npm has no package called x.`); the
   default's wording is unchanged.
+
+### A record remembers the registry it was resolved from (SIG-1021)
+
+- **An npm record holds `source.registry`, always, the default's included.** It is what
+  `registryFor()` settled for the install -- the option, a scope's variable, a
+  `.npmrc`, the general variable or npm's own, whichever won -- so it is the
+  registry that actually answered, which is the one question a later resolution
+  needs answered the same way. Origin and path only: `registryFor()`'s result has no
+  trailing slash, no userinfo, no query and no fragment, because it refuses a
+  registry that has any, so there is nothing further to take out. It is also a
+  value `check()` accepts again on **every** node, which `href` alone is not, and
+  that is the point: a record is read by whichever node runs next, which may not
+  be the one that wrote it (`engines` is >=22.19, and an app is upgraded under a
+  newer one). The parser percent-encodes `ü` or `{` in a path, and `^` on node 24
+  but not on 22, while `check()` refuses a `%`; a registry recorded as `a^b` by 22
+  would then have failed the upgrade it was made for on 24. So the **text's** path
+  must be RFC 3986 `pchar`s and `/` -- unreserved, sub-delims, `:` and `@` -- or the
+  registry is refused with one message on every version (`PATH_CHARS`), and the
+  refusal of a `%` in the result stays as the backstop. A list of the characters
+  some node encodes was refused: it is the runtime's to change. An ordinary space
+  keeps its own earlier refusal, which is the same on every node. A review found
+  it, and then found it again for the cross-version case. The default is
+  recorded rather than left absent so that a record says what it did and an
+  upgrade does not depend on the configuration of the day to find npm. A record an
+  older installer wrote has none, and `recordedRegistry()` answers `undefined` for
+  it, which means "ask the configuration", as it always did.
+- **A recorded registry is resolved through `registryFor()`'s first parameter.**
+  `recordedRegistry(record)` (`registry.ts`) returns it, read through the same
+  `check()` as any registry -- a record is a file somebody may have edited -- and
+  a record whose value fails it is a `CLIError` that says it is the record's and never
+  what the value was. Handing it to `installExtension()` as `registry` is the whole of
+  "an upgrade resolves against the recorded registry": it outranks the environment
+  and the `.npmrc` files exactly as `--registry` does, and the token lookup keys
+  on the address that is fetched, so a recorded registry is sent the credential
+  `.npmrc` has for it **today**. The record never holds one. Whatever upgrades a
+  record must call this function and not read `source.registry` itself, and
+  `upgradeRegistry()` (SIG-1035) is the one that does. It is not exported from the
+  subpath: the callers are in this directory, and a public name is a promise.
+- **`list` shows a registry only when it is not npm's.** The table's source column
+  reads `npm thing@^1` for the default and `npm thing@^1 (https://acme.test/npm)`
+  for any other, which is what `install` announces too; `--json` has
+  `registry` on every npm row that has one, the default's included, since data is
+  not abbreviated. A trailing slash on the default is still the default. Both
+  forms are redacted again, for the reason a URL's record is: the file may have
+  been written by hand with a credential in it, and printing is where SIG-1004's
+  rule is kept. A value that parses as a URL is printed from its parts (so
+  `https:me:pw@host`, which `redactUrl()` does not read, is covered); one that
+  does not goes through `redactUrl()`. An empty string is no registry. A `registry` that is not a string makes the record
+  unusable, as a `desc` that is not one does.
+- **Not done, and not an oversight:** a token written into a registry's **path** is
+  recorded, as it is printed in the messages that name the registry (see "An
+  accepted registry is printed" above): the rule cannot tell one from a path
+  segment. A registry moved since the install is not followed; an upgrade asks the
+  one on record, and installing again with `--registry` is how a record is moved.
 
 ### What a spec may say, and the four forms that were read wrongly (SIG-1006)
 
@@ -1454,10 +1584,9 @@ asserted by reading the record and the mount's directory back.
   follows from what was kept:
   - **npm**: the recorded `spec` is resolved again -- `foo@^1` finds the newest 1.x,
     `foo` the newest `latest`, `foo@1.2.3` finds itself. Which registry is asked is
-    `upgradeRegistry()`'s, and it is the **one place** that chooses: today it answers
-    `undefined`, which is "today's configuration", because a record does not yet
-    say where its package came from. A record that remembers its registry is read
-    there and passed as `registry`, and nowhere else.
+    `upgradeRegistry()`'s, and it is the **one place** that chooses: it passes
+    `recordedRegistry()`'s answer as `registry` (SIG-1021), and a record an older
+    installer wrote, which names none, is `undefined` -- "today's configuration".
   - **url**: fetched again **only when the recorded address is the whole one**. A
     query is recorded as `?…` and a fragment as `#…`, and either (or any `…`) means
     the address that was fetched is not the one in the record, so it is **skipped
@@ -1500,12 +1629,13 @@ asserted by reading the record and the mount's directory back.
   record's and the new `package.json`'s `name` has to be the record's `name`; one
   that is not is refused with the instruction to remove the old one and install the
   new one, where an install would offer `--force`, which an upgrade has no flag for.
-- **An npm upgrade asks today's registry, and that is a known limit.** A record does not
-  say which registry it was resolved from, so a package installed with `--registry` or
-  `registry` is upgraded from the configuration of the environment the upgrade runs in --
-  and a public package of the same name could take the place of a private one. SIG-1021
-  records the registry, and its call goes in `upgradeRegistry()` and nowhere else.
-  `docs/installing-extensions.md` says the same.
+- **An npm upgrade asks the registry the record names.** A package installed with
+  `--registry` or `registry` is upgraded from that registry and not from the configuration
+  of the environment the upgrade runs in, so a public package of the same name cannot take
+  the place of a private one. It was a known limit until SIG-1021 recorded the registry;
+  the call is in `upgradeRegistry()` and nowhere else. A record whose registry fails the
+  check is refused without the value. `should ask the registry the record names, and not
+  the one the environment names now` in `upgrade.test.ts` holds it.
 - **The recorded spec is read as `npm:<spec>`.** The prefix is always legal for an npm
   record and keeps a spec such as `~tilde` (installed as `npm:~tilde --name word`) from
   being read as a home directory on the way back in.
@@ -1536,7 +1666,11 @@ asserted by reading the record and the mount's directory back.
   What each record is asked:
   - **npm**: `resolvePackage()`, the packument and no tarball; the version is compared with
     the record's, as the real upgrade compares it before it downloads. The same answer, by
-    construction.
+    construction -- which includes the registry: the recorded one through `upgradeRegistry()`
+    (SIG-1021), and for a record with none the `.npmrc` files, read as the real upgrade reads
+    them, for the registry and for the token it is sent. It asked `registryFor()` without them
+    when it was written, before SIG-1019 landed, and so would have asked a record from a
+    `.npmrc` registry of npm instead.
   - **github**: `resolveGitHub()`, the first of the two requests `fetchGitHub()` makes (the
     commit the ref names) and not the tarball.
   - **git**: `resolveGit()`, which is `fetchGit()` up to its `rev-parse`: the scratch repository

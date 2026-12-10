@@ -727,8 +727,14 @@ async function run(
 
       // a process group of its own is also a terminal's `^C` that does not reach it, and a
       // closed terminal's hangup: so what would have gone to it is passed on here, and the
-      // default for the signal is put back, since this was only listening to see it off
+      // default for the signal is put back, since this was only listening to see it off.
+      // Ctrl-backslash is `SIGQUIT` (SIG-1063), and Windows has no such signal
       const signals: NodeJS.Signals[] = ['SIGHUP', 'SIGINT', 'SIGTERM'];
+
+      if (process.platform !== 'win32') {
+        signals.push('SIGQUIT');
+      }
+
       const exiting = (): void => {
         progress?.end();
         end('SIGKILL');
