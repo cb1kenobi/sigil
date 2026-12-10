@@ -862,6 +862,42 @@ describe('a package whose dependencies are not inside it', () => {
   );
 
   it.skipIf(process.platform === 'win32')(
+    'should end a stopped package manager when the installer is told to stop while it is stopped',
+    async () => {
+      // a shell's `kill %1` on a stopped job sends the signal and then `SIGCONT`: the signal
+      // was passed to a group that could not act on it, and the installer was gone before it
+      // continued that group, which stayed stopped for good (found in review)
+      const { ended, host, pids } = await hostInstalling('');
+      const [manager, grandchild] = pids as [number, number];
+
+      try {
+        host.kill('SIGTSTP');
+
+        expect(await untilStopped(manager, true), 'the manager is stopped').toBe(true);
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+
+        host.kill('SIGTERM');
+        host.kill('SIGCONT');
+
+        expect((await ended).signal).toBe('SIGTERM');
+        await expectGone(manager, 'manager');
+        await expectGone(grandchild, 'grandchild');
+      } finally {
+        host.kill('SIGCONT');
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGCONT');
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
     'should leave Ctrl-Z to a host that handles it itself, and not stop a manager it may carry on without',
     async () => {
       // a host that listens has its own idea of what Ctrl-Z does, and a stopped manager under
@@ -873,11 +909,14 @@ describe('a package whose dependencies are not inside it', () => {
       try {
         host.kill('SIGTSTP');
 
-        for (let i = 0; i < 200 && !existsSync(join(box, 'handled')); i++) {
+        const handled = (): string =>
+          existsSync(join(box, 'handled')) ? readFileSync(join(box, 'handled'), 'utf-8') : '';
+
+        for (let i = 0; i < 200 && handled() !== 'x'; i++) {
           await new Promise((done) => setTimeout(done, 25));
         }
 
-        expect(readFileSync(join(box, 'handled'), 'utf-8')).toBe('x');
+        expect(handled()).toBe('x');
         expect(stateOf(host.pid!)).not.toMatch(/^T/u);
         expect(stateOf(pids[0]!)).not.toMatch(/^T/u);
       } finally {
@@ -1285,6 +1324,13 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
     ],
     // a ref is text a person did not write for a terminal
     ['github:acme/right#a\u001b[31mb', 'github:acme/right#a\\x1B[31mb'],
+    // a query written after the `#` is cut as well
+    [
+      'git+https://example.test/acme/right.git#v1?token=s3cr3t',
+      'git+https://example.test/acme/right.git#v1?…',
+    ],
+    // a `://` in the ref does not make a credential before it an authority's
+    ['github:user:SEC#RET@acme/right#x://y', 'github:…'],
     // no `//`: there is no telling which `#` is the fragment's, so nothing past the scheme
     ['github:user:to#ken@acme/right#v1', 'github:…'],
   ])(
@@ -1302,6 +1348,7 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
       expect(failure).not.toContain('pa#ss');
       expect(failure).not.toContain('s3cr3t');
       expect(failure).not.toContain('to#ken');
+      expect(failure).not.toContain('SEC');
       expect(failure).not.toContain('\u001b');
     }
   );
@@ -1671,6 +1718,33 @@ describe('progress while the dependencies install', () => {
 
     expect(out.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(out.lastIndexOf(HIDE_CURSOR));
   });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['succeeds', {}, 30_000],
+    ['fails', { STUB_EXIT: '1' }, 30_000],
+    ['times out', { STUB_WAIT: 'never' }, 500],
+  ] as const)(
+    'should take the Ctrl-Z listeners off again when the package manager %s',
+    async (_how, env, timeout) => {
+      // a listener for the signal is the default taken away, so one left behind is a process
+      // that no longer stops for Ctrl-Z (SIG-1070)
+      const count = (): number[] =>
+        (['SIGTSTP', 'SIGCONT', 'SIGINT'] as const).map((signal) => process.listenerCount(signal));
+      const before = count();
+
+      onPath(
+        manager('npm', {
+          ...env,
+          ...('STUB_WAIT' in env ? { STUB_WAIT: join(box, env.STUB_WAIT) } : {}),
+        })
+      );
+      await installDependencies(bare(), { dependencies: { left: '1' } }, { timeout }).catch(
+        () => undefined
+      );
+
+      expect(count()).toEqual(before);
+    }
+  );
 
   it('should leave nothing drawn over the line that names what is about to run', async () => {
     onPath(manager('npm', { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'x' } }) }));

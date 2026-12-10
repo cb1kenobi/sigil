@@ -622,6 +622,13 @@ async function run(
           progress?.end();
           end(signal);
 
+          // a group stopped with Ctrl-Z holds the signal until it is continued, and a shell's
+          // `kill %1` sends one and then `SIGCONT`: the process re-raising it below would be
+          // gone before `resume` ran, and the group would stay stopped for good (found in review)
+          if (grouped) {
+            end('SIGCONT');
+          }
+
           // somebody else listens: the host handles this signal, and carries on or stops as
           // it chooses. Every listener stays, so the next signal is passed on as well, and
           // `exiting` ends the group if the host then calls `process.exit()`
@@ -967,14 +974,19 @@ function shownSpec(spec: string): string {
   const at = spec.indexOf('@');
   const colon = spec.indexOf(':');
 
-  if (!spec.includes('://') && colon !== -1 && at > colon) {
+  // decided by how the spec **starts**: a `://` further on, in a ref, says nothing about
+  // whether the `@` before it was an authority's
+  if (!/^[a-z][a-z0-9+.-]*:[/\\]/iu.test(spec) && colon !== -1 && at > colon) {
     return `${spec.slice(0, colon)}:…`;
   }
 
   const redacted = redactGitUrl(spec);
   const ref = urlFragment(spec);
 
-  return ref !== undefined && redacted.endsWith('#…') ? `${redacted.slice(0, -1)}${ref}` : redacted;
+  // a `?` in a fragment is read as a query by whoever wrote it: it is cut there, as one would be
+  return ref !== undefined && redacted.endsWith('#…')
+    ? `${redacted.slice(0, -1)}${ref.replace(/\?[\s\S]*$/u, '?…')}`
+    : redacted;
 }
 
 /** The refusal for a tree with a git or URL dependency in it, naming them. */

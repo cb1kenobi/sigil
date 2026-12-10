@@ -491,7 +491,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   detached child was `Ss` after `kill(-pid, 'SIGTSTP')` and `Ts` after `SIGSTOP`, and the test
   with `SIGTSTP` put back fails on the manager still running. A host that listens for
   `SIGTSTP` itself is left to it, as for the other signals: it may carry on, which a manager
-  stopped under it would never be told to do. Limits: the timeout keeps counting while
+  stopped under it would never be told to do. A signal that ends the installer (`SIGTERM`, `SIGINT`, `SIGHUP`) is followed by a `SIGCONT` to the group: a shell's `kill %1` on a stopped job sends the signal and then `SIGCONT`, the group holds the signal until it is continued, and the installer re-raising it was gone before `resume` ran (found in review). Limits: two installs in one process each count the other's `SIGTSTP` listener as a host's, so neither stops anything and the process no longer stops either (the `SIGINT` handlers have the same shape); the timeout keeps counting while
   everything is stopped, so a long enough stop is a timed-out install on `fg`; a stop that is
   not a `SIGTSTP` (`kill -STOP` of the installer) is not forwarded; the spinner is paused and
   is drawn again by the next step, not on resume; and a stopped installer that is then
@@ -656,9 +656,11 @@ scripts it will not run are something a caller has to be told; they arrive as
   credential goes. `shownSpec()` adds it beside the redacted address, read by `urlFragment()` in
   `download.ts` **after** the userinfo is taken out by the rule `redactUrl()` uses (a password may hold a
   `#`, so the first one in the raw text is not always the fragment's), and escaped with the rest of
-  the line; `redactGitUrl()` itself is unchanged. A spec printed as its scheme and `…` (the form with
+  the line; `redactGitUrl()` itself is unchanged. A `?` in the ref is cut there and read `?…`, since a token written after the `#` is
+  one wherever the person who wrote it thought it was. A spec printed as its scheme and `…` (the form with
   no `//`, below) says nothing past it, a ref included, since there is no telling which `#` is the
-  fragment's. **Only when a second install would happen**: with nothing
+  fragment's; that form is decided by how the spec **starts** (a scheme and a slash) and not by a
+  `://` anywhere in it, because one in the ref made a credential before it look like an authority's (found in review). **Only when a second install would happen**: with nothing
   declaring a script there is none, and a git dependency's `prepare` was never run by
   the first install, so a `--allow-scripts` over a tree whose only oddity is a git
   dependency installs once, as before. A spec is read from the manifests of the packages the
