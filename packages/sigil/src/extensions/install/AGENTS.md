@@ -646,11 +646,10 @@ scripts it will not run are something a caller has to be told; they arrive as
     leaving it out of the list, which leaves the manager running. The host in those tests
     runs in the scratch directory, since the default for the signal is a core dump and it
     is written where the process is.
-  - **A real `.exe` manager is not reachable, so a copy of `node` stands in for one.** The
-    Windows jobs have npm (a `.cmd`) and node, and `.github/workflows/test.yml` installs bun
-    only off Windows (`runner.os != 'Windows'`), so no manager there is a native executable; `taskkill` against one would need
-    that installed, which the workflow does not do and which this ticket was told not to add.
-    What a native manager is **to the installer** is a program started by node directly, with
+  - **A copy of `node` stands in for a native manager, and a real `bun` is run beside it
+    (SIG-1071).** The stand-in is what every platform has: the Windows jobs have npm (a `.cmd`)
+    and node, and no other manager that is a program, until SIG-1039 put Bun on them
+    (`.github/workflows/test.yml`, pinned like the rest). What a native manager is **to the installer** is a program started by node directly, with
     no shell and no script, so `manager(name, env, true)` copies `process.execPath` to
     `<bin>/npm.exe` (`npm` off Windows) and preloads a file through `NODE_OPTIONS` that makes
     it the stub when it was started the way a manager is -- a word where a script would be --
@@ -658,9 +657,9 @@ scripts it will not run are something a caller has to be told; they arrive as
     starts is. Two tests use it, on every platform and not only Windows: one that the install
     runs and the stub's `process.execPath` is that executable, and the timeout test over both
     kinds of manager, asserting the manager **and** the child holding its pipes are gone by pid.
-    On Windows that is the first time `taskkill /T /F` is run against a process node started
-    without a shell, once the Windows jobs show the test ran. What it cannot show is how a particular real manager behaves under
-    `taskkill` (a launcher that starts the real one, say): that is the stand-in's limit, and so is a first argument that is not a word
+    On Windows that is `taskkill /T /F` against a process node started without a shell. What it
+    cannot show is how a particular real manager behaves under `taskkill` (a launcher that starts the
+    real one, say): that is the stand-in's limit, and so is a first argument that is not a word
     (`--version`, which node answers itself, or an option): only `install` and `config`
     are asked of it, and a package holding a file of that name would be run instead. On POSIX it
     adds nothing the shell shim does not cover, since both are started directly in a group of
@@ -668,15 +667,41 @@ scripts it will not run are something a caller has to be told; they arrive as
     Sabotaged on POSIX by dropping
     `detached`, which fails both timeout cases; the Windows half is proven only by the
     Windows jobs' log.
+    **The real one is `should stop a real bun that takes too long, and the git it started, and
+    say so`**, on every job (`bun-version` is the workflow's, which is the pin; a job with no
+    `bun` or no `git` fails it on CI rather than skipping it, as `bunPty()` does for the pty
+    tests). It copies `bun` into the scratch directory, so that a path says which process is
+    this test's, and puts `PATH` on that and a `git` launcher in a directory of its own (git's
+    own may hold an `npm`, which is asked for first; Windows' `Git\cmd` holds only git), so no
+    other manager is found. Its one dependency is `git+http://127.0.0.1:<port>/left.git`, on a
+    socket that accepts and never answers: bun starts `git clone`, which starts
+    `git remote-http`, so there is bun and at least that git, waiting on nothing. The tree is read
+    from the process table when the server sees the request (`ps -axo` off Windows,
+    `Get-CimInstance Win32_Process` through PowerShell on it, since `tasklist` has no parent),
+    because after the timeout it is gone and would prove nothing; a git has to be in it, every pid
+    in it must then be gone, and the message must not say something "did not end". Sabotaged on
+    POSIX by dropping `detached`: bun's `git` outlives it and the test fails on that pid
+    (measured). **Limits:** the timeout is 8 s off Windows and 30 s on it, sized so that the
+    request has arrived and the table has been read first -- a runner too slow for that fails
+    ("bun was not in the process table", "git was not under bun") rather than passing. What
+    Windows shows is that the tree is gone and the message is right, **not that `/T` was
+    necessary**: libuv may put a child in a job object that ends with its parent, so killing bun
+    alone could end git too, and only the POSIX sabotage proves the tree kill is what does it. It
+    is one manager, one version, and `git` is the one child it was shown to start.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
     `detached` (which is `setsid()`) gets `ENXIO`, and so does a child of a host with no
     terminal at all. That is what `ssh` reads a passphrase through, so a `git+ssh` dependency
     of an extension whose key has a passphrase fails to authenticate where it would have
-    asked, and the manager reports the git failure. Not measured: Linux (POSIX gives the
-    same `ENXIO` for a process with no session terminal, but nothing here ran it) and a real
-    `ssh` against a server. What a user does is what they already do for a non-interactive
+    asked, and the manager reports the git failure. **Pinned on every job with a pty (SIG-1071)**:
+    `should have no controlling terminal, though the process that installs has one` runs the
+    built installer under `Bun.spawn({ terminal })`, has the host open `/dev/tty` itself
+    (`opened`, which is what stops the test passing in a host that has no terminal either) and has
+    a stub manager open it and write the errno down: `ENXIO`. That is macOS and, in CI, Linux --
+    Windows has no pty of this kind and skips it, and has no `/dev/tty` to ask about. Sabotaged
+    by dropping `detached`, after a build (the host loads `dist/`): the manager answers
+    `opened`. Not measured: a real `ssh` against a server. What a user does is what they already do for a non-interactive
     git: put the key in `ssh-agent` (`SSH_AUTH_SOCK` is passed on, since the manager's
     environment is the user's) or use an unencrypted deploy key. `SSH_ASKPASS` is passed on
     too and is a way to a prompt, but ssh uses it only with `SSH_ASKPASS_REQUIRE` set or a `DISPLAY`,

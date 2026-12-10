@@ -146,9 +146,13 @@ describe('redactUrl()', () => {
     expect(redactGitUrl('https:user:pw@example.com/r')).toBe('https:…@example.com/r');
   });
 
-  // the first five of these were quadratic, and so were the last two, which are `strip()`'s: a
-  // pattern that may start at any offset of a word scans to the end of it from every one, and a
-  // head with no `@` after it scans to the next slash. What is asked is how the cost GROWS and not
+  // the first five of these were quadratic, and so were the two `strip()` shapes with a run inside
+  // the text: a pattern that may start at any offset of a word scans to the end of it from every
+  // one, and a head with no `@` after it scans to the next slash. The five `strip()` shapes after
+  // them put the run at the start, at the end and at both, and were not quadratic under that
+  // pattern (SIG-1082): they are for a loop that rescans from an edge each time it trims a
+  // character, which is quadratic in that edge's run only and which a run in the middle never
+  // reaches. What is asked is how the cost GROWS and not
   // how long it takes (SIG-1077): each shape is read at a size and at four times it, in one
   // process, and a linear pass costs about four times as much where a quadratic one costs about
   // sixteen. A fixed number of milliseconds is what a loaded runner fails and a slow one has to be
@@ -181,6 +185,14 @@ describe('redactUrl()', () => {
     ['a run of slashless schemes, each followed by a space', (n: number) => 'ws: '.repeat(n * 3)],
     ['a run of https: with a space after each', (n: number) => 'https: '.repeat(n * 2)],
     ['a long run of controls inside', (n: number) => `x${'\u0001'.repeat(n * 5)}x`],
+    ['a long run of spaces at the start', (n: number) => `${' '.repeat(n * 5)}x`],
+    ['a long run of spaces at the end', (n: number) => `x${' '.repeat(n * 5)}`],
+    ['a long run of controls at the start', (n: number) => `${'\u0001'.repeat(n * 5)}x`],
+    ['a long run of controls at the end', (n: number) => `x${'\u0001'.repeat(n * 5)}`],
+    [
+      'a long run of spaces at both ends',
+      (n: number) => `${' '.repeat(n * 5)}x${' '.repeat(n * 5)}`,
+    ],
   ])(
     'should grow no faster than its input over %s',
     (name, shape) => {
