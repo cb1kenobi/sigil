@@ -61,6 +61,29 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   option for the `file:` reading -- since which spelling it is has nothing to do
   with the machine the test runs on.
 
+  **The rule is asked for two purposes, and the context decides words and one
+  rule about ends, never the answer (SIG-1024).** `parseSource(text, { context })`
+  is `install` for what was typed after `extensions install` and `declaration` for
+  a value of a schema's `extensions`, which `locate()` in `manifest.ts` asks. A
+  value is the same kind in both and the same values are refused (a test reads
+  both contexts over every refusal in a list). What differs is, first, the
+  words: an install says `Cannot install X: ...` and a declaration the reason
+  alone, with no value in it and nothing about installing, because its caller
+  (`The extension "X" is neither a path nor a package name (reason)`) has named the
+  value and `extensions list` is where it is read. One `refuse()` carries both
+  texts at each site, so the two cannot be edited apart from the throw they
+  describe. Second, whitespace at either end: an install refuses it, as a stray
+  space from a paste or a quoted argument; a declaration **keeps it at the end of
+  a path** (`'./x '` is the file with the space, which `resolve()` took before
+  SIG-999, and a file name may end in a space everywhere but Windows) and refuses it
+  anywhere else, where it is no name and no URL. `Cc` is never kept: a newline
+  or a bell at either end of a path is nobody's file. The other answer, trimming
+  in a declaration, was refused for the reason a trimmed value always is -- two
+  spellings of one thing, one of which names a different file. Also left out of
+  the declaration's refusals is the install's policy about what may be
+  **recorded**: a URL or a git address with credentials is refused in both, but
+  says only that, since a declaration is never recorded.
+
 - **A directory is linked, a file is extracted.** A linked extension is recorded
   with its absolute path and used in place: no copy and no symbolic link, so an
   edit in the directory is live and `uninstallExtension()` removes the record and

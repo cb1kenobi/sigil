@@ -4,9 +4,32 @@ import type { ExtensionDeclaration } from '../types.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
 import { errorMessage } from '../util/error-message.js';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, win32 } from 'node:path';
 
 const { log } = debug('sigil:extensions');
+
+/**
+ * Whether a record's `path` is relative to a drive (`C:pkg`) or to a root (`\pkg`), which
+ * is neither where `join()` would put it nor where a reader expects: `resolve()` answers a
+ * drive-relative path from the working directory **of that drive** and a root-relative one
+ * from the current drive's root, so the record would name a different directory depending
+ * on where the app was started. An installer writes a name below the mount's directory or a
+ * fully absolute path and never one of these; a hand-edited record that holds one is a
+ * mistake, and is skipped like any other record this version does not read.
+ *
+ * Only Windows has either: `C:pkg` and `\pkg` are ordinary file names anywhere else.
+ *
+ * @param path - A record's `path`.
+ * @param windows - Whether to read it as a Windows path, which is the process's platform
+ *   unless a test is asking about the other.
+ * @returns Whether it is drive-relative or root-relative.
+ */
+export function isRootRelative(
+  path: string,
+  windows: boolean = process.platform === 'win32'
+): boolean {
+  return windows && /^(?:[A-Za-z]:|[\\/])$/.test(win32.parse(path).root);
+}
 
 /**
  * Reads the records an installer wrote, as declarations to mount.
@@ -17,7 +40,8 @@ const { log } = debug('sigil:extensions');
  * `<dir>/<mount>/` and absolute when the extension is linked in place. `desc` is the
  * record's cache of the package's description, so help can list an extension without
  * opening its manifest, and is the only other field read: the rest (`version`, `source`,
- * `integrity`) is the installer's to use.
+ * `integrity`) is the installer's to use. A `path` relative to a drive or to a root, on
+ * Windows (`C:pkg`, `\pkg`), is not read: see {@link isRootRelative}.
  *
  * Nothing here fails. A directory that does not exist is no extensions, and an entry
  * that is not a directory, has no record, or has one that does not parse is skipped and
@@ -76,6 +100,13 @@ export function installedExtensions(dir: string): Record<string, ExtensionDeclar
       it.path === ''
     ) {
       log(`Skipping ${file}: not a record this version reads`);
+      continue;
+    }
+
+    if (isRootRelative(it.path)) {
+      log(
+        `Skipping ${file}: the path ${JSON.stringify(it.path)} is relative to a drive or to a root, which resolves differently depending on where the app is started`
+      );
       continue;
     }
 

@@ -6,11 +6,13 @@ import {
   installedExtensions,
   programKind,
 } from '../../src/extensions/index.js';
+import { readRecordValue } from '../../src/extensions/install/store.js';
+import { isRootRelative } from '../../src/extensions/installed.js';
 import { normalizeDeclaration, readExtension } from '../../src/extensions/manifest.js';
 import { isCLIError } from '../../src/util/cli-error.js';
 import { sigilPackage, tree } from './fixtures.js';
 import { basename, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /** What reading an entry says it is, or what it was refused with. */
 function read(path: string, extra: object = {}, baseDir?: string) {
@@ -330,5 +332,69 @@ describe('installedExtensions(), keys', () => {
 
     expect(Object.keys(found).toSorted()).toStrictEqual(['__proto__', 'ok']);
     expect(Object.getPrototypeOf(found)).toBe(Object.prototype);
+  });
+});
+
+// SIG-1025: a record path that is relative to a drive or to a root. `resolve()` answers `C:pkg`
+// from the working directory of drive C and `\pkg` from the current drive's root, and `join()`
+// answers neither: so the two readers of a record would name two directories, and which one
+// would depend on where the app was started. Only Windows has either spelling.
+describe('a record path relative to a drive or to a root', () => {
+  it.each(['C:pkg', 'c:', 'C:1.0.0\\x', '\\pkg', '/pkg', '\\'])(
+    'should be read as one on Windows: %j',
+    (path) => {
+      expect(isRootRelative(path, true)).toBe(true);
+    }
+  );
+
+  it.each(['pkg', '1.0.0', '.\\pkg', '..\\x', 'C:\\pkg', 'C:/pkg', '\\\\server\\share\\pkg'])(
+    'should not be read as one on Windows when it is relative or fully absolute: %j',
+    (path) => {
+      expect(isRootRelative(path, true)).toBe(false);
+    }
+  );
+
+  it.each(['C:pkg', '\\pkg', '/pkg'])('should be an ordinary name anywhere else: %j', (path) => {
+    expect(isRootRelative(path, false)).toBe(false);
+  });
+
+  describe('on Windows', () => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', { ...original, value: 'win32' });
+    });
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', original);
+    });
+
+    it('should be skipped when a record is read for a mount, and the others still read', () => {
+      const dir = tree('installed-drive', {
+        'bare/extension.json': { format: 1, path: 'C:pkg' },
+        'good/extension.json': { format: 1, path: 'v1' },
+        'rooted/extension.json': { format: 1, path: '\\pkg' },
+      });
+
+      expect(Object.keys(installedExtensions(dir))).toStrictEqual(['good']);
+    });
+
+    it('should be refused by the installer that would list it, with the reason', () => {
+      const record = {
+        format: 1,
+        kind: 'node',
+        linked: false,
+        name: 'x',
+        path: 'C:pkg',
+        source: { path: '/x', type: 'link' },
+        version: '1.0.0',
+      };
+
+      expect(readRecordValue(record)).toBe(
+        '"path" is relative to a drive or to a root, which a record never is'
+      );
+      expect(readRecordValue({ ...record, path: 'C:\\pkg' })).toMatchObject({ path: 'C:\\pkg' });
+      expect(readRecordValue({ ...record, path: '1.0.0' })).toMatchObject({ path: '1.0.0' });
+    });
   });
 });
