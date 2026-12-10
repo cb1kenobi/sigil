@@ -1,6 +1,6 @@
 import { installedExtensions } from '../../../src/extensions/index.js';
 import { extensionsCommand, installExtension } from '../../../src/extensions/install/index.js';
-import { recordedRegistry } from '../../../src/extensions/install/registry.js';
+import { recordedRegistry, registryFor } from '../../../src/extensions/install/registry.js';
 import { readRecord } from '../../../src/extensions/install/store.js';
 import type { ExtensionRecord } from '../../../src/extensions/record.js';
 import { runCommand } from '../../../src/testing/command.js';
@@ -170,11 +170,41 @@ describe('recordedRegistry()', () => {
       expect(recordedRegistry(record), registry).toBe(recordedSource().registry);
     }
 
-    // the parser would percent-encode these, and the record would then be refused when read
-    for (const registry of ['https://acme.test/npm/\u00fc', 'https://acme.test/a^b']) {
+    // the parser percent-encodes these on every node version, and the record would then be
+    // refused when read
+    for (const registry of ['https://acme.test/npm/\u00fc', 'https://acme.test/a{b}']) {
       await expect(installExtension('thing', { dir, registry }), registry).rejects.toThrow(
         /percent-encode/
       );
+    }
+  });
+
+  it('should answer for a spelling the runtime encodes only sometimes the same way both times', () => {
+    // `^` in a path is encoded by node 24 and left alone by node 22, so which
+    // refusal it meets is the runtime's: what is not negotiable is that whatever
+    // `registryFor()` accepts is accepted again from a record
+    for (const registry of ['https://acme.test/a^b', 'https://acme.test/a|b']) {
+      let accepted: string | undefined;
+
+      try {
+        accepted = registryFor('thing', registry);
+      } catch (error) {
+        expect((error as Error).message, registry).toMatch(/percent-encode/);
+      }
+
+      if (accepted !== undefined) {
+        const record: ExtensionRecord = {
+          format: 1,
+          kind: 'sigil',
+          linked: false,
+          name: 'thing',
+          path: '1.0.0',
+          source: { integrity: 'sha512-x', registry: accepted, spec: 'thing', type: 'npm' },
+          version: '1.0.0',
+        };
+
+        expect(recordedRegistry(record), registry).toBe(accepted);
+      }
     }
   });
 
