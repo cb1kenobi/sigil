@@ -1,6 +1,6 @@
 import { openCommandLine } from '../../src/completion/command-line.js';
 import { completionSpec } from '../../src/completion/spec.js';
-import { resolveHelp } from '../../src/help/index.js';
+import { defaultPassthroughNote, resolveHelp } from '../../src/help/index.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
@@ -362,6 +362,29 @@ describe('passthrough', () => {
         expect(text).not.toContain('--help');
       }
     );
+
+    it('should say the host options still apply under a default passthrough command, once', async () => {
+      // a default command is dispatched when argv never named it, so `--verbose` is read
+      // there: the screen lists none (nothing after the name reaches the host) and says
+      // so in one sentence rather than in a second list (SIG-1052)
+      const state = await parse({
+        argv: ['--help', 'tool'],
+        schema: host({
+          commands: { tool: { default: true, desc: 'A different program', passthrough: true } },
+          completion: false,
+        }),
+      });
+      const text = await resolveHelp(state, { width: 200 });
+
+      expect(text).not.toContain('--verbose');
+      expect(text).not.toContain('Global options');
+      expect(text.match(/still apply/g)).toHaveLength(1);
+      expect(text).toContain(defaultPassthroughNote());
+    });
+
+    it('should say nothing of the sort under a named-only passthrough command', async () => {
+      expect(await screen('--help', 'tool')).not.toContain('still apply');
+    });
 
     it("should still list the host's options under a command that does not", async () => {
       const text = await screen('--help', 'build');

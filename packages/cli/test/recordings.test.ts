@@ -1,8 +1,9 @@
 import { POSTER, readCast, writeCast } from './recordings/cast.ts';
 import { EXAMPLES } from './recordings/examples.ts';
 import { SCRIPTS } from './recordings/index.ts';
-import { record } from './recordings/recorder.ts';
+import { record, type Script } from './recordings/recorder.ts';
 import { Screen } from '@ttylabs/sigil/testing';
+import { pbkdf2 } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -126,6 +127,39 @@ describe('the recordings of the examples', () => {
       });
     });
   }
+
+  // SIG-1056: the editor's file tree reads a directory on the thread pool, in real time,
+  // and a slow disk was a script that pressed Enter on a tree with nothing in it
+  it.skipIf(process.platform === 'win32')(
+    'should wait for a slow disk, and record what it records on a quick one',
+    async () => {
+      const script = SCRIPTS.find((candidate) => candidate.name === 'editor');
+      if (script === undefined) {
+        throw new Error('there is no editor script');
+      }
+      const slow: Script = {
+        ...script,
+        run(rec) {
+          // every thread of the pool busy once the script has imported what it needs, so that
+          // the tree's read queues behind them for far longer than the virtual second the
+          // script holds before it presses a key
+          const start = rec.start.bind(rec);
+          rec.start = (...args) => {
+            for (let i = 0; i < 4; i++) {
+              pbkdf2('x', 'y', 3_000_000, 64, 'sha512', () => {});
+            }
+            return start(...args);
+          };
+          return script.run(rec);
+        },
+      };
+
+      const cast = await record(slow);
+
+      expect(cast).toBe(readFileSync(castFile('editor'), 'utf-8'));
+    },
+    60_000
+  );
 
   describe('every file', () => {
     const files = readdirSync(OUT).map((name) => ({

@@ -185,11 +185,11 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   there, because they are the app's declaration of something it does not control.
 - **Found by looking, not by `require.resolve()`.** The walk is `node_modules/<name>` in
   `baseDir` and every directory above it, skipping one that is itself a `node_modules`, taking
-  the first that is a directory. `require.resolve('<name>/package.json')` -- the ticket's
+  the first that is a directory. `NODE_PATH` and Yarn Plug'n'Play are read as well, see
+  the entry below. `require.resolve('<name>/package.json')` -- the ticket's
   suggestion -- throws `ERR_PACKAGE_PATH_NOT_EXPORTED` for a package whose `exports` leaves
-  that out, and a mount needs the directory and not an export. The cost is that neither
-  `NODE_PATH` nor Yarn Plug'n'Play is read: both are `require()`'s and neither is what an app
-  that ships a dependency has.
+  that out, and a mount needs the directory and not an export. That was
+  first written with neither `NODE_PATH` nor Yarn Plug'n'Play read, which SIG-1023 reversed.
 - **The answer is the real path.** A package manager that links (pnpm) puts the package in
   `node_modules` as a link into its store, and the package's own dependencies are beside the
   _store_ directory. The loader's default `baseDir` is `dirname(<module>)`, and a bare name
@@ -247,6 +247,48 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
 - **Not done, and left for what asks.** A `sigil build` that bundles a literal sigil
   extension is SIG-1012. A warning from `check` and `build` for a relative path is SIG-1015's,
   and is deliberately silent on a bare word, which is now a package name and can be right.
+
+### `NODE_PATH` and Yarn Plug'n'Play are read, because `require()` reads them (SIG-1023)
+
+SIG-999 left both out, and an app installed with Yarn PnP -- which has no `node_modules` --
+could not name a dependency as an extension. `findPackage()` in `manifest.ts` now asks, in
+`require()`'s order: Yarn, the `node_modules` walk, `NODE_PATH`.
+
+- **Yarn is asked through `pnpapi`, and nothing of Yarn is depended on.** The gate is
+  `process.versions.pnp`, which Yarn's runtime sets and nothing else does, so a run without
+  Yarn never builds a require function and never loads anything. Under it,
+  `createRequire(join(from, 'noop.js'))('pnpapi').resolveToUnqualified(name, from + sep)` is
+  the call that returns a package's directory **without** needing it to export a file --
+  the same reason the walk was not `require.resolve()` -- and the issuer is the real
+  directory with a trailing separator, since Yarn reads an issuer without one as a file. The
+  answer is statted and realpathed like any other candidate; a path inside a zip is the
+  patched `fs`'s to answer, which Yarn installs when its runtime is loaded.
+- **Yarn's refusal is a "not found" that says what Yarn said, and is not final.** Yarn throws
+  for a name the app does not declare, which is how PnP stops a package reaching one it did
+  not ask for, and that message is what the person needs: its **first line** (the rest names the
+  issuer and the fix, over several paragraphs) is kept in the "is not in any node_modules"
+  error as `(Yarn Plug'n'Play: ...)`, escaped. Only a throw from `resolveToUnqualified()` is
+  Yarn's word: `pnpapi` itself failing to load is a base directory its `.pnp.cjs` does not
+  cover, measured under Yarn 4, and says nothing; and what Yarn _names_ is read by the walk's
+  rule (`directoryAt()`), so an unreadable entry is an error and a file -- Yarn answers a main
+  file for an issuer outside its tree -- is not a package. It does not stop the
+  walk: a project whose `.pnp.cjs` does not cover `baseDir`, or a PnP run that also has a
+  `node_modules`, loses nothing it had, which is the one place this is looser than
+  `require()` -- chosen over refusing a package that is plainly there.
+- **`NODE_PATH` is split on the platform's `delimiter` and read at the call.** An empty entry
+  is skipped, a relative one is the working directory's (`resolve()`), and it comes after every
+  `node_modules`. `$HOME/.node_modules`, `$HOME/.node_libraries` and `$PREFIX/lib/node`, the
+  other three places `require()` reads, are deprecated and not read. Read at the call and not
+  once at startup, as Node does, so a test or an app can set it. pnpm's bin shims export a
+  `NODE_PATH` of the store's `node_modules`, so a sigil CLI started through one can find a
+  hoisted package that `node dist/main.mjs` does not: that is `require()`'s answer too. Only the package's
+  _directory_ comes from `NODE_PATH`: the ES module loader does not read it, so an
+  extension's own imports are still looked for from its real path, as before.
+- **Tested without Yarn.** A `pnpapi` package is written under the base directory's
+  `node_modules` for the test and `process.versions.pnp` is set around the call, so the code
+  under test runs unchanged and asks for the module as it would of Yarn; nothing is stubbed in
+  `src/`. That proves the contract as written here and not Yarn's own behaviour, which no
+  test in this repository runs.
 
 ### Two copies of the runtime
 
@@ -872,6 +914,16 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   `GenerateBinOptions` gained `commandExtensions`. `generateCommands()` takes them as a third
   argument and not as an option, since only the executable that defines `bundleCommand()` can
   print a tree that calls it.
+- **An extension declared on a command takes the shared form too (SIG-1076).** `planExtensions()`
+  chooses the form per entry with the schema's own `bundledIn()`, so a command's entry whose
+  extension names a shared form and a satisfied peer range is bundled as `extension.shared.mjs`,
+  and one that does not is the self-contained form, exactly as the schema's. What makes the shared
+  form resolve to the host's copy is `bundle()`'s `scopes`, which takes the command sites'
+  packages as well as the schema's: without them nothing redirects the shared form's
+  `@ttylabs/sigil` imports to the host's copy, and the build fails with an unresolved import
+  (measured, with the extension outside the host as an installed one is). Pinned by the "declared on a command's own
+  extensions" cases in `test/extension-shared.test.ts`, for a command module and for an inline
+  command in one.
 - **The warning says the command's own thing.** A relative path in a command module is resolved
   from source against the directory its module is in, and built against the working directory --
   or the `baseDir` the command sets, which is `dist/chunks/` for `import.meta.dirname`. What it
@@ -963,6 +1015,11 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   `BundledExtension.module` is the form imported, `.scope` is set only when it is the shared
   one, and `.id` is still the digest of the **self-contained** module, so a directory has one id
   whichever form is bundled and the cycle guard cannot tell them apart.
+- **An extension a command declares is bundled in the shared form too, and scoped the same way.**
+  `bundle()` adds the packages of `plan.commands`' sites to `scopes` beside `plan.bundled`'s
+  (SIG-1033 met this entry in `planExtensions()` and `bundle()`; SIG-1076 pinned it). Taking the
+  command sites out of `scopes` fails the one-runtime cases for a command and an inline command,
+  the mixed case and the link case, and leaves every schema case passing.
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.
