@@ -436,7 +436,9 @@ export function withoutScratch(text: string, scratch: string, as: string): strin
   // a Mac), and it is asked first because the made one can be the end of it. Git for Windows
   // prints a path with forward slashes, so that spelling is asked as well
   const real = realpathOrSelf(scratch);
-  const spellings = [real, scratch].flatMap((name) => [
+  // and the native one, which expands a Windows short name (`RUNNER~1`) that node's own does not
+  const native = realpathOrSelf(scratch, true);
+  const spellings = [real, native, scratch].flatMap((name) => [
     name,
     escapeControls(name),
     name.replaceAll('\\', '/'),
@@ -451,9 +453,9 @@ export function withoutScratch(text: string, scratch: string, as: string): strin
 }
 
 /** A path with its links resolved, or as it was when it cannot be. */
-function realpathOrSelf(path: string): string {
+function realpathOrSelf(path: string, native = false): string {
   try {
-    return realpathSync(path);
+    return native ? realpathSync.native(path) : realpathSync(path);
   } catch {
     return path;
   }

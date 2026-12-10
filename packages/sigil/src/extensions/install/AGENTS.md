@@ -1076,9 +1076,12 @@ asserted by reading the record and the mount's directory back.
     rule in `withoutScratch()` was only ever tested with a spelling written by hand, and the ssh
     tests that make real git print a path are POSIX scripts, skipped on win32. `git.test.ts`
     ("what git itself prints of the scratch repository") sets `GIT_SSH_COMMAND` to
-    `git rev-parse --show-toplevel >&2; exit 255`, a shell command to git on every platform, so git
-    itself says where it was run, and asserts the message holds `the repository` -- so the test cannot
-    pass for a git that printed nothing -- and not `.partial`. It runs on the Windows jobs. The
+    `echo "at=$(git rev-parse --show-toplevel)" >&2; exit 255 #`, a shell command to git on every
+    platform, so git itself says where it was run, and asserts the message holds `at=the repository`
+    -- a marker git's own "and the repository exists" cannot supply, so the test cannot pass for a
+    git that printed nothing -- and not `.partial`. `withoutScratch()` also asks `realpathSync.native`,
+    which expands the 8.3 short name a Windows temp directory is reached by (`RUNNER~1`) that
+    `realpathSync` leaves, and git prints the long one. It runs on the Windows jobs. The
     `--dry-run` `desc` on `upgrade` is one short clause, the detail being the README's and
     `docs/installing-extensions.md`'s, and `command.test.ts` holds it to one help line at 80 columns.
   - **No error names `.partial-`.** `extractTo()` takes its `into` out of the fs message it quotes
@@ -1097,7 +1100,7 @@ asserted by reading the record and the mount's directory back.
     than none. So "no package is downloaded" is **no longer true of `--dry-run`** and is not
     said: it is "nothing is installed", with a registry and GitHub not asked for the package,
     a git address fetched into a scratch directory, and a URL downloaded into memory. That is
-    in the option's `desc`, `upgradeExtension()`'s and `UpgradeOptions.dryRun`'s docs, the
+    in `upgradeExtension()`'s and `UpgradeOptions.dryRun`'s docs, the
     README and `docs/installing-extensions.md`. The download goes through `download()`, with
     its size cap and timeout, and a URL whose address a record did not keep is still skipped
     before any of this, so no query or credential is fetched.

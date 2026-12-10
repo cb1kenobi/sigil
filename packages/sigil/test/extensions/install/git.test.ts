@@ -650,7 +650,7 @@ describe.skipIf(whichSync('git') === undefined)(
   () => {
     it('should not name the scratch directory in what git says of where it was run', async () => {
       vi.stubEnv('GIT_SSH', undefined);
-      vi.stubEnv('GIT_SSH_COMMAND', 'git rev-parse --show-toplevel >&2; exit 255');
+      vi.stubEnv('GIT_SSH_COMMAND', 'echo "at=$(git rev-parse --show-toplevel)" >&2; exit 255 #');
       // the caller's own configuration is nothing this is about, and is not read
       vi.stubEnv('GIT_CONFIG_GLOBAL', join(box, 'no-global-config'));
       vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
@@ -662,7 +662,7 @@ describe.skipIf(whichSync('git') === undefined)(
 
       // git did print where it was, and it was put as the repository: without that the other two
       // lines would hold of a git that said nothing at all
-      expect(said).toMatch(/git fetch failed .*the repository(?!\/)/s);
+      expect(said).toMatch(/git fetch failed .*at=the repository(?!\/)/s);
       expect(said).not.toContain('.partial');
       expect(left()).toEqual([]);
     });
