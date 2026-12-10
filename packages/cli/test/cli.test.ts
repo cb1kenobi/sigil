@@ -23,6 +23,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1234,6 +1235,7 @@ describe('@ttylabs/cli', () => {
       globalCacheInputs: { hashOfInternalDependencies?: string };
       tasks: {
         command: string;
+        directory: string;
         inputs: Record<string, string>;
         resolvedTaskDefinition: { inputs: string[]; outputs: string[] };
         taskId: string;
@@ -1452,24 +1454,97 @@ describe('@ttylabs/cli', () => {
       }
     });
 
-    it('should let the type-check override drop no root type-check input', () => {
-      // `inputs` replaces rather than extends, so `packages/cli/turbo.json` repeats
-      // the root's type-check list to add the helpers -- and a root entry added
-      // later would be missing from the one package that overrode it, which is
-      // the drift `should let no package override drop a root build input`
-      // guards for `build`. Asked of the resolved definition, as that one is
+    /**
+     * The `type-check` tasks that really run `tsc`: turbo lists a task for every
+     * workspace member and gives the ones with no `type-check` script a command of
+     * `<NONEXISTENT>`, which hashes nothing and compiles nothing -- `website`,
+     * `demos` and `examples/system-monitor` today.
+     */
+    function typeChecked(): { taskId: string; directory: string; command: string }[] {
+      return dryRun('type-check')
+        .tasks.filter((entry) => entry.taskId.endsWith('#type-check'))
+        .filter((entry) => entry.command.includes('tsc'))
+        .map((entry) => ({
+          taskId: entry.taskId,
+          directory: resolve(root, '../..', entry.directory),
+          command: entry.command,
+        }));
+    }
+
+    it('should let no type-check override drop a root type-check input', () => {
+      // `inputs` replaces rather than extends, so a package that overrides the
+      // task -- `packages/cli/turbo.json` to add the shared helpers (SIG-1062), an
+      // example's to add `scripts/**` (SIG-1064) -- repeats the root's list, and a
+      // root entry added later would be missing from every package that
+      // overrode it. That is the drift `should let no package override drop a
+      // root build input` guards for `build`, asked here of every task that runs
+      // `tsc` and of its resolved definition, so the next override is covered
+      // without anybody remembering to list it
       const rootConfig = JSON.parse(readFileSync(resolve(root, '../../turbo.json'), 'utf-8')) as {
         tasks: { 'type-check': { inputs: string[] } };
       };
-      const resolved = task('@ttylabs/cli#type-check', 'type-check').resolvedTaskDefinition.inputs;
+      const tasks = typeChecked();
 
       expect(rootConfig.tasks['type-check'].inputs.length).toBeGreaterThan(3);
-      for (const pattern of rootConfig.tasks['type-check'].inputs) {
-        expect(resolved, `@ttylabs/cli#type-check drops the root input ${pattern}`).toContain(
-          pattern
-        );
+      expect(tasks.length, 'no type-check task to check').toBeGreaterThan(10);
+      for (const { taskId } of tasks) {
+        const resolved = task(taskId, 'type-check').resolvedTaskDefinition.inputs;
+        for (const pattern of rootConfig.tasks['type-check'].inputs) {
+          expect(resolved, `${taskId} drops the root input ${pattern}`).toContain(pattern);
+        }
       }
     });
+
+    it('should hash every file that a type-check task compiles', () => {
+      // read off the compiler rather than a list kept by hand (SIG-1064): the
+      // files `tsc --listFilesOnly` names for each tsconfig the task's command
+      // runs, less what is not source -- a dependency's declarations under
+      // `node_modules/` and a workspace package's own build under `dist/`, which
+      // reaches an example through the `exports` map and is what `dependsOn:
+      // ["^build"]` is for. `include` is what decides the files, so a directory
+      // an example's tsconfig names and its override does not (`scripts/` in
+      // `examples/editor` and `examples/log-browser`) is a type error that
+      // comes back as a cache hit
+      const tsc = join(
+        dirname(createRequire(join(root, 'package.json')).resolve('typescript/package.json')),
+        'bin',
+        'tsc'
+      );
+      const tasks = typeChecked();
+      expect(tasks.length, 'no type-check task to check').toBeGreaterThan(10);
+
+      for (const { taskId, directory, command } of tasks) {
+        const inputs = new Set(hashed(taskId, 'type-check'));
+        // `tsc --noEmit` reads `tsconfig.json`; `tsc -p <file>` reads that one
+        const configs = [...command.matchAll(/\btsc\b(?:[^&]*?\s-p\s+(\S+))?/g)].map(
+          ([, project]) => project ?? 'tsconfig.json'
+        );
+        expect(configs.length, `${taskId}: no tsc invocation in ${command}`).toBeGreaterThan(0);
+
+        for (const project of configs) {
+          const listed = spawnSync(process.execPath, [tsc, '--listFilesOnly', '-p', project], {
+            cwd: directory,
+            encoding: 'utf-8',
+            maxBuffer: 64 * 1024 * 1024,
+          });
+          expect(listed.status, `${taskId}: ${listed.stderr || listed.stdout}`).toBe(0);
+
+          const compiled = listed.stdout
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .filter((file) => !/[\\/](?:node_modules|dist)[\\/]/.test(file))
+            .map((file) => relative(directory, file).replaceAll('\\', '/'));
+
+          // a program with no source file of the package's own would pass the
+          // loop below for nothing
+          expect(compiled.length, `${taskId}: ${project} compiles nothing`).toBeGreaterThan(0);
+          for (const file of compiled) {
+            expect(inputs, `${taskId} compiles ${file} and does not hash it`).toContain(file);
+          }
+        }
+      }
+    }, 120_000);
 
     it('should let no package override drop a root build input', () => {
       // `inputs` replaces rather than extends -- the rule this whole block is
