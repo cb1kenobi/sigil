@@ -7,13 +7,23 @@
  * the store, so a failure leaves nothing behind.
  */
 
+import type { OutputStream } from '../../terminal/index.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import type { Manifest } from './package.js';
+import { registryFor } from './registry.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Dirent } from 'node:fs';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
 /** The package managers that are tried, in order: npm ships with node. */
@@ -22,6 +32,11 @@ interface Manager {
   readonly name: string;
   /** What it is asked, which is the same things in each one's own spelling. */
   readonly args: readonly string[];
+  /**
+   * What lets the install scripts run once `--ignore-scripts` is taken away, for a manager
+   * that does not run them by default. pnpm refuses an install that ignored a build.
+   */
+  readonly allow?: readonly string[];
 }
 
 /**
@@ -34,7 +49,7 @@ interface Manager {
  * install a second `@ttylabs/sigil` beside an extension that peers on it. `pnpm`
  * is told to ignore a workspace, since the extensions directory may sit inside
  * one and the install would otherwise go to its root. `yarn` is the classic CLI's
- * spelling, which Berry does not accept; the error says what it said.
+ * spelling, which Berry does not accept, so Yarn 2 and later is refused first.
  */
 const MANAGERS: readonly Manager[] = [
   {
@@ -48,6 +63,8 @@ const MANAGERS: readonly Manager[] = [
       '--no-package-lock',
       '--loglevel=error',
     ],
+    // a user's own `ignore-scripts=true` would otherwise make the second install a copy of the first
+    allow: ['--ignore-scripts=false'],
     name: 'npm',
   },
   {
@@ -63,6 +80,8 @@ const MANAGERS: readonly Manager[] = [
       '--ignore-pnpmfile',
       '--config.manage-package-manager-versions=false',
     ],
+    // pnpm 10 and later builds nothing it was not told to, and fails the install over it
+    allow: ['--config.dangerously-allow-all-builds=true'],
     name: 'pnpm',
   },
   {
@@ -116,26 +135,46 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  * flags above, so the extension keeps a `node_modules` of its own and two
  * extensions never share a version of anything.
  *
- * Nothing the packages declare is run. What that costs is a dependency that needs
- * its install script to work -- a native addon -- and the answer is the warning
- * that comes back: named, not refused, because a package can list one that its
+ * Nothing the packages declare is run, unless `allowScripts` says so. What that costs is a
+ * dependency that needs its install script to work -- a native addon -- and the answer is
+ * the warning that comes back: named, not refused, because a package can list one that its
  * extension never loads.
+ *
+ * `allowScripts` is the opt-in, and it is two steps rather than one so that the packages
+ * are **named before any of their code runs**: the install above is made first, with the
+ * scripts off, the packages that declare one are read out of `node_modules` and handed to
+ * `onScripts`, and then what that install added to `node_modules` is removed -- what the
+ * package shipped there is kept -- and the install is made again with the
+ * scripts on. A package that declares none costs nothing: the second step is skipped.
+ * The second install runs against a manifest with its own `scripts` taken out, because
+ * what is opted into is the *dependencies'* scripts and a manager running the root
+ * package's `prepare` would run what its publisher meant for a checkout.
  *
  * `.npmrc`, a private registry and a proxy are the package manager's own to read,
  * which is a reason to use one: what comes out of this function is whatever
- * `npm install` would have done in that directory.
+ * `npm install` would have done in that directory -- with the one exception of
+ * `options.registry`, which is passed to it.
+ *
+ * While it runs, `options.progress` -- a stream, when it is a terminal -- shows a spinner,
+ * which is stopped on every way out: the end, a failure, a timeout, and a signal.
  *
  * @param dir - The extracted package.
  * @param manifest - Its manifest.
+ * @param options - `registry` is a registry the caller named, which the manager is told of
+ *   for both installs and is read as `registryFor()` reads the option; without one the
+ *   manager's own configuration decides. `timeout` for each package manager run;
+ *   `allowScripts` to run the dependencies' install scripts, after `onScripts` has been
+ *   told which; `progress`, a stream a spinner may be drawn on, which draws nothing unless
+ *   it is a terminal.
  * @returns Warnings for the caller to show, which is empty when there is nothing to say.
  * @throws A `CLIError` for a dependency whose name is not one, when no package
- *   manager is on `PATH`, when one fails (with what it printed), and when a
- *   dependency came out as a link to somewhere outside the package.
+ *   manager is on `PATH`, when the only one is Yarn 2 or later, when one fails (with
+ *   what it printed), and when a dependency came out as a link to somewhere outside the package.
  */
 export async function installDependencies(
   dir: string,
   manifest: Manifest,
-  options: { readonly timeout?: number } = {}
+  options: DependencyOptions = {}
 ): Promise<readonly string[]> {
   const names = dependencyNames(manifest);
 
@@ -143,17 +182,251 @@ export async function installDependencies(
     return [];
   }
 
+  // read here and not earlier: a registry that nothing is going to use is not one to refuse
+  const registry = options.registry === undefined ? undefined : registryFor('', options.registry);
   const manager = await findManager();
+  const timeout = options.timeout ?? TIMEOUT;
 
-  await run(manager, dir, options.timeout ?? TIMEOUT);
+  // what the package shipped in its own node_modules -- `bundleDependencies` -- which is
+  // the publisher's and is kept when the second install starts again from nothing
+  const shipped = options.allowScripts === true ? moduleEntries(dir) : new Set<string>();
+  const progress = await startProgress(options.progress);
 
+  try {
+    progress?.begin("Installing the package's dependencies");
+
+    if (manager.name === 'yarn') {
+      await assertClassicYarn(manager, dir, timeout, progress);
+    }
+
+    await run(
+      manager,
+      manager.args,
+      dir,
+      timeout,
+      "install the package's dependencies",
+      progress,
+      registry
+    );
+    verify(dir, names, manager.name);
+
+    const found = scan(dir);
+
+    if (options.allowScripts !== true) {
+      return warn([...found.keys()].sort());
+    }
+
+    if (found.size === 0) {
+      return [];
+    }
+
+    // named before it runs: the line is the user's one chance to see what they opted into,
+    // and a spinner that went on drawing would write over it
+    progress?.pause();
+    options.onScripts?.([...found.keys()].sort());
+    removeAddedModules(dir, shipped);
+    progress?.begin("Running the dependencies' install scripts");
+
+    const trusted = [...found.values()].filter((name): name is string => name !== undefined);
+
+    await withDependenciesOnly(dir, manager.name === 'bun' ? trusted : [], () =>
+      run(
+        manager,
+        [...manager.args.filter((arg) => arg !== '--ignore-scripts'), ...(manager.allow ?? [])],
+        dir,
+        timeout,
+        "run the dependencies' install scripts",
+        progress,
+        registry
+      )
+    );
+    // a script can leave anything behind, links included
+    verify(dir, names, manager.name);
+
+    return [];
+  } finally {
+    progress?.end();
+  }
+}
+
+/**
+ * The entries of a package's `node_modules`, a scope's packages named `@scope/name`.
+ *
+ * @param dir - The package.
+ * @returns Each entry's path under `node_modules`, `/`-separated; none when there is none.
+ */
+function moduleEntries(dir: string): Set<string> {
+  const entries = new Set<string>();
+  const modules = join(dir, 'node_modules');
+
+  for (const name of safeList(modules)) {
+    if (name.startsWith('@') && isRealDirectory(join(modules, name))) {
+      for (const scoped of safeList(join(modules, name))) {
+        entries.add(`${name}/${scoped}`);
+      }
+    } else {
+      entries.add(name);
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * Removes what the first install put in `node_modules` and keeps what the package shipped.
+ *
+ * A package that bundles some of its dependencies and not others still goes through the
+ * install, and removing the whole directory had the second install fetch the bundled ones
+ * from the registry: one that was never published fails, and one the publisher patched is
+ * replaced by the registry's. The entries are compared at the top level and one level into
+ * a scope, which is where a package manager puts a package.
+ *
+ * @param dir - The package.
+ * @param shipped - `moduleEntries()` before the first install.
+ */
+function removeAddedModules(dir: string, shipped: ReadonlySet<string>): void {
+  const modules = join(dir, 'node_modules');
+
+  if (shipped.size === 0) {
+    rmSync(modules, { force: true, recursive: true });
+    return;
+  }
+
+  for (const entry of moduleEntries(dir)) {
+    if (!shipped.has(entry)) {
+      rmSync(join(modules, ...entry.split('/')), { force: true, recursive: true });
+    }
+  }
+
+  for (const name of safeList(modules)) {
+    if (name.startsWith('@') && safeList(join(modules, name)).length === 0) {
+      rmSync(join(modules, name), { force: true, recursive: true });
+    }
+  }
+}
+
+/** What `installDependencies()` may be told. */
+export interface DependencyOptions {
+  /** A registry the caller named, which the package manager is told of. */
+  readonly registry?: string | undefined;
+  /** Run the dependencies' install scripts, which are otherwise never run. */
+  readonly allowScripts?: boolean;
+  /** Told, once, which packages' scripts are about to run, before any of them does. */
+  readonly onScripts?: (packages: readonly string[]) => void;
+  /** Where a spinner may be drawn. A stream that is not a terminal gets nothing. */
+  readonly progress?: OutputStream;
+  /** How long each package manager has, in milliseconds. */
+  readonly timeout?: number;
+}
+
+/** A spinner that can be paused and is ended for good, which is what every way out does. */
+interface Progress {
+  begin(text: string): void;
+  end(): void;
+  pause(): void;
+}
+
+/**
+ * A spinner on `stream`, if `stream` is a terminal, and nothing if it is not.
+ *
+ * The terminal it draws on is given a process that holds nothing: `run()` listens for the
+ * signals and for `exit` while a manager is running, and has to end the spinner **before**
+ * it decides whether to re-raise the signal, and a second set of listeners that restored
+ * the screen in an order of their own would make that decision depend on which was
+ * attached first. Both are loaded when there is a terminal to draw on, so a piped install
+ * has not imported a renderer.
+ */
+async function startProgress(stream: OutputStream | undefined): Promise<Progress | undefined> {
+  if (stream === undefined || stream.isTTY !== true) {
+    return undefined;
+  }
+
+  const [{ createTerminal }, { createSpinner }] = await Promise.all([
+    import('../../terminal/index.js'),
+    import('../../components/spinner.js'),
+  ]);
+  const terminal = createTerminal({
+    proc: { on: () => undefined, removeListener: () => undefined },
+    stderr: stream,
+    stdin: { isTTY: false },
+    stdout: stream,
+  });
+  const spinner = createSpinner({ terminal });
+  let ended = false;
+
+  return {
+    begin: (text) => {
+      if (!ended) {
+        spinner.start(text);
+      }
+    },
+    end: () => {
+      ended = true;
+      spinner.stop();
+      // takes off the `error` guard the terminal put on the stream, which nothing else will
+      terminal.restore();
+    },
+    pause: () => spinner.stop(),
+  };
+}
+
+/** Checks every dependency came out, and that nothing in the tree is a link out of the package. */
+function verify(dir: string, names: readonly string[], manager: string): void {
   for (const name of names) {
-    assertInstalled(dir, name, manager.name);
+    assertInstalled(dir, name, manager);
   }
 
   assertContained(dir);
+}
 
-  return warn(installScripts(dir));
+/**
+ * Runs `fn` against a `package.json` with no `scripts`, and puts the file back as it was.
+ *
+ * The scripts that may run are the dependencies', and a manager running an install in a
+ * directory runs the root package's own too, and those of its workspaces. `trusted` is bun's spelling of the opt-in: it
+ * runs a dependency's scripts only if the root manifest names it.
+ */
+async function withDependenciesOnly(
+  dir: string,
+  trusted: readonly string[],
+  fn: () => Promise<unknown>
+): Promise<void> {
+  const at = join(dir, 'package.json');
+  // bytes, so that what is put back is what was there even where it is not valid UTF-8
+  const original = readFileSync(at);
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(original.toString('utf-8').replace(/^\uFEFF/u, ''));
+  } catch {
+    throw new CLIError("The package's package.json could not be read again to run its scripts.");
+  }
+
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new CLIError("The package's package.json could not be read again to run its scripts.");
+  }
+
+  const edited: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
+
+  delete edited.scripts;
+  // npm runs `node-gyp rebuild` as the default `install` of any package with a
+  // `binding.gyp` and no install script, the root included, and the scan never names it
+  edited.gypfile = false;
+  // a workspace is a package of the extension's own that the manager links into `node_modules`
+  // and runs the scripts of, and the scan never follows a link to name it
+  delete edited.workspaces;
+
+  if (trusted.length > 0) {
+    edited.trustedDependencies = [...trusted];
+  }
+
+  writeFileSync(at, JSON.stringify(edited));
+
+  try {
+    await fn();
+  } finally {
+    writeFileSync(at, original);
+  }
 }
 
 /** The names `dependencies` lists, each one a name and none a path. */
@@ -197,12 +470,93 @@ async function findManager(): Promise<Manager & { readonly path: string }> {
   );
 }
 
-/** Runs a package manager in `dir` and waits, refusing with what it said when it fails. */
-async function run(
+/**
+ * The environment a package manager runs in: this process's, and a registry in the
+ * two spellings that are read between them by npm, pnpm and bun.
+ *
+ * A registry **in the environment** and not on the command line, because the
+ * arguments are joined into one command line through `cmd.exe` for a `.cmd` and a
+ * registry is a user's string -- an `&` is legal in a URL path and is a second command
+ * there. Both spellings because pnpm 12 reads `pnpm_config_registry` and ignores
+ * `npm_config_registry` (measured), while npm and bun read the latter. The variables the
+ * caller's own environment already has for a registry -- those two, bun's and yarn's -- are removed first, in whatever case, since
+ * which of `npm_config_registry` and `NPM_CONFIG_REGISTRY` wins is npm's to say and the
+ * caller said where to look.
+ */
+function childEnv(registry?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' };
+
+  if (registry !== undefined) {
+    for (const key of Object.keys(env)) {
+      if (
+        /^(?:(?:npm|pnpm|bun)_config_registry|yarn_registry|yarn_npm_registry_server)$/i.test(key)
+      ) {
+        delete env[key];
+      }
+    }
+
+    // npm writes its own with a trailing slash, and a path is a prefix
+    env.npm_config_registry = `${registry}/`;
+    env.pnpm_config_registry = `${registry}/`;
+  }
+
+  return env;
+}
+
+/**
+ * Refuses Yarn 2 and later, which is not the `yarn` this step's flags are for.
+ *
+ * It is asked its version rather than guessed from the name, in the package's
+ * directory with the configuration it carries already removed -- the same place and
+ * the same state the install would run in, which is also where a `packageManager`
+ * field makes a corepack shim answer as the version it names. A version this cannot
+ * read is let through: the install then says what it says.
+ */
+async function assertClassicYarn(
   manager: Manager & { readonly path: string },
   dir: string,
-  timeout: number
+  timeout: number,
+  progress?: Progress
 ): Promise<void> {
+  const said = await run(
+    manager,
+    ['--version'],
+    dir,
+    Math.min(timeout, 60_000),
+    'report its version',
+    progress
+  );
+  const major = /^v?(\d+)\.\d+\.\d+/mu.exec(said)?.[1];
+
+  if (major !== undefined && Number(major) >= 2) {
+    throw new CLIError(
+      `yarn ${major} is the only package manager on PATH, and Yarn 2 and later is not supported: it is not the classic yarn these flags are for. Install npm (it comes with Node), pnpm or bun and try again.`
+    );
+  }
+}
+
+/**
+ * Runs a package manager in `dir` and waits, refusing with what it said when it fails.
+ *
+ * @param manager - The one to run.
+ * @param args - What it is asked.
+ * @param dir - Where, which is the package.
+ * @param timeout - How long it has, in milliseconds.
+ * @param doing - What it is for, as a verb phrase the messages finish: "install the
+ *   package's dependencies".
+ * @param progress - The spinner, which is ended if a signal or `exit` ends the run.
+ * @param registry - A registry the caller named, put in the environment by `childEnv()`.
+ * @returns Everything it printed that is still kept: the end of stdout and stderr.
+ */
+async function run(
+  manager: Manager & { readonly path: string },
+  args: readonly string[],
+  dir: string,
+  timeout: number,
+  doing: string,
+  progress?: Progress,
+  registry?: string
+): Promise<string> {
   const { spawn } = await import('node:child_process');
 
   for (const file of PROJECT_CONFIG) {
@@ -212,6 +566,11 @@ async function run(
   // a `.cmd` is not something Windows can start without a shell, and node refuses
   // to try; the arguments are the fixed ones above, so nothing is read twice
   const shell = /\.(?:bat|cmd)$/iu.test(manager.path);
+  // everywhere else the manager leads a process group of its own, so that what it
+  // started goes with it: a timeout that ended the manager and left its children
+  // running would say "stopped" over an install still writing to the directory
+  // that is removed next. Windows ends the tree through `taskkill` instead
+  const grouped = !shell && process.platform !== 'win32';
   let printed = '';
 
   // the end is what says why, so it is the beginning that goes
@@ -229,11 +588,12 @@ async function run(
         // `NoDefaultCurrentDirectoryInExePath` is cmd.exe's: without it a bare `node`
         // in a shim is looked for in the package's directory before `PATH`
         child = spawn(
-          shell ? [`"${manager.path}"`, ...manager.args].join(' ') : manager.path,
-          shell ? [] : [...manager.args],
+          shell ? [`"${manager.path}"`, ...args].join(' ') : manager.path,
+          shell ? [] : [...args],
           {
             cwd: dir,
-            env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
+            detached: grouped,
+            env: childEnv(registry),
             shell: shell ? comspec() : false,
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
@@ -242,48 +602,137 @@ async function run(
       } catch (error) {
         reject(
           new CLIError(
-            `Could not run ${manager.name} to install the package's dependencies: ${escapeControls((error as Error).message)}`
+            `Could not run ${manager.name} to ${doing}: ${escapeControls((error as Error).message)}`
           )
         );
 
         return;
       }
 
-      const timedOut = (): CLIError =>
+      // once the group is known to be empty its number is nobody's: a pipe held by a child
+      // that left the group keeps `close` waiting, and a number that is free can be taken
+      let emptied = false;
+
+      /** Signals the group, or the manager alone where there is none or it is already gone. */
+      const end = (signal: NodeJS.Signals): void => {
+        if (grouped && child.pid !== undefined && !emptied) {
+          try {
+            process.kill(-child.pid, signal);
+
+            return;
+          } catch (error) {
+            // no such group: nothing in it is left, and it is not asked again
+            emptied = (error as NodeJS.ErrnoException).code === 'ESRCH';
+          }
+        }
+
+        child.kill(signal);
+      };
+
+      // a process group of its own is also a terminal's `^C` that does not reach it, and a
+      // closed terminal's hangup: so what would have gone to it is passed on here, and the
+      // default for the signal is put back, since this was only listening to see it off
+      const signals: NodeJS.Signals[] = ['SIGHUP', 'SIGINT', 'SIGTERM'];
+      const exiting = (): void => {
+        progress?.end();
+        end('SIGKILL');
+      };
+      const handlers = signals.map((signal) => {
+        const handler = (): void => {
+          // before anything else, since what follows may be the process ending: the cursor
+          // and the line are the terminal's, and a spinner is not a reason to leave them
+          progress?.end();
+          end(signal);
+
+          // somebody else listens: the host handles this signal, and carries on or stops as
+          // it chooses. Every listener stays, so the next signal is passed on as well, and
+          // `exiting` ends the group if the host then calls `process.exit()`
+          if (process.listenerCount(signal) > 1) {
+            return;
+          }
+
+          // nobody does: this listener was only there to see it off, so the default is put back
+          releaseSignals();
+          process.kill(process.pid, signal);
+        };
+
+        return [signal, handler] as const;
+      });
+      const releaseSignals = (): void => {
+        for (const [signal, handler] of handlers) {
+          process.off(signal, handler);
+        }
+      };
+      const release = (): void => {
+        releaseSignals();
+        process.off('exit', exiting);
+      };
+
+      // a manager with no group of its own still has a spinner to put away, and Windows ends a
+      // process on `^C` without asking anything else to restore the cursor
+      if (grouped || progress !== undefined) {
+        for (const [signal, handler] of handlers) {
+          process.on(signal, handler);
+        }
+
+        process.once('exit', exiting);
+      }
+
+      const timedOut = (leftRunning: boolean): CLIError =>
         failure(
-          `${manager.name} took longer than ${Math.max(1, Math.round(timeout / 1000))} seconds to install the package's dependencies and was stopped.`,
+          `${manager.name} took longer than ${Math.max(1, Math.round(timeout / 1000))} seconds to ${doing} and was stopped${leftRunning ? ', but something it started did not end' : ''}.`,
           printed
         );
       let stopped = false;
+      // `taskkill` did not end the tree, so what is said of the stop is less
+      let treeFailed = false;
+      // after this the group's number is no longer ours to signal: nothing waits on it, and
+      // a number that is free can be somebody else's
+      let gaveUp = false;
+      let escalate: NodeJS.Timeout | undefined;
       let giveUp: NodeJS.Timeout | undefined;
       const timer = setTimeout(() => {
         stopped = true;
-        // through a shell the child is `cmd.exe` and the manager is its child, which
-        // a kill of the first leaves running: Windows ends the tree
-        // by its full path, since a bare name is looked for in the working directory and
-        // `PATH`; and only then is the `cmd.exe` itself killed, because taskkill finds the
-        // tree through it
-        if (shell && child.pid !== undefined) {
+        // on Windows the tree is ended with `taskkill`, since there is no group: through a
+        // shell the child is `cmd.exe` and the manager is its child, which a kill of the
+        // first leaves running, and a manager that is a program of its own has children
+        // too. It is run by its full path, since a bare name is looked for in the working
+        // directory and `PATH`; and only then is the child itself killed, because taskkill
+        // finds the tree through it
+        if (process.platform === 'win32' && child.pid !== undefined) {
           spawn(
-            join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
+            join(
+              process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
+              'System32',
+              'taskkill.exe'
+            ),
             ['/pid', String(child.pid), '/T', '/F'],
             { stdio: 'ignore', windowsHide: true }
           )
-            .once('error', () => child.kill())
-            .once('close', () => child.kill());
+            .once('error', () => {
+              treeFailed = true;
+              child.kill();
+            })
+            .once('close', (code) => {
+              treeFailed ||= code !== 0;
+              child.kill();
+            });
         } else {
-          child.kill();
+          end('SIGTERM');
         }
 
         // `close` waits for the pipes, and a child that outlived the manager holds
         // them: what must not happen is the staging directory being removed while
         // something is still writing to it, so this waits for the exit, and only
         // gives up on it after a while
-        setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+        escalate = setTimeout(() => end('SIGKILL'), 5000);
+        escalate.unref();
         giveUp = setTimeout(() => {
+          gaveUp = true;
           child.stdout?.destroy();
           child.stderr?.destroy();
-          reject(timedOut());
+          release();
+          reject(timedOut(true));
         }, 10_000);
         giveUp.unref();
       }, timeout);
@@ -294,19 +743,29 @@ async function run(
       child.stderr?.on('data', keep);
       child.once('error', (error) => {
         clearTimeout(timer);
+        clearTimeout(escalate);
         clearTimeout(giveUp);
+        release();
         reject(
           new CLIError(
-            `Could not run ${manager.name} to install the package's dependencies: ${escapeControls(error.message)}`
+            `Could not run ${manager.name} to ${doing}: ${escapeControls(error.message)}`
           )
         );
       });
       child.once('close', (code, signal) => {
         clearTimeout(timer);
+        clearTimeout(escalate);
         clearTimeout(giveUp);
+        release();
 
         if (stopped) {
-          reject(timedOut());
+          // whatever in the group ignored the first signal, which is no longer anything
+          // to wait for: the manager has gone, and so has the pipe
+          if (grouped && !gaveUp) {
+            end('SIGKILL');
+          }
+
+          reject(timedOut(treeFailed));
         } else {
           resolve({ code, signal });
         }
@@ -315,11 +774,11 @@ async function run(
   );
 
   if (ended.code === 0) {
-    return;
+    return printed;
   }
 
   throw failure(
-    `${manager.name} could not install the package's dependencies (${ended.signal ? `stopped by ${ended.signal}` : `exit ${ended.code}`}).`,
+    `${manager.name} could not ${doing} (${ended.signal ? `stopped by ${ended.signal}` : `exit ${ended.code}`}).`,
     printed
   );
 }
@@ -439,7 +898,7 @@ function warn(found: readonly string[]): readonly string[] {
   const more = found.length > NAMED ? ` and ${found.length - NAMED} more` : '';
 
   return [
-    `install scripts are never run, and ${found.length === 1 ? 'this dependency declares one' : 'these dependencies declare one'}: ${shown}${more}. The extension may not load.`,
+    `install scripts were not run, and ${found.length === 1 ? 'this dependency declares one' : 'these dependencies declare one'}: ${shown}${more}. The extension may not load. Install it again with --allow-scripts to run ${found.length === 1 ? 'it' : 'them'}.`,
   ];
 }
 
@@ -449,15 +908,21 @@ function warn(found: readonly string[]): readonly string[] {
  * A `preinstall`, `install` or `postinstall` script, or a `binding.gyp`, which npm
  * builds with `node-gyp` when there is no `install` script. Found by reading
  * `node_modules` rather than asking the manager, so it is the same answer
- * whichever one ran: nested `node_modules` are walked, and so is pnpm's
- * `.pnpm`, where the packages really are and the top level holds links to them.
+ * whichever one ran: nested `node_modules` are walked, and so are pnpm's
+ * `.pnpm` and bun's isolated `.bun`, where the packages really are and the top
+ * level holds links to them.
  * A symbolic link is never followed, so a package is read once.
  *
  * @param dir - The package.
  * @returns `name@version`, sorted, once each.
  */
 export function installScripts(dir: string): string[] {
-  const found = new Set<string>();
+  return [...scan(dir).keys()].sort();
+}
+
+/** What `installScripts()` found, as `name@version` and the package's own name, when it has one. */
+function scan(dir: string): Map<string, string | undefined> {
+  const found = new Map<string, string | undefined>();
   let scanned = 0;
 
   const check = (at: string, depth: number): void => {
@@ -489,7 +954,10 @@ export function installScripts(dir: string): string[] {
         const name = typeof manifest.name === 'string' ? manifest.name : relative(dir, at);
         const version = typeof manifest.version === 'string' ? `@${manifest.version}` : '';
 
-        found.add(`${name}${version}`);
+        found.set(
+          `${name}${version}`,
+          typeof manifest.name === 'string' ? manifest.name : undefined
+        );
       }
     }
 
@@ -497,7 +965,8 @@ export function installScripts(dir: string): string[] {
   };
 
   const walk = (modules: string, depth: number): void => {
-    if (depth > 12) {
+    // a `node_modules` that is a link is not followed either
+    if (depth > 12 || !isRealDirectory(modules)) {
       return;
     }
 
@@ -517,9 +986,12 @@ export function installScripts(dir: string): string[] {
 
       const at = join(modules, entry.name);
 
-      if (entry.name === '.pnpm') {
+      if (entry.name === '.pnpm' || entry.name === '.bun') {
         for (const store of safeList(at)) {
-          walk(join(at, store, 'node_modules'), depth + 1);
+          // a link in a store is not followed, here as everywhere in this scan
+          if (isRealDirectory(join(at, store))) {
+            walk(join(at, store, 'node_modules'), depth + 1);
+          }
         }
       } else if (entry.name.startsWith('@')) {
         for (const child of safeList(at)) {
@@ -535,7 +1007,7 @@ export function installScripts(dir: string): string[] {
 
   walk(join(dir, 'node_modules'), 0);
 
-  return [...found].sort();
+  return found;
 }
 
 /** The names in a directory, or none when it cannot be read. */

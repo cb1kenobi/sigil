@@ -631,7 +631,12 @@ async function fromTarball(
     // waiter is never waiting on somebody else's package manager (SIG-1007's lock
     // is for the rename and the record, which are bounded). A failure leaves
     // nothing but the scratch directory, which the `finally` removes
-    const warnings = await installDependencies(staging, manifest).catch((error: unknown) => {
+    const warnings = await installDependencies(staging, manifest, {
+      ...(options.allowScripts && { allowScripts: true }),
+      ...(options.onScripts && { onScripts: options.onScripts }),
+      ...(options.progress && { progress: process.stderr }),
+      registry: options.registry,
+    }).catch((error: unknown) => {
       throw hideStaging(error, staging);
     });
 

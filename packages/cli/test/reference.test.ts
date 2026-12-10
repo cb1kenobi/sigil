@@ -5,6 +5,8 @@ import { referenceDocument, referencePages } from '../src/reference/markdown.ts'
 import { snapshotJson, snapshotOf } from '../src/reference/snapshot.ts';
 import { syncReference } from '../src/reference/write.ts';
 import type { CommandExample, Schema } from '@ttylabs/sigil';
+import { defaultPassthroughNote } from '@ttylabs/sigil/help';
+import { inEnglish } from '@ttylabs/sigil/i18n';
 import { commandSurface, type CommandSurface, type SurfaceCommand } from '@ttylabs/sigil/reference';
 import type { Root, RootContent } from 'mdast';
 import { toString } from 'mdast-util-to-string';
@@ -824,6 +826,74 @@ describe('the markdown reference', () => {
     );
   });
 
+  it('should not say an inherited option resolves under a command that claims the rest of argv', async () => {
+    // everything after its name is its own (SIG-991) and the host reads none of it, so
+    // `mycli tool --far` is not the root's option; help says so (SIG-1003) and the
+    // page said the opposite, on the usage line and in the sentence below it. The
+    // option is still the app's before the name, so the page says that instead
+    const it = await surface({
+      commands: {
+        plain: { run() {} },
+        tool: { desc: 'Runs the tool.', passthrough: true, run() {} },
+      },
+      options: { '--far': { type: 'bool' } },
+    });
+    const pages = referencePages(it);
+    const body = pageFor(pages, 'tool.md');
+
+    expect(body).not.toContain('[options]');
+    expect(body).not.toContain('resolves here too');
+    expect(body).toContain('Everything after `mycli tool` is passed to it untouched.');
+    expect(body).toContain(
+      'Every option [`mycli`](index.md) declares cannot be given after the command name.'
+    );
+    // and a sibling that does not claim argv still takes the root's option
+    expect(pageFor(pages, 'plain.md')).toContain('mycli plain [options]');
+    expect(pageFor(pages, 'plain.md')).toContain('resolves here too');
+    expect(pageFor(pages, 'plain.md')).not.toContain('passed to it untouched');
+
+    // with nothing to inherit, only the first sentence
+    const bare = pageFor(
+      referencePages(await surface({ commands: { tool: { passthrough: true, run() {} } } })),
+      'tool.md'
+    );
+    expect(bare).toContain('passed to it untouched');
+    expect(bare).not.toContain('after the command name');
+  });
+
+  it("should say a default passthrough command's host options still apply when it is not named", async () => {
+    // a `default` command is dispatched when argv never named it, so `mycli --far` is read
+    // by the host there and the page said the host's options cannot be given at all
+    // (SIG-1052). One sentence, the one help prints, and only where it is true
+    const it = await surface({
+      commands: {
+        named: { passthrough: true, run() {} },
+        tool: { default: true, passthrough: true, run() {} },
+      },
+      options: { '--far': { type: 'bool' } },
+    });
+    const pages = referencePages(it);
+    const body = pageFor(pages, 'tool.md');
+
+    expect(body).toContain(
+      'Every option [`mycli`](index.md) declares cannot be given after the command name.'
+    );
+    expect(body).toContain(inEnglish(defaultPassthroughNote));
+    expect(body).toContain('still apply when it runs without being named.');
+    expect(body).not.toContain('[options]');
+    // a named-only one is unchanged
+    expect(pageFor(pages, 'named.md')).not.toContain('still apply');
+
+    // and with no host option of the app's, the sentence is still true of `--help`
+    const bare = pageFor(
+      referencePages(
+        await surface({ commands: { tool: { default: true, passthrough: true, run() {} } } })
+      ),
+      'tool.md'
+    );
+    expect(bare).toContain('still apply when it runs without being named.');
+  });
+
   it('should say on the page which command a bare invocation runs', async () => {
     // both fields were recorded in the snapshot and printed nowhere, which is a
     // field the reference parses and does nothing with -- and each is a thing a
@@ -1070,6 +1140,23 @@ describe('the markdown reference', () => {
 });
 
 describe('the command surface snapshot', () => {
+  it('should see passthrough flip, and say nothing of it where it is off', async () => {
+    const entry = async (passthrough: boolean) => {
+      const it = snapshotOf(await surface({ commands: { tool: { passthrough, run() {} } } })) as {
+        commands: Record<string, unknown>[];
+      };
+      return it.commands.find((cmd) => (cmd.path as string[]).join(' ') === 'tool');
+    };
+
+    expect(await entry(true)).toMatchObject({ passthrough: true });
+    // absent rather than `false`: a key on every command would fail every committed
+    // snapshot once on upgrade for a fact none of them has
+    expect(await entry(false)).not.toHaveProperty('passthrough');
+    expect(
+      snapshotJson(await surface({ commands: { tool: { passthrough: true, run() {} } } }))
+    ).not.toBe(snapshotJson(await surface({ commands: { tool: { run() {} } } })));
+  });
+
   it('should sort every key, however deep', async () => {
     const it = snapshotOf(
       await surface({ commands: { go: { args: ['<x>'], options: { '--y': {} }, run() {} } } })
@@ -1114,6 +1201,7 @@ describe('the command surface snapshot', () => {
       hidden: false,
       listed: path.slice(-1),
       options: [],
+      passthrough: false,
       path,
       runnable: true,
       tokens: path.slice(-1),
