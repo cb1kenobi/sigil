@@ -50,8 +50,8 @@ export function lockPath(dir: string, mount: string): string {
 /**
  * Runs `run` while holding the lock for one mount.
  *
- * Waits for a lock somebody else holds, takes one that has stood longer than
- * `stale` over, and always releases its own -- whether `run` returns or throws.
+ * Waits for a lock somebody else holds, takes one over that has stood longer than
+ * `stale` or whose holder's process is gone, and always releases its own -- whether `run` returns or throws.
  * The extensions directory has to exist.
  *
  * @param dir - The extensions directory.
@@ -80,7 +80,7 @@ export async function withMountLock<T>(
     // clock says: giving up on the iteration that cleared the way would blame
     // a lock that is no longer there
     // (once per sleep, so a delete that does not clear the name cannot spin)
-    if (!cleared && takeOverIfStale(file, stale)) {
+    if (!cleared && takeOverIfAbandoned(file, stale)) {
       cleared = true;
       continue;
     }
@@ -148,7 +148,7 @@ function tryCreate(file: string, token: string): boolean {
 }
 
 /**
- * Removes the lock when it is older than `stale`, and only that lock.
+ * Removes the lock when it is older than `stale` or its holder is gone, and only that lock.
  *
  * The token is read before the age is asked and again before the delete, and the
  * file is deleted only if both reads agree (a lock that cannot be read is judged by
@@ -157,7 +157,7 @@ function tryCreate(file: string, token: string): boolean {
  * remains between the second read and the delete, which is a few microseconds
  * wide and requires two waiters to find one lock stale at once.
  */
-function takeOverIfStale(file: string, stale: number): boolean {
+function takeOverIfAbandoned(file: string, stale: number): boolean {
   let token: string | undefined;
 
   try {
@@ -172,6 +172,14 @@ function takeOverIfStale(file: string, stale: number): boolean {
   }
 
   try {
+    // a holder that is gone is not waited for until the lock is old: the token
+    // says whose it is, and this machine can say whether that process is still
+    // there. An old lock is taken over whoever it names, so a pid that was
+    // reused cannot hold one for ever
+    if (token !== undefined && holderIsGone(token)) {
+      return removeIf(file, token);
+    }
+
     if (Date.now() - statSync(file).mtimeMs <= stale) {
       return false;
     }
@@ -185,6 +193,34 @@ function takeOverIfStale(file: string, stale: number): boolean {
     return removeIf(file, token);
   } catch {
     return false;
+  }
+}
+
+/**
+ * Whether the process a token names is known not to exist.
+ *
+ * `process.kill(pid, 0)` sends nothing and says whether the process could be
+ * signalled: `ESRCH` is that there is no such process, and `EPERM` is that there
+ * is one that belongs to somebody else, which is alive. Any other answer, a
+ * token that does not start with a pid, and a pid that is not a plain positive
+ * integer (`0` and a negative one name a process **group**, which is not a
+ * holder) say nothing, and the lock is judged by its age as before. A process
+ * that is gone and whose pid was reused reads as alive, which costs the wait
+ * and no more.
+ */
+function holderIsGone(token: string): boolean {
+  const match = /^([1-9][0-9]{0,9}):/.exec(token);
+
+  if (match === null) {
+    return false;
+  }
+
+  try {
+    process.kill(Number(match[1]), 0);
+
+    return false;
+  } catch (error) {
+    return (error as { code?: string }).code === 'ESRCH';
   }
 }
 
