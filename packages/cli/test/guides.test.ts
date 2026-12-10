@@ -142,9 +142,9 @@ const NO_TESTS: ReadonlySet<string> = new Set(['extensions.md']);
  * 10 s. A guide's `$ my-cli ...` step starts a node process, and `prepare()` copies the
  * installed runtime, several hundred files, into a fresh directory: both are well under a second
  * on an idle runner, and the hook outran its 10 s limit on the node 26 Windows job
- * under load (SIG-1088), passing on the rerun. It is the 120 s the build, check and test
- * steps below already carry one by one, so the plain steps and the hook stop being the
- * ones left on the default.
+ * under load (SIG-1088), passing on the rerun. It is the 120 s the build, bin, check and
+ * test steps below already carry one by one, so the plain steps and the hook stop being
+ * the ones left on the default.
  */
 const SPAWNED_CASE = 120_000;
 

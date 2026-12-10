@@ -52,9 +52,10 @@ interface Answered extends Ran {
  * Every case in this file starts `dist/sigil.mjs`, some of them two at once, which is
  * well under a second apiece on an idle runner and took 10.0 s for one build on the node
  * 26 Windows job under load (SIG-1088), passing on the rerun. It is the 120 s that
- * `sigil()` and `prompted()` below already give the child, so the case does not give up
- * on a process its own helper is still willing to wait for. Set on each `describe`
- * rather than on the cases one by one.
+ * `sigil()` and `prompted()` below give the child, so a case is not cut off while
+ * the helper is still willing to wait for it. The case's clock starts first, so on a
+ * real hang it is vitest's timeout that is reported and not the helper's `timed out:`
+ * line. Set on each `describe` rather than on the cases one by one.
  */
 const SPAWNED_CASE = 120_000;
 
