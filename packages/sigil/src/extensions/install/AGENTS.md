@@ -380,7 +380,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   looked for in the package's directory first (not verified on Windows).
 - **Private registries and `.npmrc` are the manager's to read, which is a reason
   to use one.** An install that needs a token for a scoped registry works because
-  `npm install` would have worked in that directory. SIG-1005's direct registry
+  `npm install` would have worked in that directory. (An **explicit** registry is the one
+  thing passed on: see "A registry the caller named reaches the dependency install" below.)
+  SIG-1005's direct registry
   fetch -- of the **package itself**, before this step -- reads the environment
   only (`npm_config_registry` and scoped registries) and no `.npmrc` and no token, so
   a private package cannot be installed by name and its **dependencies** can; the
@@ -804,12 +806,9 @@ are `registryFor()`'s, so the command has no second rule to keep in step.
   beat `--registry`; SIG-1005 put the option first and a flag is the option said at
   a prompt. Somebody who typed where to look has said where, and a variable left in
   their shell by something else is the worse surprise. (A decision to confirm.)
-- **It applies to the package being installed and to nothing else**, which is a
-  property of the installer rather than of the flag: one package per run. The package
-  manager SIG-997 runs for a package's own dependencies is not given it, and reads its
-  own `.npmrc` and environment. Whether the flag should reach that child -- as
-  `--registry` on its command line or `npm_config_registry` in its environment -- is a
-  follow-up.
+- **It is the registry for the package being installed and for its dependencies**
+  (SIG-1051), which is the `registry` option's own rule and not the flag's: see the
+  section below.
 - **A path or a URL is never asked of a registry, so the flag is accepted and
   ignored for one**, the rule a bad `npm_config_registry` already follows: it is
   not read where nothing would use it. Refusing it there would make `--registry` a
@@ -825,3 +824,38 @@ are `registryFor()`'s, so the command has no second rule to keep in step.
 - **Completion and help need nothing**: both are generated from the command's
   options. The surface snapshot (`packages/cli/command-surface.json`) describes the
   toolchain and holds no `extensions` command, so there is nothing to refresh.
+
+### A registry the caller named reaches the dependency install, and one the environment holds does not (SIG-1051)
+
+`installExtension({ registry })`, and so `--registry`, is handed on to
+`installDependencies()`, which puts it in the package manager's **environment**:
+`npm_config_registry` and `pnpm_config_registry`, with a trailing slash, for a package
+from **any** source -- a tarball, a URL or a git repository can depend on a private
+package as well as an npm name can.
+
+- **Only an explicit one.** A registry from `npm_config_registry`, `NPM_CONFIG_REGISTRY`
+  or a `.npmrc` is the manager's to read already, so nothing is passed for it and the
+  manager's own ranking (scoped settings, `.npmrc` layers) is untouched. What an explicit
+  one changes is the manager's `registry`, which is the general setting: a **scope's** own
+  `npm_config_@scope:registry` still decides that scope's dependencies in the manager, where
+  `registryFor()` ranks the option above it for the package itself. That is npm's rule
+  said inside the child and not ours to override. (A decision to confirm.)
+- **Both spellings, because they were measured.** npm 11 and bun 1.4 read
+  `npm_config_registry`; **pnpm 12 ignores it** and reads `pnpm_config_registry` (and
+  `--registry`), against a local server that logged what it was asked. Yarn classic was not
+  installed and is not measured: the ticket's premise that all four read
+  `npm_config_registry` held for three. The ones the caller's environment already has
+  under either name, in any case, are removed first, so which of two spellings wins is
+  not left to a manager.
+- **The environment and not an argument**, which would have been the same
+  `--registry=` for each. A `.cmd` is run through `cmd.exe` with the arguments joined
+  into one string, and a registry is a user's: `&` and `;` are legal in a URL path and are
+  not inert there. An environment value is not parsed by a shell.
+- **It is read only when a manager is going to run**, so `--registry` on a source with no
+  dependencies to install is still accepted and ignored, as the section above says.
+  A bad one fails there with `registryFor()`'s message, before the manager is started.
+- **No credential travels.** The value is `registryFor()`'s output: https, no userinfo, no
+  query, and what a token would need to be in. The manager's own `.npmrc` still supplies
+  one for the host it keys, which is the manager's rule.
+- Covered by `should tell the package manager the registry that was named` and its siblings in
+  `test/extensions/install/dependencies.test.ts`.

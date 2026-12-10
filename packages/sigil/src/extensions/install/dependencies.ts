@@ -11,6 +11,7 @@ import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import type { Manifest } from './package.js';
+import { registryFor } from './registry.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -127,6 +128,9 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  *
  * @param dir - The extracted package.
  * @param manifest - Its manifest.
+ * @param options - `registry` is a registry the caller named, which the manager is told of
+ *   and is read as `registryFor()` reads the option; without one the manager's own
+ *   configuration decides. `timeout` is in milliseconds.
  * @returns Warnings for the caller to show, which is empty when there is nothing to say.
  * @throws A `CLIError` for a dependency whose name is not one, when no package
  *   manager is on `PATH`, when one fails (with what it printed), and when a
@@ -135,7 +139,7 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
 export async function installDependencies(
   dir: string,
   manifest: Manifest,
-  options: { readonly timeout?: number } = {}
+  options: { readonly registry?: string | undefined; readonly timeout?: number } = {}
 ): Promise<readonly string[]> {
   const names = dependencyNames(manifest);
 
@@ -143,9 +147,11 @@ export async function installDependencies(
     return [];
   }
 
+  // read here and not earlier: a registry that nothing is going to use is not one to refuse
+  const registry = options.registry === undefined ? undefined : registryFor('', options.registry);
   const manager = await findManager();
 
-  await run(manager, dir, options.timeout ?? TIMEOUT);
+  await run(manager, dir, options.timeout ?? TIMEOUT, registry);
 
   for (const name of names) {
     assertInstalled(dir, name, manager.name);
@@ -197,11 +203,43 @@ async function findManager(): Promise<Manager & { readonly path: string }> {
   );
 }
 
+/**
+ * The environment a package manager runs in: this process's, and a registry in the
+ * two spellings that are read between them by npm, pnpm and bun.
+ *
+ * A registry **in the environment** and not on the command line, because the
+ * arguments are joined into one command line through `cmd.exe` for a `.cmd` and a
+ * registry is a user's string -- an `&` is legal in a URL path and is a second command
+ * there. Both spellings because pnpm 12 reads `pnpm_config_registry` and ignores
+ * `npm_config_registry` (measured), while npm and bun read the latter. The variables the
+ * caller's own environment already has for them are removed first, in whatever case, since
+ * which of `npm_config_registry` and `NPM_CONFIG_REGISTRY` wins is npm's to say and the
+ * caller said where to look.
+ */
+function childEnv(registry?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' };
+
+  if (registry !== undefined) {
+    for (const key of Object.keys(env)) {
+      if (/^(?:npm|pnpm)_config_registry$/i.test(key)) {
+        delete env[key];
+      }
+    }
+
+    // npm writes its own with a trailing slash, and a path is a prefix
+    env.npm_config_registry = `${registry}/`;
+    env.pnpm_config_registry = `${registry}/`;
+  }
+
+  return env;
+}
+
 /** Runs a package manager in `dir` and waits, refusing with what it said when it fails. */
 async function run(
   manager: Manager & { readonly path: string },
   dir: string,
-  timeout: number
+  timeout: number,
+  registry?: string
 ): Promise<void> {
   const { spawn } = await import('node:child_process');
 
@@ -233,7 +271,7 @@ async function run(
           shell ? [] : [...manager.args],
           {
             cwd: dir,
-            env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
+            env: childEnv(registry),
             shell: shell ? comspec() : false,
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,

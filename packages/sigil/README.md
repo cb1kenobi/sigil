@@ -10527,6 +10527,8 @@ directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
 
+**The flags.** `extensions install <source>` takes `--force`, `--integrity <sri>` and `--name <name>`, which are those options, and `--registry <url>`, which is `registry`: an https URL with no credentials or query, and it outranks `npm_config_registry` and a scope's `npm_config_@scope:registry`. It is also what the package manager is told to install the extension's **dependencies** from -- as `npm_config_registry` and `pnpm_config_registry` in its environment, whatever the source of the package -- and only when one was given: without it the manager reads its own configuration, which is how a registry from `npm_config_registry` or a `.npmrc` reaches it. A scope's own registry setting still decides that scope's dependencies.
+
 **From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`

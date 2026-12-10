@@ -64,7 +64,7 @@ export function extensionsCommand(options: { dir: string }): Command {
           },
           '--name [name]': { desc: "What to mount it as, instead of the package's name" },
           '--registry [url]': {
-            desc: "The npm registry to look the package up in, an https URL. Only for an npm package. It outranks npm_config_registry and a scope's npm_config_@scope:registry",
+            desc: "The npm registry to look an npm package up in and to install a package's dependencies from, an https URL. It outranks npm_config_registry and a scope's npm_config_@scope:registry",
           },
         },
 

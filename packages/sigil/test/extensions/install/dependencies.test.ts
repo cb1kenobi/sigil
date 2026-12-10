@@ -57,6 +57,7 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   cwd: process.cwd(),
   config: ['.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'].filter((file) => existsSync(join(process.cwd(), file))),
   nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
+  registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm)_config_registry$/i.test(key))),
 }) + '\\n');
 if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
 if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
@@ -124,7 +125,13 @@ function onPath(...bins: string[]): void {
 }
 
 /** What the stub was asked, one entry per run. */
-function runs(): { argv: string[]; config: string[]; cwd: string; nodeDefault?: string }[] {
+function runs(): {
+  argv: string[];
+  config: string[];
+  cwd: string;
+  nodeDefault?: string;
+  registry: Record<string, string>;
+}[] {
   return existsSync(log)
     ? readFileSync(log, 'utf-8')
         .trim()
@@ -485,6 +492,92 @@ describe('a package whose dependencies are not inside it', () => {
     await slow;
 
     expect(readRecords(dir).ext?.version).toBe('1.1.0');
+  });
+});
+
+describe('the registry an install was given', () => {
+  const ACME = 'https://acme.test/npm';
+
+  it('should tell the package manager the registry that was named, in both spellings it is read by', async () => {
+    onPath(manager('npm'));
+
+    await installExtension(pack(), { dir, registry: ACME });
+
+    expect(runs()[0]?.registry).toEqual({
+      npm_config_registry: `${ACME}/`,
+      pnpm_config_registry: `${ACME}/`,
+    });
+  });
+
+  it('should pass on what `--registry` was given', async () => {
+    onPath(manager('npm'));
+
+    const ran = await runCommand({
+      argv: ['extensions', 'install', pack(), '--registry', ACME],
+      schema: { commands: { extensions: extensionsCommand({ dir }) }, name: 'host' },
+    });
+
+    expect(ran.code).toBe(0);
+    expect(runs()[0]?.registry.npm_config_registry).toBe(`${ACME}/`);
+  });
+
+  it('should replace the registry the environment holds, whatever its case, and not leave two', async () => {
+    onPath(manager('npm'));
+    vi.stubEnv('npm_config_registry', 'https://env.test/lower');
+    vi.stubEnv('NPM_CONFIG_REGISTRY', 'https://env.test/upper');
+    vi.stubEnv('PNPM_CONFIG_REGISTRY', 'https://env.test/pnpm');
+
+    await installExtension(pack(), { dir, registry: ACME });
+
+    expect(Object.keys(runs()[0]?.registry ?? {}).toSorted()).toEqual([
+      'npm_config_registry',
+      'pnpm_config_registry',
+    ]);
+    expect(runs()[0]?.registry.npm_config_registry).toBe(`${ACME}/`);
+  });
+
+  it('should leave the environment alone when no registry was given, because the manager reads it', async () => {
+    onPath(manager('npm'));
+    vi.stubEnv('npm_config_registry', 'https://env.test/lower');
+    vi.stubEnv('NPM_CONFIG_REGISTRY', 'https://env.test/upper');
+
+    await installExtension(pack(), { dir });
+
+    expect(runs()[0]?.registry).toMatchObject({
+      npm_config_registry: 'https://env.test/lower',
+    });
+    expect(runs()[0]?.registry.pnpm_config_registry).toBeUndefined();
+  });
+
+  it('should hand a path with a shell metacharacter in it over whole', async () => {
+    onPath(manager('npm'));
+
+    await installExtension(pack(), { dir, registry: 'https://acme.test/a&b;c%25d' });
+
+    expect(runs()[0]?.registry.npm_config_registry).toBe('https://acme.test/a&b;c%25d/');
+  });
+
+  it('should refuse one that is not a registry before it runs the package manager', async () => {
+    onPath(manager('npm'));
+
+    await expect(
+      installExtension(pack(), { dir, registry: 'http://acme.test/npm' })
+    ).rejects.toThrow(/the registry option \(--registry\) is an http:\/\/ URL/);
+    expect(runs()).toEqual([]);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('should not read it for a package with no dependencies to install', async () => {
+    onPath(manager('npm'));
+
+    const none = join(box, 'none.tgz');
+
+    writeFileSync(none, tgz(sigilPkg('none', '1.0.0')));
+
+    await installExtension(none, { dir, registry: 'http://acme.test/npm' });
+
+    expect(runs()).toEqual([]);
+    expect(Object.keys(readRecords(dir))).toEqual(['none']);
   });
 });
 
