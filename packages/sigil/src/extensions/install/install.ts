@@ -9,6 +9,7 @@
 
 import { unscoped } from '../../parser/command/routes.js';
 import { expand, isInside } from '../../paths.js';
+import type { ExtensionKind } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord, ExtensionSource } from '../record.js';
@@ -36,10 +37,11 @@ import { parseSource, type ParsedSource } from './source.js';
 import {
   assertMount,
   freeName,
+  hideScratch,
   isDirectoryVersion,
+  makeScratch,
   mountDir,
   moveInto,
-  PARTIAL_PREFIX,
   readRecord,
   RECORD_FILE,
   recordDir,
@@ -54,16 +56,7 @@ import type {
   UpgradedExtension,
   UpgradeOptions,
 } from './types.js';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  type Stats,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, type Stats } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 /** How long a tarball has to arrive. Long, because the alternative to waiting is failing an install that was going to work. */
@@ -247,9 +240,12 @@ async function fetchAndInstall(
  * asked which version it names now (a registry's packument, GitHub's commit, a shallow `git fetch`
  * into a scratch directory) and that is compared with the one installed. A file and a URL cannot
  * say what version they hold unread, so the file is read and the URL's archive is downloaded into
- * memory, and the version is what {@link archiveVersion} finds in it. Nothing is installed: no
- * package is put in the store, no lock is taken and no record is written, and the one thing
- * written at all is a scratch directory under `dir` that is removed.
+ * memory and unpacked, and what {@link archiveVersion} finds in it is asked the way the real upgrade
+ * asks: its kind, its name and its version, so a package that has renamed itself or no longer
+ * mounts is a failure here as it is there (SIG-1073). Nothing is installed: no package is put in
+ * the store, no lock is taken and no record is written, and the one thing written at all is a
+ * scratch directory under `dir` that is removed. A store that cannot be written is a `CLIError`
+ * naming it, for a git address as well as a file or a URL.
  *
  * @param mount - The name it is mounted under.
  * @param options - The extensions directory, and `dryRun`.
@@ -356,7 +352,7 @@ export async function upgradeExtension(
   const registry = source.type === 'npm' ? upgradeRegistry(held) : undefined;
 
   if (options.dryRun) {
-    const to = await nextVersion(parsed, dir, registry);
+    const to = await nextVersion(parsed, dir, registry, held, mount);
 
     return to === held.version
       ? current
@@ -385,7 +381,9 @@ export async function upgradeExtension(
 async function nextVersion(
   parsed: ParsedSource,
   dir: string,
-  registry: string | undefined
+  registry: string | undefined,
+  held: ExtensionRecord,
+  mount: string
 ): Promise<string> {
   switch (parsed.kind) {
     case 'path': {
@@ -400,10 +398,10 @@ async function nextVersion(
         throw neitherFileNorDirectory(at);
       }
 
-      return archiveVersion(readFileSync(at), dir);
+      return archiveVersion(readFileSync(at), dir, held, mount);
     }
     case 'url':
-      return archiveVersion(await download(parsed.url), dir);
+      return archiveVersion(await download(parsed.url), dir, held, mount);
     case 'github':
       return resolveGitHub(parsed);
     case 'git':
@@ -618,28 +616,21 @@ async function fromTarball(
 
   const entries = readTar(bytes);
 
-  mkdirSync(dir, { recursive: true });
   sweepPartials(dir);
 
-  const staging = mkdtempSync(join(dir, PARTIAL_PREFIX));
+  const staging = makeScratch(dir);
 
   try {
     extractTo(entries, staging);
 
-    const manifest = inArchive(staging, () => readManifest(staging));
-    // a repository that needs a build step has not got the file this finds missing
-    const kind = inArchive(staging, () => kindOf(staging), origin.type === 'git' ? UNBUILT : '');
-
     // what is refused about the name comes before what takes minutes
-    const name = packageName(manifest, options.name);
-    const mount = assertMount(options.name ?? unscoped(name));
-    const version = pinned ?? versionOf(manifest, bytes);
-
-    if (held && name !== held.name) {
-      throw new CLIError(
-        `"${escapeControls(mount)}" is ${escapeControls(held.name)}, and what its source holds now is called ${escapeControls(name)}. That is a different extension: remove this one and install the new one.`
-      );
-    }
+    const { kind, manifest, mount, name, version } = inspectUnpacked(staging, bytes, {
+      held,
+      // a repository that needs a build step has not got the file the kind finds missing
+      hint: origin.type === 'git' ? UNBUILT : '',
+      name: options.name,
+      version: pinned,
+    });
 
     // the same version is nothing to upgrade to. Checked after the manifest is read, which is
     // what a URL or a file has no cheaper way to say, and before the dependencies are installed
@@ -690,7 +681,14 @@ async function fromTarball(
       const mountPath = mountDir(dir, mount);
       const path = freeName(mountPath, version);
 
-      moveInto(staging, join(mountPath, path));
+      try {
+        moveInto(staging, join(mountPath, path));
+      } catch (error) {
+        throw new CLIError(
+          `Cannot write to ${escapeControls(mountPath)} (${escapeControls(String((error as { code?: unknown }).code ?? (error as Error).message))}), where "${escapeControls(mount)}" is kept. Make it writable, or run this as a user who can write there. What is installed is as it was.`,
+          { cause: error }
+        );
+      }
 
       const committed: ExtensionRecord = { ...record, path };
 
@@ -719,6 +717,45 @@ async function fromTarball(
 }
 
 /**
+ * What an unpacked archive says it is, and whether an install of it would be refused: the checks an
+ * install and a dry run share (SIG-1073), so that the two cannot come to disagree about one package.
+ *
+ * In the order an install asks them -- the manifest, the kind, the name and the mount it makes, the
+ * version, and for an upgrade whether it is still the package that was installed -- and with the
+ * scratch directory taken out of what any of them says. The first that refuses is the answer.
+ *
+ * @param staging - Where the archive was extracted.
+ * @param bytes - The archive, which a package with no version is named by.
+ * @param what - `held` the record being upgraded, `name` the mount it was asked for, `version` one
+ *   the source supplies (a git commit), and `hint` what to add to a refusal about the kind.
+ */
+function inspectUnpacked(
+  staging: string,
+  bytes: Buffer,
+  what: {
+    readonly held: ExtensionRecord | undefined;
+    readonly hint: string;
+    readonly name: string | undefined;
+    readonly version: string | undefined;
+  }
+): { kind: ExtensionKind; manifest: Manifest; mount: string; name: string; version: string } {
+  const { held } = what;
+  const manifest = inArchive(staging, () => readManifest(staging));
+  const kind = inArchive(staging, () => kindOf(staging), what.hint);
+  const name = packageName(manifest, what.name);
+  const mount = assertMount(what.name ?? unscoped(name));
+  const version = what.version ?? versionOf(manifest, bytes);
+
+  if (held && name !== held.name) {
+    throw new CLIError(
+      `"${escapeControls(mount)}" is ${escapeControls(held.name)}, and what its source holds now is called ${escapeControls(name)}. That is a different extension: remove this one and install the new one.`
+    );
+  }
+
+  return { kind, manifest, mount, name, version };
+}
+
+/**
  * What a read of an unpacked package throws, with the scratch directory it was unpacked in
  * taken out of the message: the directory is an implementation detail, and a refusal about the
  * package is not the place to name it.
@@ -738,28 +775,32 @@ function inArchive<T>(staging: string, read: () => T, hint = ''): T {
 }
 
 /**
- * The version an archive holds, the way an install reads it and without installing it (SIG-1068).
+ * The version an archive holds, asked the way an upgrade asks it and without installing it
+ * (SIG-1068, SIG-1073).
  *
- * The same three steps `fromTarball()` takes before it decides anything: the tar is read, the
- * entries are extracted into a scratch directory under `dir`, and the manifest in it is read and
- * asked for its version by {@link versionOf}. So a package an install would refuse for what is in
- * its archive -- a path outside it, no `package.json`, a version that is not a directory name --
- * is refused here in the same words, when that is its one fault. The scratch directory is removed
- * in a `finally`, and nothing else is written. Not asked: the package's kind, its name and its
- * dependencies, so a dry run can say `current` or `would-upgrade` for a package the real upgrade
- * then refuses.
+ * The steps `fromTarball()` takes before it decides anything, by the same functions: the tar is
+ * read, the entries are extracted into a scratch directory under `dir`, and {@link inspectUnpacked}
+ * asks the manifest, the kind, the name and the version of what is in it -- so a package an upgrade
+ * would refuse for what it is, renamed or no longer mountable or with a version that cannot name a
+ * directory, is refused here in the same words, and the dry run's `current` and `would-upgrade`
+ * are only said of one it would install. The scratch directory is removed in a `finally` and is
+ * all that is written. What is not asked is the dependencies, which an install fetches and this
+ * does not.
+ *
+ * @param bytes - The archive.
+ * @param dir - The extensions directory.
+ * @param held - The record it would replace.
+ * @param mount - The name it is mounted under.
  */
-function archiveVersion(bytes: Buffer, dir: string): string {
+function archiveVersion(bytes: Buffer, dir: string, held: ExtensionRecord, mount: string): string {
   const entries = readTar(bytes);
-  const staging = mkdtempSync(join(dir, PARTIAL_PREFIX));
+  const staging = makeScratch(dir);
 
   try {
     extractTo(entries, staging);
 
-    return versionOf(
-      inArchive(staging, () => readManifest(staging)),
-      bytes
-    );
+    return inspectUnpacked(staging, bytes, { held, hint: '', name: mount, version: undefined })
+      .version;
   } finally {
     rmSync(staging, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
   }
@@ -767,24 +808,7 @@ function archiveVersion(bytes: Buffer, dir: string): string {
 
 /** An error about a package with the scratch directory it was unpacked in taken out of its message. */
 function hideStaging(error: unknown, staging: string): unknown {
-  if (error instanceof CLIError) {
-    // the real path is what a package manager prints (a store reached through a link, /var on
-    // a Mac), and it is asked first because the made one can be the end of it
-    for (const name of new Set([realpathOrSelf(staging), staging])) {
-      error.message = error.message.split(escapeControls(name)).join('the package');
-    }
-  }
-
-  return error;
-}
-
-/** A path with its links resolved, or as it was when it cannot be. */
-function realpathOrSelf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
+  return hideScratch(error, staging, 'the package');
 }
 
 /** Where a tarball came from, which is what its record keeps of it. */

@@ -353,7 +353,7 @@ version it names now and compares that with the one installed, and installs noth
 and GitHub name a version without their package, so none is downloaded. A git address costs one
 shallow fetch into a scratch directory, a URL costs its archive, downloaded into memory, and a
 file is read where it is, because the version is in the package's own `package.json`. The
-scratch directory is the one thing written, and it is removed. It compares versions and nothing else, so it can say `would upgrade`, or `up to date`, for one the real upgrade then refuses -- a package that has renamed itself, one that no longer mounts, or one whose dependencies will not install. A file or a URL needs the extensions directory to be writable, because the archive is unpacked in a scratch directory there to read it. `--json` prints one
+scratch directory is the one thing written, and it is removed. A file or a URL is checked as the real upgrade checks it: a package that has renamed itself, or no longer mounts, is reported as failed rather than as `would upgrade` or `up to date`. A registry, GitHub or a git address is asked for its version and nothing else, so it can still say `would upgrade` for a package the real upgrade then refuses, and no dry run installs dependencies, so one whose dependencies will not install is not found. A file, a URL or a git address needs the extensions directory to be writable, because the archive or the fetch is unpacked in a scratch directory there; when it is not, the answer names the directory. `--json` prints one
 array, a result per extension, for a script:
 
 ```json

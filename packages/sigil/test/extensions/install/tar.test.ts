@@ -1,4 +1,5 @@
 import { extractTo, wrapper } from '../../../src/extensions/install/extract.js';
+import { hideScratch, withoutScratch } from '../../../src/extensions/install/store.js';
 import { readTar, safePath, TAR_LIMITS } from '../../../src/extensions/install/tar.js';
 import { tempDir } from '../../temp.js';
 import { tar, tgz } from './helpers.js';
@@ -321,5 +322,49 @@ describe('extractTo()', () => {
         into
       )
     ).toThrow(/Could not extract "a\/b"/);
+  });
+
+  it('should hide a scratch directory in a Node system error as well as a CLIError', () => {
+    const error = Object.assign(
+      new Error("ENOENT: no such file, stat '/box/.partial-1/archive.tar'"),
+      {
+        code: 'ENOENT',
+      }
+    );
+
+    expect((hideScratch(error, '/box/.partial-1', 'the repository') as Error).message).toBe(
+      "ENOENT: no such file, stat 'the repository/archive.tar'"
+    );
+  });
+
+  it('should hide a scratch directory in the spelling git for Windows prints, with forward slashes', () => {
+    expect(
+      withoutScratch("fatal: '/box/.partial-1/repo' is not", '/box/.partial-1', 'the repository')
+    ).toBe("fatal: 'the repository/repo' is not");
+    expect(
+      withoutScratch('failed in C:/box/.partial-1/repo', 'C:\\box\\.partial-1', 'the repository')
+    ).toBe('failed in the repository/repo');
+  });
+
+  it('should not name the directory it was extracting into, which is a scratch one', () => {
+    const into = tempDir('sigil-extract-hidden-');
+    let said = '';
+
+    try {
+      extractTo(
+        readTar(
+          tar([
+            { data: 'file', path: 'a' },
+            { data: 'x', path: 'a/b' },
+          ])
+        ),
+        into
+      );
+    } catch (error) {
+      said = (error as Error).message;
+    }
+
+    expect(said).toMatch(/^Could not extract "a\/b": .*the package/);
+    expect(said).not.toContain(into);
   });
 });

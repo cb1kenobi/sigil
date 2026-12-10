@@ -1756,8 +1756,8 @@ asserted by reading the record and the mount's directory back.
 #### `--dry-run` and `--json` (SIG-1057)
 
 - **`--dry-run` compares the version the source names now with the one installed, and
-  nothing else.** (Amended by SIG-1068 below: a file and a URL are read for theirs, and a
-  dry run writes a scratch directory for them.) That is the simpler of the two answers the
+  nothing else.** (Amended by SIG-1068 and SIG-1073 below: a file and a URL are read for theirs and checked
+  as an upgrade checks them, and a dry run writes a scratch directory for them.) That is the simpler of the two answers the
   ticket offered; the other was to download the package and compare an integrity digest, which is an install without the last
   step and would put every byte on the wire to say "yes". It is `upgradeExtension(mount,
   { dir, dryRun: true })` and takes the real upgrade's own path as far as the question is the
@@ -1784,23 +1784,40 @@ asserted by reading the record and the mount's directory back.
   - **file** and **url** (SIG-1068): **read**, and not skipped. Neither names its version
     without its package -- it is in the `package.json` inside the archive -- so the file is read
     where it is and the URL's archive is downloaded into memory, and `archiveVersion()` asks
-    the archive what an install asks it: `readTar()`, `extractTo()` into a `.partial-`
-    directory, `readManifest()` and `versionOf()`, the very functions `fromTarball()` calls,
-    so a version-less package is the same `sha256-...` name and an archive an install refuses
-    for what is in it (a path outside it, no `package.json`, a version that is not a directory
-    name) is refused here in the same words when it has that one fault -- an archive with two
-    is refused for the first the dry run reaches, which is not always the one an install does,
-    because `fromTarball()` asks the kind before the version. The manifest read has the scratch
-    directory hidden by the same `inArchive()`; `extractTo()`'s own errors name it, here and in
-    an install alike. What is **not** asked is the kind, the name and the dependencies, which
-    is the "compares versions and nothing else" rule already recorded for npm -- and which
-    means a file or URL can be **`current`** where the real upgrade refuses it, a package that
-    has renamed itself or lost what it mounts at the same version, as well as `would-upgrade`
-    where it would refuse a different one. A file or URL dry run needs the extensions
-    directory to be writable, because the scratch directory is made in it; an npm or GitHub
-    one does not, and a read-only store fails the file or URL one with the `mkdtemp` error. The scratch directory is removed in a `finally`, as the
-    git dry run's is, and is the one thing written. A file that is gone, or a directory now, is a
-    failure with the real upgrade's own words (`directoryNow()`, one definition).
+    the archive what an upgrade asks it (SIG-1073, which amended SIG-1068 here): `readTar()`,
+    `extractTo()` into a scratch directory, and then `inspectUnpacked()` -- the manifest, the
+    kind, the name and the mount, the version, and whether the name is still the record's -- which
+    **is** the function `fromTarball()` calls, in the same order. So an archive an upgrade would
+    refuse, for what is in it or for being a different package, is a **failure** here in the same
+    words (`status: "failed"`, the dry run's own exit code 1), and a package that has renamed itself
+    or no longer mounts is no longer `current`. A version-less package is the same `sha256-...`
+    name for the same reason. The scratch directory is kept and the manifest is **not** read from
+    the tar entries: `kindOf()` asks `inspectExtension()`, which asks the file system whether the
+    module or the `bin` is there, so there is no reading of the kind that is not an unpack, and a
+    second reading of it over the entries would be the second definition this file refuses. No new
+    status: `failed` is what the command already says of a throw, so a `would-fail` would have
+    been a second word for it, and `--json`'s set is unchanged. What is **not** asked is the
+    dependencies, which an install fetches and a dry run never does, and for an npm, GitHub or git
+    record the package itself: they are compared by version, so they can still say `would-upgrade`
+    of one the real upgrade refuses.
+  - **A store that cannot be written is a report, from `makeScratch()`.** The one function that
+    makes a scratch directory -- an install, an upgrade, a dry run and `fetchedGit()` -- turns what
+    `mkdir` and `mkdtemp` throw into a `CLIError` naming the extensions directory and the code
+    (`EACCES`), and saying to make it writable. It was Node's `EACCES: permission denied, mkdtemp
+    '<dir>/.partial-...'`, which names a directory nobody asked for and says nothing of what to do. An npm or GitHub dry run still needs no writable directory. Tested for a
+    file dry run and a git one with a directory made `0o555` (skipped on Windows, which has no such
+    bit, and as root, which ignores it), and portably for an install by a directory whose parent is a
+    file.
+  - **No error names `.partial-`.** `extractTo()` takes its `into` out of the fs message it quotes
+    (`the package`, as `inArchive()` does for the reads that follow), and `fetchedGit()` takes its
+    scratch directory and its repository out of what git printed or Node threw (`the repository`),
+    since a transport or a hook can say where it ran. Both through `withoutScratch()`, with the
+    real path, the made one and the forward-slashed spelling git for Windows prints, and
+    `hideScratch()` rewrites any `Error`'s message and not only a `CLIError`'s, since the raw
+    ones from `statSync(tar)` and `mkdirSync(repo)` quote the path. A `rename` that cannot move the
+    finished package into its mount is a `CLIError` naming the mount, where an unwritable mount used
+    to fail as Node's own `EACCES ... rename '.partial-...'`. `git.test.ts` holds the git half with
+    an `ssh` that prints its working directory.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better

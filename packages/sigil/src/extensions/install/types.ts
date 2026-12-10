@@ -81,7 +81,9 @@ export interface UpgradeOptions {
    * version it names now and that is compared with the installed one, and nothing is installed
    * or recorded. A source that cannot name a version without its package -- a URL or a file -- is
    * read for it: the URL's archive is downloaded into memory and the file is read where it is,
-   * unpacked in a scratch directory under `dir` that is removed.
+   * unpacked in a scratch directory under `dir` that is removed, and what is in it is checked as an
+   * upgrade checks it: a package that has renamed itself or no longer mounts is refused, as it
+   * would be (SIG-1073). That needs `dir` to be writable, and says so when it is not.
    */
   readonly dryRun?: boolean;
 }

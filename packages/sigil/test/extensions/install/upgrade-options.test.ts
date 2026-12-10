@@ -21,6 +21,7 @@ import {
   type Member,
 } from './helpers.js';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -242,6 +243,20 @@ describe('extensions upgrade --dry-run, an npm record', () => {
   });
 });
 
+/** Whether a directory can be made unwritable here: Windows has no write bit on one, and root ignores it. */
+const CAN_DENY = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+/** Runs `act` with a directory nobody can write to, and puts it back. */
+async function withoutWriting<T>(at: string, act: () => Promise<T>): Promise<T> {
+  chmodSync(at, 0o555);
+
+  try {
+    return await act();
+  } finally {
+    chmodSync(at, 0o755);
+  }
+}
+
 describe('extensions upgrade --dry-run, a file record and a URL record', () => {
   const url = 'https://downloads.example/ext.tgz';
 
@@ -359,12 +374,98 @@ describe('extensions upgrade --dry-run, a file record and a URL record', () => {
     expect(ran.out).toBe('Would upgrade ext 1.0.0 -> 1.1.0\n');
   });
 
-  it('should say current for a package that has renamed itself at the version installed, which the real upgrade refuses', async () => {
+  it('should fail for a package that has renamed itself, even at the version installed, as the real upgrade does', async () => {
     await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('other', '1.0.0'));
 
-    expect((await upgradeExtension('ext', { dir, dryRun: true })).status).toBe('current');
-    await expect(upgradeExtension('ext', { dir })).rejects.toThrow(/is a different extension/);
+    const before = snapshot();
+    const dry = await run('upgrade', '--dry-run', '--json', 'ext');
+    const real = await run('upgrade', '--json', 'ext');
+    const [dryResult] = JSON.parse(dry.out) as { reason: string; status: string }[];
+    const [realResult] = JSON.parse(real.out) as { reason: string; status: string }[];
+
+    expect(dryResult!.status).toBe('failed');
+    expect(dryResult!.reason).toMatch(/is a different extension: remove this one/);
+    expect(dryResult).toEqual(realResult);
+    expect(dry.code).toBe(1);
+    expect(snapshot()).toEqual(before);
   });
+
+  it('should fail for a package that no longer mounts as anything, even at the version installed, as the real upgrade does', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), [
+      { data: JSON.stringify({ name: 'ext', version: '1.0.0' }), path: 'package/package.json' },
+    ]);
+
+    const dry = await run('upgrade', '--dry-run', 'ext');
+    const real = await run('upgrade', 'ext');
+
+    expect(dry.err).toMatch(/^Could not upgrade ext: .*no "sigil.extension" and no "bin"/);
+    expect(dry.err.split('\n')[0]).toBe(real.err.split('\n')[0]);
+    expect(dry.err).not.toContain('.partial');
+    expect(dry.code).toBe(1);
+  });
+
+  it('should fail for a package whose module is not in the archive, as the real upgrade does', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), [
+      {
+        data: JSON.stringify({
+          name: 'ext',
+          sigil: { extension: './dist/extension.mjs' },
+          version: '1.1.0',
+        }),
+        path: 'package/package.json',
+      },
+    ]);
+
+    const dry = await upgradeExtension('ext', { dir, dryRun: true }).catch((error: Error) => error);
+    const real = await upgradeExtension('ext', { dir }).catch((error: Error) => error);
+
+    expect(dry).toBeInstanceOf(Error);
+    expect((dry as Error).message).toBe((real as Error).message);
+  });
+
+  it('should say a URL that has renamed itself failed, and download it to know', async () => {
+    routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
+    await installExtension(url, { dir });
+    routes.set(url, () => answer(tgz(sigilPkg('other', '1.0.0'))));
+
+    const dry = await run('upgrade', '--dry-run', 'ext');
+
+    expect(dry.err).toMatch(/^Could not upgrade ext: "ext" is ext, and .* called other/);
+    expect(dry.code).toBe(1);
+  });
+
+  it.skipIf(!CAN_DENY)(
+    'should say a mount it cannot move the package into is that mount, and leave what is installed',
+    async () => {
+      await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.1.0'));
+
+      const denied = await withoutWriting(join(dir, 'ext'), () => run('upgrade', 'ext'));
+
+      expect(denied.err).toContain(
+        `Could not upgrade ext: Cannot write to ${join(dir, 'ext')} (EACCES)`
+      );
+      expect(denied.err).not.toMatch(/\.partial|rename/);
+      expect(denied.code).toBe(1);
+      expect(readRecords(dir)['ext']!['version']).toBe('1.0.0');
+    }
+  );
+
+  it.skipIf(!CAN_DENY)(
+    'should say what to do about a store it cannot write to, and not name the scratch directory',
+    async () => {
+      await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.1.0'));
+
+      const denied = await withoutWriting(dir, () => run('upgrade', '--dry-run', '--json', 'ext'));
+      const [result] = JSON.parse(denied.out) as { reason: string; status: string }[];
+
+      expect(result!.status).toBe('failed');
+      expect(result!.reason).toContain(`Cannot write to the extensions directory ${dir}`);
+      expect(result!.reason).toContain('EACCES');
+      expect(result!.reason).toMatch(/Make it writable/);
+      expect(denied.err + result!.reason).not.toMatch(/\.partial|mkdtemp/);
+      expect(denied.code).toBe(1);
+    }
+  );
 
   it('should say a URL is current when its archive holds the version installed', async () => {
     routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
@@ -756,6 +857,23 @@ describe.skipIf(whichSync('git') === undefined)('extensions upgrade, a real git 
     expect(snapshot()).toEqual(before);
     expect(record().version).toBe(first);
   });
+
+  it.skipIf(!CAN_DENY)(
+    'should say a store it cannot write to is, for a git dry run, and not name the scratch directory',
+    async () => {
+      const { address, at } = repository();
+
+      await installExtension(`${address}#main`, { dir });
+      commit(at, built('ext', '2.0.0'), 'second');
+
+      const denied = await withoutWriting(dir, () => run('upgrade', '--dry-run', '--json', 'ext'));
+      const [result] = JSON.parse(denied.out) as { reason: string; status: string }[];
+
+      expect(result!.status).toBe('failed');
+      expect(result!.reason).toContain(`Cannot write to the extensions directory ${dir}`);
+      expect(result!.reason).not.toMatch(/\.partial|mkdtemp/);
+    }
+  );
 
   it('should be current under --dry-run when the branch has not moved', async () => {
     const { address, first } = repository();

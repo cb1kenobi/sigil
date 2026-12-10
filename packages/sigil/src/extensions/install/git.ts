@@ -12,9 +12,9 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import { DOWNLOAD_MAX, readBody, redactGitUrl, redactUrl, timedFetch } from './download.js';
 import type { ParsedSource } from './source.js';
-import { PARTIAL_PREFIX } from './store.js';
+import { hideScratch, makeScratch } from './store.js';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** What a fetch of a git source hands on: a tar archive, and the commit it is of. */
@@ -470,9 +470,7 @@ async function fetchedGit(
     );
   }
 
-  mkdirSync(root, { recursive: true });
-
-  const scratch = mkdtempSync(join(root, PARTIAL_PREFIX));
+  const scratch = makeScratch(root);
   const repo = join(scratch, 'repo');
   let env = gitEnvironment();
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(source.url)?.[1]?.toLowerCase() ?? 'ssh';
@@ -530,6 +528,9 @@ async function fetchedGit(
     );
 
     return { bytes, commit };
+  } catch (error) {
+    // what git prints can quote the repository it was run in, which is the scratch one
+    throw hideScratch(hideScratch(error, repo, 'the repository'), scratch, 'the repository');
   } finally {
     rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
   }

@@ -5,6 +5,7 @@
 import { isInside } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { withoutScratch } from './store.js';
 import type { TarEntry } from './tar.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -82,9 +83,14 @@ export function extractTo(entries: readonly TarEntry[], into: string): void {
         writeFileSync(target, entry.data, { mode: entry.mode & 0o111 ? 0o755 : 0o644 });
       }
     } catch (error) {
+      // the directory is a scratch one, which the person never named (SIG-1073)
+      const said = withoutScratch((error as Error).message, into, 'the package');
+
       throw new CLIError(
-        `Could not extract "${escapeControls(entry.path)}": ${escapeControls((error as Error).message)}`,
-        { cause: error }
+        `Could not extract "${escapeControls(entry.path)}": ${escapeControls(said)}`,
+        {
+          cause: error,
+        }
       );
     }
   }

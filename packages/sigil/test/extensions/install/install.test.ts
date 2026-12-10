@@ -4,6 +4,7 @@ import {
   linkExtension,
   uninstallExtension,
 } from '../../../src/extensions/install/index.js';
+import { CLIError } from '../../../src/util/cli-error.js';
 import { tempDir } from '../../temp.js';
 import { answer, pkg, readRecords, sigilPkg, sri, tgz, type Member } from './helpers.js';
 import {
@@ -218,6 +219,36 @@ describe('installExtension() from a .tgz', () => {
     );
     await expect(installExtension(file, { dir })).rejects.not.toThrow(/\.partial-/);
     await expect(installExtension(bare, { dir })).rejects.not.toThrow(/\.partial-/);
+  });
+
+  it('should name the extensions directory, and not a scratch one, when it cannot be made', async () => {
+    const file = pack('ext.tgz', sigilPkg('ext', '1.0.0'));
+    const blocker = join(box, 'blocker');
+
+    writeFileSync(blocker, "a file where the directory's parent should be");
+
+    const thrown = await installExtension(file, { dir: join(blocker, 'extensions') }).catch(
+      (error: unknown) => error
+    );
+
+    expect(thrown).toBeInstanceOf(CLIError);
+    expect((thrown as Error).message).toContain('Cannot write to the extensions directory');
+    expect((thrown as Error).message).toContain(join(blocker, 'extensions'));
+    expect((thrown as Error).message).not.toMatch(/\.partial|mkdtemp/);
+  });
+
+  it('should name the package, and not the scratch directory, when a file cannot be written into it', async () => {
+    const file = pack('clash.tgz', [
+      ...sigilPkg('clash', '1.0.0'),
+      { data: 'file', path: 'package/a' },
+      { data: 'x', path: 'package/a/b' },
+    ]);
+
+    const thrown = await installExtension(file, { dir }).catch((error: unknown) => error);
+
+    expect((thrown as Error).message).toMatch(/^Could not extract "package\/a\/b": .*the package/);
+    expect((thrown as Error).message).not.toContain('.partial');
+    expect(listing()).toEqual([]);
   });
 
   it('should install what a macOS tar packed, AppleDouble files and all', async () => {

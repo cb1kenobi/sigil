@@ -228,7 +228,7 @@ export function extensionsCommand(options: { dir: string }): Command {
         format: true,
         options: {
           '--dry-run': {
-            desc: 'Say what would be upgraded and change nothing: only the versions are compared, and nothing is installed. A registry or GitHub is not asked for the package; a URL is downloaded, and a git address fetched, to read its version',
+            desc: 'Say what would be upgraded and change nothing: nothing is installed. A registry or GitHub is not asked for the package and only the versions are compared; a URL is downloaded and a file read, and checked as an upgrade checks them; a git address is fetched to read its version',
             type: 'bool',
           },
         },
