@@ -398,6 +398,7 @@ describe('installExtension() from an https URL', () => {
       dir,
     }).catch((error: Error) => error);
 
+    // refused as not a spec before the registry is asked, and without the credential
     expect((failure as Error).message).toMatch(/is not a version, a tag or a range/);
     expect((failure as Error).message).not.toContain('hunter2');
     expect(asked).toEqual([]);
