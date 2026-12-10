@@ -163,6 +163,28 @@ describe('the registry a record keeps', () => {
 });
 
 describe('recordedRegistry()', () => {
+  it('should accept what an install records, and an install refuses what would not be accepted', async () => {
+    for (const registry of ['https://Acme.test:443/npm//', 'https://xn--bcher-kva.test/a']) {
+      const record = await installedFrom(registry);
+
+      expect(recordedRegistry(record), registry).toBe(recordedSource().registry);
+    }
+
+    // the parser would percent-encode these, and the record would then be refused when read
+    for (const registry of ['https://acme.test/npm/\u00fc', 'https://acme.test/a^b']) {
+      await expect(installExtension('thing', { dir, registry }), registry).rejects.toThrow(
+        /percent-encode/
+      );
+    }
+  });
+
+  /** Installs `thing` from `registry`, and answers its record. */
+  async function installedFrom(registry: string): Promise<ExtensionRecord> {
+    serve(new URL(registry).origin + new URL(registry).pathname.replace(/\/+$/, ''));
+
+    return (await installExtension('thing', { dir, force: true, registry })).record;
+  }
+
   async function installed(registry?: string): Promise<ExtensionRecord> {
     serve('https://acme.test/npm', 'https://registry.npmjs.org');
 
@@ -220,7 +242,7 @@ describe('recordedRegistry()', () => {
 
     expect(thrown).toBeInstanceOf(CLIError);
     expect((thrown as Error).message).not.toContain('hunter2');
-    expect((thrown as Error).message).toContain('record');
+    expect((thrown as Error).message).toContain("this extension's record");
   });
 
   it('should resolve again against the recorded registry, whatever is configured now', async () => {
@@ -313,6 +335,25 @@ describe('list', () => {
     expect(table.out).toContain('https://…@acme.test/npm?…');
     expect(table.out + json.out).not.toContain('hunter2');
     expect(table.out + json.out).not.toContain('abc123');
+  });
+
+  it('should redact credentials in the spelling with no slashes too, and take an empty one for none', async () => {
+    serve('https://registry.npmjs.org');
+    await installExtension('thing', { dir });
+    edit((record) => {
+      record.source.registry = 'https:me:hunter2@acme.test/npm';
+    });
+
+    const out = (await run('list')).out + (await run('list', '--json')).out;
+
+    expect(out).not.toContain('hunter2');
+    expect(out).toContain('https://…@acme.test/npm');
+
+    edit((record) => {
+      record.source.registry = '';
+    });
+
+    expect((await run('list')).out).toMatch(/npm thing\n/);
   });
 
   it('should call a registry that is not text an unusable record', async () => {

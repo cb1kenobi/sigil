@@ -724,7 +724,11 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   registry that actually answered, which is the one question a later resolution
   needs answered the same way. Origin and path only: `registryFor()`'s result has no
   trailing slash, no userinfo, no query and no fragment, because it refuses a
-  registry that has any, so there is nothing further to take out. The default is
+  registry that has any, so there is nothing further to take out. It is also a
+  value `check()` accepts again, which `href` alone is not: the parser
+  percent-encodes `ü`, `^` or `{` in a path and `check()` refuses a `%`, so a
+  record of that spelling would have failed the upgrade it was made for. An
+  install of such a registry is refused instead (a review found it). The default is
   recorded rather than left absent so that a record says what it did and an
   upgrade does not depend on the configuration of the day to find npm. A record an
   older installer wrote has none, and `recordedRegistry()` answers `undefined` for
@@ -732,8 +736,8 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
 - **A recorded registry is resolved through `registryFor()`'s first parameter.**
   `recordedRegistry(record)` (`registry.ts`) returns it, read through the same
   `check()` as any registry -- a record is a file somebody may have edited -- and
-  a record whose value fails it is a `CLIError` that names the record and never
-  the value. Handing it to `installExtension()` as `registry` is the whole of
+  a record whose value fails it is a `CLIError` that says it is the record's and never
+  what the value was. Handing it to `installExtension()` as `registry` is the whole of
   "an upgrade resolves against the recorded registry": it outranks the environment
   and the `.npmrc` files exactly as `--registry` does, and the token lookup keys
   on the address that is fetched, so a recorded registry is sent the credential
@@ -746,9 +750,11 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   for any other, which is what `install` announces too; `--json` has
   `registry` on every npm row that has one, the default's included, since data is
   not abbreviated. A trailing slash on the default is still the default. Both
-  forms go through `redactUrl()` again, for the reason a URL's record does: the
-  file may have been written by hand with a credential in it, and printing is where
-  SIG-1004's rule is kept. A `registry` that is not a string makes the record
+  forms are redacted again, for the reason a URL's record is: the file may have
+  been written by hand with a credential in it, and printing is where SIG-1004's
+  rule is kept. A value that parses as a URL is printed from its parts (so
+  `https:me:pw@host`, which `redactUrl()` does not read, is covered); one that
+  does not goes through `redactUrl()`. An empty string is no registry. A `registry` that is not a string makes the record
   unusable, as a `desc` that is not one does.
 - **Not done, and not an oversight:** a token written into a registry's **path** is
   recorded, as it is printed in the messages that name the registry (see "An

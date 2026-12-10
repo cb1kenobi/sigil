@@ -133,7 +133,7 @@ export function recordedRegistry(record: ExtensionRecord): string | undefined {
   const { source } = record;
 
   return source.type === 'npm' && source.registry !== undefined
-    ? check(source.registry, "the registry in this extension's record")
+    ? check(source.registry, "this extension's record")
     : undefined;
 }
 
@@ -258,5 +258,18 @@ function check(text: string, source: string): string {
     end--;
   }
 
-  return url.href.slice(0, end);
+  const result = url.href.slice(0, end);
+
+  // the input held no `%` (above), so one here is the parser's own encoding of a
+  // path character -- `ü`, `^`, `{` -- and the result would be refused by this very
+  // function when it is read back from a record. A registry whose address cannot be
+  // written without one is refused now, rather than recorded and then failing the
+  // upgrade it was recorded for (SIG-1021)
+  if (result.includes('%')) {
+    return refuse(
+      'has a character in its path that a URL has to percent-encode, which a registry address does not need'
+    );
+  }
+
+  return result;
 }
