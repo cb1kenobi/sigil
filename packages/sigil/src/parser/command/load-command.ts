@@ -144,7 +144,7 @@ async function fetchModule(
     } catch (e: unknown) {
       // a module with a top-level `await`, in a packaged binary, is told as it is: the report
       // names the file and the reason, where the wrap below is a crash line with the reason
-      // under `DEBUG`. Only that one, and by its code -- a `CLIError` the module threw while
+      // under `DEBUG`. Only that one, and by a brand only `requireModule()` can set -- a `CLIError` the module threw while
       // it evaluated is still a crash in that module
       if (isAsyncModuleError(e)) {
         throw e;

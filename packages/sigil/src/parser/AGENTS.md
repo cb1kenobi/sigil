@@ -3238,7 +3238,11 @@ written in a vitest file is vite's import. What it took on this side:
   `isAsyncModuleError()`. Not every `CLIError`: a module that throws one while it evaluates
   is a crash in that module and is still wrapped, which is the thing the ticket said must
   not change. A message is prose and a `code` is a string a module can write, so neither
-  could tell the two apart; a set only `requireModule()` reaches can. It lives in
+  could tell a module's own `CLIError` from this one; a set only `requireModule()` reaches
+  can. What decides to add to it is Node's own `ERR_REQUIRE_ASYNC_MODULE` on what `require()`
+  threw, a string a module could also write onto an error of its own, which would then read
+  as this report with its own error as the `cause`: deliberate forgery of a Node code, and
+  not what the brand is for. It lives in
   `import-module.ts` and not in the chunk because the loader asks on every app's path, which
   cost the root entry 163 B (30,689 to 30,852 B as of this change) and raised its ceiling in
   `test/dist.test.ts` from 30 to 31 KiB.
@@ -3247,9 +3251,11 @@ written in a vitest file is vite's import. What it took on this side:
   are bundled by `sigil build`, where this branch is never reached, so it is a routed
   module of an extension found when the app ran, or an unbundled app packaged into a
   binary, that reaches it. Covered by `should tell a routed module with a top-level await as a
-  report` and `should still wrap a CLIError a routed module threw while it evaluated` in
+  report, not as a crash (SIG-1037)` and `should still wrap a CLIError a routed module threw
+  while it evaluated, whatever it says` in
   `test/parser/import-module.test.ts`; sabotaged both ways -- answering `isCLIError()` alone
-  fails the second, answering `false` fails the first. Covered by "importModule in a single
+  fails the second, answering `false` fails the first. The SIG-998 branch is covered by
+  "importModule in a single
   executable" in `test/parser/import-module.test.ts`, which stands in for `isSea()`
   only (the loading is node's own), and in a **built** single executable by
   `packages/cli/test/extension-bundled.test.ts`; sabotaged by making the default

@@ -332,7 +332,8 @@ the app does not control. The rule is that it can only ever be _absent_.
   turns every failure -- an import that throws, a function that throws, a module with
   no schema -- into an `ExtensionError` (a `CLIError`, code `extension-unusable`,
   the cause kept), and `fetchModule()` lets a `CLIError` through **for an extension
-  only**: wrapped in the usual `SIGIL_COMMAND_MODULE_UNUSABLE` it would be a crash
+  only** (its `load` branch; the `path` branch passes one error besides, a module with a
+  top-level `await` in a packaged binary, SIG-1037): wrapped in the usual `SIGIL_COMMAND_MODULE_UNUSABLE` it would be a crash
   with a stack, and this runs because a person typed the name. A failed load is not
   recorded as done, so the next run tries again. Help never imports it, so a broken
   extension is listed and the host's `--help` works.

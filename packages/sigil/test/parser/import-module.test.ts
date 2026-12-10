@@ -367,7 +367,7 @@ describe('importModule in a single executable', () => {
     const dir = tempDir('sigil-import-module-sea-');
     const file = join(dir, 'commands', 'throws.mjs');
     // the module exists, and what evaluating it throws is a `CLIError` that says the same
-    // words as the real one with the code of Node's own and of this ticket's first draft: a module's own report is a
+    // words as the real one with Node's own code and an `async-module` one: a module's own report is a
     // crash in that module, which is what the wrap says
     write(file, 'export default {};\n');
     asSea(true, {
