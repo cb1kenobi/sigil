@@ -1071,7 +1071,9 @@ prompt, and a full-screen app.
   `Guide.checkWithout` names taken out of the app's `package.json` for that run alone
   and put back: Extensions shows what the check says about a manifest with no
   `description`, and the app `sigil new` writes has one, so that step runs over a
-  variant of it rather than the scaffold. Neither is a `run`, so the website's capture
+  variant of it rather than the scaffold. Both must exit `0` as well as print the page's
+  text, since a warning is not a failure. A `bin` case picked out with `-t` runs the
+  nearest earlier build first when `dist/` is not there. Neither is a `run`, so the website's capture
   skips both and its transcripts are unchanged. `BINS` and `CHECKS` say how many each
   guide shows, as `BUILDS` does. What stays skipped is `node dist/my-cli.mjs stub hi` in
   Extensions, in `Guide.illustrations`: its output names

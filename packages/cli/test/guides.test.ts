@@ -14,7 +14,7 @@ import {
   write,
 } from './guides.ts';
 import { tempDir } from './temp.ts';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -203,21 +203,31 @@ for (const guide of GUIDES) {
           // them last: what they follow is a table of sizes. Whole lines rather than
           // a prefix, so that a summary naming one file where the build wrote two is
           // not the line the page shows
-          expect(step.expected.some((line) => line !== '...')).toBe(true);
           expect(mismatch(ran.output, step.expected, { end: true }), ran.output).toBeUndefined();
         }, 120_000);
       } else if (step.kind === 'bin') {
         it(`should print what it shows for \`$ ${step.typed}\``, async () => {
           upTo(index);
+          // the bundle is what an earlier step built, and a case picked out with `-t`
+          // has not run it
+          if (!existsSync(join(dir, step.argv[0]!))) {
+            const build = all.slice(0, index).findLast((earlier) => earlier.kind === 'build');
+            expect(build, 'no build before it, so there is no bundle to run').toBeDefined();
+            const built = await run(dir, build!.argv, environment(all, TEST_ENV));
+            expect(built.code, built.output).toBe(0);
+          }
           const ran = await run(dir, step.argv, environment(all, step.env));
+          expect(ran.code, ran.output).toBe(0);
           expect(ran.output).toBe(step.expected);
-        });
+        }, 120_000);
       } else if (step.kind === 'check') {
         it(`should print what it shows for \`$ ${step.typed}\``, async () => {
           upTo(index);
           const ran = await withoutManifestKeys(dir, guide.checkWithout ?? [], () =>
             run(dir, step.argv, environment(all, TEST_ENV))
           );
+          // a warning is not a failure, so what it printed is not all of the claim
+          expect(ran.code, ran.output).toBe(0);
           expect(ran.output).toBe(step.expected);
         }, 120_000);
       } else if (step.kind === 'test') {
@@ -229,7 +239,6 @@ for (const guide of GUIDES) {
           expect(ran.code, ran.output).toBe(0);
           // the summary lines the page shows, in the order it shows them; they are
           // followed by a start time and a duration, which the page leaves out
-          expect(step.expected.some((line) => line !== '...')).toBe(true);
           expect(mismatch(ran.output, step.expected, { end: false }), ran.output).toBeUndefined();
         }, 120_000);
       }
@@ -287,6 +296,11 @@ describe('a transcript comparison', () => {
   it('should keep the blocks a transcript separates with what it leaves out in order', () => {
     expect(mismatch('a\nb\nc\nd', ['a', '...', 'd'], { end: true })).toBeUndefined();
     expect(mismatch('a\nb\nc\nd', ['...', 'c', '...', 'b', '...'], { end: true })).toBe('b');
+  });
+
+  it('should refuse a transcript that shows no line', () => {
+    expect(mismatch('anything', [], { end: true })).toBeDefined();
+    expect(mismatch('anything', ['...', ''], { end: true })).toBeDefined();
   });
 
   it('should refuse a transcript that starts where the output does not', () => {

@@ -288,6 +288,11 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
         env[name!] = value!;
       }
 
+      if (guide.illustrations?.includes(typed)) {
+        skipped.push(typed);
+        continue;
+      }
+
       if (Object.keys(env).length === 0 && words.join(' ') === 'npm test') {
         out.push({
           argv: OWN_SUITE,
@@ -308,10 +313,6 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
       }
       if (Object.keys(env).length === 0 && words.join(' ') === 'npm run check') {
         out.push({ argv: CHECK, expected: rest.join('\n'), kind: 'check', typed });
-        continue;
-      }
-      if (guide.illustrations?.includes(typed)) {
-        skipped.push(typed);
         continue;
       }
       if (words[0] === 'node' && words[1] === `dist/${guide.scaffold}.mjs`) {
@@ -374,8 +375,12 @@ export function environment(
   }
   for (const step of all) {
     if (step.kind === 'run' || step.kind === 'bin') {
-      for (const name of Object.keys(step.env)) {
-        delete env[name];
+      const named = new Set(Object.keys(step.env).map((name) => name.toUpperCase()));
+      for (const name of Object.keys(env)) {
+        // by upper-cased name, as above: Windows spells a variable as whoever set it did
+        if (named.has(name.toUpperCase())) {
+          delete env[name];
+        }
       }
     }
   }
@@ -474,8 +479,8 @@ export async function withoutManifestKeys<T>(
   for (const key of keys) {
     delete manifest[key];
   }
-  writeFileSync(path, JSON.stringify(manifest, null, 2));
   try {
+    writeFileSync(path, JSON.stringify(manifest, null, 2));
     return await work();
   } finally {
     writeFileSync(path, original);
@@ -500,7 +505,8 @@ export async function withoutManifestKeys<T>(
  * @param output - What the program printed.
  * @param shown - The transcript's lines under the `$` line, `...` kept.
  * @param options - `end`: whether the output ends where the transcript does.
- * @returns `undefined` when it is, and otherwise the first line it could not place.
+ * @returns `undefined` when it is, and otherwise the first line of the block it could not
+ *   place -- or a note, for a transcript that shows nothing, which no output can match.
  */
 export function mismatch(
   output: string,
@@ -519,6 +525,9 @@ export function mismatch(
   const opens = shown[0] === '...';
   const closes = shown.at(-1) === '...';
   const found = parts.filter((part) => part.length > 0);
+  if (found.every((part) => part.every((line) => line.trim() === ''))) {
+    return '(a transcript that shows no line)';
+  }
 
   let cursor = 0;
   for (const [number, part] of found.entries()) {
