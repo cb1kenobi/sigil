@@ -181,25 +181,31 @@ describe('verifying a runtime against its own origin', () => {
   });
 
   describe('node', () => {
-    it('should extract and cache an archive that matches SHASUMS256.txt', async () => {
-      const T0 = performance.now();
-      const bytes = archive('node', 'REAL');
-      console.log(`SIG1069 archive ${(performance.now() - T0).toFixed(0)}ms`);
-      const calls = origin({ bytes, digest: sha256(bytes) });
+    // The first test of the file, and the one that pays for every spawn being cold
+    // (SIG-1069): it runs `tar` twice and `node --version` once, and on Windows it
+    // took 10.7 s on one run where the next test, doing the same three spawns, took
+    // 0.36 s, and 0.2 s on a run that was not slow. Slow rather than stuck, and there
+    // is nothing to share: the other tests are already the warm case. 30 s is about
+    // three times the worst measured.
+    it(
+      'should extract and cache an archive that matches SHASUMS256.txt',
+      { timeout: 30_000 },
+      async () => {
+        const bytes = archive('node', 'REAL');
+        const calls = origin({ bytes, digest: sha256(bytes) });
 
-      const T1 = performance.now();
-      const path = await resolve('node', VERSION, TARGET);
-      console.log(`SIG1069 resolve ${(performance.now() - T1).toFixed(0)}ms`);
+        const path = await resolve('node', VERSION, TARGET);
 
-      expect(path).toBe(join(cached('node'), NAME('node')));
-      expect(readFileSync(path, 'utf-8')).toBe('REAL');
-      expect(existsSync(join(cached('node'), 'sigil-verified.json'))).toBe(true);
-      // the digest document and the archive, both from nodejs.org
-      expect(calls.map((one) => one.url.split('/').slice(0, 5).join('/'))).toEqual([
-        'https://nodejs.org/dist/v9.9.9',
-        'https://nodejs.org/dist/v9.9.9',
-      ]);
-    });
+        expect(path).toBe(join(cached('node'), NAME('node')));
+        expect(readFileSync(path, 'utf-8')).toBe('REAL');
+        expect(existsSync(join(cached('node'), 'sigil-verified.json'))).toBe(true);
+        // the digest document and the archive, both from nodejs.org
+        expect(calls.map((one) => one.url.split('/').slice(0, 5).join('/'))).toEqual([
+          'https://nodejs.org/dist/v9.9.9',
+          'https://nodejs.org/dist/v9.9.9',
+        ]);
+      }
+    );
 
     it('should follow no redirect on any request it makes', async () => {
       const bytes = archive('node', 'REAL');

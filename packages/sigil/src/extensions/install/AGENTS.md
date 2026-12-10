@@ -559,6 +559,16 @@ scripts it will not run are something a caller has to be told; they arrive as
   `packages/sigil/src/completion/AGENTS.md`, with its reasons (`rootDir`, and a build
   input in `packages/cli/turbo.json`, which is there for this file as well).
 
+- **A test that makes a repository does it once, and installs once per case
+  (SIG-1069).** `should install a branch, a tag and a full commit hash` was one test of
+  five installs and about forty `git` spawns, and it ran past vitest's 10 s on a Windows
+  runner whose spawns cost 0.4 s to 0.7 s each, against 2.5 s on a healthy one -- a
+  runner that was slow rather than a test that was stuck, since every other test in the file
+  that spawns `git` was ten times slower on the same run. The cases are separate tests over one
+  repository made in a `beforeAll`, so each is judged on its own five spawns. What a slow
+  runner cannot be argued out of is the number of spawns, so a case that adds a ref adds a
+  test and not another install to one.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both

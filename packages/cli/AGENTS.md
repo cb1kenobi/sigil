@@ -7121,6 +7121,12 @@ about what a valid app is would be the worse half of the feature.
   `PATH`, sigil's cache or **Bun's own `~/.bun/install/cache`** (`bunCached()`
   lists host-platform entries there) gave it.
 
+  Its first test has a timeout of its own (SIG-1069): it is the first test of the
+  file, so it is the one that runs `tar` and `node --version` cold, and on Windows
+  that took 10.7 s on one CI run where the next test, doing the same three spawns,
+  took 0.36 s. The reason is beside the number. It is not shared work to
+  remove -- every test after it is already the warm case.
+
   Tested in `test/runtimes-integrity.test.ts` with no network: `fetch` is
   stubbed, the archives are real `tar` archives so a passing download goes
   through the real extraction, and `cache()` is mocked for the reason

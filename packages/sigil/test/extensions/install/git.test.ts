@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Installing from git.
@@ -592,15 +592,6 @@ describe('installExtension() from GitHub', () => {
 
 /** Runs `git` in a repository, with an identity and nothing from the machine's own config. */
 function git(cwd: string, ...args: string[]): string {
-  const t0 = performance.now();
-  try {
-    return git0(cwd, ...args);
-  } finally {
-    console.log(`SIG1069 git ${args[0]} ${(performance.now() - t0).toFixed(0)}ms`);
-  }
-}
-
-function git0(cwd: string, ...args: string[]): string {
   return execFileSync(
     'git',
     ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
@@ -615,9 +606,10 @@ function git0(cwd: string, ...args: string[]): string {
 /** A repository with a first commit, and its `file:` address the way a source spells it. */
 function repo(
   name: string,
-  files: Record<string, string>
+  files: Record<string, string>,
+  root = box
 ): { address: string; at: string; first: string } {
-  const at = join(box, name);
+  const at = join(root, name);
 
   mkdirSync(at, { recursive: true });
   git(at, 'init', '--quiet');
@@ -685,34 +677,49 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     expect(files).toContain('package.json');
   });
 
-  it('should install a branch, a tag and a full commit hash, each at its own commit', async () => {
-    const T0 = performance.now();
-    const { address, at, first } = repo('refs', built('ext', '1.0.0'));
+  // Ten `git` spawns, and the slowest Windows runner measured spent about 0.7 s on each
+  // (SIG-1069) -- 7 s, which is too near the 10 s a hook is given by default. Eight
+  // times what it needs there, because a hook that is slow is not one that is stuck.
+  const SETUP_TIMEOUT = 60_000;
 
-    git(at, 'tag', 'v1');
-    git(at, 'checkout', '--quiet', '-b', 'next');
+  // One repository, made once, and one install per case. These were one test of five
+  // installs over a repository of its own, and on a slow Windows runner each of its
+  // forty-odd `git` spawns cost the better part of a second (SIG-1069): the test
+  // then ran past vitest's 10 s, though every spawn in it had finished. A case that
+  // fails is also now the ref that failed rather than the first of five.
+  describe('a ref', () => {
+    let refs: { address: string; first: string; second: string };
 
-    const second = commit(at, built('ext', '2.0.0'), 'second');
+    beforeAll(() => {
+      const root = tempDir('sigil-ext-git-refs-');
+      const { address, at, first } = repo('refs', built('ext', '1.0.0'), root);
 
-    for (const [ref, expected] of [
-      ['v1', first],
-      ['next', second],
-      [first, first],
-      ['main', first],
-    ] as const) {
-      const t1 = performance.now();
-      await installExtension(`${address}#${ref}`, { dir });
-      console.log(`SIG1069 install ${ref.slice(0, 8)} ${(performance.now() - t1).toFixed(0)}ms`);
+      git(at, 'tag', 'v1');
+      git(at, 'checkout', '--quiet', '-b', 'next');
+      refs = { address, first, second: commit(at, built('ext', '2.0.0'), 'second') };
+    }, SETUP_TIMEOUT);
 
-      expect(record('ext').version, ref).toBe(expected);
-      expect(record('ext').source, ref).toEqual({ ref, type: 'git', url: address });
-    }
+    it.each([
+      ['a tag', 'v1', 'first'],
+      ['a branch', 'next', 'second'],
+      ['a full commit hash', 'first', 'first'],
+      ['the default branch, named', 'main', 'first'],
+    ] as const)('should install %s at its own commit', async (_what, name, which) => {
+      // `first` is a commit hash, which is only known once the repository is made
+      const ref = name === 'first' ? refs.first : name;
+      const expected = refs[which];
 
-    // no ref is the default branch, which is `HEAD` of the repository as it was left
-    await installExtension(address, { dir });
+      await installExtension(`${refs.address}#${ref}`, { dir });
 
-    expect(record('ext').version).toBe(second);
-    console.log(`SIG1069 whole test ${(performance.now() - T0).toFixed(0)}ms`);
+      expect(record('ext').version).toBe(expected);
+      expect(record('ext').source).toEqual({ ref, type: 'git', url: refs.address });
+    });
+
+    it('should install the default branch as the repository was left, when no ref is given', async () => {
+      await installExtension(refs.address, { dir });
+
+      expect(record('ext').version).toBe(refs.second);
+    });
   });
 
   it('should leave nothing, scratch directory included, when the ref is not there, and say what a ref is', async () => {
