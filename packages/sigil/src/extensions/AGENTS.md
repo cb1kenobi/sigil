@@ -477,9 +477,10 @@ the app does not control. The rule is that it can only ever be _absent_.
   that, so the branch is a leaf either way. The name and description are still written into the
   script, so it is printed again after one is installed or removed. A `node` or `executable`
   extension has no module and is walked as any command is. A hidden mount is left out as
-  any hidden command is. Completing _inside_ an extension is not done and needs the script to
-  ask the app at the tab -- what a `complete` source already does -- which is a follow-up and
-  not a decision against it. The live REPL path (`command-line.ts`) is unchanged: it imports
+  any hidden command is. What is _inside_ an extension is the app's to answer at the tab
+  (SIG-1026): the script asks it for every level under a sigil extension, and a node or an
+  executable extension offers nothing below its name -- see "Completing inside a mounted
+  extension" in `src/completion/AGENTS.md`. The live REPL path (`command-line.ts`) is unchanged: it imports
   a module only when the line being typed names it. Pinned by
   `test/extensions/completion.test.ts`, sabotaged by taking the branch out (four cases fail).
 
