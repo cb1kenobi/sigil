@@ -146,6 +146,28 @@ export function propertyKey(property: Property): string | undefined {
 }
 
 /**
+ * The key a property spells, a number written as a key included.
+ *
+ * `propertyKey()` and a numeric key: `{ 1: x }` and `{ 1.0: x }` and `{ 0x1: x }` all set the
+ * key `'1'`, which `propertyKey()` does not say because only a string literal is a name to the
+ * readers of a command's `desc`. A reader asking what an object **carries** has to ask the
+ * language's question, or a spread that sets `'1'` is one that cannot (SIG-1034). `String()` is
+ * what the key is: `1e21` is `'1e+21'`, a bigint `1n` is `'1'`.
+ *
+ * @param property - The property.
+ * @returns The key, or `undefined` for a computed one and for one that is not a name or a number.
+ */
+export function spelledKey(property: Property): string | undefined {
+  const named = propertyKey(property);
+  if (named !== undefined || property.computed || property.key.type !== 'Literal') {
+    return named;
+  }
+
+  const { value } = property.key;
+  return typeof value === 'number' || typeof value === 'bigint' ? String(value) : undefined;
+}
+
+/**
  * The value a named property holds, when the object declares it plainly.
  *
  * `undefined` for an accessor, a method, a computed key, or a property that is
@@ -260,7 +282,7 @@ function carries(node: Expression, key: string, lacks?: Lacks): boolean {
       return spread.properties.some((inner) =>
         inner.type === 'SpreadElement' || inner.computed
           ? mayCarry(inner, key)
-          : propertyKey(inner) === key
+          : spelledKey(inner) === key
       );
     case 'ArrayExpression':
       // an array copies its indices and nothing else -- unless an element
@@ -1099,4 +1121,48 @@ export function isNoBaseDir(node: Expression): boolean {
     : value.type === 'TemplateLiteral' &&
         value.expressions.length === 0 &&
         value.quasis.every((quasi) => quasi.value.cooked === '');
+}
+
+/** What a source read of one key of an object literal came to. */
+export type Field =
+  /** The object does not spell it, and nothing may carry it. */
+  | { readonly kind: 'absent' }
+  /** Spelled, and the source is the value's. */
+  | { readonly kind: 'written'; readonly node: Expression }
+  /** A spread, a computed key or an accessor may say what it is. */
+  | { readonly kind: 'unknown' };
+
+/**
+ * What an object literal says about one key, as the object it evaluates to would.
+ *
+ * The same question `lastReplacing()` answers for the module lift: the spelling
+ * that runs is the last one, so a spread or computed key after it may have
+ * replaced it.
+ *
+ * One definition for the update-check's checker and for the schema's `extensions`: a
+ * second reader of "what does this literal say about a key" is how two of them come
+ * to disagree about a spread.
+ *
+ * @param members - The literal's members, as `flatten()` lists them.
+ * @param key - The key.
+ * @param lacks - Whether a name is a same-module object that visibly holds no `key`.
+ * @returns What the source says.
+ */
+export function fieldOf(members: readonly Member[], key: string, lacks?: Lacks): Field {
+  const spelled = members.findLastIndex(
+    (member) => member.type !== 'SpreadElement' && propertyKey(member) === key
+  );
+
+  if (lastReplacing(members, key, lacks) > spelled) {
+    return { kind: 'unknown' };
+  }
+
+  if (spelled === -1) {
+    return { kind: 'absent' };
+  }
+
+  const property = members[spelled] as Property;
+  return property.kind === 'init' && !property.method
+    ? { kind: 'written', node: property.value as Expression }
+    : { kind: 'unknown' };
 }

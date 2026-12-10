@@ -1,3 +1,4 @@
+import { type CLIError, isCLIError } from '../../util/cli-error.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
@@ -24,7 +25,53 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * calls at once each read their own. A **fresh** slot per `main()`: a nested
  * `main()` that was not given an importer uses node's, rather than inheriting
  * the outer call's, which is the rule `settings` already follows.
+ *
+ * **In a Node single executable the default is `require()`, not `import()`**
+ * (SIG-998). On Node 25.9 and later an `import()` of a file on disk from the
+ * embedded main script fails with `ERR_UNKNOWN_BUILTIN_MODULE`: the loader a
+ * single executable injects resolves builtins and nothing else. What does load
+ * one is `createRequire(process.execPath)(file)`, for ESM, CommonJS and
+ * TypeScript alike, with the module's own imports and its `node_modules`
+ * (measured in SIG-995). A Bun binary and an unpackaged app keep `import()`.
+ * A module with a top-level `await` is the one thing `require()` cannot load.
  */
+
+/**
+ * The errors `requireModule()` raised for a module with a top-level `await` (SIG-1037).
+ *
+ * A brand, held here and not on the error: a message is prose and a `code` is a string
+ * any module can write, and a `CLIError` a module threw while it evaluated is a crash in
+ * that module and must not read as this. Only `requireModule()` can add to it. Here and
+ * not in `require-module.ts`, which is a chunk only a single executable loads, because
+ * `loadCommand()` asks on every app's path.
+ */
+const asyncModuleErrors = new WeakSet<object>();
+
+/**
+ * Marks an error as the one a module with a top-level `await` raises. For
+ * `requireModule()` alone.
+ *
+ * @param err - The error to mark.
+ * @returns The same error.
+ */
+export function markAsyncModuleError<T extends object>(err: T): T {
+  asyncModuleErrors.add(err);
+  return err;
+}
+
+/**
+ * Whether a failed import is the one `requireModule()` raised for a module with a
+ * top-level `await` -- a limit of the module, told to the person running the binary --
+ * and not a `CLIError` the module threw while it evaluated.
+ *
+ * @param err - What the import threw.
+ * @returns Whether it is that error.
+ */
+export function isAsyncModuleError(err: unknown): err is CLIError {
+  // membership first: `isCLIError()` reads a property, and what an import failed with is
+  // an app's own object, whose getter has no business running for an ordinary failure
+  return typeof err === 'object' && err !== null && asyncModuleErrors.has(err) && isCLIError(err);
+}
 
 /** A replacement for `import()`, handed the module's `file:` URL. */
 export type ModuleImporter = (url: string) => Promise<unknown>;
@@ -50,7 +97,17 @@ const slots = new AsyncLocalStorage<Slot>();
  */
 export function importModule(url: string): Promise<unknown> {
   const importer = slots.getStore()?.importer;
-  return importer ? importer(url) : import(url);
+  if (importer) {
+    return importer(url);
+  }
+
+  // asked on every call and not once, so a test can stand in for it. `process.getBuiltinModule()`
+  // is safe everywhere: it loads `node:sea` only when asked, and a Bun binary has none. The
+  // branch is a chunk of its own, because the default import is on every app's path and
+  // what a Node single executable needs is not paid for by the rest
+  return process.getBuiltinModule?.('node:sea')?.isSea()
+    ? import('./require-module.js').then((m) => m.requireModule(url))
+    : import(url);
 }
 
 /**

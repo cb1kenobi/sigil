@@ -5,8 +5,9 @@
 import { packumentURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
-import { parseIntegrity, readBody, timedFetch, type Integrity } from './download.js';
+import { parseIntegrity, readBody, redactUrl, timedFetch, type Integrity } from './download.js';
 import { isExactVersion, isRange, maxSatisfying } from './range.js';
+import { DEFAULT_REGISTRY } from './registry.js';
 
 /** How long the registry has to answer with a package's versions. */
 const PACKUMENT_TIMEOUT = 30_000;
@@ -40,13 +41,23 @@ interface Packument {
  *
  * @param name - The package name, scope included.
  * @param spec - What followed the `@`, or `''`.
+ * @param registry - The registry to ask, as `registryFor()` settled it.
  * @returns The version to fetch and what to check it against.
  * @throws A `CLIError` for a package that does not exist, a spec that matches
  *   nothing, or a registry that answers with nothing usable.
  */
-export async function resolvePackage(name: string, spec: string): Promise<Resolved> {
-  const url = packumentURL(name);
+export async function resolvePackage(
+  name: string,
+  spec: string,
+  registry: string = DEFAULT_REGISTRY
+): Promise<Resolved> {
+  const url = packumentURL(name, registry);
   const shown = escapeControls(name);
+  // the default's words are the ones a person has seen; any other registry is
+  // named, since "the npm registry" would say something false about it. The
+  // address is one `registryFor()` has already refused credentials in
+  const the =
+    registry === DEFAULT_REGISTRY ? 'The npm registry' : `The registry ${escapeControls(registry)}`;
 
   let response: Response;
 
@@ -61,11 +72,19 @@ export async function resolvePackage(name: string, spec: string): Promise<Resolv
   }
 
   if (response.status === 404) {
-    throw new CLIError(`The npm registry has no package called ${shown}.`);
+    throw new CLIError(`${the} has no package called ${shown}.`);
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    // credentials are not read from anywhere (SIG-1005), so a registry that wants
+    // them cannot be installed from by name, and saying so is the useful part
+    throw new CLIError(
+      `${the} answered ${response.status} for ${shown}. It wants credentials, and an install does not read them: not from .npmrc and not from the environment. Download the package and install the file instead.`
+    );
   }
 
   if (!response.ok) {
-    throw new CLIError(`The npm registry answered ${response.status} for ${shown}.`);
+    throw new CLIError(`${the} answered ${response.status} for ${shown}.`);
   }
 
   let packument: Packument;
@@ -75,7 +94,7 @@ export async function resolvePackage(name: string, spec: string): Promise<Resolv
   } catch (error) {
     throw error instanceof CLIError
       ? error
-      : new CLIError(`The npm registry's answer for ${shown} is not JSON.`, { cause: error });
+      : new CLIError(`${the}'s answer for ${shown} is not JSON.`, { cause: error });
   }
 
   const versions = packument.versions ?? {};
@@ -86,7 +105,7 @@ export async function resolvePackage(name: string, spec: string): Promise<Resolv
     const known = Object.keys(tags).sort().map(escapeControls);
 
     throw new CLIError(
-      `No version of ${shown} matches ${spec ? `"${escapeControls(spec)}"` : 'its latest tag'}. ` +
+      `No version of ${shown} matches ${spec ? `"${escapeControls(redactUrl(spec))}"` : 'its latest tag'}. ` +
         `It has ${Object.keys(versions).length} version${Object.keys(versions).length === 1 ? '' : 's'}` +
         `${known.length ? ` and the tags ${known.join(', ')}` : ''}.`
     );
@@ -152,12 +171,15 @@ export function unreachable(url: string, error: unknown): CLIError {
   }
 
   const cause = (error as { cause?: { message?: unknown; code?: unknown } }).cause;
+  // an engine's message often quotes the address it was given
   const reason = escapeControls(
     String(cause?.message || cause?.code || (error as Error).message || error)
+      .split(url)
+      .join(redactUrl(url))
   );
 
   return new CLIError(
-    `Could not reach ${escapeControls(url)} (${reason}). Installing from a registry or a URL needs the network.`,
+    `Could not reach ${escapeControls(redactUrl(url))} (${reason}). Installing from a registry or a URL needs the network.`,
     { cause: error }
   );
 }

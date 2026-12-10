@@ -27,6 +27,8 @@ import {
   checkExtension,
   checkCatalogs,
   checkMainSettings,
+  checkRelativeExtensions,
+  planExtensions,
   checkSchemaUpdateCheck,
   compileTemplates,
   DiagnosticError,
@@ -36,7 +38,6 @@ import {
   exportsNoSchema,
   forgetParsedModules,
   isFatal,
-  isInside,
   landsAt,
   parseSpec,
   parseTarget,
@@ -62,6 +63,7 @@ import type { TextRun } from '@ttylabs/sigil/element';
 import { CLIError, escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
 import { SIGIL_KEYS } from '@ttylabs/sigil/i18n-keys';
 import { writeOut } from '@ttylabs/sigil/output';
+import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, lstatSync, readFileSync, rmSync, statSync, type BigIntStats } from 'node:fs';
 import nodePath, { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
@@ -115,6 +117,12 @@ export interface InspectOptions {
   readonly cwd: string;
   /** The schema module, when the conventions find the wrong one. */
   readonly entry?: string;
+  /**
+   * Whether the build is of an executable of the app's own (`--bin`), which calls `main()`
+   * itself with the schema it has: there is no generated entry to bundle an extension
+   * into, so none is said to be bundled.
+   */
+  readonly ownBin?: boolean;
 }
 
 /**
@@ -164,6 +172,20 @@ export function inspect(options: InspectOptions): Inspection {
   // a `settings` passed to the app's own `main()` is lost in the built app, which
   // calls `main({ schema })` itself -- so say so, where the app has not moved it
   diagnostics.push(...checkMainSettings(app));
+
+  // a sigil extension declared with a literal path is bundled into the app. One that is
+  // not and has a relative path works from source and is not found next to the built
+  // app, which copies nothing into dist/
+  // (`--bin` writes no entry to bundle into, so it plans nothing and says nothing of bundling)
+  if (options.ownBin) {
+    diagnostics.push(...checkRelativeExtensions(app, found.commands, new Set(), true));
+  } else {
+    const extensions = planExtensions(app, found.commands);
+    diagnostics.push(
+      ...extensions.diagnostics,
+      ...checkRelativeExtensions(app, found.commands, extensions.settled)
+    );
+  }
 
   // a checker the update check will refuse when the app runs, which `check()`
   // reports only under `DEBUG`: the toolchain is where an author is looking

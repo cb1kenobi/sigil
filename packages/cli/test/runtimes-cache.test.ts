@@ -20,7 +20,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const box = tempDir('sigil-listing-');
 
-vi.mock('@ttylabs/sigil/paths', () => ({
+vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@ttylabs/sigil/paths')>()),
   cache: (...paths: string[]) => join(box, ...paths),
 }));
 

@@ -2027,6 +2027,26 @@ resolution.
   resolves `set` either way and only the intermediate command's own module is
   lost. The assertion is on the intermediate command for that reason.
 
+- **A load records the command and never what its module says about being the
+  default** (SIG-1053). `replace()` read the loaded command's `default` into the
+  registry, and the walk above calls it for a path it then refuses -- so
+  `mycli d:bogus`, over a `d` whose module declares `default: true`, left the
+  registry holding a default nobody had registered, and the same parse then
+  dispatched `d` for the token and refused it as `Unexpected argument`. The rule
+  everywhere else is that a module's `default` never decides which command is the default -- nothing loads a
+  module to find out, which is why `should ignore a default declared inside a
+  module that is only a path` holds -- so `replace()` now settles no claim at all:
+  whether a command is the default was decided when its placeholder was
+  registered, and the placeholder's claim follows it across a rename. Two
+  consequences are the same rule rather than extra ones. A module's `default:
+  true` can no longer raise `SIGIL_DEFAULT_COMMAND_CONFLICT` against a sibling
+  mid-parse, and a placeholder declared `default: true` stays the default when its
+  module says `false`, where the load used to quietly end the claim. The
+  entry's declaration is the one that is read. A command a `subcommandLoaded` hook
+  returns in the module's place goes through the same `replace()`, so its `default`
+  is not read either. Pinned under `a load never changes
+  who the default is` in `test/parser/default-command.test.ts`.
+
 - **A matched command joins the chain before its module loads, and a refused
   path comes back off it.** That is the contract the space form keeps in as
   many words at both of its own call sites -- a module that will not load is an
@@ -3198,6 +3218,70 @@ written in a vitest file is vite's import. What it took on this side:
   when argv matches it. That was already so, and node's module cache made it one
   evaluation; vite's cache does the same. The test asserts the set of URLs, and
   pins the first import by a name only the importer's module carries.
+
+- **In a Node single executable the default is `require()`, not `import()`
+  (SIG-998).** On Node 25.9 and later an `import()` of a file on disk from the
+  embedded main script fails with `ERR_UNKNOWN_BUILTIN_MODULE`, and what loads one is
+  `createRequire(process.execPath)(file)` (measured in SIG-995, for ESM, CommonJS and
+  `.ts`, with the module's own imports and `node_modules`). The question is
+  `process.getBuiltinModule?.('node:sea')?.isSea()`, asked on every call: it is safe
+  everywhere (a Bun binary has no `node:sea`, and gets `import()` as before), loads
+  nothing it does not need, and the modules it then reaches for come through the same
+  `getBuiltinModule()`, so the file keeps its one import.
+  **The branch is a chunk of its own, `require-module.ts`,** imported only when the answer
+  is yes: the root entry's graph has a ceiling in `test/dist.test.ts` and the default
+  import is on every app's path, so what a Node single executable needs is not paid for by
+  the rest -- keeping it in this file put the entry over 30 KiB, and as a chunk it adds
+  about 180 B (the entry measured 30,689 B of its 30,720 B ceiling as of this change, which
+  is little room: the next addition to it should argue for a raise rather than squeeze).
+  A bundled app inlines the chunk, a single executable's only way to have one. Both importers above go
+  through `importModule()`, so a routed directory and a command package get the
+  branch as well as an extension -- which a built app seldom reaches, since its routes
+  are bundled, and an unbundled one packaged into a binary does. **A caller's importer
+  still wins**: the slot is read first. The result is shaped like `import()`'s: a
+  `require()` of ESM is already a namespace and is returned as it is, and one of
+  CommonJS is wrapped as `{ ...exports, default: exports }`, because every reader here
+  reads `default`. The one thing `require()` cannot load is a module with a top-level
+  `await` (`ERR_REQUIRE_ASYNC_MODULE`), and it is a `CLIError` naming the file and
+  saying a packaged binary cannot load a module that has one, with the original as its
+  `cause` (Node's own message, which advises flags a packaged binary's user cannot pass,
+  is left there rather than in the text) -- it is the **module's** limit and not a crash of
+  the framework's. An extension's `loadSchema()` wraps it as
+  `The "x" extension could not be loaded`, which is how it reaches a person. A routed
+  module's `loadCommand()` lets **that one error** through unwrapped (SIG-1037), so a routed
+  module with a top-level `await` prints the report -- the file and the reason, one line,
+  no stack -- and not the generic crash line. It was wrapped like any failed import
+  (`Failed to load command module`), a crash, with the reason only under
+  `DEBUG=sigil:error`. **Only that error, and identified by a brand rather than by what
+  it says or its `code`:** `requireModule()` adds the error it raises to a `WeakSet` in
+  `import-module.ts` (`markAsyncModuleError()`), and `loadCommand()` asks
+  `isAsyncModuleError()`. Not every `CLIError`: a module that throws one while it evaluates
+  is a crash in that module and is still wrapped, which is the thing the ticket said must
+  not change. A message is prose and a `code` is a string a module can write, so neither
+  could tell a module's own `CLIError` from this one; a set only `requireModule()` reaches
+  can. What decides to add to it is Node's own `ERR_REQUIRE_ASYNC_MODULE` on what `require()`
+  threw, a string a module could also write onto a plain `Error` of its own, which would then read
+  as this report with its own error as the `cause`: deliberate forgery of a Node code, and
+  not what the brand is for. A `CLIError` carrying the code is **not** taken for Node's (the
+  chunk refuses it), so the module's own report stays a crash; and membership in the set is
+  asked before `isCLIError()`, which reads a property of an app's object. It lives in
+  `import-module.ts` and not in the chunk because the loader asks on every app's path, which
+  cost the root entry 281 B (31,000 to 31,281 B as of this change, measured after SIG-1009 had
+  raised the ceiling in `test/dist.test.ts` to 32 KiB, which it stays under).
+  The `path` branch of `fetchModule()` is the only one that asks: a `load` loader's
+  failure is an extension's own business (above) or a bundled chunk's. An app's own routes
+  are bundled by `sigil build`, where this branch is never reached, so it is a routed
+  module of an extension found when the app ran, or an unbundled app packaged into a
+  binary, that reaches it. Covered by `should tell a routed module with a top-level await as a
+  report, not as a crash (SIG-1037)` and `should still wrap a CLIError a routed module threw
+  while it evaluated, whatever it says` in
+  `test/parser/import-module.test.ts`; sabotaged both ways -- answering `isCLIError()` alone
+  fails the second, answering `false` fails the first. The SIG-998 branch is covered by
+  "importModule in a single
+  executable" in `test/parser/import-module.test.ts`, which stands in for `isSea()`
+  only (the loading is node's own), and in a **built** single executable by
+  `packages/cli/test/extension-bundled.test.ts`; sabotaged by making the default
+  `import()` again, which fails the unit cases and both Node-binary cases.
 
 Covered by `test/parser/import-module.test.ts`; each import site and the fresh
 slot were sabotaged once and each failed it. The end-to-end proof is

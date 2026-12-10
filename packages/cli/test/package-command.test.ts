@@ -1,3 +1,4 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import {
   binaryName,
   canBuildSea,
@@ -14,7 +15,6 @@ import { CONFIG_FILE } from '../src/config.ts';
 import { run } from '../src/index.js';
 import { REVISIONS, runtimeFor, serveRuntimes, stubBun } from './bun-cross.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
-import { writeExecutable } from './executable.ts';
 import { tempDir } from './temp.ts';
 import { candidates, whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';

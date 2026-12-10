@@ -1,4 +1,4 @@
-import { writeExecutable } from './executable.ts';
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tempDir } from './temp.js';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { candidates } from '@ttylabs/sigil/which';
@@ -25,7 +25,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const box = tempDir('sigil-picker-');
 
-vi.mock('@ttylabs/sigil/paths', () => ({
+vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@ttylabs/sigil/paths')>()),
   cache: (...paths: string[]) => join(box, 'cache', ...paths),
 }));
 

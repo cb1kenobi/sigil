@@ -7,6 +7,7 @@ import { writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord } from '../record.js';
+import { redactGitUrl, redactUrl } from './download.js';
 import type { InstalledExtension } from './types.js';
 
 /** What `list` answers for each extension, and what `--json` says. */
@@ -51,7 +52,7 @@ export function extensionsCommand(options: { dir: string }): Command {
       install: command({
         args: [
           {
-            desc: 'An npm package, an https URL, a .tgz file, or a directory (./ or an absolute path)',
+            desc: 'An npm package, an https URL, a git repository (github:user/repo, git+https://), a .tgz file, or a directory (./ or an absolute path)',
             name: '<source>',
           },
         ],
@@ -62,6 +63,9 @@ export function extensionsCommand(options: { dir: string }): Command {
             desc: 'Check the download against this digest, as sha512-<base64>. A URL without one is installed unverified',
           },
           '--name [name]': { desc: "What to mount it as, instead of the package's name" },
+          '--registry [url]': {
+            desc: "The npm registry to look the package up in, an https URL. Only for an npm package. It outranks npm_config_registry and a scope's npm_config_@scope:registry",
+          },
         },
 
         async run({ argv }) {
@@ -71,6 +75,7 @@ export function extensionsCommand(options: { dir: string }): Command {
             ...(argv.force ? { force: true } : {}),
             ...(argv.integrity !== undefined ? { integrity: argv.integrity } : {}),
             ...(argv.name !== undefined ? { name: argv.name } : {}),
+            ...(argv.registry !== undefined ? { registry: argv.registry } : {}),
           });
 
           // a URL with nothing to check it against is installed, and says so on
@@ -79,6 +84,10 @@ export function extensionsCommand(options: { dir: string }): Command {
             process.stderr.write(
               'warning: nothing verified this download. Pass --integrity sha512-<base64> to check it against a digest you trust.\n'
             );
+          }
+
+          for (const warning of installed.warnings ?? []) {
+            process.stderr.write(`warning: ${warning}\n`);
           }
 
           writeOut(`${announce(installed)}\n`);
@@ -108,7 +117,8 @@ export function extensionsCommand(options: { dir: string }): Command {
         async run(state) {
           const { format } = state;
           const [{ listMounts }, { skippedExtensions }] = await Promise.all([store(), mountPath()]);
-          const rows: Row[] = listMounts(dir).map(({ mount, problem, record }) => ({
+          const mounts = listMounts(dir);
+          const rows: Row[] = mounts.map(({ mount, problem, record }) => ({
             kind: record?.kind ?? 'unknown',
             linked: record?.linked ?? false,
             mount,
@@ -147,7 +157,16 @@ export function extensionsCommand(options: { dir: string }): Command {
           // every command that opts in: stdout belongs to the serializer once
           // one is selected
           if (format === undefined) {
-            writeOut(table(rows));
+            writeOut(
+              table(
+                rows,
+                new Map(
+                  mounts.flatMap(({ mount, record }) =>
+                    record?.source.type === 'git' ? [[mount, shortCommit(record.version)]] : []
+                  )
+                )
+              )
+            );
           }
 
           return { extensions: rows };
@@ -184,7 +203,12 @@ function where({ source }: ExtensionRecord): string {
     case 'npm':
       return `npm ${source.spec}`;
     case 'url':
-      return `${source.url}${source.integrity ? '' : ' (unverified)'}`;
+      // redacted again here: a record is a file somebody may have written, or
+      // an older installer did, with a token in it
+      return `${redactUrl(source.url)}${source.integrity ? '' : ' (unverified)'}`;
+    case 'git':
+      // redacted again, for the reason a URL is, and the ref is shown as it was typed
+      return `${redactGitUrl(source.url)}${typeof source.ref === 'string' ? `#${source.ref}` : ''}`;
     case 'file':
       return source.path;
     case 'link':
@@ -192,14 +216,40 @@ function where({ source }: ExtensionRecord): string {
   }
 }
 
-/** The rows as aligned columns, and what was skipped under them. */
-function table(rows: readonly Row[]): string {
+/**
+ * A git record's version as the table shows it: the commit's first 12 digits.
+ *
+ * Forty digits make a column wider than anything else in the table, and nobody
+ * reads them to the end. `--json` keeps all of them, which is
+ * where a program asks for the commit, and so does the record. A version that is not a
+ * full commit of lowercase digits -- a record another version wrote -- is shown
+ * as it is. (A reinstall of one commit is `<commit>.1` as a **directory**, in the
+ * record's `path`; its `version` is still the commit.)
+ */
+function shortCommit(version: string): string {
+  return version.replace(/^([0-9a-f]{12})(?:[0-9a-f]{28}|[0-9a-f]{52})$/, '$1');
+}
+
+/**
+ * The rows as aligned columns, and what was skipped under them.
+ *
+ * @param rows - What `list` answers.
+ * @param versions - A shorter spelling of a row's version, by mount, for the table
+ *   alone: the rows are what `--json` serializes and are not touched.
+ */
+function table(rows: readonly Row[], versions: ReadonlyMap<string, string>): string {
   if (rows.length === 0) {
     return 'No extensions are installed.\n';
   }
 
   const head = ['NAME', 'PACKAGE', 'VERSION', 'KIND', 'SOURCE'];
-  const body = rows.map((row) => [row.mount, row.package, row.version, row.kind, row.source]);
+  const body = rows.map((row) => [
+    row.mount,
+    row.package,
+    versions.get(row.mount) ?? row.version,
+    row.kind,
+    row.source,
+  ]);
   const all = [head, ...body].map((line) => line.map(escapeControls));
   const widths = head.map((_, at) => Math.max(...all.map((line) => line[at]!.length)));
   const lines = all.map((line) =>

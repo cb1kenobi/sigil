@@ -9,8 +9,9 @@
  *   b/2.0.0/
  * ```
  *
- * There is **no shared index**, which is what makes two installs never race on
- * one file: each owns `<dir>/<mount>/` and nothing else is written by either. An
+ * There is **no shared index**, which is what makes two installs of different
+ * extensions never race on one file: each owns `<dir>/<mount>/` and nothing else
+ * is written by either. Two of the **same** one take `lock.ts`'s lock first. An
  * upgrade extracts beside the old version, rewrites the record atomically, and
  * then removes the old version -- so at every instant the record names a
  * directory that is complete, and a process that dies between any two of those
@@ -22,6 +23,7 @@ import { renameWithRetrySync, writeAtomic } from '../../config/atomic.js';
 import type { ExtensionKind } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { isRootRelative } from '../installed.js';
 import type { ExtensionRecord } from '../record.js';
 import { RESERVED } from './names.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -104,6 +106,12 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
     }
   }
 
+  // `recordDir()` and the mount's reader (`installedExtensions()`) would put `C:pkg` and `\pkg`
+  // in two places, which is what makes them a record nobody wrote
+  if (isRootRelative(record.path as string)) {
+    return '"path" is relative to a drive or to a root, which a record never is';
+  }
+
   if (!KINDS.includes(record.kind as ExtensionKind)) {
     return `"kind" is ${escapeControls(JSON.stringify(record.kind))}, which is none of ${KINDS.join(', ')}`;
   }
@@ -117,7 +125,7 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
   if (
     source === null ||
     typeof source !== 'object' ||
-    !['file', 'link', 'npm', 'url'].includes(source.type as string)
+    !['file', 'git', 'link', 'npm', 'url'].includes(source.type as string)
   ) {
     return '"source" is missing or of a kind this does not know';
   }

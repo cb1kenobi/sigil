@@ -1,11 +1,18 @@
 import main from '../../src/index.js';
+import {
+  importModule,
+  useModuleImporter,
+  withModuleImports,
+} from '../../src/parser/command/import-module.js';
 import { runCommand } from '../../src/testing/command.js';
 import type { Schema } from '../../src/types.js';
+import { CLIError, isCLIError } from '../../src/util/cli-error.js';
+import { escapeControls } from '../../src/util/escape-controls.js';
 import { tempDir } from '../temp.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * `importModule`, which is how a test lets its runner import what node cannot
@@ -219,5 +226,217 @@ describe('importModule', () => {
 
     expect(ran.code).toBe(1);
     expect(ran.err).toMatch(/^TypeError: Expected importModule to be a function\n {4}at /);
+  });
+});
+
+/**
+ * What the default does in a Node single executable (SIG-998).
+ *
+ * `process.getBuiltinModule()` is what answers "is this a SEA", so it is what is
+ * stood in for -- `isSea()` is the one thing a test process cannot be, and the
+ * real thing is proved in a built binary by `packages/cli/test/extension-bundled.test.ts`.
+ * Everything below the question is real: node's own `createRequire()` loads the
+ * files, so what is compared is what a caller of `import()` would have read.
+ */
+describe('importModule in a single executable', () => {
+  /** Makes `isSea()` answer as given for the length of one test. */
+  function asSea(isSea: boolean, stand: Record<string, unknown> = {}): void {
+    const real = process.getBuiltinModule.bind(process);
+    vi.spyOn(process, 'getBuiltinModule').mockImplementation(((id: string) => {
+      if (id === 'node:sea') {
+        return { isSea: () => isSea };
+      }
+      return id in stand ? stand[id] : real(id as 'node:fs');
+    }) as typeof process.getBuiltinModule);
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('should load through require(), rooted at the executable, and not through import()', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'mod.mjs');
+    write(file, "export default { from: 'import' };\n");
+
+    const seen: unknown[] = [];
+    asSea(true, {
+      'node:module': {
+        createRequire(from: string) {
+          seen.push(from);
+          return (path: string) => {
+            seen.push(path);
+            return { from: 'require' };
+          };
+        },
+      },
+    });
+
+    const loaded = (await importModule(pathToFileURL(file).href)) as { default: unknown };
+
+    expect(loaded.default).toEqual({ from: 'require' });
+    // the executable, which is what makes an absolute path loadable, and the path
+    // rather than the URL, which is what `require()` takes
+    expect(seen).toEqual([process.execPath, file]);
+  });
+
+  it('should load an ES module, with its default, as import() does', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'mod.mjs');
+    write(file, "import { two } from './dep.mjs';\nexport default { two };\n");
+    write(join(dir, 'dep.mjs'), 'export const two = 2;\n');
+    asSea(true);
+
+    const loaded = (await importModule(pathToFileURL(file).href)) as { default: unknown };
+
+    expect(loaded.default).toEqual({ two: 2 });
+  });
+
+  it('should hand back a CommonJS module as its default, as import() does', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'mod.cjs');
+    write(file, "module.exports = { name: 'cjs', run() {} };\n");
+    asSea(true);
+
+    const loaded = (await importModule(pathToFileURL(file).href)) as {
+      default: { name: string };
+      name: string;
+    };
+
+    expect(loaded.default.name).toBe('cjs');
+    // named exports of a CommonJS module are on the namespace too
+    expect(loaded.name).toBe('cjs');
+  });
+
+  it('should keep the properties of a CommonJS function export, as import() does', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'fn.cjs');
+    write(
+      file,
+      "function create() { return { from: 'fn' }; }\nmodule.exports = create;\nmodule.exports.desc = 'seen';\n"
+    );
+    asSea(true);
+
+    const loaded = (await importModule(pathToFileURL(file).href)) as {
+      default: () => unknown;
+      desc: string;
+    };
+
+    expect(loaded.default()).toEqual({ from: 'fn' });
+    expect(loaded.desc).toBe('seen');
+  });
+
+  it('should refuse a module with a top-level await, naming the file and the reason', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'awaits.mjs');
+    write(file, "await Promise.resolve();\nexport default { name: 'awaits' };\n");
+    asSea(true);
+
+    const thrown = await importModule(pathToFileURL(file).href).catch((e: unknown) => e);
+
+    expect(isCLIError(thrown)).toBe(true);
+    expect((thrown as Error).message).toContain(file);
+    expect((thrown as Error).message).toMatch(/top-level `await`/u);
+    expect((thrown as Error).message).toMatch(/packaged binary cannot load/u);
+    expect(((thrown as Error).cause as { code?: string }).code).toBe('ERR_REQUIRE_ASYNC_MODULE');
+  });
+
+  it('should tell a routed module with a top-level await as a report, not as a crash (SIG-1037)', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'commands', 'awaits.mjs');
+    write(
+      file,
+      "await Promise.resolve();\nexport default { run() { process.stdout.write('ran\\n'); } };\n"
+    );
+    asSea(true);
+
+    const ran = await runCommand({
+      argv: ['awaits'],
+      schema: { commands: join(dir, 'commands'), name: 'demo' },
+    });
+
+    expect(ran.code).toBe(1);
+    // the path as the report spells it, which is the URL's round trip
+    expect(ran.err).toContain(escapeControls(fileURLToPath(pathToFileURL(file))));
+    expect(ran.err).toMatch(/top-level `await`/u);
+    expect(ran.err).not.toContain('Failed to load command module');
+    // a report is one line and not a stack
+    expect(ran.err).not.toMatch(/^\s+at /mu);
+  });
+
+  it('should still wrap a CLIError a routed module threw while it evaluated, whatever it says', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'commands', 'throws.mjs');
+    // the module exists, and what evaluating it throws is a `CLIError` that says the same
+    // words as the real one with Node's own code on it: a module's own report is a
+    // crash in that module, which is what the wrap says
+    write(file, 'export default {};\n');
+    asSea(true, {
+      'node:module': {
+        createRequire: () => () => {
+          throw new CLIError('a packaged binary cannot load a module that has a top-level await', {
+            code: 'ERR_REQUIRE_ASYNC_MODULE',
+          });
+        },
+      },
+    });
+
+    const ran = await runCommand({
+      argv: ['throws'],
+      schema: { commands: join(dir, 'commands'), name: 'demo' },
+    });
+
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('Failed to load command module');
+  });
+
+  it('should let any other failure through as it was', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'throws.mjs');
+    write(file, "throw new RangeError('from the module');\n");
+    asSea(true);
+
+    const thrown = await importModule(pathToFileURL(file).href).catch((e: unknown) => e);
+
+    expect(thrown).toBeInstanceOf(RangeError);
+    expect(isCLIError(thrown)).toBe(false);
+  });
+
+  it('should keep import() when it is not a single executable, a top-level await included', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'awaits.mjs');
+    write(file, "await Promise.resolve();\nexport default { name: 'awaits' };\n");
+    asSea(false);
+
+    const loaded = (await importModule(pathToFileURL(file).href)) as { default: unknown };
+
+    expect(loaded.default).toEqual({ name: 'awaits' });
+  });
+
+  it('should keep import() where there is no node:sea to ask, which is a Bun binary', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'awaits.mjs');
+    write(file, "await Promise.resolve();\nexport default { name: 'awaits' };\n");
+    vi.spyOn(process, 'getBuiltinModule').mockImplementation(
+      (() => undefined) as typeof process.getBuiltinModule
+    );
+
+    const loaded = (await importModule(pathToFileURL(file).href)) as { default: unknown };
+
+    expect(loaded.default).toEqual({ name: 'awaits' });
+  });
+
+  it("should still prefer the caller's importModule over either", async () => {
+    asSea(true);
+    const { importModule: mine, seen } = importer();
+    let url = '';
+
+    await withModuleImports(async () => {
+      useModuleImporter(mine);
+      url = pathToFileURL(join(tempDir('sigil-import-module-sea-'), 'x.mjs')).href;
+      await importModule(url);
+    });
+
+    expect(seen).toEqual([url]);
   });
 });

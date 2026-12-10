@@ -12,10 +12,11 @@
  * tests can ask the same thing without an app.
  */
 
+import { isInside } from '@ttylabs/sigil/paths';
 import { createContext, type Context } from '@ttylabs/sigil/renderer';
 import { restoreFromTrash, trash } from '@ttylabs/sigil/trash';
 import { cp, lstat, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 
 /** What an entry is, following a symbolic link to what it points at. */
 export type EntryKind = 'directory' | 'file' | 'other';
@@ -313,6 +314,8 @@ export function nameProblem(
 /**
  * Whether `child` is `parent` or somewhere under it, read off the paths alone.
  * Both should already have their links resolved, which {@link Files.real} does.
+ * The question is `isInside()`'s from `@ttylabs/sigil/paths`, which counts a directory
+ * as outside itself; this counts it as inside, and sets case aside first.
  *
  * Case is set aside on Windows and macOS, whose file systems ignore it by default,
  * so `C:\Work` is inside `c:\work`. On a case-sensitive volume of either that
@@ -322,12 +325,11 @@ export function nameProblem(
  * @param parent - The directory.
  * @returns Whether it is.
  */
-export function isInside(child: string, parent: string): boolean {
+export function isWithin(child: string, parent: string): boolean {
   const fold = process.platform === 'win32' || process.platform === 'darwin';
   const a = fold ? child.toLowerCase() : child;
   const b = fold ? parent.toLowerCase() : parent;
-  const rel = relative(b, a);
-  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
+  return resolve(a) === resolve(b) || isInside(b, a);
 }
 
 /**
@@ -383,11 +385,11 @@ export async function planPaste(
     files.real(dir),
     files.real(dirname(from.path)),
   ]);
-  if (from.kind === 'directory' && !from.link && isInside(target, source)) {
+  if (from.kind === 'directory' && !from.link && isWithin(target, source)) {
     return { ok: false, reason: `Cannot ${mode} ${name} into itself` };
   }
   if (mode === 'move') {
-    if (isInside(home, target) && isInside(target, home)) {
+    if (isWithin(home, target) && isWithin(target, home)) {
       return { ok: false, reason: `${name} is already here` };
     }
     const to = join(dir, name);

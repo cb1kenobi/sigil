@@ -2,6 +2,7 @@ import {
   blocks,
   environment,
   GUIDES,
+  mismatch,
   misplaced,
   prepare,
   readGuide,
@@ -9,10 +10,11 @@ import {
   run,
   steps,
   TEST_ENV,
+  withoutManifestKeys,
   write,
 } from './guides.ts';
 import { tempDir } from './temp.ts';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -42,16 +44,35 @@ import { beforeAll, describe, expect, it } from 'vitest';
  *   app's bin is run from source, with the lines under it as the output it must
  *   print -- stdout, then stderr, since a transcript has no way to say which
  *   stream a line went to;
+ * - a `$ npm run build` line builds the app, with the toolchain from source, and
+ *   has to exit `0` and print the lines the transcript shows after its `...`,
+ *   with nothing after them. The table of files above them carries a size per
+ *   file and is the part that changes with the runtime, so it is elided and the
+ *   summary line is the claim: how many commands were built, and which files
+ *   were written. A page that still said `dist/my-cli.mjs` alone after the build
+ *   began writing `dist/extension.mjs` too (SIG-994) was found by a reviewer
+ *   reading it. The app has the compiler and the Node typings linked in, so the
+ *   build type-checks it as the page says it does (SIG-1029);
+ * - a `$ npm run check` line is `sigil check`, and has to print what the page
+ *   shows, whole, over the app with the keys the guide names left out of its
+ *   manifest;
+ * - a `$ node dist/my-cli.mjs` line runs the bundle the build wrote, and has to
+ *   print what the page shows, whole;
  * - a `$ npm test` line runs the app's own vitest over every test file the
  *   guide has written so far, and has to pass, with the lines the transcript
  *   shows in its summary. This is what makes a guide about testing checkable at
  *   all: its examples are tests, and the only way to know a test on the page
  *   still passes is to run it.
  *
- * A `$` line that runs anything else -- `npx`, `npm run build`, the bundle in
- * `dist/` -- is left alone. Those need a network, a package manager or a build,
- * which is the `new.test.ts` reason for doing that half by hand, and the guides
- * show their output as illustration rather than as a claim this can check.
+ * What a transcript leaves out it says with `...`, and only there: see
+ * `mismatch()`. A line that moved, or one the page does not show where it says the
+ * output ends, is a failure.
+ *
+ * A `$` line that runs anything else -- `npx`, or one a guide marks as an
+ * illustration -- is left alone. Those need a network or a package manager,
+ * which is the `new.test.ts` reason for doing that half by hand, or name a
+ * path on the reader's machine, and the guides show their output as
+ * illustration rather than as a claim this can check.
  *
  * The replay itself -- what a step is, the environment it runs in, the app it
  * runs over -- is `guides.ts`, which the website's transcript capture shares.
@@ -75,15 +96,38 @@ const require = createRequire(import.meta.url);
  * to `GUIDES` has to say what it expects to skip.
  */
 const SKIPPED: Readonly<Record<string, readonly string[]>> = {
-  'getting-started.md': [
-    'npx @ttylabs/cli new my-cli --yes',
-    'npm run build',
-    'node dist/my-cli.mjs --help',
-    'node dist/my-cli.mjs --version',
-  ],
+  'getting-started.md': ['npx @ttylabs/cli new my-cli --yes'],
   'testing.md': [],
   'telemetry.md': [],
-  'extensions.md': ['npm run build', 'npm run check', 'node dist/my-cli.mjs stub hi'],
+  'extensions.md': ['node dist/my-cli.mjs stub hi'],
+};
+
+/**
+ * How many `$ npm run check` and `$ node dist/…` lines each guide shows, written down so
+ * that a guide whose lines stopped being replayed -- or stopped being shown -- is a failure.
+ */
+const CHECKS: Readonly<Record<string, number>> = {
+  'getting-started.md': 0,
+  'testing.md': 0,
+  'telemetry.md': 0,
+  'extensions.md': 1,
+};
+const BINS: Readonly<Record<string, number>> = {
+  'getting-started.md': 2,
+  'testing.md': 0,
+  'telemetry.md': 0,
+  'extensions.md': 0,
+};
+
+/**
+ * How many `$ npm run build` lines each guide shows, written down so that a guide that
+ * stopped showing its build, or whose build stopped being replayed, is a failure.
+ */
+const BUILDS: Readonly<Record<string, number>> = {
+  'getting-started.md': 1,
+  'testing.md': 0,
+  'telemetry.md': 0,
+  'extensions.md': 1,
 };
 
 /**
@@ -115,6 +159,9 @@ for (const guide of GUIDES) {
       } else {
         expect(all.filter((step) => step.kind === 'test').length).toBeGreaterThan(0);
       }
+      expect(all.filter((step) => step.kind === 'build').length).toBe(BUILDS[guide.file]);
+      expect(all.filter((step) => step.kind === 'check').length).toBe(CHECKS[guide.file]);
+      expect(all.filter((step) => step.kind === 'bin').length).toBe(BINS[guide.file]);
       // and a `$` line that silently stopped being runnable is the same hole
       // from the other side, so what is skipped is written down
       expect(skipped).toEqual(SKIPPED[guide.file]);
@@ -142,6 +189,47 @@ for (const guide of GUIDES) {
           const ran = await run(dir, step.argv, environment(all, step.env));
           expect(ran.output).toBe(step.expected);
         });
+      } else if (step.kind === 'build') {
+        it(`should print what it shows for \`$ ${step.typed}\``, async () => {
+          upTo(index);
+          const ran = await run(dir, step.argv, environment(all, TEST_ENV));
+
+          // the whole output on failure, since it is what says what the build refused
+          expect(ran.code, ran.output).toBe(0);
+          // the page says the build type-checks, and a build that could not find a
+          // compiler says it did not instead of failing
+          expect(ran.output).not.toContain('Not type-checked');
+          // the lines the page shows, in the order it shows them, and the last of
+          // them last: what they follow is a table of sizes. Whole lines rather than
+          // a prefix, so that a summary naming one file where the build wrote two is
+          // not the line the page shows
+          expect(mismatch(ran.output, step.expected, { end: true }), ran.output).toBeUndefined();
+        }, 120_000);
+      } else if (step.kind === 'bin') {
+        it(`should print what it shows for \`$ ${step.typed}\``, async () => {
+          upTo(index);
+          // the bundle is what an earlier step built, and a case picked out with `-t`
+          // has not run it
+          if (!existsSync(join(dir, step.argv[0]!))) {
+            const build = all.slice(0, index).findLast((earlier) => earlier.kind === 'build');
+            expect(build, 'no build before it, so there is no bundle to run').toBeDefined();
+            const built = await run(dir, build!.argv, environment(all, TEST_ENV));
+            expect(built.code, built.output).toBe(0);
+          }
+          const ran = await run(dir, step.argv, environment(all, step.env));
+          expect(ran.code, ran.output).toBe(0);
+          expect(ran.output).toBe(step.expected);
+        }, 120_000);
+      } else if (step.kind === 'check') {
+        it(`should print what it shows for \`$ ${step.typed}\``, async () => {
+          upTo(index);
+          const ran = await withoutManifestKeys(dir, guide.checkWithout ?? [], () =>
+            run(dir, step.argv, environment(all, TEST_ENV))
+          );
+          // a warning is not a failure, so what it printed is not all of the claim
+          expect(ran.code, ran.output).toBe(0);
+          expect(ran.output).toBe(step.expected);
+        }, 120_000);
       } else if (step.kind === 'test') {
         it(`should pass the tests it shows for \`$ ${step.typed}\``, async () => {
           upTo(index);
@@ -149,16 +237,101 @@ for (const guide of GUIDES) {
 
           // the whole output on failure, since it is what says which test failed
           expect(ran.code, ran.output).toBe(0);
-          // the summary lines the page shows, in the order it shows them; what
-          // they are picked out of carries a start time and a duration
-          const shown = ran.output.split('\n').filter((line) => step.expected.includes(line));
-          expect(shown, ran.output).toEqual(step.expected);
-          expect(step.expected.length).toBeGreaterThan(0);
+          // the summary lines the page shows, in the order it shows them; they are
+          // followed by a start time and a duration, which the page leaves out
+          expect(mismatch(ran.output, step.expected, { end: false }), ran.output).toBeUndefined();
         }, 120_000);
       }
     });
   });
 }
+
+/**
+ * What a transcript's `...` says, and what it does not: `mismatch()` is what stops a page
+ * showing a summary where the build no longer prints one.
+ */
+describe('a transcript comparison', () => {
+  const output = ['table', '  dist/a.mjs  1 kB', 'a (src/index.ts): 1 command'].join('\n');
+
+  it('should accept the lines a transcript shows after what it leaves out', () => {
+    expect(mismatch(output, ['...', 'a (src/index.ts): 1 command'], { end: true })).toBeUndefined();
+  });
+
+  it('should refuse a summary that is no longer the last line', () => {
+    expect(
+      mismatch(
+        `${output}\nNot type-checked: no typescript`,
+        ['...', 'a (src/index.ts): 1 command'],
+        {
+          end: true,
+        }
+      )
+    ).toBe('a (src/index.ts): 1 command');
+  });
+
+  it('should accept a trailing line the transcript says it leaves out', () => {
+    expect(
+      mismatch(`${output}\nStart at  00:00`, ['...', 'a (src/index.ts): 1 command', '...'], {
+        end: true,
+      })
+    ).toBeUndefined();
+    expect(
+      mismatch(`${output}\nStart at  00:00`, ['...', 'a (src/index.ts): 1 command'], {
+        end: false,
+      })
+    ).toBeUndefined();
+  });
+
+  it('should refuse a line between two the transcript shows one after the other', () => {
+    const shown = ['Test Files  1 passed (1)', '      Tests  2 passed (2)'];
+    const between = [
+      'Test Files  1 passed (1)',
+      '   Snapshots  1 written',
+      '      Tests  2 passed (2)',
+    ];
+    expect(mismatch(shown.join('\n'), shown, { end: true })).toBeUndefined();
+    expect(mismatch(between.join('\n'), shown, { end: true })).toBe('Test Files  1 passed (1)');
+  });
+
+  it('should keep the blocks a transcript separates with what it leaves out in order', () => {
+    expect(mismatch('a\nb\nc\nd', ['a', '...', 'd'], { end: true })).toBeUndefined();
+    expect(mismatch('a\nb\nc\nd', ['...', 'c', '...', 'b', '...'], { end: true })).toBe('b');
+  });
+
+  it('should refuse a transcript that shows no line', () => {
+    expect(mismatch('anything', [], { end: true })).toBeDefined();
+    expect(mismatch('anything', ['...', ''], { end: true })).toBeDefined();
+  });
+
+  it('should refuse a transcript that starts where the output does not', () => {
+    expect(mismatch('x\na', ['a'], { end: true })).toBe('a');
+  });
+});
+
+/**
+ * The app the guides are replayed over has the compiler, and so the build says what it
+ * found: a build that could not find one printed a note and went on, which is what a page
+ * saying the build type-checks was never held to (SIG-1029).
+ */
+describe('the build the guides are replayed over', () => {
+  it('should type-check the app', async () => {
+    const dir = tempDir('sigil-guides-typecheck-');
+    prepare(dir, GUIDES[0]!);
+    write(dir, {
+      body: "export const total: number = 'not a number';\n",
+      kind: 'write',
+      path: 'src/broken.ts',
+    });
+    const ran = await run(
+      dir,
+      [join(root, 'packages/cli/src/sigil.ts'), 'build'],
+      environment([], TEST_ENV)
+    );
+    expect(ran.code, ran.output).toBe(1);
+    expect(ran.output).toContain('src/broken.ts');
+    expect(ran.output).toContain('TS2322');
+  }, 120_000);
+});
 
 /**
  * Every named import a guide makes from a workspace package, asked of the built

@@ -259,6 +259,13 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   argv named -- two routes claiming one name, three directories down -- which is
   `sigil check`'s finding arriving through a door nobody expected.
 
+  **A mounted sigil extension is the exception, and is listed without being imported
+  (SIG-1002):** it is whatever happens to be installed, so importing it would bake one
+  machine's installation into the script and let a broken one throw. What is under it is
+  asked of the app at the tab (SIG-1026), under "Completing inside a mounted extension"
+  below. See "A broken or colliding extension never breaks the app" in
+  `packages/sigil/src/extensions/AGENTS.md`.
+
 - **`hidden` falls out, and eager loading makes it _better_ than the catalog's
   answer.** Asked twice and the two are not the same question. Before the import,
   because a `!` name prefix on a declaration, a `hidden` in a routed directory's `commands.json`, or a lifted `hidden` is on the placeholder and there
@@ -2086,10 +2093,10 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   lists, an option's spellings and the values a slot takes, what nobody can type at
   all, and which subcommands a level offers (`offeredChild()`, lifted out of the
   spec's walk with its three refusals unchanged). The two callers differ only in the
-  walk: `completionSpec()` imports every module because it runs once at install time,
-  and the REPL's `command-line.ts` imports only the commands a line names. Moved
-  rather than copied, and `spec.ts` re-exports what it exported before, so every test
-  of shell completion and of the command surface is unchanged and still passes --
+  walk: `completionSpec()` imports every module, except a mounted sigil extension's,
+  because it runs once at install time, and the REPL's `command-line.ts` imports only
+  the commands a line names. Moved rather than copied, and `spec.ts` re-exports what
+  it exported before, so every test of shell completion and of the command surface is unchanged and still passes --
   which is the claim the ticket asked to be held. Nothing in `typed.ts` loads a
   command, so the REPL's facade could import it statically; it does not need to, and
   reaches it with the rest of the walk behind an `await import()`. The REPL's own
@@ -2488,3 +2495,117 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   call, so a slow source is slow every time and the timeout is what bounds it. And
   bash 3.2 filtering a list of 200,000 faster than about four seconds, which is
   recorded with its measurements above rather than worked on.
+
+### Completing inside a mounted extension: the app is asked at every level (SIG-1026)
+
+SIG-1002 made a mounted sigil extension a leaf in the script: listed by name and
+description, nothing under it. Completing inside one is the same thing a `complete`
+source already does -- the script runs `app completion --live=<the line>` at the tab --
+with the question widened from "what does this source say" to "what could be typed here".
+
+- **The script asks for every level under the extension, not only the first.** The
+  question was whether to ask for the extension's own commands and bake nothing deeper.
+  Once the script has to run the app for the first level it holds nothing of the
+  extension at the second either, and a script that answered the first level and went
+  quiet below it would offer the _host's_ options and files inside a command that does not
+  take them. So the rule is one sentence: at a path that is a mounted sigil extension, and
+  in any word after it, the app answers. `spec.ts` marks that entry `extension: true`
+  (absent everywhere else, so the spec of an app with no extension is what it was), and
+  `asksApp()` is true for it, which is what makes the script carry the query function.
+  The script's own walk is unchanged and is enough: it reaches the extension's path, finds
+  no subcommand under it to resolve a later word against, and so stays at that path for
+  every word that follows -- which is the question it asks, "is the path an extension".
+
+- **The name and description stay in the script.** The alternative the ticket named was
+  leaving a mounted extension out of the printed script and offering it at the tab, which
+  would also remove the need to print the script again after an install. Refused, because it
+  makes **every tab at the root** of an app with a mounted extension cost a process, for every
+  user of that app, to save one `completion` run after an install. The cost of the choice is
+  the one SIG-1002 recorded: installing or removing an extension changes what the root lists,
+  so the script is printed again. What is _inside_ an extension is never in the script, so
+  adding a command to one, or upgrading it, does not need that.
+
+- **The app's answer is `everything()` in `command-line.ts`, through the same protocol.**
+  `values()` answers when the line's chain passes through a command whose
+  `[Internal].extension.kind` is `'sigil'`, whether or not its slot has a source: the
+  marker, then one value per line with a tab and a description where there is one, so
+  nothing in the scripts' parsing of an answer changed. What it offers is what the baked-in
+  script offers at the same slot, unfiltered, which is the script's to do: a dashed word
+  gets every option's every spelling (the chain's, so the host's global options too), the
+  word after a valued option gets that option's values, a source's included and narrowed to
+  `choices` as everywhere else, and any other word gets the subcommands' listed tokens and
+  the positional's values. It reads the line with the REPL's own walk, `read()`, so the
+  extension is loaded by the walk argv parsing already uses -- `loadCommand()`, in the
+  query's process -- and a command the line does not name is never imported.
+
+- **A failure completes nothing and prints nothing, and that is files.** An extension that
+  cannot be loaded is `broken` to the walk, is not in the chain, and has no answer: the
+  query exits `1`, which for every other slot means "offer what you carry". Here there is
+  nothing carried that is right -- what the script holds under that path is the host's own
+  options -- so the script does not fall back. In bash that is an empty `COMPREPLY`, which
+  `-o default` turns into files (bash 3.2 has no `compopt` to say otherwise, the same limit
+  SIG-783 measured); in zsh it is `_files`, so the two agree. The cause is logged under
+  `DEBUG=sigil:repl`, where the REPL logs the same load, and stderr is `/dev/null` as always.
+  The three-second watchdog bounds a slow load and a program that is not on `PATH` is a
+  failure like any other.
+
+- **A node or an executable extension offers nothing below its name.** It has no schema the
+  host can read, so there is nothing to ask the app _for_: it is a leaf in the spec, not
+  marked, and the script treats it as it treats any command that claims the rest of argv --
+  a passthrough, which has no options of its own to offer, so files. Not asking is deliberate and is not a
+  limitation of the mechanism: the question the app would answer is about a command tree.
+
+- **The prefix of `--opt=value` is the script's.** The app answers a value slot with the
+  values alone, as it does for a `complete` source, so bash passes `--opt=` as the prefix
+  `_add` puts back and filters against the whole word, and zsh runs `compset -p` first so
+  that `_describe` matches the value. Unlike a source's slot the script does not know that
+  the option takes a value, so a `--flag=` on a flag is asked, and `everything()` answers
+  nothing when the word holds an `=` and the slot is an option's spelling, which is files. Two
+  rarer shapes are left: an opened quote (`"--target=<TAB>`), which the app reads as a positional
+  while the script strips the quote and keeps the prefix, and a pending valued option followed by
+  an `--x=` word.
+
+- **A subcommand is listed by what its placeholder knows.** `everything()` lists the
+  leaf's children through `offeredChild()` without settling them, as the REPL's popup does:
+  a child declared by a path whose module hides itself is offered, and has no description,
+  until a line names it. The baked-in script imports every module and so does better, but
+  that would import the whole extension at every tab. Inline and `!`-prefixed hiding are
+  honored.
+
+- **What it costs.** A process per tab at and below an extension, and the extension's
+  module is imported in it, which is the same top-level code a run of the extension would
+  run. That is the one cost this mechanism has always had, and it lands only on the paths
+  the script knows are extensions. A script for an app with no mounted sigil extension is
+  the script it was, byte for byte; one with a `complete` source and no extension differs only in
+  comments and in zsh's `_describe` taking its tag as an argument.
+
+- **Hidden is honored by the line the walk is in.** A hidden command is not listed, and a
+  line that names one anyway -- `deploy secret <TAB>` -- is answered with nothing, as is a
+  hidden option's value, whose source is not run (`values()` asks before it calls one): the baked-in script never walks under a
+  hidden command either.
+
+- **Limits shared with the REPL's walk, which `everything()` reads through.** Review found
+  these and each is the REPL's own reading of a line, so they are left and recorded rather
+  than fixed in a ticket about the script: only the innermost command's default is followed;
+  a value taken by an undeclared option counts as a positional; `--out -- <TAB>`, where a
+  valued option precedes the terminator, is read as the option's value; a dashed prefix after
+  a pending valued option (`--target --f<TAB>`) is read as that option's value; a
+  `subcommandLoaded` hook that returns a copy loses the extension marker, so the answer is
+  `undefined`, and so does a failing nested extension under a loaded one (an empty answer,
+  which is files either way). In bash 3.2 the line is rejoined by `_join` and sent whole, so
+  text to the right of the cursor reaches the app, and a zsh word that is quoted or escaped
+  (`"deploy" <TAB>`) is compared raw by the script's walk, as it is for every command. The
+  generated file does not parse under zsh's `sh_glob`, because of the query function that
+  every live script carries. Follow-ups, none specific to extensions.
+
+- **Not done.** Offering a mounted extension at the tab only, which is the alternative
+  above; asking the app for a node or executable extension, which has no schema; and
+  `commandSurface()`, which leaves every mounted extension out by default because a surface is
+  a snapshot that has to be the same on every machine (`{ extensions: true }` takes them in).
+
+Pinned by `test/extensions/completion.test.ts` for the spec, the script text and the app's
+answer at every level, and by `packages/cli/test/completion-live.test.ts` for both shells
+over a spawned app with three extensions mounted -- a sigil app, one that cannot be loaded,
+and a node program. Sabotaged by taking out the app's extension branch (four of the
+in-process cases and the shells' cases fail), the bash call site (four fail), and zsh's
+`compset` (the `--target=b` case fails).

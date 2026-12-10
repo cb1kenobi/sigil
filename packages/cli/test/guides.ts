@@ -38,6 +38,14 @@ const require = createRequire(import.meta.url);
 const vitest = dirname(require.resolve('vitest/package.json'));
 
 /**
+ * The compiler and the Node typings, as this package resolves them: what the scaffold names
+ * in its `devDependencies` beside vitest, and what `sigil build` type-checks with when it
+ * can find them (SIG-1029).
+ */
+const typescript = dirname(require.resolve('typescript/package.json'));
+const nodeTypes = dirname(require.resolve('@types/node/package.json'));
+
+/**
  * What a `$ npm test` step adds to `environment()`: no colour.
  *
  * vitest colours its summary whenever tinyrainbow says so, which is on unless
@@ -50,8 +58,20 @@ const vitest = dirname(require.resolve('vitest/package.json'));
 export const TEST_ENV: Readonly<Record<string, string>> = { NO_COLOR: '1' };
 
 export interface Guide {
+  /**
+   * The keys of `package.json` the guide's `$ npm run check` step runs without: a page
+   * that shows what `sigil check` says about a manifest that has lost a key is showing
+   * the app as it would be then, and the app `sigil new` writes has every one.
+   */
+  readonly checkWithout?: readonly string[];
   /** The markdown file, under `packages/sigil/docs/`. */
   readonly file: string;
+  /**
+   * The `$` lines the page shows as an illustration, which no replay can make true: the
+   * output names a path on the reader's machine, say. Named here so that a guide that
+   * grows one has to say it is not a claim.
+   */
+  readonly illustrations?: readonly string[];
   /**
    * The app `sigil new` would have written before the guide's first block. The
    * name is the bin the transcripts call.
@@ -63,7 +83,14 @@ export const GUIDES: readonly Guide[] = [
   { file: 'getting-started.md', scaffold: 'my-cli' },
   { file: 'testing.md', scaffold: 'my-cli' },
   { file: 'telemetry.md', scaffold: 'my-cli' },
-  { file: 'extensions.md', scaffold: 'my-cli' },
+  {
+    checkWithout: ['description'],
+    file: 'extensions.md',
+    // its output names `/home/you/my-cli/extensions/stub`, the path on the reader's machine,
+    // and the app it describes is one the page shows and does not build
+    illustrations: ['node dist/my-cli.mjs stub hi'],
+    scaffold: 'my-cli',
+  },
 ];
 
 export interface Block {
@@ -89,6 +116,28 @@ export type Step =
   | { readonly kind: 'write'; readonly body: string; readonly path: string }
   | {
       readonly argv: readonly string[];
+      /** The transcript's lines, with each `...` kept: `mismatch()` reads what it says. */
+      readonly expected: readonly string[];
+      readonly kind: 'build';
+      readonly typed: string;
+    }
+  | {
+      readonly argv: readonly string[];
+      readonly env: Readonly<Record<string, string>>;
+      /** What the built bundle prints, whole: `node dist/<bin>.mjs --help`. */
+      readonly expected: string;
+      readonly kind: 'bin';
+      readonly typed: string;
+    }
+  | {
+      readonly argv: readonly string[];
+      /** What `sigil check` prints, whole, over the app as `Guide.checkWithout` leaves it. */
+      readonly expected: string;
+      readonly kind: 'check';
+      readonly typed: string;
+    }
+  | {
+      readonly argv: readonly string[];
       readonly env: Readonly<Record<string, string>>;
       readonly expected: string;
       readonly kind: 'run';
@@ -96,7 +145,7 @@ export type Step =
     }
   | {
       readonly argv: readonly string[];
-      /** The lines the transcript shows, in order, with every `...` taken out. */
+      /** The transcript's lines, with each `...` kept: `mismatch()` reads what it says. */
       readonly expected: readonly string[];
       readonly kind: 'test';
       readonly typed: string;
@@ -146,6 +195,19 @@ export function misplaced(guide: Guide, markdown: string): string[] {
   return found;
 }
 
+/**
+ * The argv that builds a scaffolded app, from the app's directory: what its
+ * `build` script runs, `sigil build`, with node directly and the toolchain
+ * from source, as `pnpm --filter @ttylabs/cli dev` runs it. The app has no
+ * `@ttylabs/cli` installed in it, and does not need one: the build reads the
+ * app off disk and bundles `@ttylabs/sigil` from the copy `prepare()` put under
+ * its `node_modules`.
+ */
+const BUILD: readonly string[] = [join(root, 'packages/cli/src/sigil.ts'), 'build'];
+
+/** The argv that checks one, which is what its `check` script runs: `sigil check`. */
+const CHECK: readonly string[] = [join(root, 'packages/cli/src/sigil.ts'), 'check'];
+
 /** A leading `NAME=value` on a transcript line. */
 const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
 
@@ -156,6 +218,22 @@ const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
  *   path, replacing whatever an earlier block wrote there;
  * - a `console` block is a transcript, and every `$` line in it that calls the
  *   app's bin is a run, with the lines under it as the output it must print;
+ * - a `$ npm run build` line is the app's build, run over every file written so
+ *   far, with the toolchain from source -- what the app's `build` script runs,
+ *   `sigil build`. Its output opens with a table of every file written and its
+ *   size, which changes with every edit to the runtime, so the transcript elides
+ *   it with `...` and what it does show has to appear in the output, in order:
+ *   the summary line, which is what says how many commands were built and which
+ *   files were written. A step of its own rather than a run, for the reason a
+ *   test run is: the output is not fixed, so there is nothing to capture;
+ * - a `$ npm run check` line is `sigil check` over the app, with what
+ *   `Guide.checkWithout` names left out of its manifest. Its output is fixed, so it
+ *   is compared whole -- and it is not a `run`, because it is not the app's bin and
+ *   there is no colour of its on the site to capture;
+ * - a `$ node dist/<bin>.mjs` line is the bundle the build wrote, run over the app as
+ *   the build left it, and its output is compared whole like a run's. A step of its
+ *   own because the website's capture runs a `run` with no build behind it, and a
+ *   page's `$ node dist/…` is the one place a reader sees what the build changed;
  * - a `$ npm test` line is the app's test suite, run over every file written
  *   so far. A vitest summary carries a start time and a duration, so the
  *   transcript elides with `...` and what it does show has to appear in the
@@ -164,8 +242,8 @@ const ASSIGN = /^([A-Z_][A-Z0-9_]*)=(\S*)$/;
  *
  * @param guide - The guide.
  * @param markdown - Its text.
- * @returns The writes, the runs and the test runs, in document order, and the
- *   `$` lines that were not runnable here.
+ * @returns The writes, the runs, the builds, the checks and the test runs, in document
+ *   order, and the `$` lines that were not runnable here.
  */
 export function steps(guide: Guide, markdown: string): { skipped: string[]; steps: Step[] } {
   const out: Step[] = [];
@@ -210,11 +288,39 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
         env[name!] = value!;
       }
 
+      if (guide.illustrations?.includes(typed)) {
+        skipped.push(typed);
+        continue;
+      }
+
       if (Object.keys(env).length === 0 && words.join(' ') === 'npm test') {
         out.push({
           argv: OWN_SUITE,
-          expected: rest.filter((line) => line !== '...'),
+          expected: rest,
           kind: 'test',
+          typed,
+        });
+        continue;
+      }
+      if (Object.keys(env).length === 0 && words.join(' ') === 'npm run build') {
+        out.push({
+          argv: BUILD,
+          expected: rest,
+          kind: 'build',
+          typed,
+        });
+        continue;
+      }
+      if (Object.keys(env).length === 0 && words.join(' ') === 'npm run check') {
+        out.push({ argv: CHECK, expected: rest.join('\n'), kind: 'check', typed });
+        continue;
+      }
+      if (words[0] === 'node' && words[1] === `dist/${guide.scaffold}.mjs`) {
+        out.push({
+          argv: [words[1], ...words.slice(2)],
+          env,
+          expected: rest.join('\n'),
+          kind: 'bin',
           typed,
         });
         continue;
@@ -239,7 +345,8 @@ export function steps(guide: Guide, markdown: string): { skipped: string[]; step
  * The environment a transcript is run in.
  *
  * Fixed rather than inherited for everything that changes what an app prints:
- * the width help wraps at, colour, sigil's own debug log, and every variable a
+ * the width help wraps at, colour, sigil's own debug log, where a module is
+ * resolved from, and every variable a
  * transcript in the guide sets -- so a `DEPLOY_RETRIES` left in somebody's shell
  * cannot change the answer to a line that does not set it. A caller that wants
  * colour adds `FORCE_COLOR` after this, which is what the capture script does.
@@ -254,18 +361,26 @@ export function environment(
   own: Readonly<Record<string, string>>
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const name of ['DEBUG', 'FORCE_COLOR', 'NO_COLOR', 'SIGIL_LOCALE']) {
-    delete env[name];
-  }
+  // NODE_PATH is the one that decides what `sigil build` can resolve from a temporary app:
+  // pnpm's shims set it to its private hoist directory, so whether the build finds
+  // `typescript` would be the machine's answer rather than the guide's. What it can resolve
+  // is what `prepare()` linked into the app, which is the same on every machine
+  const fixed = new Set(['DEBUG', 'FORCE_COLOR', 'NODE_PATH', 'NO_COLOR', 'SIGIL_LOCALE']);
   for (const name of Object.keys(env)) {
-    if (name.toUpperCase().startsWith('VITEST')) {
+    // by upper-cased name, because the copy above is a plain object and Windows keeps a
+    // variable's spelling as whoever set it wrote it: `Node_Path` is `NODE_PATH` there
+    if (fixed.has(name.toUpperCase()) || name.toUpperCase().startsWith('VITEST')) {
       delete env[name];
     }
   }
   for (const step of all) {
-    if (step.kind === 'run') {
-      for (const name of Object.keys(step.env)) {
-        delete env[name];
+    if (step.kind === 'run' || step.kind === 'bin') {
+      const named = new Set(Object.keys(step.env).map((name) => name.toUpperCase()));
+      for (const name of Object.keys(env)) {
+        // by upper-cased name, as above: Windows spells a variable as whoever set it did
+        if (named.has(name.toUpperCase())) {
+          delete env[name];
+        }
       }
     }
   }
@@ -336,6 +451,105 @@ export function prepare(dir: string, guide: Guide): void {
   // which Windows makes without the privilege a symlink needs and every other
   // platform reads as an ordinary directory link
   symlinkSync(vitest, join(dir, 'node_modules', 'vitest'), 'junction');
+  // and the compiler and the Node typings the scaffold names beside it, so that the build
+  // type-checks the guide's code as the page says it does, instead of noting that it did
+  // not. Linked from the workspace, which is no network: what `npm install` would fetch,
+  // at the version this repository already holds
+  symlinkSync(typescript, join(dir, 'node_modules', 'typescript'), 'junction');
+  mkdirSync(join(dir, 'node_modules', '@types'), { recursive: true });
+  symlinkSync(nodeTypes, join(dir, 'node_modules', '@types', 'node'), 'junction');
+}
+
+/**
+ * Runs `work` with the app's manifest as it is without some keys, and puts it back.
+ *
+ * @param dir - The app.
+ * @param keys - What to take out of `package.json`.
+ * @param work - What to run in between.
+ * @returns Whatever `work` returned.
+ */
+export async function withoutManifestKeys<T>(
+  dir: string,
+  keys: readonly string[],
+  work: () => Promise<T>
+): Promise<T> {
+  const path = join(dir, 'package.json');
+  const original = readFileSync(path, 'utf-8');
+  const manifest = JSON.parse(original) as Record<string, unknown>;
+  for (const key of keys) {
+    delete manifest[key];
+  }
+  try {
+    writeFileSync(path, JSON.stringify(manifest, null, 2));
+    return await work();
+  } finally {
+    writeFileSync(path, original);
+  }
+}
+
+/**
+ * Whether an output is what a transcript shows, and if not, which of its lines is not.
+ *
+ * What a transcript leaves out it says with a `...` line, and only there. So the lines
+ * between two `...` are a block that has to appear in the output as it is -- whole
+ * lines, in order, one after the other -- and the blocks have to appear in the order
+ * the page shows them. A transcript that does not open with `...` starts where the
+ * output does, and one that does not end with it ends where the output does when
+ * `end` is set: a build's summary is its last line, so a note after it is a thing the
+ * page does not show, and a line that moved is a line that is not where it says.
+ *
+ * `end` is off for a test run, whose summary is followed by a start time and a
+ * duration that the page leaves out without a `...`: they are in the last lines of
+ * the run and in no other.
+ *
+ * @param output - What the program printed.
+ * @param shown - The transcript's lines under the `$` line, `...` kept.
+ * @param options - `end`: whether the output ends where the transcript does.
+ * @returns `undefined` when it is, and otherwise the first line of the block it could not
+ *   place -- or a note, for a transcript that shows nothing, which no output can match.
+ */
+export function mismatch(
+  output: string,
+  shown: readonly string[],
+  options: { readonly end: boolean }
+): string | undefined {
+  const lines = output.split('\n');
+  const parts: string[][] = [[]];
+  for (const line of shown) {
+    if (line === '...') {
+      parts.push([]);
+    } else {
+      parts.at(-1)!.push(line);
+    }
+  }
+  const opens = shown[0] === '...';
+  const closes = shown.at(-1) === '...';
+  const found = parts.filter((part) => part.length > 0);
+  if (found.every((part) => part.every((line) => line.trim() === ''))) {
+    return '(a transcript that shows no line)';
+  }
+
+  let cursor = 0;
+  for (const [number, part] of found.entries()) {
+    const first = number === 0 && !opens;
+    const last = number === found.length - 1 && options.end && !closes;
+    let at = -1;
+    for (let index = cursor; index + part.length <= lines.length; index++) {
+      if (
+        (!first || index === 0) &&
+        (!last || index + part.length === lines.length) &&
+        part.every((line, offset) => lines[index + offset] === line)
+      ) {
+        at = index;
+        break;
+      }
+    }
+    if (at < 0) {
+      return part[0];
+    }
+    cursor = at + part.length;
+  }
+  return undefined;
 }
 
 /**
