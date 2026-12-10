@@ -826,6 +826,13 @@ travel: `version`, `settings`, `completion`, `schema`, `quiet`, `locales` and th
 `hidden` and `default`, which would let it rename itself or take over the host.
 Its `formats` apply to it and its subcommands only.
 
+Its strings are translated by its **own** `locales`, picked by the host's locale. The
+host calls the function a module exports with `{ copy, locale }`; `sigil build` writes the
+call that loads the catalog, and a module you write makes it with
+`loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`. The host's catalog
+never translates the extension, nor the extension's the host, where the extension carries
+its own runtime.
+
 A `node` or `executable` extension is a command that
 [claims the rest of argv](#a-command-that-claims-the-rest-of-argv): it gets
 every token after its name untouched, owns the terminal (`stdio` is inherited),
@@ -3543,7 +3550,7 @@ locale(); // 'de', or undefined for English
 ```
 
 See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
-`normalizeLocale()`, `localeChain()` and `templateKey()`, and
+`normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`, and
 `SIGIL_KEYS` from `@ttylabs/sigil/i18n-keys`.
 
 ### `sigil/i18n-keys`
@@ -10489,6 +10496,8 @@ await installExtension('@acme/deploy', { dir }); // from npm, always verified
 await installExtension('@acme/deploy@^1', { dir }); // a version, a tag or a range
 await installExtension('./deploy-1.4.0.tgz', { dir }); // a file, as a path or a file: URL
 await installExtension('https://example.com/deploy.tgz', { dir, integrity: 'sha512-…' });
+await installExtension('github:acme/deploy#v1.4.0', { dir }); // a git repository: GitHub's tarball, no git needed
+await installExtension('git+ssh://git@git.example.com/acme/deploy.git', { dir }); // fetched with git
 await linkExtension('./my-extension', { dir }); // a directory, used where it is
 await uninstallExtension('deploy', { dir });
 
@@ -10507,13 +10516,18 @@ await main({
 package is. A source is tried in this order: a drive letter or UNC path, then a
 path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
-`https://` URL, downloaded and extracted, redirects followed; and anything else
+`https://` URL, downloaded and extracted, redirects followed; a git repository
+(`github:owner/repo`, a bare `owner/repo`, `git+https://`, `git+ssh://`, `git://`,
+`git@host:owner/repo.git`, each with an optional `#ref`); and anything else
 is an npm package name with an optional `@version`, tag or range, which may
 begin `npm:`. A bare `foo` is an npm name and never a relative directory --
-`./foo` is how one is named. Plain `http://`, git sources and an alias
+`./foo` is how one is named, and a bare `owner/repo` is GitHub, so a
+directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused. An npm name is looked up in `registry` when
 given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
+
+**From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is

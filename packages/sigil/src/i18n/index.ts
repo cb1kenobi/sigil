@@ -103,6 +103,27 @@ let rules: Intl.PluralRules | undefined;
 let generations = 0;
 
 /**
+ * What the app last asked for, as a question rather than an answer -- so that an
+ * extension mounted later can be told the host's locale (SIG-1009).
+ *
+ * A function and not a tag because the answer is only worth working out when an
+ * extension is mounted: `loadCatalog()` skips resolving a locale for an app with
+ * no catalogs, which is most of them, and an app that mounts an extension and
+ * ships none of its own still has a locale to hand it. `Intl` is not asked until
+ * somebody wants the answer.
+ */
+let asked: (() => string | undefined) | undefined;
+
+/**
+ * This copy of the module, as something another copy can be told apart from.
+ *
+ * Two copies of the runtime are two modules and so two symbols, and one copy is
+ * one: it is how an extension finds out that the host it was mounted into is not
+ * a separate runtime -- see {@link loadMountedCatalog}.
+ */
+const copy: unique symbol = Symbol('sigil.i18n.copy');
+
+/**
  * `{{`, `}}` and a numbered slot, in one pass.
  *
  * One regex rather than three passes, so that `{{0}}` cannot be unescaped into
@@ -922,6 +943,10 @@ export async function loadCatalog(
   fallback?: string
 ): Promise<void> {
   registered = locales;
+  // the variables as they are now: the catalog below is chosen from these, and an
+  // extension mounted after a hook has changed the environment must be told the same locale
+  const { SIGIL_LOCALE, LC_ALL, LC_MESSAGES, LANG } = env;
+  asked = () => resolveLocale({ SIGIL_LOCALE, LC_ALL, LC_MESSAGES, LANG }, explicit, fallback);
 
   // an app with no catalogs has nothing to resolve a locale *for*, which is
   // most apps -- so the common path never asks `Intl.getCanonicalLocales()`
@@ -959,10 +984,10 @@ export async function loadCatalog(
  * @returns A function that puts the state taken now back.
  */
 export function saveLocale(): () => void {
-  const was = { active, current, registered };
+  const was = { active, asked, current, registered };
 
   return (): void => {
-    ({ active, current, registered } = was);
+    ({ active, asked, current, registered } = was);
     rules = undefined;
     generations++;
   };
@@ -1021,7 +1046,90 @@ export function inEnglish<T>(fn: () => T): T {
  * @param tag - A locale tag, in any spelling, or nothing for English.
  */
 export async function setLocale(tag: string | undefined): Promise<void> {
-  await use(normalizeLocale(tag));
+  const normal = normalizeLocale(tag);
+
+  asked = () => normal;
+  await use(normal);
+}
+
+/**
+ * What a host hands the module of an extension it mounts, so that the extension's
+ * own copy of the runtime can pick its own catalog by the host's locale.
+ *
+ * Plain data, which is the one thing that crosses between two copies of this
+ * module: a function the extension exports is called with it, and nothing is put
+ * anywhere both copies have to agree on.
+ */
+export interface MountContext {
+  /** The runtime of the host. Equal to the extension's own only where they share one. */
+  readonly copy: symbol;
+  /** The locale the host was asked for, or nothing for English. */
+  readonly locale?: string | undefined;
+}
+
+/**
+ * The context the host passes to the function an extension's module exports.
+ *
+ * `locale` is the tag the host **asked for** and not the one its own catalog was
+ * found under: `LANG=de_AT` served by a host's `de` is still `de-AT`, so an
+ * extension that ships `de-AT` is reached. Asked of the app's last `main()` or
+ * `setLocale()`, so a host with no `locales` of its own still has one to hand
+ * on, and nothing when neither ran -- a library that called `parse()` directly
+ * has no locale, which is the rule it already follows for its own messages.
+ *
+ * Exported for the mount and not for apps.
+ *
+ * @internal
+ * @returns The context.
+ */
+export function mountContext(): MountContext {
+  return { copy, locale: asked?.() };
+}
+
+/**
+ * Puts the catalog of a mounted extension into effect, in the extension's own copy
+ * of the runtime, by the locale its host asked for (SIG-1009).
+ *
+ * An extension is built against a copy of the runtime of its own, so its `__`
+ * reads this module's state and not the host's, and the host cannot reach it. What
+ * reaches it is the call the host makes: it calls the function the extension's
+ * module exports with a {@link MountContext}, and this is what that function does
+ * with it. `sigil build` writes the call into the module it generates; a
+ * hand-written extension makes it itself.
+ *
+ * Nothing is done for a call with no context -- a host from before this existed, or
+ * the extension run as the program it also is, whose own `main()` loads its catalog
+ * -- or where the host is this very copy. That last is a runtime the two share,
+ * where the module state is one and loading the extension's catalog would take the
+ * host's out of effect; the shared runtime keeps the host's, and the extension's
+ * strings are translated only by what the host's catalog holds. An extension that
+ * declares no `locales` puts English in effect in its own copy, so that what an
+ * earlier extension sharing the copy loaded does not translate it.
+ *
+ * The host's catalog never translates the extension's sentences and the
+ * extension's never translates the host's, because each reads only its own copy --
+ * which is true of a runtime the extension carries, and not of one it shares.
+ *
+ * @param context - What the function was called with.
+ * @param locales - The extension's `locales`.
+ */
+export async function loadMountedCatalog(
+  context: unknown,
+  locales: Locales | undefined
+): Promise<void> {
+  if (typeof context !== 'object' || context === null) {
+    return;
+  }
+
+  const { copy: host, locale: tag } = context as Partial<MountContext>;
+
+  if (typeof host !== 'symbol' || host === copy) {
+    return;
+  }
+
+  // the host's own resolution, with no environment of the extension's: the host has
+  // already read it, and a second reading could disagree with the first
+  await loadCatalog(locales, {}, typeof tag === 'string' ? tag : undefined);
 }
 
 /**

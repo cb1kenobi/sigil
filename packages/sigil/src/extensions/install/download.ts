@@ -65,6 +65,26 @@ export function redactUrl(url: string): string {
   return `${end === -1 ? text : text.slice(0, end)}${tail.startsWith('?') ? '?…' : ''}${tail.includes('#') ? '#…' : ''}`;
 }
 
+/** The most of an archive that is accepted, as it comes over the wire or out of `git archive`. */
+export const DOWNLOAD_MAX: number = 128 * 1024 * 1024;
+
+/**
+ * A git address as it may be printed or recorded.
+ *
+ * What {@link redactUrl} does, except that the user of an `ssh://` address is
+ * kept when it has no password: `git@` is how every host is reached, not a
+ * secret, and `…@` over it would hide the one thing that says which. A password
+ * is still `…@`, and so is anything else with a scheme and an `@`.
+ *
+ * @param url - A git address, or text that may be one.
+ * @returns The address with what may carry a secret taken out.
+ */
+export function redactGitUrl(url: string): string {
+  const ssh = /^((?:git\+)?ssh:\/\/)([^/\\?#:@]+@)([^@]*)$/i.exec(strip(url));
+
+  return ssh ? `${ssh[1]}${ssh[2]}${redactUrl(ssh[3]!)}` : redactUrl(url);
+}
+
 /** What the WHATWG parser removes before it reads anything: tab, LF and CR anywhere, and controls and spaces at either end. */
 function strip(url: string): string {
   return url.replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, '').replace(/[\t\n\r]/g, '');

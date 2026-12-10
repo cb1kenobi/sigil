@@ -15,6 +15,7 @@ import type { ExtensionRecord, ExtensionSource } from '../record.js';
 import { installDependencies } from './dependencies.js';
 import {
   digestOf,
+  DOWNLOAD_MAX,
   formatIntegrity,
   matches,
   parseIntegrity,
@@ -24,6 +25,7 @@ import {
   type Integrity,
 } from './download.js';
 import { extractTo } from './extract.js';
+import { fetchGit, fetchGitHub, UNBUILT } from './git.js';
 import { withMountLock } from './lock.js';
 import { resolvePackage, unreachable } from './npm.js';
 import { kindOf, readManifest, type Manifest } from './package.js';
@@ -59,9 +61,6 @@ import { join, relative, resolve } from 'node:path';
 /** How long a tarball has to arrive. Long, because the alternative to waiting is failing an install that was going to work. */
 const DOWNLOAD_TIMEOUT = 120_000;
 
-/** The most of a tarball that is accepted, as it comes over the wire. */
-const DOWNLOAD_MAX = 128 * 1024 * 1024;
-
 /** The `version` a link records when its package has none, so the field is always one. */
 const UNKNOWN = 'unknown';
 
@@ -71,6 +70,8 @@ const UNKNOWN = 'unknown';
  * What `source` is decides what happens, in the order `parseSource()` reads it:
  * a directory is **linked** in place and a file is extracted as a tarball; an
  * https URL is downloaded and extracted, verified when `integrity` is given;
+ * a git repository (`github:owner/repo`, `git+https://`, `git+ssh://`, `owner/repo`)
+ * is fetched at one commit and extracted, and the commit is its version;
  * anything else is an npm package name, resolved against the registry and
  * **always** verified against what the registry says it hashes to.
  *
@@ -124,6 +125,25 @@ export async function installExtension(
       // recorded as it is printed: what fetched it is not kept
       { type: 'url', url: redactUrl(parsed.url) },
       { given, options: { ...options, dir } }
+    );
+  }
+
+  if (parsed.kind === 'github' || parsed.kind === 'git') {
+    // a digest of an archive git or GitHub built says nothing about the commit,
+    // and the same commit is not the same bytes twice: the pin is a full hash
+    if (given) {
+      throw new CLIError(
+        '--integrity checks a download, and a git source is pinned by its commit instead: write the full commit hash after a #, as github:user/repo#<hash>.'
+      );
+    }
+
+    const fetched =
+      parsed.kind === 'github' ? await fetchGitHub(parsed) : await fetchGit(parsed, dir);
+
+    return fromTarball(
+      fetched.bytes,
+      { type: 'git', url: parsed.shown, ...(parsed.ref === undefined ? {} : { ref: parsed.ref }) },
+      { given: undefined, options: { ...options, dir }, version: fetched.commit }
     );
   }
 
@@ -280,6 +300,8 @@ interface Context {
   /** What the bytes have to hash to, when something said. */
   readonly given: Integrity | undefined;
   readonly options: InstallOptions & { readonly dir: string };
+  /** The version the record keeps, when it is not the package's own: a git source's commit. */
+  readonly version?: string;
 }
 
 /**
@@ -294,7 +316,7 @@ interface Context {
 async function fromTarball(
   bytes: Buffer,
   origin: Origin,
-  { given, options }: Context
+  { given, options, version: pinned }: Context
 ): Promise<InstalledExtension> {
   const { dir } = options;
 
@@ -316,21 +338,28 @@ async function fromTarball(
 
     // the staging directory is an implementation detail and a refusal about
     // the package is not the place to name it
-    const inArchive = <T>(read: () => T): T => {
+    const inArchive = <T>(read: () => T, hint = ''): T => {
       try {
         return read();
       } catch (error) {
-        throw hideStaging(error, staging);
+        const hidden = hideStaging(error, staging);
+
+        if (hidden instanceof CLIError) {
+          hidden.message += hint;
+        }
+
+        throw hidden;
       }
     };
 
     const manifest = inArchive(() => readManifest(staging));
-    const kind = inArchive(() => kindOf(staging));
+    // a repository that needs a build step has not got the file this finds missing
+    const kind = inArchive(() => kindOf(staging), origin.type === 'git' ? UNBUILT : '');
 
     // what is refused about the name comes before what takes minutes
     const name = packageName(manifest, options.name);
     const mount = assertMount(options.name ?? unscoped(name));
-    const version = versionOf(manifest, bytes);
+    const version = pinned ?? versionOf(manifest, bytes);
 
     const record: ExtensionRecord = {
       ...describe(manifest),
@@ -419,6 +448,7 @@ function realpathOrSelf(path: string): string {
 type Origin =
   | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
   | { readonly path: string; readonly type: 'file' }
+  | { readonly ref?: string; readonly type: 'git'; readonly url: string }
   | { readonly type: 'url'; readonly url: string };
 
 /** The source a record keeps: the origin, and the digest the bytes were held to when one was. */
