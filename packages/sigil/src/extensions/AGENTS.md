@@ -771,8 +771,11 @@ build in three, and none of the decisions is the obvious one.
 - **Not bundled: `--bin`, which does not generate the entry.** An app that brings its own
   executable calls `main()` itself with the schema it exports, so there is no `compose()`
   to write the table in. `sigil build --bin` therefore does not settle its entries, and
-  warns as it did before; `sigil check` has no `--bin` and cannot know, so it reports an
-  app as it would be built without one.
+  warns as it did before. `sigil check --bin <file>` is the same view (SIG-1043): it passes
+  `ownBin` to the same `inspect()` and asks the same `assertBuildable()`, which moved to
+  `commands/_inspect.ts` for the purpose, so a check says what the build will with the flag.
+  Without it, a check reports an app as it would be built without one. The file is not read
+  by a check; only whether there is one.
 - **Pinned by** `test/extension-bundled.test.ts` in `packages/cli`, which builds an
   extension and a host, **deletes the extension's directory**, and runs the built app, and
   with Bun installed, or Node 25.5 or later, packages the host for this machine with each
@@ -785,8 +788,19 @@ build in three, and none of the decisions is the obvious one.
   `bundle()` (the `Map` case), `real()` out of the id (the two-spellings case), the
   `bundled:<id>` guard out of `mountExtension()` (the nested-bundle case), `ownBin` out of
   `inspect()` (the `--bin` case, which plans nothing under it), and `isFullyQualified()` back to
-  `isAbsolute()` in `resolution()`, which takes the platform for that reason (`baseDirIn()` does
-  not, and its Windows wiring is checked by reading only).
+  `isAbsolute()` in `resolution()`, which takes the platform for that reason, and so does
+  `baseDirIn()` now (SIG-1043: `extensionsIn()` and `commandExtensionsIn()` take `windows`, and
+  `test/build/schema-extensions-basedir.test.ts` asks both answers on every OS).
+- **A module the bundler imports from another drive or a UNC share is a `file:` URL (SIG-1043).**
+  `moduleSpecifier()` wrote `D:/ext/index.js` when `relative()` came back absolute, which is a URL
+  with the scheme `d:` to Node's loader and a thing nobody had checked a bundler reads. It writes
+  `file:///D:/ext/index.js`, or `file://host/share/ext/index.js`, through `pathToFileURL()` with
+  `windows` set from the path functions it was given, which are a parameter so that the Windows
+  answers are tested on every OS with `path.win32` (the cases are in
+  `test/build/bundled-extensions.test.ts`). Unverified, and said so: rolldown resolving a `file:`
+  specifier was measured on POSIX only (it does, to the same chunk as the path), and no Windows
+  job builds an app whose extension is on another drive. A POSIX path never reaches the branch,
+  since `relative()` is always relative there.
 
 ### A command's own `extensions` is read, and bundled, like the schema's (SIG-1033)
 

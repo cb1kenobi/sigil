@@ -186,14 +186,16 @@ export function readSchemaExtensions(app: DiscoveredApp): SchemaExtensions | und
  * @param options - `export`: the export that is the schema, which `findSchema()` answers --
  *   `default`, `schema`, or the name a `main()` call imported it as. Absent, the module is
  *   read as the generated entry reads one: its default export, and its `schema` export where
- *   there is none (`default ?? schema`).
+ *   there is none (`default ?? schema`). `windows`: apply the Windows rule to a literal
+ *   `baseDir` rather than this platform's, which is how a test asks both answers from
+ *   any machine (SIG-1043).
  * @returns What it says. `undefined` when there is no schema literal, or it does not
  *   spell `extensions`; `{ complete: false, entries: [] }` when it does and the value
  *   is not a literal map (`installedExtensions(dir)` on its own, say).
  */
 export function extensionsIn(
   parsed: ParsedModule,
-  options: { readonly export?: string } = {}
+  options: { readonly export?: string; readonly windows?: boolean } = {}
 ): SchemaExtensions | undefined {
   const found = exportedObject(parsed, options.export);
   if (!found) {
@@ -207,7 +209,7 @@ export function extensionsIn(
   }
 
   const lacks = lacksResolver(parsed);
-  const baseDir = baseDirIn(parsed, found.object, lacks);
+  const baseDir = baseDirIn(parsed, found.object, lacks, options.windows);
   return mapIn(parsed, flatten(found.object, sealedResolver(parsed)), lacks, { baseDir });
 }
 
@@ -217,14 +219,15 @@ export function extensionsIn(
  *
  * @param parsed - The command module.
  * @param options - `loaded`: the module is the one a `load` imports, so a relative path is
- *   resolved against the `baseDir` it sets and not the directory it is in.
+ *   resolved against the `baseDir` it sets and not the directory it is in. `windows`: as
+ *   for `extensionsIn()`.
  * @returns One map for each declaration that spells `extensions`, the module's own first
  *   and then the inline commands in the order their module lists them. Empty for a module
  *   whose default export is not a literal, or something else is done to it.
  */
 export function commandExtensionsIn(
   parsed: ParsedModule,
-  options: { readonly loaded?: boolean } = {}
+  options: { readonly loaded?: boolean; readonly windows?: boolean } = {}
 ): SchemaExtensions[] {
   // `calls`: a one-argument call over an object literal is `command({ ... })`, which is how a
   // command module is ordinarily written, and what the `desc` lift reads it as
@@ -237,7 +240,9 @@ export function commandExtensionsIn(
   // a command loaded from a file resolves against the directory the file is in. One a `load`
   // imported has no file to be beside, and is the working directory's unless it says `baseDir`
   const loaded = options.loaded === true;
-  const baseDir = loaded ? baseDirIn(parsed, found.object, lacks) : dirname(parsed.file);
+  const baseDir = loaded
+    ? baseDirIn(parsed, found.object, lacks, options.windows)
+    : dirname(parsed.file);
   return inlineMaps(parsed, found.object, [], lacks, { baseDir, loaded });
 }
 
@@ -424,12 +429,16 @@ export function readCommandExtensions(commands: readonly ResolvedCommand[]): Sch
  * @param parsed - The module.
  * @param schema - The schema's object literal.
  * @param lacks - Whether a name visibly holds no key.
+ * @param windows - Whether to apply the Windows rule to a string literal, which on Windows
+ *   has to carry a drive or be a UNC name; this platform's by default. A test asks both
+ *   answers from any machine (SIG-1043).
  * @returns The directory, or `undefined`.
  */
 function baseDirIn(
   parsed: ParsedModule,
   schema: Parameters<typeof flatten>[0],
-  lacks: ReturnType<typeof lacksResolver>
+  lacks: ReturnType<typeof lacksResolver>,
+  windows?: boolean
 ): string | undefined {
   const field = fieldOf(flatten(schema, sealedResolver(parsed)), 'baseDir', lacks);
   if (field.kind !== 'written') {
@@ -450,7 +459,7 @@ function baseDirIn(
   }
 
   const text = literalString(value);
-  return text !== undefined && isFullyQualified(text) ? text : undefined;
+  return text !== undefined && isFullyQualified(text, windows) ? text : undefined;
 }
 
 /**

@@ -54,6 +54,7 @@ import { readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeSummary } from '../report.ts';
 import {
   appRuns,
+  assertBuildable,
   binName,
   assertCleanable,
   buildOutDir,
@@ -71,11 +72,10 @@ import {
   utilityRules,
   warnEmptyShake,
   warnUnparsed,
-  type Inspection,
 } from './_inspect.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
 import { relative, resolve } from 'node:path';
 
@@ -251,45 +251,6 @@ const build: AnyCommand = command({
 });
 
 export default build;
-
-/**
- * Refuses the combinations that would produce an executable that cannot work.
- *
- * A `--bin` of the app's own is bundled as it stands, so whatever `commands` it
- * declares is what it gets -- and a filesystem router bundled that way reads
- * directories that are not there beside the executable. That is a run-time
- * failure the build can see coming, which makes it a build error: the generated
- * entry exists precisely so the tree can be baked, and an app using both is
- * asking for two answers.
- *
- * @param found - What reading the app turned up.
- * @param bin - The executable the caller named, if any.
- * @throws If the pair cannot produce a working app.
- */
-function assertBuildable(found: Inspection, bin: string | undefined): void {
-  if (!bin) {
-    return;
-  }
-
-  // an executable of the app's own calls `main()` itself, so there is no schema
-  // for a host to mount: the manifest asks for something this cannot make
-  if (wantsExtension(found.app)) {
-    throw new CLIError(
-      'Cannot combine --bin with the "sigil.extension" key in package.json: an executable of your own calls main() itself, so there is no schema for a host to mount. Drop --bin and let the build generate the executable, or drop the key.'
-    );
-  }
-
-  // `kind` is `inline` for a command the schema wrote out and one of the route
-  // kinds for one a directory walk found -- so a walked tree beside a `--bin`
-  // is the router, which cannot survive bundling
-  const walked = found.commands.find((cmd) => cmd.kind !== 'inline');
-  if (walked) {
-    // a walked name is a file's name, and `main()` prints this as it stands
-    throw new CLIError(
-      `Cannot combine --bin with a filesystem command directory: "${escapeControls(walked.name)}" was found by walking, and a built executable has no directories to walk. Write the commands out in the schema, or drop --bin and let the build generate the executable.`
-    );
-  }
-}
 
 /**
  * Writes what the build produced and what each piece costs.

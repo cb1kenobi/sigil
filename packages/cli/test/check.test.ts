@@ -910,6 +910,22 @@ describe('sigil check', () => {
     });
   });
 
+  describe('--bin, which means what it means to sigil build (SIG-1043)', () => {
+    it('should refuse an executable of its own beside a filesystem command directory, as build does', async () => {
+      const { err } = await sigil('check', join(fixtures, 'buildable'), '--bin', 'src/index.ts');
+
+      expect(err).toContain('Cannot combine --bin with a filesystem command directory');
+      expect(process.exitCode).toBe(1);
+    }, 60_000);
+
+    it('should leave an app that is fine without it alone', async () => {
+      const { err } = await sigil('check', join(fixtures, 'buildable'));
+
+      expect(err).not.toContain('Cannot combine');
+      expect(process.exitCode).toBeFalsy();
+    });
+  });
+
   it('should default to the working directory', async () => {
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(join(fixtures, 'app'));
     try {

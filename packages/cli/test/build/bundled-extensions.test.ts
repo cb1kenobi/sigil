@@ -1,10 +1,11 @@
 import { planExtensions, resolution } from '../../src/build/bundled-extensions.ts';
-import { generateBin } from '../../src/build/generate.ts';
+import { generateBin, moduleSpecifier } from '../../src/build/generate.ts';
 import { checkRelativeExtensions } from '../../src/build/schema-extensions.ts';
 import { resolveCommandTree } from '../../src/build/tree.ts';
 import { tempDir } from '../temp.ts';
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -481,6 +482,62 @@ describe('the app it writes', () => {
     ]);
 
     expect(source).toMatch(/"my-ext": \{/u);
+  });
+});
+
+/**
+ * The specifier a bundled extension's module is imported by, from any platform (SIG-1043).
+ *
+ * `relative()` answers with an absolute path where there is no relative one -- another
+ * drive, a UNC share -- and `D:/ext/index.js` is a URL with the scheme `d:` to Node's own
+ * loader, which is not a thing to hand a bundler or a runtime. A `file:` URL names any
+ * module wherever the entry is, and is read back to the same path.
+ */
+describe("a bundled extension's specifier", () => {
+  const from = win32.join(`C:${win32.sep}`, 'app', 'work');
+
+  it('should be relative on the same drive', () => {
+    const module = win32.join(`C:${win32.sep}`, 'ext', 'dist', 'extension.mjs');
+
+    expect(moduleSpecifier(from, module, win32)).toBe('../../ext/dist/extension.mjs');
+  });
+
+  it('should be a file URL for a module on another drive', () => {
+    const module = win32.join(`D:${win32.sep}`, 'ext', 'dist', 'extension.mjs');
+    const written = moduleSpecifier(from, module, win32);
+
+    expect(written).toBe('file:///D:/ext/dist/extension.mjs');
+    expect(fileURLToPath(written, { windows: true })).toBe(module);
+  });
+
+  it('should be a file URL for a module on a UNC share', () => {
+    const module = win32.join(`${win32.sep}${win32.sep}host`, 'share', 'ext', 'extension.mjs');
+    const written = moduleSpecifier(from, module, win32);
+
+    expect(written).toBe('file://host/share/ext/extension.mjs');
+    expect(fileURLToPath(written, { windows: true })).toBe(module);
+  });
+
+  it('should escape what a URL has to, so that a # in a name is a name', () => {
+    const module = win32.join(`D:${win32.sep}`, 'ext #1', 'extension.mjs');
+    const written = moduleSpecifier(from, module, win32);
+
+    expect(written).not.toContain('#');
+    expect(fileURLToPath(written, { windows: true })).toBe(module);
+  });
+
+  it('should be relative on a POSIX platform, where there is always a relative path', () => {
+    const module = posix.join(posix.sep, 'ext', 'dist', 'extension.mjs');
+
+    expect(moduleSpecifier(posix.join(posix.sep, 'app', 'work'), module, posix)).toBe(
+      '../../ext/dist/extension.mjs'
+    );
+  });
+
+  it("should be this platform's own when none is named", () => {
+    expect(moduleSpecifier(resolve('app', 'work'), resolve('ext', 'extension.mjs'))).toBe(
+      '../../ext/extension.mjs'
+    );
   });
 });
 
