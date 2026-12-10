@@ -4395,8 +4395,13 @@ other is refused with numbers.
   value applies after the load, so the build not reading the placeholder's is no claim about
   the app. It says "if the command's own module does not declare it" now, in the one
   `consequence` that the computed, replaced and spread-carried messages share (measured on a
-  built app both ways). The wording is the same for an inline command, which has no module,
-  where the condition is vacuously true. `default` is worded to match and is **not**
+  built app both ways). The wording was the same for an inline command, which has no module,
+  where the condition is vacuously true -- harmless and odd to read, so SIG-1054 split it:
+  a command that **certainly** has no module (no `path` or `load` declared, and no spread or
+  computed key that may carry one -- `hasNoModule()`) is told "the built app will parse
+  everything after its name as the host's own arguments" and "the built app will not run it
+  when argv names no command", with nothing about a module. A command a spread may give a
+  `path` keeps the module wording, since it may have one. `default` is worded to match and is **not**
   conditional, because the ticket's premise did not hold for it: a module whose own export
   says `default: true` is not dispatched when argv names no command, since a command's
   `default` is read when the placeholder is registered, before any load (pinned by

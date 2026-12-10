@@ -1,6 +1,6 @@
 import { openCommandLine } from '../../src/completion/command-line.js';
 import { completionSpec } from '../../src/completion/spec.js';
-import { defaultPassthroughNote, resolveHelp } from '../../src/help/index.js';
+import { defaultPassthroughNote, resolveHelp, usageTakesOptions } from '../../src/help/index.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
@@ -380,6 +380,53 @@ describe('passthrough', () => {
       expect(text).not.toContain('Global options');
       expect(text.match(/still apply/g)).toHaveLength(1);
       expect(text).toContain(defaultPassthroughNote());
+    });
+
+    it("should promise no [options] on a passthrough command's usage line for a help hook's section", async () => {
+      // a hook is the command's own words about itself, so its section is still printed
+      // -- but the markdown page cannot see a hook and prints no `[options]`, and help
+      // printing one was the two disagreeing about the same line (SIG-1054)
+      const hooked = (flag: boolean) =>
+        host({
+          commands: {
+            tool: {
+              desc: 'A different program',
+              hooks: {
+                help: async ({ sections }) => {
+                  await sections.add({
+                    options: { '--device <id>': 'Which device' },
+                    title: 'Tool',
+                  });
+                },
+              },
+              passthrough: flag,
+            },
+          },
+        });
+      const usage = async (flag: boolean) => {
+        const state = await parse({ argv: ['--help', 'tool'], schema: hooked(flag) });
+        return resolveHelp(state, { width: 72 });
+      };
+
+      const claimed = await usage(true);
+      expect(claimed.split('\n')[0]).toBe('Usage: mycli tool');
+      expect(claimed).toContain('--device <id>');
+      // and without the claim the same hook does promise them
+      expect((await usage(false)).split('\n')[0]).toBe('Usage: mycli tool [options]');
+    });
+
+    it('should answer usageTakesOptions() as help and the page both need it', () => {
+      const none = { contributed: false, inherited: false, own: false, passthrough: false };
+
+      expect(usageTakesOptions(none)).toBe(false);
+      expect(usageTakesOptions({ ...none, own: true })).toBe(true);
+      expect(usageTakesOptions({ ...none, inherited: true })).toBe(true);
+      expect(usageTakesOptions({ ...none, contributed: true })).toBe(true);
+      // a command that claims argv promises nothing it inherits or is contributed...
+      expect(usageTakesOptions({ ...none, inherited: true, passthrough: true })).toBe(false);
+      expect(usageTakesOptions({ ...none, contributed: true, passthrough: true })).toBe(false);
+      // ...but its own options still are
+      expect(usageTakesOptions({ ...none, own: true, passthrough: true })).toBe(true);
     });
 
     it('should say nothing of the sort under a named-only passthrough command', async () => {
