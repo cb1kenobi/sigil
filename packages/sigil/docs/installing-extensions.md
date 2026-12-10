@@ -92,7 +92,8 @@ address and the ref you typed.
 - **It is installed as committed.** Nothing is built or run, so the repository has
   to commit the files the extension runs (for a sigil extension, the built
   `dist/extension.mjs` its `package.json` names), or it is refused, saying so.
-- **`git` never asks.** It has no terminal prompt and ssh runs in batch mode, so a
+- **`git` never asks.** It has no terminal prompt and ssh runs in batch mode (after your
+  `core.sshCommand`, if you set one), so a
   private repository works through a credential helper or an ssh agent that is set
   up, and fails rather than waits when it is not. `github:` sends no token, and
   its API allows 60 requests an hour without one.

@@ -515,6 +515,51 @@ describe('what git is run with', () => {
   });
 
   it.each([
+    ['ssh -i /key', 'ssh -i /key -o BatchMode=yes'],
+    [
+      '"C:/Program Files/Git/usr/bin/ssh.exe" -i /key',
+      '"C:/Program Files/Git/usr/bin/ssh.exe" -i /key -o BatchMode=yes',
+    ],
+    ['/usr/bin/ssh -F /my\\ config', '/usr/bin/ssh -F /my\\ config -o BatchMode=yes'],
+    ['  ssh -i /key\n', 'ssh -i /key -o BatchMode=yes'],
+    ['', 'ssh -o BatchMode=yes'],
+  ])(
+    'should add batch mode to the ssh command %j that git is configured with',
+    (configured, expected) => {
+      vi.stubEnv('GIT_SSH_COMMAND', undefined);
+      vi.stubEnv('GIT_SSH', undefined);
+
+      expect(gitEnvironment(configured).GIT_SSH_COMMAND).toBe(expected);
+    }
+  );
+
+  it.each([
+    'plink -batch -i /key',
+    'my-ssh-wrapper --key work',
+    'ssh -i /key # work',
+    'ssh -i /key; true',
+    'ssh -i /key 2>&1',
+    'ssh -i /key \\',
+  ])(
+    'should hand a configured command that batch mode would not reach as it is: %j',
+    (configured) => {
+      vi.stubEnv('GIT_SSH_COMMAND', undefined);
+      vi.stubEnv('GIT_SSH', undefined);
+
+      expect(gitEnvironment(configured).GIT_SSH_COMMAND).toBe(configured);
+    }
+  );
+
+  it("should leave the caller's own ssh alone whatever git is configured with", () => {
+    vi.stubEnv('GIT_SSH_COMMAND', 'ssh -i /env-key');
+    expect(gitEnvironment('ssh -i /configured').GIT_SSH_COMMAND).toBe('ssh -i /env-key');
+
+    vi.stubEnv('GIT_SSH_COMMAND', undefined);
+    vi.stubEnv('GIT_SSH', '/bin/my-ssh');
+    expect(gitEnvironment('ssh -i /configured').GIT_SSH_COMMAND).toBeUndefined();
+  });
+
+  it.each([
     'GIT_DIR',
     'GIT_WORK_TREE',
     'GIT_INDEX_FILE',
@@ -554,6 +599,58 @@ describe('what git is run with', () => {
     );
   });
 });
+
+describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
+  'which ssh git is run with',
+  () => {
+    /** An `ssh` that writes down what it was run with and then fails, so nothing is reached. */
+    function fakeSsh(): { log: string; command: string } {
+      const bin = join(box, 'bin');
+      const log = join(box, 'ssh-args');
+
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'ssh'), `#!/bin/sh\necho "$@" > '${log}'\nexit 255\n`, {
+        mode: 0o755,
+      });
+
+      return { command: join(bin, 'ssh'), log };
+    }
+
+    beforeEach(() => {
+      vi.stubEnv('GIT_SSH_COMMAND', undefined);
+      vi.stubEnv('GIT_SSH', undefined);
+      // the caller's own configuration is nothing this is about, and is not read
+      vi.stubEnv('GIT_CONFIG_GLOBAL', join(box, 'no-global-config'));
+      vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    });
+
+    it('should run the ssh command core.sshCommand names, with batch mode after it and not instead of it', async () => {
+      const { command, log } = fakeSsh();
+
+      vi.stubEnv('GIT_CONFIG_COUNT', '1');
+      vi.stubEnv('GIT_CONFIG_KEY_0', 'core.sshCommand');
+      vi.stubEnv('GIT_CONFIG_VALUE_0', `${command} -i /work_key`);
+
+      await expect(
+        installExtension('git+ssh://git@host.invalid/acme/private.git', { dir })
+      ).rejects.toThrow(/git fetch failed/);
+
+      expect(readFileSync(log, 'utf-8')).toMatch(/^-i \/work_key -o BatchMode=yes /);
+    });
+
+    it('should make an ssh that nothing configured fail rather than ask', async () => {
+      const { command, log } = fakeSsh();
+
+      vi.stubEnv('PATH', `${dirname(command)}${delimiter}${process.env.PATH ?? ''}`);
+
+      await expect(
+        installExtension('git+ssh://git@host.invalid/acme/private.git', { dir })
+      ).rejects.toThrow(/git fetch failed/);
+
+      expect(readFileSync(log, 'utf-8')).toMatch(/^-o BatchMode=yes /);
+    });
+  }
+);
 
 describe('the extensions command, for a git source', () => {
   /** Runs `host extensions <argv>`. */

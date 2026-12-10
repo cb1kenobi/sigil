@@ -427,7 +427,26 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
 - **It never asks.** `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`, and
   `GIT_SSH_COMMAND` is `ssh -o BatchMode=yes` unless the caller set `GIT_SSH_COMMAND` or
   `GIT_SSH`, which are left alone: a wrapper may not take `-o`, and it is the
-  caller's chosen transport. A credential helper or an ssh agent that is already
+  caller's chosen transport. **`core.sshCommand` is the caller's choice too, and
+  `GIT_SSH_COMMAND` outranks it** -- so setting the default over it replaced
+  `core.sshCommand = ssh -i ~/.ssh/work_key`, the usual way to pick a key among several
+  accounts, with a plain `ssh` that offered the wrong one: `Permission denied
+  (publickey)` on exactly the private repository this path is for. So `fetchGit()`
+  asks the scratch repository for `git config --get core.sshCommand` after `git init`
+  (the one view that sees the system, global and `GIT_CONFIG_COUNT` layers the fetch
+  is run under) and keeps what it says: `-o BatchMode=yes` is appended when the
+  command is `ssh` or `ssh.exe` by its first word and ends in no `;`, `&`, `|`, `#`,
+  line break or backslash -- the string goes through a shell, where any of those
+  would read the option as another command or a comment -- and any other command is
+  passed on verbatim, as a wrapper may not take `-o`. Appending beats leaving it
+  alone, since an ssh that prompts is the hang this exists to stop; and beats
+  rewriting it, since git appends its own arguments after the string the same
+  way. An ssh that was already told `-o BatchMode=no` keeps it, as the first
+  value ssh reads wins. The lookup failing is "none configured". **The HTTPS side
+  has no such shape**: `GIT_TERMINAL_PROMPT=0` only ends the terminal prompt,
+  and a credential helper from `credential.helper` still answers; `GCM_INTERACTIVE` is
+  Git Credential Manager's own switch and overrides only its `credential.interactive`,
+  which is the never-ask rule rather than a choice of credentials. A credential helper or an ssh agent that is already
   set up still answers, which is what a private repository needs and the one
   thing a GitHub tarball cannot do. `GIT_ASKPASS` is not cleared: a program that
   graphically asks is the user's own configuration, and clearing it would break the

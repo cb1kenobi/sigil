@@ -170,8 +170,11 @@ async function githubGet(
  * password prompt on the terminal, and an ssh run with `BatchMode=yes` fails
  * rather than asking for a passphrase or whether to trust a host: a credential
  * helper or an agent that is already set up still answers, which is what a
- * private repository needs. What the caller's environment chose for ssh
- * (`GIT_SSH_COMMAND`, `GIT_SSH`) is left as it is.
+ * private repository needs. What the caller chose for ssh is left as it is:
+ * `GIT_SSH_COMMAND` and `GIT_SSH` in the environment, and `core.sshCommand` in
+ * their git configuration -- the usual place to pick a key, which the
+ * environment variable this sets for the default would otherwise outrank. A
+ * configured command that is `ssh` is run with `-o BatchMode=yes` after it.
  *
  * @param source - The address, and a ref when one was typed.
  * @param root - A directory to make a scratch directory in, which is removed.
@@ -195,7 +198,7 @@ export async function fetchGit(
   const scratch = mkdtempSync(join(root, PARTIAL_PREFIX));
   const repo = join(scratch, 'repo');
   const archive = join(scratch, 'archive.tar');
-  const env = gitEnvironment();
+  let env = gitEnvironment();
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(source.url)?.[1]?.toLowerCase() ?? 'ssh';
 
   // only the transport the address named, so a redirect cannot move the fetch
@@ -208,6 +211,12 @@ export async function fetchGit(
   try {
     mkdirSync(repo);
     await run(['init', '--quiet'], repo, 'init');
+
+    // read here and not before: it is the scratch repository's own view of the
+    // configuration, which is the one the fetch is run in
+    env = gitEnvironment(
+      await run(['config', '--get', 'core.sshCommand'], repo, 'config').catch(() => '')
+    );
     await run(
       [
         ...allow,
@@ -260,8 +269,14 @@ export async function fetchGit(
   }
 }
 
-/** The environment `git` runs in: the caller's, minus what points it at another repository, plus no questions. */
-export function gitEnvironment(): NodeJS.ProcessEnv {
+/**
+ * The environment `git` runs in: the caller's, minus what points it at another repository, plus no questions.
+ *
+ * @param sshCommand - `core.sshCommand` as git reads it, when the caller has one.
+ *   `GIT_SSH_COMMAND` outranks that key, so setting the batch-mode default
+ *   without it would replace the command the caller chose.
+ */
+export function gitEnvironment(sshCommand = ''): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
 
   // a program run from a git hook inherits these, and `git init` would then
@@ -292,10 +307,33 @@ export function gitEnvironment(): NodeJS.ProcessEnv {
   const chosen = Object.keys(env).some((key) => /^GIT_SSH(?:_COMMAND)?$/i.test(key) && env[key]);
 
   if (!chosen) {
-    env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
+    env.GIT_SSH_COMMAND = batchSsh(sshCommand.trim());
   }
 
   return env;
+}
+
+/**
+ * A configured ssh command, made to fail rather than ask.
+ *
+ * `-o BatchMode=yes` is put on the end, where git's own arguments follow, when
+ * the command is `ssh` and ends in nothing a shell would read differently: a
+ * `;`, `&`, `|`, a `#` or a line break would take the option for another command
+ * or a comment, and a wrapper that is not `ssh` may not take `-o` at all. Any
+ * other command is handed back exactly as written -- it is the caller's chosen
+ * transport -- and an empty one is the plain default.
+ */
+function batchSsh(command: string): string {
+  if (command === '') {
+    return 'ssh -o BatchMode=yes';
+  }
+
+  const program = /^(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(command);
+  const name = (program?.[1] ?? program?.[2] ?? program?.[3] ?? '').split(/[\\/]/).pop() ?? '';
+
+  return /^ssh(?:\.exe)?$/i.test(name) && !/[\r\n;&|#]|\\$/.test(command)
+    ? `${command} -o BatchMode=yes`
+    : command;
 }
 
 /** Runs one `git` command, with no shell, and says what failed in a `CLIError`. */
