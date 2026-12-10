@@ -1,3 +1,4 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import {
   compileWithBun,
   compileWithNode,
@@ -7,7 +8,6 @@ import {
   type Target,
 } from '../src/build/compile.ts';
 import { bunVersion, cacheDir, parseSpec } from '../src/build/runtimes.ts';
-import { writeExecutable } from './executable.ts';
 import { tempDir } from './temp.ts';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

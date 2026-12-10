@@ -129,7 +129,7 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
     return '"linked" is not true or false';
   }
 
-  const source = record.source as { type?: unknown } | null;
+  const source = record.source as { registry?: unknown; type?: unknown } | null;
 
   if (
     source === null ||
@@ -137,6 +137,13 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
     !['file', 'git', 'link', 'npm', 'url'].includes(source.type as string)
   ) {
     return '"source" is missing or of a kind this does not know';
+  }
+
+  // what a later resolution is asked of is read from here, so a value that is not
+  // text is a record this does not read; whether it is a registry is
+  // `recordedRegistry()`'s to say, when it is used, and `list` prints it redacted
+  if (source.registry !== undefined && typeof source.registry !== 'string') {
+    return '"source.registry" is not a string';
   }
 
   if (record.desc !== undefined && typeof record.desc !== 'string') {

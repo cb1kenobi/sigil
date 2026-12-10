@@ -32,6 +32,7 @@
 import { writeSummary } from '../report.ts';
 import {
   appRuns,
+  assertBuildable,
   checkConfig,
   checkExtensionKey,
   commandsFound,
@@ -41,6 +42,7 @@ import {
   reportDiagnostics,
 } from './_inspect.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
+import { resolve } from 'node:path';
 
 /**
  * Annotated rather than inferred, which `--isolatedDeclarations` requires of a
@@ -65,6 +67,9 @@ const check: AnyCommand = command({
   // `type-check` script writes too. Found by review
   idempotent: true,
   options: {
+    '--bin [file]': {
+      desc: 'Check the app as sigil build --bin would build it, with an executable of your own',
+    },
     '--commands [dir]': {
       desc: "The app's command directory, when its entry does not say",
     },
@@ -85,6 +90,7 @@ const check: AnyCommand = command({
       commands: argv.commands as string | undefined,
       cwd: String(argv.dir ?? '.'),
       entry: argv.entry as string | undefined,
+      ownBin: argv.bin !== undefined,
     });
 
     // `sigil.json` is part of the app, and `build` refuses a bad one -- so it is
@@ -107,6 +113,12 @@ const check: AnyCommand = command({
     if (counts.fatal) {
       throw failure(found, counts);
     }
+
+    // what `build --bin` refuses beside this app, through the one function that decides it
+    assertBuildable(
+      found,
+      argv.bin === undefined ? undefined : resolve(found.app.root, String(argv.bin))
+    );
 
     writeSummary(
       [

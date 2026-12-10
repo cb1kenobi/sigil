@@ -1,6 +1,7 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -175,24 +176,11 @@ export function withoutNpmConfig(): void {
       vi.stubEnv(key, undefined);
     }
   }
-}
 
-/**
- * Writes a script the test is about to run, without this process ever holding the file
- * open for writing: `packages/cli/test/executable.ts`'s `writeExecutable()`, which is
- * why (SIG-482, `ETXTBSY` on Linux), and which is not imported because it is another
- * package's test helper and is imported there with a `.ts` extension this package's
- * tsconfig refuses. The mode is set by the shell for the same reason.
- */
-export function writeStub(path: string, contents: string): void {
-  const wrote = spawnSync('/bin/sh', ['-c', 'cat > "$1" && chmod 755 "$1"', 'sh', path], {
-    encoding: 'utf-8',
-    input: contents,
-  });
-
-  if (wrote.status !== 0) {
-    throw new Error(`Could not write ${path}: ${wrote.stderr}`);
-  }
+  // the user's own `.npmrc` is read too (SIG-1019), and a test never reads the
+  // developer's: this names a file that is not there. A test that wants one
+  // stubs `NPM_CONFIG_USERCONFIG` over it
+  vi.stubEnv('NPM_CONFIG_USERCONFIG', join(tmpdir(), 'sigil-test-no-npmrc', '.npmrc'));
 }
 
 /** Runs `git` in a repository, with an identity and nothing from the machine's own config. */

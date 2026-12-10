@@ -375,7 +375,21 @@ describe('the generated modules', () => {
     expect(source).not.toContain('main(');
     expect(source).not.toMatch(/^#!/);
     expect(source).toContain('function compose(schema)');
-    expect(source).toContain('export default async () => compose(await');
+    // called with what the host knows, so that this copy of the runtime can load a catalog
+    expect(source).toContain('export default async (context) => {');
+    expect(source).toContain('await loadMountedCatalog(context, schema.locales);');
+    // and what it was called with reaches the app's own schema function (SIG-1060), where
+    // the executable, which nothing mounted, calls it with nothing
+    expect(source).toContain("typeof declared === 'function' ? declared(context) : declared");
+    expect(generateBin(options)).toContain(
+      "typeof declared === 'function' ? declared() : declared"
+    );
+  });
+
+  it('should leave the executable no way to load a catalog but its own main()', () => {
+    const source = generateBin({ ...options, extension: './extension.mjs' });
+
+    expect(source).not.toContain('loadMountedCatalog');
   });
 
   it('should have the executable import the extension and keep the pre-main routing', () => {
@@ -437,7 +451,10 @@ describe('sigil new', () => {
     ({ language, layout }) => {
       const json = manifest({ language, layout });
 
-      expect(json.sigil).toEqual({ extension: './dist/extension.mjs' });
+      expect(json.sigil).toEqual({
+        extension: './dist/extension.mjs',
+        shared: './dist/extension.shared.mjs',
+      });
       // and it is still a program of its own: the key is beside the bin
       expect(json.bin).toEqual({ ext: './dist/ext.mjs' });
     }
@@ -447,8 +464,20 @@ describe('sigil new', () => {
     for (const syntax of ['jsx', 'ui'] as const) {
       const json = manifest({ syntax, tui: { at: 'root' } });
 
-      expect(json.sigil).toEqual({ extension: './dist/extension.mjs' });
+      expect(json.sigil).toEqual({
+        extension: './dist/extension.mjs',
+        shared: './dist/extension.shared.mjs',
+      });
     }
+  });
+
+  it('should declare the runtime range a host checks, from the version it scaffolds with', () => {
+    // the one key a host reads for the shared form (SIG-1013), and a range rather than the
+    // exact version `dependencies` pins
+    expect(manifest().peerDependencies).toEqual({ '@ttylabs/sigil': '^0.0.1' });
+    expect(manifest({ version: '1.4.2' }).peerDependencies).toEqual({
+      '@ttylabs/sigil': '^1.4.2',
+    });
   });
 
   it('should name the file the build writes, so that check is quiet on a fresh scaffold', () => {
@@ -508,6 +537,23 @@ describe('sigil new', () => {
     expect(nameProblem('extension')).toContain('reserved for the module a host mounts');
   });
 
+  it('should refuse the name of the shared form as well, which its build could not write either', async () => {
+    const ran = await run(cli, tempDir('sigil-extension-shared-called-'), [
+      'new',
+      'extension.shared',
+      '--yes',
+      '--no-install',
+      '--no-git',
+    ]);
+
+    expect(ran.code).toBe(1);
+    expect(ran.stderr).toContain('reserved for the module a host mounts');
+    expect(nameProblem('extension.shared')).toContain('reserved for the module a host mounts');
+    // only the exact names: a longer one is a name like any other
+    expect(nameProblem('extension.shared.x')).toBeUndefined();
+    expect(nameProblem('my.extension')).toBeUndefined();
+  });
+
   it('should have no flag for it any more, so that a script that passes one fails', async () => {
     const ran = await run(cli, tempDir('sigil-extension-flag-'), [
       'new',
@@ -555,7 +601,10 @@ describe('sigil new', () => {
         sigil?: unknown;
       };
 
-      expect(written.sigil).toEqual({ extension: './dist/extension.mjs' });
+      expect(written.sigil).toEqual({
+        extension: './dist/extension.mjs',
+        shared: './dist/extension.shared.mjs',
+      });
       expect(written.bin).toEqual({ mounted: './dist/mounted.mjs' });
     });
 
@@ -563,6 +612,8 @@ describe('sigil new', () => {
       expect(built.code, built.stderr).toBe(0);
       expect(built.stderr).toBe('');
       expect(existsSync(join(app, 'dist', 'extension.mjs'))).toBe(true);
+      // and the shared form beside it, which the same key names (SIG-1013)
+      expect(existsSync(join(app, 'dist', 'extension.shared.mjs'))).toBe(true);
       expect(existsSync(join(app, 'dist', 'mounted.mjs'))).toBe(true);
     });
 

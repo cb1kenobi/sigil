@@ -24,6 +24,7 @@ export {
   matches,
   parseIntegrity,
   readBody,
+  redactUrl,
   timedFetch,
 } from './download.js';
 export type {
@@ -32,6 +33,7 @@ export type {
   RedirectPolicy,
   TimedFetchOptions,
 } from './download.js';
+export { isRange, satisfies } from './range.js';
 // the record's own types are `@ttylabs/sigil/extensions`', which reads it back
 export type {
   InstalledExtension,
@@ -52,7 +54,7 @@ export type {
  *   `integrity` to verify the download against, and whether to replace a
  *   different extension that holds the name.
  * @returns What was installed, with `warnings` when a dependency declares an
- *   install script, which is never run.
+ *   install script, which is not run unless `allowScripts` is set.
  * @throws A `CLIError` for anything the caller has to fix.
  */
 export async function installExtension(

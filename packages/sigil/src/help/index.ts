@@ -187,6 +187,12 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
   // given there, and listing one -- or promising `[options]` in the usage line --
   // would offer what the parser will not read. Completion makes the same call
   const inherited = cmd.passthrough === true ? [] : withoutTwins(shown(reachable));
+  // the one case where the dropped block is still true of something: a `default` command
+  // is dispatched when argv never named it, so the options above it are read there as
+  // they are for any command. Unconditional, because the root always has `--help` to
+  // read -- asking whether any option is listed would be a question the markdown page
+  // cannot answer the same way (SIG-1052)
+  const unnamed = cmd.passthrough === true && cmd.default === true;
   const args = internal.args;
   // the names help may print, less the one the usage line already names -- and
   // a name that is nothing but an alias, `'@b'`, is that one. Asked of the
@@ -206,10 +212,12 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
       name: usageName(target, opts),
       // a contributed section counts, but only when it has options in it: one
       // that contributes arguments alone is not a reason to promise options
-      options:
-        options.length > 0 ||
-        inherited.length > 0 ||
-        contributed.some((section_) => section_.options.length > 0),
+      options: usageTakesOptions({
+        contributed: contributed.some((section_) => section_.options.length > 0),
+        inherited: inherited.length > 0,
+        own: options.length > 0,
+        passthrough: cmd.passthrough === true,
+      }),
       path: contexts
         .slice(0, -1)
         .reverse()
@@ -262,6 +270,10 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
     blocks.push(section(__`Global options:`, inherited.map(optionRow), list));
   }
 
+  if (unnamed) {
+    blocks.push(textNode(defaultPassthroughNote()));
+  }
+
   const examples = exampleList(cmd.examples);
   if (examples.length > 0) {
     blocks.push(exampleSection(examples, list));
@@ -270,6 +282,52 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
   // one blank line between blocks, which is what `row-gap` is: the joining that
   // used to be `.join('\n\n')` over strings
   return box({ class: 'sigil-help', 'flex-direction': 'column', 'row-gap': 1 }, ...blocks);
+}
+
+/**
+ * The one sentence a `default` command that claims the rest of argv owes its reader.
+ *
+ * Nothing after the command's name reaches the host, so help and the markdown
+ * reference list no host option under it -- but a `default` command is dispatched
+ * when argv never named it, and then the host reads its options as it does for any
+ * command. One sentence rather than a second list, and **one definition** of
+ * the words: help prints it translated and the reference prints it through
+ * `inEnglish()` (SIG-1052). Whether to print it is asked separately by each, and a
+ * lazily loaded module whose own `default` differs from its placeholder's can make
+ * them answer differently -- see "A command that claims the rest of argv" in this
+ * directory's AGENTS.md.
+ *
+ * @returns The sentence.
+ */
+export function defaultPassthroughNote(): string {
+  return __`The options of the commands above it still apply when it runs without being named.`;
+}
+
+/**
+ * Whether a usage line says `[options]`.
+ *
+ * A command's own options always do. What it inherits, and what a `help` hook
+ * contributes, do not under a command that claims the rest of argv: nothing after
+ * its name is read as an option of the app's, so the line would promise what the
+ * parser will not read (SIG-1003, SIG-1054). **One definition** of that rule,
+ * because help and the markdown reference each decided it and a hook section was
+ * the part they decided differently. The reference has no hook to ask, so it
+ * passes `contributed: false`.
+ *
+ * @param parts - What the command could put on the line.
+ * @param parts.contributed - Whether a `help` hook section has an option in it.
+ * @param parts.inherited - Whether an ancestor declares an option a reader can see.
+ * @param parts.own - Whether the command declares a visible option itself.
+ * @param parts.passthrough - Whether the command claims the rest of argv.
+ * @returns Whether to print `[options]`.
+ */
+export function usageTakesOptions(parts: {
+  contributed: boolean;
+  inherited: boolean;
+  own: boolean;
+  passthrough: boolean;
+}): boolean {
+  return parts.own || (!parts.passthrough && (parts.inherited || parts.contributed));
 }
 
 /**

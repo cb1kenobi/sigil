@@ -29,9 +29,10 @@ import {
 import { extractTo } from './extract.js';
 import { fetchGit, fetchGitHub, resolveGit, resolveGitHub, UNBUILT } from './git.js';
 import { withMountLock } from './lock.js';
-import { resolvePackage, unreachable } from './npm.js';
+import { resolvePackage, unreachable, wantsToken } from './npm.js';
+import { bearerFor, readNpmrc, type Npmrc } from './npmrc.js';
 import { kindOf, readManifest, type Manifest } from './package.js';
-import { registryFor } from './registry.js';
+import { recordedRegistry, registryFor } from './registry.js';
 import { parseSource, type ParsedSource } from './source.js';
 import {
   assertMount,
@@ -167,11 +168,11 @@ async function fetchAndInstall(
     );
   }
 
-  const resolved = await resolvePackage(
-    parsed.name,
-    parsed.spec,
-    registryFor(parsed.name, options.registry)
-  );
+  // read only for an npm package: a path, a URL or a git address asks no registry,
+  // so a `.npmrc` that cannot be read is no reason to refuse one (SIG-1019)
+  const npmrc = readNpmrc(options.cwd === undefined ? {} : { cwd: options.cwd });
+  const registry = registryFor(parsed.name, options.registry, process.env, npmrc);
+  const resolved = await resolvePackage(parsed.name, parsed.spec, registry, npmrc);
 
   // what the registry would give now is what is installed: nothing is downloaded
   if (held && resolved.version === held.version) {
@@ -195,7 +196,7 @@ async function fetchAndInstall(
     throw different();
   }
 
-  const bytes = await download(resolved.tarball);
+  const bytes = await download(resolved.tarball, { npmrc, registry });
 
   if (given && given.algorithm !== resolved.integrity.algorithm && !matches(bytes, given)) {
     throw different();
@@ -203,7 +204,14 @@ async function fetchAndInstall(
 
   return fromTarball(
     bytes,
-    { integrity: formatIntegrity(resolved.integrity), spec: parsed.text, type: 'npm' },
+    {
+      integrity: formatIntegrity(resolved.integrity),
+      // the registry the package was asked of, which is what a later resolution
+      // of it is asked of again (SIG-1021)
+      registry,
+      spec: parsed.text,
+      type: 'npm',
+    },
     { given: resolved.integrity, held, options: { ...options, dir } }
   );
 }
@@ -398,22 +406,33 @@ async function nextVersion(
       return resolveGitHub(parsed);
     case 'git':
       return resolveGit(parsed, dir);
-    case 'npm':
-      return (await resolvePackage(parsed.name, parsed.spec, registryFor(parsed.name, registry)))
-        .version;
+    case 'npm': {
+      // the .npmrc files as the real upgrade reads them, for the registry a record without one
+      // is asked of and for the token it is sent: a different reading is a different answer
+      const npmrc = readNpmrc();
+
+      return (
+        await resolvePackage(
+          parsed.name,
+          parsed.spec,
+          registryFor(parsed.name, registry, process.env, npmrc),
+          npmrc
+        )
+      ).version;
+    }
   }
 }
 
 /**
  * The registry an npm record is upgraded from: the one place that chooses.
  *
- * Today that is no choice -- `undefined` is "ask the configuration of today's environment",
- * which is what `installExtension()` does with no `registry`, because a record does not yet
- * say where its package came from. A record that remembers its registry is read here and
- * passed on, and nowhere else.
+ * The one the record names (SIG-1021), through {@link recordedRegistry}, which checks it as
+ * any registry is checked, since a record is a file somebody may have edited. A record an
+ * older installer wrote names none, and `undefined` is "ask the configuration of today's
+ * environment", which is what `installExtension()` does with no `registry`.
  */
-function upgradeRegistry(_record: ExtensionRecord): string | undefined {
-  return undefined;
+function upgradeRegistry(record: ExtensionRecord): string | undefined {
+  return recordedRegistry(record);
 }
 
 /**
@@ -524,13 +543,36 @@ function statOrRefuse(at: string): Stats {
   }
 }
 
-/** Downloads a file, following redirects, which a release URL always has. */
-async function download(url: string): Promise<Buffer> {
+/**
+ * Downloads a file, following redirects, which a release URL always has.
+ *
+ * @param url - What to fetch.
+ * @param registry - Given for an npm tarball, and then a token from the `.npmrc`
+ *   files is sent to the address that is **fetched** -- which a mirror may have
+ *   made another host from the one the packument named -- and to a redirect's
+ *   address only if that one has a token of its own. A URL source is given none.
+ */
+async function download(
+  url: string,
+  registry?: { readonly npmrc: Npmrc; readonly registry: string }
+): Promise<Buffer> {
+  const bearer = bearerFor(registry?.npmrc);
+
   try {
-    const response = await timedFetch(url, { redirect: 'follow', timeout: DOWNLOAD_TIMEOUT });
+    const response = await timedFetch(url, {
+      redirect: 'follow',
+      timeout: DOWNLOAD_TIMEOUT,
+      ...(bearer ? { bearer } : {}),
+    });
 
     if (!response.ok) {
-      throw new CLIError(`${escapeControls(redactUrl(url))} answered ${response.status}.`);
+      throw new CLIError(
+        `${escapeControls(redactUrl(url))} answered ${response.status}.${
+          registry && (response.status === 401 || response.status === 403)
+            ? ` ${wantsToken(registry.registry, response.url || url, registry.npmrc)}`
+            : ''
+        }`
+      );
     }
 
     return await readBody(response, DOWNLOAD_MAX, redactUrl(url));
@@ -622,7 +664,12 @@ async function fromTarball(
     // waiter is never waiting on somebody else's package manager (SIG-1007's lock
     // is for the rename and the record, which are bounded). A failure leaves
     // nothing but the scratch directory, which the `finally` removes
-    const warnings = await installDependencies(staging, manifest).catch((error: unknown) => {
+    const warnings = await installDependencies(staging, manifest, {
+      ...(options.allowScripts && { allowScripts: true }),
+      ...(options.onScripts && { onScripts: options.onScripts }),
+      ...(options.progress && { progress: process.stderr }),
+      registry: options.registry,
+    }).catch((error: unknown) => {
       throw hideStaging(error, staging);
     });
 
@@ -766,7 +813,12 @@ function hideStaging(error: unknown, staging: string): unknown {
 
 /** Where a tarball came from, which is what its record keeps of it. */
 type Origin =
-  | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
+  | {
+      readonly integrity: string;
+      readonly registry: string;
+      readonly spec: string;
+      readonly type: 'npm';
+    }
   | { readonly path: string; readonly type: 'file' }
   | { readonly ref?: string; readonly type: 'git'; readonly url: string }
   | { readonly type: 'url'; readonly url: string };

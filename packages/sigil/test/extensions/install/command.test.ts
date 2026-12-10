@@ -183,6 +183,116 @@ describe('extensionsCommand()', () => {
     expect(ran.out).toBe('Installed thing 1.0.0 (sigil) from npm thing\n');
   });
 
+  describe('--registry', () => {
+    /** Serves `name` from `registry` only, recording every address asked. */
+    function serve(registry: string, name: string): string[] {
+      const asked: string[] = [];
+      const bytes = tgz(sigilPkg(name, '1.0.0'));
+      const tarball = `https://files.acme.test/${name.replace(/^@.*\//, '')}-1.0.0.tgz`;
+
+      vi.stubGlobal('fetch', async (url: string) => {
+        asked.push(url);
+
+        if (url === `${registry}/${encodeURIComponent(name)}`) {
+          return answer(
+            JSON.stringify({
+              'dist-tags': { latest: '1.0.0' },
+              versions: { '1.0.0': { dist: { integrity: sri(bytes), tarball } } },
+            })
+          );
+        }
+
+        return url === tarball ? answer(bytes) : answer('not found', { status: 404 });
+      });
+
+      return asked;
+    }
+
+    it('should ask the registry it was given, path included', async () => {
+      const asked = serve('https://acme.test/npm', 'thing');
+      const ran = await run('install', 'thing', '--registry', 'https://acme.test/npm/');
+
+      expect(ran.err).toBe('');
+      expect(ran.out).toBe(
+        'Installed thing 1.0.0 (sigil) from npm thing (https://acme.test/npm)\n'
+      );
+      expect(asked[0]).toBe('https://acme.test/npm/thing');
+    });
+
+    it('should take --registry=<url> and outrank the environment, a scoped variable too', async () => {
+      vi.stubEnv('npm_config_registry', 'https://mirror.test');
+      vi.stubEnv('npm_config_@acme:registry', 'https://scoped.test');
+
+      // a scoped package, so that the scope's variable is the one that applies
+      const asked = serve('https://given.test', '@acme/thing');
+      const ran = await run('install', '@acme/thing', '--registry=https://given.test');
+
+      expect(ran.code).toBe(0);
+      expect(asked[0]).toBe('https://given.test/%40acme%2Fthing');
+    });
+
+    it('should be read when the flag comes before the source', async () => {
+      const asked = serve('https://given.test', 'thing');
+      const ran = await run('install', '--registry', 'https://given.test', 'thing');
+
+      expect(ran.code).toBe(0);
+      expect(asked[0]).toBe('https://given.test/thing');
+    });
+
+    it('should refuse a bad value in one line, name the flag and never print the value', async () => {
+      const asked = serve('https://given.test', 'thing');
+
+      for (const value of ['http://acme.test', 'https://user:hunter2@acme.test', 'nope', '']) {
+        const ran = await run('install', 'thing', `--registry=${value}`);
+
+        expect(ran.code).toBe(1);
+        expect(ran.err).toMatch(/^Error: The npm registry in the registry option \(--registry\) /m);
+        expect(ran.err).not.toContain('hunter2');
+        expect(ran.err).not.toContain('acme.test');
+      }
+
+      expect(asked).toEqual([]);
+    });
+
+    it('should need a value, like every option that takes one', async () => {
+      const ran = await run('install', 'thing', '--registry');
+
+      expect(ran.code).toBe(2);
+      expect(ran.err).toMatch(/Missing value for option --registry/);
+    });
+
+    it('should accept and ignore a bad value for a file or a URL, which no registry is asked about', async () => {
+      const file = await run('install', pack('deploy'), '--registry', 'http://bad.test');
+
+      expect(file.err).toBe('');
+      expect(file.code).toBe(0);
+
+      const asked: string[] = [];
+
+      vi.stubGlobal('fetch', async (url: string) => {
+        asked.push(url);
+
+        return answer(tgz(sigilPkg('ext', '1.0.0')));
+      });
+
+      const url = await run('install', 'https://downloads.test/ext.tgz', '--registry', 'nope');
+
+      expect(url.code).toBe(0);
+      expect(asked).toEqual(['https://downloads.test/ext.tgz']);
+    });
+
+    it('should be in the help', async () => {
+      const ran = await run('install', '--help');
+
+      expect(ran.out).toMatch(/--registry \[url\]/);
+      // the one place a person reads the ranking, which is not npm's; help wraps it
+      expect(ran.out.replace(/\s+/g, ' ')).toMatch(
+        /outranks npm_config_registry, and for the package itself a scope/
+      );
+      expect(ran.out.replace(/\s+/g, ' ')).toMatch(/dependencies still follow its own setting/);
+    });
+  });
+
   it('should say a refusal in one line and exit 1', async () => {
     const ran = await run('install', join(box, 'nope.tgz'));
 
