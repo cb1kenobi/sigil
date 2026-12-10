@@ -11,7 +11,7 @@ import type { OutputStream } from '../../terminal/index.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
-import { redactGitUrl } from './download.js';
+import { redactGitUrl, urlFragment } from './download.js';
 import type { Manifest } from './package.js';
 import { registryFor } from './registry.js';
 import type { ChildProcess } from 'node:child_process';
@@ -746,6 +746,13 @@ async function run(
           progress?.end();
           end(signal);
 
+          // a group stopped with Ctrl-Z holds the signal until it is continued, and a shell's
+          // `kill %1` sends one and then `SIGCONT`: the process re-raising it below would be
+          // gone before `resume` ran, and the group would stay stopped for good (found in review)
+          if (grouped) {
+            end('SIGCONT');
+          }
+
           // somebody else listens: the host handles this signal, and carries on or stops as
           // it chooses. Every listener stays, so the next signal is passed on as well, and
           // `exiting` ends the group if the host then calls `process.exit()`
@@ -765,9 +772,36 @@ async function run(
           process.off(signal, handler);
         }
       };
+      // Ctrl-Z (SIG-1070). The terminal stops its foreground group, and the manager is not in it,
+      // so the installer stopped and the manager ran on until a `fg` resumed an installer that
+      // had never waited. It is `SIGSTOP` the manager's group is sent and not `SIGTSTP`: a group
+      // of its own is an orphaned one -- the installer is in another session -- and the kernel
+      // discards a `SIGTSTP` whose default action is to stop an orphaned group (measured on
+      // macOS: `Ss` after `SIGTSTP`, `Ts` after `SIGSTOP`). The installer then stops itself with
+      // the one that cannot be caught, because listening for `SIGTSTP` took the default away
+      const suspend = (): void => {
+        // a host that listens for it has its own idea of Ctrl-Z, and what that does to a
+        // manager it did not start is its to say: it may carry on, which a stop must not prevent
+        if (process.listenerCount('SIGTSTP') > 1) {
+          return;
+        }
+
+        // the line is the terminal's, and the shell prints its prompt over it
+        progress?.pause();
+        end('SIGSTOP');
+        process.kill(process.pid, 'SIGSTOP');
+      };
+      // `fg`, or anything else that continues the installer: the group follows. A group that was
+      // not stopped is not harmed by it
+      const resume = (): void => end('SIGCONT');
       const release = (): void => {
         releaseSignals();
         process.off('exit', exiting);
+
+        if (grouped) {
+          process.off('SIGTSTP', suspend);
+          process.off('SIGCONT', resume);
+        }
       };
 
       // a manager with no group of its own still has a spinner to put away, and Windows ends a
@@ -778,6 +812,12 @@ async function run(
         }
 
         process.once('exit', exiting);
+      }
+
+      // `grouped` is never so on Windows, which has neither signal
+      if (grouped) {
+        process.on('SIGTSTP', suspend);
+        process.on('SIGCONT', resume);
       }
 
       const timedOut = (leftRunning: boolean): CLIError =>
@@ -1024,14 +1064,31 @@ function incompleteNote(incomplete: string | undefined): string {
  * A spec as it may be printed: `redactGitUrl()`'s, and nothing past the scheme when it has a
  * credential in a form that function does not read -- `github:user:token@owner/repo`,
  * `https:token@host/x`, which npm reads as a repository and an address and which have no `//`.
+ *
+ * The ref is kept (SIG-1070): `redactGitUrl()` reads a fragment as `#…`, which is right for the
+ * record and for a line that only has to say there was one, and wrong for a refusal that sends
+ * the reader to a repository without saying which branch, tag or commit. It is added here
+ * rather than there, since that function is shared and a ref is not a secret in the places it
+ * serves. A spec cut at its scheme above says nothing past it, the ref included: where the
+ * credential has no `//` there is no telling which `#` is the fragment's.
  */
 function shownSpec(spec: string): string {
   const at = spec.indexOf('@');
   const colon = spec.indexOf(':');
 
-  return !spec.includes('://') && colon !== -1 && at > colon
-    ? `${spec.slice(0, colon)}:…`
-    : redactGitUrl(spec);
+  // decided by how the spec **starts**: a `://` further on, in a ref, says nothing about
+  // whether the `@` before it was an authority's
+  if (!/^[a-z][a-z0-9+.-]*:[/\\]/iu.test(spec) && colon !== -1 && at > colon) {
+    return `${spec.slice(0, colon)}:…`;
+  }
+
+  const redacted = redactGitUrl(spec);
+  const ref = urlFragment(spec);
+
+  // a `?` in a fragment is read as a query by whoever wrote it: it is cut there, as one would be
+  return ref !== undefined && redacted.endsWith('#…')
+    ? `${redacted.slice(0, -1)}${ref.replace(/\?[\s\S]*$/u, '?…')}`
+    : redacted;
 }
 
 /** The refusal for a tree with a git or URL dependency in it, naming them. */

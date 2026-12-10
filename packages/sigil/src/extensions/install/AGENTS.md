@@ -604,8 +604,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   a host's listener registered with `once()` **before** the install has already removed
   itself when the check is made, so it reads as "nothing else listens" and the signal is
   re-raised; a listener in a Node worker thread is not run for a signal at all, so a worker
-  that installs has no `^C` forwarding; `SIGTSTP` is not forwarded (a stopped installer leaves
-  the manager running in a group the terminal no longer stops); and a `SIGQUIT` that is
+  that installs has no `^C` forwarding; `SIGTSTP` is forwarded as a stop, below (SIG-1070); and a `SIGQUIT` that is
   forwarded is also the default's, so a host with no listener of its own ends by it, with
   the core dump that signal asks for. Windows has no `SIGQUIT`, and the list there is the
   other three. Windows, where there is no group, runs `taskkill /T /F` on the
@@ -619,6 +618,26 @@ scripts it will not run are something a caller has to be told; they arrive as
   a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
   arguments the fixed ones above, because node will not start one without.
+- **Ctrl-Z stops the manager's group, with `SIGSTOP` (SIG-1070).** The terminal stops its
+  foreground group and the manager is not in it, so the installer stopped and the manager ran
+  on, and a later `fg` resumed an installer that had never waited. While a manager runs
+  (and it has a group: off Windows) the process listens for `SIGTSTP`: it signals the group
+  with `SIGSTOP`, pauses the spinner, and stops itself with `SIGSTOP`, since listening took
+  the default away. It also listens for `SIGCONT` and passes it to the group, which is
+  what `fg` sends. **It is `SIGSTOP` and not the `SIGTSTP` the ticket named, measured**: a
+  group of its own is an _orphaned_ one -- its parent is in another session -- and the kernel
+  discards a `SIGTSTP` whose default action is to stop an orphaned group. On macOS a
+  detached child was `Ss` after `kill(-pid, 'SIGTSTP')` and `Ts` after `SIGSTOP`, and the test
+  with `SIGTSTP` put back fails on the manager still running. A host that listens for
+  `SIGTSTP` itself is left to it, as for the other signals: it may carry on, which a manager
+  stopped under it would never be told to do. A signal that ends the installer (`SIGTERM`, `SIGINT`, `SIGHUP`) is followed by a `SIGCONT` to the group: a shell's `kill %1` on a stopped job sends the signal and then `SIGCONT`, the group holds the signal until it is continued, and the installer re-raising it was gone before `resume` ran (found in review). Limits: two installs in one process each count the other's `SIGTSTP` listener as a host's, so neither stops anything and the process no longer stops either (the `SIGINT` handlers have the same shape); the timeout keeps counting while
+  everything is stopped, so a long enough stop is a timed-out install on `fg`; a stop that is
+  not a `SIGTSTP` (`kill -STOP` of the installer) is not forwarded; the spinner is paused and
+  is drawn again by the next step, not on resume; and a stopped installer that is then
+  killed with `SIGKILL` leaves a stopped group. `should stop the package manager and what it
+  started when the installer is stopped with Ctrl-Z, and continue them with it` reads all
+  three states from `ps -o stat=`; it is sabotaged three ways (the `SIGTSTP` above, no
+  `SIGCONT` forwarding, no listener) and each fails it.
 - **A manager that is a program, and a manager with no terminal (SIG-1063).** Three things
   the step above had no answer for, and what each one turned out to be.
   - **`SIGQUIT` is forwarded** like the other three, off Windows. `should end the package
@@ -784,7 +803,16 @@ scripts it will not run are something a caller has to be told; they arrive as
   written and nothing has run. A `file:` spec is not one (a directory is refused as a link,
   and a tarball is unpacked and not prepared). The address goes through `redactGitUrl()`,
   so a credential in it is never in the message (tested with a password in the spec),
-  which also takes off a `#ref`. **Only when a second install would happen**: with nothing
+  which also takes off a `#ref`, and the refusal puts the ref back (SIG-1070): a ref is the one part of a git
+  address that says which branch, tag or commit the reader is being sent to, and no place a
+  credential goes. `shownSpec()` adds it beside the redacted address, read by `urlFragment()` in
+  `download.ts` **after** the userinfo is taken out by the rule `redactUrl()` uses (a password may hold a
+  `#`, so the first one in the raw text is not always the fragment's), and escaped with the rest of
+  the line; `redactGitUrl()` itself is unchanged. A `?` in the ref is cut there and read `?…`, since a token written after the `#` is
+  one wherever the person who wrote it thought it was. A spec printed as its scheme and `…` (the form with
+  no `//`, below) says nothing past it, a ref included, since there is no telling which `#` is the
+  fragment's; that form is decided by how the spec **starts** (a scheme and a slash) and not by a
+  `://` anywhere in it, because one in the ref made a credential before it look like an authority's (found in review). **Only when a second install would happen**: with nothing
   declaring a script there is none, and a git dependency's `prepare` was never run by
   the first install, so a `--allow-scripts` over a tree whose only oddity is a git
   dependency installs once, as before. A spec is read from the manifests of the packages the
