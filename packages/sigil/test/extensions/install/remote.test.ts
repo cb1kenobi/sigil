@@ -116,6 +116,7 @@ describe('installExtension() from npm', () => {
       path: '1.4.0',
       source: {
         integrity: sri(tarballs['1.4.0']!),
+        registry: 'https://registry.npmjs.org',
         spec: '@acme/deploy',
         type: 'npm',
       },

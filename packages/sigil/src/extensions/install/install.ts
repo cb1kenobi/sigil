@@ -179,7 +179,14 @@ export async function installExtension(
 
   return fromTarball(
     bytes,
-    { integrity: formatIntegrity(resolved.integrity), spec: parsed.text, type: 'npm' },
+    {
+      integrity: formatIntegrity(resolved.integrity),
+      // the registry the package was asked of, which is what a later resolution
+      // of it is asked of again (SIG-1021)
+      registry,
+      spec: parsed.text,
+      type: 'npm',
+    },
     { given: resolved.integrity, options: { ...options, dir } }
   );
 }
@@ -470,7 +477,12 @@ function realpathOrSelf(path: string): string {
 
 /** Where a tarball came from, which is what its record keeps of it. */
 type Origin =
-  | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
+  | {
+      readonly integrity: string;
+      readonly registry: string;
+      readonly spec: string;
+      readonly type: 'npm';
+    }
   | { readonly path: string; readonly type: 'file' }
   | { readonly ref?: string; readonly type: 'git'; readonly url: string }
   | { readonly type: 'url'; readonly url: string };

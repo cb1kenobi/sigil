@@ -201,7 +201,9 @@ describe('extensionsCommand()', () => {
       const ran = await run('install', 'thing', '--registry', 'https://acme.test/npm/');
 
       expect(ran.err).toBe('');
-      expect(ran.out).toBe('Installed thing 1.0.0 (sigil) from npm thing\n');
+      expect(ran.out).toBe(
+        'Installed thing 1.0.0 (sigil) from npm thing (https://acme.test/npm)\n'
+      );
       expect(asked[0]).toBe('https://acme.test/npm/thing');
     });
 

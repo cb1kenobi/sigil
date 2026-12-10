@@ -716,6 +716,46 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   names it (`The registry https://acme.test/npm has no package called x.`); the
   default's wording is unchanged.
 
+### A record remembers the registry it was resolved from (SIG-1021)
+
+- **An npm record holds `source.registry`, always, the default's included.** It is what
+  `registryFor()` settled for the install -- the option, a scope's variable, a
+  `.npmrc`, the general variable or npm's own, whichever won -- so it is the
+  registry that actually answered, which is the one question a later resolution
+  needs answered the same way. Origin and path only: `registryFor()`'s result has no
+  trailing slash, no userinfo, no query and no fragment, because it refuses a
+  registry that has any, so there is nothing further to take out. The default is
+  recorded rather than left absent so that a record says what it did and an
+  upgrade does not depend on the configuration of the day to find npm. A record an
+  older installer wrote has none, and `recordedRegistry()` answers `undefined` for
+  it, which means "ask the configuration", as it always did.
+- **A recorded registry is resolved through `registryFor()`'s first parameter.**
+  `recordedRegistry(record)` (`registry.ts`) returns it, read through the same
+  `check()` as any registry -- a record is a file somebody may have edited -- and
+  a record whose value fails it is a `CLIError` that names the record and never
+  the value. Handing it to `installExtension()` as `registry` is the whole of
+  "an upgrade resolves against the recorded registry": it outranks the environment
+  and the `.npmrc` files exactly as `--registry` does, and the token lookup keys
+  on the address that is fetched, so a recorded registry is sent the credential
+  `.npmrc` has for it **today**. The record never holds one. Whatever upgrades a
+  record must call this function and not read `source.registry` itself
+  (SIG-1035, which is in another change, is told). It is not exported from the
+  subpath: the callers are in this directory, and a public name is a promise.
+- **`list` shows a registry only when it is not npm's.** The table's source column
+  reads `npm thing@^1` for the default and `npm thing@^1 (https://acme.test/npm)`
+  for any other, which is what `install` announces too; `--json` has
+  `registry` on every npm row that has one, the default's included, since data is
+  not abbreviated. A trailing slash on the default is still the default. Both
+  forms go through `redactUrl()` again, for the reason a URL's record does: the
+  file may have been written by hand with a credential in it, and printing is where
+  SIG-1004's rule is kept. A `registry` that is not a string makes the record
+  unusable, as a `desc` that is not one does.
+- **Not done, and not an oversight:** a token written into a registry's **path** is
+  recorded, as it is printed in the messages that name the registry (see "An
+  accepted registry is printed" above): the rule cannot tell one from a path
+  segment. A registry moved since the install is not followed; an upgrade asks the
+  one on record, and installing again with `--registry` is how a record is moved.
+
 ### What a spec may say, and the four forms that were read wrongly (SIG-1006)
 
 `range.ts` is a written-down subset of semver and `source.ts` decides what is a

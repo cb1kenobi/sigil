@@ -151,6 +151,16 @@ instead, as npm's own `replace-registry-host` does by default; a tarball on any 
 host is fetched from there, as given. What a tarball must hash to is the registry's
 `dist.integrity` either way.
 
+### The registry is remembered
+
+An npm install's record keeps the registry the package was resolved from, as its address
+without a trailing slash and with no credentials (`source.registry`), so that asking the
+registry about that package again -- an upgrade -- asks the same one, whatever the
+environment says by then. `list --json` shows it on every npm extension, and `list` shows it
+beside the package only when it is not `https://registry.npmjs.org`. A record an older
+version wrote has none, and is resolved against the configuration as it was. The token is
+never in the record: it is looked up again, by the registry's address, when it is needed.
+
 ### Private registries
 
 An npm install reads `.npmrc` files itself, since a package manager may not be installed

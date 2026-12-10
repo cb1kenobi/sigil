@@ -5,6 +5,7 @@
 import { defaultRegistryURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import type { ExtensionRecord } from '../record.js';
 import type { Npmrc } from './npmrc.js';
 
 /** The registry an install asks when nothing says otherwise. */
@@ -107,6 +108,33 @@ export function registryFor(
   return filed?.value
     ? check(filed.value, `the "registry" setting in ${filed.source}`)
     : DEFAULT_REGISTRY;
+}
+
+/**
+ * The registry a record was installed from, to be resolved against again (SIG-1021).
+ *
+ * What an upgrade or an outdated check asks the registry of, in place of the
+ * configuration of the moment, which may name another one. Pass it as the
+ * `registry` of `installExtension()`, or as `registryFor()`'s first
+ * parameter: either way the token lookup keys on the address that is fetched, so
+ * a recorded registry gets the credential `.npmrc` has for it **today** and the
+ * record never held one. It is read through the same check as any registry, since
+ * a record is a file somebody may have edited.
+ *
+ * @param record - A record the store holds.
+ * @returns The registry, normalized as `registryFor()` returns it; `undefined` when the
+ *   record has none -- anything but an npm install, and an npm install an older
+ *   installer made -- which is the caller's to resolve against the current
+ *   configuration, as `registryFor()` does.
+ * @throws A `CLIError` when the record holds something that is not an acceptable
+ *   registry, which does not say what it held.
+ */
+export function recordedRegistry(record: ExtensionRecord): string | undefined {
+  const { source } = record;
+
+  return source.type === 'npm' && source.registry !== undefined
+    ? check(source.registry, "the registry in this extension's record")
+    : undefined;
 }
 
 /** The host npm's own packuments name their tarballs on. */
