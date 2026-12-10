@@ -36,7 +36,7 @@ await main({
 That gives the app four commands:
 
 ```
-mycli extensions install <source> [--name <name>] [--integrity <sri>] [--registry <url>] [--force]
+mycli extensions install <source> [--name <name>] [--integrity <sri>] [--registry <url>] [--allow-scripts] [--force]
 mycli extensions link <path> [--name <name>]
 mycli extensions list [--json]
 mycli extensions uninstall <name>
@@ -211,7 +211,8 @@ printed or recorded -- `list` and the install line show `https://host/x.tgz?…`
 The archive is read by a tar reader that refuses, before it writes anything, a
 symbolic link, a hard link, a device or a pipe, an absolute path, a `..`, a
 backslash, a `:` in a name, a control character, and a name Windows will not
-write (`con`, `nul`, a trailing dot). Install scripts are never run.
+write (`con`, `nul`, a trailing dot). Install scripts are never run unless
+`--allow-scripts` is passed (see Dependencies).
 
 ## Dependencies
 
@@ -227,6 +228,9 @@ extensions that need different versions of one package never meet. With none on
 `PATH` the install stops and says to install npm. If the manager fails, you see
 what it printed, and nothing is installed.
 
+While it runs, a spinner on stderr says so, **when stderr is a terminal**. Piped or
+redirected, nothing is drawn, and nothing the manager prints is shown unless it fails.
+
 Your `.npmrc` is the manager's to read, so a private registry or a token you
 already use for `npm install` works for an extension's dependencies. (The
 extension **itself**, installed by name, is fetched by sigil directly, which reads
@@ -240,18 +244,33 @@ or a `.npmrc` is not passed on, because the manager reads those itself, and a
 scope's own setting still decides that scope's dependencies. (npm and bun read
 the first and pnpm 12 the second; yarn was not measured.)
 
-**Install scripts are never run.** A dependency that needs one -- a native
-addon, say -- is installed unbuilt, and the command prints a warning on stderr
+**Install scripts are never run, unless you ask.** A dependency that needs one -- a
+native addon, say -- is installed unbuilt, and the command prints a warning on stderr
 naming (up to eight of) the packages it installed that declare a `preinstall`, `install` or `postinstall`
 script or a `binding.gyp`:
 
 ```
-warning: install scripts are never run, and this dependency declares one: sharp@0.33.5. The extension may not load.
+warning: install scripts were not run, and this dependency declares one: sharp@0.33.5. The extension may not load. Install it again with --allow-scripts to run it.
 ```
 
 The warning is a warning because a package often lists a script for a part the
-extension never loads. If it does not load, the extension has to bundle that
-dependency, or avoid it.
+extension never loads. If it does not load, install it again with `--allow-scripts`,
+or have the extension bundle that dependency, or avoid it.
+
+`--allow-scripts` is the opt-in, and it is code from packages somebody else wrote,
+run as you. So it installs in two steps: the first is the one above, with the scripts
+off, and only then does the command print one line on stderr naming every package
+whose script is about to run --
+
+```
+running install scripts (--allow-scripts): sharp@0.33.5
+```
+
+-- before it installs again with them on. There is no prompt: the flag is the consent,
+and the line is what you consented to. It is the dependencies' scripts that run, and
+not the extension's own (`prepare` in its `package.json`, say, which its publisher meant
+for their own checkout). A package none of whose dependencies declares a script is
+installed once, flag or no flag.
 
 A `.npmrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
 `pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,
