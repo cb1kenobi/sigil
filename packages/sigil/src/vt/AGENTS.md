@@ -396,12 +396,12 @@ interface rather than inventing one. They are written for the surface
   `{ code, signal }` and resolves on `close`, after both pipes have drained, so the
   last of what the child wrote is on the screen before anybody is told it ended -- or,
   once the child has exited, when its pipes have been quiet for 250 ms (and at most 2 s
-  after the exit), whichever comes first, because a grandchild that inherited the pipes
+  after the exit, or 2.5 s where the loop is starved: SIG-1079, below), whichever comes first, because a grandchild that inherited the pipes
   holds them open after its parent is gone and `npm test` leaves one behind. The grace
   restarts with each read so a tail of output is not cut between two chunks. When it
   gives up it unrefs the pipes, so a host process is not kept alive for a descendant's
   sake; what the descendant writes after that still reaches the screen while the app
-  runs. `kill()` signals the
+  runs, unless the loop was starved past the cap, when the pipes are closed (SIG-1079, below). `kill()` signals the
   child's **process group** on POSIX (SIG-830), so a runner a script launched is hung up
   with it, as closing a pty ends the session; see the entry below for what that costs.
   A pty on Windows reports
@@ -538,11 +538,10 @@ interface rather than inventing one. They are written for the surface
   `finish()` would resolve nothing new). A read starts the grace again
   for another 250 ms, so a pipe that is still producing is waited for as before. The
   cap is yielded to **once** and never waited past (SIG-1072): once `DRAIN_CAP_MS` has
-  gone from the exit the callback stops a read from starting the grace again
-  (`reading = undefined`), yields, and gives up whatever the yield found, with
-  `finished` rather than `grace === timer` as the guard, because the first is all that
-  is left to ask once nothing restarts the grace. Under Node a grandchild that writes for
-  ever therefore still ends at the cap -- it finds something to read at that one yield and
+  gone from the exit the callback yields and gives up whatever the yield found, with
+  `finished` rather than `grace === timer` as the guard, because a read in the yield may
+  start the grace again and the give-up does not wait for one. A grandchild that writes for
+  ever therefore still ends at the cap, or 500 ms later where the loop is starved (SIG-1079, below) -- it finds something to read at that one yield and
   no other -- while a host stalled past the cap itself (2 s) no longer gives up with the
   pipe unread, which it did when the cap check came before the yield. Reproduced
   first, with the stall made longer than the cap, on a Bun host: `text` was `''`
@@ -580,18 +579,72 @@ interface rather than inventing one. They are written for the surface
   The children are run with the test's node, passed in, and not with the host's
   `process.execPath`, which under Bun is Bun.
 
-  **A limit, measured and not fixed: under Bun the cap is not a bound for a pipe that never
-  goes quiet** (SIG-1072, found in review; it predates the final yield). A Bun host with the
-  never-quiet grandchild of `should report the exit at the cap although the pipes never go
-  quiet`, on a real clock, reported `exited` 5 s to 40 s after the exit on 1.4.4 (and some
-  runs past 20 s) where Node reports it at about 2.2 s: the reads keep Bun's loop busy
-  enough that the grace's timer fires seconds late and the two immediates of the last yield
-  land late too, the same on the code before this change. A real child that writes for ever
-  is the unusual case -- `npm test` leaves a runner that goes quiet -- and a bound that holds on
-  a runtime we do not control would be a second mechanism (checking the cap in the read
-  handler, then giving up without a yield, which loses what a stalled host left behind).
-  The Bun tests above are therefore the two **stalls**, which are bounded, and not that
-  case, and the faked-clock cap test runs under Node only.
+  **The cap is a bound under Bun too, because a read that finds it far enough past ends the
+  wait and closes the pipes** (SIG-1079). It was a limit first (SIG-1072, found in review): a
+  Bun host with the never-quiet grandchild of `should report the exit at the cap although
+  the pipes never go quiet`, on a real clock, reported `exited` 5 s to 44 s after the exit
+  on 1.4.4, and the base commit did the same. The cause was measured rather than guessed:
+  the reads keep Bun's loop in its pipe reads, which serve neither a timer nor an
+  immediate, **and what awaits `exited` is not run until they stop** -- so the promise was
+  already resolved when it was late (`finish()` traced at 2000 ms, its continuation at 6 to
+  90 s), and checking the cap in the read handler and giving up there, which was tried
+  first, still ran 2 s to 22 s. What bounds it is closing the pipes: a read that finds
+  `DRAIN_CAP_MS + STARVED_MS` (500 ms) gone since the exit (the `overdue` hook, set when
+  the child exits and removed by `finish()`) gives up and destroys both pipes, and with
+  nothing left to read the loop gets back to its microtasks. Measured under load 35:
+  `exited` at 2000 to 2500 ms, in every run, where the code before ran 5 to 44 s on most.
+
+  **Closed, and not paused, and the reason is `close`.** The first version paused the pipes
+  and bounded `exited` just as well -- and review found that a paused pipe never reads its
+  end, so the child's `close` never came, `release()` never ran, and the `exit` and signal
+  hooks of `hold()` stayed on the process with the pid in `groups` for its lifetime (and
+  `afterEach` in `spawn.test.ts` waits for that `close`). Destroyed, `close` follows
+  once the child has exited, under both runtimes: the host script asserts it comes and
+  that the process's listeners are back where they were. Sabotaged: pausing instead fails
+  the Bun test on `the child never closed`, and not calling `overdue` fails it on most
+  runs (about one run in three of the defect is on time, which is why a figure for the
+  defect is a count of runs).
+
+  **What it costs, and where Node comes into it.** What the grandchild writes after the
+  give-up is not shown, and it may find its pipe closed; that is the price of a bound that
+  does not depend on reading. It is paid only on this path, and the timer's own give-up
+  still leaves the pipe flowing, so a grandchild that goes quiet, or a host that was
+  stalled, ends exactly as before and both stall tests and the faked-clock cap test are
+  unchanged. **Node reaches it too, for a flood**: the base commit under Node reported
+  `exited` at about 2.2 s as the median but sometimes at 2.8 to 12 s (reviewer's runs on
+  a loaded machine), because 64 kB reads of a pipe that is never empty hold the cap's timer
+  late there as well; with the hook it is 2000 to 2500 ms. So "the cap is a bound under
+  Node" was a median and is now a bound, at the cost above. `STARVED_MS` is what keeps it
+  from acting where the timer is only a turn late: a loop that is working reaches the
+  timer and its yield within a turn of the cap.
+
+  **`reading = undefined` in the cap path is gone, because the bound no longer needs it**
+  (SIG-1072 review finding 2 asked for a test of it). It stopped a read in the last yield
+  from starting the grace again, and removing it was sabotaged first: the whole of
+  `spawn.test.ts` passes, since the give-up after the yield is unconditional and a grace
+  started there is cleared by `finish()`. A test of a line nothing depends on would pin
+  nothing, so the line went. The tests are `test/vt/bun-quiet-host.ts` run by
+  `spawn.test.ts` (gated like the stalls above, asserting the runtime is Bun, that the pipe
+  was read, a wait of 1.9 to 5 s, the `close` and the hooks) and a real-clock Node test of
+  the same grandchild, which waits for `close` in `afterEach`.
+
+  **The 500 ms runs from the first read that found the cap past, not from the cap.** A
+  host stalled past the cap wakes to its timer, which yields and gives up, and what is
+  waiting on **both** pipes is read in that yield; acting on the first late read instead
+  destroyed the pipes after one chunk of one of them, and a host stalled 3 s lost the
+  other pipe's tail with no flood at all (round 2 found it with a grandchild that wrote
+  `OUT` and `ERR`). A starved loop still ends at 500 ms after its first late read, which is
+  the cap. The stall tests write one chunk on one pipe and cannot see this, so the stall
+  is tested with two.
+
+  **A limit that stays:** a pipe that is never empty is cut at the give-up, under Node too:
+  a saturating flood reached the hook in nine runs of nine and `exited` was at 2500 ms
+  every time, so "about 2.2 s as the median" above is what the hook replaced. A
+  grandchild writing 4 kB every millisecond, or twenty lines every 10 ms, does not
+  saturate the pipe and is unaffected on both runtimes. **Windows** was not measured:
+  the path is not platform-gated, there is no process group to hang up there, and what a
+  grandchild holding a destroyed pipe does is the platform's (the Node test is skipped
+  there, the Bun test has no Windows job).
 
 ### Follow-ups, and what is deliberately not here
 
