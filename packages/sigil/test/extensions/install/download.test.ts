@@ -145,12 +145,13 @@ describe('redactUrl()', () => {
     expect(redactGitUrl('https:user:pw@example.com/r')).toBe('https:…@example.com/r');
   });
 
-  // the first five of these were quadratic, and so were the last seven, which are `strip()`'s
-  // (a run inside the text, at the start, at the end and at both: a loop that rescans from an
-  // edge each time it trims a character is quadratic in that edge's run only, which a run in the
-  // middle never reaches, SIG-1082): a
-  // pattern that may start at any offset of a word scans to the end of it from every one, and a
-  // head with no `@` after it scans to the next slash. What is asked is how the cost GROWS and not
+  // the first five of these were quadratic, and so were the two `strip()` shapes with a run inside
+  // the text: a pattern that may start at any offset of a word scans to the end of it from every
+  // one, and a head with no `@` after it scans to the next slash. The five `strip()` shapes after
+  // them put the run at the start, at the end and at both, and were not quadratic under that
+  // pattern (SIG-1082): they are for a loop that rescans from an edge each time it trims a
+  // character, which is quadratic in that edge's run only and which a run in the middle never
+  // reaches. What is asked is how the cost GROWS and not
   // how long it takes (SIG-1077): each shape is read at a size and at four times it, in one
   // process, and a linear pass costs about four times as much where a quadratic one costs about
   // sixteen. A fixed number of milliseconds is what a loaded runner fails and a slow one has to be
