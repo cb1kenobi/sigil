@@ -435,21 +435,32 @@ the app does not control. The rule is that it can only ever be _absent_.
   `ExtensionError` -- `The "<name>" extension has a schema the host cannot build: <the
   host's message>` -- with the original as `cause`. Wrapped in `loadCommand()` rather than
   in the loader because the loader must not build the command twice.
-  **A `CLIError` passes through unchanged**, read off the brand: `initCommand()` ends by
-  running the schema's `init` hook, which is the extension's own code, and a report it
-  throws on purpose -- with its own exit code -- is not a refusal of the schema, so
-  rewriting it would print a false one. A hook that _crashes_ is wrapped like the rest,
-  with the cause kept for `DEBUG`. The reason is **one line**: a coded diagnostic is read
+  **A `CLIError` and a Node system error pass through unchanged (SIG-1017)**. The `CLIError`
+  is read off the brand: `initCommand()` ends by running the schema's `init` hook, which is
+  the extension's own code, and a report it throws on purpose -- with its own exit code -- is
+  not a refusal of the schema, so rewriting it would print a false one. A system error (a
+  string `code` and a string `syscall`, as `isSystemError()` asks) is a report the error
+  handler already prints properly, with the path in its own message, and an unreadable
+  `commands.json` in the extension's routed directory is the person's to fix: wrapping it
+  would say the _schema_ is the problem and the `code` a script keys on would go with it. The
+  loader's own stage still wraps a system error from the extension's import, as it wraps
+  every failure there: that is a module that would not load, and this is a schema the host
+  read. **Anything else a hook throws -- a `TypeError` from a crashing `init` -- stays
+  wrapped**, with the cause kept for `DEBUG`: the person running the host cannot act on an
+  extension's stack, and the message names which extension broke, where an unwrapped crash
+  prints a stack from source (or one generic line once built) that names neither.
+  The host's message inside the wrap is **one line**: a coded diagnostic is read
   with `splitDiagnostic()` and printed as `[CODE] sentence (see <guide>)`, anything else is
   escaped whole. Escaping each line and joining them again was the first answer and let a
   message holding a newline start a line of its own that reads as an `Error:` the framework
-  raised; escaping the lot printed the diagnostic's own break as `\x0A`. A system error the
-  schema's build reads (an unreadable `commands.json`) is wrapped too, and so stops being a
-  system error: the message names the extension, and the original is the `cause`.
+  raised; escaping the lot printed the diagnostic's own break as `\x0A`.
   Scoped to the build of the mounted command itself, which includes the inline subcommands
   it declares; a subcommand that is a `path` or a `load` is built when _it_ loads and is
   an ordinary command's error, as it is for any app. Like the import failures it is not
-  recorded as done, so the next run tries again.
+  recorded as done, so the next run tries again. Pinned through `main()` with the default
+  error handler -- one line on stderr, no stack frame, exit 1, which is what a person sees --
+  by `test/extensions/schema-errors.test.ts` (SIG-1016), and sabotaged by taking the wrap out
+  (four cases fail) and by taking the system-error exemption out (two).
 - **A reference does not record what is installed.** `commandSurface()` skips a
   mounted command by default, before importing it, so a committed reference or a
   `--check` snapshot is the same on every machine; `{ extensions: true }` takes
@@ -467,9 +478,10 @@ the app does not control. The rule is that it can only ever be _absent_.
   that, so the branch is a leaf either way. The name and description are still written into the
   script, so it is printed again after one is installed or removed. A `node` or `executable`
   extension has no module and is walked as any command is. A hidden mount is left out as
-  any hidden command is. Completing _inside_ an extension is not done and needs the script to
-  ask the app at the tab -- what a `complete` source already does -- which is a follow-up and
-  not a decision against it. The live REPL path (`command-line.ts`) is unchanged: it imports
+  any hidden command is. What is _inside_ an extension is the app's to answer at the tab
+  (SIG-1026): the script asks it for every level under a sigil extension, and a node or an
+  executable extension offers nothing below its name -- see "Completing inside a mounted
+  extension" in `src/completion/AGENTS.md`. The live REPL path (`command-line.ts`) is unchanged: it imports
   a module only when the line being typed names it. Pinned by
   `test/extensions/completion.test.ts`, sabotaged by taking the branch out (four cases fail).
 
