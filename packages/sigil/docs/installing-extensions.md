@@ -55,21 +55,55 @@ app declared that cannot be read.
 
 The text after `install` is read in this order, and the first match decides.
 
-| It looks like                                        | It is                                                  |
-| ---------------------------------------------------- | ------------------------------------------------------ |
-| `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x` | a path                                                 |
-| `file:///opt/x`, `file:///C:/x`                      | a path, through `fileURLToPath()`                      |
-| `x.tgz`                                              | a file                                                 |
-| `https://example.com/x.tgz`                          | a download                                             |
-| `deploy`, `@acme/deploy@^1.2`, `deploy@next`         | an npm package, with an optional version, tag or range |
+| It looks like                                                                | It is                                                  |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x`                         | a path                                                 |
+| `file:///opt/x`, `file:///C:/x`                                              | a path, through `fileURLToPath()`                      |
+| `x.tgz`                                                                      | a file                                                 |
+| `https://example.com/x.tgz`                                                  | a download                                             |
+| `github:acme/deploy#v1`, `acme/deploy`                                       | a GitHub repository, as a tarball, with no `git`       |
+| `git+https://host/a/b.git`, `git+ssh://git@host/a/b.git`, `git@host:a/b.git` | a git repository, fetched with `git`                   |
+| `deploy`, `@acme/deploy@^1.2`, `deploy@next`                                 | an npm package, with an optional version, tag or range |
 
 A path to a **directory** is _linked_: the record holds its absolute path and the
 mount reads it from there, with no copy and no symbolic link, so an edit is live.
 A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
-npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, git sources
-(`git+https://`, `github:user/repo`), `~user` (write `~/x` for your own home), and
-an alias such as `name@npm:other@1` are refused.
+npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, `~user` (write `~/x` for your
+own home), and an alias such as `name@npm:other@1` are refused.
+
+## Installing from git
+
+`github:owner/repo` and a bare `owner/repo` -- which is GitHub, as it is for npm;
+write `./owner/repo` for a directory -- are downloaded as GitHub's tarball and
+need no `git`. `git+https://`, `git+ssh://`, `git://`, `git+file:///path` and the
+scp form `git@host:owner/repo.git` are fetched with `git`, which has to be on the
+`PATH`. Each takes a `#ref` after it: a branch, a tag or a full commit hash.
+
+```
+mycli extensions install github:acme/deploy
+mycli extensions install git+ssh://git@git.example.com/acme/deploy.git#main
+mycli extensions install git@git.example.com:acme/deploy.git#3f2a...
+```
+
+The record's `version` is the **full commit** installed, and `source` keeps the
+address and the ref you typed.
+
+- **It is installed as committed.** Nothing is built or run, so the repository has
+  to commit the files the extension runs (for a sigil extension, the built
+  `dist/extension.mjs` its `package.json` names), or it is refused, saying so.
+  Its `dependencies` are installed as for any package ([Dependencies](#dependencies)).
+- **`git` never asks.** It has no terminal prompt and ssh runs in batch mode (after your
+  `core.sshCommand`, if you set one), so a
+  private repository works through a credential helper or an ssh agent that is set
+  up, and fails rather than waits when it is not. `github:` sends no token, and
+  its API allows 60 requests an hour without one.
+- **No credentials in the address** (a `user:password@`, a token before an `@`, a
+  password in an ssh address, a backslash). The `git@` of ssh is a name. A query is
+  used and shown as `?…`.
+- **A ref is a name:** `#main`, `#v1.2.0`, `#feature/x`. `#semver:^1`, `#HEAD~1` and,
+  for `git`, a short hash are not; pin a commit by its full hash. `--integrity` is
+  refused here for that reason.
 
 ## Which registry an npm name is looked up in
 
