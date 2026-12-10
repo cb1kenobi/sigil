@@ -15,7 +15,7 @@ import { bunPty } from '../../bun-pty.js';
 import { writeExecutable } from '../../executable.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   constants,
   copyFileSync,
@@ -2632,7 +2632,14 @@ describe('the real bun', () => {
       });
 
       mkdirSync(bin);
-      copyFileSync(bun!, exe, constants.COPYFILE_FICLONE);
+      // by a child process on POSIX, so that this one never holds the copy open for writing: a
+      // fork from another worker in that window carries the descriptor into its child, and
+      // Linux then refuses to run the file (`spawn ETXTBSY`, SIG-482, seen here on CI)
+      if (process.platform === 'win32') {
+        copyFileSync(bun!, exe, constants.COPYFILE_FICLONE);
+      } else {
+        execFileSync('cp', [bun!, exe]);
+      }
       await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
 
       try {
