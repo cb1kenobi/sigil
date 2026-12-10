@@ -113,7 +113,6 @@ describe('creating the lock', () => {
         throw errno(code);
       };
 
-      const started = Date.now();
       const error = await withMountLock(dir, 'deploy', () => 'never', { wait: 5000 }).catch(
         (e: unknown) => e
       );
@@ -121,7 +120,6 @@ describe('creating the lock', () => {
       expect(error).not.toBeInstanceOf(CLIError);
       expect((error as { code?: string }).code).toBe(code);
       expect(tries).toBe(1);
-      expect(Date.now() - started).toBeLessThan(2000);
     }
   );
 

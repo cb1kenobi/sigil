@@ -7,7 +7,6 @@ import { lockPath, withMountLock } from '../../../src/extensions/install/lock.js
 import { CLIError } from '../../../src/util/cli-error.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz } from './helpers.js';
-import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -51,9 +50,18 @@ function gate(): { open: () => void; opened: Promise<void> } {
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-/** The pid of a process that has already exited, which nothing is running under. */
-function deadPid(): number {
-  return spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' }).pid;
+/**
+ * Has the system say no process has this pid, as it does for one that exited.
+ *
+ * A real exited process's pid would do, and is what `lock-processes.test.ts` uses,
+ * but a platform that reuses pids quickly could hand it to another process between
+ * the exit and the look -- which is no failure of the lock and would fail the test.
+ */
+function noSuchProcess(pid: number): void {
+  vi.spyOn(process, 'kill').mockImplementation(() => {
+    throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+  });
+  writeFileSync(lockPath(dir, 'deploy'), `${pid}:left-behind`);
 }
 
 /** Writes a tarball for a version of `deploy` and returns its path. */
@@ -211,7 +219,7 @@ describe('a lock whose holder may be gone', () => {
     const file = lockPath(dir, 'deploy');
 
     // the lock was made just now, so by age it is 30 seconds from being anybody's to take
-    writeFileSync(file, `${deadPid()}:left-behind`);
+    noSuchProcess(4242);
     await expect(withMountLock(dir, 'deploy', () => 'taken', { wait: 5000 })).resolves.toBe(
       'taken'
     );
@@ -219,7 +227,7 @@ describe('a lock whose holder may be gone', () => {
   });
 
   it('should run, and not give up, when the holder being gone was the last thing the wait allowed', async () => {
-    writeFileSync(lockPath(dir, 'deploy'), `${deadPid()}:left-behind`);
+    noSuchProcess(4242);
     await expect(withMountLock(dir, 'deploy', () => 'ran', { wait: 0 })).resolves.toBe('ran');
   });
 

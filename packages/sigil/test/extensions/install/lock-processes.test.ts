@@ -20,7 +20,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  */
 
 /** A script's, however long a loaded machine takes to start `node`. */
-const START = 60_000;
+const START = 30_000;
+
+/** What a test is given: the longest it may wait for a child, and then some. */
+const TIMEOUT = START + 15_000;
 
 let box: string;
 let dir: string;
@@ -111,69 +114,81 @@ afterEach(() => {
 });
 
 describe('installs of one mount from separate processes', () => {
-  it('should leave the record naming a directory that is there, whichever process wins', async () => {
-    const versions = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '2.0.0'];
-    const gate = join(box, 'gate');
-    const module = pathToFileURL(join(dist, 'extensions', 'install.mjs')).href;
-    const runs = versions.map((version) => {
-      const tarball = join(box, `deploy-${version}.tgz`);
-      const ready = join(box, `ready-${version}`);
+  it(
+    'should leave the record naming a directory that is there, whichever process wins',
+    async () => {
+      const versions = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '2.0.0'];
+      const gate = join(box, 'gate');
+      const module = pathToFileURL(join(dist, 'extensions', 'install.mjs')).href;
+      const runs = versions.map((version) => {
+        const tarball = join(box, `deploy-${version}.tgz`);
+        const ready = join(box, `ready-${version}`);
 
-      writeFileSync(tarball, tgz(sigilPkg('deploy', version)));
+        writeFileSync(tarball, tgz(sigilPkg('deploy', version)));
 
-      return { ready, ...start(INSTALL, [module, dir, tarball, ready, gate]) };
-    });
+        return { ready, ...start(INSTALL, [module, dir, tarball, ready, gate]) };
+      });
 
-    await until('every install to be ready', () => runs.every((run) => existsSync(run.ready)));
-    // every child is in its loop: they leave it together
-    writeFileSync(gate, '');
+      await until('every install to be ready', () => runs.every((run) => existsSync(run.ready)));
+      // every child is in its loop: they leave it together
+      writeFileSync(gate, '');
 
-    for (const { code, stderr } of await Promise.all(runs.map((run) => run.ended))) {
-      expect(stderr).toBe('');
-      expect(code).toBe(0);
-    }
+      for (const { code, stderr } of await Promise.all(runs.map((run) => run.ended))) {
+        expect(stderr).toBe('');
+        expect(code).toBe(0);
+      }
 
-    const record = readRecords(dir).deploy!;
-    const mount = join(dir, 'deploy');
+      const record = readRecords(dir).deploy!;
+      const mount = join(dir, 'deploy');
 
-    expect(versions).toContain(record.version);
-    expect(existsSync(join(mount, record.path as string, 'package.json'))).toBe(true);
-    expect(readdirSync(mount).sort()).toEqual(['extension.json', record.path as string].sort());
-    // no lock is left behind, and no `.partial-*` either
-    expect(readdirSync(dir)).toEqual(['deploy']);
-  });
+      expect(versions).toContain(record.version);
+      expect(existsSync(join(mount, record.path as string, 'package.json'))).toBe(true);
+      expect(readdirSync(mount).sort()).toEqual(['extension.json', record.path as string].sort());
+      // no lock is left behind, and no `.partial-*` either
+      expect(readdirSync(dir)).toEqual(['deploy']);
+    },
+    TIMEOUT
+  );
 });
 
 describe('a holder that was killed', () => {
-  it('should be taken over at once, and not when its lock is 30 seconds old', async () => {
-    const file = lockPath(dir, 'deploy');
-    const ready = join(box, 'held');
-    const { child, ended } = start(HOLD, [file, ready]);
+  it(
+    'should be taken over at once, and not when its lock is 30 seconds old',
+    async () => {
+      const file = lockPath(dir, 'deploy');
+      const ready = join(box, 'held');
+      const { child, ended } = start(HOLD, [file, ready]);
 
-    await until('the holder to take the lock', () => existsSync(ready));
-    expect(existsSync(file)).toBe(true);
-    child.kill('SIGKILL');
-    await ended;
-    // the lock is a second old: only the process being gone says it is abandoned
-    // (a wait of a few seconds is a fraction of the 30 the age rule would take)
-    await expect(withMountLock(dir, 'deploy', () => 'ran', { wait: 5000 })).resolves.toBe('ran');
-    expect(existsSync(file)).toBe(false);
-  });
+      await until('the holder to take the lock', () => existsSync(ready));
+      expect(existsSync(file)).toBe(true);
+      child.kill('SIGKILL');
+      await ended;
+      // the lock is a second old: only the process being gone says it is abandoned
+      // (a wait of a few seconds is a fraction of the 30 the age rule would take)
+      await expect(withMountLock(dir, 'deploy', () => 'ran', { wait: 5000 })).resolves.toBe('ran');
+      expect(existsSync(file)).toBe(false);
+    },
+    TIMEOUT
+  );
 
-  it('should still be waited for while the holder is alive', async () => {
-    const file = lockPath(dir, 'deploy');
-    const ready = join(box, 'held');
-    const { child, ended } = start(HOLD, [file, ready]);
+  it(
+    'should still be waited for while the holder is alive',
+    async () => {
+      const file = lockPath(dir, 'deploy');
+      const ready = join(box, 'held');
+      const { child, ended } = start(HOLD, [file, ready]);
 
-    await until('the holder to take the lock', () => existsSync(ready));
+      await until('the holder to take the lock', () => existsSync(ready));
 
-    const error = await withMountLock(dir, 'deploy', () => 'never', { wait: 300 }).catch(
-      (e: unknown) => e
-    );
+      const error = await withMountLock(dir, 'deploy', () => 'never', { wait: 300 }).catch(
+        (e: unknown) => e
+      );
 
-    expect((error as Error).message).toContain('did not finish');
-    expect(existsSync(file)).toBe(true);
-    child.kill('SIGKILL');
-    await ended;
-  });
+      expect((error as Error).message).toContain('did not finish');
+      expect(existsSync(file)).toBe(true);
+      child.kill('SIGKILL');
+      await ended;
+    },
+    TIMEOUT
+  );
 });

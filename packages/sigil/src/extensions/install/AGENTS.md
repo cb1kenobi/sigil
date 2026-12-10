@@ -341,7 +341,7 @@ the other's sweep).
   A window of a few microseconds remains
   between that read and the unlink, in which two waiters both finding one lock
   stale could remove a lock the first of them had just made; it needs a lock that
-  stood 30 s and two waiters in the same instant, and the result is two installs
+  stood 30 s, or whose holder is gone, and two waiters in the same instant, and the result is two installs
   that were already serialized only by age running together, which is what the
   store was before this.
 - **A holder whose process is gone is taken over at once, and not when its lock is
@@ -365,7 +365,7 @@ the other's sweep).
   store like that is not a supported one. It runs on Windows too, where `process.kill(pid, 0)`
   answers the same two ways. Proved across real processes in
   `lock-processes.test.ts`, where a child takes the lock and is killed with
-  `SIGKILL` while holding it, and the next caller, with a `wait` of 10 s, runs at
+  `SIGKILL` while holding it, and the next caller, with a `wait` of 5 s, runs at
   once; the unit cases are in `lock.test.ts`.
 - **The lock is not renewed, and that is a limit on what runs under it.** A holder
   that is **alive** and runs longer than 30 s has its lock taken over, since nothing

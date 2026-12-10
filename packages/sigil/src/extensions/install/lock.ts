@@ -155,7 +155,8 @@ function tryCreate(file: string, token: string): boolean {
  * its age alone): a lock taken a moment after the first
  * read is a different one with a different token, and is left alone. A window
  * remains between the second read and the delete, which is a few microseconds
- * wide and requires two waiters to find one lock stale at once.
+ * wide and requires two waiters to find one lock abandoned at once, whether it is old
+ * or its holder is gone.
  */
 function takeOverIfAbandoned(file: string, stale: number): boolean {
   let token: string | undefined;
