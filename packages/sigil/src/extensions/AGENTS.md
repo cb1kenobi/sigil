@@ -342,9 +342,18 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   makes for itself, and `loadMountedCatalog()` does nothing where the host's equals its
   own: that is one module state, and loading the extension's catalog would take the host's
   out of effect for the whole process. An extension that shares the host's runtime is
-  translated by what the host's catalog holds. Not a case this repository has yet -- a
-  built extension carries its own copy, a bundled one too -- and written so that SIG-1013's
-  shared form cannot silently turn the host's strings English.
+  translated by what the host's catalog holds. A case this repository has now (SIG-1013's
+  shared form, loaded at run time by SIG-1049), and the guard exists so that it cannot
+  silently turn the host's strings English. It is proved end to end rather than by the
+  unit test alone (SIG-1048): `extension-locales.test.ts` builds an extension with a German
+  catalog and a shared form, deletes its `node_modules` so that only the host can answer its
+  `@ttylabs/sigil`, and spawns a host run from source. The extension comes out in the
+  **host's** German (`Servus`, not the extension's `Hallo`), and its own plural, which the
+  host's catalog lacks, stays English; `globalThis.__runtime === runtime` in the host says the
+  two are one module object. The same files under an unsatisfied range say `Hallo` and the
+  namespaces differ. What it costs is stated rather than hidden: an extension that shares
+  its host's runtime ships a catalog nothing loads, and says in English every sentence
+  the host's catalog does not hold.
 - **A call with no context loads nothing, and an extension with no `locales` loads English.**
   The first is the extension run as the program it also is, whose own `main()` loads its
   catalog. The second puts English in effect in its own copy, which is **not** the host's
@@ -360,14 +369,27 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   mounts it each of the three ways and spawns the host with `SIGIL_LOCALE` set, also for a
   host that ships no catalog of its own; `test/extensions/locale.test.ts` holds the
   module's half, with a second copy under `vi.resetModules()`.
-- **Not covered:** an extension whose `run()` calls its own copy's `main()` has nothing in
-  flight there to put the host's locale back, so what it loads is the environment's. Nothing
-  asks for it, and it is where a locale the host got from `main({ locale })` would not reach.
-  Nor is a nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
-  reach the extension's, which stays on what the nested call loaded until the next load. And
-  two unbuilt extensions that resolve one copy of the runtime that is not the host's share its
-  one catalog slot, so the later load wins for both until the next. Built extensions each carry
-  a copy and are neither.
+- **Not covered, and decided so rather than left (SIG-1048).** Each of the four needs a way
+  into the extension's copy of the runtime that the one call does not give, and a second
+  way in is the mechanism the first bullet refuses.
+  - An extension whose `run()` calls its own copy's `main()` has nothing in flight there to
+    put the host's locale back, so what it loads is the environment's. That is the host's too,
+    unless the host got its locale from `main({ locale })`, which is the one place it would
+    not reach. The extension could keep the context it was called with and pass it to
+    its `main()` as `locale`, which is a line in the extension and none in the host.
+  - A nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
+    reach the extension's, which stays on what the nested call loaded until the next load.
+    Putting it back means the host holding a handle on every mounted copy and calling into
+    each one, which is a registry of extension copies and a second call into code the host
+    already called once.
+  - Two unbuilt extensions that resolve one copy of the runtime that is not the host's share
+    its one catalog slot, so the later load wins for both until the next. Built extensions each
+    carry a copy and are neither; a slot per extension is state per extension in a module
+    that has one.
+  - An extension that exports a plain object, or was built before SIG-1009, has no call to
+    hang the load on, so its strings stay English. A shim in the host that loaded a catalog
+    for it would have to find the extension's copy of the runtime, which is the thing the
+    argument exists to avoid; `sigil build` writes the call into every extension it builds.
 - **`asked` is the environment as `loadCatalog()` saw it**, four values copied, and not the live
   object: a hook that changes `SIGIL_LOCALE` after the host's catalog was chosen must not hand
   an extension a different locale from the one the host is speaking.

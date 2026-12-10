@@ -1,13 +1,20 @@
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, '../src/sigil.ts');
+
+/** The version of `@ttylabs/sigil` the host runs, which an extension's peer range is asked about. */
+const VERSION = (
+  JSON.parse(readFileSync(resolve(here, '..', '..', 'sigil', 'package.json'), 'utf-8')) as {
+    version: string;
+  }
+).version;
 
 /**
  * What `ext greet` prints in German, and in English.
@@ -215,5 +222,144 @@ mod.default({ copy: Symbol('host'), locale: 'de' })
 
     expect(ran.stderr).toBe('');
     expect(ran.stdout).toBe(GREET_DE);
+  });
+});
+
+/**
+ * What `ext greet` prints in German when the extension **shares** its host's runtime.
+ *
+ * One runtime is one module state, so there is one catalog and it is the host's: the host
+ * says `Servus` and `Hallo vom Host` where the extension's own catalog says `Hallo`, and a
+ * sentence only the extension's catalog holds -- the plural -- stays English, because the
+ * extension's catalog is never loaded (SIG-1009's "a runtime the two share loads nothing").
+ */
+const SHARED_DE = 'Servus, you!\nHallo vom Host\n2 files changed\n';
+
+/**
+ * The shared form of a translated extension (SIG-1048, over SIG-1013 and SIG-1049).
+ *
+ * `loadMountedCatalog()` does nothing where the host's copy of the runtime is the
+ * extension's own, and until a host could really hand its runtime over at run time only a
+ * unit test said so. What is claimed here is what a person at the terminal sees from a
+ * spawned host run from source, over an extension whose directory holds **no**
+ * `node_modules`, so that the only thing that can have answered its `@ttylabs/sigil` is the
+ * host: the extension is in the host's language by the host's catalog, and the same files
+ * are in their own catalog's when the range is not satisfied.
+ */
+describe('a mounted extension that shares its host’s runtime', () => {
+  /** The extension's directory, built, with no `node_modules` left in it. */
+  let extension: string;
+
+  /** The host, run from source over `EXT_DIR`, which reports whether the runtimes are one. */
+  let app: string;
+
+  beforeAll(async () => {
+    extension = linkedFixture(
+      resolve(here, 'fixtures', 'extension-lang'),
+      'sigil-ext-shared-lang-'
+    );
+
+    const manifest = join(extension, 'package.json');
+    const parsed = JSON.parse(readFileSync(manifest, 'utf-8')) as {
+      peerDependencies?: Record<string, string>;
+      sigil: Record<string, string>;
+    };
+    parsed.peerDependencies = { '@ttylabs/sigil': `^${VERSION}` };
+    parsed.sigil.shared = './dist/extension.shared.mjs';
+    writeFileSync(manifest, JSON.stringify(parsed));
+
+    // what the extension's two forms leave on `globalThis`: its runtime, as the namespace
+    // it imported, which the host compares with its own
+    const entry = join(extension, 'index.js');
+    writeFileSync(
+      entry,
+      `import * as runtime from '@ttylabs/sigil';\nglobalThis.__runtime = runtime;\n${readFileSync(entry, 'utf-8')}`
+    );
+
+    const built = await run(cli, extension, ['build', '--quiet']);
+    expect(built.code, built.stderr).toBe(0);
+    expect(existsSync(join(extension, 'dist', 'extension.shared.mjs'))).toBe(true);
+
+    // the build needed a runtime to build against; the extension that is mounted must not
+    // have one beside it, or a shared `@ttylabs/sigil` could be the extension's own
+    rmSync(join(extension, 'node_modules'), { force: true, recursive: true });
+
+    app = linkedFixture(resolve(here, 'fixtures', 'extension-lang-host'), 'sigil-ext-shared-host-');
+    writeFileSync(
+      join(app, 'probe.mjs'),
+      `import schema from './index.js';
+import { main } from '@ttylabs/sigil';
+import * as runtime from '@ttylabs/sigil';
+
+await main({ schema });
+console.log(\`runtime:\${globalThis.__runtime === undefined ? 'none' : globalThis.__runtime === runtime}\`);
+`
+    );
+  }, 120_000);
+
+  /** Runs the host over `dir`, and splits what it said from what it measured. */
+  async function mount(
+    args: string[],
+    tag: string | undefined,
+    dir = extension
+  ): Promise<{ code: number | null; runtime: string; stderr: string; stdout: string }> {
+    const ran = await run(join(app, 'probe.mjs'), app, args, {
+      ...locale(tag),
+      EXT_DIR: dir,
+    });
+    const lines = ran.stdout.split('\n');
+    const probe = lines.findLast((line) => line.startsWith('runtime:'));
+    return {
+      code: ran.code,
+      runtime: probe?.slice('runtime:'.length) ?? '',
+      stderr: ran.stderr,
+      stdout: lines.filter((line) => line !== probe).join('\n'),
+    };
+  }
+
+  it('should be translated by the host’s catalog, which is the one runtime’s only one', async () => {
+    const ran = await mount(['ext', 'greet'], 'de');
+
+    expect(ran.stderr).toBe('');
+    expect(ran.stdout).toBe(SHARED_DE);
+    // measured rather than inferred from the German: the extension's `@ttylabs/sigil` is
+    // the very module object the host imported
+    expect(ran.runtime).toBe('true');
+  });
+
+  it('should say what it was written in where the host speaks nothing', async () => {
+    const ran = await mount(['ext', 'greet'], undefined);
+
+    expect(ran.stderr).toBe('');
+    expect(ran.stdout).toBe(GREET_EN);
+    expect(ran.runtime).toBe('true');
+  });
+
+  it('should translate a message it throws by the host’s catalog', async () => {
+    const ran = await mount(['ext', 'greet', 'nobody'], 'de');
+
+    expect(ran.code).toBe(1);
+    // the host's catalog says `Niemand beim Host` where the extension's own says
+    // `Niemand zu begrüßen`
+    expect(ran.stderr).toBe('Error: Niemand beim Host\n');
+  });
+
+  it('should be translated by its own catalog when the host does not satisfy its range', async () => {
+    // the same files, with a range no host runs: its self-contained form is mounted, with
+    // the runtime it carries, and its own catalog answers
+    const other = tempDir('sigil-ext-shared-lang-range-');
+    copyFixture(extension, other);
+    const manifest = join(other, 'package.json');
+    const parsed = JSON.parse(readFileSync(manifest, 'utf-8')) as {
+      peerDependencies: Record<string, string>;
+    };
+    parsed.peerDependencies['@ttylabs/sigil'] = '^999.0.0';
+    writeFileSync(manifest, JSON.stringify(parsed));
+
+    const ran = await mount(['ext', 'greet'], 'de', other);
+
+    expect(ran.stderr).toBe('');
+    expect(ran.stdout).toBe(GREET_DE);
+    expect(ran.runtime).toBe('false');
   });
 });
