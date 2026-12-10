@@ -98,7 +98,8 @@ export async function linkExtension(
  *
  * @param mount - The name it is mounted under.
  * @param opts - The directory, and `dryRun` to be told what would change and change nothing: the
- *   source is asked which version it names now, no package is downloaded, and `would-upgrade`
+ *   source is asked which version it names now, nothing is installed (a registry and GitHub
+ *   are not asked for the package; a URL or a file is read for its version), and `would-upgrade`
  *   comes back where `upgraded` would have.
  * @returns `upgraded` with the install, `current`, or `skipped` with why.
  * @throws A `CLIError` when nothing is installed under the name, or the new version cannot be installed.

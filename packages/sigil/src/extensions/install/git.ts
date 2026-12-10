@@ -417,7 +417,7 @@ export async function fetchGit(
   root: string,
   limit: number = DOWNLOAD_MAX
 ): Promise<Fetched> {
-  return (await fetchedGit(source, root, limit)) as Fetched;
+  return fetchedGit(source, root, limit);
 }
 
 /**
@@ -443,9 +443,20 @@ export async function resolveGit(
 }
 
 /**
- * The body of {@link fetchGit} and {@link resolveGit}: `bytes` is there when a `limit` was,
- * and with none the archive is not written.
+ * The body of {@link fetchGit} and {@link resolveGit}. The overloads say that `bytes` is there
+ * when a `limit` was, and with none the archive is not written, so neither caller has to be
+ * told so by a cast.
  */
+async function fetchedGit(
+  source: Extract<ParsedSource, { kind: 'git' }>,
+  root: string,
+  limit: number
+): Promise<Fetched>;
+async function fetchedGit(
+  source: Extract<ParsedSource, { kind: 'git' }>,
+  root: string,
+  limit: undefined
+): Promise<{ commit: string }>;
 async function fetchedGit(
   source: Extract<ParsedSource, { kind: 'git' }>,
   root: string,

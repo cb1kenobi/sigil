@@ -1718,12 +1718,13 @@ asserted by reading the record and the mount's directory back.
 #### `--dry-run` and `--json` (SIG-1057)
 
 - **`--dry-run` compares the version the source names now with the one installed, and
-  nothing else.** That is the simpler of the two answers the ticket offered; the other was to
-  download the package and compare an integrity digest, which is an install without the last
+  nothing else.** (Amended by SIG-1068 below: a file and a URL are read for theirs, and a
+  dry run writes a scratch directory for them.) That is the simpler of the two answers the
+  ticket offered; the other was to download the package and compare an integrity digest, which is an install without the last
   step and would put every byte on the wire to say "yes". It is `upgradeExtension(mount,
   { dir, dryRun: true })` and takes the real upgrade's own path as far as the question is the
   same -- the missing-files, link, `--integrity`, query and full-commit answers come first and
-  are identical -- and stops where the real one would fetch. It takes **no lock** (nothing is
+  are identical -- and stops where the real one would install. It takes **no lock** (nothing shared is
   written, so there is nothing to protect), writes no record and puts nothing in the store.
   What each record is asked:
   - **npm**: `resolvePackage()`, the packument and no tarball; the version is compared with
@@ -1742,10 +1743,39 @@ asserted by reading the record and the mount's directory back.
     does something else is worse than a slow one. So this is **not** free of network: it is one
     shallow fetch into a `.partial-` directory under the extensions directory, removed in a
     `finally`, which is the one thing a git dry run writes and leaves nothing of.
-  - **url** and **file**: **skipped**, with the reason that the package would have to be read
-    to know its version. A URL's version is in a manifest inside the tarball, and a file's is
-    the same; reading the file is cheap but is not "the resolved version", and one rule for
-    both is easier to say than two.
+  - **file** and **url** (SIG-1068): **read**, and not skipped. Neither names its version
+    without its package -- it is in the `package.json` inside the archive -- so the file is read
+    where it is and the URL's archive is downloaded into memory, and `archiveVersion()` asks
+    the archive what an install asks it: `readTar()`, `extractTo()` into a `.partial-`
+    directory, `readManifest()` and `versionOf()`, the very functions `fromTarball()` calls,
+    so a version-less package is the same `sha256-...` name and an archive an install refuses
+    for what is in it (a path outside it, no `package.json`, a version that is not a directory
+    name) is refused here in the same words when it has that one fault -- an archive with two
+    is refused for the first the dry run reaches, which is not always the one an install does,
+    because `fromTarball()` asks the kind before the version. The manifest read has the scratch
+    directory hidden by the same `inArchive()`; `extractTo()`'s own errors name it, here and in
+    an install alike. What is **not** asked is the kind, the name and the dependencies, which
+    is the "compares versions and nothing else" rule already recorded for npm -- and which
+    means a file or URL can be **`current`** where the real upgrade refuses it, a package that
+    has renamed itself or lost what it mounts at the same version, as well as `would-upgrade`
+    where it would refuse a different one. A file or URL dry run needs the extensions
+    directory to be writable, because the scratch directory is made in it; an npm or GitHub
+    one does not, and a read-only store fails the file or URL one with the `mkdtemp` error. The scratch directory is removed in a `finally`, as the
+    git dry run's is, and is the one thing written. A file that is gone, or a directory now, is a
+    failure with the real upgrade's own words (`directoryNow()`, one definition).
+  - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
+    it was refused: a URL record is the one kind a dry run could say nothing about, and an
+    answer that costs one download -- which the upgrade it predicts makes anyway -- is better
+    than none. So "no package is downloaded" is **no longer true of `--dry-run`** and is not
+    said: it is "nothing is installed", with a registry and GitHub not asked for the package,
+    a git address fetched into a scratch directory, and a URL downloaded into memory. That is
+    in the option's `desc`, `upgradeExtension()`'s and `UpgradeOptions.dryRun`'s docs, the
+    README and `docs/installing-extensions.md`. The download goes through `download()`, with
+    its size cap and timeout, and a URL whose address a record did not keep is still skipped
+    before any of this, so no query or credential is fetched.
+  - **`fetchedGit()` is typed by overload and not by a cast** (SIG-1068): `archive: true` returns
+    a `Fetched` and `archive: false` a bare `{ commit }`, so `fetchGit()` and `resolveGit()` each
+    say what they return without `as Fetched`.
 - **`--json` is `format: true`, as `list` is, and the answer is one array.** One result
   per name, in the order they were asked (or `list`'s order for none), each
   `{ name, from, to, status, reason? }`: `name` is the mount, `from` the version that was

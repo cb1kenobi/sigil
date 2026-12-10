@@ -242,33 +242,164 @@ describe('extensions upgrade --dry-run, an npm record', () => {
   });
 });
 
-describe('extensions upgrade --dry-run, what cannot name a version without its package', () => {
-  it('should skip a URL record, and ask the network for nothing', async () => {
-    const url = 'https://downloads.example/ext.tgz';
+describe('extensions upgrade --dry-run, a file record and a URL record', () => {
+  const url = 'https://downloads.example/ext.tgz';
 
+  /** A file record installed at its first version, then rewritten as the second. */
+  async function fileRecord(first: Member[], second: Member[]): Promise<string> {
+    const file = join(box, 'ext.tgz');
+
+    mkdirSync(box, { recursive: true });
+    writeFileSync(file, tgz(first));
+    await installExtension(file, { dir });
+    writeFileSync(file, tgz(second));
+
+    return file;
+  }
+
+  it('should read a file and say what version it holds, and write nothing', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.3.0'));
+
+    const before = snapshot();
+    const ran = await run('upgrade', '--dry-run', 'ext');
+
+    expect(ran.out).toBe('Would upgrade ext 1.0.0 -> 1.3.0\n');
+    expect(ran.code).toBe(0);
+    expect(snapshot()).toEqual(before);
+    expect(readRecords(dir)['ext']!['version']).toBe('1.0.0');
+  });
+
+  it('should say a file is current when it holds the version installed', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.0.0'));
+
+    const ran = await run('upgrade', '--json', '--dry-run', 'ext');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      { from: '1.0.0', name: 'ext', status: 'current', to: '1.0.0' },
+    ]);
+  });
+
+  it('should name a version-less file the way an install does, by its bytes', async () => {
+    await fileRecord(sigilPkg('ext'), sigilPkg('ext', undefined, { description: 'changed' }));
+
+    const ran = await run('upgrade', '--json', '--dry-run', 'ext');
+    const [result] = JSON.parse(ran.out) as { from: string; status: string; to: string }[];
+
+    expect(result!.status).toBe('would-upgrade');
+    expect(result!.to).toMatch(/^sha256-[0-9a-f]{12}$/);
+    expect(result!.to).not.toBe(result!.from);
+
+    const real = await upgradeExtension('ext', { dir });
+
+    expect(real.status === 'upgraded' && real.installed.record.version).toBe(result!.to);
+  });
+
+  it('should leave a file the real upgrade refuses for what is in it as it refused it, in the same words', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '../x'));
+
+    const before = snapshot();
+    const dry = await run('upgrade', '--dry-run', 'ext');
+    const real = await run('upgrade', 'ext');
+
+    expect(dry.err).toMatch(/^Could not upgrade ext: The package's version "..\/x" cannot be used/);
+    expect(dry.err.split('\n')[0]).toBe(real.err.split('\n')[0]);
+    expect(dry.code).toBe(1);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('should hide its scratch directory in what it refuses, as an install does', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), [{ data: 'x', path: 'package/readme.md' }]);
+
+    const ran = await run('upgrade', '--dry-run', 'ext');
+
+    expect(ran.err).toMatch(/^Could not upgrade ext: the package has no package\.json/);
+    expect(ran.err).not.toContain('.partial');
+  });
+
+  it('should fail for a file that is gone, a directory now, and leave what it made nowhere', async () => {
+    const file = await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.1.0'));
+    const before = snapshot();
+
+    rmSync(file);
+
+    const gone = await run('upgrade', '--dry-run', 'ext');
+
+    expect(gone.err).toMatch(/^Could not upgrade ext: Cannot install .*there is no such file/);
+
+    mkdirSync(file);
+
+    const directory = await run('upgrade', '--dry-run', 'ext');
+
+    expect(directory.err).toMatch(/^Could not upgrade ext: .* is a directory now/);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('should download a URL into memory and read it, installing and writing nothing', async () => {
     routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
     await installExtension(url, { dir });
+    routes.set(url, () => answer(tgz(sigilPkg('ext', '1.2.0'))));
+
+    const before = snapshot();
+
     asked.length = 0;
 
     const ran = await run('upgrade', '--dry-run', 'ext');
 
-    expect(ran.out).toMatch(/^Skipped ext: its package would have to be read to know its version/);
-    expect(ran.code).toBe(0);
-    expect(asked).toEqual([]);
+    expect(ran.out).toBe('Would upgrade ext 1.0.0 -> 1.2.0\n');
+    expect(asked).toEqual([url]);
+    expect(snapshot()).toEqual(before);
+    expect(readRecords(dir)['ext']!['version']).toBe('1.0.0');
   });
 
-  it('should skip a file record', async () => {
-    const file = join(box, 'ext.tgz');
+  it('should not take the mount lock for a file or a URL, which a held one would make it wait for', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.1.0'));
 
-    mkdirSync(box, { recursive: true });
-    writeFileSync(file, tgz(sigilPkg('ext', '1.0.0')));
-    await installExtension(file, { dir });
-    writeFileSync(file, tgz(sigilPkg('ext', '1.3.0')));
+    const ran = await withMountLock(dir, 'ext', () => run('upgrade', '--dry-run', 'ext'));
+
+    expect(ran.out).toBe('Would upgrade ext 1.0.0 -> 1.1.0\n');
+  });
+
+  it('should say current for a package that has renamed itself at the version installed, which the real upgrade refuses', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('other', '1.0.0'));
+
+    expect((await upgradeExtension('ext', { dir, dryRun: true })).status).toBe('current');
+    await expect(upgradeExtension('ext', { dir })).rejects.toThrow(/is a different extension/);
+  });
+
+  it('should say a URL is current when its archive holds the version installed', async () => {
+    routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
+    await installExtension(url, { dir });
 
     const ran = await run('upgrade', '--dry-run', 'ext');
 
-    expect(ran.out).toMatch(/^Skipped ext: the file would have to be read/);
-    expect(readRecords(dir)['ext']!['version']).toBe('1.0.0');
+    expect(ran.out).toBe('ext is up to date (1.0.0).\n');
+  });
+
+  it('should fail for a URL that does not answer, and leave the install as it was', async () => {
+    routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
+    await installExtension(url, { dir });
+    routes.delete(url);
+
+    const before = snapshot();
+    const ran = await run('upgrade', '--dry-run', 'ext');
+
+    expect(ran.err).toMatch(/^Could not upgrade ext: /);
+    expect(ran.code).toBe(1);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('should name the version the real upgrade then installs', async () => {
+    routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
+    await installExtension(url, { dir });
+    routes.set(url, () => answer(tgz(sigilPkg('ext', '1.2.0'))));
+
+    const dry = await upgradeExtension('ext', { dir, dryRun: true });
+    const real = await upgradeExtension('ext', { dir });
+
+    expect([dry.status, real.status]).toEqual(['would-upgrade', 'upgraded']);
+    expect(dry.status === 'would-upgrade' && dry.to).toBe(
+      real.status === 'upgraded' && real.installed.record.version
+    );
   });
 });
 
