@@ -740,7 +740,10 @@ scripts it will not run are something a caller has to be told; they arrive as
     "has no command line", since a process the test cannot name is exactly what it must not
     skip, and bun and git are still asserted gone. The failure message gives pid, parent,
     creation time, name and path of the row, and what the pid is now. **Not done:** the 5 s wait
-    is not longer (nothing says the stop was slow) and `conhost.exe` is not excluded by name,
+    is not longer (nothing says the stop was slow; the table is read again after it, which is
+    PowerShell's start-up later, so a child that dies in that window passes where it would have
+    failed, and a re-read that does not contain the test's own process is a failure rather than
+    proof of anything) and `conhost.exe` is not excluded by name,
     since nothing says it was one; if the next failure names one that is still alive and was
     created after bun, it is a child the stop missed or a console host to exclude by name,
     with the evidence. The creation-time rule is proven by `descendants()` over a table, on

@@ -367,8 +367,8 @@ function row(one: Proc | undefined): string {
  * What a process started: itself first, then everything under it. Windows never rewrites a
  * parent pid, and a pid is given out again, so a row naming the parent's pid may be a process
  * that was started under another one of that number long before. A child is never older than
- * its parent, which is what tells the two apart (`started` is 0 where it is not known, and then
- * nothing is excluded).
+ * its parent, which is what tells the two apart (`started` is 0 where it is not known, of either one, and
+ * then that child is kept).
  */
 function descendants(all: readonly Proc[], top: Proc): Proc[] {
   const found = [top];
@@ -382,7 +382,7 @@ function descendants(all: readonly Proc[], top: Proc): Proc[] {
           one.ppid === parent.pid &&
           one.pid !== parent.pid &&
           !found.includes(one) &&
-          one.started >= parent.started
+          (one.started === 0 || parent.started === 0 || one.started >= parent.started)
       )
     );
   }
@@ -2608,7 +2608,7 @@ describe('the real bun', () => {
             '-NoProfile',
             '-NonInteractive',
             '-Command',
-            '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId) $($_.ParentProcessId) $made $($_.Name) $($_.ExecutablePath)" }',
+            '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
           ],
         ]
       : [PS ?? 'ps', ['-axo', 'pid=,ppid=,command=']];
@@ -2624,15 +2624,16 @@ describe('the real bun', () => {
           out
             .split(/\r?\n/)
             .map((line) =>
+              // tab-separated on Windows, since a name may hold a space and a path may be empty
               windows
-                ? /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line)
+                ? /^\s*(\d+)\t(\d+)\t(\d+)\t([^\t]*)\t([^\t]*)$/.exec(line)
                 : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
             )
             .filter((found) => found !== null)
             .map((found) =>
               windows
                 ? {
-                    command: found[5]!,
+                    command: found[5]!.trim(),
                     name: found[4]!,
                     pid: Number(found[1]),
                     ppid: Number(found[2]),
@@ -2667,7 +2668,14 @@ describe('the real bun', () => {
       return;
     }
 
-    const now = (await processes()).find((other) => other.pid === one.pid);
+    const table = await processes();
+    const now = table.find((other) => other.pid === one.pid);
+
+    // a read that failed is an empty table, and no process in it is not a process that is gone
+    expect(
+      table.some((other) => other.pid === process.pid),
+      `the process table was read again and this process is not in it (${table.length} rows)`
+    ).toBe(true);
 
     expect(
       now !== undefined && now.started === one.started,
@@ -2871,6 +2879,13 @@ describe('the process tree a test reads from the table', () => {
 
   it('should keep every child where the table has no creation time', () => {
     const bun = proc(100, 1, 0);
+    const git = proc(200, 100, 0);
+
+    expect(descendants([git, bun], bun)).toEqual([bun, git]);
+  });
+
+  it('should keep a child whose creation time is not known under a parent whose is', () => {
+    const bun = proc(100, 1, 5000);
     const git = proc(200, 100, 0);
 
     expect(descendants([git, bun], bun)).toEqual([bun, git]);
