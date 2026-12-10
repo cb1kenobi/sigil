@@ -187,6 +187,12 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
   // given there, and listing one -- or promising `[options]` in the usage line --
   // would offer what the parser will not read. Completion makes the same call
   const inherited = cmd.passthrough === true ? [] : withoutTwins(shown(reachable));
+  // the one case where the dropped block is still true of something: a `default` command
+  // is dispatched when argv never named it, so the options above it are read there as
+  // they are for any command. Unconditional, because the root always has `--help` to
+  // read -- asking whether any option is listed would be a question the markdown page
+  // cannot answer the same way (SIG-1052)
+  const unnamed = cmd.passthrough === true && cmd.default === true;
   const args = internal.args;
   // the names help may print, less the one the usage line already names -- and
   // a name that is nothing but an alias, `'@b'`, is that one. Asked of the
@@ -262,6 +268,10 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
     blocks.push(section(__`Global options:`, inherited.map(optionRow), list));
   }
 
+  if (unnamed) {
+    blocks.push(textNode(defaultPassthroughNote()));
+  }
+
   const examples = exampleList(cmd.examples);
   if (examples.length > 0) {
     blocks.push(exampleSection(examples, list));
@@ -270,6 +280,25 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
   // one blank line between blocks, which is what `row-gap` is: the joining that
   // used to be `.join('\n\n')` over strings
   return box({ class: 'sigil-help', 'flex-direction': 'column', 'row-gap': 1 }, ...blocks);
+}
+
+/**
+ * The one sentence a `default` command that claims the rest of argv owes its reader.
+ *
+ * Nothing after the command's name reaches the host, so help and the markdown
+ * reference list no host option under it -- but a `default` command is dispatched
+ * when argv never named it, and then the host reads its options as it does for any
+ * command. One sentence rather than a second list, and **one definition** of
+ * the words: help prints it translated and the reference prints it through
+ * `inEnglish()` (SIG-1052). Whether to print it is asked separately by each, and a
+ * lazily loaded module whose own `default` differs from its placeholder's can make
+ * them answer differently -- see "A command that claims the rest of argv" in this
+ * directory's AGENTS.md.
+ *
+ * @returns The sentence.
+ */
+export function defaultPassthroughNote(): string {
+  return __`The options of the commands above it still apply when it runs without being named.`;
 }
 
 /**

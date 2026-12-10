@@ -1,3 +1,4 @@
+import debug from '../debug/index.js';
 import { mountContext } from '../i18n/index.js';
 import { importModule } from '../parser/command/import-module.js';
 import type { Command, ExtensionDeclaration, MountedExtension, ParseState } from '../types.js';
@@ -14,6 +15,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+const { log } = debug('sigil:extensions');
 
 /**
  * The extensions a mount is already inside, as real paths, outermost first.
@@ -212,6 +215,41 @@ function realPath(path: string): string {
 }
 
 /**
+ * Imports the module of a sigil extension found on disk: its shared form where this host
+ * can supply the runtime it leaves out, and the self-contained one otherwise (SIG-1049).
+ *
+ * A shared form that **fails to import** is not a failure of the extension: it is a copy of
+ * the runtime that does not have what the form asked for, and the self-contained module is
+ * always there. Only the import is retried. What the module's schema does once it is loaded
+ * is the extension's own, and running it twice because the first answer was unwelcome would
+ * be a second run of code with side effects.
+ *
+ * @param info - What was mounted.
+ * @returns The module.
+ */
+async function importFromDisk(info: ExtensionInfo): Promise<unknown> {
+  if (info.shared !== undefined && info.peer !== undefined) {
+    // a chunk of its own: an app whose extensions ship no shared form never loads it
+    const { sharedModule, unshare } = await import('./share.js');
+    const shared = sharedModule(info);
+
+    if (shared !== undefined) {
+      try {
+        return await importModule(pathToFileURL(shared).href);
+      } catch (cause) {
+        // the self-contained form asks for the runtime as it always did
+        unshare(info.path);
+        log(
+          `The shared form of "${escapeControls(info.name)}" did not load, so its self-contained form does: ${errorMessage(cause)}`
+        );
+      }
+    }
+  }
+
+  return importModule(pathToFileURL(info.module!).href);
+}
+
+/**
  * Imports a sigil extension's module and answers with its schema as a command.
  *
  * Whatever the generated entry of a built app accepts is accepted here: the module's
@@ -231,7 +269,7 @@ async function loadSchema(
   info: ExtensionInfo,
   entry: ExtensionEntry,
   chain: readonly string[],
-  fetch: () => Promise<unknown> = () => importModule(pathToFileURL(info.module!).href)
+  fetch: () => Promise<unknown> = () => importFromDisk(info)
 ): Promise<{ default: Command }> {
   let schema: unknown;
 

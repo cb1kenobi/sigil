@@ -151,7 +151,15 @@ token out of it.
 A registry is an `https://` URL, which may have a path
 (`https://acme.example/artifactory/api/npm/npm`) and may not have a user name, a
 password, a query or a fragment. An error about one names where it was set and never
-what it was.
+what it was. A value with a control, format or otherwise invisible character in it
+(a zero-width space in a host, say) is refused as well, because a URL parser quietly
+removes some of them and the registry it then asks would not be the one that was written.
+
+A mirror may answer with tarball addresses that still name `registry.npmjs.org`. When
+the registry is not npm's, a tarball on npm's host is fetched from the registry's host
+instead, as npm's own `replace-registry-host` does by default; a tarball on any other
+host is fetched from there, as given. What a tarball must hash to is the registry's
+`dist.integrity` either way.
 
 `.npmrc` files are **not** read, and neither is anything that authenticates: no auth
 token is sent, so a registry that wants one answers `401` and the install says so.

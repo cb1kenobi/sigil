@@ -781,7 +781,9 @@ the app's, and its required options are still checked. A command that is the
 Help lists none of the app's options under such a command, and neither do the
 generated reference pages: they cannot be given after the command name. They
 can still be set before it, through the environment or a `default`, or through
-the `input` of an MCP call.
+the `input` of an MCP call. Under a `default` command, which is dispatched
+without being named, help and the page add one sentence saying the app's options
+still apply when it runs that way.
 
 `passthrough` beside `args`, `options`, `commands` or `format` throws, as
 `path` beside `run` does. Completion offers nothing after the name.
@@ -2023,6 +2025,10 @@ and the "did you mean" included, and a hidden command is printed when it is
 named. What the mapping says and leaves out is under
 [`sigil/reference`](#sigilreference), and `sigil reference --json-schema` prints
 the same document from the toolchain.
+
+Under a `passthrough` command the schema keeps the options of the commands above it,
+on purpose: "cannot be given after the name" is about where a token may stand in argv,
+and an MCP call delivers `input` rather than tokens, so the call still sets them.
 
 `schema.schema: false` adds nothing, and an app that declares its own `schema`
 command, or an alias of that name, keeps it. A command resolves before a
@@ -3499,13 +3505,15 @@ renderHelp(state, { width: 100 }); // renders a context chain directly
 `HelpOptions` takes `ansi`, `gap`, `indent`, `maxLabel`, `name`, `sections`,
 and `width`.
 
-Two of help's own rules are published for anything else that lists a command:
+Three of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
 stands unless that would show nothing or hide where it ends, anything else as
 JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
 spellings a row shows, short before long, leaving off the positive spelling a
-negated flag also answers to. The toolchain's markdown reference prints with
-both, so a page and a help screen cannot come to disagree about either.
+negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
+`default` command that claims argv owes its reader, that the app's options still apply
+when it runs without being named. The toolchain's markdown reference prints with all
+three, so a page and a help screen cannot come to disagree about the words.
 
 ### `sigil/error-handler`
 

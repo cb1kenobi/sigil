@@ -405,7 +405,15 @@ same schema with the runtime left as an import. A host whose own runtime satisfi
 bundles it in place of `extension.mjs` and resolves that import to its own copy, so it holds
 one. Otherwise it bundles `extension.mjs`: a mismatch costs a second runtime and is never an
 error, and an extension with only `extension` works as before. The host's copy needs every
-subpath the extension imports, which the range is there to promise. One runtime
+subpath the extension imports, which the range is there to promise. A host that
+mounts an extension from disk, as an installed one is, does the same at run time when it is a
+`@ttylabs/sigil` package on disk -- an app run from source, or one that depends on the package
+and is not bundled -- and its version satisfies the range: the extension's `@ttylabs/sigil`
+imports resolve to the host's copy, and nothing else of the host's resolution changes. A host
+built by `sigil build` has the runtime bundled into its own files and nothing to point an
+import at, so it loads `extension.mjs`, as a runtime without `module.registerHooks()` (Bun)
+does. A shared form that fails to load falls back to `extension.mjs` rather than failing the
+extension. One runtime
 also means one catalog: an extension mounted this way is translated by the host's catalog
 alone, as one run from source that shares the host's copy is. `sigil check` warns when
 `shared` names a file the build does not write or has no peer range.
