@@ -351,7 +351,14 @@ separate program needs, and it is not an implicit `--`:
   one that declares it;
 - tokens **before** the name are still the app's, and the app's own required
   options are still validated. A bare positional before the name is an
-  unexpected argument, since the command declares no arguments.
+  unexpected argument, since the command declares no arguments;
+- its help lists none of the app's options: there is no `Global options:` block
+  and no `[options]` on the usage line for them, and the generated reference
+  pages say the same -- an option of the app's cannot be given after the command
+  name, where the name was typed with its parents (see below). It
+  can still be set before the name, through the environment, through a
+  `default`, or through the `input` of an MCP call, so `inputSchemas()` still
+  lists it.
 
 The name has to be typed with its parents: a passthrough command under a
 `default` command that argv reached without naming it (`mycli tool` for

@@ -63,6 +63,9 @@ export function extensionsCommand(options: { dir: string }): Command {
             desc: 'Check the download against this digest, as sha512-<base64>. A URL without one is installed unverified',
           },
           '--name [name]': { desc: "What to mount it as, instead of the package's name" },
+          '--registry [url]': {
+            desc: "The npm registry to look the package up in, an https URL. Only for an npm package. It outranks npm_config_registry and a scope's npm_config_@scope:registry",
+          },
         },
 
         async run({ argv }) {
@@ -72,6 +75,7 @@ export function extensionsCommand(options: { dir: string }): Command {
             ...(argv.force ? { force: true } : {}),
             ...(argv.integrity !== undefined ? { integrity: argv.integrity } : {}),
             ...(argv.name !== undefined ? { name: argv.name } : {}),
+            ...(argv.registry !== undefined ? { registry: argv.registry } : {}),
           });
 
           // a URL with nothing to check it against is installed, and says so on

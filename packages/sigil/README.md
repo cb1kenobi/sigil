@@ -778,6 +778,11 @@ in `state._` and `allowExtraArguments` is not asked. Tokens before the name are
 the app's, and its required options are still checked. A command that is the
 `default` of its parent was never named, so its `state.passthrough` is `[]`.
 
+Help lists none of the app's options under such a command, and neither do the
+generated reference pages: they cannot be given after the command name. They
+can still be set before it, through the environment or a `default`, or through
+the `input` of an MCP call.
+
 `passthrough` beside `args`, `options`, `commands` or `format` throws, as
 `path` beside `run` does. Completion offers nothing after the name.
 
@@ -825,6 +830,13 @@ travel: `version`, `settings`, `completion`, `schema`, `quiet`, `locales` and th
 `beforeParse` and `afterParse` hooks are dropped, as are the schema's `alias`,
 `hidden` and `default`, which would let it rename itself or take over the host.
 Its `formats` apply to it and its subcommands only.
+
+Its strings are translated by its **own** `locales`, picked by the host's locale. The
+host calls the function a module exports with `{ copy, locale }`; `sigil build` writes the
+call that loads the catalog, and a module you write makes it with
+`loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`. The host's catalog
+never translates the extension, nor the extension's the host, where the extension carries
+its own runtime.
 
 A `node` or `executable` extension is a command that
 [claims the rest of argv](#a-command-that-claims-the-rest-of-argv): it gets
@@ -3543,7 +3555,7 @@ locale(); // 'de', or undefined for English
 ```
 
 See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
-`normalizeLocale()`, `localeChain()` and `templateKey()`, and
+`normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`, and
 `SIGIL_KEYS` from `@ttylabs/sigil/i18n-keys`.
 
 ### `sigil/i18n-keys`
@@ -10374,7 +10386,7 @@ import {
 
 installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
 skippedExtensions(state); // what a command left out, and why
-inspectExtension('./tools/greeter'); // { kind: 'sigil', module, name, desc, path }
+inspectExtension('./tools/greeter'); // { kind: 'sigil', module, shared?, peer?, name, desc, path }
 programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
 ```
 
@@ -10519,6 +10531,8 @@ directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused. An npm name is looked up in `registry` when
 given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
+`isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
+with, exported for asking a version against a range.
 
 **From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 

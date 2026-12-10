@@ -263,11 +263,9 @@ never crosses over. What does is the process: one terminal, one `--quiet`, one
   lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
   `add()` and `replace()` and `OptionRegistry.add()`; an argument is a plain list
   and has no registry to ask.
-- **The extension's strings stay English in v1.** Its `__` is its own copy's and
-  has no catalog, and the host's catalog keys the host's sentences. Nothing here
-  translates a string an extension wrote, and an extension that wants a language
-  has to bring it, which is what `locales` on its own schema would have done and is
-  ignored (below).
+- **The extension's strings are translated by the extension's own catalog**, which
+  its copy of the runtime reads and the host's does not -- see "An extension's own
+  strings are translated by its own catalog" below. This used to be "English in v1".
 - **Everything else the copies share already did.** A `CLIError` is read off a
   `Symbol.for()` brand, so one an extension throws is a report and not a crash in the
   host; `main()`'s output guard and the run-output slot are `Symbol.for()` keys.
@@ -283,7 +281,8 @@ refused**: a working app must not become unmountable for carrying a `version`.
   (`afterRun`, `beforeError`, `subcommandLoaded`, and `help`, `init` and `parse`),
   `baseDir`, and `formats` -- scoped, below.
 - **Dropped, and documented:** `settings`, `version`, `updateCheck`,
-  `topicSeparator`, `defaultLocale`, `locales`, and the `quiet`, `completion` and
+  `topicSeparator`, `defaultLocale`, `locales` (dropped from the **command**; the extension's
+  own runtime has already read it, below), and the `quiet`, `completion` and
   `schema` booleans; `help` **when it is a boolean** (a command's own `help` is a
   renderer or a string, and is kept); `beforeParse` and `afterParse`, which fire
   from the schema of the run and so are the host's alone. `alias`, `hidden` and
@@ -302,6 +301,78 @@ refused**: a working app must not become unmountable for carrying a `version`.
   `state.contexts`. A process-wide registry would be one two extensions could not
   both have a `yaml` in, and would offer an extension's serializer to the host's own
   commands. The extension's `yaml` wins its name **under the extension only**.
+
+### An extension's own strings are translated by its own catalog (SIG-1009)
+
+A mounted extension's `__` is its own copy's, so it read a catalog nothing ever loaded
+there, and the host's catalog keys the host's sentences. Its strings stayed English
+whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
+`asCommand()` with the rest of the root's.
+
+- **The host's locale crosses as an argument, and nothing else does.** `formats` crosses
+  as data the host builds from and quiet as a `Symbol.for()` slot, and neither would do:
+  a catalog is state in the _extension's_ copy, which only that copy's own code can set,
+  and a second global both copies agree on is the thing this section refuses. The one
+  place the host already calls into the extension is the function its module exports, so
+  `loadSchema()` calls it with `mountContext()` -- `{ copy, locale }` -- and the function
+  does `loadMountedCatalog(context, locales)`, in its own copy. `sigil build` writes that
+  call into the module it generates, once the schema is composed, which is where
+  `main()` loads a catalog. A hand-written extension that exports a function makes it
+  itself; one that exports an **object** has no call to hang it on and its `locales` are
+  ignored, so it stays English. The argument is plain data and is ignored by a function
+  that does not read it, so an extension built before this existed, and a host from
+  before it, each cost nothing: English, as before.
+- **`locale` is the tag the host was asked for**, not the one its own catalog was found
+  under. `LANG=de_AT` served by the host's `de` is still `de-AT`, so an extension that
+  ships `de-AT` is reached by the same chain the host's own is. It is kept by
+  `loadCatalog()` and `setLocale()` as a _question_ (`asked` in `i18n/index.ts`), answered
+  only when an extension is mounted, so a host that mounts nothing resolves nothing it did
+  not before -- `loadCatalog()` still skips resolving a locale for an app with no
+  `locales`, and a host with none of its own still has one to hand on. `saveLocale()` keeps
+  it with the rest, for a nested `main()`. A locale set by `setLocale()` **after** the
+  extension loaded does not reach it: the extension's catalog is chosen once, when argv
+  named it, as the host's own is chosen once for a parse error.
+- **Each side translates only its own.** Each copy reads only its own state, so the
+  host's catalog never translates the extension's sentences and the extension's never
+  translates the host's: a sentence the extension's catalog lacks is English in the
+  extension even where the host's has it. That is the property, and the case that proves
+  it is a sentence both say, translated two ways.
+- **A runtime the two share loads nothing.** `MountContext.copy` is a symbol each copy
+  makes for itself, and `loadMountedCatalog()` does nothing where the host's equals its
+  own: that is one module state, and loading the extension's catalog would take the host's
+  out of effect for the whole process. An extension that shares the host's runtime is
+  translated by what the host's catalog holds. Not a case this repository has yet -- a
+  built extension carries its own copy, a bundled one too -- and written so that SIG-1013's
+  shared form cannot silently turn the host's strings English.
+- **A call with no context loads nothing, and an extension with no `locales` loads English.**
+  The first is the extension run as the program it also is, whose own `main()` loads its
+  catalog. The second puts English in effect in its own copy, which is **not** the host's
+  (that case returned above), so it clears only what an earlier extension that shares the
+  copy -- two unbuilt extensions resolving one `@ttylabs/sigil` -- left there. Without it the
+  second said the first's German. A shared runtime is also where "never translates"
+  above stops being true: a hand-written extension run from source beside a host that
+  resolves the same package has one module state, and is translated by the host's catalog.
+- **All three ways of mounting go through the one call.** From disk in a host run from
+  source, from disk in a built host, and bundled into a host (SIG-1012): `loadSchema()`
+  calls whatever the module exports, whichever way the module was reached.
+  `packages/cli/test/extension-locales.test.ts` builds an extension with a German catalog,
+  mounts it each of the three ways and spawns the host with `SIGIL_LOCALE` set, also for a
+  host that ships no catalog of its own; `test/extensions/locale.test.ts` holds the
+  module's half, with a second copy under `vi.resetModules()`.
+- **Not covered:** an extension whose `run()` calls its own copy's `main()` has nothing in
+  flight there to put the host's locale back, so what it loads is the environment's. Nothing
+  asks for it, and it is where a locale the host got from `main({ locale })` would not reach.
+  Nor is a nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
+  reach the extension's, which stays on what the nested call loaded until the next load. And
+  two unbuilt extensions that resolve one copy of the runtime that is not the host's share its
+  one catalog slot, so the later load wins for both until the next. Built extensions each carry
+  a copy and are neither.
+- **`asked` is the environment as `loadCatalog()` saw it**, four values copied, and not the live
+  object: a hook that changes `SIGIL_LOCALE` after the host's catalog was chosen must not hand
+  an extension a different locale from the one the host is speaking.
+- **Help, errors and plurals follow with no more mechanism.** Help asks a `desc` thunk
+  when it is rendered, an error is translated where it is built, and a plural reads the
+  same copy's `Intl.PluralRules`.
 
 ### A broken or colliding extension never breaks the app
 
@@ -489,7 +560,8 @@ nowhere.
   the mount's, so `extensions list` and this say one thing. Both halves go through
   `escapeControls()`: the name is a key the app wrote but the reason carries a path, and a
   path is whatever the file system holds. English and not `__`, with every other message
-  in this directory ("The extension's strings stay English in v1").
+  in this directory: it is the host's sentence about the host's own mount, and the
+  host's catalog does not key it.
 - **Pinned by** `test/extensions/missing.test.ts`, which also holds the two in-process
   cases that were unasserted: a program removed between the mount and the spawn (`ENOENT`
   is an `ExtensionError` naming it) and a module removed between the mount and the load.
@@ -660,7 +732,7 @@ build in three, and none of the decisions is the obvious one.
   carries its own runtime, so the app holds two copies, which is what "Two copies of the
   runtime" is for, and is larger by one. A source module is bundled as it stands, and
   `import.meta.dirname` in it is the chunk's: build it first. Sharing one runtime where
-  versions are compatible is a separate ticket. The module's `baseDir` is the schema's own, and
+  versions are compatible is SIG-1013, below. The module's `baseDir` is the schema's own, and
   `undefined` when it sets none: the directory it was built in is not one the app can name,
   which only matters to a module with a relative `commands` and no baked tree.
 - **Not bundled: `--bin`, which does not generate the entry.** An app that brings its own
@@ -682,3 +754,100 @@ build in three, and none of the decisions is the obvious one.
   `inspect()` (the `--bin` case, which plans nothing under it), and `isFullyQualified()` back to
   `isAbsolute()` in `resolution()`, which takes the platform for that reason (`baseDirIn()` does
   not, and its Windows wiring is checked by reading only).
+
+### The shared form of an extension, and the runtime a host shares with it (SIG-1013)
+
+`extension.mjs` carries its own copy of the runtime, so a host that bundles it holds two. A
+second module, the **shared form**, is the same schema with `@ttylabs/sigil` and every subpath
+of it left as an import, and a host that can supply a compatible runtime bundles that one.
+
+- **A second key beside the first, and the first stays required and self-contained.**
+  `"sigil": { "extension": "./dist/extension.mjs", "shared": "./dist/extension.shared.mjs" }`.
+  Every host can mount `extension`, whatever its version and whether it is built, packaged or
+  run from source; `shared` is used only where sharing is possible and never replaces it, so a
+  mismatch costs a second runtime and is **never an error**. Refused: one file with the runtime
+  external, which needs it installed beside the extension and a built host has none to give
+  (SIG-997 is therefore not a dependency of this), and an `exports` condition, which is a
+  second place to look when hosts read the `sigil` key. `inspectExtension()` is the one place
+  the key is read: `ExtensionProgram.shared` and `.peer`.
+- **A `shared` that cannot be used is left out, with no error.** It is read only for a file that
+  is there and **inside the package**: a host shares its runtime with the modules under the
+  package's directory and no others, so one outside it would be imported with nothing to share.
+  A **link** is the other half of that: a `shared` whose real path is outside the package's real
+  path (a `dist` linked from elsewhere) is left out too, because the bundler names its modules by
+  real path and none would be in the plugin's scope -- an error where a mismatch must be a second
+  runtime. An extension is not refused for a bad `shared`; `sigil check` and `sigil build` are what tell
+  its author.
+- **The range is `peerDependencies["@ttylabs/sigil"]` and nothing else.** "I need the host to
+  provide this" is what a peer dependency says, and a `dependencies` entry would ask for a copy
+  beside the extension, which the shared form exists to avoid. No range, or one `isRange()` does
+  not read, and the host never shares. The check is `satisfies()` in `install/range.ts`, one
+  line over `maxSatisfying()` so that the two cannot disagree about a range (a pre-release is
+  allowed only where the range wrote one), exported from `@ttylabs/sigil/extensions/install`
+  with `isRange()` -- the subpath the installer's own semver already lives on.
+  `sigil new` writes `^<version>` of the version it scaffolds with, so a 0.x minor bump is a
+  mismatch by default (at 0.0.x, every patch release), and keeps `dependencies` exact beside it.
+- **The host's version is the one its bundle inlines, found the way the bundler finds it.**
+  `runtimeVersion()` walks up from the app for the nearest `node_modules/@ttylabs/sigil` and
+  reads its manifest. `require.resolve()` was the first answer and is wrong: it also reads
+  `NODE_PATH`, which pnpm sets to its store, so it could name a copy the bundler never looks at.
+  A version it cannot read is a mismatch. **A mismatch is not reported**, because it is meant to
+  be an ordinary outcome and a warning on it would be noise on every host built against another
+  minor.
+  **The limit:** the walk starts at the app root, and the plugin resolves from the generated entry
+  under `node_modules/.sigil/`, while the host's own sources resolve from the file that imports
+  the runtime. A `node_modules/@ttylabs/sigil` strictly under the source tree, at a version other
+  than the one at or above the app root, is a copy the host's `src` inlines and this never reads, so
+  the range would be checked against, and the extension pointed at, the other one. Not handled, and
+  not an installable layout (a package manager puts the one copy at the root or above); the cost
+  is two runtimes in one bundle, which a mismatch was always allowed to cost.
+- **`sigil build` writes the shared form in a second pass, not a third entry.** `external` is
+  the whole bundle's, so one graph cannot hold the runtime inlined for the executable and left
+  out for the module. `bundleApp({ shared: true })` is the same function over the same app with
+  the runtime added to `external`, one entry, `extension.shared.mjs`; it is given no
+  `beforeWrite` -- where the output directory is emptied, which the first pass did -- and no
+  update check. Chunks are content-hashed, so the two passes' chunks coexist in `chunks/`, and one with no
+  runtime in it is the same bytes under the same name in both (the size table lists it once). A
+  pass that fails after the write unwinds what it wrote, which can include such a chunk the first
+  pass needs; it is not expected, since the second runs the same plugins over the same source
+  and the gates the first passed. Written whenever `sigil.shared` is a path and `sigil.extension` is there;
+  a key naming another file is a warning and the file is still `extension.shared.mjs`.
+- **A host that bundles an extension resolves the shared form's runtime imports to its own copy,
+  scoped to the extension's directory.** `sigil:shared-runtime` in `bundle.ts` answers
+  `@ttylabs/sigil` and `@ttylabs/sigil/*` for an importer under that directory by resolving the
+  specifier **from the generated entry**, which is where the app's own copy is found; everything
+  else resolves as it always did, and an extension that did not qualify is not in the scope and
+  keeps its own copy. The directory is asked as written **and as the file system resolves it**,
+  because the bundler names a module by its real path and a linked extension would otherwise
+  fall outside it (measured: the link case fails without it).
+  The importer is asked as the bundler spelled it **and** as the file system does as well: all
+  three Windows jobs failed the link case on the first push, with the importer in `real/` and
+  the directory's real path not containing it, which is the spelling of one path (a junction
+  keeps the target as written, `RUNNER~1` for the runner's temp directory, where the kernel says
+  the long form). That is the reading the fix rests on, and only a Windows run can confirm it. Its tests put the extension
+  **outside** the host: beside it, `@ttylabs/sigil` is found by walking up to the host's own
+  `node_modules` and the plugin is vacuous -- only the link case failed with it removed.
+  `BundledExtension.module` is the form imported, `.scope` is set only when it is the shared
+  one, and `.id` is still the digest of the **self-contained** module, so a directory has one id
+  whichever form is bundled and the cycle guard cannot tell them apart.
+- **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
+  host's output: two with the self-contained form, one with the shared form, two again with a
+  range that is not satisfied, and two with one extension that shares and one that cannot.
+- **Not done: the run-time half.** A built host has no runtime to share at run time -- the build
+  bundles and tree-shakes `@ttylabs/sigil` into the host's chunks, and nothing answers to its
+  subpaths -- so a built host mounting an installed extension keeps two copies, which is the
+  case where versions are likeliest to differ and loses little. A host run **from source** has the
+  real package and could redirect an extension's imports with `module.registerHooks()`, keyed on
+  the importer being inside the extension's directory and leaving every other importer alone,
+  with its own version read from its manifest; that only helps during development and is a
+  follow-up. A host whose copy lacks a subpath the shared form imports gets the unresolved-import
+  error the build already raises, which is the extension's range failing to promise what it
+  should have.
+- **Pinned by** `test/extension-shared.test.ts` in `packages/cli` (the build, the one-runtime
+  count, the fallbacks, the link and the warnings), `test/build/bundled-extensions.test.ts`
+  (which form is chosen and the version read), the "shared form" cases in
+  `test/extensions/manifest.test.ts` and `satisfies()` in `install/range.test.ts`. Sabotaged by
+  removing the plugin (three end-to-end cases), the real path from its scope (the link and two
+  more), the runtime from `external` (the form still holds a runtime, four cases), the second
+  pass from the command, `satisfies()` for `true` (both fallback cases), the `isInside()` of the
+  package (the outside file) and the `wantsExtension()` half of `wantsShared()`.
