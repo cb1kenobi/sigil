@@ -30,18 +30,30 @@
  * mount made when the app runs:
  *
  * - it is a literal (SIG-1015's reader): a string or `{ path: '<string>' }`;
- * - the path is absolute, or **unambiguously** relative (`./x`, `../x`) -- a bare word is
- *   a package name under SIG-999's rule, which is not this ticket's to resolve;
- * - a relative path has a base the source states, `baseDir: import.meta.dirname` or an
- *   absolute string. With none, a relative path means the working directory of whoever
- *   runs the app, and bundling the directory the *build* happened to be run from would be
- *   a different answer from the one source gives;
+ * - the path is absolute, or **unambiguously** relative (`./x`, `../x`), or it is a package
+ *   name (SIG-1042, below);
+ * - a relative path, and a package name, have a base the source states, `baseDir:
+ *   import.meta.dirname` or an absolute string. With none, they mean the working directory
+ *   of whoever runs the app, and bundling the directory the *build* happened to be run from
+ *   would be a different answer from the one source gives;
  * - what it points at is there and is a sigil extension (a manifest with `sigil.extension`).
  *   A Node program or an executable is spawned from disk and is never bundled.
  *
  * An entry that is bundled is not warned about. One that is a mount left to the runtime
  * and relative is -- `checkRelativeExtensions()`, which is asked about the rest -- and
  * one this tried to bundle and could not read is said so here.
+ *
+ * ## A package name (SIG-1042)
+ *
+ * A bare package name -- `'@acme/cli-auth'` -- is what SIG-999 reads as one and finds in the
+ * `node_modules` of `baseDir` and every directory above it. The build does exactly that,
+ * and does not decide it again: whether a value is a package name is
+ * `extensionPackageName()`, which asks the installer's `parseSource()` as the runtime's
+ * `locate()` does, and where it is and what it is, is `inspectExtension(name, baseDir)`,
+ * the runtime's own resolution. A package that names a sigil extension is bundled like a
+ * path; one that is a Node program, or not installed, is left to the app. Every other
+ * spelling that is not an absolute or an unambiguously relative path (`~/x`, a `file:`
+ * URL, a `.tgz`, a URL, a git source) is left as it was.
  *
  * ## A command's own `extensions` (SIG-1033)
  *
@@ -66,7 +78,7 @@ import {
 } from './schema-extensions.ts';
 import type { ResolvedCommand } from './tree.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import { inspectExtension } from '@ttylabs/sigil/extensions';
+import { extensionPackageName, inspectExtension } from '@ttylabs/sigil/extensions';
 import { satisfies } from '@ttylabs/sigil/extensions/install';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -241,7 +253,7 @@ function bundledIn(
 
     let program;
     try {
-      program = inspectExtension(where);
+      program = inspectExtension(where.value, where.from);
     } catch (cause) {
       settled.add(settledKey(map, entry));
       diagnostics.push(
@@ -279,28 +291,48 @@ function bundledIn(
   return bundled;
 }
 
+/** What `inspectExtension()` is asked, for a declared value the build can resolve. */
+export interface ExtensionTarget {
+  /**
+   * What a package name is looked for from, which is a directory the source states. Absent
+   * for a path, which is absolute.
+   */
+  readonly from?: string;
+  /** An absolute path, or a package name as it was written. */
+  readonly value: string;
+}
+
 /**
- * Where a declared path is on this machine, when that can be said.
+ * Where a declared value is on this machine, when that can be said.
  *
- * @param declared - The path as written.
- * @param baseDir - What the source says a relative path is relative to.
+ * @param declared - The value as written.
+ * @param baseDir - What the source says a relative path, and the search for a package, is
+ *   relative to.
  * @param windows - Whether to apply the Windows rule for a path with no drive; this platform's by default.
- * @returns An absolute path, or `undefined` for one that is not to be bundled: a bare word,
- *   and a relative path with no base the source states.
+ * @returns An absolute path, or a package name with the directory to look from, or
+ *   `undefined` for one that is not to be bundled: another spelling of a source, and a
+ *   relative path or a package name with no base the source states.
  */
 export function resolution(
   declared: string,
   baseDir: string | undefined,
   windows: boolean = process.platform === 'win32'
-): string | undefined {
+): ExtensionTarget | undefined {
   // what the runtime does: `resolve(baseDir, path)`, where an absolute path wins
   if (isFullyQualified(declared, windows)) {
-    return resolve(declared);
+    return { value: resolve(declared) };
   }
 
   // a path rooted with no drive (Windows) is the base's drive's, so it needs one
-  const known = isRelativeExtensionPath(declared) || isAbsolute(declared);
-  return known && baseDir !== undefined ? resolve(baseDir, declared) : undefined;
+  if (isRelativeExtensionPath(declared) || isAbsolute(declared)) {
+    return baseDir === undefined ? undefined : { value: resolve(baseDir, declared) };
+  }
+
+  // a package name is found from `baseDir`, and with none that is the working directory
+  // of whoever runs the app; the runtime's rule says which values are one
+  return baseDir !== undefined && extensionPackageName(declared) !== undefined
+    ? { from: baseDir, value: declared }
+    : undefined;
 }
 
 /** A warning at an entry. */

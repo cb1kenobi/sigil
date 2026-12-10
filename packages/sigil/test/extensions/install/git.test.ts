@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Installing from git.
@@ -606,9 +606,10 @@ function git(cwd: string, ...args: string[]): string {
 /** A repository with a first commit, and its `file:` address the way a source spells it. */
 function repo(
   name: string,
-  files: Record<string, string>
+  files: Record<string, string>,
+  root = box
 ): { address: string; at: string; first: string } {
-  const at = join(box, name);
+  const at = join(root, name);
 
   mkdirSync(at, { recursive: true });
   git(at, 'init', '--quiet');
@@ -676,30 +677,49 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     expect(files).toContain('package.json');
   });
 
-  it('should install a branch, a tag and a full commit hash, each at its own commit', async () => {
-    const { address, at, first } = repo('refs', built('ext', '1.0.0'));
+  // Ten `git` spawns. The slowest test measured on Windows that spawns that many (a
+  // repository and one install, 7.1 s) is the longest the setup could take, which is
+  // too near the 10 s a hook is given by default; four times that, because a hook that
+  // is slow is not one that is stuck (SIG-1069).
+  const SETUP_TIMEOUT = 30_000;
 
-    git(at, 'tag', 'v1');
-    git(at, 'checkout', '--quiet', '-b', 'next');
+  // One repository, made once, and one install per case. These were one test of five
+  // installs, thirty-five `git` spawns in all, and on a slow Windows runner it ran
+  // past vitest's 10 s though no spawn in it had hung (SIG-1069). A case that fails
+  // is also now the ref that failed rather than the first of five.
+  describe('a ref', () => {
+    let refs: { address: string; first: string; second: string };
 
-    const second = commit(at, built('ext', '2.0.0'), 'second');
+    beforeAll(() => {
+      const root = tempDir('sigil-ext-git-refs-');
+      const { address, at, first } = repo('refs', built('ext', '1.0.0'), root);
 
-    for (const [ref, expected] of [
-      ['v1', first],
-      ['next', second],
-      [first, first],
-      ['main', first],
-    ] as const) {
-      await installExtension(`${address}#${ref}`, { dir });
+      git(at, 'tag', 'v1');
+      git(at, 'checkout', '--quiet', '-b', 'next');
+      refs = { address, first, second: commit(at, built('ext', '2.0.0'), 'second') };
+    }, SETUP_TIMEOUT);
 
-      expect(record('ext').version, ref).toBe(expected);
-      expect(record('ext').source, ref).toEqual({ ref, type: 'git', url: address });
-    }
+    // a commit hash is only known once the repository is made, so a case names its ref and
+    // its commit as functions of it
+    it.each([
+      ['a tag', () => 'v1', (r: typeof refs) => r.first],
+      ['a branch', () => 'next', (r: typeof refs) => r.second],
+      ['a full commit hash', (r: typeof refs) => r.first, (r: typeof refs) => r.first],
+      ['a ref that is the default branch', () => 'main', (r: typeof refs) => r.first],
+    ])('should install %s at its own commit', async (_what, refOf, commitOf) => {
+      const ref = refOf(refs);
 
-    // no ref is the default branch, which is `HEAD` of the repository as it was left
-    await installExtension(address, { dir });
+      await installExtension(`${refs.address}#${ref}`, { dir });
 
-    expect(record('ext').version).toBe(second);
+      expect(record('ext').version).toBe(commitOf(refs));
+      expect(record('ext').source).toEqual({ ref, type: 'git', url: refs.address });
+    });
+
+    it('should install the default branch as the repository was left, when no ref is given', async () => {
+      await installExtension(refs.address, { dir });
+
+      expect(record('ext').version).toBe(refs.second);
+    });
   });
 
   it('should leave nothing, scratch directory included, when the ref is not there, and say what a ref is', async () => {
