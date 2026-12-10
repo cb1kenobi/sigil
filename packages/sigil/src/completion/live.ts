@@ -14,6 +14,10 @@
  * popup, and a value is cleaned, narrowed to `choices` and given up on by the
  * same function.
  *
+ * Inside a mounted sigil extension the question is wider than a source's: the script
+ * holds nothing of what the extension declares, so the app answers with every command,
+ * option and value that could be typed at the word, one level after another (SIG-1026).
+ *
  * Exit status is the protocol: `0` is an answer, possibly an empty one, and
  * anything else says the script should offer what it carries. The slot having no
  * source is not an answer, since the script asks wherever *a* positional of the
@@ -34,7 +38,9 @@ export { LIVE_MARKER, liveText } from './typed.js';
  * @param line - What was typed after the program's name, up to the cursor, **as
  *   typed**: the shell's own words, joined by a space, with their quoting still
  *   on them. The cursor is at the end.
- * @returns What the slot takes, or `undefined` where it has no source.
+ * @returns What the slot takes, or `undefined` where it has no source -- and, inside a
+ *   mounted sigil extension, everything that could be typed there, or `undefined` where
+ *   the extension could not be loaded (SIG-1026).
  */
 export async function answerLive(
   state: ParseState,

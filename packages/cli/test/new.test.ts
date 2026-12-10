@@ -1,3 +1,4 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { assertToolchain, label, outputName, parseTarget } from '../src/build/compile.ts';
 import { agentInstructionsSource, SITE_URL } from '../src/scaffold/agents.ts';
 import {
@@ -9,7 +10,6 @@ import {
   sorted,
   type ScaffoldOptions,
 } from '../src/scaffold/index.js';
-import { writeExecutable } from './executable.ts';
 import {
   allLines,
   expressionsInRun,

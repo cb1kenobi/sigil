@@ -7,7 +7,7 @@ import { diagnostic, splitDiagnostic } from '../../util/diagnostic.js';
 import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { isSystemError } from '../../util/system-error.js';
-import { importModule } from './import-module.js';
+import { importModule, isAsyncModuleError } from './import-module.js';
 import { initCommand, loadCommandDir } from './init-command.js';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -143,6 +143,14 @@ async function fetchModule(
         .default;
       return { def, entryFile: internal.path };
     } catch (e: unknown) {
+      // a module with a top-level `await`, in a packaged binary, is told as it is: the report
+      // names the file and the reason, where the wrap below is a crash line with the reason
+      // under `DEBUG`. Only that one, and by a brand only `requireModule()` can set -- a `CLIError` the module threw while
+      // it evaluated is still a crash in that module
+      if (isAsyncModuleError(e)) {
+        throw e;
+      }
+
       throw diagnostic(
         Error,
         'SIGIL_COMMAND_MODULE_UNUSABLE',
