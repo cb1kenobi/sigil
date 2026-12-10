@@ -5,6 +5,7 @@
 import { command } from '../../command.js';
 import { writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
+import { defaultRegistryURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord } from '../record.js';
@@ -19,6 +20,8 @@ interface Row {
   readonly mount: string;
   readonly package: string;
   readonly problem?: string;
+  /** The registry an npm package was resolved from, redacted as an address is. Only an npm record that has one. */
+  readonly registry?: string;
   readonly source: string;
   readonly version: string;
 }
@@ -153,6 +156,7 @@ export function extensionsCommand(options: { dir: string }): Command {
             source: record ? where(record) : '',
             version: record?.version ?? '',
             ...(record?.desc ? { desc: record.desc } : {}),
+            ...(record ? registryField(record) : {}),
             ...(problem ? { problem } : {}),
           }));
 
@@ -308,8 +312,12 @@ function announce({ mount, record }: InstalledExtension): string {
 /** Where a record's package came from, as one phrase. */
 function where({ source }: ExtensionRecord): string {
   switch (source.type) {
-    case 'npm':
-      return `npm ${source.spec}`;
+    case 'npm': {
+      const registry = registryOf({ source });
+
+      // the default is the case nobody needs told; any other is where it is from
+      return `npm ${source.spec}${registry !== undefined && !isDefault(registry) ? ` (${registry})` : ''}`;
+    }
     case 'url':
       // redacted again here: a record is a file somebody may have written, or
       // an older installer did, with a token in it
@@ -322,6 +330,46 @@ function where({ source }: ExtensionRecord): string {
     case 'link':
       return `${source.path} (linked)`;
   }
+}
+
+/** The registry a record kept, redacted again: it is a file somebody may have written. */
+function registryOf({ source }: Pick<ExtensionRecord, 'source'>): string | undefined {
+  if (source.type !== 'npm' || typeof source.registry !== 'string' || source.registry === '') {
+    return undefined;
+  }
+
+  // what a URL parser makes of it is what a fetch would reach, and `redactUrl()`
+  // reads only the `scheme://` spelling: `https:me:pw@host` is the same credential
+  try {
+    const url = new URL(source.registry);
+
+    if (url.host !== '') {
+      return `${url.protocol}//${url.username || url.password ? '…@' : ''}${url.host}${url.pathname === '/' ? '' : url.pathname}${url.search ? '?…' : ''}${url.hash ? '#…' : ''}`;
+    }
+  } catch {
+    // not a URL: redacted as text
+  }
+
+  return redactUrl(source.registry);
+}
+
+/** `{ registry }` for a row, when the record kept one. */
+function registryField(record: ExtensionRecord): { registry?: string } {
+  const registry = registryOf(record);
+
+  return registry === undefined ? {} : { registry };
+}
+
+/** Whether a registry is npm's own, however many slashes the record ended in. */
+function isDefault(registry: string): boolean {
+  let end = registry.length;
+
+  // not `replace(/\/+$/)`, which backtracks quadratically on a long run of slashes
+  while (end > 0 && registry[end - 1] === '/') {
+    end--;
+  }
+
+  return registry.slice(0, end) === defaultRegistryURL;
 }
 
 /**

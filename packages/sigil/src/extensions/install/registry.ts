@@ -5,6 +5,7 @@
 import { defaultRegistryURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import type { ExtensionRecord } from '../record.js';
 import type { Npmrc } from './npmrc.js';
 
 /** The registry an install asks when nothing says otherwise. */
@@ -109,6 +110,33 @@ export function registryFor(
     : DEFAULT_REGISTRY;
 }
 
+/**
+ * The registry a record was installed from, to be resolved against again (SIG-1021).
+ *
+ * What an upgrade or an outdated check asks the registry of, in place of the
+ * configuration of the moment, which may name another one. Pass it as the
+ * `registry` of `installExtension()`, or as `registryFor()`'s first
+ * parameter: either way the token lookup keys on the address that is fetched, so
+ * a recorded registry gets the credential `.npmrc` has for it **today** and the
+ * record never held one. It is read through the same check as any registry, since
+ * a record is a file somebody may have edited.
+ *
+ * @param record - A record the store holds.
+ * @returns The registry, normalized as `registryFor()` returns it; `undefined` when the
+ *   record has none -- anything but an npm install, and an npm install an older
+ *   installer made -- which is the caller's to resolve against the current
+ *   configuration, as `registryFor()` does.
+ * @throws A `CLIError` when the record holds something that is not an acceptable
+ *   registry, which does not say what it held.
+ */
+export function recordedRegistry(record: ExtensionRecord): string | undefined {
+  const { source } = record;
+
+  return source.type === 'npm' && source.registry !== undefined
+    ? check(source.registry, "this extension's record")
+    : undefined;
+}
+
 /** The host npm's own packuments name their tarballs on. */
 const NPM_HOST = new URL(DEFAULT_REGISTRY).host;
 
@@ -159,6 +187,18 @@ export function mirrorTarball(tarball: string, registry: string): string {
   }
 }
 
+/** What a registry's path may hold: RFC 3986's unreserved and sub-delims, `:`, `@` and `/`. */
+const PATH_CHARS = /^[\w\-.~!$&'()*+,;=:@/]*$/;
+
+/** Why a path is refused for what the URL parser would do to it. */
+const PERCENT_ENCODED =
+  'has a character in its path that would be percent-encoded, and is spelled differently by different versions of node, which a registry address does not need';
+
+/** What follows the authority in a URL's text, up to a query or a fragment; empty when there is no `scheme://`. */
+function pathOf(text: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\/[^/\\?#]*([^?#]*)/i.exec(text)?.[1] ?? '';
+}
+
 /**
  * A registry URL, or a refusal that names where it came from.
  *
@@ -203,6 +243,15 @@ function check(text: string, source: string): string {
     return refuse('has a percent sign in it, which a registry address does not need');
   }
 
+  // a path of RFC 3986 `pchar`s and `/`, asked of the **text**: how the parser spells
+  // anything else depends on the node that runs it -- 22 leaves `^` alone and 24 writes
+  // `%5E` -- and a record is read by whichever node runs next, which may not be the one
+  // that wrote it, so a registry recorded as `a^b` would pass here and fail the upgrade on
+  // the other (SIG-1021). Refused for every version, whatever this one would have done
+  if (!PATH_CHARS.test(pathOf(text))) {
+    return refuse(PERCENT_ENCODED);
+  }
+
   if (url.username || url.password) {
     return refuse(
       'has a user name or a password in it. Credentials do not belong in a URL, and are not read from one'
@@ -230,5 +279,16 @@ function check(text: string, source: string): string {
     end--;
   }
 
-  return url.href.slice(0, end);
+  const result = url.href.slice(0, end);
+
+  // the input held no `%` (above), so one here is the parser's own encoding of a
+  // path character -- `ü`, `^`, `{` -- and the result would be refused by this very
+  // function when it is read back from a record. A registry whose address cannot be
+  // written without one is refused now, rather than recorded and then failing the
+  // upgrade it was recorded for (SIG-1021)
+  if (result.includes('%')) {
+    return refuse(PERCENT_ENCODED);
+  }
+
+  return result;
 }

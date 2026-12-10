@@ -323,7 +323,14 @@ export function credentialFor(npmrc: Npmrc | undefined, url: string): Credential
       continue;
     }
 
-    if (setting.value === '' || ENV_PLACEHOLDER.test(setting.value)) {
+    if (setting.value === '') {
+      // npm reads an empty token as none and goes on to a broader key, so
+      // `//host/npm/:_authToken=${NPM_TOKEN?}` with the variable unset leaves the
+      // host's own token to be sent
+      continue;
+    }
+
+    if (ENV_PLACEHOLDER.test(setting.value)) {
       // the variable it names is not set. npm would send the text; a credential
       // that is a placeholder is not one, and sending it tells the registry nothing
       return undefined;
@@ -392,6 +399,8 @@ export function unsetCredentialFor(
     return undefined;
   }
 
+  let empty: { readonly key: string; readonly source: string } | undefined;
+
   for (const key of keysFor(parsed)) {
     const setting = npmrc?.settings.get(`${key}:_authToken`);
 
@@ -399,12 +408,35 @@ export function unsetCredentialFor(
       continue;
     }
 
+    // an empty one is passed over, as {@link credentialFor} passes it over, and is
+    // the answer only when nothing broader is set
+    if (setting.value === '') {
+      empty ??= { key, source: setting.source };
+      continue;
+    }
+
     const variable = /\$\{([^${}]+)\}/.exec(setting.value)?.[1];
 
-    return setting.value === '' || variable !== undefined
-      ? { key, source: setting.source, ...(variable === undefined ? {} : { variable }) }
-      : undefined;
+    return variable === undefined ? undefined : { key, source: setting.source, variable };
   }
 
-  return undefined;
+  return empty;
+}
+
+/**
+ * The key to name for a request that wanted a token and was sent none: the registry's when
+ * the request is under the registry's path, since that is the key a registry's token is
+ * usually written under, and otherwise its host's, which is the one key certain to cover it.
+ * A tarball at `https://acme.example/blobs/` is not covered by `//acme.example/npm/`.
+ *
+ * @param registry - The registry, as `registryFor()` settled it.
+ * @param url - The address that was refused.
+ * @returns `//host/path/:_authToken`.
+ */
+export function tokenKeyFor(registry: string, url: string): string {
+  const key = tokenKey(registry);
+
+  return keysFor(new URL(url)).includes(key.slice(0, -':_authToken'.length))
+    ? key
+    : tokenKey(new URL('/', url).href);
 }
