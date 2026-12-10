@@ -636,6 +636,39 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
   }
 );
 
+/**
+ * Git prints its own spelling of a path, and that is the one thing a scratch-directory rewrite
+ * cannot be tested on by writing the spelling by hand (SIG-1080): Git for Windows prints
+ * `C:/Users/...`, forward-slashed, and a test that wrote that form itself would pass whatever git
+ * printed. So git is made to print where it is. A transport is a shell command to git
+ * (`GIT_SSH_COMMAND`, and `sh` ships with Git for Windows as well), and this one runs git again to
+ * say where it was started -- no `ssh` stub, which is a POSIX script, so this runs on every job,
+ * the Windows ones included, where the ssh tests above are skipped.
+ */
+describe.skipIf(whichSync('git') === undefined)(
+  'what git itself prints of the scratch repository',
+  () => {
+    it('should not name the scratch directory in what git says of where it was run', async () => {
+      vi.stubEnv('GIT_SSH', undefined);
+      vi.stubEnv('GIT_SSH_COMMAND', 'git rev-parse --show-toplevel >&2; exit 255');
+      // the caller's own configuration is nothing this is about, and is not read
+      vi.stubEnv('GIT_CONFIG_GLOBAL', join(box, 'no-global-config'));
+      vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+
+      const thrown = await installExtension('git+ssh://git@host.invalid/acme/private.git', {
+        dir,
+      }).catch((error: unknown) => error);
+      const said = (thrown as Error).message;
+
+      // git did print where it was, and it was put as the repository: without that the other two
+      // lines would hold of a git that said nothing at all
+      expect(said).toMatch(/git fetch failed .*the repository(?!\/)/s);
+      expect(said).not.toContain('.partial');
+      expect(left()).toEqual([]);
+    });
+  }
+);
+
 describe('the extensions command, for a git source', () => {
   /** Runs `host extensions <argv>`. */
   function run(...argv: string[]): ReturnType<typeof runCommand> {

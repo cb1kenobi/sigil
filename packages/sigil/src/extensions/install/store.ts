@@ -372,11 +372,42 @@ export function makeScratch(dir: string): string {
     return mkdtempSync(join(dir, PARTIAL));
   } catch (error) {
     const { code } = error as { code?: unknown };
+    const said = typeof code === 'string' ? code : (error as Error).message;
 
     throw new CLIError(
-      `Cannot write to the extensions directory ${escapeControls(dir)} (${escapeControls(typeof code === 'string' ? code : (error as Error).message)}), which an install or an upgrade -- a dry run too -- unpacks a package in before it changes anything. Make it writable, or run this as a user who can write there.`,
+      `Cannot write to the extensions directory ${escapeControls(dir)} (${escapeControls(said)}), which an install or an upgrade -- a dry run too -- unpacks a package in before it changes anything. ${scratchAdvice(code)}`,
       { cause: error }
     );
+  }
+}
+
+/**
+ * What to do about a store that cannot be written, which depends on why (SIG-1080).
+ *
+ * `EACCES` and `EPERM` are about who is asking, `EROFS` about where the directory is, and
+ * `EEXIST` and `ENOTDIR` about a file sitting where the directory, or one of its parents, should
+ * be -- for which making the directory writable is advice that cannot work. Anything else, a full
+ * disk included, has no one thing to say that is true, so it says what is true of all of them.
+ * Pure, so that every code is asked about on every platform, which no real directory can do.
+ *
+ * @param code - The `code` of what `mkdir` or `mkdtemp` threw, when it had a string one.
+ * @returns A sentence, ending in a full stop.
+ */
+export function scratchAdvice(code: unknown): string {
+  switch (code) {
+    case 'EACCES':
+    case 'EPERM':
+      return 'Make it writable, or run this as a user who can write there.';
+
+    case 'EEXIST':
+    case 'ENOTDIR':
+      return 'A file is where that directory, or one of its parents, should be: move it or remove it.';
+
+    case 'EROFS':
+      return 'It is on a read-only file system: remount it read-write, or run this where it can be written.';
+
+    default:
+      return 'Check that it can be created and written to, and that there is room on its disk.';
   }
 }
 
