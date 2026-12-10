@@ -386,8 +386,15 @@ describe('passthrough', () => {
       // a hook is the command's own words about itself, so its section is still printed
       // -- but the markdown page cannot see a hook and prints no `[options]`, and help
       // printing one was the two disagreeing about the same line (SIG-1054)
+      // no option on the host, so that the hook's section is the only thing that could put
+      // `[options]` on the line of the command that does not claim argv
       const hooked = (flag: boolean) =>
         host({
+          completion: false,
+          help: false,
+          options: {},
+          quiet: false,
+          schema: false,
           commands: {
             tool: {
               desc: 'A different program',
