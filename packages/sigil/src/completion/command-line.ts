@@ -497,6 +497,11 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
       return [...valuesIn(slot, slot.option, asked)];
     }
     if (slot.kind === 'option') {
+      // `--flag=` is a word the script reads as a value, and a flag or an undeclared
+      // option has none to offer: spellings would be inserted after the `=`
+      if (reading.at.before.includes('=')) {
+        return out;
+      }
       for (const option of optionsOf(reading.options)) {
         for (const spelling of option.spellings) {
           out.push(

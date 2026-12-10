@@ -269,15 +269,20 @@ ${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  e
   return 1
 }
 
-# whether this path is a mounted sigil extension, which the app answers for: every
+${
+  extensionPatterns(spec)
+    ? `# whether this path is a mounted sigil extension, which the app answers for: every
 # word at it and below it, because the script holds nothing of what it declares
 ${pre}_extension() {
   case "$1" in
-${extensionPatterns(spec) ? `    ${extensionPatterns(spec)}) return 0 ;;\n` : ''}  esac
+    ${extensionPatterns(spec)}) return 0 ;;
+  esac
   return 1
 }
 
-${liveQuery(pre, q, '    # zsh runs a background job at a lower priority unless told not to\n    unsetopt bg_nice\n')}# asks the app what the word under the cursor takes, for a slot whose values come
+`
+    : ''
+}${liveQuery(pre, q, '    # zsh runs a background job at a lower priority unless told not to\n    unsetopt bg_nice\n')}# asks the app what the word under the cursor takes, for a slot whose values come
 # from its own data (a \`complete\` source) or for a mounted extension, and adds what
 # it says. $1 is the word
 # as typed. The words go as typed and as one line, so the app reads it the way it
@@ -285,7 +290,8 @@ ${liveQuery(pre, q, '    # zsh runs a background job at a lower priority unless 
 # 1 is no answer -- the program not found, a source that threw or was slow, a
 # slot with no source at the cursor -- and the caller offers what was baked in
 # instead, and 2 is an answer that left nothing to offer, empty or matching nothing
-# typed, which is files, as it is for a baked-in list that matches nothing. Nothing
+# typed, which is files, as it is for a baked-in list that matches nothing. Inside a
+# mounted extension 1 is files too, since nothing baked in is right there. Nothing
 # the app writes to stderr reaches the prompt
 ${pre}_ask() {
   local out line val

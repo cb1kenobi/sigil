@@ -210,6 +210,30 @@ describe('the completion script asks the app inside a mounted sigil extension (S
     expect(values(await asked({ deploy: dir }, 'deploy '))).not.toContain('hidden');
   });
 
+  it('should offer nothing after a flag and its =, where there is no value to complete', async () => {
+    const dir = sigilPackage('flag-equals', { module: deployModule });
+
+    expect(await asked({ deploy: dir }, 'deploy up --force=')).toStrictEqual([]);
+    expect(await asked({ deploy: dir }, 'deploy up --nope=')).toStrictEqual([]);
+  });
+
+  it('should print no question into a script whose app has a source and no extension', async () => {
+    const state = await parse({
+      argv: [],
+      env: {},
+      schema: {
+        commands: { get: { args: [{ complete: () => ['a'], name: '<n>' }], run() {} } },
+        name: 'host',
+      },
+    });
+    const found = await completionSpec(state);
+
+    for (const script of [bashScript(found), zshScript(found)]) {
+      expect(script).toContain('_arglive()');
+      expect(script).not.toContain('_extension');
+    }
+  });
+
   it('should offer nothing after the terminator', async () => {
     const dir = sigilPackage('terminator', { module: deployModule });
 

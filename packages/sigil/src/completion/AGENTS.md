@@ -2559,8 +2559,18 @@ with the question widened from "what does this source say" to "what could be typ
   values alone, as it does for a `complete` source, so bash passes `--opt=` as the prefix
   `_add` puts back and filters against the whole word, and zsh runs `compset -p` first so
   that `_describe` matches the value. Unlike a source's slot the script does not know that
-  the option takes a value, so a `--flag=x` on a flag is asked and answered with spellings
-  that match nothing, which is files.
+  the option takes a value, so a `--flag=` on a flag is asked, and `everything()` answers
+  nothing when the word holds an `=` and the slot is an option's spelling, which is files. Two
+  rarer shapes are left: an opened quote (`"--target=<TAB>`), which the app reads as a positional
+  while the script strips the quote and keeps the prefix, and a pending valued option followed by
+  an `--x=` word.
+
+- **A subcommand is listed by what its placeholder knows.** `everything()` lists the
+  leaf's children through `offeredChild()` without settling them, as the REPL's popup does:
+  a child declared by a path whose module hides itself is offered, and has no description,
+  until a line names it. The baked-in script imports every module and so does better, but
+  that would import the whole extension at every tab. Inline and `!`-prefixed hiding are
+  honored.
 
 - **What it costs.** A process per tab at and below an extension, and the extension's
   module is imported in it, which is the same top-level code a run of the extension would

@@ -240,15 +240,20 @@ ${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  e
   return 1
 }
 
-# whether this path is a mounted sigil extension, which the app answers for: every
+${
+  extensionPatterns(spec)
+    ? `# whether this path is a mounted sigil extension, which the app answers for: every
 # word at it and below it, because the script holds nothing of what it declares
 ${pre}_extension() {
   case "$1" in
-${extensionPatterns(spec) ? `    ${extensionPatterns(spec)}) return 0 ;;\n` : ''}  esac
+    ${extensionPatterns(spec)}) return 0 ;;
+  esac
   return 1
 }
 
-${liveQuery(pre, q)}# asks the app what the word under the cursor takes, for a slot whose values
+`
+    : ''
+}${liveQuery(pre, q)}# asks the app what the word under the cursor takes, for a slot whose values
 # come from its own data (a \`complete\` source) or for a mounted extension, and adds
 # what it says. The words
 # go as typed and as one line, so the app reads it the way it reads a REPL's.
@@ -258,7 +263,8 @@ ${liveQuery(pre, q)}# asks the app what the word under the cursor takes, for a s
 # or nothing that matches what was typed, is a zero status and an empty
 # \`COMPREPLY\`, which \`-o default\` turns into files: what a baked-in list that
 # matches nothing does too, and the only answer bash 3.2 can give, which has no
-# \`compopt\` to take the default away. $1, $2 and $3 are \`_add\`'s. Nothing the app
+# \`compopt\` to take the default away. Inside a mounted extension the caller offers
+# files for a non-zero status, not what was baked in. $1, $2 and $3 are \`_add\`'s. Nothing the app
 # writes to stderr reaches the prompt
 ${pre}_ask() {
   local __pre="$1" __cur="$2" __keep="$3" __out __l __n=0 __seen=0
