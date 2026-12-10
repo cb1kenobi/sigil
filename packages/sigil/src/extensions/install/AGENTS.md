@@ -588,10 +588,15 @@ scripts it will not run are something a caller has to be told; they arrive as
   which also takes off a `#ref`. **Only when a second install would happen**: with nothing
   declaring a script there is none, and a git dependency's `prepare` was never run by
   the first install, so a `--allow-scripts` over a tree whose only oddity is a git
-  dependency installs once, as before. A spec found is read from the installed tree,
-  which holds the packages the manager _chose_: a git dependency that a platform did not
-  install is not seen, and one listed by a `devDependency` or a peer is not installed
-  to begin with. The first install has already run when it is refused, which is the cost of
+  dependency installs once, as before. A spec is read from the manifests of the packages the
+  manager installed, so one an installed package lists is found whether or not the manager
+  installed it (an `optionalDependencies` entry, or one an override replaced -- it over-refuses,
+  which is the safe direction); what is not seen is a git dependency's own dependencies, and
+  `devDependencies` and peers are not installed to begin with. The spellings are the ones
+  npm's own `npm-package-arg` reads as git or an address, compared over about seventy specs
+  in review, including `sourcehut:` and a credential before a host (`user:pw@host:path`).
+  A credential in a spec with no `//` in it (`github:user:token@owner/repo`) is not one
+  `redactGitUrl()` reads, so such a spec is printed as its scheme and `…`. The first install has already run when it is refused, which is the cost of
   the tree not being known sooner.
 - **The scan says when it stopped early (SIG-1058).** It reads up to 20,000 packages and
   12 `node_modules` below one another and used to stop at either without a word, so a
@@ -647,7 +652,9 @@ scripts it will not run are something a caller has to be told; they arrive as
     cannot be asked, is the install as before: no override was claimed, so there is nothing to
     lose, and the stub test is what proves that the asking is wired in, which says nothing
     about what a real yarn answers. **A follow-up on a machine with Yarn 1**: run the same
-    experiment, and replace the asking with an override if there is one.
+    experiment, and replace the asking with an override if there is one. The asking may also
+    miss the usual spelling of the setting: a `.yarnrc` line `--ignore-scripts true` is a default
+    for the command line, which `yarn config get ignore-scripts` may not report.
     `childEnv()` replaces rather than appends, so the first install's environment is the user's
     untouched.
 - **The warning says how to turn it on:** `install scripts were not run, and ... Install it

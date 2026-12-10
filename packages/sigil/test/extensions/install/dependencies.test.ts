@@ -66,7 +66,7 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   scriptEnv: Object.entries(env).filter(([key]) => key.toLowerCase() === 'npm_config_ignore_scripts'),
 }) + '\\n');
 if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
-if (process.argv[2] === 'config') { process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
+if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit(2); process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
 if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
 if (env.STUB_PIDS) {
   writeFileSync(join(env.STUB_PIDS, 'manager'), String(process.pid));
@@ -1088,6 +1088,8 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
     ['github:acme/right', true],
     ['git+ssh://git@example.test/acme/right.git', true],
     ['git@example.test:acme/right.git', true],
+    ['sourcehut:~acme/right', true],
+    ['user:pw@github.com:acme/right', true],
     ['acme/right#semver:^1', true],
     ['https://example.test/right-1.0.0.tgz', true],
     ['^1.2.0', false],
@@ -1120,7 +1122,7 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
   });
 
   it('should say, when scripts are off, that a scan cut short is not the whole list', async () => {
-    onPath(manager('npm', { ...SCRIPT, STUB_DEEP: '14' }));
+    onPath(manager('npm', { ...SCRIPT, STUB_DEEP: '13' }));
 
     const installed = await installExtension(pack(), { dir });
 
@@ -1130,7 +1132,7 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
   });
 
   it('should say a scan that found nothing was cut short, when it was', async () => {
-    onPath(manager('npm', { STUB_DEEP: '14' }));
+    onPath(manager('npm', { STUB_DEEP: '13' }));
 
     const installed = await installExtension(pack(), { dir });
 
@@ -1140,7 +1142,7 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
   });
 
   it('should say so on the line that names what will run, and run them, when the scan was cut short', async () => {
-    onPath(manager('npm', { ...SCRIPT, STUB_DEEP: '14' }));
+    onPath(manager('npm', { ...SCRIPT, STUB_DEEP: '13' }));
 
     const ran = await runCommand({
       argv: ['extensions', 'install', '--allow-scripts', pack()],
@@ -1154,7 +1156,7 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
   });
 
   it('should install again when nothing could be named and the scan was cut short, and say that nothing was', async () => {
-    onPath(manager('npm', { STUB_DEEP: '14' }));
+    onPath(manager('npm', { STUB_DEEP: '13' }));
 
     const ran = await runCommand({
       argv: ['extensions', 'install', '--allow-scripts', pack()],
@@ -1198,6 +1200,22 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
     });
 
     expect(told).toEqual([undefined]);
+  });
+
+  it.each([
+    ['github:acme:hunter2@right', 'github:…'],
+    ['https:hunter2@example.test/right.tgz', 'https:…'],
+    ['git+https://acme:hunter2@example.test/right.git', 'git+https://…'],
+  ])('should print no credential from %s', async (spec, shown) => {
+    onPath(manager('npm', NESTED(spec)));
+
+    const message = await installExtension(pack(), { allowScripts: true, dir }).then(
+      () => '',
+      (error: unknown) => (error as Error).message
+    );
+
+    expect(message).toContain(`right from ${shown}`);
+    expect(message).not.toContain('hunter2');
   });
 
   it('should not call a tree exactly as deep as the limit cut short', async () => {
@@ -1288,13 +1306,22 @@ describe('--allow-scripts over a user’s own ignore-scripts', () => {
   });
 
   it('should say a cut-short scan is not the whole list when yarn will not run them either', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true', STUB_DEEP: '14' }));
+    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true', STUB_DEEP: '13' }));
 
     const installed = await installExtension(pack(), { allowScripts: true, dir });
 
     expect(installed.warnings?.[0]).toMatch(
       /These declare one: left@1\.0\.0\. The list is incomplete: packages more than 12 levels deep were not read\.$/u
     );
+  });
+
+  it('should go on as before when yarn cannot say whether it ignores scripts', async () => {
+    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'fail' }));
+
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(asked()).toHaveLength(1);
+    expect(runs()).toHaveLength(2);
   });
 
   it('should install yarn again when its configuration does not say so', async () => {

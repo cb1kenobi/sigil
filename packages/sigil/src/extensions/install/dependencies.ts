@@ -157,7 +157,7 @@ const DEPTH_MAX = 12;
  * unpacked and not prepared.
  */
 const REMOTE_SPEC =
-  /^(?:git(?:\+[a-z]+)?:|ssh:|github:|gitlab:|bitbucket:|gist:|https?:|[^\s@/:]+@[^\s/:]+:|[A-Za-z0-9_-][\w.-]*\/[\w.-]+(?:#.*)?$)/iu;
+  /^(?:git(?:\+[a-z]+)?:|ssh:|github:|gitlab:|bitbucket:|gist:|sourcehut:|https?:|[^\s@/]+@[^\s/:]+:|[A-Za-z0-9_-][\w.-]*\/[\w.-]+(?:#.*)?$)/iu;
 
 /** A package name as a directory under `node_modules`, scoped or not, and never a path. */
 const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
@@ -249,6 +249,7 @@ export async function installDependencies(
 
     // a manager with no override to give is asked whether the user's setting stands in the way
     if (manager.asksScripts !== undefined) {
+      // a manager that cannot say is the install as it was: no override was claimed
       const said = await run(
         manager,
         manager.asksScripts,
@@ -256,7 +257,7 @@ export async function installDependencies(
         Math.min(timeout, 60_000),
         'report whether it runs scripts',
         progress
-      );
+      ).catch(() => '');
 
       if (/^\s*true\s*$/mu.test(said)) {
         return [noOverride(manager.name, named, incomplete)];
@@ -911,13 +912,27 @@ function incompleteNote(incomplete: string | undefined): string {
   return incomplete === undefined ? '' : ` The list is incomplete: ${incomplete}.`;
 }
 
+/**
+ * A spec as it may be printed: `redactGitUrl()`'s, and nothing past the scheme when it has a
+ * credential in a form that function does not read -- `github:user:token@owner/repo`,
+ * `https:token@host/x`, which npm reads as a repository and an address and which have no `//`.
+ */
+function shownSpec(spec: string): string {
+  const at = spec.indexOf('@');
+  const colon = spec.indexOf(':');
+
+  return !spec.includes('://') && colon !== -1 && at > colon
+    ? `${spec.slice(0, colon)}:…`
+    : redactGitUrl(spec);
+}
+
 /** The refusal for a tree with a git or URL dependency in it, naming them. */
 function refuseRemote(remote: readonly Remote[]): CLIError {
   const shown = remote
     .slice(0, NAMED)
     .map(
       ({ by, name, spec }) =>
-        `${escapeControls(name)} from ${escapeControls(redactGitUrl(spec))}, listed by ${escapeControls(by)}`
+        `${escapeControls(name)} from ${escapeControls(shownSpec(spec))}, listed by ${escapeControls(by)}`
     )
     .join('; ');
   const more = remote.length > NAMED ? ` and ${remote.length - NAMED} more` : '';
@@ -1106,7 +1121,7 @@ function scan(dir: string, limits: ScanLimits = {}): Scanned {
     }
 
     if (depth > maxDepth) {
-      cutDepth ||= entries.some((entry) => entry.isDirectory() && entry.name !== '.bin');
+      cutDepth ||= entries.some((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
 
       return;
     }
