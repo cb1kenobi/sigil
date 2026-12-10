@@ -1,5 +1,9 @@
 import { installExtension } from '../../../src/extensions/install/index.js';
-import { DEFAULT_REGISTRY, registryFor } from '../../../src/extensions/install/registry.js';
+import {
+  DEFAULT_REGISTRY,
+  mirrorTarball,
+  registryFor,
+} from '../../../src/extensions/install/registry.js';
 import { tempDir } from '../../temp.js';
 import { answer, sigilPkg, sri, tgz, withoutNpmConfig } from './helpers.js';
 import { writeFileSync } from 'node:fs';
@@ -120,6 +124,56 @@ describe('registryFor()', () => {
       }
     );
 
+    // what `new URL()` would have read as another host, or as the same one with a
+    // character taken out of it. Built from code points: a test that held them
+    // literally would be a file the source check refuses
+    it.each([
+      ['a zero-width space', 0x200b],
+      ['a zero-width joiner', 0x200d],
+      ['a byte order mark', 0xfeff],
+      ['a soft hyphen', 0x00ad],
+      ['a right-to-left override', 0x202e],
+      ['a word joiner', 0x2060],
+      ['a variation selector', 0xfe0f],
+      ['a Hangul filler', 0x3164],
+      ['a blank braille pattern', 0x2800],
+      ['a line separator', 0x2028],
+      ['a tab', 0x09],
+      ['a newline', 0x0a],
+      ['a NUL', 0x00],
+      ['a C1 control', 0x9b],
+    ])('should refuse %s in a host, which the URL parser would strip', (_, code) => {
+      const value = `https://npm.acme${String.fromCodePoint(code)}.test`;
+      const { message } = bad(value);
+
+      expect(message).toBe(
+        'The npm registry in npm_config_registry is not a URL: it has a control, format or invisible character in it.'
+      );
+      expect(message).not.toContain('acme');
+    });
+
+    it('should refuse an invisible character wherever it is, and name the option it came from', () => {
+      const joiner = String.fromCodePoint(0x200b);
+
+      for (const value of [
+        `${joiner}https://npm.acme.test`,
+        `https://npm.acme.test${joiner}`,
+        `https://npm.acme.test/path${joiner}/x`,
+        `https${joiner}://npm.acme.test`,
+        `${joiner}`,
+      ]) {
+        expect(() => registryFor('thing', value, {})).toThrow(
+          'The npm registry in the registry option (--registry) is not a URL: it has a control, format or invisible character in it.'
+        );
+      }
+    });
+
+    it('should leave a visible non-ASCII host alone, which is a real host name', () => {
+      expect(
+        registryFor('thing', undefined, { npm_config_registry: 'https://npm.b\u00FCcher.test' })
+      ).toBe('https://npm.xn--bcher-kva.test');
+    });
+
     it('should refuse a query and a fragment', () => {
       expect(bad('https://npm.acme.test/?a=1').message).toMatch(/query or a fragment/);
       expect(bad('https://npm.acme.test/#x').message).toMatch(/query or a fragment/);
@@ -166,6 +220,72 @@ describe('registryFor()', () => {
         registryFor('@acme/x', undefined, { 'npm_config_@other:registry': 'http://nope.test' })
       ).toBe(DEFAULT_REGISTRY);
     });
+  });
+});
+
+describe('mirrorTarball()', () => {
+  const upstream = 'https://registry.npmjs.org/thing/-/thing-1.0.0.tgz';
+
+  it("should move an npm tarball to the mirror's origin, and keep its path", () => {
+    expect(mirrorTarball(upstream, 'https://mirror.test')).toBe(
+      'https://mirror.test/thing/-/thing-1.0.0.tgz'
+    );
+    expect(mirrorTarball(upstream, 'https://mirror.test:8443')).toBe(
+      'https://mirror.test:8443/thing/-/thing-1.0.0.tgz'
+    );
+  });
+
+  it("should not put the registry's own path in front, as npm does not", () => {
+    expect(mirrorTarball(upstream, 'https://acme.test/artifactory/api/npm/npm')).toBe(
+      'https://acme.test/thing/-/thing-1.0.0.tgz'
+    );
+  });
+
+  it('should keep a query, and a scoped name', () => {
+    expect(
+      mirrorTarball('https://registry.npmjs.org/@acme/x/-/x-1.0.0.tgz?v=1', 'https://mirror.test')
+    ).toBe('https://mirror.test/@acme/x/-/x-1.0.0.tgz?v=1');
+  });
+
+  it('should read the host the way a URL does, in any case', () => {
+    expect(mirrorTarball('HTTPS://Registry.NPMJS.org/thing.tgz', 'https://mirror.test')).toBe(
+      'https://mirror.test/thing.tgz'
+    );
+  });
+
+  it('should fetch any other host as given', () => {
+    for (const tarball of [
+      'https://files.acme.test/thing.tgz',
+      'https://registry.npmjs.org.evil.test/thing.tgz',
+      'https://evil.test/registry.npmjs.org/thing.tgz',
+      'https://registry.npmjs.org:8443/thing.tgz',
+      'https://registry.yarnpkg.com/thing.tgz',
+    ]) {
+      expect(mirrorTarball(tarball, 'https://mirror.test')).toBe(tarball);
+    }
+  });
+
+  it('should leave a tarball alone when the registry is npm itself', () => {
+    expect(mirrorTarball(upstream, DEFAULT_REGISTRY)).toBe(upstream);
+    // a path on npm's host is still npm's host
+    expect(mirrorTarball(upstream, 'https://registry.npmjs.org/some/path')).toBe(upstream);
+  });
+
+  it('should never let a path that starts with two slashes name another host', () => {
+    // `new URL('//evil.test/x.tgz', 'https://mirror.test')` is evil.test
+    expect(
+      mirrorTarball('https://registry.npmjs.org//evil.test/x.tgz', 'https://mirror.test')
+    ).toBe('https://mirror.test//evil.test/x.tgz');
+    expect(
+      new URL(mirrorTarball('https://registry.npmjs.org//evil.test/x.tgz', 'https://mirror.test'))
+        .host
+    ).toBe('mirror.test');
+  });
+
+  it('should drop credentials an npm tarball URL carried rather than send them to a mirror', () => {
+    expect(
+      mirrorTarball('https://user:hunter2@registry.npmjs.org/thing.tgz', 'https://mirror.test')
+    ).toBe('https://mirror.test/thing.tgz');
   });
 });
 
@@ -273,6 +393,102 @@ describe('installExtension() against another registry', () => {
 
     await expect(installExtension('thing', { dir })).rejects.toThrow(
       "The registry https://acme.test/npm's answer for thing is not JSON."
+    );
+  });
+
+  /** A mirror that answers a packument whose tarball is on `tarballHost`, and serves it from either. */
+  function mirror(registry: string, tarballHost: string): { served: string[] } {
+    const bytes = tgz(sigilPkg('thing', '1.0.0'));
+    const tarball = `https://${tarballHost}/thing/-/thing-1.0.0.tgz`;
+    const served: string[] = [];
+
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
+
+      if (url === `${registry}/thing`) {
+        return answer(
+          JSON.stringify({
+            'dist-tags': { latest: '1.0.0' },
+            versions: { '1.0.0': { dist: { integrity: sri(bytes), tarball } } },
+          })
+        );
+      }
+
+      if (new URL(url).pathname === '/thing/-/thing-1.0.0.tgz') {
+        served.push(new URL(url).host);
+
+        return answer(bytes);
+      }
+
+      return answer('not found', { status: 404 });
+    });
+
+    return { served };
+  }
+
+  it("should fetch an npm tarball from the mirror's host when the mirror names npm's", async () => {
+    vi.stubEnv('npm_config_registry', 'https://mirror.test');
+    const { served } = mirror('https://mirror.test', 'registry.npmjs.org');
+
+    await installExtension('thing', { dir });
+
+    expect(asked).toEqual([
+      'https://mirror.test/thing',
+      'https://mirror.test/thing/-/thing-1.0.0.tgz',
+    ]);
+    expect(served).toEqual(['mirror.test']);
+  });
+
+  it('should do the same for a registry given as an option', async () => {
+    mirror('https://given.test', 'registry.npmjs.org');
+
+    await installExtension('thing', { dir, registry: 'https://given.test' });
+
+    expect(asked.at(-1)).toBe('https://given.test/thing/-/thing-1.0.0.tgz');
+  });
+
+  it("should fetch a tarball on any other host as the registry gave it, and npm's from npm", async () => {
+    vi.stubEnv('npm_config_registry', 'https://mirror.test');
+    mirror('https://mirror.test', 'cdn.acme.test');
+
+    await installExtension('thing', { dir });
+
+    expect(asked.at(-1)).toBe('https://cdn.acme.test/thing/-/thing-1.0.0.tgz');
+
+    // with nothing configured the registry is npm's, and its tarballs are fetched from it
+    vi.unstubAllEnvs();
+    withoutNpmConfig();
+    mirror(DEFAULT_REGISTRY, 'registry.npmjs.org');
+
+    await installExtension('thing', { dir, force: true });
+
+    expect(asked.at(-1)).toBe('https://registry.npmjs.org/thing/-/thing-1.0.0.tgz');
+  });
+
+  it('should still verify what the mirror served against what the mirror said', async () => {
+    vi.stubEnv('npm_config_registry', 'https://mirror.test');
+    const bytes = tgz(sigilPkg('thing', '1.0.0'));
+
+    vi.stubGlobal('fetch', async (url: string) =>
+      url === 'https://mirror.test/thing'
+        ? answer(
+            JSON.stringify({
+              'dist-tags': { latest: '1.0.0' },
+              versions: {
+                '1.0.0': {
+                  dist: {
+                    integrity: sri(bytes),
+                    tarball: 'https://registry.npmjs.org/thing/-/thing-1.0.0.tgz',
+                  },
+                },
+              },
+            })
+          )
+        : answer(tgz(sigilPkg('thing', '1.0.1')))
+    );
+
+    await expect(installExtension('thing', { dir })).rejects.toThrow(
+      /does not match the sha512 digest/
     );
   });
 

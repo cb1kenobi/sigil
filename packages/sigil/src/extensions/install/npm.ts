@@ -7,7 +7,7 @@ import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { parseIntegrity, readBody, redactUrl, timedFetch, type Integrity } from './download.js';
 import { isExactVersion, isRange, maxSatisfying } from './range.js';
-import { DEFAULT_REGISTRY } from './registry.js';
+import { DEFAULT_REGISTRY, mirrorTarball } from './registry.js';
 
 /** How long the registry has to answer with a package's versions. */
 const PACKUMENT_TIMEOUT = 30_000;
@@ -128,7 +128,7 @@ export async function resolvePackage(
     );
   }
 
-  return { integrity, tarball, version: chosen };
+  return { integrity, tarball: mirrorTarball(tarball, registry), version: chosen };
 }
 
 /** The version a spec names, or `undefined`. */

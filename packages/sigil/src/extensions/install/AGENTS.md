@@ -572,11 +572,43 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   remember the registry an upgrade has to go back to -- it does not today: a
   record keeps the spec and the integrity, and an install reads the environment
   afresh.
-- **The tarball URL is whatever the packument says.** npm's own
-  `replace-registry-host` rewrites a `registry.npmjs.org` tarball URL to the
-  configured registry's host, for a mirror that returns the upstream addresses
-  unchanged; that is not done, so such a mirror's tarballs are fetched from npm
-  directly. The integrity is the registry's either way. A follow-up.
+- **A tarball on npm's host is fetched from the configured registry, and any
+  other tarball host is fetched as given (SIG-1020).** Some mirrors answer a
+  packument whose `dist.tarball` still names `registry.npmjs.org`, and a mirror
+  that exists because npm is unreachable has to serve the bytes too. So when the
+  registry is not on `registry.npmjs.org` and the tarball is, `mirrorTarball()`
+  (`registry.ts`, called by `resolvePackage()`) replaces the tarball's origin with
+  the registry's and keeps its path and query. That is npm's own
+  `replace-registry-host` at its default of `npmjs`, measured against pacote's
+  `remote.js`: the host it compares is `URL.host`, so a port other than the
+  default is not npm's, and the registry's **own path is not put in front**
+  (`new URL(pathname, registry)`), so a mirror under `/artifactory/api/npm/npm`
+  that returns npm's addresses is asked for `/thing/-/thing-1.0.0.tgz` at its
+  origin, as npm asks. The other option -- refuse a tarball on a host that is not
+  the registry's -- was refused: a registry that serves its tarballs from a CDN
+  is ordinary, and the integrity is the registry's whichever host the bytes
+  came from, so a tarball host chooses where bytes are fetched and cannot choose
+  what they must be. The URL is built by **concatenation and then checked**, never
+  by `new URL(path, origin)`: `https://registry.npmjs.org//evil.test/x.tgz` has the
+  pathname `//evil.test/x.tgz`, which that form reads as a protocol-relative URL
+  for another host. Userinfo on the npm URL is dropped by the rewrite, so it is
+  never sent to a mirror. Nothing is rewritten when the registry is npm's, or on
+  any host but npm's (`registry.yarnpkg.com` included -- npm's default names
+  one host). (A decision to confirm.)
+- **A registry holding a control, format or invisible character is refused before
+  `new URL()` reads it (SIG-1020).** The parser removes a tab and a newline
+  everywhere and a zero-width character, a soft hyphen and the rest of the
+  ignorable ones from a host, so `https://npm.acme<U+200B>.test` was accepted as
+  `https://npm.acme.test`: a value that means a different host from the one it
+  appears to name, which a check on the parsed result cannot see. The test is
+  `escapeControls(text) !== text`, the class the repository already defines for
+  what may not be echoed raw (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`,
+  `\p{Default_Ignorable_Code_Point}` and U+2800), so there is one definition and
+  no second pattern to drift. It is asked first, so a value with one in it says so
+  rather than "is not a URL". The message names where the value came from and
+  never what it was, as every refusal here does. An ordinary space is refused
+  after parsing, as before; a visible non-ASCII host (`b\u00FCcher.test`) is a
+  real host name and is accepted, in its punycode form.
 - **An accepted registry is printed.** The refused value is never echoed, but an
   accepted one is named in the messages that need it (a 404, a 401, "could not
   reach"). Userinfo is refused, so what is left to leak is a token written into

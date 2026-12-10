@@ -88,6 +88,55 @@ export function registryFor(
   return general ? check(general.value, general.name) : DEFAULT_REGISTRY;
 }
 
+/** The host npm's own packuments name their tarballs on. */
+const NPM_HOST = new URL(DEFAULT_REGISTRY).host;
+
+/**
+ * Where a tarball is fetched from, given the registry that was asked for it
+ * (SIG-1020).
+ *
+ * npm's `replace-registry-host`, at its default of `npmjs`: a mirror may return
+ * a packument whose `dist.tarball` still names `registry.npmjs.org`, and a mirror
+ * that exists because npm is unreachable has to be asked for the bytes as well.
+ * So when the registry is **not** npm's and the tarball is, the tarball's origin
+ * becomes the registry's and its path is kept -- the registry's own path is not
+ * prefixed, which is what npm does (`new URL(pathname, registry)`). Any other host is
+ * fetched as given: a registry that serves its tarballs from a CDN said so.
+ *
+ * Built by concatenation and then checked, never by `new URL(path, origin)`:
+ * that reads a path of `//host/x` as a protocol-relative URL, and
+ * `https://registry.npmjs.org//evil.test/x.tgz` has exactly that pathname. The
+ * integrity is the registry's either way, so this chooses a mirror and cannot
+ * choose what the bytes must be.
+ *
+ * @param tarball - The `dist.tarball` a packument gave, an https URL.
+ * @param registry - The registry it was read from, as `registryFor()` settled it.
+ * @returns The URL to fetch.
+ */
+export function mirrorTarball(tarball: string, registry: string): string {
+  let from: URL;
+  let to: URL;
+
+  try {
+    from = new URL(tarball);
+    to = new URL(registry);
+  } catch {
+    return tarball;
+  }
+
+  if (from.host !== NPM_HOST || to.host === NPM_HOST) {
+    return tarball;
+  }
+
+  const rewritten = `${to.origin}${from.pathname}${from.search}`;
+
+  try {
+    return new URL(rewritten).origin === to.origin ? rewritten : tarball;
+  } catch {
+    return tarball;
+  }
+}
+
 /**
  * A registry URL, or a refusal that names where it came from.
  *
@@ -103,6 +152,16 @@ function check(text: string, source: string): string {
     throw new CLIError(`The npm registry in ${escapeControls(source)} ${why}.`);
   };
 
+  // asked of the text, **before** `new URL()` reads it: the parser removes a tab,
+  // a newline and, in a host, a zero-width character or a soft hyphen, and a value
+  // that names a different host from the one it appears to is the one thing a
+  // check on the result cannot see. The class is `escapeControls()`'s -- what it
+  // would have to escape to print the value is what may not be in it -- rather
+  // than a second pattern that could drift from it (SIG-1020)
+  if (escapeControls(text) !== text) {
+    return refuse('is not a URL: it has a control, format or invisible character in it');
+  }
+
   let url: URL;
 
   try {
@@ -111,8 +170,8 @@ function check(text: string, source: string): string {
     return refuse('is not a URL');
   }
 
-  if (/[\p{Cc}\s]/u.test(text)) {
-    return refuse('is not a URL: it has a space or a control character in it');
+  if (/\s/u.test(text)) {
+    return refuse('is not a URL: it has a space in it');
   }
 
   if (url.username || url.password) {
