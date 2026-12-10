@@ -41,6 +41,12 @@ export interface InstallOptions {
    * installed with nothing verified; an npm install is verified against the registry's.
    */
   readonly integrity?: string;
+  /**
+   * Where the project's `.npmrc` is looked for from: the nearest directory at or above
+   * it with a `package.json`. Defaults to the working directory. Only an npm install
+   * reads a `.npmrc`.
+   */
+  readonly cwd?: string;
   /** The mount name, when it is not the package's name with its scope removed. */
   readonly name?: string;
   /** Told which packages' install scripts are about to run, when `allowScripts` is set. */
@@ -55,7 +61,8 @@ export interface InstallOptions {
    * The npm registry to resolve a package against, an https URL, and to install its
    * dependencies from, for a package from any source. It applies to every npm
    * package and outranks the environment; without it, `npm_config_@scope:registry`
-   * and then `npm_config_registry` are read, and then `https://registry.npmjs.org`.
+   * and then `npm_config_registry` are read, then the same two settings in the `.npmrc`
+   * files, and then `https://registry.npmjs.org`.
    */
   readonly registry?: string;
 }
