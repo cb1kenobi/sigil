@@ -1,0 +1,12 @@
+{
+  "name": "extension-lang",
+  "version": "1.0.0",
+  "description": "An app another one mounts, with strings of its own",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  },
+  "sigil": {
+    "extension": "./dist/extension.mjs"
+  }
+}

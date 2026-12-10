@@ -826,6 +826,13 @@ travel: `version`, `settings`, `completion`, `schema`, `quiet`, `locales` and th
 `hidden` and `default`, which would let it rename itself or take over the host.
 Its `formats` apply to it and its subcommands only.
 
+Its strings are translated by its **own** `locales`, picked by the host's locale. The
+host calls the function a module exports with `{ copy, locale }`; `sigil build` writes the
+call that loads the catalog, and a module you write makes it with
+`loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`. The host's catalog
+never translates the extension, nor the extension's the host, where the extension carries
+its own runtime.
+
 A `node` or `executable` extension is a command that
 [claims the rest of argv](#a-command-that-claims-the-rest-of-argv): it gets
 every token after its name untouched, owns the terminal (`stdio` is inherited),
@@ -3543,7 +3550,7 @@ locale(); // 'de', or undefined for English
 ```
 
 See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
-`normalizeLocale()`, `localeChain()` and `templateKey()`, and
+`normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`, and
 `SIGIL_KEYS` from `@ttylabs/sigil/i18n-keys`.
 
 ### `sigil/i18n-keys`
