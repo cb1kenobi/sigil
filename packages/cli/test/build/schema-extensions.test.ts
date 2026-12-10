@@ -546,12 +546,12 @@ await main({ schema: real });
     expect(
       entriesOf({
         'index.ts': `import { main } from '@ttylabs/sigil';
-import { a, b } from './schema.ts';
-await main({ schema: a });
+import { schema, b } from './schema.ts';
+await main({ schema });
 await main({ schema: b });
 `,
         'schema.ts':
-          "export const a = { extensions: { a: './x' } };\nexport const b = { extensions: { b: './y' } };\n",
+          "export const schema = { extensions: { a: './x' } };\nexport const b = { extensions: { b: './y' } };\n",
       })
     ).toBeUndefined();
   });
@@ -638,6 +638,21 @@ describe("a command's own extensions (SIG-1033)", () => {
     );
 
     expect(map?.baseDir).toBe(join('app', 'commands'));
+  });
+
+  it('should give an inline command the base of the module it is in, loaded or not', () => {
+    const source = `export default { baseDir: import.meta.dirname, commands: { inner: { extensions: { a: './x' } } } };`;
+    const bases = (loaded: boolean, text = source) =>
+      commandExtensionsIn(parseModule(join('app', 'commands', 'deploy.ts'), text), { loaded }).map(
+        (map) => [map.command, map.baseDir, map.loaded]
+      );
+
+    // the module's own \`baseDir\` where a \`load\` imported it, and the directory it is in where not
+    expect(bases(true)).toEqual([[['inner'], join('app', 'commands'), true]]);
+    expect(bases(false)).toEqual([[['inner'], join('app', 'commands'), undefined]]);
+    expect(
+      bases(true, "export default { commands: { inner: { extensions: { a: './x' } } } };")
+    ).toEqual([[['inner'], undefined, true]]);
   });
 
   it('should not read a local binding the default export is not', () => {

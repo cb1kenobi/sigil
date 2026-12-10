@@ -547,6 +547,23 @@ describe("a command's extensions (SIG-1033)", () => {
       expect(warning?.message).not.toContain('directory the command');
     });
 
+    it('should read a module reached both ways as the file it is, whichever came first', () => {
+      const { app, tree } = appWith((ext) => {
+        sigilExtension(ext, 'greeter');
+        return { 'a.mjs': "export default { extensions: { hi: '../ext/greeter' } };" };
+      });
+      const [path] = tree;
+      const both = [
+        [path!, { ...path!, loaded: true, name: 'again' }],
+        [{ ...path!, loaded: true, name: 'again' }, path!],
+      ];
+
+      for (const commands of both) {
+        // bundled against the directory the file is in, and said once
+        expect(planExtensions(app, commands).commands).toHaveLength(1);
+      }
+    });
+
     it('should resolve it against the absolute baseDir the module sets', () => {
       const { loaded, plan } = loadedWith(
         (root) => `export default { baseDir: ${lit(root)}, extensions: { hi: './ext/greeter' } };`
@@ -796,6 +813,20 @@ describe("the app it writes for a command's extensions", () => {
       const asked = declared(run({ default: tagged })) as { extensions: Record<string, unknown> };
 
       expect(baked(asked.extensions.hi)).toBeDefined();
+      // the inline commands of it are asked the same
+      const nested = {
+        commands: {
+          inner: {
+            [Symbol.toStringTag]: 'Inner',
+            commands: {
+              deeper: { [Symbol.toStringTag]: 'Deeper', extensions: { again: './greeter' } },
+            },
+          },
+        },
+      };
+      const bakedAgain = (declared(run({ default: nested })) as typeof nested).commands.inner
+        .commands.deeper.extensions;
+      expect(baked(bakedAgain.again)).toBeDefined();
       // and a list is no command however it is tagged, which the loader refuses in its words
       const list = Object.assign([], { [Symbol.toStringTag]: 'Object' });
       expect(run({ default: list })).toEqual({ default: list });
