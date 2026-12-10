@@ -3,7 +3,7 @@ import { generateBin } from '../../src/build/generate.ts';
 import { checkRelativeExtensions } from '../../src/build/schema-extensions.ts';
 import { resolveCommandTree } from '../../src/build/tree.ts';
 import { tempDir } from '../temp.ts';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -150,6 +150,103 @@ describe('what is bundled', () => {
   });
 });
 
+// SIG-1042: a package name is found in node_modules as the runtime finds it, and bundled like a path
+describe('a package name', () => {
+  it('should bundle a sigil extension installed in node_modules beside `baseDir`', () => {
+    const { bundled, root, settled } = appOf((root) => {
+      sigilExtension(join(root, 'node_modules'), 'greeter', 'Say hello');
+      return "export default { baseDir: import.meta.dirname, extensions: { hi: 'greeter' } };";
+    });
+
+    // the module is the real path of what was found, since that is what a package manager that links leaves
+    expect(bundled).toEqual([
+      {
+        declared: 'greeter',
+        desc: 'Say hello',
+        id: expect.stringMatching(/^[0-9a-f]{16}$/u),
+        key: 'hi',
+        module: join(realpathSync(root), 'node_modules', 'greeter', 'dist', 'extension.mjs'),
+      },
+    ]);
+    expect(settled.size).toBe(1);
+  });
+
+  it('should bundle a scoped name, and the `path` of an object entry', () => {
+    const { bundled, root } = appOf((root) => {
+      sigilExtension(join(root, 'node_modules', '@acme'), 'cli-auth');
+      return "export default { baseDir: import.meta.dirname, extensions: { auth: { path: '@acme/cli-auth', desc: 'Sign in' } } };";
+    });
+
+    expect(bundled.map((one) => [one.declared, one.key, one.module])).toEqual([
+      [
+        '@acme/cli-auth',
+        'auth',
+        join(realpathSync(root), 'node_modules', '@acme', 'cli-auth', 'dist', 'extension.mjs'),
+      ],
+    ]);
+  });
+
+  it('should look in every directory above `baseDir`, as require() does', () => {
+    const { bundled, root } = appOf((root) => {
+      sigilExtension(join(root, 'node_modules'), 'greeter');
+      const deep = join(root, 'src', 'deep');
+      return `export default { baseDir: ${lit(deep)}, extensions: { hi: 'greeter' } };`;
+    });
+
+    expect(bundled.map((one) => one.module)).toEqual([
+      join(realpathSync(root), 'node_modules', 'greeter', 'dist', 'extension.mjs'),
+    ]);
+  });
+
+  it('should bundle the real path of a package a package manager links in, and give both spellings one id', () => {
+    const store = tempDir('sigil-bundled-store-');
+    const dir = sigilExtension(store, 'greeter');
+
+    const linked = appOf((root) => {
+      mkdirSync(join(root, 'node_modules'));
+      symlinkSync(dir, join(root, 'node_modules', 'greeter'), 'junction');
+      return "export default { baseDir: import.meta.dirname, extensions: { hi: 'greeter' } };";
+    });
+    const direct = appOf(() => `export default { extensions: { hi: ${lit(dir)} } };`);
+
+    expect(linked.bundled.map((one) => one.module)).toEqual([
+      join(realpathSync(dir), 'dist', 'extension.mjs'),
+    ]);
+    expect(linked.bundled.map((one) => one.id)).toEqual(direct.bundled.map((one) => one.id));
+  });
+
+  it('should not bundle a package that is a Node program, which is run from disk', () => {
+    const { bundled, diagnostics, settled } = appOf((root) => {
+      const dir = join(root, 'node_modules', 'tool');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ bin: './cli.mjs', name: 'tool' }));
+      writeFileSync(join(dir, 'cli.mjs'), 'console.log("hi");\n');
+      return "export default { baseDir: import.meta.dirname, extensions: { hi: 'tool' } };";
+    });
+
+    expect(bundled).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(settled.size).toBe(0);
+  });
+
+  it('should say a package it could not read is not bundled, and leave it to the app', () => {
+    const { diagnostics } = appOf((root) => {
+      const dir = join(root, 'node_modules', 'broken');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'package.json'),
+        JSON.stringify({ sigil: { extension: './nope.mjs' } })
+      );
+      return "export default { baseDir: import.meta.dirname, extensions: { hi: 'broken' } };";
+    });
+
+    expect(diagnostics.map((one) => one.message)).toEqual([
+      expect.stringContaining('the "hi" extension is not bundled, because it cannot be read here'),
+    ]);
+    expect(diagnostics[0]?.message).toContain('mounted from `broken` when the app runs');
+  });
+});
+
 describe('what is left a mount made when the app runs', () => {
   it('should not bundle a relative path when the schema does not say what it is relative to', () => {
     const { app, bundled, settled } = appOf((root) => {
@@ -181,10 +278,44 @@ describe('what is left a mount made when the app runs', () => {
     expect(bundled).toEqual([]);
   });
 
-  it('should not bundle a bare word, which is a package name under the other rule', () => {
+  it('should not bundle a bare word that is not in any node_modules, and say so', () => {
+    // a directory beside the schema is not what a package name means
     const { bundled, diagnostics, settled } = appOf((root) => {
-      sigilExtension(root, 'greeter');
-      return "export default { baseDir: import.meta.dirname, extensions: { hi: 'greeter' } };";
+      sigilExtension(root, 'sigil-1042-not-installed');
+      return "export default { baseDir: import.meta.dirname, extensions: { hi: 'sigil-1042-not-installed' } };";
+    });
+
+    expect(bundled).toEqual([]);
+    expect(settled.size).toBe(1);
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.message).toContain('the "hi" extension is not bundled');
+    expect(diagnostics[0]?.message).toContain('is not in any node_modules');
+  });
+
+  it('should leave a package name with no `baseDir` a mount made when the app runs, and say nothing', () => {
+    // the working directory of whoever runs the app is where it is looked for, and the build's is not
+    const { bundled, diagnostics, settled } = appOf((root) => {
+      sigilExtension(join(root, 'node_modules'), 'greeter');
+      return "export default { extensions: { hi: 'greeter' } };";
+    });
+
+    expect(bundled).toEqual([]);
+    expect(diagnostics).toEqual([]);
+    expect(settled.size).toBe(0);
+  });
+
+  it.each([
+    ['a version', 'greeter@1.0.0'],
+    ['owner/repo, which is GitHub', 'acme/greeter'],
+    ['a .tgz file', 'greeter.tgz'],
+    ['a URL', 'https://example.com/greeter.tgz'],
+    ['a git source', 'github:acme/greeter'],
+    ['the home directory', '~/greeter'],
+    ['a file: URL', 'file:///opt/greeter'],
+  ])('should not resolve %s as a package name', (_, declared) => {
+    const { bundled, diagnostics, settled } = appOf((root) => {
+      sigilExtension(join(root, 'node_modules'), 'greeter');
+      return `export default { baseDir: import.meta.dirname, extensions: { hi: ${lit(declared)} } };`;
     });
 
     expect(bundled).toEqual([]);
@@ -427,18 +558,35 @@ describe('what the generated app does with what the schema declares', () => {
 describe('where a declared path is', () => {
   it("should not name a path with no drive on Windows without a base, which is the base drive's", () => {
     expect(resolution('/opt/ext', undefined, true)).toBeUndefined();
-    expect(resolution('/opt/ext', undefined, false)).toBe(resolve('/opt/ext'));
+    expect(resolution('/opt/ext', undefined, false)).toEqual({ value: resolve('/opt/ext') });
   });
 
   it('should resolve a path with no drive against the base on Windows', () => {
-    expect(resolution('/opt/ext', resolve('base'), true)).toBe(
-      resolve(resolve('base'), '/opt/ext')
-    );
+    expect(resolution('/opt/ext', resolve('base'), true)).toEqual({
+      value: resolve(resolve('base'), '/opt/ext'),
+    });
   });
 
-  it('should not name a bare word, or a relative path with no base', () => {
-    expect(resolution('ext', resolve('base'), false)).toBeUndefined();
+  it('should name a package by what the source wrote, and where to look for it', () => {
+    expect(resolution('ext', resolve('base'), false)).toEqual({
+      from: resolve('base'),
+      value: 'ext',
+    });
+    expect(resolution('@acme/ext', resolve('base'), false)).toEqual({
+      from: resolve('base'),
+      value: '@acme/ext',
+    });
+  });
+
+  it('should not name a package, or a relative path, with no base', () => {
+    expect(resolution('ext', undefined, false)).toBeUndefined();
     expect(resolution('./ext', undefined, false)).toBeUndefined();
+  });
+
+  it('should not name a spelling the runtime does not read as a package or a path it can know', () => {
+    for (const declared of ['ext@1', 'a/b', 'ext.tgz', '~/ext', 'file:///ext', 'https://x/y.tgz']) {
+      expect(resolution(declared, resolve('base'), false)).toBeUndefined();
+    }
   });
 });
 
@@ -524,11 +672,41 @@ describe("a command's extensions (SIG-1033)", () => {
     ]);
   });
 
+  // SIG-1042: a command module's directory is where a package name is looked for from
+  it('should find a package name from the directory the command module is in', () => {
+    const { commands, commandsDir } = appWith((ext) => {
+      sigilExtension(join(ext, '..', 'node_modules'), 'greeter');
+      return { 'db/migrate.mjs': "export default { extensions: { hi: 'greeter' } };" };
+    });
+
+    expect(commands.map((one) => one.sites[0]?.bundled[0]?.module)).toEqual([
+      join(realpathSync(commandsDir), '..', 'node_modules', 'greeter', 'dist', 'extension.mjs'),
+    ]);
+  });
+
+  it('should not bundle a package name for a module a load imports, which has no directory of its own', () => {
+    const { app, tree } = appWith((ext) => {
+      sigilExtension(join(ext, '..', 'node_modules'), 'greeter');
+      return { 'a.mjs': "export default { extensions: { hi: 'greeter' } };" };
+    });
+
+    expect(
+      planExtensions(
+        app,
+        tree.map((one) => ({ ...one, loaded: true }))
+      ).commands
+    ).toEqual([]);
+  });
+
   describe('a module a load imports has no directory of its own to resolve against', () => {
     /** The app of `appWith()`, with the plan made again as if each command were a `load`. */
-    function loadedWith(source: string | ((root: string) => string)) {
+    function loadedWith(
+      source: string | ((root: string) => string),
+      beside: (root: string) => void = () => {}
+    ) {
       const { app, tree } = appWith((ext) => {
         sigilExtension(ext, 'greeter');
+        beside(join(ext, '..'));
         return { 'a.mjs': typeof source === 'string' ? source : source(join(ext, '..')) };
       });
       const loaded = tree.map((one) => ({ ...one, loaded: true }));
@@ -562,6 +740,17 @@ describe("a command's extensions (SIG-1033)", () => {
         // bundled against the directory the file is in, and said once
         expect(planExtensions(app, commands).commands).toHaveLength(1);
       }
+    });
+
+    it('should find a package name from the absolute baseDir the module sets', () => {
+      const { plan } = loadedWith(
+        (root) => `export default { baseDir: ${lit(root)}, extensions: { hi: 'greeter-1042' } };`,
+        (root) => sigilExtension(join(root, 'node_modules'), 'greeter-1042')
+      );
+
+      expect(plan.commands.map((one) => one.sites[0]?.bundled.map((entry) => entry.key))).toEqual([
+        ['hi'],
+      ]);
     });
 
     it('should resolve it against the absolute baseDir the module sets', () => {
