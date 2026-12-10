@@ -141,6 +141,79 @@ describe('a sigil extension declared with a literal path', () => {
     expect(ran.stdout).toBe('hello\n');
   }, 120_000);
 
+  // SIG-1042: a package name is found in node_modules when the app is built, as the runtime finds
+  // it, and what is found goes into the app. Deleting node_modules' copy is what proves it: a
+  // mount made at run time would be gone with it
+  it.each([
+    ['a package name', 'greeter-ext', "'greeter-ext'"],
+    ['a scoped name', '@acme/greeter-ext', "{ path: '@acme/greeter-ext', desc: 'Scoped' }"],
+  ])(
+    'should be mounted by a built app once node_modules is gone: %s',
+    async (_, name, declared) => {
+      const { app } = host('{}');
+      writeFileSync(
+        join(app, 'index.js'),
+        `export default {
+  baseDir: import.meta.dirname,
+  commands: './commands',
+  extensions: { ext: ${declared} },
+  name: 'exthost',
+};
+`
+      );
+      const installed = join(app, 'node_modules', ...name.split('/'));
+      mkdirSync(installed, { recursive: true });
+      copyFixture(extension, installed);
+
+      const checked = await run(cli, app, ['check']);
+      expect(checked.code, checked.stderr).toBe(0);
+      expect(checked.stderr).not.toContain('not bundled');
+
+      const built = await run(cli, app, ['build', '--quiet']);
+      expect(built.code, built.stderr).toBe(0);
+      expect(built.stderr).not.toContain('not bundled');
+      // the bundle holds nothing of this machine's layout
+      const entry = readFileSync(join(app, 'dist', 'extension-host.mjs'), 'utf-8');
+      expect(entry).not.toContain(installed);
+      expect(entry).not.toContain(JSON.stringify(installed).slice(1, -1));
+
+      rmSync(installed, { force: true, recursive: true });
+      expect(existsSync(installed)).toBe(false);
+
+      const bin = join(app, 'dist', 'extension-host.mjs');
+      const ran = await run(bin, app, ['ext', 'hello', '--loud']);
+      expect(ran.stderr).toBe('');
+      expect(ran.stdout).toBe('HELLO\n');
+      expect((await run(bin, app, ['own'])).stdout).toBe('own\n');
+    },
+    120_000
+  );
+
+  it("should be mounted from a command's own package name, found from the directory its module is in", async () => {
+    const { app } = host('{}');
+    writeFileSync(
+      join(app, 'index.js'),
+      "export default { baseDir: import.meta.dirname, commands: './commands', name: 'exthost' };\n"
+    );
+    writeFileSync(
+      join(app, 'commands', 'mounts.js'),
+      "export default { desc: 'a command that mounts one', extensions: { ext: 'greeter-ext' } };\n"
+    );
+    const installed = join(app, 'node_modules', 'greeter-ext');
+    mkdirSync(installed, { recursive: true });
+    copyFixture(extension, installed);
+
+    const built = await run(cli, app, ['build', '--quiet']);
+    expect(built.code, built.stderr).toBe(0);
+    expect(built.stderr).not.toContain('not bundled');
+
+    rmSync(installed, { force: true, recursive: true });
+
+    const ran = await run(join(app, 'dist', 'extension-host.mjs'), app, ['mounts', 'ext', 'hello']);
+    expect(ran.stderr).toBe('');
+    expect(ran.stdout).toBe('hello\n');
+  }, 120_000);
+
   // SIG-1033: a command declares `extensions` too, and the build read only the schema's. A
   // command module is a chunk of the bundle with no directory, so the relative path that worked
   // from its file is resolved when the app is built, against the directory the module is in
@@ -279,6 +352,32 @@ await main({ schema });
     const ran = await run(join(app, 'dist', 'extension-host.mjs'), app, ['ext', 'hello']);
     expect(ran.code).not.toBe(0);
     expect(ran.stderr).toContain('The "ext" extension cannot be used');
+  }, 120_000);
+
+  // `sigil check --bin` is `sigil build --bin`'s view of the app (SIG-1043): the same pass, so
+  // it says what the build will, and without the flag it reports the generated entry's build
+  it('should be checked as the build of an executable of its own would see it, under check --bin', async () => {
+    const { app } = host('{}');
+    writeFileSync(
+      join(app, 'index.js'),
+      `export default {
+  baseDir: import.meta.dirname,
+  commands: { own: { desc: 'own', run: () => console.log('own') } },
+  extensions: { ext: './ext' },
+  name: 'exthost',
+};
+`
+    );
+
+    const without = await run(cli, app, ['check']);
+    expect(without.code, without.stderr).toBe(0);
+    expect(without.stderr).not.toContain('relative path');
+    expect(without.stderr).not.toContain('Nothing is bundled under `--bin`');
+
+    const under = await run(cli, app, ['check', '--bin', 'bin.js']);
+    expect(under.code, under.stderr).toBe(0);
+    expect(under.stderr).toContain('the "ext" extension is the relative path "./ext"');
+    expect(under.stderr).toContain('Nothing is bundled under `--bin`');
   }, 120_000);
 
   // The packaged binary is the case SIG-1012 was about, and what SIG-998 finished. A literal

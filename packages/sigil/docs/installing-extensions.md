@@ -122,7 +122,7 @@ address and the ref you typed.
 
 | Where                                                                | What it says                                                                  |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `--registry <url>`, or `installExtension(..., { registry })`         | The registry for the package being installed                                  |
+| `--registry <url>`, or `installExtension(..., { registry })`         | The registry for the package being installed, and its dependencies            |
 | `npm_config_@acme:registry`                                          | The registry for packages in the `@acme` scope                                |
 | `npm_config_registry`                                                | The registry for every other package (`NPM_CONFIG_REGISTRY` too)              |
 | `@acme:registry` and `registry` in a [`.npmrc`](#private-registries) | The same two settings, from the project's file, then yours, then a global one |
@@ -131,12 +131,15 @@ So a company's private extensions can be installed by name by saying where they 
 
 `mycli extensions install @acme/deploy --registry https://npm.acme.example`
 
-The flag is the `registry` option, so it applies to the package being installed -- not
-to its [dependencies](#dependencies), whose package manager reads its own settings -- and
+The flag is the `registry` option, so it is the registry for the package being installed and
+for its [dependencies](#dependencies) too, and
 **outranks** the variables below it, a scoped one included. That is the reverse of
 npm, where a scoped setting beats `--registry`: a person who typed where to look has
-said where. It is for an npm package, and a path or a URL is never asked of a
-registry, so the flag does nothing for one. A scope's variable is the way to set it
+said where. (npm's own resolver still sends a scope's **dependencies** to that scope's
+variable, and pnpm and bun do not read one.) A path or a URL is never asked of a
+registry, so the flag is not used for the package itself, but it is still used for its
+dependencies, and a value that is not a registry is refused there: a package with no
+dependencies to install ignores it. A scope's variable is the way to set it
 once for every install. `@` and `:` are not legal in a shell's variable names, so in
 bash or zsh that one is set with `env`:
 
@@ -229,6 +232,13 @@ already use for `npm install` works for an extension's dependencies. (The
 extension **itself**, installed by name, is fetched by sigil directly, which reads
 the registry and the token from your `.npmrc` files too: see
 [private registries](#private-registries).)
+
+Where they are fetched from is the manager's own setting, with one exception: a
+`--registry` you gave is passed to it, as `npm_config_registry` and `pnpm_config_registry`
+in its environment, for a package from any source. A registry from the environment
+or a `.npmrc` is not passed on, because the manager reads those itself, and a
+scope's own setting still decides that scope's dependencies. (npm and bun read
+the first and pnpm 12 the second; yarn was not measured.)
 
 **Install scripts are never run.** A dependency that needs one -- a native
 addon, say -- is installed unbuilt, and the command prints a warning on stderr

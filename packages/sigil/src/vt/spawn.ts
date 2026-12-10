@@ -290,25 +290,50 @@ export function spawnInEmulator(
     let exitedAt = 0;
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       clearTimeout(grace);
+      // nothing is waiting on the grace any more, which is also what tells a yield that is
+      // still on its way that `close` got there first
+      grace = undefined;
       reading = undefined;
       stopReplying();
       resolve(ended ?? { code, signal });
     };
+    const giveUp = (): void => {
+      // the pipes are given up: what the grandchild writes from here on still
+      // reaches the screen, but no longer keeps this process alive for it
+      for (const stream of [child.stdout, child.stderr, child.stdin]) {
+        (stream as { unref?: () => void } | null)?.unref?.();
+      }
+      finish(ended?.code ?? null, ended?.signal ?? null);
+    };
     const settle = (): void => {
       clearTimeout(grace);
       const left = Math.min(DRAIN_MS, exitedAt + DRAIN_CAP_MS - Date.now());
-      grace = setTimeout(
+      const timer = setTimeout(
         () => {
-          // the pipes are given up: what the grandchild writes from here on still
-          // reaches the screen, but no longer keeps this process alive for it
-          for (const stream of [child.stdout, child.stderr, child.stdin]) {
-            (stream as { unref?: () => void } | null)?.unref?.();
+          // a loop that was held past the grace wakes to its timers before it polls its
+          // pipes, so what was written meanwhile may be waiting unread. Yielding lets
+          // the loop reach its pipes, and a read there starts the grace again, which is
+          // what `grace === timer` asks about. The cap is not waited past, so a pipe
+          // that never goes quiet is still given up on time. Node reads in the poll
+          // phase, which is between the timers and the first immediate; Bun was measured
+          // to run the first immediate before it reads and the second after, so there
+          // are two, which costs Node one more turn of a loop that has nothing waiting
+          if (exitedAt + DRAIN_CAP_MS - Date.now() <= 0) {
+            giveUp();
+            return;
           }
-          finish(ended?.code ?? null, ended?.signal ?? null);
+          setImmediate(() =>
+            setImmediate(() => {
+              if (grace === timer) {
+                giveUp();
+              }
+            })
+          );
         },
         Math.max(0, left)
       );
-      grace.unref();
+      grace = timer;
+      timer.unref();
     };
     child.on('error', (error) => {
       emulator.write(`${error.message}\r\n`);

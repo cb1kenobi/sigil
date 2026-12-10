@@ -288,6 +288,41 @@ rules, and they differ on purpose.
   `redactUrl()` over text looks for `scheme://…@` **anywhere** in it, so a quoted or
   pasted address is covered, and is generous about what userinfo is, where
   `hasCredentials()` is exact: the first only prints, the second decides.
+  **No slashes is an authority too (SIG-1061).** The parser reads `https:user:pw@host`,
+  `https:/user@host` and `https:\user@host` as `https://user:pw@host`, so a
+  password written that way was printed in the clear by every message that echoed
+  it: the pattern needed a slash after the colon. (`parseSource()` takes the URL
+  branch only for `https://`, so these reach it as an unreadable source and are
+  refused, not fetched.) It is checked against `new URL()` for each spelling
+  rather than assumed, and the rule is the parser's. For `http`, `https`, `ws`,
+  `wss` and `ftp` any run of slashes and backslashes, none included, comes
+  before the userinfo and a backslash ends it. In `redactUrl()` whitespace ends it
+  too, so that with no slash to anchor it a userinfo cannot run across a sentence
+  (and a run of `ws: ` stays linear). Any other scheme, one letter included, has
+  an authority only after exactly `//`, and there a backslash is part of the userinfo
+  (`ssh://SECRET:P\W@host` is the user `SECRET` to the parser), so
+  `git:u@host` and `git+https:u@host` are paths and `hasCredentials()` leaves them
+  alone, while `redactUrl()` still hides one with a run of slashes of any length
+  as it did before. The slashless pattern wants the scheme to start a word, so
+  `follows: a@b` and `Windows: a@b` are prose, and a `ws:` inside a path is not
+  a scheme; that also keeps it linear on a long run of `ws:`, which was
+  quadratic without it. `file:` is not in the special list because it has no
+  userinfo (`file://u@h` does not parse), but `file://u@h` is still hidden by the
+  slashed pattern. `hasCredentials()` and `redactUrl()` agree on each spelling
+  but one, and the tests assert both: `https:user:p w@host` is a credential to the
+  parser, which percent-encodes the space, and to `hasCredentials()`, while
+  `redactUrl()` stops at the space and prints it, a spelling nobody writes given
+  up for readable prose. Left readable on purpose: `C:\Users\x` and
+  `C:foo@bar`, where a one-letter scheme is a drive and needs two slashes to be
+  read as a scheme, and `mailto:a@b.c`. Left over-redacted on purpose: an `@`
+  in a query with no path before it, `https://host?mail=a@b`, prints as
+  `https://…@b` -- a password may hold a `?` or a `#` and what is printed errs
+  towards hiding it, at the price of that host. `https://host/p?mail=a@b` is
+  `https://host/p?…` as before. Still quadratic, and not new: a very long token
+  with no colon (`'a'.repeat(100_000)` is seconds), which the unanchored scheme
+  pattern retries from each offset. `manifest.ts`'s `shownValue()` decides whether a
+  declared value is an address with its own test that wants a slash, so a
+  slashless one there is shown whole, which is a follow-up.
 - **The record keeps the redacted form, because nothing re-fetches it.** The
   record's comment says an upgrade starts from `source`, but there is no upgrade
   command: `installExtension()` takes what it is given, and `list` only prints.
@@ -348,9 +383,48 @@ the other's sweep).
   A window of a few microseconds remains
   between that read and the unlink, in which two waiters both finding one lock
   stale could remove a lock the first of them had just made; it needs a lock that
-  stood 30 s and two waiters in the same instant, and the result is two installs
+  stood 30 s, or whose holder is gone, and two waiters in the same instant, and the result is two installs
   that were already serialized only by age running together, which is what the
   store was before this.
+- **A holder whose process is gone is taken over at once, and not when its lock is
+  30 s old (SIG-1041).** The token is `<pid>:<random>`, and a waiter that finds a
+  lock held asks `process.kill(pid, 0)`, which sends nothing: `ESRCH` is no such
+  process, and the lock is removed the way a stale one is (the token read back first,
+  and deleted only if it still holds that token). `EPERM` is a process that is there
+  and belongs to somebody else, which is alive, as is any other answer. A killed
+  install used to cost the next caller up to 30 s, and a caller whose `wait` is
+  shorter than that a refusal naming a lock nothing held. Three things it does not
+  do. It does not trust the answer when the lock is **old**: an old lock is taken over
+  whoever it names, so a pid the system has reused for something else holds nothing for
+  ever, and a live holder that has stood 30 s is the case the age rule already
+  accepts. It does not read a token that is not a plain positive pid and a colon --
+  `0` and a negative number name a process **group**, and `kill(0, 0)` succeeds -- so
+  an empty token (a lock made and not yet written to), a token written by a version
+  of this that had another shape, and one somebody edited are judged by age alone. And
+  it is a statement about **this machine's** process table, so it holds as the
+  clock rule above does, for a store that is local: a store shared by two containers
+  with their own pid namespaces would read a live holder in the other one as gone. A
+  store like that is not a supported one. It runs on Windows too, where `process.kill(pid, 0)`
+  answers the same two ways. Proved across real processes in
+  `lock-processes.test.ts`, where a child takes the lock and is killed with
+  `SIGKILL` while holding it, and the next caller, with a `wait` of 5 s, runs at
+  once; the unit cases are in `lock.test.ts`.
+- **The lock is not renewed, and that is a limit on what runs under it.** A holder
+  that is **alive** and runs longer than 30 s has its lock taken over, since nothing
+  touches the file's `mtime` again. What runs under the lock today is a rename, a
+  record write and a sweep, and an uninstall's `rmSync()` -- seconds at the worst. If
+  anything slower is ever put under it (an upgrade must not be: download and extract
+  first, as an install does), the lock needs a heartbeat that rewrites the token or
+  sets the `mtime` on an interval, and that has to be settled before the code goes in.
+- **Two processes of one mount are tested as two processes, and a platform branch is
+  tested on every platform.** `lock-processes.test.ts` starts `node` once per
+  install from the built `@ttylabs/sigil/extensions/install` and holds them at a gate
+  -- a child writes a file when it is ready and the parent writes another when all of
+  them have -- so they leave it together and nothing is synchronized by a sleep. Run
+  against a build with the lock taken out, the record names a directory that is gone.
+  `lock-platform.test.ts` forces `process.platform` and has `node:fs` answer
+  `EBUSY`, `EPERM` and `EACCES` on create and on release, which is how the Windows
+  half is reached from a Mac and the other half from Windows.
 - **Windows.** `EEXIST` is "held" everywhere; `EPERM`, `EBUSY` and `EACCES` are
   too, **on Windows only**, where they are what a lock that is mid-delete or held
   by a scanner answers, and the deadline ends them. Elsewhere they mean the
@@ -414,7 +488,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   looked for in the package's directory first (not verified on Windows).
 - **Private registries and `.npmrc` are the manager's to read, which is a reason
   to use one.** An install that needs a token for a scoped registry works because
-  `npm install` would have worked in that directory. The direct registry fetch --
+  `npm install` would have worked in that directory. (An **explicit** registry is the one
+  thing passed on: see "A registry the caller named reaches the dependency install" below.)
+  The direct registry fetch --
   of the **package itself**, before this step -- reads `.npmrc` files and a
   `_authToken` itself since SIG-1019 (see "`.npmrc` files are read by the installer
   itself"), so a private package can be installed by name as well; the two are
@@ -558,6 +634,16 @@ scripts it will not run are something a caller has to be told; they arrive as
   `bunPty()` already has, recorded under "Shell completion, printed from the tree the parser already holds" in
   `packages/sigil/src/completion/AGENTS.md`, with its reasons (`rootDir`, and a build
   input in `packages/cli/turbo.json`, which is there for this file as well).
+
+- **The ref tests make one repository and install once per case (SIG-1069).**
+  `should install a branch, a tag and a full commit hash` was one test of five installs,
+  thirty-five `git` spawns in all, and it ran past vitest's 10 s on a Windows runner
+  while the same test took 2.5 s on a healthy one. That runner was slow rather than the
+  test stuck: the other tests in the file that spawn `git` took 1 s to 7 s on that run,
+  against 0.1 s to 0.4 s on a healthy one. The cases are separate tests over a repository
+  made in a `beforeAll`, so each is judged on its own five spawns, and a case that adds a
+  ref adds a test and not another install to one. The rest of the file still makes a
+  repository per test and its slowest, 7.1 s on that run, is the nearest to the limit.
 
 ### The download kernel, shared with `sigil package`
 
@@ -1187,16 +1273,15 @@ are `registryFor()`'s, so the command has no second rule to keep in step.
   beat `--registry`; SIG-1005 put the option first and a flag is the option said at
   a prompt. Somebody who typed where to look has said where, and a variable left in
   their shell by something else is the worse surprise. (A decision to confirm.)
-- **It applies to the package being installed and to nothing else**, which is a
-  property of the installer rather than of the flag: one package per run. The package
-  manager SIG-997 runs for a package's own dependencies is not given it, and reads its
-  own `.npmrc` and environment. Whether the flag should reach that child -- as
-  `--registry` on its command line or `npm_config_registry` in its environment -- is a
-  follow-up.
-- **A path or a URL is never asked of a registry, so the flag is accepted and
-  ignored for one**, the rule a bad `npm_config_registry` already follows: it is
-  not read where nothing would use it. Refusing it there would make `--registry` a
-  flag whose validity depends on a source the user may not have classified.
+- **It is the registry for the package being installed and for its dependencies**
+  (SIG-1051), which is the `registry` option's own rule and not the flag's: see the
+  section below.
+- **A path or a URL is never asked of a registry, so the flag is not read for the package
+  itself**, the rule a bad `npm_config_registry` already follows: it is not read where
+  nothing would use it. It is read where something does, and since SIG-1051 that includes
+  the dependency install of **any** source: a bad one is refused there, so for a path or a
+  URL its validity depends on whether the package has dependencies to install -- the one
+  place it is not read is a package with none, which is accepted and ignored.
 - **A value the flag was given is validated by the same function as the option**,
   and the message names `the registry option (--registry)` -- one label for both,
   since a code caller and a person at a prompt reach the same line, and a label per
@@ -1208,3 +1293,46 @@ are `registryFor()`'s, so the command has no second rule to keep in step.
 - **Completion and help need nothing**: both are generated from the command's
   options. The surface snapshot (`packages/cli/command-surface.json`) describes the
   toolchain and holds no `extensions` command, so there is nothing to refresh.
+
+### A registry the caller named reaches the dependency install, and one the environment holds does not (SIG-1051)
+
+`installExtension({ registry })`, and so `--registry`, is handed on to
+`installDependencies()`, which puts it in the package manager's **environment**:
+`npm_config_registry` and `pnpm_config_registry`, with a trailing slash, for a package
+from **any** source -- a tarball, a URL or a git repository can depend on a private
+package as well as an npm name can.
+
+- **Only an explicit one.** A registry from `npm_config_registry`, `NPM_CONFIG_REGISTRY`
+  or a `.npmrc` is the manager's to read already, so nothing is passed for it and the
+  manager's own ranking (scoped settings, `.npmrc` layers) is untouched. What an explicit
+  one changes is the manager's `registry`, which is the general setting: a **scope's** own
+  `npm_config_@scope:registry` still decides that scope's dependencies **in npm**, where
+  `registryFor()` ranks the option above it for the package itself. That is npm's rule
+  said inside the child and not ours to override. (A decision to confirm.) pnpm 12 and bun
+  were found, in review, not to read a scoped registry from the environment at all, so
+  for them the explicit registry reaches the scope's dependencies too, unless a `.npmrc`
+  names one.
+- **Both spellings, because they were measured.** npm 11 and bun 1.4 read
+  `npm_config_registry`; **pnpm 12 ignores it** and reads `pnpm_config_registry` (and
+  `--registry`), against a local server that logged what it was asked. The caller's `BUN_CONFIG_REGISTRY`, which bun reads and which beat
+  the explicit one when left in place (found in review), is removed too, and so are yarn's
+  `YARN_REGISTRY` and `YARN_NPM_REGISTRY_SERVER`. Yarn classic was not
+  installed and is not measured: the ticket's premise that all four read
+  `npm_config_registry` held for three. The ones the caller's environment already has
+  under either name, in any case, are removed first, so which of two spellings wins is
+  not left to a manager.
+- **The environment and not an argument**, which would have been the same
+  `--registry=` for each. A `.cmd` is run through `cmd.exe` with the arguments joined
+  into one string, and a registry is a user's: `&` and `;` are legal in a URL path and are
+  not inert there. An environment value is not parsed by a shell.
+- **It is read only when a manager is going to run**, so `--registry` on a source with no
+  dependencies to install is still accepted and ignored, as the section above says.
+  A bad one fails there with `registryFor()`'s message, before the manager is started.
+- **The value carries no credential**, being `registryFor()`'s output: https, no userinfo, no
+  query. What the manager adds is its own: a token from a `.npmrc` for the host it keys (npm,
+  pnpm), or from `NPM_CONFIG_TOKEN` in the environment, which bun sends to whatever registry
+  it was told (measured, in review) -- and that last one is as true of a registry the
+  environment names. A path is kept, so a token **in a path** is echoed in the manager's
+  error output, which is what the docs' 'keep a token out of it' is about.
+- Covered by `should tell the package manager the registry that was named` and its siblings in
+  `test/extensions/install/dependencies.test.ts`.

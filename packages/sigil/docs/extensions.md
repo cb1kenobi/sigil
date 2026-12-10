@@ -122,8 +122,9 @@ a tool that really is run beside its extensions is right to use a relative path.
 ### A sigil extension with a literal path is bundled
 
 `sigil build` bundles one whose path is absolute or relative beside `baseDir:
-import.meta.dirname`. The rest, and `--bin`, mount when the app runs. A bundled extension
-shares the app's runtime when it can: see [Sharing the host's runtime](#sharing-the-hosts-runtime).
+import.meta.dirname`, or whose [package name](#a-package-name) is found in `node_modules` from
+that `baseDir`. The rest, and `--bin`, mount when the app runs. A bundled extension shares the
+app's runtime when it can: see [Sharing the host's runtime](#sharing-the-hosts-runtime).
 
 A command can declare `extensions` of its own, in its module or in a command written inline in
 that module, and the build reads those too. A relative path there means the directory the
@@ -182,6 +183,15 @@ name Yarn does not answer is still looked for in `node_modules` and `NODE_PATH`.
 is read as `require()` reads it (at the call and not once at startup), after the walk, and the `.node_modules` and `.node_libraries`
 directories of the home directory that `require()` also reads are not.
 A node or executable extension is started as a child, and a child gets Yarn's hook from `NODE_OPTIONS`, which `yarn node` sets and `node -r ./.pnp.cjs` does not.
+
+**A package that is a sigil extension is [bundled](#a-sigil-extension-with-a-literal-path-is-bundled)**
+when the schema sets `baseDir: import.meta.dirname` or an absolute `baseDir` -- a command's module
+needs none, and is looked from the directory it is in -- `sigil build` looks for it exactly as
+above, from that directory, and puts its module in the app, so a
+packaged binary mounts it with no `node_modules` beside it. With no `baseDir` the name is
+looked for from the working directory of whoever runs the app, which the build cannot know,
+and it stays a mount made then. A package the build cannot find is a warning, and is left to
+the app; a package that is a Node program is run from disk, as a path to one is.
 
 ### A dependency's directory, from `import.meta.resolve()`
 
@@ -405,7 +415,15 @@ same schema with the runtime left as an import. A host whose own runtime satisfi
 bundles it in place of `extension.mjs` and resolves that import to its own copy, so it holds
 one. Otherwise it bundles `extension.mjs`: a mismatch costs a second runtime and is never an
 error, and an extension with only `extension` works as before. The host's copy needs every
-subpath the extension imports, which the range is there to promise. One runtime
+subpath the extension imports, which the range is there to promise. A host that
+mounts an extension from disk, as an installed one is, does the same at run time when it is a
+`@ttylabs/sigil` package on disk -- an app run from source, or one that depends on the package
+and is not bundled -- and its version satisfies the range: the extension's `@ttylabs/sigil`
+imports resolve to the host's copy, and nothing else of the host's resolution changes. A host
+built by `sigil build` has the runtime bundled into its own files and nothing to point an
+import at, so it loads `extension.mjs`, as a runtime without `module.registerHooks()` (Bun)
+does. A shared form that fails to load falls back to `extension.mjs` rather than failing the
+extension. One runtime
 also means one catalog: an extension mounted this way is translated by the host's catalog
 alone, as one run from source that shares the host's copy is. `sigil check` warns when
 `shared` names a file the build does not write or has no peer range.

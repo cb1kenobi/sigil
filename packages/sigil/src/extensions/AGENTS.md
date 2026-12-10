@@ -167,8 +167,9 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   `parseSource()` from `install/source.ts`, so `extensions install <x>` and a hand-written
   `extensions` read one value one way, and a change to that rule -- SIG-1006 is changing it --
   moves both. `source.ts` imports `paths.ts`, `cli-error`, `escape-controls` and
-  `node:url` and nothing of the installer: it is the one file of `install/` the mount path may
-  import, and `install/index.ts`'s one-line `import()` wrappers are still what keep the tar
+  `node:url` and nothing of the installer: it is the one file of `install/` the mount path imports eagerly (`share.ts` reaches
+  `install/range.ts` too, behind a dynamic `import()` that only an extension with a shared form
+  and a peer range runs), and `install/index.ts`'s one-line `import()` wrappers are still what keep the tar
   reader, zlib and the store off it. A `path` result is resolved against `baseDir` (the working
   directory when there is none) exactly as before; `~` is now expanded and a `file:` URL is
   read, which `resolve()` of either was never going to do.
@@ -402,9 +403,18 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   makes for itself, and `loadMountedCatalog()` does nothing where the host's equals its
   own: that is one module state, and loading the extension's catalog would take the host's
   out of effect for the whole process. An extension that shares the host's runtime is
-  translated by what the host's catalog holds. Not a case this repository has yet -- a
-  built extension carries its own copy, a bundled one too -- and written so that SIG-1013's
-  shared form cannot silently turn the host's strings English.
+  translated by what the host's catalog holds. A case this repository has now (SIG-1013's
+  shared form, loaded at run time by SIG-1049), and the guard exists so that it cannot
+  silently turn the host's strings English. It is proved end to end rather than by the
+  unit test alone (SIG-1048): `extension-locales.test.ts` builds an extension with a German
+  catalog and a shared form, deletes its `node_modules` so that only the host can answer its
+  `@ttylabs/sigil`, and spawns a host run from source. The extension comes out in the
+  **host's** German (`Servus`, not the extension's `Hallo`), and its own plural, which the
+  host's catalog lacks, stays English; `globalThis.__runtime === runtime` in the host says the
+  two are one module object. The same files under an unsatisfied range say `Hallo` and the
+  namespaces differ. What it costs is stated rather than hidden: an extension that shares
+  its host's runtime ships a catalog nothing loads, and says in English every sentence
+  the host's catalog does not hold.
 - **A call with no context loads nothing, and an extension with no `locales` loads English.**
   The first is the extension run as the program it also is, whose own `main()` loads its
   catalog. The second puts English in effect in its own copy, which is **not** the host's
@@ -420,14 +430,30 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   mounts it each of the three ways and spawns the host with `SIGIL_LOCALE` set, also for a
   host that ships no catalog of its own; `test/extensions/locale.test.ts` holds the
   module's half, with a second copy under `vi.resetModules()`.
-- **Not covered:** an extension whose `run()` calls its own copy's `main()` has nothing in
-  flight there to put the host's locale back, so what it loads is the environment's. Nothing
-  asks for it, and it is where a locale the host got from `main({ locale })` would not reach.
-  Nor is a nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
-  reach the extension's, which stays on what the nested call loaded until the next load. And
-  two unbuilt extensions that resolve one copy of the runtime that is not the host's share its
-  one catalog slot, so the later load wins for both until the next. Built extensions each carry
-  a copy and are neither.
+- **Not covered, and decided so rather than left (SIG-1048).** Three of the four need a way
+  into the extension's copy of the runtime that the one call does not give, and a second way
+  in is the mechanism the first bullet refuses; the fourth is the extension's to do.
+  - An extension whose `run()` calls its own copy's `main()` has nothing in flight there to
+    put the host's locale back, so what it loads is the environment's, plus that schema's
+    `defaultLocale`. That is the host's locale only where the host got it from the same
+    environment: not where it came from `main({ locale })`, `setLocale()` or the host's own
+    `defaultLocale`. A **hand-written** extension that exports a function could keep the
+    `context.locale` it was called with and pass it to its `main()` as `locale`. A **built**
+    one cannot: `sigil build` calls the app's schema function with no argument, so the
+    context never reaches the app's code, and that stays a limit.
+  - A nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
+    reach the extension's, which stays on what the nested call loaded until the next load.
+    Putting it back means the host holding a handle on every mounted copy and calling into
+    each one, which is a registry of extension copies and a second call into code the host
+    already called once.
+  - Two unbuilt extensions that resolve one copy of the runtime that is not the host's share
+    its one catalog slot, so the later load wins for both until the next. Built extensions each
+    carry a copy and are neither; a slot per extension is state per extension in a module
+    that has one.
+  - An extension that exports a plain object, or was built before SIG-1009, has no call to
+    hang the load on, so its strings stay English. A shim in the host that loaded a catalog
+    for it would have to find the extension's copy of the runtime, which is the thing the
+    argument exists to avoid; `sigil build` writes the call into every extension it builds.
 - **`asked` is the environment as `loadCatalog()` saw it**, four values copied, and not the live
   object: a hook that changes `SIGIL_LOCALE` after the host's catalog was chosen must not hand
   an extension a different locale from the one the host is speaking.
@@ -760,10 +786,36 @@ build in three, and none of the decisions is the obvious one.
   drive-less rooted path is resolved like a relative one, against `baseDir` or not at all, and
   with no `baseDir` it is left a run-time mount **without a warning**: SIG-1015 pins that an
   absolute path is never warned about, and a Windows-only exception to it was tried and
-  failed that suite on Windows. A bare word is a package name under
-  SIG-999's rule and is left alone; it is not this change's to resolve. A computed entry,
+  failed that suite on Windows. A bare package name is bundled too, with a `baseDir` the
+  source states (the next entry, SIG-1042). A computed entry,
   and one a later spread may have replaced, is not literal and is not bundled. A `node` or
   `executable` entry is run from disk and is never bundled, whatever its path.
+- **A package name is found when the build runs, by the runtime's own rule, and a base the
+  source states is what it is looked for from (SIG-1042).** `'@acme/cli-auth'` is what SIG-999
+  looks for in `node_modules` from `baseDir` and up, and the build does that and decides nothing
+  of its own about it. Whether a value is a package name is `extensionPackageName()`, exported
+  from `@ttylabs/sigil/extensions` beside `inspectExtension()` and written over the same
+  `parseSource()` that `locate()` asks, so `extensions install` and a mount and the build read
+  one value one way; `package-names.test.ts` holds the two to each other by asking `locate()`'s
+  message for each of a list of values and comparing it with the answer. Where it is, and
+  whether it is a sigil extension, is `inspectExtension(name, baseDir)`: the lookup is not copied
+  into `resolution()`, which now answers `{ value, from? }` -- an absolute path, or the name and
+  the directory to look from -- instead of a path. The rest are as for a relative path. **No
+  `baseDir` the source states is a mount left to the app, without a warning:** the runtime looks
+  from the working directory, which is the person's and not the build's, and nothing in the
+  advice for a relative path applies (a package name is the same from source and built, which is
+  why it never warned). A package that is not installed here, or whose manifest cannot be read,
+  is the "not bundled, because it cannot be read here" warning a path gets, since an author who
+  wrote a `baseDir` has said where the build should look; one that is a Node program is run
+  from disk, silently. Every other spelling that is not a path the build can know -- `~/x`, a
+  `file:` URL, a `.tgz`, a URL, a git source, `name@1.0.0` -- is left as it was, and
+  `NODE_PATH` and Plug'n'Play are no more read at build time than at run time. A command's map
+  (SIG-1033) finds one from the directory of its module, or from the `baseDir` a `load`-imported
+  module sets. It is bundled as its built `extension.mjs`, like a path, so the app that ships an
+  extension as a dependency runs in a packaged binary with no `node_modules`. Sabotaged by
+  taking the `baseDir` test, then the classifier, out of `resolution()` (the no-base case and
+  the eight spellings the runtime does not read as a package) and by returning `undefined`
+  for a package (eleven cases, the end-to-end ones included).
 - **A relative path is resolved against the schema's `baseDir` when the build can read it,
   and the build does not guess otherwise.** `baseDir: import.meta.dirname` is the directory
   the schema's module is in, which is where the path pointed from source; an absolute
@@ -821,8 +873,11 @@ build in three, and none of the decisions is the obvious one.
 - **Not bundled: `--bin`, which does not generate the entry.** An app that brings its own
   executable calls `main()` itself with the schema it exports, so there is no `compose()`
   to write the table in. `sigil build --bin` therefore does not settle its entries, and
-  warns as it did before; `sigil check` has no `--bin` and cannot know, so it reports an
-  app as it would be built without one.
+  warns as it did before. `sigil check --bin <file>` is the same view (SIG-1043): it passes
+  `ownBin` to the same `inspect()` and asks the same `assertBuildable()`, which moved to
+  `commands/_inspect.ts` for the purpose, so a check says what the build will with the flag.
+  Without it, a check reports an app as it would be built without one. The file is not read
+  by a check; only whether there is one.
 - **Pinned by** `test/extension-bundled.test.ts` in `packages/cli`, which builds an
   extension and a host, **deletes the extension's directory**, and runs the built app, and
   with Bun installed, or Node 25.5 or later, packages the host for this machine with each
@@ -835,8 +890,20 @@ build in three, and none of the decisions is the obvious one.
   `bundle()` (the `Map` case), `real()` out of the id (the two-spellings case), the
   `bundled:<id>` guard out of `mountExtension()` (the nested-bundle case), `ownBin` out of
   `inspect()` (the `--bin` case, which plans nothing under it), and `isFullyQualified()` back to
-  `isAbsolute()` in `resolution()`, which takes the platform for that reason (`baseDirIn()` does
-  not, and its Windows wiring is checked by reading only).
+  `isAbsolute()` in `resolution()`, which takes the platform for that reason, and so does
+  `baseDirIn()` now (SIG-1043: `extensionsIn()` and `commandExtensionsIn()` take `windows`, and
+  `test/build/schema-extensions-basedir.test.ts` asks both answers on every OS).
+- **A module the bundler imports from another drive or a UNC share is a `file:` URL (SIG-1043).**
+  `moduleSpecifier()` wrote `D:/ext/index.js` when `relative()` came back absolute, which nobody
+  had checked a bundler reads (and is a URL with the scheme `d:` to Node's loader, which does not
+  read it: the generated entry is only the bundler's input, so the bundler is the one reader). It writes
+  `file:///D:/ext/index.js`, or `file://host/share/ext/index.js`, through `pathToFileURL()` with
+  `windows` set from the path functions it was given, which are a parameter so that the Windows
+  answers are tested on every OS with `path.win32` (the cases are in
+  `test/build/bundled-extensions.test.ts`). Unverified, and said so: rolldown resolving a `file:`
+  specifier was measured on POSIX only (it does, to the same chunk as the path), and no Windows
+  job builds an app whose extension is on another drive. A POSIX path never reaches the branch,
+  since `relative()` is always relative there.
 
 ### A command's own `extensions` is read, and bundled, like the schema's (SIG-1033)
 
@@ -888,6 +955,16 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   `GenerateBinOptions` gained `commandExtensions`. `generateCommands()` takes them as a third
   argument and not as an option, since only the executable that defines `bundleCommand()` can
   print a tree that calls it.
+- **An extension declared on a command takes the shared form too (SIG-1076).** `planExtensions()`
+  chooses the form per entry with the schema's own `bundledIn()`, so a command's entry whose
+  extension names a shared form and a satisfied peer range is bundled as `extension.shared.mjs`,
+  and one that does not is the self-contained form, exactly as the schema's. What makes the shared
+  form resolve to the host's copy is `bundle()`'s `scopes`, which takes the command sites'
+  packages as well as the schema's: without them nothing redirects the shared form's
+  `@ttylabs/sigil` imports to the host's copy, and the build fails with an unresolved import
+  (measured, with the extension outside the host as an installed one is). Pinned by the "declared on a command's own
+  extensions" cases in `test/extension-shared.test.ts`, for a command module and for an inline
+  command in one.
 - **The warning says the command's own thing.** A relative path in a command module is resolved
   from source against the directory its module is in, and built against the working directory --
   or the `baseDir` the command sets, which is `dist/chunks/` for `import.meta.dirname`. What it
@@ -979,19 +1056,88 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   `BundledExtension.module` is the form imported, `.scope` is set only when it is the shared
   one, and `.id` is still the digest of the **self-contained** module, so a directory has one id
   whichever form is bundled and the cycle guard cannot tell them apart.
+- **An extension a command declares is bundled in the shared form too, and scoped the same way.**
+  `bundle()` adds the packages of `plan.commands`' sites to `scopes` beside `plan.bundled`'s
+  (SIG-1033 met this entry in `planExtensions()` and `bundle()`; SIG-1076 pinned it). Taking the
+  command sites out of `scopes` fails the one-runtime cases for a command and an inline command,
+  the mixed case and the link case, and leaves every schema case passing.
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.
-- **Not done: the run-time half.** A built host has no runtime to share at run time -- the build
-  bundles and tree-shakes `@ttylabs/sigil` into the host's chunks, and nothing answers to its
-  subpaths -- so a built host mounting an installed extension keeps two copies, which is the
-  case where versions are likeliest to differ and loses little. A host run **from source** has the
-  real package and could redirect an extension's imports with `module.registerHooks()`, keyed on
-  the importer being inside the extension's directory and leaving every other importer alone,
-  with its own version read from its manifest; that only helps during development and is a
-  follow-up. A host whose copy lacks a subpath the shared form imports gets the unresolved-import
-  error the build already raises, which is the extension's range failing to promise what it
-  should have.
+- **The run-time half (SIG-1049): `module.registerHooks()`, scoped to the extension.** A host
+  that mounts a sigil extension **from disk** loads its `sigil.shared` form, in place of
+  `extension`, when all of these hold, and otherwise loads `extension` exactly as before.
+  `importFromDisk()` in `extension.ts` asks and `share.ts` answers, behind a dynamic `import()`
+  so an app whose extensions ship no shared form never loads it:
+  - the extension names `sigil.shared` (a file inside the package) and a
+    `peerDependencies["@ttylabs/sigil"]`, which `inspectExtension()` read;
+  - **the host's runtime is a package on disk**: `hostRuntime()` takes the nearest
+    `package.json` above `share.ts` itself and requires it to be `@ttylabs/sigil`'s, and its
+    `version` is the host's version. A host built by `sigil build` has the runtime bundled
+    and tree-shaken into its own chunks, so the nearest manifest is the app's and there is
+    **nothing to resolve to**: it is `undefined` and the extension is loaded as before, never
+    guessed at as some other copy on disk. What shares is a host run from source or one that
+    depends on the package unbundled;
+  - `satisfies(host version, peer)`, the build's own check. **`workspace:*`, `catalog:` and any
+    range `isRange()` does not read refuse to share**, not parsed and not guessed, and the
+    fallback is logged under `DEBUG=sigil:extensions` and not reported otherwise (a mismatch is
+    an ordinary outcome, as it is for the build);
+  - `module.registerHooks` is a function. It is synchronous and in-thread, on every Node this
+    package supports. **Bun has none** (measured: `typeof registerHooks` is `undefined` under
+    1.4), so a Bun host, packaged or not, falls back to `extension`; there is no failure to
+    catch there, and the `try` around the call is for a runtime that has it and refuses.
+- **The hook answers one question for one set of importers.** One `resolve` hook is registered,
+  once, for the process; a specifier that is `@ttylabs/sigil` or a subpath of it, asked by a
+  file inside the package directory of an extension that was shared, is resolved with the
+  host's own `package.json` as its parent (so by the `exports` the host's package gives it);
+  every other specifier and every other importer goes to the resolution that was there. The
+  scope is the directory as written and as the file system resolves it (a module is named by
+  its real path, and `/var` is `/private/var` on a Mac before any link is involved); the
+  loader names an importer by its real path, so it is asked as it comes. **A `node_modules` below the
+  extension's directory is not the extension**: a dependency installed for it asks for the
+  runtime as its own manifest says, and the build's plugin has no such exclusion, which is the
+  one place the two differ and costs the build nothing it did not already do. The scope is the whole
+  package directory and not the shared form's own graph, because a file cannot be told apart by
+  what loaded it, so it also covers `extension.mjs`: **a shared form that fails to import takes
+  its directory back out** (`unshare()`), because a hand-written or unbuilt `extension.mjs`
+  that imports the runtime asks for its own copy, and giving it the host's -- the copy the shared
+  form just failed against -- would break the fallback where its own copy would have worked
+  (found in review; one case in `extension-shared-runtime.test.ts`).
+- **A shared form that fails to _import_ falls back; one that fails to _run_ does not.** A
+  copy of the runtime without a subpath the form asked for is a link error, and a shared form
+  that throws as it evaluates is the same to a host: `extension` is always there, so the
+  import is tried again with it and the reason is logged. Only the import is retried. What
+  the schema does once loaded -- a function it exports, a promise it returns -- is the
+  extension's own code, and running it twice because the first answer was unwelcome would be
+  a second run of something with side effects. A bad result of that kind is the
+  `ExtensionError` it always was. This is the "never breaks the app" rule applied to the form
+  and not a new mechanism. The import
+  is not undone: ESM caches a module's evaluation, so a chunk both forms import that throws as
+  the shared form evaluates it throws the same way for the fallback, and a top-level side effect
+  of the shared graph that ran before the throw has happened. Neither is reachable from a built
+  extension, whose runtime-free chunks behave the same in both forms.
+- **Limits.** The version read is the host's package's own, not the bundler's walk
+  (`runtimeVersion()` in the build): they answer different questions -- which copy a build
+  inlines, and which copy is running -- and share no code beyond reading a `version`. The nested
+  `node_modules/@ttylabs/sigil` layout of the build half (above) is not a run-time concern:
+  the running copy is the one the process loaded. A host whose copy lacks a subpath the shared form imports gets the unresolved-import
+  error from the build, which is the extension's range failing to promise what it should have,
+  and the fallback at run time. An `.npmrc`-supplied range is a peer range
+  the manifest holds as the literal text, which is not a range and falls back.
+- **Pinned by** `test/extension-shared-runtime.test.ts` in `packages/cli`: a **spawned** host,
+  an extension written by hand in a directory with no `node_modules` above it, and the
+  claim measured -- the extension's `import * as runtime from '@ttylabs/sigil'` is the host's
+  own namespace object (`===`), which is one runtime and not two that look alike. Also an
+  unsatisfied, a `workspace:*` and a non-range peer, no range and no `shared` key, a shared form
+  with a missing subpath and one that throws, a linked extension, importers outside the
+  extension (a file elsewhere, and a dependency in the extension's own `node_modules`) which
+  must still fail to resolve the runtime, a Bun host, and a **built** host, which loads the
+  self-contained form. `test/extensions/share.test.ts` in `packages/sigil` is the decision
+  (`hostRuntime()`, `chooseShared()`). Sabotaged: the redirect (two cases), the scope check, the
+  `node_modules` exclusion, the real path in the scope (three, on a Mac, because of `/var`), the
+  fallback `try` (two), `satisfies()` (three), and `hostRuntime()` taking any package (the unit
+  case; the built-host case cannot see it, since the import fails and falls back anyway), and
+  `unshare()` (the fallback keeps its own copy of the runtime).
 - **Pinned by** `test/extension-shared.test.ts` in `packages/cli` (the build, the one-runtime
   count, the fallbacks, the link and the warnings), `test/build/bundled-extensions.test.ts`
   (which form is chosen and the version read), the "shared form" cases in
