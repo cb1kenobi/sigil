@@ -65,13 +65,16 @@ export function redactUrl(url: string): string {
   // What stands between the scheme's colon and the userinfo, by scheme. The
   // special ones, which the WHATWG parser reads `https:user:pw@host` and
   // `https:\user@host` as an authority for: any run of slashes, none included,
-  // and a backslash ends the userinfo -- and the scheme is not the tail of a
+  // and a backslash or whitespace ends the userinfo -- whitespace because with no slash
+  // to anchor it the userinfo could otherwise run across a sentence, which over-redacts
+  // prose and is quadratic over a run of `ws: ` (the parser percent-encodes a space in
+  // userinfo, so only a contrived spelling is given up) -- and the scheme is not the tail of a
   // word, so `follows: a@b` is prose. Any other scheme with exactly `//`, as a whole word: a
   // backslash is part of the userinfo there, as it is to `hasCredentials()`.
   // Or a run of slashes, for a scheme of two letters or more (`C:\` is a drive,
   // so a single letter needs two).
   const text = strip(url).replace(
-    /(?:(?<![a-z0-9+/\\:-])((?:https?|wss?|ftp):[/\\]*)[^/\\]*|((?<![a-z0-9+.-])(?!(?:https?|wss?|ftp):)[a-z][a-z0-9+.-]+:\/\/)[^/]*|([a-z][a-z0-9+.-]+:[/\\]+|[a-z]:[/\\]{2,})[^/\\]*)@/gi,
+    /(?:(?<![a-z0-9+/\\:-])((?:https?|wss?|ftp):[/\\]*)[^/\\\s]*|((?<![a-z0-9+.-])(?!(?:https?|wss?|ftp):)[a-z][a-z0-9+.-]+:\/\/)[^/]*|([a-z][a-z0-9+.-]+:[/\\]+|[a-z]:[/\\]{2,})[^/\\]*)@/gi,
     (_, special: string | undefined, slashes: string | undefined, run: string | undefined) =>
       `${special ?? slashes ?? run}…@`
   );

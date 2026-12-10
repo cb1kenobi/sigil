@@ -148,8 +148,17 @@ describe('redactUrl()', () => {
 
     redactUrl('ws:'.repeat(60_000));
     redactUrl('https:'.repeat(30_000));
+    // a space after each lets every one start a match, and the userinfo stops at it
+    redactUrl('ws: '.repeat(60_000));
+    redactUrl('https: '.repeat(30_000));
 
     expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('should not run the userinfo of a scheme with no slash across a space', () => {
+    expect(redactUrl('use https: or mail a@b')).toBe('use https: or mail a@b');
+    // a slash still anchors it, as it did before
+    expect(redactUrl('https://a b@example.com/x')).toBe('https://…@example.com/x');
   });
 
   it('should take the userinfo to its last @, as the URL parser does', () => {
