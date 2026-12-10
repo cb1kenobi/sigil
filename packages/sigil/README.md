@@ -820,7 +820,7 @@ shell reads the arguments again. A bare word is a **package name**, looked for i
 installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
 directory), and a program is given as a path, as `process.execPath` is.
 A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
-path, a `file:` URL or a name ending in `.tgz`, which is the rule `extensions install` reads a source by --
+path, a `file:` URL or a name ending in `.tgz` (but not a scoped package name, `@acme/x.tgz`), which is the rule `extensions install` reads a source by --
 `./tools/greeter` is a path and `tools/greeter` is refused.
 
 A `sigil` extension's module default-exports a schema (or a function or promise
@@ -10519,7 +10519,7 @@ await main({
 `installExtension(source, { dir, name?, integrity?, force?, registry? })` resolves to
 `{ mount, record, dir }`: what it is mounted as, what was written, and where the
 package is. A source is tried in this order: a drive letter or UNC path, then a
-path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused), a `file:` URL, or a name ending in
+path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused; `npm:~user --name word` installs a package of that name), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
 `https://` URL, downloaded and extracted, redirects followed; a git repository
 (`github:owner/repo`, a bare `owner/repo`, `git+https://`, `git+ssh://`, `git://`,

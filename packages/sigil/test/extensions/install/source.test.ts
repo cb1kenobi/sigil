@@ -567,12 +567,69 @@ describe('parseSource()', () => {
       });
     });
 
-    it.each(['npm:~user', 'npm:~user@1'])(
-      'should refuse %j, the prefix being no way round the ~ rule',
+    it("should read npm:~name as the registry's package of that name, which is how one is installed", () => {
+      expect(parseSource('npm:~name')).toEqual({
+        kind: 'npm',
+        name: '~name',
+        spec: '',
+        text: '~name',
+      });
+      expect(parseSource('npm:~name@^1.2')).toEqual({
+        kind: 'npm',
+        name: '~name',
+        spec: '^1.2',
+        text: '~name@^1.2',
+      });
+      expect(parseSource('npm:@acme/~name@1')).toMatchObject({ name: '@acme/~name', spec: '1' });
+    });
+
+    it('should name npm:~name in the refusal of ~user, which is the way to the package', () => {
+      expect(() => parseSource('~name')).toThrow(/npm:~name --name word for a package called that/);
+    });
+
+    it.each(['npm:foo.tgz', 'NPM:foo.TGZ', 'npm:foo.tgz@1', 'foo.tgz@1', 'foo.tgz@^1.2'])(
+      'should refuse %j, since an unscoped name ending in .tgz is a file and npm says so',
       (text) => {
-        expect(() => parseSource(text)).toThrow(/does not start with a ~/);
+        expect(() => parseSource(text)).toThrow(
+          /foo\.tgz is a file, and a file takes no npm: prefix/i
+        );
       }
     );
+
+    it('should still read a scoped name ending in .tgz as a package, which npm does', () => {
+      expect(parseSource('npm:@acme/foo.tgz')).toMatchObject({
+        kind: 'npm',
+        name: '@acme/foo.tgz',
+      });
+      expect(parseSource('@acme/foo.tgz@1')).toMatchObject({ kind: 'npm', name: '@acme/foo.tgz' });
+    });
+
+    it.each(['npm:a@b.tgz', 'npm:@acme/a@b.tgz'])(
+      'should refuse %j, a file spelled after a name, as npm does',
+      (text) => {
+        expect(() => parseSource(text)).toThrow(/is not a version, a tag or a range/);
+      }
+    );
+
+    it('should read a bare scoped name ending in .tgz as the package npm reads it as', () => {
+      expect(parseSource('@acme/foo.tgz')).toEqual({
+        kind: 'npm',
+        name: '@acme/foo.tgz',
+        spec: '',
+        text: '@acme/foo.tgz',
+      });
+    });
+
+    it.each(['@archive.tgz', '@local/sub/art.tgz', '@acme\\release.tgz'])(
+      'should still read %j, which is no scoped package name, as a file',
+      (text) => {
+        expect(parseSource(text)).toEqual({ kind: 'path', path: text });
+      }
+    );
+
+    it('should still read a bare name ending in .tgz as a file', () => {
+      expect(parseSource('foo.tgz')).toEqual({ kind: 'path', path: 'foo.tgz' });
+    });
 
     it.each(['npm:', 'npm:a/b', 'npm:@acme'])('should refuse %j with a name message', (text) => {
       expect(() => parseSource(text)).toThrow(/is not an npm package name/);

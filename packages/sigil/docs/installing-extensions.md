@@ -59,7 +59,7 @@ The text after `install` is read in this order, and the first match decides.
 | ---------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x`                         | a path                                                 |
 | `file:///opt/x`, `file:///C:/x`                                              | a path, through `fileURLToPath()`                      |
-| `x.tgz`                                                                      | a file                                                 |
+| `x.tgz`, not `@acme/x.tgz` (a scoped package)                                | a file                                                 |
 | `https://example.com/x.tgz`                                                  | a download                                             |
 | `github:acme/deploy#v1`, `acme/deploy`                                       | a GitHub repository, as a tarball, with no `git`       |
 | `git+https://host/a/b.git`, `git+ssh://git@host/a/b.git`, `git@host:a/b.git` | a git repository, fetched with `git`                   |
@@ -70,7 +70,9 @@ mount reads it from there, with no copy and no symbolic link, so an edit is live
 A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
 npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, `~user` (write `~/x` for your
-own home), and an alias such as `name@npm:other@1` are refused.
+own home, or `npm:~user --name word` for a package called that, since a mount cannot
+start with a `~`), an alias such as `name@npm:other@1`, and an unscoped name ending in
+`.tgz` that carries an `npm:` or a version (it is a file) are refused.
 
 ## Installing from git
 

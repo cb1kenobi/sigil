@@ -145,7 +145,7 @@ export default {
 
 What is a path is what `extensions install` says is one, because the two read one value one
 way: a drive letter or a UNC path, anything starting with `.`, `/`, `\` or `~`, a `file:` URL,
-or a name ending in `.tgz`. **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
+or a name ending in `.tgz` (not a scoped package name, `@acme/x.tgz`). **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
 is neither**: a slash in a name that is not scoped cannot be a package name (`extensions
 install` reads it as a GitHub repository), so it is refused with a message that says to
 write `./`. A name with a version (`cli-auth@1.0.0`), a git source and an `https://` URL
