@@ -1,10 +1,15 @@
 import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
 import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { whichSync } from '../../src/which.js';
+import { bunPty } from '../bun-pty.js';
+import { stallScenario } from './stall-host.js';
+import { execFile, spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { type AddressInfo, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -12,6 +17,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  * screen, and what reaches it. The children are `node -e` scripts, which is the
  * one program every platform the suite runs on has.
  */
+
+const execFileAsync = promisify(execFile);
+
+const bun = bunPty(whichSync('bun'));
+
+const bunHost = join(dirname(fileURLToPath(import.meta.url)), 'bun-stall-host.ts');
 
 const running: EmulatorChild[] = [];
 
@@ -247,51 +258,78 @@ describe('spawnInEmulator', () => {
 
   // SIG-1065: the product half of SIG-1055. A host whose loop is held for longer than the
   // grace after the child exits wakes to its timers before it polls its pipes, so the grace
-  // ended with what a grandchild wrote meanwhile still in the pipe, unread. The stall is
-  // made here as SIG-1055 found it, with `Atomics.wait` in an `exit` listener, and it is
-  // made to cover the write: the grandchild waits for the host to say it is stalled, writes,
-  // and says so, and the host does not return until it has, then outlasts the grace
+  // ended with what a grandchild wrote meanwhile still in the pipe, unread. The scenario is
+  // `stallScenario()`'s, which Bun runs as well
   it.skipIf(process.platform === 'win32')(
     'should deliver what a grandchild wrote while the host was stalled past the grace',
     async () => {
       const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-stall-'));
-      const started = join(dir, 'started');
-      const wrote = join(dir, 'wrote');
-      const ready = join(dir, 'ready');
       try {
-        const vt = createEmulator({ cols: 40, rows: 6 });
-        const grandchild = `const fs = require('node:fs');
-           fs.writeFileSync(${JSON.stringify(ready)}, '');
-           const poll = setInterval(() => {
-             if (!fs.existsSync(${JSON.stringify(started)})) return;
-             clearInterval(poll);
-             fs.writeSync(1, 'tail');
-             fs.writeFileSync(${JSON.stringify(wrote)}, '');
-             setTimeout(() => {}, 3000);
-           }, 5);`;
-        const child = spawnInEmulator(vt, process.execPath, [
-          '-e',
-          `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref();
-           const wait = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(ready)})) { clearInterval(wait); } }, 5);`,
-        ]);
-        track(child);
-        // registered after the one that starts the grace, so the grace is running when this stalls
-        child.process.once('exit', () => {
-          writeFileSync(started, '');
-          const giveUp = performance.now() + 5000;
-          while (!existsSync(wrote) && performance.now() < giveUp) {
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-          }
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
-        });
-        await child.exited;
+        const { text } = await stallScenario(
+          { execPath: process.execPath, dir, stallMs: 400 },
+          track
+        );
 
-        expect(vt.text()[0]).toBe('tail');
+        expect(text).toBe('tail');
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     }
   );
+
+  // SIG-1072: the same stall, held past the cap itself. The grace's timer then woke with
+  // 2 s gone since the exit, and the cap check gave up before it yielded, so the pipe was
+  // not read: the one case the yield did not cover. The wait is the point -- the loop is
+  // really held for longer than `DRAIN_CAP_MS`, since a faked clock would not stop the
+  // timers from having been due the whole time
+  it.skipIf(process.platform === 'win32')(
+    'should deliver what a grandchild wrote while the host was stalled past the cap',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-stall-'));
+      try {
+        const { text } = await stallScenario(
+          { execPath: process.execPath, dir, stallMs: 2200 },
+          track
+        );
+
+        expect(text).toBe('tail');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    20_000
+  );
+
+  // SIG-1072: Bun reads a pipe later in its loop than Node does, which is why the grace
+  // yields twice, and until now that was a probe and not a test. The host here is a Bun
+  // process running `stallScenario()`, once with the stall of the test above it and once
+  // past the cap. `bunPty()` is the rule every Bun-gated test follows: skipped where
+  // there is none, except on CI, where a missing `bun` fails it and so cannot go quiet
+  describe.skipIf(bun.skip)('with a Bun host', () => {
+    it('should have a bun to run the host with', () => {
+      expect(bun.bun, 'no bun here, so the Bun host cannot be run').toBeDefined();
+    });
+
+    for (const [name, stallMs] of [
+      ['the grace', 400],
+      ['the cap', 2200],
+    ] as const) {
+      it(`should deliver what a grandchild wrote while the host was stalled past ${name}`, async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-stall-'));
+        try {
+          const { stdout } = await execFileAsync(
+            bun.bun!,
+            [bunHost, process.execPath, dir, String(stallMs)],
+            { timeout: 15_000 }
+          );
+
+          expect(JSON.parse(stdout)).toEqual({ runtime: 'bun', text: 'tail' });
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }, 20_000);
+    }
+  });
 
   // SIG-1065: the figure itself, which the test above only brackets between 200 and 250 ms.
   // The clock is faked, so 249 ms is not 250 whatever the machine was doing

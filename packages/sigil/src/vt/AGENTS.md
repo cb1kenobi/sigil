@@ -536,12 +536,20 @@ interface rather than inventing one. They are written for the surface
   a `close` that got there first has nothing left to give up -- tidiness, since a second
   `finish()` would resolve nothing new). A read starts the grace again
   for another 250 ms, so a pipe that is still producing is waited for as before. The
-  cap is **not** yielded past: once `DRAIN_CAP_MS` has gone from the exit the callback
-  gives up at once, because a grandchild that writes for ever would otherwise keep
-  every yield finding something to read. The limit that leaves: a host stalled past the
-  cap itself (2 s) still gives up with data in the pipe. One last yield followed by an
-  unconditional give-up would still be bounded and would fix that; it is not done, and
-  is the follow-up if it is ever seen. Reproduced first, on the code before the
+  cap is yielded to **once** and never waited past (SIG-1072): once `DRAIN_CAP_MS` has
+  gone from the exit the callback stops a read from starting the grace again
+  (`reading = undefined`), yields, and gives up whatever the yield found, with
+  `finished` rather than `grace === timer` as the guard, because the first is all that
+  is left to ask once nothing restarts the grace. A grandchild that writes for ever
+  therefore still ends at the cap -- it finds something to read at that one yield and
+  no other -- while a host stalled past the cap itself (2 s) no longer gives up with the
+  pipe unread, which it did when the cap check came before the yield. Reproduced
+  first, with the stall made longer than the cap, on a Bun host: `text` was `''`
+  where the 400 ms stall gave `tail`. The Node case holds the loop for 2.2 s for real
+  and not on a faked clock, since a faked one never makes the timer overdue. Sabotaged:
+  giving up at the cap without the yield fails both runtimes' cap test, and a
+  conditional give-up at the cap fails `should report the exit at the cap although the
+  pipes never go quiet`. Reproduced originally, on the code before the
   change, with `Atomics.wait` in an `exit` listener that does not return until the
   grandchild has written (the parent leaves only once the grandchild is up, and the grandchild
   waits for the listener to say it is stalled, writes, and says it has, through files in
@@ -560,9 +568,16 @@ interface rather than inventing one. They are written for the surface
   immediate and read by the second (fifteen runs in fifteen), and a `setTimeout` of 0
   or 1 works in both but is on the clock a test fakes. So nothing here is Node-only,
   but the ordering is an event-loop detail and not a promise of either runtime: a
-  runtime that reads later still would need a third yield. The suite runs the
-  spawn tests under Node only; the Bun measurement is a probe over `spawnInEmulator()`
-  with the same stall, not a test.
+  runtime that reads later still would need a third yield. Bun is a test now
+  (SIG-1072): `test/vt/stall-host.ts` is the stall scenario, one definition, run by
+  `spawn.test.ts` under Node and by `test/vt/bun-stall-host.ts` as a Bun process,
+  for the grace's stall and the cap's. The Bun tests are gated by `bunPty()` like every
+  Bun-gated test (skipped without a `bun`, except on CI, where the missing one fails
+  them), run on the POSIX CI jobs where `test.yml` installs Bun 1.4.4, and
+  skip on Windows, which has no Bun step. The host script reports its own runtime, and
+  the test asserts `bun`, so a script that fell through to Node cannot pass for one.
+  The children are run with the test's node, passed in, and not with the host's
+  `process.execPath`, which under Bun is Bun.
 
 ### Follow-ups, and what is deliberately not here
 
