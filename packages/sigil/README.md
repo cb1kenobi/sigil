@@ -10538,7 +10538,7 @@ given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
 with, exported for asking a version against a range.
 
-**From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
+**From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository is read with `GITHUB_TOKEN` (or `GH_TOKEN`) for `github:`, sent to `api.github.com` only and never recorded or shown, or goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is

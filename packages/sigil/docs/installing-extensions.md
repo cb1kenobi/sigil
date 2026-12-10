@@ -93,13 +93,22 @@ address and the ref you typed.
 
 - **It is installed as committed.** Nothing is built or run, so the repository has
   to commit the files the extension runs (for a sigil extension, the built
-  `dist/extension.mjs` its `package.json` names), or it is refused, saying so.
-  Its `dependencies` are installed as for any package ([Dependencies](#dependencies)).
+  `dist/extension.mjs` its `package.json` names, and the `dist/chunks/` beside it),
+  or it is refused, saying so; the entry is what is checked, so a chunk left out of
+  the commit fails when it is first imported. A project that ignores `dist/`, as `sigil new` writes
+  it to, has to stop doing so for a repository meant to be installed this way, or
+  publish to npm instead. Its `dependencies` are installed as for any package
+  ([Dependencies](#dependencies)).
 - **`git` never asks.** It has no terminal prompt and ssh runs in batch mode (after your
   `core.sshCommand`, if you set one), so a
   private repository works through a credential helper or an ssh agent that is set
-  up, and fails rather than waits when it is not. `github:` sends no token, and
-  its API allows 60 requests an hour without one.
+  up, and fails rather than waits when it is not.
+- **`github:` sends a token if you have one.** `GITHUB_TOKEN`, or `GH_TOKEN` when that is
+  not set, goes to `api.github.com` -- never to another origin, the host a download is redirected to included,
+  and never over anything but https -- which is what reads a private repository and what
+  lifts the limit of 60 requests an hour. It is not recorded, printed or put in an error;
+  a message names the variable and not its value. The commit it installed is shown as
+  its first 12 digits by `extensions list`, and whole by `list --json`.
 - **No credentials in the address** (a `user:password@`, a token before an `@`, a
   password in an ssh address, a backslash). The `git@` of ssh is a name. A query is
   used and shown as `?…`.

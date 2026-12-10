@@ -839,10 +839,55 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   header, which carries the commit (`git get-tar-commit-id` reads it) and is one
   request fewer; it rests on how GitHub builds an archive and this rests on a
   documented API, and the tar reader skips a global header on purpose. The cost is
-  two of an unauthenticated 60 an hour. No token is sent: credentials are the
-  follow-up SIG-1004 and SIG-1005 name, and a **private** repository goes over
-  `git+https://` or `git+ssh://`, which is what the 404 and the rate-limit
-  message say.
+  two of an unauthenticated 60 an hour, which a token lifts (the next entry).
+- **`github:` sends `GITHUB_TOKEN`, then `GH_TOKEN`, to `api.github.com` and nowhere
+  else, and says its name and never its value (SIG-1047).** It is what reads a
+  private repository and what lifts the limit, and it is read from the environment
+  when a fetch is made: nothing is recorded, so the record is the one an
+  unauthenticated install writes, and `upgrade` finds the token again in the same
+  place. A blank variable is none, and space or a line break around a value is
+  trimmed, as a token read from a file has one. A value with a space, a control
+  character or a non-ASCII character **inside** it is refused **by the variable's
+  name** before anything is sent, because what an engine says about a bad header can
+  quote it. **Where it
+  may go is decided per address and not per request:** with a token the redirects
+  are followed by `githubRequest()` one hop at a time (`redirect: 'manual'`, a
+  policy `timedFetch()` gained for this), and the header is built from each hop's
+  `origin`, which must be exactly `https://api.github.com`. So the tarball's redirect to
+  `codeload.github.com`, which is a signed address that needs none, and a lookalike
+  host or a port, get nothing; a same-origin redirect, which a renamed repository
+  answers with, keeps it; and `timedFetch()` already refuses a hop that is not
+  https before anything is sent. The alternative was `redirect: 'follow'` and the
+  runtime's rule about stripping `Authorization` across an origin, which is the
+  standard's and undici's today and is the one thing in the path of a secret this
+  would then not have said itself. **Once a hop has left the API's origin the token is
+  not put back** -- `api.github.com`, then elsewhere, then `api.github.com` again
+  is an unauthenticated request, so a host that is not GitHub cannot steer an
+  authenticated one. Six requests (five redirects) and then an error, under one
+  deadline for the chain (on `performance.now()`) and not one per hop. A failure is said of the address that
+  failed, redacted as any URL is, with a reason from a closed vocabulary -- the
+  error's `code` (`ENOTFOUND`), a timeout, or only that it failed -- and **no
+  `cause`**, with or without a token: what an engine says about a request is its
+  own text, and it quoted a header, a signed query and a path in spellings no
+  replacement of one address finds, which is why `githubRequest()` does not use
+  `unreachable()` as the npm and URL downloads do. The messages below follow the
+  request that was **answered**: an answer from the address a redirect led to is
+  `GitHub answered <status> for <repo>` and nothing more, since a CDN's 404 says
+  nothing about the repository and its 401 nothing about the token. An empty
+  `Location` is a redirect to the same address, as it is to `fetch`. Every message that
+  can follow a token names the variable (`the token in GITHUB_TOKEN`): 401 is "not
+  accepted", 404 "private and the token cannot read it", 403 and 429 either the
+  token's reach or its rate limit. Without a token the 404 and the rate limit say to
+  set `GITHUB_TOKEN`. A `git+https://` address is still the caller's credential
+  helper's to answer and is not given this token: it is GitHub's API token and
+  the installer does not hand it to `git`. The environment is another matter
+  and is left alone on purpose: `gitEnvironment()` starts from the caller's, so
+  `git`, a credential helper (`gh auth git-credential` reads exactly these) and a
+  package manager's install all inherit both variables, which is what a caller who
+  set them for a helper expects. GitHub Enterprise is not a `github:` host, so there is no
+  second origin to name. The tests assert the header on every request made and
+  stub `GITHUB_TOKEN` and `GH_TOKEN` away first, so a developer's own token is
+  neither sent by nor needed by the suite, and the one token in them is a fake.
 - **Everything else is `git init`, `git fetch --depth=1` and `git archive`, not
   `git clone`.** `git` is found by `which()`, and no `git` is a `CLIError` that
   says GitHub does not need it. Nothing is checked out, so nothing a repository
@@ -928,16 +973,38 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   is a shell command that `upload-pack` runs instead of `pack-objects`, and a local
   fetch is served by the source repository's `upload-pack`. Git reads it from
   protected configuration only (the system, the user's and the command line, not
-  the repository's `.git/config`): measured with git 2.54, a hook in the source
-  repository did not fire. An older git is outside what this has tested.
-- **Known and left:** the size limit is checked after `git` has written the archive,
-  so a very large repository is bounded by the 180-second deadline and not by
-  `DOWNLOAD_MAX`; and `github:` resolves a short hash (GitHub's commits endpoint
-  does) where `git` cannot.
+  the repository's `.git/config`): measured with **git 2.54.0** (Apple Git-157), a hook
+  in the source repository did not fire, and `should not run a hook in the source
+  repository's own config` asserts it. That version is the limit of the claim and not
+  a minimum the installer checks: an older git is untested and nothing here says it is
+  safe. A machine whose git reads the key from a repository's own
+  config would run that hook as the installing user, so the test is the thing to
+  rerun on a git this has not seen. The test is skipped on Windows, where the hook is
+  a shell command it cannot write.
+- **The size limit is held while `git archive` writes (SIG-1047).** The archive is
+  read from `git`'s standard output and not from a file: `execFile()` counts the
+  bytes as they arrive (`encoding: 'buffer'`, `maxBuffer` the limit) and kills the
+  child at the first byte over, so a repository of any size costs a small multiple of
+  `limit` bytes of memory (the chunks, the buffer they are joined into, and the same
+  for standard error) and the time to write them. It used to be `--output=<file>` and a
+  `statSync()` afterwards, which is a disk as large as the tree and 180 seconds
+  of waiting for a repository that would be refused. The limit is
+  `DOWNLOAD_MAX`, exactly as for a download -- a tree of that many bytes is taken and one more is
+  refused, tested at both -- and `fetchGit()` takes it as a third parameter
+  so that a test need not write 128 MiB; `installExtension()` never passes one. Only
+  an `archive` whose **standard output** overflowed is the size message: the same
+  error code is raised for standard error, which is not the tree, and the cap on
+  every other command's output is not a statement about one.
+  One thing is **known and left:** `github:` resolves a short hash (GitHub's commits
+  endpoint does) where `git` cannot.
 - **The version is the full commit, and the package's own is not kept.** The
   record's `version` and its directory are the 40 (or 64) hex digits, which is
   what ticket SIG-996 asked for and what makes the same commit the same install.
-  `list` shows all of it. What is typed after the `#` is the record's
+  `list`'s table shows its first 12 digits and `--json` all of them (SIG-1047) -- the
+  forty in a column were wider than the rest of the table, and a program asks for
+  the commit in the JSON. A reinstall's `.1` is in the record's `path` and not its
+  `version`, so the table shows the same commit for both; a record that is not
+  git's, or whose version is not lowercase hex of a full commit, is shown as it is. What is typed after the `#` is the record's
   `source.ref`, so the record says both what was asked for and what it was. A
   reinstall of the same commit is `<sha>.1`, as for any version.
 - **`--integrity` is refused for a git source.** A digest of an archive that `git`
@@ -954,6 +1021,12 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   `git` prints is scrubbed too: it quotes the address, and for a `file:` URL it
   quotes the _path_, so the query is taken out of its output as text rather than
   by matching the address, which a test found leaking before this was written.
+  It is taken out in the spelling git decodes it to as well, **every address in
+  the output is redacted** (git prints where a redirect ended, and that is not
+  what was typed), a line is cut at 500 characters, and a `GITHUB_TOKEN` or
+  `GH_TOKEN` value a credential helper repeats is replaced (SIG-1047). **Not
+  done:** `dependencies.ts` republishes a package manager's output the same way
+  and does not take a token out of it; that is its own change.
 - **A repository that needs a build is refused, with a sentence that says why.**
   A clone is unbuilt source, nothing in it is run, and there is no build step: a
   package whose manifest names `./dist/extension.mjs` that the repository does not
@@ -961,8 +1034,14 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   is committed: nothing in it is built or run, so the repository has to commit the
   files the extension runs." (`UNBUILT`, said of that failure only.) A repository
   whose `dependencies` are not in it has them installed by SIG-997's dependency
-  step, as any package does, with install scripts still off. Not decided here: whether `sigil build` should be told to commit
-  `dist/`.
+  step, as any package does, with install scripts still off. **The docs recommend it, and the scaffold works against it
+  (SIG-1047):** `docs/extensions.md` says to commit `dist/` for a repository meant to be
+  installed from git, and `sigil new`'s own `.gitignore` lists `dist`, for an extension
+  as for any app, so a scaffolded extension is refused from git until that line is
+  taken out. Left alone, as the ticket said to unless it ignored `dist/`: it is
+  a follow-up whether the `--extension` scaffold should leave `dist` out of its
+  `.gitignore`, which weighs a committed build against a repository that
+  is also an app.
 - **Tested with `fetch` stubbed and `git` for real.** `timedFetch()` is https
   only, so a local HTTP server would have been a test of the stub rather than of
   the fetch; the GitHub half stubs `fetch` as the npm tests do. The `git` half runs
