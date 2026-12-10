@@ -150,10 +150,10 @@ jobs:
       # `completion.test.ts` run a script under Bun, whose `Bun.spawn({ terminal })`
       # is one (SIG-858; Python's `pty` before it). Without bun both fail
       # on CI rather than skip (SIG-865), so this step is what makes both run.
-      # Windows has no pty of this kind and skips both. It also un-skips every other
-      # test gated on a bun, in `packages/cli/test`, which had never run on CI.
+      # Windows has no pty of this kind and skips both (`bunPty()`), but it gets Bun
+      # all the same: every other test gated on a bun, in `packages/cli/test`, runs
+      # there too, `sigil package` with Bun on Windows among them (SIG-1039).
       - name: Install Bun
-        if: runner.os != 'Windows'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
