@@ -8586,14 +8586,15 @@ two packages is one definition in the package both depend on.
   bare `mycli ns --url u` does reach the host's option, and a page that said the host's options "cannot
   be given" there was false. The page keeps listing none, as help does, and adds "The options of the
   commands above it still apply when it runs without being named." -- from `defaultPassthroughNote()`
-  in `@ttylabs/sigil/help`, the function help calls, so the two cannot say different things. The page
+  in `@ttylabs/sigil/help`, the function help calls, so the words are one definition. The page
   prints it through `inEnglish()` for the reason the rest of the page is English: it is a file somebody
   commits, and the process's locale is not a thing it should vary by. Not a second options list, which
   would be the one thing the ticket's "smallest true page" refused; and said unconditionally, because the
   host always has `--help` to read there and the surface lists no built-in as an inherited option, so
-  asking "are there any" would be a question help and the page answer differently. A named-only command is unchanged. Covered by
+  asking "are there any" would be a question help and the page answer differently. A named-only command is unchanged. Whether to print it is asked by each side on its own: see
+  the limit in `packages/sigil/src/help/AGENTS.md`. Covered by
   `should say a default passthrough command's host options still apply when it is not named` in
-  `reference.test.ts`, and for help by `helping` in `test/parser/passthrough.test.ts`. Covered by `should not say an inherited option resolves under a command that claims the rest
+  `reference.test.ts`, and for help by `helping` in `test/parser/passthrough.test.ts`; and by `should not say an inherited option resolves under a command that claims the rest
   of argv` and the snapshot test in `reference.test.ts`, `should keep an ancestor's options under a
   command that claims the rest of argv` in `reference-json-schema.test.ts`, and the surface test;
   sabotaged by dropping each half of the page rule and the snapshot key.

@@ -512,3 +512,12 @@ the entry it belongs to.
   (the root's `--help` is read there either way, and the markdown page cannot see built-ins). The function is exported from this module because the markdown reference
   prints the same sentence, and two spellings of one sentence is how a page and a screen disagree; the
   page calls it through `inEnglish()`. A named-only command is unchanged.
+
+  **The limit: the two sides ask `default` at different moments (found by review).** Help reads the
+  flag on the loaded command and the page reads what the registry said before the load. They agree
+  for a command written `default: true` where it is declared, which is the case this is for. They can
+  differ for a lazily loaded module whose own `default` is not its placeholder's -- a module's
+  `default` does not route (SIG-1032), so help may print the sentence for a command that is not the
+  default, or omit it for one that is. Left as a limit rather than reading the registry in
+  `helpView()`, which cannot answer it either: `resolveCommandPath()` has re-registered the loaded
+  command before help renders. The words are one definition regardless.

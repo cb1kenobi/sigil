@@ -288,9 +288,12 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
  * Nothing after the command's name reaches the host, so help and the markdown
  * reference list no host option under it -- but a `default` command is dispatched
  * when argv never named it, and then the host reads its options as it does for any
- * command. One sentence rather than a second list, and **one definition**: help
- * prints it translated and the reference prints it through `inEnglish()`, so the two
- * cannot come to say different things (SIG-1052).
+ * command. One sentence rather than a second list, and **one definition** of
+ * the words: help prints it translated and the reference prints it through
+ * `inEnglish()` (SIG-1052). Whether to print it is asked separately by each, and a
+ * lazily loaded module whose own `default` differs from its placeholder's can make
+ * them answer differently -- see "A command that claims the rest of argv" in this
+ * directory's AGENTS.md.
  *
  * @returns The sentence.
  */

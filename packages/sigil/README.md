@@ -2008,8 +2008,7 @@ the same document from the toolchain.
 
 Under a `passthrough` command the schema keeps the options of the commands above it,
 on purpose: "cannot be given after the name" is about where a token may stand in argv,
-and an MCP call delivers `input` rather than tokens, so the call still sets them. The help
-screen and the reference page say that where they apply.
+and an MCP call delivers `input` rather than tokens, so the call still sets them.
 
 `schema.schema: false` adds nothing, and an app that declares its own `schema`
 command, or an alias of that name, keeps it. A command resolves before a
@@ -3483,13 +3482,15 @@ renderHelp(state, { width: 100 }); // renders a context chain directly
 `HelpOptions` takes `ansi`, `gap`, `indent`, `maxLabel`, `name`, `sections`,
 and `width`.
 
-Two of help's own rules are published for anything else that lists a command:
+Three of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
 stands unless that would show nothing or hide where it ends, anything else as
 JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
 spellings a row shows, short before long, leaving off the positive spelling a
-negated flag also answers to. The toolchain's markdown reference prints with
-both, so a page and a help screen cannot come to disagree about either.
+negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
+`default` command that claims argv owes its reader, that the app's options still apply
+when it runs without being named. The toolchain's markdown reference prints with all
+three, so a page and a help screen cannot come to disagree about the words.
 
 ### `sigil/error-handler`
 

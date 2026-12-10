@@ -358,7 +358,9 @@ separate program needs, and it is not an implicit `--`:
   name, where the name was typed with its parents (see below). It
   can still be set before the name, through the environment, through a
   `default`, or through the `input` of an MCP call, so `inputSchemas()` still
-  lists it.
+  lists it. Where the command is a `default` one, which is dispatched without
+  being named, help and the page add one sentence saying the app's options still
+  apply when it runs that way.
 
 The name has to be typed with its parents: a passthrough command under a
 `default` command that argv reached without naming it (`mycli tool` for

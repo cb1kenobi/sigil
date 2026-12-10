@@ -983,7 +983,9 @@ export function saveLocale(): () => void {
  * itself is overwritten on the way out. A missing key is not logged, since no catalog is
  * active to miss in.
  *
- * Exported for the parser's route reader and not for apps.
+ * Exported for the parser's route reader and for the toolchain's markdown reference,
+ * which prints a sentence help also prints and must not vary it by locale (SIG-1052).
+ * Not for apps.
  *
  * @internal
  * @param fn - What to run.
