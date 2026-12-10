@@ -100,7 +100,8 @@ const NPM_HOST = new URL(DEFAULT_REGISTRY).host;
  * that exists because npm is unreachable has to be asked for the bytes as well.
  * So when the registry is **not** npm's and the tarball is, the tarball's origin
  * becomes the registry's and its path is kept -- the registry's own path is not
- * prefixed, which is what npm does (`new URL(pathname, registry)`). Any other host is
+ * prefixed and the query is dropped, which is what npm does
+ * (`new URL(pathname, registry)`). Any other host is
  * fetched as given: a registry that serves its tarballs from a CDN said so.
  *
  * Built by concatenation and then checked, never by `new URL(path, origin)`:
@@ -128,7 +129,7 @@ export function mirrorTarball(tarball: string, registry: string): string {
     return tarball;
   }
 
-  const rewritten = `${to.origin}${from.pathname}${from.search}`;
+  const rewritten = `${to.origin}${from.pathname}`;
 
   try {
     return new URL(rewritten).origin === to.origin ? rewritten : tarball;
@@ -172,6 +173,13 @@ function check(text: string, source: string): string {
 
   if (/\s/u.test(text)) {
     return refuse('is not a URL: it has a space in it');
+  }
+
+  // `https://npm.acme%E2%80%8B.test` is `npm.acme.test` once the parser has decoded
+  // the host and removed the character, which is the stripping the check above
+  // exists for, spelled so that the text holds none of it
+  if (text.includes('%')) {
+    return refuse('has a percent sign in it, which a registry address does not need');
   }
 
   if (url.username || url.password) {

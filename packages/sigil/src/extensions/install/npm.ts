@@ -124,7 +124,7 @@ export async function resolvePackage(
 
   if (typeof tarball !== 'string' || !/^https:\/\//i.test(tarball)) {
     throw new CLIError(
-      `${shown}@${escapeControls(chosen)} has no https tarball: the registry says ${escapeControls(JSON.stringify(tarball))}.`
+      `${shown}@${escapeControls(chosen)} has no https tarball: the registry says ${escapeControls(JSON.stringify(typeof tarball === 'string' ? redactUrl(tarball) : tarball))}.`
     );
   }
 

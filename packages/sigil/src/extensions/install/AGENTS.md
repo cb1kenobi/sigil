@@ -578,7 +578,8 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   that exists because npm is unreachable has to serve the bytes too. So when the
   registry is not on `registry.npmjs.org` and the tarball is, `mirrorTarball()`
   (`registry.ts`, called by `resolvePackage()`) replaces the tarball's origin with
-  the registry's and keeps its path and query. That is npm's own
+  the registry's and keeps its path, **dropping the query** (as does npm, and a query there is not
+  one a registry means). That is npm's own
   `replace-registry-host` at its default of `npmjs`, measured against pacote's
   `remote.js`: the host it compares is `URL.host`, so a port other than the
   default is not npm's, and the registry's **own path is not put in front**
@@ -592,9 +593,14 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   by `new URL(path, origin)`: `https://registry.npmjs.org//evil.test/x.tgz` has the
   pathname `//evil.test/x.tgz`, which that form reads as a protocol-relative URL
   for another host. Userinfo on the npm URL is dropped by the rewrite, so it is
-  never sent to a mirror. Nothing is rewritten when the registry is npm's, or on
+  never sent to a mirror. Nothing is rewritten when the registry is npm's (which npm's own code would do
+  to the same effect, but would also normalize the spelling), or on
   any host but npm's (`registry.yarnpkg.com` included -- npm's default names
   one host). (A decision to confirm.)
+- **A tarball address the registry gives that is refused is printed redacted.**
+  "has no https tarball" quoted the address raw, so an `http://user:pass@host/x.tgz?sig=...`
+  from a packument put both in an error; it goes through `redactUrl()` like every
+  other URL here (SIG-1020's review found it, and it predates this change).
 - **A registry holding a control, format or invisible character is refused before
   `new URL()` reads it (SIG-1020).** The parser removes a tab and a newline
   everywhere and a zero-width character, a soft hyphen and the rest of the
@@ -608,7 +614,14 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   rather than "is not a URL". The message names where the value came from and
   never what it was, as every refusal here does. An ordinary space is refused
   after parsing, as before; a visible non-ASCII host (`b\u00FCcher.test`) is a
-  real host name and is accepted, in its punycode form.
+  real host name and is accepted, in its punycode form. A **`%` anywhere in the value** is refused too,
+  because `https://npm.acme%E2%80%8B.test` is `npm.acme.test` after the parser has
+  decoded the host, the same stripping spelled with visible text; a registry path
+  with a percent-encoded character is the cost, and it is not one anybody has. And
+  the class is **wider than what the parser strips**: U+200C and U+200D inside a
+  valid IDN (a Persian host, say) are kept by the parser and name a real host, and
+  are refused all the same, because one definition of what may not be in a value
+  was preferred to a second pattern; the punycode spelling of that host works.
 - **An accepted registry is printed.** The refused value is never echoed, but an
   accepted one is named in the messages that need it (a 404, a 401, "could not
   reach"). Userinfo is refused, so what is left to leak is a token written into

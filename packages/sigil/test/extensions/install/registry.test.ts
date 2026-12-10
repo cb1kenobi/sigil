@@ -142,7 +142,7 @@ describe('registryFor()', () => {
       ['a newline', 0x0a],
       ['a NUL', 0x00],
       ['a C1 control', 0x9b],
-    ])('should refuse %s in a host, which the URL parser would strip', (_, code) => {
+    ])('should refuse %s in a host, whether the URL parser strips it or not', (_, code) => {
       const value = `https://npm.acme${String.fromCodePoint(code)}.test`;
       const { message } = bad(value);
 
@@ -167,6 +167,19 @@ describe('registryFor()', () => {
         );
       }
     });
+
+    it.each([
+      'https://npm.acme%E2%80%8B.test',
+      'https://npm.acme%C2%AD.test',
+      'https://npm.ac%6De.test',
+    ])(
+      'should refuse a percent-encoded host, which decodes to another host than it reads: %s',
+      (value) => {
+        expect(bad(value).message).toBe(
+          'The npm registry in npm_config_registry has a percent sign in it, which a registry address does not need.'
+        );
+      }
+    );
 
     it('should leave a visible non-ASCII host alone, which is a real host name', () => {
       expect(
@@ -241,10 +254,10 @@ describe('mirrorTarball()', () => {
     );
   });
 
-  it('should keep a query, and a scoped name', () => {
+  it('should keep a scoped name, and drop a query as npm does', () => {
     expect(
       mirrorTarball('https://registry.npmjs.org/@acme/x/-/x-1.0.0.tgz?v=1', 'https://mirror.test')
-    ).toBe('https://mirror.test/@acme/x/-/x-1.0.0.tgz?v=1');
+    ).toBe('https://mirror.test/@acme/x/-/x-1.0.0.tgz');
   });
 
   it('should read the host the way a URL does, in any case', () => {
@@ -269,6 +282,13 @@ describe('mirrorTarball()', () => {
     expect(mirrorTarball(upstream, DEFAULT_REGISTRY)).toBe(upstream);
     // a path on npm's host is still npm's host
     expect(mirrorTarball(upstream, 'https://registry.npmjs.org/some/path')).toBe(upstream);
+    // spellings a rewrite would normalize, so that leaving it alone is observable
+    for (const spelled of [
+      'https://REGISTRY.NPMJS.ORG:443/x.tgz?q=1',
+      'https://user:hunter2@registry.npmjs.org/x.tgz#f',
+    ]) {
+      expect(mirrorTarball(spelled, DEFAULT_REGISTRY)).toBe(spelled);
+    }
   });
 
   it('should never let a path that starts with two slashes name another host', () => {
@@ -469,27 +489,56 @@ describe('installExtension() against another registry', () => {
     vi.stubEnv('npm_config_registry', 'https://mirror.test');
     const bytes = tgz(sigilPkg('thing', '1.0.0'));
 
+    // npm has the right bytes and the mirror the wrong ones, so it is the mirror that was asked
     vi.stubGlobal('fetch', async (url: string) =>
-      url === 'https://mirror.test/thing'
-        ? answer(
-            JSON.stringify({
-              'dist-tags': { latest: '1.0.0' },
-              versions: {
-                '1.0.0': {
-                  dist: {
-                    integrity: sri(bytes),
-                    tarball: 'https://registry.npmjs.org/thing/-/thing-1.0.0.tgz',
+      url === 'https://registry.npmjs.org/thing/-/thing-1.0.0.tgz'
+        ? answer(bytes)
+        : url === 'https://mirror.test/thing'
+          ? answer(
+              JSON.stringify({
+                'dist-tags': { latest: '1.0.0' },
+                versions: {
+                  '1.0.0': {
+                    dist: {
+                      integrity: sri(bytes),
+                      tarball: 'https://registry.npmjs.org/thing/-/thing-1.0.0.tgz',
+                    },
                   },
                 },
-              },
-            })
-          )
-        : answer(tgz(sigilPkg('thing', '1.0.1')))
+              })
+            )
+          : answer(tgz(sigilPkg('thing', '1.0.1')))
     );
 
     await expect(installExtension('thing', { dir })).rejects.toThrow(
       /does not match the sha512 digest/
     );
+  });
+
+  it('should not print the credentials or the query of a tarball address it refuses', async () => {
+    vi.stubEnv('npm_config_registry', 'https://mirror.test');
+    const bytes = tgz(sigilPkg('thing', '1.0.0'));
+
+    vi.stubGlobal('fetch', async () =>
+      answer(
+        JSON.stringify({
+          'dist-tags': { latest: '1.0.0' },
+          versions: {
+            '1.0.0': {
+              dist: {
+                integrity: sri(bytes),
+                tarball: 'http://user:hunter2@files.test/x.tgz?sig=s3cr3t',
+              },
+            },
+          },
+        })
+      )
+    );
+
+    const error = await installExtension('thing', { dir }).catch((e: Error) => e);
+
+    expect((error as Error).message).toMatch(/has no https tarball/);
+    expect((error as Error).message).not.toMatch(/hunter2|s3cr3t/);
   });
 
   it('should refuse a bad registry before the network is asked', async () => {
