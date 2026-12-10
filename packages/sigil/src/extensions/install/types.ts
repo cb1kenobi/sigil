@@ -72,12 +72,32 @@ export interface InstallOptions {
   readonly registry?: string;
 }
 
+/** What {@link upgradeExtension} may be told. */
+export interface UpgradeOptions {
+  /** The extensions directory. */
+  readonly dir: string;
+  /**
+   * Say what would change and change nothing (SIG-1057). The record's source is asked for the
+   * version it names now and that is compared with the installed one: no package is downloaded
+   * and nothing is written, so a source that cannot name a version without its package -- a URL
+   * or a file -- is `skipped` with that reason.
+   */
+  readonly dryRun?: boolean;
+}
+
 /** What an upgrade of one extension came to. */
 export type UpgradedExtension =
   /** Nothing newer: the version installed is the one the source gives now. */
   | { readonly mount: string; readonly status: 'current'; readonly version: string }
   /** Not an upgrade this can do, and why: written for the person who asked. */
   | { readonly mount: string; readonly reason: string; readonly status: 'skipped' }
+  /** With `dryRun`: the source names a different version now, which is `to`. Nothing was installed. */
+  | {
+      readonly from: string;
+      readonly mount: string;
+      readonly status: 'would-upgrade';
+      readonly to: string;
+    }
   /** A newer version is installed, and `from` is the one it replaced. */
   | {
       readonly from: string;

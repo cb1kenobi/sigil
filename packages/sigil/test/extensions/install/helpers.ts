@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { vi } from 'vitest';
 
@@ -179,4 +181,57 @@ export function withoutNpmConfig(): void {
   // developer's: this names a file that is not there. A test that wants one
   // stubs `NPM_CONFIG_USERCONFIG` over it
   vi.stubEnv('NPM_CONFIG_USERCONFIG', join(tmpdir(), 'sigil-test-no-npmrc', '.npmrc'));
+}
+
+/** Runs `git` in a repository, with an identity and nothing from the machine's own config. */
+export function git(cwd: string, ...args: string[]): string {
+  return execFileSync(
+    'git',
+    ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+    {
+      cwd,
+      encoding: 'utf-8',
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1' },
+    }
+  ).trim();
+}
+
+/** A repository with a first commit, and its `file:` address the way a source spells it. */
+export function repositoryIn(
+  box: string,
+  name: string,
+  files: Record<string, string>
+): { address: string; at: string; first: string } {
+  const at = join(box, name);
+
+  mkdirSync(at, { recursive: true });
+  git(at, 'init', '--quiet');
+  git(at, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+
+  return { address: `git+${pathToFileURL(at).href}`, at, first: commit(at, files, 'first') };
+}
+
+/** Writes files, commits them, and answers the commit. */
+export function commit(at: string, files: Record<string, string>, message: string): string {
+  for (const [path, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(at, path)), { recursive: true });
+    writeFileSync(join(at, path), data);
+  }
+
+  git(at, 'add', '--all');
+  git(at, 'commit', '--quiet', '--message', message);
+
+  return git(at, 'rev-parse', 'HEAD');
+}
+
+/** A built sigil extension's files, as a repository that commits its output holds them. */
+export function built(name: string, version: string): Record<string, string> {
+  return {
+    'dist/extension.mjs': 'export default { desc: "an extension" };\n',
+    'package.json': JSON.stringify({
+      name,
+      sigil: { extension: './dist/extension.mjs' },
+      version,
+    }),
+  };
 }

@@ -1686,9 +1686,68 @@ asserted by reading the record and the mount's directory back.
   one `N of M extensions could not be upgraded` and exit 1: an all-extensions upgrade
   that stops at the first dead registry has upgraded nothing after it. A name that is
   not installed is one of those failures.
-- **Not done.** `upgrade` has no `--json`, no `--registry` and no `--dry-run`; a
-  record whose files are gone is skipped rather than repaired; and a git record is fetched with `fetchGitHub()` and `fetchGit()` as the
-  install does, so it has the limits an install has.
+- **Not done.** `upgrade` has no `--registry`; a record whose files are gone is skipped
+  rather than repaired; and a git record is fetched with `fetchGitHub()` and `fetchGit()` as
+  the install does, so it has the limits an install has.
+
+#### `--dry-run` and `--json` (SIG-1057)
+
+- **`--dry-run` compares the version the source names now with the one installed, and
+  nothing else.** That is the simpler of the two answers the ticket offered; the other was to
+  download the package and compare an integrity digest, which is an install without the last
+  step and would put every byte on the wire to say "yes". It is `upgradeExtension(mount,
+  { dir, dryRun: true })` and takes the real upgrade's own path as far as the question is the
+  same -- the missing-files, link, `--integrity`, query and full-commit answers come first and
+  are identical -- and stops where the real one would fetch. It takes **no lock** (nothing is
+  written, so there is nothing to protect), writes no record and puts nothing in the store.
+  What each record is asked:
+  - **npm**: `resolvePackage()`, the packument and no tarball; the version is compared with
+    the record's, as the real upgrade compares it before it downloads. The same answer, by
+    construction -- which includes the registry: the recorded one through `upgradeRegistry()`
+    (SIG-1021), and for a record with none the `.npmrc` files, read as the real upgrade reads
+    them, for the registry and for the token it is sent. It asked `registryFor()` without them
+    when it was written, before SIG-1019 landed, and so would have asked a record from a
+    `.npmrc` registry of npm instead.
+  - **github**: `resolveGitHub()`, the first of the two requests `fetchGitHub()` makes (the
+    commit the ref names) and not the tarball.
+  - **git**: `resolveGit()`, which is `fetchGit()` up to its `rev-parse`: the scratch repository
+    is made and the commit is fetched with `--depth 1`, and no archive is written. `git
+    ls-remote` would be lighter and was refused, because it matches a name by its tail while
+    a fetch resolves one in a fixed order, and a dry run that says "would upgrade" and then
+    does something else is worse than a slow one. So this is **not** free of network: it is one
+    shallow fetch into a `.partial-` directory under the extensions directory, removed in a
+    `finally`, which is the one thing a git dry run writes and leaves nothing of.
+  - **url** and **file**: **skipped**, with the reason that the package would have to be read
+    to know its version. A URL's version is in a manifest inside the tarball, and a file's is
+    the same; reading the file is cheap but is not "the resolved version", and one rule for
+    both is easier to say than two.
+- **`--json` is `format: true`, as `list` is, and the answer is one array.** One result
+  per name, in the order they were asked (or `list`'s order for none), each
+  `{ name, from, to, status, reason? }`: `name` is the mount, `from` the version that was
+  installed, `to` the one installed now (with `--dry-run`, the one it would be), and
+  `status` one of `upgraded`, `current`, `skipped`, `failed` -- `would-upgrade` in place of
+  `upgraded` under `--dry-run`. `from` and `to` are **absent** rather than null where there
+  is none: a skip or a failure has no `to`, and a name that is not installed has neither.
+  `reason` is a skip's reason or a failure's message, and is absent otherwise. `list` wraps
+  its rows in `{ "extensions": [...] }`; this does not, because the planner asked for an array
+  and a result is not an inventory. An empty store is `[]`, not the sentence.
+- **A failure under `--json` is in the array, and the exit code is still 1.** The error
+  that ends a human run is a `CLIError`, and `main()` serializes a thrown error **instead
+  of** the returned value, so with a format selected the same throw would have replaced the
+  results with an error object -- the one thing a script asking for the results cannot use.
+  So with a format the summary line goes to stderr and the code is set with
+  `setRunExitCode(1)`, and the array is returned whole. Per-name `Could not upgrade ...` lines
+  still go to stderr in both modes, and so does the `warning:` for a skipped install script.
+- **No credential reaches it, by what is already true.** A `reason` is a message that was
+  written to be printed: a URL in one went through `redactUrl()`, a record's address is
+  checked for credentials and a query before anything uses it, and a skip's reason does not
+  repeat the address. `upgrade.test` and `upgrade-options.test` hold it from a record
+  installed with a query and from one written by hand with userinfo.
+- **A git record is tested against a real repository.** `upgrade-options.test.ts` makes one with
+  `git init`, installs it as `git+file:///...`, and moves a branch, moves a tag, follows the
+  default branch, and leaves a commit pin alone, reading the installed files and the record
+  back; skipped where `git` is not on the `PATH`. Its helpers (`repositoryIn()`, `commit()`,
+  `git()`, `built()`) are in `helpers.ts`, where `git.test.ts` uses the same ones.
 
 ### A `--registry` flag on `extensions install` is the API option, and nothing more (SIG-1018)
 

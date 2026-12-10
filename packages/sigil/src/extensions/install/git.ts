@@ -127,13 +127,37 @@ function githubToken(env: NodeJS.ProcessEnv = process.env): Token | undefined {
 export async function fetchGitHub(
   source: Extract<ParsedSource, { kind: 'github' }>
 ): Promise<Fetched> {
-  const { owner, repo, ref } = source;
-  const base = `${GITHUB_API}/repos/${owner}/${repo}`;
   const token = githubToken();
+  const sha = await resolveGitHub(source, token);
 
+  return {
+    bytes: await githubGet(
+      `${githubBase(source)}/tarball/${sha}`,
+      'application/vnd.github+json',
+      source,
+      token
+    ),
+    commit: sha,
+  };
+}
+
+/**
+ * The commit GitHub names a source's ref now: the first of the two requests a fetch makes, and
+ * the only one an upgrade that is asked what it would do makes (SIG-1057).
+ *
+ * @param source - The repository, and a ref when one was typed.
+ * @param token - The token to send, which is {@link githubToken}'s answer by default.
+ * @returns The full commit hash.
+ * @throws A `CLIError` for a repository or a ref GitHub does not have, a rate limit, or a
+ *   network that cannot be reached.
+ */
+export async function resolveGitHub(
+  source: Extract<ParsedSource, { kind: 'github' }>,
+  token: Token | undefined = githubToken()
+): Promise<string> {
   const sha = (
     await githubGet(
-      `${base}/commits/${(ref ?? 'HEAD').split('/').map(encodeURIComponent).join('/')}`,
+      `${githubBase(source)}/commits/${(source.ref ?? 'HEAD').split('/').map(encodeURIComponent).join('/')}`,
       'application/vnd.github.sha',
       source,
       token
@@ -148,10 +172,11 @@ export async function fetchGitHub(
     );
   }
 
-  return {
-    bytes: await githubGet(`${base}/tarball/${sha}`, 'application/vnd.github+json', source, token),
-    commit: sha,
-  };
+  return sha;
+}
+
+function githubBase({ owner, repo }: { owner: string; repo: string }): string {
+  return `${GITHUB_API}/repos/${owner}/${repo}`;
 }
 
 /**
@@ -392,6 +417,40 @@ export async function fetchGit(
   root: string,
   limit: number = DOWNLOAD_MAX
 ): Promise<Fetched> {
+  return (await fetchedGit(source, root, limit)) as Fetched;
+}
+
+/**
+ * The commit a git source's ref names now, and nothing built from it (SIG-1057).
+ *
+ * The fetch {@link fetchGit} makes, to its `rev-parse` and no further: the scratch repository is
+ * made, the commit is fetched into it with `--depth 1` and named, and no archive is written.
+ * Asking `git ls-remote` instead would be cheaper and would answer by other rules -- it
+ * matches a name by its tail, and a fetch resolves one in a fixed order -- so an upgrade that
+ * said "would upgrade" could then do something else. What it costs is the one shallow fetch,
+ * into a scratch directory that is removed.
+ *
+ * @param source - The address, and a ref when one was typed.
+ * @param root - A directory to make a scratch directory in, which is removed.
+ * @returns The full commit hash.
+ * @throws A `CLIError` when `git` is not installed, or when it fails.
+ */
+export async function resolveGit(
+  source: Extract<ParsedSource, { kind: 'git' }>,
+  root: string
+): Promise<string> {
+  return (await fetchedGit(source, root, undefined)).commit;
+}
+
+/**
+ * The body of {@link fetchGit} and {@link resolveGit}: `bytes` is there when a `limit` was,
+ * and with none the archive is not written.
+ */
+async function fetchedGit(
+  source: Extract<ParsedSource, { kind: 'git' }>,
+  root: string,
+  limit: number | undefined
+): Promise<{ bytes?: Buffer; commit: string }> {
   const git = await which('git');
 
   if (git === undefined) {
@@ -445,6 +504,10 @@ export async function fetchGit(
 
     if (!COMMIT.test(commit)) {
       throw new CLIError(`git did not name a commit for ${escapeControls(source.shown)}.`);
+    }
+
+    if (limit === undefined) {
+      return { commit };
     }
 
     // under a directory of its own, as GitHub's tarball is, so a repository whose
