@@ -422,7 +422,8 @@ the app does not control. The rule is that it can only ever be _absent_.
   turns every failure -- an import that throws, a function that throws, a module with
   no schema -- into an `ExtensionError` (a `CLIError`, code `extension-unusable`,
   the cause kept), and `fetchModule()` lets a `CLIError` through **for an extension
-  only**: wrapped in the usual `SIGIL_COMMAND_MODULE_UNUSABLE` it would be a crash
+  only** (its `load` branch; the `path` branch passes one error besides, a module with a
+  top-level `await` in a packaged binary, SIG-1037): wrapped in the usual `SIGIL_COMMAND_MODULE_UNUSABLE` it would be a crash
   with a stack, and this runs because a person typed the name. A failed load is not
   recorded as done, so the next run tries again. Help never imports it, so a broken
   extension is listed and the host's `--help` works.
@@ -659,13 +660,13 @@ loader resolves relative today.
   that inspects the app, `package` included -- a packaged binary resolves it against the working
   directory just as badly.
 - **The reader is its own module**, and is what a build that bundles a literal extension asks (SIG-1012):
-  `readSchemaExtensions(app)` and `extensionsIn(parsed)` return, per entry, the `key`, whether it is
+  `readSchemaExtensions(app)` and `extensionsIn(parsed, { export })` return, per entry, the `key`, whether it is
   `literal`, its `value` (the string, or `{ path }`) and its position, and whether the map is
   `complete` -- `false` when a spread or a computed key may add entries it cannot list. `undefined`
   means no `extensions` or no readable schema; `{ complete: false, entries: [] }` means there is
   one and it is not a literal map. `fieldOf()` is the one definition of what a literal says about a
-  key, shared with the update-check reader. Only the **schema's** map is read: a command's own
-  `extensions`, in a command module or an inline command, is not.
+  key, shared with the update-check reader. A command's own map is read too, by
+  `readCommandExtensions()` (SIG-1033, below).
 - **The message names the alternatives**: `installedExtensions(dir)`, an absolute path, a path the
   app computes, and -- for a sigil extension -- `baseDir: import.meta.dirname`, which gets it
   bundled (SIG-1012, below). A Node program or an executable is never bundled and says so. An extension that is one of the
@@ -679,12 +680,19 @@ loader resolves relative today.
   read as written. A numeric key is the string it is spelled as (`1.0` is `'1'`), so `{ '1': a, 1: b }` is one
   entry and the last spelling wins. `__proto__: value` is not a key and leaves the map
   `complete: false`, which is conservative: nothing reads an inherited key today, and a reader
-  that trusts `complete` is told there may be more. An `export const schema` or `export { schema }`
-  is read where there is no default export, since the generated entry takes `default ?? schema` --
-  **only in the entry itself** (`namedExport`), because a module a named import was followed into may
-  export `schema` beside the schema the app uses. A numeric key inside a spread operand (`...(on ? { 1: x } : {})`)
-  is not followed, since the shared spread readers compare keys by `propertyKey()`; `['__proto__']`
-  is read as the prototype setter, which errs silent.
+  that trusts `complete` is told there may be more. **Which export is the schema is the walk's to say**
+  (SIG-1034): the generated entry takes `default ?? schema`, `findSchema()` follows that through
+  re-exports and a `main({ schema })` import and answers the file **and the name of its export that
+  was followed**, and the reader reads that export and no other -- so `export { schema as default }
+  from` reads the file's `schema` and not its default, and a `schema` export is read in any file the walk
+  leads to and never beside a default that wins. `schemaModule()` is still `findSchema().file`, and
+  unchanged for the passes that ask only where the schema is: two exports of one file handed to
+  `main()` are still that file, marked `ambiguous`, and the reader reads none of them. A numeric key is its string in a spread too (`...(on ? { 1: x } : {})`):
+  `carries()` and `lacksKey()` ask `spelledKey()`, which is `propertyKey()` and a number, and
+  `propertyKey()` is unchanged for everything else that asks it. What is still not read is a schema
+  written in the entry's own `main()` call and exported by nothing, or a local `const` of one --
+  a build refuses that entry, and `check` reads it as it always did, by reading nothing.
+  `['__proto__']` is read as the prototype setter, which errs silent.
 - **The npm-dependency form is the app's line to get right.** `import.meta.resolve()` in the
   schema throws at module load when the dependency is missing or does not export
   `./package.json`, which takes the whole app down, and a packaged binary has no `node_modules`
@@ -787,6 +795,72 @@ build in three, and none of the decisions is the obvious one.
   `inspect()` (the `--bin` case, which plans nothing under it), and `isFullyQualified()` back to
   `isAbsolute()` in `resolution()`, which takes the platform for that reason (`baseDirIn()` does
   not, and its Windows wiring is checked by reading only).
+
+### A command's own `extensions` is read, and bundled, like the schema's (SIG-1033)
+
+`Command.extensions` is the same declaration on a command, and the build read only the schema's:
+a relative path in a command module got no warning and a literal sigil extension in one was not
+bundled. A built command module is a chunk with no directory, so it fails where the schema's did.
+
+- **What is read: a command module's default export, and the inline commands in it.** The
+  module's own `extensions`, and those of the object literals in its `commands` literal, as deep as
+  they go -- each is a map of its own, and `SchemaExtensions.command` is the names down to it (`[]`
+  for the module's). The module is read the way the `desc` lift reads it, so a one-argument call
+  over an object literal -- `command({ ... })` -- is the literal, where the schema's is not: that is
+  how a command module is written, and a wrapper that changed `extensions` leaves the entry a mount
+  through the `declared` guard below rather than bundling the wrong thing. A `commands` that is a path, a list or
+  a literal a later spread may have replaced is not read. `readCommandExtensions(commands)` walks
+  the resolved tree for its modules, once each, and a module that does not read is skipped, as the
+  tree pass reported it first.
+- **A command written inline in the _schema's_ `commands` is a placeholder, and is not read.**
+  Its `extensions` is one of the properties a built app does not carry (SIG-320), and
+  `discover.ts` already says so for it -- naming `extensions` among the rest. It now adds the
+  advice it gives `options` and `run`: declare it in the command's module, which is read.
+  Baking a placeholder's properties is SIG-320's, and this does not start it.
+- **A module loaded from a file resolves a relative path against the directory it is in, and
+  `baseDir` on it is not read; one a `load` imports does not.** That is what the runtime does:
+  `initCommand()` gets `dirname(entryFile)` for a file, and an inline command inside it is given
+  the same -- so a relative sigil extension in one is bundled with no `baseDir`, unlike the
+  schema's. A module reached **only** through a placeholder's `load` has no file: the loader
+  reads the `baseDir` the declaration sets, else the working directory. `ResolvedCommand.loaded`
+  says which, `readCommandExtensions()` reads such a module with `loaded` and the base the
+  schema's reader gives (`import.meta.dirname` or an absolute string), and the warning is
+  `loadedAdvice()`'s. A module reached both ways is read as the file, which is the one answer a
+  second reading of it would contradict.
+- **It is written over the module's export, by wrapping the tree's `load`.** The generated
+  tree's `load: () => import(...)` becomes `import(...).then((mod) => bundleCommand(mod,
+  bundledIn[n]))` for a module with something bundled, and is untouched for the rest.
+  `bundleCommand()` reads the `default` as `fetchModule()` does, copies it (`{ ...def }`, as the
+  loader's own merge does, never writing to what the ESM loader shares with every importer) and
+  writes the entries over the `extensions` it holds with the schema's own `bundle()`, so the
+  `declared` match, the plain-object test and `BUNDLED` are one definition. The inline commands
+  are walked by the names the reader recorded, and only where they are plain objects at run time. What is not
+  an object is handed on for the loader to refuse in its own words. The entry's `compose()` is not
+  involved: it writes the schema, and a command is not on it.
+- **Per entry, not per key.** `settled` is a set of `settledKey()`s -- the file, the command, the
+  position and the key -- where it was the keys: a schema and a command may both have a `hi`, and one
+  being bundled must not silence the warning about the other. `planExtensions(app, commands)` and
+  `checkRelativeExtensions(app, commands, settled, ownBin)` take the tree's commands and have no
+  default for them, because a caller that forgot would read as an app with none. `ExtensionPlan`
+  gained `commands: BundledCommand[]` (the module, and for each map in it `{ at, bundled }`) and
+  `GenerateBinOptions` gained `commandExtensions`. `generateCommands()` takes them as a third
+  argument and not as an option, since only the executable that defines `bundleCommand()` can
+  print a tree that calls it.
+- **The warning says the command's own thing.** A relative path in a command module is resolved
+  from source against the directory its module is in, and built against the working directory --
+  or the `baseDir` the command sets, which is `dist/chunks/` for `import.meta.dirname`. What it
+  still reports is a Node program or an executable, which is never bundled, and every entry under
+  `--bin`, which writes no entry to bundle into.
+- **Pinned by** `test/build/schema-extensions.test.ts` (the reader, the spreads, and the export
+  that was followed), `test/build/schema-module.test.ts` (`findSchema().export`),
+  `test/build/bundled-extensions.test.ts` (the plan, the generated wrapper evaluated on its own) and
+  `test/extension-bundled.test.ts`, which builds a host whose command and an inline command of its
+  mount an extension, **deletes it**, and runs the built app. Sabotaged by taking `spelledKey()` out
+  of `carries()` (six cases) and of `lacksKey()` (one), the followed export out of the reader (two),
+  the file and the position out of `settledKey()` (one), `baseDir: dirname(parsed.file)` out of a
+  command's map (six), `loaded` out of the reader (two), the `load` wrap out of the printed tree (two), the walk of the inline
+  commands out of `bundleSite()` (two), the command modules out of `planExtensions()` in `bundle()`
+  (one) and the tree out of `checkRelativeExtensions()` in `inspect()` (one).
 
 ### The shared form of an extension, and the runtime a host shares with it (SIG-1013)
 
