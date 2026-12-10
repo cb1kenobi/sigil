@@ -1047,20 +1047,50 @@ prompt, and a full-screen app.
   (Getting started and Extensions), and `BUILDS` says how many each guide shows, as
   `NO_TESTS` does for tests, so a guide whose build stopped being replayed fails.
   What is still skipped is every other `$` line that is not the app's bin: `npx`,
-  `npm run check`, and `node dist/my-cli.mjs`, which a built app could answer now
-  and is the obvious next step. The build runs without `typescript` in the app, so
-  it warns that it did not type-check, and the warning is not on the page. So
-  the page's claim that the build type-checks the app is not replayed: linking
-  `typescript` into the scaffold, as vitest is, would do it, and is left for a
-  ticket of its own. The un-type-checked build is only true while `typescript` cannot be
-  resolved from the temporary app, and `NODE_PATH` can make it resolvable -- pnpm's
-  shims set it to the private hoist directory -- after which the build type-checks the
-  bare scaffold and fails on `@types/node`. `environment()` drops it, so the build
-  does not depend on the machine's answer; measured by running the guide test with
-  `NODE_PATH` pointing at `packages/cli/node_modules`, which fails both builds
-  without that and passes with it.
+  which needs a network, and the lines a guide names in `Guide.illustrations`.
+  The replay's `NODE_PATH` is cleared, because pnpm's shims set it to their private
+  hoist directory and whether the build can resolve `typescript` would then be the
+  machine's answer; `environment()` drops it, measured by running the guide test
+  with `NODE_PATH` pointing at `packages/cli/node_modules`.
   Sabotaged by putting the old line back, `4 commands into dist/my-cli.mjs`, which
   fails the step.
+- **The replayed build type-checks, because the scaffold has the compiler (SIG-1029).**
+  The first version ran the build over an app with no `typescript`, so it printed
+  `Not type-checked` and went on, and the page's claim that the build type-checks the
+  app was never held to anything. `prepare()` now links `typescript` and
+  `@types/node` into the app's `node_modules`, as it does `vitest`, from where this
+  package resolves them -- the workspace, so no network, and the versions the toolchain
+  already holds. The build step asserts the output does not say `Not type-checked`, and
+  `should type-check the app` writes a type error into `src/` and expects the build to
+  exit `1` naming it, so a compiler that stopped being found fails twice. Sabotaged by
+  deleting the `typescript` link: both build steps, the check step and that test fail.
+- **`node dist/<bin>.mjs` and `npm run check` are replayed too (SIG-1030).** A `bin`
+  step runs the bundle the build wrote, over the app as the build left it, and is
+  compared whole -- the page's `--help` and `--version` are the one place a reader sees
+  what the build changed. A `check` step is `sigil check`, compared whole, with the keys
+  `Guide.checkWithout` names taken out of the app's `package.json` for that run alone
+  and put back: Extensions shows what the check says about a manifest with no
+  `description`, and the app `sigil new` writes has one, so that step runs over a
+  variant of it rather than the scaffold. Neither is a `run`, so the website's capture
+  skips both and its transcripts are unchanged. `BINS` and `CHECKS` say how many each
+  guide shows, as `BUILDS` does. What stays skipped is `node dist/my-cli.mjs stub hi` in
+  Extensions, in `Guide.illustrations`: its output names
+  `/home/you/my-cli/extensions/stub`, the path on the reader's machine, and the app it
+  describes is one the page shows and never builds.
+- **A transcript's `...` is the only thing that hides a line (SIG-1030).** The
+  comparison used to be a subsequence: the lines the page shows had to be in the output,
+  in order, with anything between them, so a summary that moved, or a note printed after
+  it, passed. `mismatch()` reads the transcript as blocks separated by `...`: each block
+  has to be in the output as a run of whole lines, one after the other, and the blocks in
+  the order shown. A transcript that does not open with `...` starts where the output
+  does, and one that does not end with it ends where the output does -- so a build's
+  summary has to be its **last** line, and a `Not type-checked` note after it fails. The
+  end is not anchored for `$ npm test`, whose summary is followed by a start time and a
+  duration that the pages leave out without a `...`; adding a trailing `...` to three
+  guides to anchor one assertion would have shown a reader a line that says nothing.
+  Unit-tested against the moved summary, the extra line between two, and the trailing
+  note, and sabotaged by editing a guide's build line, `--version` and check summary,
+  each of which fails its own step.
 - **A guide imports a component from its own subpath.** SIG-330 made
   `@ttylabs/sigil/components/<file>` the recommended import, and `guides.test.ts`
   refuses a guide block that imports from the barrel, as the website already
