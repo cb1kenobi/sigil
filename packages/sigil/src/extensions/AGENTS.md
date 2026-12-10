@@ -362,9 +362,10 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   `sigil.shared` key is told that a host which shares its runtime never loads this catalog,
   and to put the translations in the host's or drop `sigil.shared`. It is said whether or
   not a host would share (the range is the host's to satisfy, and which host mounts the
-  extension is not known at build time), and not said when the catalogs cannot be read
-  (`inspect()` has already said why). A schema whose `locales` is computed still warns, since
-  `readAppCatalogs()` reports that it declared them.
+  extension is not known at build time), and not said beside "no host would ever use
+  it", where the peer range is missing. A schema that spells `locales` at all warns, a
+  computed one or an empty `{}` included, since `readAppCatalogs()` reports only that it
+  was declared: a build cannot tell an empty catalog from one it cannot read.
 - **A call with no context loads nothing, and an extension with no `locales` loads English.**
   The first is the extension run as the program it also is, whose own `main()` loads its
   catalog. The second puts English in effect in its own copy, which is **not** the host's

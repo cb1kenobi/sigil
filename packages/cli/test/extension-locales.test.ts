@@ -491,6 +491,20 @@ describe('an extension that ships a catalog and a shared form', () => {
     60_000
   );
 
+  it('should not add the catalog warning to the one that says no host will share it', async () => {
+    const dir = extensionWith(true);
+    const manifest = join(dir, 'package.json');
+    const parsed = JSON.parse(readFileSync(manifest, 'utf-8')) as Record<string, unknown>;
+    delete parsed.peerDependencies;
+    writeFileSync(manifest, JSON.stringify(parsed));
+
+    const ran = await run(cli, dir, ['check']);
+
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stderr).toContain('no host would ever use it');
+    expect(ran.stderr).not.toContain('never loads this one');
+  });
+
   it('should say nothing for the same catalog without a shared form', async () => {
     const ran = await run(cli, extensionWith(false), ['check']);
 

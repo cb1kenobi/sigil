@@ -158,8 +158,9 @@ function checkShared(app: DiscoveredApp, out: string): string[] {
 
   // a runtime the two share is one module state, so the host's catalog is the only one
   // there is and `locales` here is never loaded (SIG-1060). Said whether or not a host
-  // would share it, because which host mounts this is not known here
-  return [...found, ...unranged, ...catalogNeverLoaded(app)];
+  // would share it, because which host mounts this is not known here -- but not beside
+  // the sentence above, which says no host ever will
+  return [...found, ...unranged, ...(unranged.length ? [] : catalogNeverLoaded(app))];
 }
 
 /**
@@ -172,19 +173,16 @@ function checkShared(app: DiscoveredApp, out: string): string[] {
  * host it is mounted by, and nothing at run time says so.
  *
  * @param app - The app, whose manifest names a shared form.
- * @returns A sentence when the schema declares `locales`, and nothing when it does not or
- *   when the module cannot be read: `inspect()` has already said what is wrong with it.
+ * @returns A sentence when the schema spells `locales`, whatever it holds -- a computed or
+ *   empty one included, since `readAppCatalogs()` says only that it was declared -- and
+ *   nothing when it does not.
  */
 function catalogNeverLoaded(app: DiscoveredApp): string[] {
-  try {
-    return readAppCatalogs(app).declared
-      ? [
-          'the schema declares "locales" and the app has a "sigil.shared" form: a host that shares its runtime with the extension translates it by the host\'s own catalog and never loads this one, so a sentence the host\'s catalog lacks stays in English. Put the translations the extension needs in the host\'s catalog, or drop "sigil.shared" so that the extension keeps its own',
-        ]
-      : [];
-  } catch {
-    return [];
-  }
+  return readAppCatalogs(app).declared
+    ? [
+        'the schema declares "locales" and the app has a "sigil.shared" form: a host that shares its runtime with the extension translates it by the host\'s own catalog and never loads this one, so a sentence the host\'s catalog lacks stays in English. Put the translations the extension needs in the host\'s catalog, or drop "sigil.shared" so that the extension keeps its own',
+      ]
+    : [];
 }
 
 /**
