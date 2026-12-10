@@ -1,5 +1,6 @@
 /**
- * Which of a schema's `extensions` the build bundles into the app (SIG-1012).
+ * Which of a schema's `extensions`, and a command's, the build bundles into the app
+ * (SIG-1012, SIG-1033).
  *
  * A sigil extension an app's author wrote into the schema with a literal path is known
  * when the app is built: the path, the manifest and the module it names are all on the
@@ -30,6 +31,15 @@
  * An entry that is bundled is not warned about. One that is a mount left to the runtime
  * and relative is -- `checkRelativeExtensions()`, which is asked about the rest -- and
  * one this tried to bundle and could not read is said so here.
+ *
+ * ## A command's own `extensions` (SIG-1033)
+ *
+ * The same rules, for the `extensions` a command module declares and the inline commands
+ * in it, with one difference that settles the third: a command module is loaded from its
+ * file, so its relative paths are relative to the directory it is in and that is always
+ * a base the source states. `BundledCommand` says which module and where in it, and the
+ * generated tree's `load` for that module writes the baked entries over what it exports
+ * as the entry does for the schema's.
  */
 
 import type { Diagnostic } from './diagnostic.ts';
@@ -37,9 +47,13 @@ import type { DiscoveredApp } from './discover.ts';
 import {
   isFullyQualified,
   isRelativeExtensionPath,
+  readCommandExtensions,
   readSchemaExtensions,
+  settledKey,
   type SchemaExtension,
+  type SchemaExtensions,
 } from './schema-extensions.ts';
+import type { ResolvedCommand } from './tree.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { inspectExtension } from '@ttylabs/sigil/extensions';
 import { createHash } from 'node:crypto';
@@ -71,16 +85,33 @@ export interface BundledExtension {
   readonly module: string;
 }
 
-/** What the build decided about a schema's `extensions`. */
+/** The sigil extensions the build bundles into one command module. */
+export interface BundledCommand {
+  /** The command module, absolute: what the generated tree's `load` imports. */
+  readonly module: string;
+  /**
+   * Where in the module each map is, and what is bundled of it: `at` is the names from the
+   * module's own declaration (`[]`) down through its inline commands. Only a map with
+   * something bundled is listed.
+   */
+  readonly sites: readonly {
+    readonly at: readonly string[];
+    readonly bundled: readonly BundledExtension[];
+  }[];
+}
+
+/** What the build decided about the `extensions` of a schema and its commands. */
 export interface ExtensionPlan {
-  /** The extensions to bundle, in the order the schema lists them. */
+  /** The schema's extensions to bundle, in the order the schema lists them. */
   readonly bundled: readonly BundledExtension[];
+  /** The command modules that have extensions to bundle, in the order the tree names them. */
+  readonly commands: readonly BundledCommand[];
   /** What was said about entries this tried and could not bundle. */
   readonly diagnostics: readonly Diagnostic[];
   /**
-   * The keys that are settled -- bundled, or reported on in `diagnostics` -- which the
-   * warning about a relative path leaves alone: one warning per entry, and the more
-   * specific one.
+   * The entries that are settled -- bundled, or reported on in `diagnostics` -- by
+   * `settledKey()`, which the warning about a relative path leaves alone: one warning per
+   * entry, and the more specific one.
    */
   readonly settled: ReadonlySet<string>;
 }
@@ -89,19 +120,54 @@ export interface ExtensionPlan {
  * Decides which of an app's extensions the build bundles.
  *
  * @param app - The app.
- * @returns The plan. Empty for an app whose schema lists no literal entry.
+ * @param commands - The commands of its tree, whose modules' `extensions` are read too.
+ * @returns The plan. Empty for an app that lists no literal entry.
  */
-export function planExtensions(app: DiscoveredApp): ExtensionPlan {
-  const found = readSchemaExtensions(app);
-  const bundled: BundledExtension[] = [];
+export function planExtensions(
+  app: DiscoveredApp,
+  commands: readonly ResolvedCommand[]
+): ExtensionPlan {
   const diagnostics: Diagnostic[] = [];
   const settled = new Set<string>();
 
-  if (!found) {
-    return { bundled, diagnostics, settled };
+  const schema = readSchemaExtensions(app);
+  const bundled = schema ? bundledIn(schema, diagnostics, settled) : [];
+
+  // each module once, with a site for every map it has something bundled in
+  const modules = new Map<string, BundledCommand['sites'][number][]>();
+  for (const map of readCommandExtensions(commands)) {
+    const here = bundledIn(map, diagnostics, settled);
+    if (here.length) {
+      const sites = modules.get(map.file) ?? [];
+      sites.push({ at: map.command ?? [], bundled: here });
+      modules.set(map.file, sites);
+    }
   }
 
-  for (const entry of found.entries) {
+  return {
+    bundled,
+    commands: [...modules].map(([module, sites]) => ({ module, sites })),
+    diagnostics,
+    settled,
+  };
+}
+
+/**
+ * Decides which entries of one map the build bundles.
+ *
+ * @param map - The schema's `extensions`, or a command's.
+ * @param diagnostics - Where to say what could not be read.
+ * @param settled - Where to record the entries that are bundled or reported on.
+ * @returns The ones to bundle, in the order the map lists them.
+ */
+function bundledIn(
+  map: SchemaExtensions,
+  diagnostics: Diagnostic[],
+  settled: Set<string>
+): BundledExtension[] {
+  const bundled: BundledExtension[] = [];
+
+  for (const entry of map.entries) {
     const declared = typeof entry.value === 'string' ? entry.value : entry.value?.path;
     if (declared === undefined) {
       continue;
@@ -109,7 +175,7 @@ export function planExtensions(app: DiscoveredApp): ExtensionPlan {
 
     // a key the language gives a prototype to cannot be set by assignment, and nobody
     // means it
-    const where = entry.key === '__proto__' ? undefined : resolution(declared, found.baseDir);
+    const where = entry.key === '__proto__' ? undefined : resolution(declared, map.baseDir);
     if (where === undefined) {
       continue;
     }
@@ -118,11 +184,11 @@ export function planExtensions(app: DiscoveredApp): ExtensionPlan {
     try {
       program = inspectExtension(where);
     } catch (cause) {
-      settled.add(entry.key);
+      settled.add(settledKey(map, entry));
       diagnostics.push(
         at(
           entry,
-          found.file,
+          map.file,
           `the "${escapeControls(entry.key)}" extension is not bundled, because it cannot be read here: ${escapeControls(cause instanceof Error ? cause.message : String(cause))}. It is mounted from \`${escapeControls(declared)}\` when the app runs, and skipped if it is not there`
         )
       );
@@ -134,7 +200,7 @@ export function planExtensions(app: DiscoveredApp): ExtensionPlan {
       continue;
     }
 
-    settled.add(entry.key);
+    settled.add(settledKey(map, entry));
     bundled.push({
       declared,
       ...(program.desc !== undefined && { desc: program.desc }),
@@ -144,7 +210,7 @@ export function planExtensions(app: DiscoveredApp): ExtensionPlan {
     });
   }
 
-  return { bundled, diagnostics, settled };
+  return bundled;
 }
 
 /**

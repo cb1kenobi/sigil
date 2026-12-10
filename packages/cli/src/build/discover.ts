@@ -1851,6 +1851,9 @@ function advice(key: string): string {
 /**
  * What a command's module can declare for itself, and so what moving it helps.
  *
+ * `extensions` is here since SIG-1033: a placeholder's is not carried, and a module's is read
+ * and bundled -- or warned about -- like the schema's.
+ *
  * `destructive`, `idempotent` and `readOnly` are here rather than baked
  * (SIG-718): they are read when the command surface is walked, which loads every
  * module, so one declared in the module reaches a built app's `schema` command
@@ -1862,6 +1865,7 @@ const MODULE_OWNED: ReadonlySet<string> = new Set([
   'args',
   'destructive',
   'examples',
+  'extensions',
   'format',
   'help',
   'hooks',

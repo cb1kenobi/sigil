@@ -176,6 +176,7 @@ describe('which module holds the schema', () => {
       });
 
       expect(findSchema(join(root, 'src', 'index.ts'))).toEqual({
+        export: 'default',
         file: join(root, 'src', 'schema.ts'),
         viaMain: true,
       });
@@ -209,6 +210,7 @@ describe('which module holds the schema', () => {
       });
 
       expect(findSchema(join(root, 'src', 'index.js'))).toEqual({
+        export: 'default',
         file: join(root, 'src', 'schema.js'),
         viaMain: true,
       });
@@ -223,6 +225,73 @@ describe('which module holds the schema', () => {
     });
 
     expect(whereIs(root)).toBe('src/index.js');
+  });
+
+  describe('which export of that module is the schema (SIG-1034)', () => {
+    /** What `findSchema()` says of an entry, with the root's prefix taken off the file. */
+    function found(root: string, entry = 'src/index.js'): unknown {
+      const { file, ...rest } = findSchema(join(root, ...entry.split('/')));
+      return { ...rest, file: file.slice(root.length + 1).replaceAll('\\', '/') };
+    }
+
+    it('should be `default` for the default export, and where the entry writes it', () => {
+      const root = appOf({ 'src/index.js': 'export default { commands: "./commands" };\n' });
+
+      expect(found(root)).toEqual({ export: 'default', file: 'src/index.js', viaMain: false });
+    });
+
+    it('should be `schema` for the schema export of an entry with no default', () => {
+      const root = appOf({ 'src/index.js': 'export const schema = { commands: "./commands" };\n' });
+
+      expect(found(root)).toEqual({ export: 'schema', file: 'src/index.js', viaMain: false });
+    });
+
+    it('should be the name the last file wrote it under, through a rename on the way', () => {
+      // the entry's default is `schema` of the file it is read from, and that is not its default
+      const root = appOf({
+        'src/index.js': "export { schema as default } from './schema.js';\n",
+        'src/schema.js':
+          'export default { name: "other" };\nexport const schema = { commands: "./c" };\n',
+      });
+
+      expect(found(root)).toEqual({ export: 'schema', file: 'src/schema.js', viaMain: false });
+    });
+
+    it('should be `schema` of a file a schema export was followed into', () => {
+      const root = appOf({
+        'src/index.js': "export { schema } from './schema.js';\n",
+        'src/schema.js': 'export const schema = { commands: "./c" };\n',
+      });
+
+      expect(found(root)).toEqual({ export: 'schema', file: 'src/schema.js', viaMain: false });
+    });
+
+    it('should be the name a main() call imported the schema as', () => {
+      const root = appOf({
+        'src/index.js': `${RUNTIME}import { real } from './schema.js';\nawait main({ schema: real });\n`,
+        'src/schema.js': 'export const real = { commands: "./c" };\n',
+      });
+
+      expect(found(root)).toEqual({ export: 'real', file: 'src/schema.js', viaMain: true });
+    });
+
+    it('should have none where the schema is written in the entry and not exported', () => {
+      const root = appOf({
+        'src/index.js': `${RUNTIME}await main({ schema: { commands: './c' } });\n`,
+      });
+
+      expect(found(root)).toEqual({ file: 'src/index.js', viaMain: false });
+    });
+
+    it('should have none where two exports of one file are handed to main()', () => {
+      // two schemas is a choice this cannot make, even from one file
+      const root = appOf({
+        'src/index.js': `${RUNTIME}import { a, b } from './schema.js';\nawait main({ schema: a });\nawait main({ schema: b });\n`,
+        'src/schema.js': 'export const a = {};\nexport const b = {};\n',
+      });
+
+      expect(found(root)).toEqual({ file: 'src/index.js', viaMain: false });
+    });
   });
 
   describe('a wrapper around anything but a bare name does not forward it', () => {

@@ -104,8 +104,8 @@ absolute path for each; [Letting users install extensions](installing-extensions
 that, except a sigil extension with a literal path, which is
 [bundled](#a-sigil-extension-with-a-literal-path-is-bundled).
 
-**`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`
-without running it, as they read `commands`, and say so for each entry whose path is
+**`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`,
+and those a command module declares, without running it, as they read `commands`, and say so for each entry whose path is
 written down and starts with `./` or `../` (or is `.` or `..`), as a string or as the
 `path` of an object, unless it is bundled (below):
 
@@ -123,6 +123,12 @@ a tool that really is run beside its extensions is right to use a relative path.
 
 `sigil build` bundles one whose path is absolute or relative beside `baseDir:
 import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
+
+A command can declare `extensions` of its own, in its module or in a command written inline in
+that module, and the build reads those too. A relative path there means the directory the
+module is in, which is what it means from source, so it is bundled with no `baseDir` to say so.
+A command written inline in the schema's `commands` is not carried into a built app at all, and
+`sigil build` says that of every property it has; declare `extensions` in the command's module.
 
 ### A package name
 
