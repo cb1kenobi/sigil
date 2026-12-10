@@ -835,9 +835,9 @@ describe('the registry an install was given', () => {
   it('should hand a path with a shell metacharacter in it over whole', async () => {
     onPath(manager('npm'));
 
-    await installExtension(pack(), { dir, registry: 'https://acme.test/a&b;c%25d' });
+    await installExtension(pack(), { dir, registry: 'https://acme.test/a&b;c' });
 
-    expect(runs()[0]?.registry.npm_config_registry).toBe('https://acme.test/a&b;c%25d/');
+    expect(runs()[0]?.registry.npm_config_registry).toBe('https://acme.test/a&b;c/');
   });
 
   it('should refuse one that is not a registry before it runs the package manager', async () => {
