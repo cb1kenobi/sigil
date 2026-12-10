@@ -69,8 +69,8 @@ import type { Expression, ObjectExpression, Statement } from 'oxc-parser';
 type Hop =
   /** The module does not export it. */
   | { readonly kind: 'absent' }
-  /** It is written in this file. */
-  | { readonly file: string; readonly kind: 'in' }
+  /** It is written in this file, under this export name. */
+  | { readonly file: string; readonly kind: 'in'; readonly name: string }
   /** It is exported, and not by a route this reads. */
   | { readonly kind: 'unreadable' };
 
@@ -269,7 +269,7 @@ function exportedFrom(file: string, name: string, seen: Set<string>): Hop {
           : follow(file, imported.specifier, imported.name, seen);
       }
 
-      return { file, kind: 'in' };
+      return { file, kind: 'in', name };
     }
   }
 
@@ -441,6 +441,25 @@ export interface FoundSchema {
    * and not only this one.
    */
   readonly viaMain: boolean;
+  /**
+   * The name of the export of `file` the walk followed: `default`, `schema`, or the name
+   * a `main()` call's schema was imported as (SIG-1034). It is what says which of a module's
+   * exports is the schema, and a reader that took `default` of every file it was sent to
+   * read the wrong one wherever the walk went through `export { schema as default } from`.
+   *
+   * Absent where `file` is the entry because the walk gave up, or because the schema is
+   * written in the entry's own `main()` call and not exported: nothing says which export
+   * is it, and the entry is read as the generated entry reads it, `default` and then
+   * `schema`.
+   */
+  readonly export?: string;
+  /**
+   * Whether `main()` is handed two exports of `file`, so that it is the file the schema is in
+   * and which of its exports is the schema is a choice this cannot make for the app. `file` is
+   * what a pass that asks only where the schema is wants, as it did before there was an
+   * `export`; a pass that reads one export has nothing to read.
+   */
+  readonly ambiguous?: true;
 }
 
 /**
@@ -461,7 +480,7 @@ export function findSchema(entry: string): FoundSchema {
   for (const name of ['default', 'schema']) {
     const hop = exportedFrom(entry, name, new Set());
     if (hop.kind !== 'absent') {
-      return hop.kind === 'in' ? { file: hop.file, viaMain: false } : here;
+      return hop.kind === 'in' ? { export: hop.name, file: hop.file, viaMain: false } : here;
     }
   }
 
@@ -479,11 +498,12 @@ export function findSchema(entry: string): FoundSchema {
     return here;
   }
 
-  const files = new Set<string>();
+  // each is a file and the export of it that was followed, which is one answer or none
+  const found = new Map<string, { export: string | undefined; file: string }>();
   for (const name of named) {
     const imported = name === undefined ? undefined : importedAs(parsed, name);
     if (!imported) {
-      files.add(entry);
+      found.set(entry, { export: undefined, file: entry });
       continue;
     }
 
@@ -494,12 +514,19 @@ export function findSchema(entry: string): FoundSchema {
     if (hop.kind !== 'in') {
       return here;
     }
-    files.add(hop.file);
+    found.set(`${hop.file}\0${hop.name}`, { export: hop.name, file: hop.file });
   }
 
-  // two schemas in two files is a choice this cannot make for the app
-  const [file] = files;
-  return files.size === 1 && file !== entry ? { file: file!, viaMain: true } : here;
+  // two schemas in two files is a choice this cannot make for the app, and so are two
+  // exports of one file
+  const files = new Set([...found.values()].map((one) => one.file));
+  const [only] = found.values();
+  if (files.size !== 1 || only!.file === entry) {
+    return here;
+  }
+  return found.size === 1
+    ? { export: only!.export, file: only!.file, viaMain: true }
+    : { ambiguous: true, file: only!.file, viaMain: true };
 }
 
 /**

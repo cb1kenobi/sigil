@@ -1,4 +1,4 @@
-import { writeExecutable } from './executable.ts';
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tempDir } from './temp.js';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { candidates } from '@ttylabs/sigil/which';

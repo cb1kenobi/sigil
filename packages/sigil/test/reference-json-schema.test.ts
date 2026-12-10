@@ -1,3 +1,4 @@
+import { parse } from '../src/parser/parse.js';
 import {
   commandSurface,
   inputSchema,
@@ -356,6 +357,34 @@ describe('a command as JSON Schema', () => {
       expect(schema.properties?.name.description).toBe('nearest');
       expect(schema.required).toEqual(['name', 'target']);
     });
+  });
+
+  it("should keep an ancestor's options under a command that claims the rest of argv", async () => {
+    // SIG-1031, and the opposite of what the ticket first asked for. Nothing can follow
+    // the name, but a schema is keyed by destination and an MCP call delivers it as
+    // `input`, not as tokens -- so the host's options are still the command's to be
+    // given, and a required one is still validated (`main({ argv: ['tool'], input: {} })`
+    // throws `Missing required options`). Dropping them made the schema refuse the one
+    // argument that makes the call work
+    const app: Schema = {
+      commands: { tool: { passthrough: true, run() {} } },
+      options: { '--config [file]': {}, '--token <t>': {} },
+    };
+    const schema = await schemaAt(app, 'tool');
+    expect(Object.keys(schema.properties ?? {})).toEqual(['config', 'token']);
+    expect(schema.required).toEqual(['token']);
+
+    // and the parser agrees: the schema's own arguments reach the command
+    const parsed = await parse({
+      argv: ['tool'],
+      input: { config: 'c', token: 't' },
+      schema: { name: 'mycli', ...app },
+    });
+    expect(parsed.argv).toMatchObject({ config: 'c', token: 't' });
+    expect(parsed.passthrough).toEqual([]);
+    await expect(
+      parse({ argv: ['tool'], input: {}, schema: { name: 'mycli', ...app } })
+    ).rejects.toThrow(/token/);
   });
 
   it('should leave out a hidden option unless asked', async () => {

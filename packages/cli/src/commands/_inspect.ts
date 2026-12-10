@@ -178,12 +178,12 @@ export function inspect(options: InspectOptions): Inspection {
   // app, which copies nothing into dist/
   // (`--bin` writes no entry to bundle into, so it plans nothing and says nothing of bundling)
   if (options.ownBin) {
-    diagnostics.push(...checkRelativeExtensions(app, new Set(), true));
+    diagnostics.push(...checkRelativeExtensions(app, found.commands, new Set(), true));
   } else {
-    const extensions = planExtensions(app);
+    const extensions = planExtensions(app, found.commands);
     diagnostics.push(
       ...extensions.diagnostics,
-      ...checkRelativeExtensions(app, extensions.settled)
+      ...checkRelativeExtensions(app, found.commands, extensions.settled)
     );
   }
 
