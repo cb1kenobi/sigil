@@ -930,6 +930,16 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   `GenerateBinOptions` gained `commandExtensions`. `generateCommands()` takes them as a third
   argument and not as an option, since only the executable that defines `bundleCommand()` can
   print a tree that calls it.
+- **An extension declared on a command takes the shared form too (SIG-1076).** `planExtensions()`
+  chooses the form per entry with the schema's own `bundledIn()`, so a command's entry whose
+  extension names a shared form and a satisfied peer range is bundled as `extension.shared.mjs`,
+  and one that does not is the self-contained form, exactly as the schema's. What makes the shared
+  form resolve to the host's copy is `bundle()`'s `scopes`, which takes the command sites'
+  packages as well as the schema's: without them nothing redirects the shared form's
+  `@ttylabs/sigil` imports to the host's copy, and the build fails with an unresolved import
+  (measured, with the extension outside the host as an installed one is). Pinned by the "declared on a command's own
+  extensions" cases in `test/extension-shared.test.ts`, for a command module and for an inline
+  command in one.
 - **The warning says the command's own thing.** A relative path in a command module is resolved
   from source against the directory its module is in, and built against the working directory --
   or the `baseDir` the command sets, which is `dist/chunks/` for `import.meta.dirname`. What it
@@ -1021,6 +1031,11 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   `BundledExtension.module` is the form imported, `.scope` is set only when it is the shared
   one, and `.id` is still the digest of the **self-contained** module, so a directory has one id
   whichever form is bundled and the cycle guard cannot tell them apart.
+- **An extension a command declares is bundled in the shared form too, and scoped the same way.**
+  `bundle()` adds the packages of `plan.commands`' sites to `scopes` beside `plan.bundled`'s
+  (SIG-1033 met this entry in `planExtensions()` and `bundle()`; SIG-1076 pinned it). Taking the
+  command sites out of `scopes` fails the one-runtime cases for a command and an inline command,
+  the mixed case and the link case, and leaves every schema case passing.
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.

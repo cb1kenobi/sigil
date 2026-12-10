@@ -272,7 +272,10 @@ describe('extensionsCommand()', () => {
 
       expect(ran.out).toMatch(/--registry \[url\]/);
       // the one place a person reads the ranking, which is not npm's; help wraps it
-      expect(ran.out.replace(/\s+/g, ' ')).toMatch(/outranks npm_config_registry and a scope/);
+      expect(ran.out.replace(/\s+/g, ' ')).toMatch(
+        /outranks npm_config_registry, and for the package itself a scope/
+      );
+      expect(ran.out.replace(/\s+/g, ' ')).toMatch(/dependencies still follow its own setting/);
     });
   });
 

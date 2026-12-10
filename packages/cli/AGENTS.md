@@ -7135,6 +7135,12 @@ about what a valid app is would be the worse half of the feature.
   through a wrapped `renameSync`, so the test sees what existed beside the
   target at the moment of the move.
 
+  The first test of that file has a timeout of its own (SIG-1069): it is the one that
+  runs `tar` and `node --version` cold, and on Windows it took 10.7 s on one CI run where
+  the next test, doing the same three spawns, took 0.36 s. The reason is written beside
+  the number in the test. There is no shared work to remove, since every test after it is
+  already the warm case.
+
   The cross-target half (SIG-442) is `test/runtimes-target.test.ts` (the fetch,
   the cache and the record), `test/compile-embed.test.ts` (the refusal, the shape
   of the invocation through a stub `bun`, and a real `bun` embedding a marked
@@ -8583,10 +8589,19 @@ two packages is one definition in the package both depend on.
   every command would fail every committed snapshot of every app once, on upgrade, for a fact none
   of them has, while flipping the flag still adds or removes a key and fails `--check`. The
   toolchain's own `command-surface.json` has no passthrough command and did not change. A
-  `default` passthrough command is **not** told apart: the page describes it as it does a named one,
-  and drops the inherited sentence as help drops the block, although it was never named and a bare
-  `mycli ns --url u` does reach the host's option -- the limit SIG-991 records for its empty argv, left
-  alone rather than half-fixed here. Covered by `should not say an inherited option resolves under a command that claims the rest
+  `default` passthrough command **is** told apart, by one sentence (SIG-1052): it was never named, so a
+  bare `mycli ns --url u` does reach the host's option, and a page that said the host's options "cannot
+  be given" there was false. The page keeps listing none, as help does, and adds "The options of the
+  commands above it still apply when it runs without being named." -- from `defaultPassthroughNote()`
+  in `@ttylabs/sigil/help`, the function help calls, so the words are one definition. The page
+  prints it through `inEnglish()` for the reason the rest of the page is English: it is a file somebody
+  commits, and the process's locale is not a thing it should vary by. Not a second options list, which
+  would be the one thing the ticket's "smallest true page" refused; and said unconditionally, because the
+  host always has `--help` to read there and the surface lists no built-in as an inherited option, so
+  asking "are there any" would be a question help and the page answer differently. A named-only command is unchanged. Whether to print it is asked by each side on its own: see
+  the limit in `packages/sigil/src/help/AGENTS.md`. Covered by
+  `should say a default passthrough command's host options still apply when it is not named` in
+  `reference.test.ts`, and for help by `helping` in `test/parser/passthrough.test.ts`; and by `should not say an inherited option resolves under a command that claims the rest
   of argv` and the snapshot test in `reference.test.ts`, `should keep an ancestor's options under a
   command that claims the rest of argv` in `reference-json-schema.test.ts`, and the surface test;
   sabotaged by dropping each half of the page rule and the snapshot key.

@@ -7,9 +7,17 @@ import { lockPath, withMountLock } from '../../../src/extensions/install/lock.js
 import { CLIError } from '../../../src/util/cli-error.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz } from './helpers.js';
-import { chmodSync, existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Two installs of one mount at once, which used to be unlocked: each moved its
@@ -19,6 +27,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 let box: string;
 let dir: string;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 beforeEach(() => {
   box = tempDir('sigil-ext-lock-');
@@ -37,6 +49,20 @@ function gate(): { open: () => void; opened: Promise<void> } {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Has the system say no process has this pid, as it does for one that exited.
+ *
+ * A real exited process's pid would do, and is what `lock-processes.test.ts` uses,
+ * but a platform that reuses pids quickly could hand it to another process between
+ * the exit and the look -- which is no failure of the lock and would fail the test.
+ */
+function noSuchProcess(pid: number): void {
+  vi.spyOn(process, 'kill').mockImplementation(() => {
+    throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
+  });
+  writeFileSync(lockPath(dir, 'deploy'), `${pid}:left-behind`);
+}
 
 /** Writes a tarball for a version of `deploy` and returns its path. */
 function pack(version: string): string {
@@ -185,6 +211,76 @@ describe('a lock on one mount', () => {
     first.open();
     await held;
     expect(existsSync(file)).toBe(true);
+  });
+});
+
+describe('a lock whose holder may be gone', () => {
+  it('should take over a fresh lock at once when the process it names has exited', async () => {
+    const file = lockPath(dir, 'deploy');
+
+    // the lock was made just now, so by age it is 30 seconds from being anybody's to take
+    noSuchProcess(4242);
+    await expect(withMountLock(dir, 'deploy', () => 'taken', { wait: 5000 })).resolves.toBe(
+      'taken'
+    );
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('should run, and not give up, when the holder being gone was the last thing the wait allowed', async () => {
+    noSuchProcess(4242);
+    await expect(withMountLock(dir, 'deploy', () => 'ran', { wait: 0 })).resolves.toBe('ran');
+  });
+
+  it('should leave a fresh lock alone while the process it names is running', async () => {
+    const file = lockPath(dir, 'deploy');
+
+    writeFileSync(file, `${process.pid}:another-holder`);
+    await expect(withMountLock(dir, 'deploy', () => 'never', { wait: 150 })).rejects.toBeInstanceOf(
+      CLIError
+    );
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('should read a process it may not signal as running', async () => {
+    const file = lockPath(dir, 'deploy');
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+    });
+
+    writeFileSync(file, '4242:another-user');
+    await expect(withMountLock(dir, 'deploy', () => 'never', { wait: 150 })).rejects.toBeInstanceOf(
+      CLIError
+    );
+    expect(kill).toHaveBeenCalledWith(4242, 0);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('should ask nothing of a token that is not a pid and a colon', async () => {
+    const kill = vi.spyOn(process, 'kill');
+
+    for (const token of ['left-behind', '', ':x', '0:x', '-1:x', '1e3:x', ' 12:x', '12', 'x:12']) {
+      const file = lockPath(dir, 'deploy');
+
+      writeFileSync(file, token);
+      await expect(
+        withMountLock(dir, 'deploy', () => 'never', { wait: 30 }),
+        JSON.stringify(token)
+      ).rejects.toBeInstanceOf(CLIError);
+      unlinkSync(file);
+    }
+
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it('should still take over by age a lock whose pid is running, since a pid is reused', async () => {
+    const file = lockPath(dir, 'deploy');
+    const old = new Date(Date.now() - 120_000);
+
+    writeFileSync(file, `${process.pid}:somebody-else-by-now`);
+    utimesSync(file, old, old);
+    await expect(withMountLock(dir, 'deploy', () => 'taken', { wait: 5000 })).resolves.toBe(
+      'taken'
+    );
   });
 });
 
