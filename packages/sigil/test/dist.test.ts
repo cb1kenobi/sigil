@@ -554,7 +554,13 @@ describe('what importing the package costs', () => {
     // costs: the 355 B `diagnostic` module the root entry now reaches, and a code
     // beside each `throw`. The titles are not in it, since the table is imported
     // as a type only.
-    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(30 * 1024);
+    //
+    // 30,852 B over twenty-three modules as of SIG-1037, from 30,689 (the figure the
+    // parser's AGENTS.md recorded for SIG-998), which raised the ceiling to 31 KiB. The 163 B is the
+    // brand `loadCommand()` asks of a failed import -- a `WeakSet`, `markAsyncModuleError()`
+    // and `isAsyncModuleError()` in `import-module.ts` -- which cannot sit in the chunk a
+    // single executable loads, because it is asked on every app's path.
+    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(31 * 1024);
   });
 
   it('should not drag grapheme segmentation in to suggest a command', () => {

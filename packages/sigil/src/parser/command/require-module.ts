@@ -1,5 +1,6 @@
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { markAsyncModuleError } from './import-module.js';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -34,9 +35,11 @@ export async function requireModule(url: string): Promise<unknown> {
     exported = createRequire(process.execPath)(file);
   } catch (cause) {
     if ((cause as { code?: unknown } | null)?.code === 'ERR_REQUIRE_ASYNC_MODULE') {
-      throw new CLIError(
-        `Cannot load ${escapeControls(file)}: it, or a module it imports, has a top-level \`await\`, and a packaged binary cannot load a module that has one`,
-        { cause }
+      throw markAsyncModuleError(
+        new CLIError(
+          `Cannot load ${escapeControls(file)}: it, or a module it imports, has a top-level \`await\`, and a packaged binary cannot load a module that has one`,
+          { cause }
+        )
       );
     }
     throw cause;

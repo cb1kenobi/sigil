@@ -3228,14 +3228,28 @@ written in a vitest file is vite's import. What it took on this side:
   is left there rather than in the text) -- it is the **module's** limit and not a crash of
   the framework's. An extension's `loadSchema()` wraps it as
   `The "x" extension could not be loaded`, which is how it reaches a person. A routed
-  module's `loadCommand()` wraps it like any failed import
-  (`Failed to load command module`), a crash, so in a built app **a routed module with a
-  top-level `await` prints the generic crash line** and the message is under
-  `DEBUG=sigil:error`. That is left: `loadCommand()` wraps every import failure the same way,
-  an app's own routes are bundled by `sigil build` where this branch is never reached, and
-  letting a `CLIError` through there would also let a module that throws one while it
-  evaluates change from a crash to a report. A **routed module of an extension** found when
-  the app ran is the case that reaches it. Covered by "importModule in a single
+  module's `loadCommand()` lets **that one error** through unwrapped (SIG-1037), so a routed
+  module with a top-level `await` prints the report -- the file and the reason, one line,
+  no stack -- and not the generic crash line. It was wrapped like any failed import
+  (`Failed to load command module`), a crash, with the reason only under
+  `DEBUG=sigil:error`. **Only that error, and identified by a brand rather than by what
+  it says or its `code`:** `requireModule()` adds the error it raises to a `WeakSet` in
+  `import-module.ts` (`markAsyncModuleError()`), and `loadCommand()` asks
+  `isAsyncModuleError()`. Not every `CLIError`: a module that throws one while it evaluates
+  is a crash in that module and is still wrapped, which is the thing the ticket said must
+  not change. A message is prose and a `code` is a string a module can write, so neither
+  could tell the two apart; a set only `requireModule()` reaches can. It lives in
+  `import-module.ts` and not in the chunk because the loader asks on every app's path, which
+  cost the root entry 163 B (30,689 to 30,852 B as of this change) and raised its ceiling in
+  `test/dist.test.ts` from 30 to 31 KiB.
+  The `path` branch of `fetchModule()` is the only one that asks: a `load` loader's
+  failure is an extension's own business (above) or a bundled chunk's. An app's own routes
+  are bundled by `sigil build`, where this branch is never reached, so it is a routed
+  module of an extension found when the app ran, or an unbundled app packaged into a
+  binary, that reaches it. Covered by `should tell a routed module with a top-level await as a
+  report` and `should still wrap a CLIError a routed module threw while it evaluated` in
+  `test/parser/import-module.test.ts`; sabotaged both ways -- answering `isCLIError()` alone
+  fails the second, answering `false` fails the first. Covered by "importModule in a single
   executable" in `test/parser/import-module.test.ts`, which stands in for `isSea()`
   only (the loading is node's own), and in a **built** single executable by
   `packages/cli/test/extension-bundled.test.ts`; sabotaged by making the default
