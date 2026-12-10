@@ -1061,6 +1061,10 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   (SIG-1033 met this entry in `planExtensions()` and `bundle()`; SIG-1076 pinned it). Taking the
   command sites out of `scopes` fails the one-runtime cases for a command and an inline command,
   the mixed case and the link case, and leaves every schema case passing.
+  Both link cases, the schema's and the command's, run the built app with the extension's
+  directory gone, because one copy is also what a host holds when nothing was bundled
+  (SIG-1081): a build that bundles nothing for a linked extension passes the count and fails
+  on the run, with the extension reported as not found.
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.
