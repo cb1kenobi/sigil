@@ -16,6 +16,18 @@
         "vitest.config.ts",
         "package.json"
       ]
+    },
+    "type-check": {
+      "inputs": [
+        "src/**",
+        "test/**",
+        "../sigil/test/bun-pty.ts",
+        "../sigil/test/executable.ts",
+        "tsconfig*.json",
+        "tsdown.config.ts",
+        "vitest.config.ts",
+        "package.json"
+      ]
     }
   }
 }

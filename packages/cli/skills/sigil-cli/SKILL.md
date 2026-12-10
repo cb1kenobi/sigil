@@ -92,7 +92,11 @@ Reads the app and reports what is wrong, without bundling. It runs the type
 check, resolves the command tree, reads every command module's description,
 checks translations and templates, looks at the `dev` runner, and reads
 `sigil.json` (or `sigil.jsonc`). `--tree` prints the tree it resolved, to
-stdout; diagnostics go to stderr.
+stdout; diagnostics go to stderr. `--bin <file>` checks the app as
+`sigil build --bin` would build it, with an executable of your own: nothing is
+bundled, and `check --bin` refuses the combinations `build --bin` refuses
+(a commands directory, the `sigil.extension` key). It does not read the file,
+so a missing one is found by the build.
 
 The config is read in full, whichever command will use each section, through
 the reader `build` uses: a bad value, a section that is not an object, an
@@ -143,8 +147,11 @@ These are the runtime's routing rules (its skill explains them); this is what
   not a path, or that names a file other than `extension.mjs` in the build's
   output directory (`./dist/extension.mjs` by default), or an app with that key
   and no `description` in `package.json` (a host lists a mounted extension by it
-  without importing the module). The build checks and never rewrites the
-  manifest: change the key, or add the description.
+  without importing the module). Likewise a `"sigil": { "shared" }` key that is
+  not a path, names a file other than `extension.shared.mjs`, or has no
+  `peerDependencies["@ttylabs/sigil"]` range, or is there without `extension`.
+  The build checks and never rewrites the manifest: change the key, or add the
+  description.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 
@@ -212,7 +219,12 @@ does not run at build time. What follows from that:
   Without the key, nothing changes. `sigil package` ignores the key, since
   extensions stay outside packaged binaries. `--bin` with the key is an error:
   an executable of your own calls `main` itself, so there is no schema to
-  export. So is `--name extension`, which would write the executable over it.
+  export. So is `--name extension` or `--name extension.shared`, which would write
+  the executable over one of the two files.
+- **A `sigil.shared` key makes it write `extension.shared.mjs` as well.** The
+  same schema with `@ttylabs/sigil` left as an import, which a host that bundles
+  the app uses when its own runtime satisfies `peerDependencies["@ttylabs/sigil"]`,
+  so the host holds one runtime. Any other host mounts `extension.mjs` as before.
 - `--bin <file>` bundles an executable of your own instead of the generated
   one, and is refused beside a commands directory, because a bundle has no
   directories to walk.
@@ -336,9 +348,10 @@ from source, tests, `sigil.json`, `AGENTS.md` and `CLAUDE.md`, and the release
 workflow. A full-screen app in JSX has no `dev` runner: Node cannot run JSX, so
 its `dev` script is `sigil build --quiet` and then the bundle.
 `--lang js` scaffolds JavaScript with no tsconfig, which means no type check.
-Every scaffold's manifest carries `"sigil": { "extension": "./dist/extension.mjs" }`,
-which makes the app mountable in another sigil app; delete the key to opt out, and
-`extension` is refused as a name. `--no-install` and `--no-git` skip the
+Every scaffold's manifest carries `"sigil": { "extension": "./dist/extension.mjs" }`
+and a `shared` form beside it, which makes the app mountable in another sigil app;
+delete the keys to opt out, and
+`extension` and `extension.shared` are refused as names. `--no-install` and `--no-git` skip the
 install and `git init`. See
 [Running without a terminal](#running-without-a-terminal) for the flags that
 replace each question.

@@ -6,11 +6,14 @@ import {
   installedExtensions,
   programKind,
 } from '../../src/extensions/index.js';
+import { readRecordValue } from '../../src/extensions/install/store.js';
+import { isRootRelative } from '../../src/extensions/installed.js';
 import { normalizeDeclaration, readExtension } from '../../src/extensions/manifest.js';
 import { isCLIError } from '../../src/util/cli-error.js';
 import { sigilPackage, tree } from './fixtures.js';
+import { symlinkSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /** What reading an entry says it is, or what it was refused with. */
 function read(path: string, extra: object = {}, baseDir?: string) {
@@ -51,6 +54,101 @@ describe('what an extension is, from what is on disk', () => {
 
       expect(() => read(missing)).toThrow(/"sigil.extension" module .* which is not a file/u);
       expect(() => read(malformed)).toThrow(/does not name a module/u);
+    });
+  });
+
+  describe('its shared form (SIG-1013)', () => {
+    /** A sigil package whose manifest says `extra`, with the files it names. */
+    function shared(prefix: string, extra: object, files: Record<string, string> = {}): string {
+      return tree(prefix, {
+        'dist/extension.mjs': '',
+        'dist/extension.shared.mjs': '',
+        'package.json': { name: 'x', sigil: { extension: './dist/extension.mjs' }, ...extra },
+        ...files,
+      });
+    }
+
+    it('should be read beside the module, with the range the host checks its runtime against', () => {
+      const dir = shared('shared-read', {
+        peerDependencies: { '@ttylabs/sigil': '^1.2.0' },
+        sigil: { extension: './dist/extension.mjs', shared: './dist/extension.shared.mjs' },
+      });
+
+      expect(read(dir)).toMatchObject({
+        kind: 'sigil',
+        module: join(dir, 'dist', 'extension.mjs'),
+        peer: '^1.2.0',
+        shared: join(dir, 'dist', 'extension.shared.mjs'),
+      });
+    });
+
+    it('should be absent for an extension that names none, whatever its peer range says', () => {
+      const dir = shared('shared-none', { peerDependencies: { '@ttylabs/sigil': '^1' } });
+      const found = read(dir);
+
+      expect(found.shared).toBeUndefined();
+      expect(found.peer).toBe('^1');
+    });
+
+    it.each([
+      ['a file that is not there', './dist/missing.mjs'],
+      ['a directory', './dist'],
+      ['a value that is not a path', 3],
+      ['an empty path', ''],
+    ])('should be left out, with no error, for %s', (_, value) => {
+      const dir = shared('shared-bad', {
+        sigil: { extension: './dist/extension.mjs', shared: value },
+      });
+
+      // an optimisation with a fallback that always exists: a mismatch is a second runtime
+      expect(read(dir)).toMatchObject({
+        kind: 'sigil',
+        module: join(dir, 'dist', 'extension.mjs'),
+      });
+      expect(read(dir).shared).toBeUndefined();
+    });
+
+    it('should be left out for a file that is there but is not in the package', () => {
+      // a host shares its runtime with the modules under the package's directory and no others
+      const elsewhere = tree('shared-elsewhere', { 'extension.shared.mjs': '' });
+      const dir = shared('shared-outside', {
+        sigil: {
+          extension: './dist/extension.mjs',
+          shared: join(elsewhere, 'extension.shared.mjs'),
+        },
+      });
+
+      expect(read(dir).shared).toBeUndefined();
+    });
+
+    it('should be left out when a link puts the file outside the package, which the host names by real path', () => {
+      const elsewhere = tree('shared-link-target', {
+        'dist/extension.mjs': '',
+        'dist/extension.shared.mjs': '',
+      });
+      const dir = tree('shared-link', {
+        'package.json': {
+          name: 'x',
+          sigil: { extension: './dist/extension.mjs', shared: './dist/extension.shared.mjs' },
+        },
+      });
+      symlinkSync(join(elsewhere, 'dist'), join(dir, 'dist'), 'junction');
+
+      // lexically inside, and really not: the one the host would import is outside its scope
+      expect(read(dir).shared).toBeUndefined();
+      expect(read(dir)).toMatchObject({ kind: 'sigil' });
+    });
+
+    it('should read the peer range of this runtime and no other declaration', () => {
+      const dir = shared('shared-peer', {
+        dependencies: { '@ttylabs/sigil': '^1' },
+        devDependencies: { '@ttylabs/sigil': '^1' },
+        peerDependencies: { other: '^1' },
+      });
+      const none = shared('shared-peer-none', { peerDependencies: { '@ttylabs/sigil': 3 } });
+
+      expect(read(dir).peer).toBeUndefined();
+      expect(read(none).peer).toBeUndefined();
     });
   });
 
@@ -292,6 +390,7 @@ describe('what @ttylabs/sigil/extensions publishes', () => {
   it('should be the mount path, with no extension() to put in commands', () => {
     expect(Object.keys(published).toSorted()).toStrictEqual([
       'ExtensionError',
+      'extensionPackageName',
       'inspectExtension',
       'installedExtensions',
       'programKind',
@@ -330,5 +429,76 @@ describe('installedExtensions(), keys', () => {
 
     expect(Object.keys(found).toSorted()).toStrictEqual(['__proto__', 'ok']);
     expect(Object.getPrototypeOf(found)).toBe(Object.prototype);
+  });
+});
+
+// SIG-1025: a record path that is relative to a drive or to a root. `resolve()` answers `C:pkg`
+// from the working directory of drive C and `\pkg` from the current drive's root, and `join()`
+// answers neither: so the two readers of a record would name two directories, and which one
+// would depend on where the app was started. Only Windows has either spelling.
+describe('a record path relative to a drive or to a root', () => {
+  it.each(['C:pkg', 'c:', 'C:1.0.0\\x', '\\pkg', '/pkg', '\\'])(
+    'should be read as one on Windows: %j',
+    (path) => {
+      expect(isRootRelative(path, true)).toBe(true);
+    }
+  );
+
+  it.each([
+    'pkg',
+    '1.0.0',
+    '.\\pkg',
+    '..\\x',
+    'C:\\pkg',
+    'C:/pkg',
+    '\\\\server\\share\\pkg',
+    '\\\\server',
+    '//pkg',
+  ])('should not be read as one on Windows when it is relative or fully absolute: %j', (path) => {
+    expect(isRootRelative(path, true)).toBe(false);
+  });
+
+  it.each(['C:pkg', '\\pkg', '/pkg'])('should be an ordinary name anywhere else: %j', (path) => {
+    expect(isRootRelative(path, false)).toBe(false);
+  });
+
+  describe('on Windows', () => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', { ...original, value: 'win32' });
+    });
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', original);
+    });
+
+    it('should be skipped when a record is read for a mount, and the others still read', () => {
+      const dir = tree('installed-drive', {
+        'bare/extension.json': { format: 1, path: 'C:pkg' },
+        'good/extension.json': { format: 1, path: 'v1' },
+        'rooted/extension.json': { format: 1, path: '\\pkg' },
+      });
+
+      expect(Object.keys(installedExtensions(dir))).toStrictEqual(['good']);
+    });
+
+    it('should be refused by the installer that would list it, with the reason', () => {
+      const record = {
+        format: 1,
+        kind: 'node',
+        linked: false,
+        name: 'x',
+        path: 'C:pkg',
+        source: { path: '/x', type: 'link' },
+        version: '1.0.0',
+      };
+
+      expect(readRecordValue(record)).toBe(
+        '"path" is relative to a drive or to a root, which a record never is'
+      );
+      expect(readRecordValue({ ...record, path: 'C:\\pkg' })).toMatchObject({ path: 'C:\\pkg' });
+      expect(readRecordValue({ ...record, path: '1.0.0' })).toMatchObject({ path: '1.0.0' });
+    });
   });
 });

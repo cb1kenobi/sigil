@@ -8,8 +8,8 @@
  * a subcommand, which of them a menu lists, what an option's spellings are, what
  * values a slot accepts, and what nobody can type at all -- so the answers are
  * these functions, and neither caller has a copy. What differs is only the walk:
- * the spec imports every module because it runs once at install time, and the
- * REPL imports only the commands a line names.
+ * the spec imports every module, except a mounted sigil extension's, because it
+ * runs once at install time, and the REPL imports only the commands a line names.
  *
  * Nothing here loads a command or reads a file, which is what lets the REPL's
  * facade sit on the components entry without the parser behind it.
