@@ -16,10 +16,17 @@ import { describe, expect, it } from 'vitest';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const host = resolve(root, 'demos/extensions/01-host.js');
-const signalHost = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/native-host.mjs');
+const nativeHost = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'native-host.mjs');
+
+/**
+ * The host's two switches, both taken away unless a test asks for one: `run()` lays its
+ * environment over this process's, so a shell that exports either would otherwise reach every
+ * test that means to leave it off.
+ */
+const off = { SIGIL_TEST_FORCE_WIN32: undefined, SIGIL_TEST_SELF_SIGNAL: undefined };
 
 /** Makes the host signal itself while the program runs, and say so once `main()` returns. */
-const selfSignal = { SIGIL_TEST_SELF_SIGNAL: '1' };
+const selfSignal = { ...off, SIGIL_TEST_SELF_SIGNAL: '1' };
 
 /** A program that stays alive for five seconds: well inside the test timeout, so a signal that never arrives fails an assertion rather than the clock. */
 const lingers = ['native', '-e', 'setTimeout(() => {}, 5000)'];
@@ -83,7 +90,7 @@ describe('an app that mounts extensions', () => {
   it.skipIf(process.platform === 'win32')(
     'should re-raise the signal a forwarded one killed the program with',
     async () => {
-      const { code, signal, stdout } = await run(signalHost, root, lingers, selfSignal);
+      const { code, signal, stdout } = await run(nativeHost, root, lingers, selfSignal);
 
       expect(signal).toBe('SIGTERM');
       expect(code).toBeNull();
@@ -97,7 +104,7 @@ describe('an app that mounts extensions', () => {
   // the fixture says `win32` to `process.platform`, which `runProgram()` reads, and so reaches the same branch
   it('should end with 128 + n and not re-raise the signal, on Windows, where that would skip the rest of main()', async () => {
     const { code, signal, stdout } = await run(
-      signalHost,
+      nativeHost,
       root,
       lingers,
       process.platform === 'win32' ? selfSignal : { ...selfSignal, SIGIL_TEST_FORCE_WIN32: '1' }
@@ -141,8 +148,6 @@ describe('an app that mounts extensions', () => {
 });
 
 describe('a native binary', () => {
-  const native = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/native-host.mjs');
-
   /**
    * A program that says what it was handed, as JSON, and exits as asked. The `--` ends
    * node's own options, which would otherwise read `--help` and `--version` itself.
@@ -175,7 +180,12 @@ describe('a native binary', () => {
       '-x',
     ];
 
-    const { code, stderr, stdout } = await run(native, root, ['native', ...echo(7), ...typed]);
+    const { code, stderr, stdout } = await run(
+      nativeHost,
+      root,
+      ['native', ...echo(7), ...typed],
+      off
+    );
 
     expect(JSON.parse(stdout)).toStrictEqual(typed);
     expect(stderr).toBe('');
@@ -183,7 +193,7 @@ describe('a native binary', () => {
   });
 
   it('should leave the host’s exit code at zero when it succeeds', async () => {
-    const { code, stdout } = await run(native, root, ['native', ...echo(0), 'ok']);
+    const { code, stdout } = await run(nativeHost, root, ['native', ...echo(0), 'ok'], off);
 
     expect(JSON.parse(stdout)).toStrictEqual(['ok']);
     expect(code).toBe(0);
