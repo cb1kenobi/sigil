@@ -1115,7 +1115,7 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
 
       mkdirSync(bin);
       // what a transport prints of where it was run is what git passes on as its own message
-      writeStub(ssh, '#!/bin/sh\necho "failed in $(pwd)" >&2\nexit 255\n');
+      writeExecutable(ssh, '#!/bin/sh\necho "failed in $(pwd)" >&2\nexit 255\n');
       vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
 
       const thrown = await installExtension('git+ssh://git@host.invalid/acme/private.git', {
