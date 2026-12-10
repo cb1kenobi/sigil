@@ -113,7 +113,8 @@ export function extensionsCommand(options: { dir: string }): Command {
         async run(state) {
           const { format } = state;
           const [{ listMounts }, { skippedExtensions }] = await Promise.all([store(), mountPath()]);
-          const rows: Row[] = listMounts(dir).map(({ mount, problem, record }) => ({
+          const mounts = listMounts(dir);
+          const rows: Row[] = mounts.map(({ mount, problem, record }) => ({
             kind: record?.kind ?? 'unknown',
             linked: record?.linked ?? false,
             mount,
@@ -152,7 +153,16 @@ export function extensionsCommand(options: { dir: string }): Command {
           // every command that opts in: stdout belongs to the serializer once
           // one is selected
           if (format === undefined) {
-            writeOut(table(rows));
+            writeOut(
+              table(
+                rows,
+                new Map(
+                  mounts.flatMap(({ mount, record }) =>
+                    record?.source.type === 'git' ? [[mount, shortCommit(record.version)]] : []
+                  )
+                )
+              )
+            );
           }
 
           return { extensions: rows };
@@ -202,14 +212,40 @@ function where({ source }: ExtensionRecord): string {
   }
 }
 
-/** The rows as aligned columns, and what was skipped under them. */
-function table(rows: readonly Row[]): string {
+/**
+ * A git record's version as the table shows it: the commit's first 12 digits.
+ *
+ * Forty digits make a column wider than anything else in the table, and nobody
+ * reads them to the end. `--json` keeps all of them, which is
+ * where a program asks for the commit, and so does the record. A reinstall of the
+ * same commit is `<commit>.1`, and the suffix is kept: it is what tells the two
+ * directories apart. A version that is not a full commit -- a record another
+ * version wrote -- is shown as it is.
+ */
+function shortCommit(version: string): string {
+  return version.replace(/^([0-9a-f]{12})(?:[0-9a-f]{28}|[0-9a-f]{52})(?=\.\d+$|$)/, '$1');
+}
+
+/**
+ * The rows as aligned columns, and what was skipped under them.
+ *
+ * @param rows - What `list` answers.
+ * @param versions - A shorter spelling of a row's version, by mount, for the table
+ *   alone: the rows are what `--json` serializes and are not touched.
+ */
+function table(rows: readonly Row[], versions: ReadonlyMap<string, string>): string {
   if (rows.length === 0) {
     return 'No extensions are installed.\n';
   }
 
   const head = ['NAME', 'PACKAGE', 'VERSION', 'KIND', 'SOURCE'];
-  const body = rows.map((row) => [row.mount, row.package, row.version, row.kind, row.source]);
+  const body = rows.map((row) => [
+    row.mount,
+    row.package,
+    versions.get(row.mount) ?? row.version,
+    row.kind,
+    row.source,
+  ]);
   const all = [head, ...body].map((line) => line.map(escapeControls));
   const widths = head.map((_, at) => Math.max(...all.map((line) => line[at]!.length)));
   const lines = all.map((line) =>

@@ -10,12 +10,12 @@
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
-import { DOWNLOAD_MAX, readBody, timedFetch } from './download.js';
+import { DOWNLOAD_MAX, readBody, redactUrl, timedFetch } from './download.js';
 import { unreachable } from './npm.js';
 import type { ParsedSource } from './source.js';
 import { PARTIAL_PREFIX } from './store.js';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** What a fetch of a git source hands on: a tar archive, and the commit it is of. */
@@ -28,6 +28,24 @@ export interface Fetched {
 
 /** GitHub's API. */
 const GITHUB_API = 'https://api.github.com';
+
+/** The one origin a token is sent to: a redirect to anywhere else, codeload included, is followed without it. */
+const TOKEN_ORIGIN = 'https://api.github.com';
+
+/** How many redirects one GitHub request follows when it is following them itself. */
+const MAX_HOPS = 5;
+
+/** The status codes that redirect, which `fetch` follows by itself unless it is told not to. */
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/** The variables a GitHub token is read from, in the order they are tried. */
+const TOKEN_VARIABLES = ['GITHUB_TOKEN', 'GH_TOKEN'] as const;
+
+/** A token the caller has, and the name of the variable it came from -- the name is all that is ever shown. */
+interface Token {
+  readonly name: string;
+  readonly value: string;
+}
 
 /** How long GitHub has to answer, or to send the tarball. */
 const GITHUB_TIMEOUT = 120_000;
@@ -46,6 +64,41 @@ export const UNBUILT =
   ' This is a git source, installed as it is committed: nothing in it is built or run, so the repository has to commit the files the extension runs.';
 
 /**
+ * The token the caller has for GitHub, if any: `GITHUB_TOKEN`, then `GH_TOKEN`.
+ *
+ * Read when a fetch is made and not before, so a variable set after the process
+ * began is seen. An empty or blank value is no token, as for any variable that was
+ * only cleared. A value that cannot be a header is refused **by the variable's
+ * name** and never by what it holds: a token is the one string this module must
+ * not print, and what an engine says about a bad header value can quote it.
+ *
+ * @param env - Where to look. The process's own by default.
+ * @returns The token and the variable it came from, or `undefined` when there is none.
+ * @throws A `CLIError` naming a variable whose value is not a token.
+ */
+function githubToken(env: NodeJS.ProcessEnv = process.env): Token | undefined {
+  for (const name of TOKEN_VARIABLES) {
+    const value = env[name]?.trim();
+
+    if (!value) {
+      continue;
+    }
+
+    // visible ASCII and no space, which is what a GitHub token is made of and
+    // what a header value may hold without being quoted back at the caller
+    if (!/^[!-~]+$/.test(value)) {
+      throw new CLIError(
+        `${name} is set, but what it holds is not a GitHub token: it has a space, a line break or a character outside ASCII in it. Fix it or unset it.`
+      );
+    }
+
+    return { name, value };
+  }
+
+  return undefined;
+}
+
+/**
  * Fetches a GitHub repository as a tarball, with no `git`.
  *
  * Two requests, and the second is made **by the commit the first named**. The
@@ -58,22 +111,33 @@ export const UNBUILT =
  * rests on GitHub building the archive the way it does today, where this rests
  * on a documented API.)
  *
+ * **A token is sent when the caller has one** (`GITHUB_TOKEN`, then `GH_TOKEN`),
+ * which is what reads a private repository and what lifts the limit of 60 an hour.
+ * It goes in an `Authorization` header to `https://api.github.com` and to nothing
+ * else: with a token the redirects are followed here, one at a time, and the
+ * header is put on a request only when its origin is that one, so the tarball's
+ * redirect to a signed `codeload.github.com` address -- and anything a redirect
+ * could name -- gets none. It is never recorded, printed or put in an error: a
+ * message names the variable and not what it holds.
+ *
  * @param source - The repository, and a ref when one was typed.
  * @returns The tarball and the commit.
- * @throws A `CLIError` for a repository or a ref GitHub does not have, a rate
- *   limit, or a network that cannot be reached.
+ * @throws A `CLIError` for a repository or a ref GitHub does not have, a token it
+ *   refuses, a rate limit, or a network that cannot be reached.
  */
 export async function fetchGitHub(
   source: Extract<ParsedSource, { kind: 'github' }>
 ): Promise<Fetched> {
   const { owner, repo, ref } = source;
   const base = `${GITHUB_API}/repos/${owner}/${repo}`;
+  const token = githubToken();
 
   const sha = (
     await githubGet(
       `${base}/commits/${(ref ?? 'HEAD').split('/').map(encodeURIComponent).join('/')}`,
       'application/vnd.github.sha',
-      source
+      source,
+      token
     )
   )
     .toString('utf-8')
@@ -86,29 +150,65 @@ export async function fetchGitHub(
   }
 
   return {
-    bytes: await githubGet(`${base}/tarball/${sha}`, 'application/vnd.github+json', source),
+    bytes: await githubGet(`${base}/tarball/${sha}`, 'application/vnd.github+json', source, token),
     commit: sha,
   };
+}
+
+/**
+ * One GitHub request, redirects included, and the token on the ones that may carry it.
+ *
+ * With no token this is a plain `follow`. With one, each hop is asked for by
+ * itself, because what `fetch` does with a header on a redirect is the runtime's
+ * rule and a secret should not depend on it: the header is built **per address**,
+ * from that address's origin.
+ */
+async function githubRequest(
+  url: string,
+  accept: string,
+  token: Token | undefined
+): Promise<Response> {
+  let at = url;
+
+  for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    const response = await timedFetch(at, {
+      headers: {
+        accept,
+        ...(token !== undefined && new URL(at).origin === TOKEN_ORIGIN
+          ? { authorization: `Bearer ${token.value}` }
+          : {}),
+        'user-agent': 'sigil',
+        'x-github-api-version': '2022-11-28',
+      },
+      redirect: token === undefined ? 'follow' : 'manual',
+      timeout: GITHUB_TIMEOUT,
+    });
+    const location = response.headers?.get('location');
+
+    if (token === undefined || !REDIRECTS.has(response.status) || !location) {
+      return response;
+    }
+
+    void response.body?.cancel().catch(() => undefined);
+    at = new URL(location, at).href;
+  }
+
+  throw new CLIError(
+    `GitHub redirected ${escapeControls(redactUrl(url))} more than ${MAX_HOPS} times.`
+  );
 }
 
 /** One GitHub request, and what each way it can fail means for the person who typed the source. */
 async function githubGet(
   url: string,
   accept: string,
-  source: Extract<ParsedSource, { kind: 'github' }>
+  source: Extract<ParsedSource, { kind: 'github' }>,
+  token: Token | undefined
 ): Promise<Buffer> {
   let response: Response;
 
   try {
-    response = await timedFetch(url, {
-      headers: {
-        accept,
-        'user-agent': 'sigil',
-        'x-github-api-version': '2022-11-28',
-      },
-      redirect: 'follow',
-      timeout: GITHUB_TIMEOUT,
-    });
+    response = await githubRequest(url, accept, token);
   } catch (error) {
     throw unreachable(url, error);
   }
@@ -125,22 +225,35 @@ async function githubGet(
 
   const { shown, ref } = source;
   const over = `git+https://github.com/${source.owner}/${source.repo}.git${ref ? `#${ref}` : ''}`;
+  // what the caller sent, said by name: the one thing about a token that is shown
+  const sent = token ? ` with the token in ${token.name}` : '';
 
   switch (response.status) {
+    case 401:
+      throw new CLIError(
+        `GitHub did not accept the token in ${token?.name ?? 'the request'} (401): it is expired, revoked or mistyped. Fix ${token?.name ?? 'it'} or unset it, and a public repository installs without one.`
+      );
+
     case 404:
     case 422:
       throw new CLIError(
-        `GitHub has no ${ref ? `ref "${escapeControls(ref)}" in ` : ''}${escapeControls(shown.replace(/^github:/, ''))}, or it is private, which this cannot read. ${
+        `GitHub has no ${ref ? `ref "${escapeControls(ref)}" in ` : ''}${escapeControls(shown.replace(/^github:/, ''))}, or it is private${
+          token
+            ? ` and the token in ${token.name} cannot read it`
+            : ', which this cannot read without a token (set GITHUB_TOKEN)'
+        }. ${
           source.bare
             ? `A directory is written ./${escapeControls(shown.replace(/^github:/, ''))}. `
             : ''
-        }A private repository can be installed over git: ${escapeControls(over)}.`
+        }A private repository can also be installed over git: ${escapeControls(over)}.`
       );
 
     case 403:
     case 429:
       throw new CLIError(
-        `GitHub refused the request (${response.status}), most likely its limit of 60 an hour for requests with no token. Wait, or install over git, which is not limited that way: ${escapeControls(over)}.`
+        token
+          ? `GitHub refused the request${sent} (${response.status}): the token may not be allowed to read ${escapeControls(shown.replace(/^github:/, ''))}, or its rate limit is used up. Wait, or install over git: ${escapeControls(over)}.`
+          : `GitHub refused the request (${response.status}), most likely its limit of 60 an hour for requests with no token. Set GITHUB_TOKEN, wait, or install over git, which is not limited that way: ${escapeControls(over)}.`
       );
 
     default:
@@ -176,14 +289,23 @@ async function githubGet(
  * environment variable this sets for the default would otherwise outrank. A
  * configured command that is `ssh` is run with `-o BatchMode=yes` after it.
  *
+ * The archive is read **from `git`'s standard output as it is written**, with the
+ * limit on how much of it is kept: the child is stopped the moment it has written
+ * one byte more than `limit`, so a repository of any size costs `limit` bytes of
+ * memory and the time to write them, and not a file of whatever size its tree is.
+ *
  * @param source - The address, and a ref when one was typed.
  * @param root - A directory to make a scratch directory in, which is removed.
+ * @param limit - The most of the archive to accept, in bytes. {@link DOWNLOAD_MAX}
+ *   by default; a parameter so that a test need not write 128 MiB.
  * @returns The archive and the commit it is of.
- * @throws A `CLIError` when `git` is not installed, or when it fails.
+ * @throws A `CLIError` when `git` is not installed, when it fails, or when the
+ *   tree is larger than `limit`.
  */
 export async function fetchGit(
   source: Extract<ParsedSource, { kind: 'git' }>,
-  root: string
+  root: string,
+  limit: number = DOWNLOAD_MAX
 ): Promise<Fetched> {
   const git = await which('git');
 
@@ -197,7 +319,6 @@ export async function fetchGit(
 
   const scratch = mkdtempSync(join(root, PARTIAL_PREFIX));
   const repo = join(scratch, 'repo');
-  const archive = join(scratch, 'archive.tar');
   let env = gitEnvironment();
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(source.url)?.[1]?.toLowerCase() ?? 'ssh';
 
@@ -205,8 +326,8 @@ export async function fetchGit(
   // to another one
   const allow = ['-c', 'protocol.allow=never', '-c', `protocol.${scheme}.allow=always`];
 
-  const run = (args: readonly string[], cwd: string, what: string): Promise<string> =>
-    runGit(git, args, { cwd, env, source, what });
+  const run = async (args: readonly string[], cwd: string, what: string): Promise<string> =>
+    (await runGit(git, args, { cwd, env, source, what })).toString('utf-8');
 
   try {
     mkdirSync(repo);
@@ -243,27 +364,13 @@ export async function fetchGit(
 
     // under a directory of its own, as GitHub's tarball is, so a repository whose
     // only top-level entry is a directory is read the same way by both halves
-    await run(
-      [
-        '-c',
-        'core.autocrlf=false',
-        'archive',
-        '--format=tar',
-        `--prefix=${PREFIX}/`,
-        `--output=${archive}`,
-        commit,
-      ],
-      repo,
-      'archive'
+    const bytes = await runGit(
+      git,
+      ['-c', 'core.autocrlf=false', 'archive', '--format=tar', `--prefix=${PREFIX}/`, commit],
+      { cwd: repo, env, limit, source, what: 'archive' }
     );
 
-    if (statSync(archive).size > DOWNLOAD_MAX) {
-      throw new CLIError(
-        `Refusing ${escapeControls(source.shown)}: its tree is larger than ${Math.round(DOWNLOAD_MAX / (1024 * 1024))} MiB, which is more than an extension is.`
-      );
-    }
-
-    return { bytes: readFileSync(archive), commit };
+    return { bytes, commit };
   } finally {
     rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
   }
@@ -336,18 +443,27 @@ function batchSsh(command: string): string {
     : command;
 }
 
-/** Runs one `git` command, with no shell, and says what failed in a `CLIError`. */
+/**
+ * Runs one `git` command, with no shell, and says what failed in a `CLIError`.
+ *
+ * What it writes to standard output is handed back as bytes, and `limit` is how
+ * many it may be: `execFile()` counts them as they arrive and kills the child at
+ * the first one over, which is what stops `git archive` rather than noticing
+ * afterwards. `what` of `archive` is the one whose output is data, so it is the
+ * one that has a limit worth saying; everything else is a line or two.
+ */
 function runGit(
   git: string,
   args: readonly string[],
   context: {
     readonly cwd: string;
     readonly env: NodeJS.ProcessEnv;
+    readonly limit?: number;
     readonly source: Extract<ParsedSource, { kind: 'git' }>;
     readonly what: string;
   }
-): Promise<string> {
-  const { cwd, env, source, what } = context;
+): Promise<Buffer> {
+  const { cwd, env, limit = 1024 * 1024, source, what } = context;
   const question = source.url.indexOf('?');
   const query = question === -1 ? '' : source.url.slice(question);
 
@@ -367,10 +483,31 @@ function runGit(
       child = execFile(
         git,
         [...args],
-        { cwd, env, maxBuffer: 1024 * 1024, timeout: GIT_TIMEOUT, windowsHide: true },
+        {
+          cwd,
+          encoding: 'buffer',
+          env,
+          maxBuffer: limit,
+          timeout: GIT_TIMEOUT,
+          windowsHide: true,
+        },
         (error, stdout, stderr) => {
           if (!error) {
-            resolve(String(stdout));
+            resolve(stdout);
+
+            return;
+          }
+
+          // the limit is the one thing about this failure that is not git's to say
+          if (
+            what === 'archive' &&
+            (error as { code?: unknown }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+          ) {
+            reject(
+              new CLIError(
+                `Refusing ${escapeControls(source.shown)}: its tree is larger than ${Math.round(limit / (1024 * 1024))} MiB, which is more than an extension is.`
+              )
+            );
 
             return;
           }

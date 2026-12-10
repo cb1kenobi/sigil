@@ -397,6 +397,16 @@ keep it pointing at `./dist/extension.mjs` otherwise.
 itself and there is then no schema for a host to mount. Nor can an extension be
 CommonJS, since a mountable extension is an ES module. `sigil package` ignores the key.
 
+### Installing it from a git repository
+
+`extensions install github:you/my-cli` and `git+https://` install the repository **as
+committed**: nothing is built or run, so `dist/extension.mjs` and the `dist/chunks/`
+beside it have to be in it, and a repository without them is refused with a sentence
+that says so. If the extension is meant to be installed from git, commit `dist/` --
+the `.gitignore` that `sigil new` writes lists it, so take that line out and rebuild
+before each tag -- or publish it to npm and install it from there. See
+[installing extensions](./installing-extensions.md#installing-from-git).
+
 ## What a mounted schema keeps, and what it drops
 
 A schema mounted as a command is a root program's declaration being used as somebody
