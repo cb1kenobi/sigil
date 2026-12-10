@@ -2546,6 +2546,40 @@ live region, and what a line prints goes into the scrollback above them.
   no pty and a child signalled with `SIGINT` is ended, and where there is no `bun`; the claim
   that Ctrl-C is `SIGINT` on a Windows console is Node's and is not checked here.
 
+  **The pty script types only into a prompt that is reading keys, and a timeout in it is its
+  own and names where it stopped (SIG-1044).** The case failed twice on Linux CI, once on
+  Node 26 and once on Node 22, with `SyntaxError: Unexpected end of JSON input` at the
+  `JSON.parse` and a run time of 60,071 ms: `spawnSync`'s own kill, so stdout and stderr were
+  both empty and the script had said nothing. Every wait in it but one had a 20 s deadline
+  that writes to stderr, so the one that can hang silently is `await child.exited` after
+  Ctrl-D. What keeps the process there is where Ctrl-D was typed: as soon as `42` was on the
+  screen, and `repl()` gives the terminal back between lines, so the moments after the line
+  printed `42` and before the next prompt's router set raw mode are a cooked terminal. On
+  Linux a Ctrl-D the line discipline takes in canonical mode is an end-of-file mark and not
+  the byte `0x04`, which is read back as NUL once raw mode is set, so `repl()` never hears
+  it and nothing ends the session. macOS keeps the byte, which is why the case never failed
+  there. **That reading is inferred and not reproduced**: there is no Linux on the machine
+  this was written on, and a 300 ms gap put after the answer, to widen the cooked window,
+  passed the old script on macOS all the same. The CI log and the mechanism agree and
+  nothing else does.
+
+  So the script no longer guesses when to type. A prompt is `ESC [ ? 2004 h`, the bracketed
+  paste a router turns on **after** `setRawMode(true)` (`createInput()` in
+  `packages/sigil/src/input/index.ts`); the REPL writes it once per prompt and `?2004l` as
+  each line leaves. The script waits for the next one before each write, which is ordering
+  and not a time: raw mode is set before that sequence is written, so a key written after it
+  is one the REPL reads. `Interrupted` and `42` are looked for in what was drawn **between**
+  two prompts, with the escape sequences taken out, so a colour parameter of `42` is not the
+  answer. What is still a time is the 1,500 ms pause the process is alive across, which is
+  the claim -- the old defect was a process that ended a moment after the line began -- and
+  a Ctrl-C sent before the line's `SIGINT` listener exists would kill the entry with `130`,
+  which fails loudly and does not hang. Each wait is 10 s, four of them and the pause stay
+  under `interrupt.test.ts`'s 60 s, and `child.exited` has a deadline of its own, so a stuck
+  run ends with the screen it was stuck on and not with a kill; the test asserts `ran.error`
+  first for the same reason. Sabotaged: the answer delayed by 300 ms passes the new script,
+  and Ctrl-D replaced by another key fails after 10 s with `still running after Ctrl-D` and
+  the screen.
+
 - **`.save` writes what the session was given and `.load` runs it through the same path
   (SIG-812).** `.save <file>` writes every line run in this session -- as typed, types and
   all, a held line as the several rows it was, failed lines too, none that was abandoned, and no dot command -- each
