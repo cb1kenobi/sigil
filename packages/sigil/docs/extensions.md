@@ -168,8 +168,9 @@ A package that is not found is skipped like any other that cannot be mounted, wi
 directory it was looked for from in the reason.
 
 **A package that is a sigil extension is [bundled](#a-sigil-extension-with-a-literal-path-is-bundled)**
-when the schema sets `baseDir: import.meta.dirname` or an absolute `baseDir`: `sigil build`
-looks for it exactly as above, from that directory, and puts its module in the app, so a
+when the schema sets `baseDir: import.meta.dirname` or an absolute `baseDir` -- a command's module
+needs none, and is looked from the directory it is in -- `sigil build` looks for it exactly as
+above, from that directory, and puts its module in the app, so a
 packaged binary mounts it with no `node_modules` beside it. With no `baseDir` the name is
 looked for from the working directory of whoever runs the app, which the build cannot know,
 and it stays a mount made then. A package the build cannot find is a warning, and is left to

@@ -700,9 +700,13 @@ describe("a command's extensions (SIG-1033)", () => {
 
   describe('a module a load imports has no directory of its own to resolve against', () => {
     /** The app of `appWith()`, with the plan made again as if each command were a `load`. */
-    function loadedWith(source: string | ((root: string) => string)) {
+    function loadedWith(
+      source: string | ((root: string) => string),
+      beside: (root: string) => void = () => {}
+    ) {
       const { app, tree } = appWith((ext) => {
         sigilExtension(ext, 'greeter');
+        beside(join(ext, '..'));
         return { 'a.mjs': typeof source === 'string' ? source : source(join(ext, '..')) };
       });
       const loaded = tree.map((one) => ({ ...one, loaded: true }));
@@ -736,6 +740,17 @@ describe("a command's extensions (SIG-1033)", () => {
         // bundled against the directory the file is in, and said once
         expect(planExtensions(app, commands).commands).toHaveLength(1);
       }
+    });
+
+    it('should find a package name from the absolute baseDir the module sets', () => {
+      const { plan } = loadedWith(
+        (root) => `export default { baseDir: ${lit(root)}, extensions: { hi: 'greeter-1042' } };`,
+        (root) => sigilExtension(join(root, 'node_modules'), 'greeter-1042')
+      );
+
+      expect(plan.commands.map((one) => one.sites[0]?.bundled.map((entry) => entry.key))).toEqual([
+        ['hi'],
+      ]);
     });
 
     it('should resolve it against the absolute baseDir the module sets', () => {
