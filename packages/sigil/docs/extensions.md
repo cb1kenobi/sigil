@@ -104,8 +104,8 @@ absolute path for each; [Letting users install extensions](installing-extensions
 that, except a sigil extension with a literal path, which is
 [bundled](#a-sigil-extension-with-a-literal-path-is-bundled).
 
-**`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`
-without running it, as they read `commands`, and say so for each entry whose path is
+**`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`,
+and those a command module declares, without running it, as they read `commands`, and say so for each entry whose path is
 written down and starts with `./` or `../` (or is `.` or `..`), as a string or as the
 `path` of an object, unless it is bundled (below):
 
@@ -124,6 +124,14 @@ a tool that really is run beside its extensions is right to use a relative path.
 `sigil build` bundles one whose path is absolute or relative beside `baseDir:
 import.meta.dirname`. The rest, and `--bin`, mount when the app runs. A bundled extension
 shares the app's runtime when it can: see [Sharing the host's runtime](#sharing-the-hosts-runtime).
+
+A command can declare `extensions` of its own, in its module or in a command written inline in
+that module, and the build reads those too. A relative path there means the directory the
+module is in, which is what it means from source, so it is bundled with no `baseDir` to say so.
+A command written inline in the schema's `commands` has its `extensions` left out of a built app,
+and `sigil build` says so; declare `extensions` in the command's module. A module that
+`load: () => import(...)` imports has no directory: a relative path there is resolved against
+the `baseDir` it sets, and bundled when that is `import.meta.dirname` or absolute.
 
 ### A package name
 
@@ -145,12 +153,19 @@ export default {
 
 What is a path is what `extensions install` says is one, because the two read one value one
 way: a drive letter or a UNC path, anything starting with `.`, `/`, `\` or `~`, a `file:` URL,
-or a name ending in `.tgz`. **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
+or a name ending in `.tgz` (not a scoped package name, `@acme/x.tgz`). **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
 is neither**: a slash in a name that is not scoped cannot be a package name (`extensions
 install` reads it as a GitHub repository), so it is refused with a message that says to
 write `./`. A name with a version (`cli-auth@1.0.0`), a git source and an `https://` URL
 are refused too -- the version mounted is the one that is installed, and a mount
 reads what is on disk.
+
+The object form takes the same value: `{ path: '@acme/cli-auth', desc: 'Sign in' }` is a
+package name in a property called `path`, which is its older name and is kept so that one
+spelling of an entry stays one spelling. A value is read exactly as written, so a path that
+starts with `.`, `/`, `\`, `~/` or a drive letter may end in whitespace, which is part of its
+name (Windows drops a trailing space when it opens a file); any other value with whitespace
+at either end, and any value with a control character at one, is refused.
 
 The package is read like any directory: its `"sigil"` key, or its `bin`. It is found by
 looking at `node_modules` and not by `require.resolve()`, so a package whose `exports`
@@ -420,6 +435,16 @@ keep it pointing at `./dist/extension.mjs` otherwise.
 itself and there is then no schema for a host to mount. Nor can an extension be
 CommonJS, since a mountable extension is an ES module. `sigil package` ignores the key.
 
+### Installing it from a git repository
+
+`extensions install github:you/my-cli` and `git+https://` install the repository **as
+committed**: nothing is built or run, so `dist/extension.mjs` and the `dist/chunks/`
+beside it have to be in it. A repository without the entry is refused with a sentence
+that says so; a chunk left out is not looked for, and fails when it is first imported. If the extension is meant to be installed from git, commit `dist/` --
+the `.gitignore` that `sigil new` writes lists it, so take that line out and rebuild
+before each tag -- or publish it to npm and install it from there. See
+[installing extensions](./installing-extensions.md#installing-from-git).
+
 ## What a mounted schema keeps, and what it drops
 
 A schema mounted as a command is a root program's declaration being used as somebody
@@ -553,9 +578,11 @@ same process tries again -- every process starts afresh anyway -- and the app's 
 installed.
 
 The shell completion script does not import one either: it lists each mounted sigil app by
-name and description, which the declaration and the manifest already say, and offers nothing
-under it, so a broken one cannot break the script. Its name and description are still written
-into the script, so print it again after installing or removing one.
+name and description, which the declaration and the manifest already say, so a broken one cannot
+break the script. Below the name a tab runs your app, which loads the extension and answers for it
+-- its commands, options and values, at every level -- and one that cannot be loaded completes
+nothing. A node program or an executable offers nothing below its name. The name and description
+are still written into the script, so print it again after installing or removing one.
 
 ## Asking from code
 

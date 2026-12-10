@@ -660,16 +660,26 @@ export function defaultObject(
   if (!exported) {
     // `export { cmd as default }` is a default export the runtime is perfectly
     // happy with, so this is about what *this pass* can read rather than about
-    // the module being wrong -- which is why it is not the error below
+    // the module being wrong -- which is why it is not the error below.
     const indirect = parsed.program.body
-      .filter((node) => node.type === 'ExportNamedDeclaration')
-      .flatMap((node) => node.specifiers)
-      .find((spec) => spec.exported.type === 'Identifier' && spec.exported.name === 'default');
+      .flatMap((node) =>
+        node.type === 'ExportNamedDeclaration'
+          ? node.specifiers.map((spec) => ({
+              local: node.source || node.exportKind === 'type' ? undefined : spec,
+              spec,
+            }))
+          : []
+      )
+      .find(({ spec }) => spec.exported.type === 'Identifier' && spec.exported.name === 'default');
 
-    if (indirect && indirect.local.type === 'Identifier') {
-      const resolved = bindingObject(parsed, indirect.local.name, calls);
+    // only a binding of *this* module, as a value, is one this can read:
+    // `export { x as default } from './other.js'` names the other module's `x`, and
+    // `export type { x as default }` is erased. Either is still a default export to say so of
+    const local = indirect?.local;
+    if (local && local.exportKind !== 'type' && local.local.type === 'Identifier') {
+      const resolved = bindingObject(parsed, local.local.name, calls);
       if (resolved) {
-        return { binding: indirect.local.name, object: resolved };
+        return { binding: local.local.name, object: resolved };
       }
     }
 
