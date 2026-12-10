@@ -552,6 +552,21 @@ describe('linking a directory that is in the store', () => {
   });
 });
 
+describe('linking the directory the store keeps a mount in', () => {
+  it('should refuse the mount directory itself, which is swept as well as what is under it', async () => {
+    const mount = join(dir, 'itself');
+
+    mkdirSync(mount, { recursive: true });
+    writeFileSync(join(mount, 'package.json'), JSON.stringify({ bin: 'cli.js', name: 'itself' }));
+    writeFileSync(join(mount, 'cli.js'), '');
+
+    await expect(linkExtension(mount, { dir, name: 'itself' })).rejects.toThrow(
+      /is inside the directory "itself"/
+    );
+    expect(existsSync(join(mount, 'cli.js'))).toBe(true);
+  });
+});
+
 describe('a source that is neither a file nor a directory', () => {
   it.skipIf(process.platform === 'win32')('should be refused without being read', async () => {
     await expect(installExtension('/dev/null', { dir })).rejects.toThrow(

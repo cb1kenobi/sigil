@@ -810,8 +810,13 @@ run from source does not run its own entry while mounting:
 | `executable` | anything else                                                      | the file itself, with no shell              |
 
 A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
-shell reads the arguments again. A bare word such as `node` is not searched for
-on `PATH`; give a path, as `process.execPath` is.
+shell reads the arguments again. A bare word is a **package name**, looked for in
+`node_modules` and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
+installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
+directory), and a program is given as a path, as `process.execPath` is.
+A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
+path, a `file:` URL or a name ending in `.tgz`, which is the rule `extensions install` reads a source by --
+`./tools/greeter` is a path and `tools/greeter` is refused.
 
 A `sigil` extension's module default-exports a schema (or a function or promise
 of one), and what it declares -- `run`, `args`, `options`, `commands`, `desc`,
@@ -845,7 +850,8 @@ used: ...`, exit `1` -- and the [guide](docs/extensions.md#naming-one-that-is-no
 has what that covers and what it does not.
 
 A relative path is resolved **when the app runs**, against `baseDir` when the
-schema sets one and the working directory when it does not. A build bakes
+schema sets one and the working directory when it does not; a package name is looked
+for from the same directory, through `node_modules` and every one above it. A build bakes
 `commands` in and copies no extension, and `import.meta.dirname` is `dist/chunks/`
 in a built app, so a path relative to it that works from source does not work
 built: work the path out in the app, or use `installedExtensions()`.
@@ -1781,7 +1787,8 @@ it is the one place a tab runs your app.
 Regenerate it when the commands, options or `choices` change. The command
 imports every command module to read them, so generating a script runs whatever
 your modules do at import time — once, when you install completion, rather than
-on every tab.
+on every tab. A mounted sigil extension is the exception: it is listed by name and
+description and never imported.
 
 ### Values from live data
 
@@ -3029,11 +3036,11 @@ A binary made with `sigil package` never contains its extensions: they are insta
 beside it, on disk, like any other. What such a binary can mount from there depends
 on the kind of extension, and on which runtime `sigil package` put inside it.
 
-| Kind                | In a binary                                                             |
-| ------------------- | ----------------------------------------------------------------------- |
-| A native executable | Supported, on both runtimes. It is spawned like anywhere else.          |
-| A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`. |
-| A sigil app         | **Not supported yet.** Mounting one throws a `CLIError` that says so.   |
+| Kind                | In a binary                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| A native executable | Supported, on both runtimes. It is spawned like anywhere else.                        |
+| A Node.js program   | Supported, on both runtimes, if the machine has a `node` on its `PATH`.               |
+| A sigil app         | Supported, on both runtimes: bundled with a literal path, otherwise loaded from disk. |
 
 **A Node.js program is run by the `node` that `which('node')` finds, never by
 `process.execPath`.** In a packaged binary `process.execPath` is the binary itself, so
@@ -3051,21 +3058,15 @@ asynchronously with no `SIGINT` handler, is killed by the first Ctrl-C while the
 still running: spawn asynchronously and hold a `SIGINT` handler while the child runs.
 To pass a child's signal on, remove those handlers and signal yourself.
 
-**A sigil app is possible, and is not built.** What a mount needs is to load a module off
-disk, and the two runtimes differ there:
+**A sigil app the app installs or computes is loaded from disk, by `importModule`.**
 
-- **A Bun binary** loads it with `import()` or `require()` as an unpackaged app does, a
-  module with a top-level `await` included.
-- **A Node binary** cannot rely on `import()`: on Node 25.9.0, 26.12.1 and 26.13.1 it fails
-  with `ERR_UNKNOWN_BUILTIN_MODULE` for every file, although 25.5.0 allowed it. `createRequire(process.execPath)(file)`
-  (a `require` of ESM; a bare `require(path)` fails in every SEA) loads ESM, CommonJS and TypeScript from disk in every version
-  measured, along with the module's own relative imports, its `node_modules` and its own
-  dynamic `import()`. The module has to have **no top-level `await`**, which `require()`
-  refuses with `ERR_REQUIRE_ASYNC_MODULE`.
-
-So the default `importModule` would try `import()` and, in a Node single executable
-(`process.getBuiltinModule('node:sea')?.isSea()`), `require()` instead. That change is not
-made, which is why a sigil app is refused for now.
+- **A Bun binary** uses `import()` as an unpackaged app does, a top-level `await` included.
+- **A Node binary** cannot: on Node 25.9.0 and later `import()` of a file fails with
+  `ERR_UNKNOWN_BUILTIN_MODULE`. In a Node single executable the default is
+  `createRequire(process.execPath)(file)`, which loads ESM, CommonJS and TypeScript with
+  their own imports. The module has to have **no top-level `await`**
+  (`ERR_REQUIRE_ASYNC_MODULE`): an extension that has one is refused with a message naming
+  the file, and `sigil build` writes one with none.
 
 ---
 
@@ -3255,8 +3256,14 @@ C1, all of which it drops but the newline and the tab. It also marks a short lis
 of invisible format characters, which a `text` draws as nothing, so two names
 that differ only by one would look identical: the bidi controls (U+061C, U+200E,
 U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-break
-marks (U+200B, U+2060, U+FEFF) the invisible operators (U+2061 to U+2064) and the deprecated format controls
-(U+206A to U+206F).
+marks (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the deprecated
+format controls (U+206A to U+206F) and the unassigned U+2065, the soft hyphen (U+00AD), the Hangul
+fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB), U+E0001 and the
+tag characters (U+E0020 to U+E007F). The tag characters are left where they spell the England,
+Scotland or Wales flag (a black flag, three to six tag letters or digits and the cancel tag),
+so those draw as they always did. U+034F, U+115F and U+1160 are marked only
+when nothing that draws shares their grapheme cluster, so they stay inside a letter or a Hangul
+syllable. A tag character takes two code units, so it is marked with two `�`.
 The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
 variation selectors and U+180E are left alone, so an emoji or a Persian word
 passes unchanged. `keep` names characters to leave alone, such as `'\n\t'` for a
@@ -9973,6 +9980,7 @@ import {
   data,
   state,
   home,
+  isInside,
   tmp,
   configDirs,
   dataDirs,
@@ -10002,6 +10010,29 @@ for `data()` when you want the data directory.
 ```js
 baseDir(process.env.XDG_DATA_HOME) ?? expand('~/.local/share');
 ```
+
+`isInside(dir, target)` is whether `target` lies strictly under `dir`, by path
+arithmetic and not by looking at the disk. It is for a path that came from
+somebody else's data -- an archive entry, a registry path, a cache name --
+where a `..` is how a write lands outside the directory it was meant for.
+
+```js
+import { isInside } from '@ttylabs/sigil/paths';
+
+isInside('/app', '/app/dist/a.js'); // true
+isInside('/app', '/app'); // false: strictly under, never the directory itself
+isInside('/app/dist', '/app/dist-old/a.js'); // false: whole segments
+isInside('/app', '/app/..foo'); // true: a child called ..foo is a child
+isInside('/app', '/app/../other'); // false
+```
+
+It asks `relative()` rather than comparing prefixes, so it needs no trailing
+separator and compares the way `node:path` for the platform does -- `c:\app\x` is
+inside `C:\App` on Windows, and a case-insensitive macOS volume is not
+folded. A relative argument is resolved against the working
+directory, and a path on another drive is outside. A symlink is not followed: the
+guard is about what a path _says_. The third argument takes another platform's
+`node:path`, which is how both are tested on one machine.
 
 `configHome()` reads `XDG_CONFIG_HOME` and `configDirs()` reads
 `XDG_CONFIG_DIRS`, so each is named for its own variable. It was called
@@ -10471,15 +10502,18 @@ await main({
 });
 ```
 
-`installExtension(source, { dir, name?, integrity?, force? })` resolves to
+`installExtension(source, { dir, name?, integrity?, force?, registry? })` resolves to
 `{ mount, record, dir }`: what it is mounted as, what was written, and where the
 package is. A source is tried in this order: a drive letter or UNC path, then a
-path starting `.`, `/`, `\` or `~`, a `file:` URL, or a name ending in
+path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
 `https://` URL, downloaded and extracted, redirects followed; and anything else
-is an npm package name with an optional `@version`, tag or range. A bare `foo`
-is an npm name and never a relative directory -- `./foo` is how one is named.
-Plain `http://` and git sources are refused.
+is an npm package name with an optional `@version`, tag or range, which may
+begin `npm:`. A bare `foo` is an npm name and never a relative directory --
+`./foo` is how one is named. Plain `http://`, git sources and an alias
+(`name@npm:other`) are refused. An npm name is looked up in `registry` when
+given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
+`https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is

@@ -1,11 +1,12 @@
-import { isInside } from '../../src/build/discover.ts';
+import { isInside } from '../src/paths.js';
 import { posix, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
  * The one answer to "is this path under that directory", which guards the
- * bundle unwind, the runtime cache and the registry's paths, and is half of the
- * clean guard.
+ * bundle unwind, the runtime cache and the registry's paths, is half of the
+ * clean guard, and is what the extension installer asks of every path it writes
+ * and links (SIG-1008).
  *
  * Both platforms are asked on every machine, through `posix` and `win32`, and no
  * path below spells a separator: each is built by the path module it is asked

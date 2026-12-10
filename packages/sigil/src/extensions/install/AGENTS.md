@@ -38,7 +38,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
 - **A source is read in an order that is the whole rule.** `source.ts`:
   1. A drive letter or a UNC path, **before any URL is parsed** --
      `new URL('C:\\x')` is a good URL whose scheme is `c:`. Then anything
-     starting with `.`, `/`, `\` or `~`, and a `file:` URL, which goes through
+     starting with `.`, `/` or `\`, `~`, `~/` or `~\` (`~user` is refused here, before
+     the `file:` and `.tgz` rules), and a `file:` URL, which goes through
      `fileURLToPath()` and nothing else: slicing the scheme off turns
      `file:///C:/x` into `/C:/x`. A plain path and a `file://` URL are both
      accepted for everything local, because both were asked for.
@@ -46,8 +47,10 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
      is read over the same channel as the download.
   3. A name ending in `.tgz` that has no scheme -- a file.
   4. Anything with a scheme left (`git+https://`, `github:u/r`, `ssh://`) is
-     refused as a git source, which is a follow-up (SIG-996).
-  5. Otherwise an npm name, with an optional `@version`, tag or range.
+     refused as a git source, which is a follow-up (SIG-996). `npm:` is not a
+     git source and is read below (SIG-1006).
+  5. Otherwise an npm name, with an optional `@version`, tag or range. `~user`
+     is refused first (SIG-1006, below).
 
   Bare `foo` is therefore always an npm name and never a relative directory:
   `./foo` is how a directory is named, which is npm's own rule. The Windows
@@ -77,7 +80,13 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   ending in a dot or a space). The last two are refused **on every platform**:
   an extension installed on a Mac and copied to a PC is the same extension.
   `isInside()` is asked again of every path written, which is the claim about
-  where a write lands rather than about what a path can say.
+  where a write lands rather than about what a path can say. It is the one in
+  `@ttylabs/sigil/paths` that `sigil build` asks too (SIG-1008), which is
+  strict -- the directory is not inside itself, so extraction no longer adds
+  `target === into` -- and which reads `..foo` as a child where the installer's
+  own copy took it for a climb. `link()` is the one caller that wants the mount
+  directory counted as well, since it is swept as a whole, and it says so with
+  a `relative()` of its own beside the call.
 
   What it reads: the ustar name and prefix, the pax `path` and `size` for the
   entry that follows, and GNU's long-name record. A pax **global** header is
@@ -175,11 +184,11 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `packumentURL()` beside `distTagsURL()` in `updates/registry.ts`, which encodes
   a scoped name's `/` the same way. A spec is tried as empty (the `latest` tag),
   an exact version the package has, a dist-tag, then a range. `range.ts` reads
-  `^`, `~`, `x`, `*`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
+  `^`, `~`, `x`, `*`, a leading `v`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
   range, with npm's pre-release rule (only where the range wrote one on the same
   `major.minor.patch`) and the update check's `isNewer()` for ordering. Anything
-  else is "no version matches", not a guess. The registry is `registry.npmjs.org`:
-  `npm_config_registry` and scoped registries are not read in v1.
+  else is "no version matches", not a guess. Which registry is asked is
+  "Which npm registry an install asks" below.
 
 - **What a review round found, and what is deliberate in it.** An archive's
   `._*` members -- the AppleDouble files bsdtar writes beside anything with an
@@ -201,8 +210,56 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `names.ts`, which neither `tar.ts` nor `store.ts` can import from the other:
   the mounted command's static graph holds one and not the other. Not done, and
   not an oversight: `list` pads by `.length` because `width/` would put a
-  Unicode table in the mount path's graph; the recorded URL is stored as given,
-  userinfo included.
+  Unicode table in the mount path's graph. (The recorded URL used to be stored as
+  given, userinfo included; see "A URL's credentials and query" below, SIG-1004.)
+
+### A URL's credentials and query are never kept or shown (SIG-1004)
+
+An address is where a token ends up when somebody pastes one, and an install
+writes it to a record on disk and prints it in the terminal's scrollback. Two
+rules, and they differ on purpose.
+
+- **A URL with userinfo is refused.** `https://user:password@host/x.tgz` and
+  `https://token@host/x.tgz` (and the empty `https://@host/`) throw a `CLIError`
+  from `parseSource()`, before anything is fetched, recorded or printed, and the
+  message does not echo the credential. `hasCredentials()` reads the authority the
+  way a WHATWG parser finds it -- ASCII tab, LF and CR removed first, since the
+  parser does, then after any run of `/` or `\`, up to the next
+  `/`, `\`, `?` or `#` -- so `https:////user@host/` is refused and an `@` in a path
+  or a query is not. Refused rather than stripped: stripping would fetch
+  something other than what was typed, anonymously, and answer `401` about it. There is no way to give
+  a download a credential yet (registry auth and `.npmrc` are a follow-up with
+  the same question), and a signed address does it in the query.
+  A source with a control character or a space at either end is refused, as
+  `trim()` already did, and `hasCredentials()` reads past them as the parser does.
+  One **inside** an https URL is refused with a message that echoes nothing: where
+  one sits, a parser may read a different authority than the text shows. A local
+  path with one in the middle is a path and is printed as one.
+- **A query string is used and never shown.** It is sent to `fetch` as typed,
+  because that is how a signed release URL works, and everywhere the address is
+  **printed or kept** it is `?…`: the install line, `list` and its `--json`, every
+  error (`answered 403`, `Could not reach`, too large, a refused redirect --
+  including the redirect's _target_, which is where a signed address usually is),
+  and every refusal of what was typed in `parseSource()` -- a stray space included --
+  and the engine's own message, which quotes the address it was given. A fragment is `#…` and userinfo `…@`. That is
+  `redactUrl()` in `download.ts`, which is also what `timedFetch()` uses, so
+  `sigil package` gets it for the same messages.
+  What cannot be told from text and is left alone: a password holding a raw `/`
+  (`https://tok/en@host/x` is a host `tok` and a path), which a parser reads the same
+  way, and anything with a space or control character that is **not** an https
+  URL (an `http://` or a git source being refused), which is best effort. A
+  `redactUrl()` over text looks for `scheme://…@` **anywhere** in it, so a quoted or
+  pasted address is covered, and is generous about what userinfo is, where
+  `hasCredentials()` is exact: the first only prints, the second decides.
+- **The record keeps the redacted form, because nothing re-fetches it.** The
+  record's comment says an upgrade starts from `source`, but there is no upgrade
+  command: `installExtension()` takes what it is given, and `list` only prints.
+  So `source.url` is `https://host/x.tgz?…`, which is no longer a URL that can be
+  fetched. When an `upgrade` is written it has to be told the address again, or
+  keep the query in a place that is not a file in the extensions directory;
+  recording it again is the thing this decision exists to prevent. `list` redacts
+  `source.url` when it prints as well, so a record an earlier version wrote, or
+  somebody edited, does not print its token either.
 
 ### A lock per mount, held while its directory is changed (SIG-1007)
 
@@ -449,3 +506,124 @@ about; where it is, is the app's.
 - **`options: {}` on `uninstall` is not decoration.** A command declared with
   `command()` and no `options` infers its `argv` wide, so `argv.mount` is
   `unknown`; spelling the empty options out is what narrows it.
+
+### Which npm registry an install asks: the environment and an option, and nothing that authenticates (SIG-1005)
+
+`registry.ts`'s `registryFor(name, registry?, env?)` is the one place that decides,
+and `resolvePackage()` is handed the answer rather than reading anything itself.
+
+- **The order is the option, the scope, the general variable, npm's.** The
+  `registry` an install was given (`InstallOptions.registry`); then
+  `npm_config_@scope:registry` for a scoped package; then `npm_config_registry`
+  (or `NPM_CONFIG_REGISTRY`); then `https://registry.npmjs.org`. The option is
+  first and applies to **every** npm package, scoped or not, because a caller who
+  said exactly where has said where. That differs from npm, where a scoped
+  setting outranks `--registry` whatever layer it came from; an app's own code
+  being overruled by a variable in somebody's shell is the worse surprise of the
+  two. (A decision to confirm.) There is no `--registry` flag on the commands,
+  since the ticket asked for the API; the environment is how a person says it.
+- **The variable is read the way npm reads it.** The prefix is matched in either
+  case, an empty value is **unset** (which is npm's rule and this file's rule for
+  every environment variable), and the name after the prefix is lower-cased with
+  an underscore past the first character read as a dash -- so
+  `npm_config_@my_scope:registry` is the setting `@my-scope:registry`. Only the
+  variable goes through that, as in npm; the package's scope is looked up as
+  written, so that variable applies to `@my-scope/x` and **not** to `@my_scope/x`
+  (which cannot be set from the environment at all, which is npm's limit too).
+  A scope is never a prefix of another (`@acme` and `@acme-corp`). When `npm_config_registry` and
+  `NPM_CONFIG_REGISTRY` are both set the lower-case one wins, which is the one
+  npm itself writes. (npm's own reader keeps whichever `Object.entries` yields
+  last; a rule that does not depend on insertion order was preferred, and both
+  spellings being set is a mistake either way.) What launches the app decides what it has, and
+  it was measured rather than assumed: `npm run` (npm 11) exports the general
+  `registry` from a `.npmrc` as `npm_config_registry` but **never a scoped one**
+  (`@npmcli/config` drops any key that starts with `@`), and `pnpm run` (pnpm 12)
+  exports no registry at all. So the scoped variable is one somebody sets on
+  purpose. `@` and `:` are not legal in a POSIX shell variable name, so it is
+  written `env 'npm_config_@acme:registry=https://...' mycli ...` there (a plain
+  `VAR=x cmd` and `export` both fail), or set by the parent process that spawns
+  the app; the `registry` option is the way that needs no shell. That is a real
+  limit and the reason `--registry` is the first follow-up.
+- **A value is https, with no credentials, no query and no fragment, and is
+  never printed.** `http://` is refused for the reason `parseSource()` gives an
+  `http://` URL: the registry says what a tarball hashes to, so one read in the
+  clear verifies nothing. Userinfo is refused by SIG-1004's rule -- credentials
+  do not belong in a URL -- and the message names **where the value came from**
+  (`npm_config_registry`, `the registry option`) and never what it was, because
+  what is wrong with it may be a password and an error is printed, logged and
+  pasted. A path is kept (`https://host/artifactory/api/npm/npm`) and trailing
+  slashes are dropped, since `pnpm` exports the default with one. A bad value is
+  refused when an npm package is installed and **not** for a path or a URL, which
+  no registry is asked about, so a stale variable cannot break `install ./x`.
+- **A scope's variable for another scope is not this install's to read.** Only
+  the setting that applies is looked at, so a broken `npm_config_@other:registry`
+  does not refuse an install of `@acme/x`.
+- **`.npmrc` files and auth tokens are not read. Not done, and not an oversight.**
+  A token is a credential, and where one ends up -- the request header, the
+  record, a message, a redirect to another host -- is the question SIG-1004 asks
+  of a URL; it wants an answer of its own rather than one made up here. So a
+  registry that answers `401` or `403` is told, in the message, that credentials
+  are not read and that a downloaded file can be installed instead, which is
+  the thing that works. Follow-ups: a `--registry` flag on the commands, `.npmrc` (user, project and global, and the
+  `${VAR}` expansion in it), `//host/:_authToken`, and whether the record should
+  remember the registry an upgrade has to go back to -- it does not today: a
+  record keeps the spec and the integrity, and an install reads the environment
+  afresh.
+- **The tarball URL is whatever the packument says.** npm's own
+  `replace-registry-host` rewrites a `registry.npmjs.org` tarball URL to the
+  configured registry's host, for a mirror that returns the upstream addresses
+  unchanged; that is not done, so such a mirror's tarballs are fetched from npm
+  directly. The integrity is the registry's either way. A follow-up.
+- **An accepted registry is printed.** The refused value is never echoed, but an
+  accepted one is named in the messages that need it (a 404, a 401, "could not
+  reach"). Userinfo is refused, so what is left to leak is a token written into
+  the **path**, which is uncommon and which the same rule cannot catch.
+- **`new URL()`'s normalisation is accepted.** `https:host.test`, `https://0x7f.1`
+  and `..` segments are read as the URL parser reads them; https and a host are
+  enforced on the parsed result, which is the claim that matters.
+- **Tests start from no `npm_config_*` at all** (`withoutNpmConfig()` in the
+  helpers): a variable set in a shell, or exported by `npm`, would otherwise be
+  asked by a test that asserts the address of the default registry. The message for a registry that is not npm
+  names it (`The registry https://acme.test/npm has no package called x.`); the
+  default's wording is unchanged.
+
+### What a spec may say, and the four forms that were read wrongly (SIG-1006)
+
+`range.ts` is a written-down subset of semver and `source.ts` decides what is a
+package at all. The SIG-993 review found four inputs they got wrong, and each is
+now either read as npm reads it or refused with a message that says why.
+
+- **`>*` and `<*` match nothing, and `>=*`, `<=*`, `^*`, `~*` match everything.**
+  `>*` was an empty comparator list, which is "anything", so a bound that says
+  "past every version" installed the newest one. npm reads both as `<0.0.0-0`;
+  here they are `<0.0.0-0`, the lowest version there is, which no listed version
+  satisfies -- not `<0.0.0`, which a `0.0.0-alpha` meets once another term of
+  the same set writes a pre-release on `0.0.0`. The
+  install then says "No version ... matches", which is the answer.
+- **A `v` prefix is read, as npm reads it, and the comment saying otherwise was the
+  bug.** `v1.2.3` is `1.2.3`, and so are `=v1.2.3`, `^v1.2.3` and `>=v1.2`:
+  `PARTIAL` always accepted the `v` and `maxSatisfying()` always honoured it.
+  Refusing it would have made it stricter than npm for no gain, and a tag called
+  `v2` is still a tag, since a tag is tried before a range. `isExactVersion()`
+  stays strict (`v1.2.3` is not a version a registry lists), so it goes through
+  the range path and picks the same `1.2.3`.
+- **`~user` is refused, with a message, rather than read as a package.** `~` and
+  `~/x` are the home directory and `~user` is a shell's way to somebody else's,
+  which `expand()` does not look up (see "Paths" in the root file). It was
+  falling through to the npm name pattern, which allows a `~`, and would have
+  asked the registry for a package called `~user`. The check is before the
+  `file:` and `.tgz` rules, so `~user/ext.tgz` is refused too and is not a
+  relative path with a tilde in it. A directory with that name is written `./~user`, and
+  the message says to write `./` before it (it names `./~name`, not the typed text). A package genuinely called `~something` cannot be installed
+  by name, `npm:` or not (the prefix is taken off first and the check is on what
+  is left); none is known and the alternative is a typo that installs the wrong
+  thing.
+- **`npm:foo@1` is `foo@1`; `alias@npm:foo@1` is refused.** The prefix was caught by
+  the scheme rule and reported as an unsupported git source. A leading `npm:` is
+  now taken off, which is what npm does for an argument with no alias, and the
+  record's `spec` holds the text **without** it (`foo@1`), so `list` shows what
+  was resolved. A spec with a `:` in it -- an alias, `name@github:u/r` -- is refused
+  where it is parsed: a version, a tag and a range have no colon, so it was a
+  guaranteed "No version matches" after a network round trip. An alias is not
+  supported because the mount is the package's own name; `--name` is the way to
+  another, and the message says so.

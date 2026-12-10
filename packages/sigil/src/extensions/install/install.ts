@@ -8,7 +8,7 @@
  */
 
 import { unscoped } from '../../parser/command/routes.js';
-import { expand } from '../../paths.js';
+import { expand, isInside } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord, ExtensionSource } from '../record.js';
@@ -19,13 +19,15 @@ import {
   matches,
   parseIntegrity,
   readBody,
+  redactUrl,
   timedFetch,
   type Integrity,
 } from './download.js';
-import { extractTo, isInside } from './extract.js';
+import { extractTo } from './extract.js';
 import { withMountLock } from './lock.js';
 import { resolvePackage, unreachable } from './npm.js';
 import { kindOf, readManifest, type Manifest } from './package.js';
+import { registryFor } from './registry.js';
 import { parseSource } from './source.js';
 import {
   assertMount,
@@ -52,7 +54,7 @@ import {
   statSync,
   type Stats,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 /** How long a tarball has to arrive. Long, because the alternative to waiting is failing an install that was going to work. */
 const DOWNLOAD_TIMEOUT = 120_000;
@@ -119,12 +121,17 @@ export async function installExtension(
 
     return fromTarball(
       bytes,
-      { type: 'url', url: parsed.url },
+      // recorded as it is printed: what fetched it is not kept
+      { type: 'url', url: redactUrl(parsed.url) },
       { given, options: { ...options, dir } }
     );
   }
 
-  const resolved = await resolvePackage(parsed.name, parsed.spec);
+  const resolved = await resolvePackage(
+    parsed.name,
+    parsed.spec,
+    registryFor(parsed.name, options.registry)
+  );
 
   // a caller who passed an integrity and gets a package the registry says is
   // something else has been told something worth stopping for
@@ -259,10 +266,10 @@ async function download(url: string): Promise<Buffer> {
     const response = await timedFetch(url, { redirect: 'follow', timeout: DOWNLOAD_TIMEOUT });
 
     if (!response.ok) {
-      throw new CLIError(`${escapeControls(url)} answered ${response.status}.`);
+      throw new CLIError(`${escapeControls(redactUrl(url))} answered ${response.status}.`);
     }
 
-    return await readBody(response, DOWNLOAD_MAX, url);
+    return await readBody(response, DOWNLOAD_MAX, redactUrl(url));
   } catch (error) {
     throw unreachable(url, error);
   }
@@ -518,7 +525,9 @@ async function link(
 
   // an install's own directory is swept and replaced, and a link is never to
   // be touched: a directory inside the mount it would be linked as is both
-  if (isInside(mountDir(options.dir, mount), path)) {
+  const stored = mountDir(options.dir, mount);
+
+  if (relative(resolve(stored), resolve(path)) === '' || isInside(stored, path)) {
     throw new CLIError(
       `${escapeControls(path)} is inside the directory "${escapeControls(mount)}" is stored in, which is cleaned out when an extension is installed or removed. Link a directory somewhere else.`
     );
