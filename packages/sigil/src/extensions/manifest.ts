@@ -406,7 +406,11 @@ function findPackage(name: string, from: string): { found?: string; why?: string
  * place would mount a different package and say nothing.
  */
 function packageIn(modules: string, name: string): string | undefined {
-  const candidate = join(modules, ...name.split('/'));
+  return directoryAt(join(modules, ...name.split('/')), name);
+}
+
+/** `candidate` as a real path if it is a directory, by the rule of {@link packageIn}. */
+function directoryAt(candidate: string, name: string): string | undefined {
   try {
     if (statSync(candidate).isDirectory()) {
       return realpathSync(candidate);
@@ -440,23 +444,30 @@ function findThroughPnp(name: string, from: string): { found?: string; why?: str
     return {};
   }
 
+  let api: {
+    resolveToUnqualified(request: string, issuer: string | null): string | null;
+  };
   try {
-    const api = createRequire(join(from, 'noop.js'))('pnpapi') as {
-      resolveToUnqualified(request: string, issuer: string | null): string | null;
-    };
-    // an issuer that is a directory ends in a separator, or Yarn reads its last segment as a file
-    const location = api.resolveToUnqualified(name, `${from}${sep}`);
-    if (typeof location !== 'string') {
-      return {};
-    }
-    const dir = resolve(location);
-    if (statSync(dir).isDirectory()) {
-      return { found: realDirectory(dir) };
-    }
-  } catch (cause) {
-    return { why: escapeControls(errorMessage(cause)) };
+    api = createRequire(join(from, 'noop.js'))('pnpapi');
+  } catch {
+    // Yarn's runtime answers for a directory its `.pnp.cjs` covers and not for any other, so
+    // this is a base directory outside the project: nothing was asked, and nothing was refused
+    return {};
   }
-  return {};
+
+  let location;
+  try {
+    // an issuer that is a directory ends in a separator, or Yarn reads its last segment as a file
+    location = api.resolveToUnqualified(name, `${from}${sep}`);
+  } catch (cause) {
+    // its message runs on for paragraphs naming the issuer and the fix, and the first is the reason
+    const [reason = ''] = errorMessage(cause).split(/\r?\n/u);
+    return { why: escapeControls(reason) };
+  }
+
+  // what Yarn names is read by the rule the walk follows, so an entry that is there and cannot
+  // be read stops the lookup, and a file (Yarn answers a main file outside the tree) is not one
+  return typeof location === 'string' ? { found: directoryAt(resolve(location), name) } : {};
 }
 
 function inspect(path: string, shown: string): ExtensionProgram {

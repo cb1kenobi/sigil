@@ -371,20 +371,22 @@ describe("a package name under Yarn Plug'n'Play", () => {
   it('should not be asked of Yarn when Yarn is not what is running', () => {
     const { asked, dir } = pnpApp('pnp-absent', 'return STORE;');
 
-    expect(() => inspectExtension('cli-auth', dir)).toThrow(ExtensionError);
+    expect(refusal('cli-auth', dir).message).not.toContain("Yarn Plug'n'Play");
     expect(recorded(asked)).toStrictEqual([]);
   });
 
   it('should say what Yarn said when it refuses the name', () => {
     const { dir } = pnpApp(
       'pnp-refused',
-      "throw new Error('cli-auth tried to access nothing, but it is not declared');"
+      "throw new Error('cli-auth tried to access nothing\\n\\nRequired by: ' + issuer);"
     );
 
     const err = withPnp(() => refusal('cli-auth', dir));
 
     expect(err).toBeInstanceOf(ExtensionError);
-    expect(err.message).toContain("Yarn Plug'n'Play: cli-auth tried to access nothing");
+    // the first paragraph is the reason, and the rest names the issuer
+    expect(err.message).toContain("(Yarn Plug'n'Play: cli-auth tried to access nothing)");
+    expect(err.message).not.toContain('Required by');
   });
 
   it('should fall back to node_modules when Yarn does not cover the directory', () => {
@@ -402,6 +404,52 @@ describe("a package name under Yarn Plug'n'Play", () => {
       path: realpathSync(holder),
     });
   });
+
+  it('should go on to node_modules when Yarn refuses a name that the walk can find', () => {
+    const { dir } = pnpApp('pnp-throws', "throw new Error('not declared');");
+    const holder = join(dir, 'node_modules', 'cli-auth');
+    mkdirSync(holder, { recursive: true });
+    writeFileSync(join(holder, 'bin.mjs'), '');
+    writeFileSync(
+      join(holder, 'package.json'),
+      JSON.stringify({ bin: './bin.mjs', name: 'cli-auth' })
+    );
+
+    expect(withPnp(() => inspectExtension('cli-auth', dir)).path).toBe(realpathSync(holder));
+  });
+
+  it('should say nothing of Yarn when its module cannot be loaded for the base directory', () => {
+    const dir = tree('pnp-outside', { 'node_modules/.keep': '' });
+
+    const err = withPnp(() => refusal('cli-auth', dir));
+
+    expect(err.message).toContain('is not in any node_modules from');
+    expect(err.message).not.toContain("Yarn Plug'n'Play");
+  });
+
+  it('should not take a file for a package, as Yarn answers outside the tree it covers', () => {
+    const { dir } = pnpApp('pnp-file', "return require('node:path').join(__dirname, 'index.js');");
+
+    expect(withPnp(() => refusal('cli-auth', dir)).message).toContain(
+      'is not in any node_modules from'
+    );
+  });
+
+  // a link that points at itself needs a privilege on Windows that a junction does not give
+  it.skipIf(process.platform === 'win32')(
+    'should stop at what Yarn names when it cannot be read, as the walk does',
+    () => {
+      const holder = tree('pnp-loop', { '.keep': '' });
+      const loop = join(holder, 'cli-auth');
+      symlinkSync(loop, loop);
+      const { dir } = pnpApp('pnp-unreadable', `return ${JSON.stringify(loop)};`);
+
+      const err = withPnp(() => refusal('cli-auth', dir));
+
+      expect(err).toBeInstanceOf(ExtensionError);
+      expect(err.message).toContain('which cannot be read');
+    }
+  );
 
   it('should leave a path a path, which Yarn is never asked about', () => {
     const { asked, dir, store } = pnpApp('pnp-path', 'return STORE;');

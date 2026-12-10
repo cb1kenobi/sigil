@@ -163,8 +163,9 @@ Under Yarn Plug'n'Play there is no `node_modules`, and Yarn is asked where the p
 the `pnpapi` module its runtime provides: Yarn answers only for a package the app declares as
 a dependency, as it does for `require()`, and says so in the reason when it refuses one. A
 name Yarn does not answer is still looked for in `node_modules` and `NODE_PATH`. `NODE_PATH`
-is read as `require()` reads it, after the walk, and the `.node_modules` and `.node_libraries`
+is read as `require()` reads it (at the call and not once at startup), after the walk, and the `.node_modules` and `.node_libraries`
 directories of the home directory that `require()` also reads are not.
+A node or executable extension is started as a child, and a child gets Yarn's hook from `NODE_OPTIONS`, which `yarn node` sets and `node -r ./.pnp.cjs` does not.
 
 ### A dependency's directory, from `import.meta.resolve()`
 

@@ -245,15 +245,23 @@ could not name a dependency as an extension. `findPackage()` in `manifest.ts` no
   patched `fs`'s to answer, which Yarn installs when its runtime is loaded.
 - **Yarn's refusal is a "not found" that says what Yarn said, and is not final.** Yarn throws
   for a name the app does not declare, which is how PnP stops a package reaching one it did
-  not ask for, and that message is exactly what the person needs: it is kept in the
-  "is not in any node_modules" error as `(Yarn Plug'n'Play: ...)`, escaped. It does not stop the
+  not ask for, and that message is what the person needs: its **first line** (the rest names the
+  issuer and the fix, over several paragraphs) is kept in the "is not in any node_modules"
+  error as `(Yarn Plug'n'Play: ...)`, escaped. Only a throw from `resolveToUnqualified()` is
+  Yarn's word: `pnpapi` itself failing to load is a base directory its `.pnp.cjs` does not
+  cover, measured under Yarn 4, and says nothing; and what Yarn _names_ is read by the walk's
+  rule (`directoryAt()`), so an unreadable entry is an error and a file -- Yarn answers a main
+  file for an issuer outside its tree -- is not a package. It does not stop the
   walk: a project whose `.pnp.cjs` does not cover `baseDir`, or a PnP run that also has a
   `node_modules`, loses nothing it had, which is the one place this is looser than
   `require()` -- chosen over refusing a package that is plainly there.
 - **`NODE_PATH` is split on the platform's `delimiter` and read at the call.** An empty entry
   is skipped, a relative one is the working directory's (`resolve()`), and it comes after every
   `node_modules`. `$HOME/.node_modules`, `$HOME/.node_libraries` and `$PREFIX/lib/node`, the
-  other three places `require()` reads, are deprecated and not read. Only the package's
+  other three places `require()` reads, are deprecated and not read. Read at the call and not
+  once at startup, as Node does, so a test or an app can set it. pnpm's bin shims export a
+  `NODE_PATH` of the store's `node_modules`, so a sigil CLI started through one can find a
+  hoisted package that `node dist/main.mjs` does not: that is `require()`'s answer too. Only the package's
   _directory_ comes from `NODE_PATH`: the ES module loader does not read it, so an
   extension's own imports are still looked for from its real path, as before.
 - **Tested without Yarn.** A `pnpapi` package is written under the base directory's
