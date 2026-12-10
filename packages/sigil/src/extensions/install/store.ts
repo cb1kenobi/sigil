@@ -385,21 +385,38 @@ export function makeScratch(dir: string): string {
  * its message and `as` put in its place: the directory is an implementation detail, and a refusal
  * about what was in it is not the place to name it.
  *
- * @param error - What was thrown. Only a `CLIError` is changed.
+ * @param error - What was thrown. Only an `Error` is changed, its message in place.
  * @param scratch - The directory from {@link makeScratch}, or one inside it.
  * @param as - What to call it.
  * @returns The same error.
  */
 export function hideScratch(error: unknown, scratch: string, as: string): unknown {
-  if (error instanceof CLIError) {
-    // the real path is what a package manager prints (a store reached through a link, /var on
-    // a Mac), and it is asked first because the made one can be the end of it
-    for (const name of new Set([realpathOrSelf(scratch), scratch])) {
-      error.message = error.message.split(escapeControls(name)).join(as);
-    }
+  // a Node system error is a report too (SIG-1073): the one a rename or a read raises quotes the path
+  if (error instanceof Error) {
+    error.message = withoutScratch(error.message, scratch, as);
   }
 
   return error;
+}
+
+/** `text` with every spelling of `scratch` in it put as `as`: the one rule {@link hideScratch} and `extractTo()` share. */
+export function withoutScratch(text: string, scratch: string, as: string): string {
+  // the real path is what a package manager prints (a store reached through a link, /var on
+  // a Mac), and it is asked first because the made one can be the end of it. Git for Windows
+  // prints a path with forward slashes, so that spelling is asked as well
+  const real = realpathOrSelf(scratch);
+  const spellings = [real, scratch].flatMap((name) => [
+    name,
+    escapeControls(name),
+    name.replaceAll('\\', '/'),
+  ]);
+  let hidden = text;
+
+  for (const name of new Set(spellings)) {
+    hidden = hidden.split(name).join(as);
+  }
+
+  return hidden;
 }
 
 /** A path with its links resolved, or as it was when it cannot be. */

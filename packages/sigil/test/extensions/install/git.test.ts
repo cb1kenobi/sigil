@@ -616,7 +616,9 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
         dir,
       }).catch((error: unknown) => error);
 
-      expect((thrown as Error).message).toMatch(/git fetch failed .*failed in the repository/);
+      expect((thrown as Error).message).toMatch(
+        /git fetch failed .*failed in the repository(?!\/)/
+      );
       expect((thrown as Error).message).not.toContain('.partial');
     });
 

@@ -389,6 +389,22 @@ describe('extensions upgrade --dry-run, a file record and a URL record', () => {
   });
 
   it.skipIf(!CAN_DENY)(
+    'should say a mount it cannot move the package into is that mount, and leave what is installed',
+    async () => {
+      await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.1.0'));
+
+      const denied = await withoutWriting(join(dir, 'ext'), () => run('upgrade', 'ext'));
+
+      expect(denied.err).toContain(
+        `Could not upgrade ext: Cannot write to ${join(dir, 'ext')} (EACCES)`
+      );
+      expect(denied.err).not.toMatch(/\.partial|rename/);
+      expect(denied.code).toBe(1);
+      expect(readRecords(dir)['ext']!['version']).toBe('1.0.0');
+    }
+  );
+
+  it.skipIf(!CAN_DENY)(
     'should say what to do about a store it cannot write to, and not name the scratch directory',
     async () => {
       await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.1.0'));

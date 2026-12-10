@@ -1059,16 +1059,20 @@ asserted by reading the record and the mount's directory back.
     makes a scratch directory -- an install, an upgrade, a dry run and `fetchedGit()` -- turns what
     `mkdir` and `mkdtemp` throw into a `CLIError` naming the extensions directory and the code
     (`EACCES`), and saying to make it writable. It was Node's `EACCES: permission denied, mkdtemp
-    '<dir>/.partial-...'`, which names a directory nobody asked for and is a crash by this
-    package's own rule. An npm or GitHub dry run still needs no writable directory. Tested for a
+    '<dir>/.partial-...'`, which names a directory nobody asked for and says nothing of what to do. An npm or GitHub dry run still needs no writable directory. Tested for a
     file dry run and a git one with a directory made `0o555` (skipped on Windows, which has no such
     bit, and as root, which ignores it), and portably for an install by a directory whose parent is a
     file.
   - **No error names `.partial-`.** `extractTo()` takes its `into` out of the fs message it quotes
     (`the package`, as `inArchive()` does for the reads that follow), and `fetchedGit()` takes its
-    scratch directory out of what git printed (`the repository`), since a transport or a hook can say
-    where it ran. Both through `hideScratch()`, with the real path and the made one. `git.test.ts`
-    holds the second with an `ssh` that prints its working directory.
+    scratch directory and its repository out of what git printed or Node threw (`the repository`),
+    since a transport or a hook can say where it ran. Both through `withoutScratch()`, with the
+    real path, the made one and the forward-slashed spelling git for Windows prints, and
+    `hideScratch()` rewrites any `Error`'s message and not only a `CLIError`'s, since the raw
+    ones from `statSync(tar)` and `mkdirSync(repo)` quote the path. A `rename` that cannot move the
+    finished package into its mount is a `CLIError` naming the mount, where an unwritable mount used
+    to fail as Node's own `EACCES ... rename '.partial-...'`. `git.test.ts` holds the git half with
+    an `ssh` that prints its working directory.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better

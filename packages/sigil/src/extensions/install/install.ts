@@ -634,7 +634,14 @@ async function fromTarball(
       const mountPath = mountDir(dir, mount);
       const path = freeName(mountPath, version);
 
-      moveInto(staging, join(mountPath, path));
+      try {
+        moveInto(staging, join(mountPath, path));
+      } catch (error) {
+        throw new CLIError(
+          `Cannot write to ${escapeControls(mountPath)} (${escapeControls(String((error as { code?: unknown }).code ?? (error as Error).message))}), where "${escapeControls(mount)}" is kept. Make it writable, or run this as a user who can write there. What is installed is as it was.`,
+          { cause: error }
+        );
+      }
 
       const committed: ExtensionRecord = { ...record, path };
 

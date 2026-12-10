@@ -334,7 +334,7 @@ async function fetchedGit(
     return { bytes: readFileSync(tar), commit };
   } catch (error) {
     // what git prints can quote the repository it was run in, which is the scratch one
-    throw hideScratch(error, scratch, 'the repository');
+    throw hideScratch(hideScratch(error, repo, 'the repository'), scratch, 'the repository');
   } finally {
     rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
   }
