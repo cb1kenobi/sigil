@@ -8867,8 +8867,11 @@ measurements are in
 
 ### A stub a test runs is written by a child process
 
-SIG-482. `test/executable.ts` has `writeExecutable()`, and every executable a
-test in this package writes for something to run -- a fake `bun`, a fake
+SIG-482. `writeExecutable()` is in `packages/sigil/test/executable.ts` -- it moved
+there from this package's `test/` in SIG-1046, so that `@ttylabs/sigil`'s own tests
+can use it and there is one definition; this package imports it by relative path,
+as it does `bun-pty.ts`, and names it in `turbo.json`'s `build.inputs` -- and every
+executable a test in this package writes for something to run -- a fake `bun`, a fake
 `node`, a package manager on a stub `PATH` -- is written with it. Seen once as
 `spawnSync /tmp/sigil-target-.../bun-1fe089fb... ETXTBSY` from
 `runtimes-target.test.ts`, on one of nine CI jobs.
@@ -8902,8 +8905,9 @@ test in this package writes for something to run -- a fake `bun`, a fake
 - **Only a file something runs needs it.** `which.test.ts` and
   `editor.test.ts` in `@ttylabs/sigil` write executables that are only
   looked up and never run, and the fake editor runs through `node`. That is why
-  the helper is this package's and not a published one: nothing outside it
-  needs it.
+  the helper is a test's and not a published one: nothing outside the tests
+  needs it. (It was this package's until SIG-1046, when `@ttylabs/sigil`'s installer
+  tests needed it and had a copy.)
 - **There is no regression test of the race itself, because it cannot be
   provoked on demand.** A temporary probe on CI's three Linux jobs wrote 32 MB
   stubs, a size that holds the write open long enough to be hit, and spawned
