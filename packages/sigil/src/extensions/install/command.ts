@@ -7,7 +7,7 @@ import { writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord } from '../record.js';
-import { redactUrl } from './download.js';
+import { redactGitUrl, redactUrl } from './download.js';
 import type { InstalledExtension } from './types.js';
 
 /** What `list` answers for each extension, and what `--json` says. */
@@ -52,7 +52,7 @@ export function extensionsCommand(options: { dir: string }): Command {
       install: command({
         args: [
           {
-            desc: 'An npm package, an https URL, a .tgz file, or a directory (./ or an absolute path)',
+            desc: 'An npm package, an https URL, a git repository (github:user/repo, git+https://), a .tgz file, or a directory (./ or an absolute path)',
             name: '<source>',
           },
         ],
@@ -80,6 +80,10 @@ export function extensionsCommand(options: { dir: string }): Command {
             process.stderr.write(
               'warning: nothing verified this download. Pass --integrity sha512-<base64> to check it against a digest you trust.\n'
             );
+          }
+
+          for (const warning of installed.warnings ?? []) {
+            process.stderr.write(`warning: ${warning}\n`);
           }
 
           writeOut(`${announce(installed)}\n`);
@@ -188,6 +192,9 @@ function where({ source }: ExtensionRecord): string {
       // redacted again here: a record is a file somebody may have written, or
       // an older installer did, with a token in it
       return `${redactUrl(source.url)}${source.integrity ? '' : ' (unverified)'}`;
+    case 'git':
+      // redacted again, for the reason a URL is, and the ref is shown as it was typed
+      return `${redactGitUrl(source.url)}${typeof source.ref === 'string' ? `#${source.ref}` : ''}`;
     case 'file':
       return source.path;
     case 'link':

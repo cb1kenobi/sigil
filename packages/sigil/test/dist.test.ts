@@ -554,7 +554,15 @@ describe('what importing the package costs', () => {
     // costs: the 355 B `diagnostic` module the root entry now reaches, and a code
     // beside each `throw`. The titles are not in it, since the table is imported
     // as a type only.
-    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(30 * 1024);
+    //
+    // 31,000 B over twenty-three modules as of SIG-1009, from 30,689 (measured with
+    // `staticGraph()` on both sides), which raised the ceiling to 32 KiB: the
+    // extension mount was already 31 B under 30 KiB when it arrived. The 311 B is what
+    // handing a mounted extension the host's locale costs the entry -- the question
+    // `loadCatalog()` and `setLocale()` keep, the context the mount builds, and the
+    // call an extension's own function makes -- all of it in `i18n.mjs`, which the
+    // entry already reaches, so no module was added.
+    expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(32 * 1024);
   });
 
   it('should not drag grapheme segmentation in to suggest a command', () => {

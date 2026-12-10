@@ -10,7 +10,7 @@ import { normalizeDeclaration, readExtension } from '../../src/extensions/manife
 import { isCLIError } from '../../src/util/cli-error.js';
 import { sigilPackage, tree } from './fixtures.js';
 import { symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /** What reading an entry says it is, or what it was refused with. */
@@ -295,7 +295,7 @@ describe('what an extension is, from what is on disk', () => {
       const dir = sigilPackage('relative');
       const parent = join(dir, '..');
 
-      expect(inspectExtension(dir.slice(parent.length + 1), parent).path).toBe(dir);
+      expect(inspectExtension(`./${basename(dir)}`, parent).path).toBe(dir);
     });
 
     it('should refuse what is not a path or an object with one, as a mistake in the app', () => {

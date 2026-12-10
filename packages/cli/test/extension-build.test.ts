@@ -375,7 +375,15 @@ describe('the generated modules', () => {
     expect(source).not.toContain('main(');
     expect(source).not.toMatch(/^#!/);
     expect(source).toContain('function compose(schema)');
-    expect(source).toContain('export default async () => compose(await');
+    // called with what the host knows, so that this copy of the runtime can load a catalog
+    expect(source).toContain('export default async (context) => {');
+    expect(source).toContain('await loadMountedCatalog(context, schema.locales);');
+  });
+
+  it('should leave the executable no way to load a catalog but its own main()', () => {
+    const source = generateBin({ ...options, extension: './extension.mjs' });
+
+    expect(source).not.toContain('loadMountedCatalog');
   });
 
   it('should have the executable import the extension and keep the pre-main routing', () => {

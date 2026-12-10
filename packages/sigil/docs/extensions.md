@@ -115,8 +115,8 @@ src/index.ts:12:5: warning: the "shout" extension is the relative path "./extens
 
 A path the app computes is never reported -- `resolve(...)`, a variable, a template with a
 substitution -- since writing one is saying you meant it. Neither is a bare word such as
-`extensions/shout.mjs`, which a loader may read as a package name. It is resolved relative to
-`baseDir` today and fails built in the same way, so make it absolute. It is a warning and not an error:
+`extensions/shout.mjs`, which is not a path and not a package name, and is refused when the
+app runs (see [A package name](#a-package-name)). It is a warning and not an error:
 a tool that really is run beside its extensions is right to use a relative path.
 
 ### A sigil extension with a literal path is bundled
@@ -125,11 +125,45 @@ a tool that really is run beside its extensions is right to use a relative path.
 import.meta.dirname`. The rest, and `--bin`, mount when the app runs. A bundled extension
 shares the app's runtime when it can: see [Sharing the host's runtime](#sharing-the-hosts-runtime).
 
-### An extension that ships as a dependency
+### A package name
 
-An extension can be one of the app's own npm dependencies, and then its path is neither
-the app's nor the working directory's: it is wherever the package manager put it. Ask
-node, which is what resolved the import in the first place:
+A value that is not a path is a **package name**, and is looked for in `node_modules`:
+in the one beside `baseDir` (the working directory when there is none) and in every
+directory above it, the way `require()` looks. An app that ships an extension as a
+dependency names it and needs no path, and the name means the same from source and built,
+since `dist/chunks/` is inside the app that has the dependency:
+
+```ts
+export default {
+  name: 'my-cli',
+  baseDir: import.meta.dirname,
+  extensions: {
+    auth: '@acme/cli-auth',
+  },
+};
+```
+
+What is a path is what `extensions install` says is one, because the two read one value one
+way: a drive letter or a UNC path, anything starting with `.`, `/`, `\` or `~`, a `file:` URL,
+or a name ending in `.tgz`. **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
+is neither**: a slash in a name that is not scoped cannot be a package name (`extensions
+install` reads it as a GitHub repository), so it is refused with a message that says to
+write `./`. A name with a version (`cli-auth@1.0.0`), a git source and an `https://` URL
+are refused too -- the version mounted is the one that is installed, and a mount
+reads what is on disk.
+
+The package is read like any directory: its `"sigil"` key, or its `bin`. It is found by
+looking at `node_modules` and not by `require.resolve()`, so a package whose `exports`
+leaves out `./package.json` is still one. What the mount holds is the package's real
+directory, so what a package manager links is followed to where its own dependencies are.
+A package that is not found is skipped like any other that cannot be mounted, with the
+directory it was looked for from in the reason.
+
+### A dependency's directory, from `import.meta.resolve()`
+
+Naming the package, as above, is the way to mount one of the app's own npm dependencies.
+The other is to ask node for the directory, which is what resolved the import in the
+first place:
 
 ```js
 import { dirname } from 'node:path';
@@ -176,9 +210,10 @@ with neither is an error, since picking the first would be picking by key order.
 `.cmd` or `.bat` file is refused on every platform: Windows cannot start one without a
 shell, and a shell would read the arguments again.
 
-A **bare word is not looked up** on `PATH`. `process.execPath` is a path and `node` is
-a word, and where a program is is the app's to say: a mount that depended on whichever
-`node` came first would be a different mount on every machine.
+A **bare word is not looked up** on `PATH`: it is a package name, and is looked for in
+`node_modules`. `process.execPath` is a path and `node` is a word, and where a program is
+is the app's to say: a mount that depended on whichever `node` came first would be a
+different mount on every machine.
 
 A native binary is the third kind. `process.execPath` is one every machine has, so it
 makes a short example:
@@ -332,7 +367,7 @@ still needs the `sigil.extension` key to be found. It also has no `main()` call 
 above, `extensions/greeter/extension.mjs`.
 
 The build bundles what the module needs, the runtime included, so an extension
-**depends on nothing** and an installer has no install step to run. That is also why it
+**depends on nothing** and an installer has no dependency step to run. That is also why it
 is a directory and not a single file: `dist/extension.mjs` imports the chunks beside it
 in `dist/chunks/`, so what is published is the directory, and a host mounts the package
 that holds it.
@@ -346,7 +381,9 @@ same schema with the runtime left as an import. A host whose own runtime satisfi
 bundles it in place of `extension.mjs` and resolves that import to its own copy, so it holds
 one. Otherwise it bundles `extension.mjs`: a mismatch costs a second runtime and is never an
 error, and an extension with only `extension` works as before. The host's copy needs every
-subpath the extension imports, which the range is there to promise. `sigil check` warns when
+subpath the extension imports, which the range is there to promise. One runtime
+also means one catalog: an extension mounted this way is translated by the host's catalog
+alone, as one run from source that shares the host's copy is. `sigil check` warns when
 `shared` names a file the build does not write or has no peer range.
 
 ### The description
@@ -385,7 +422,7 @@ a working app does not become unmountable for carrying a `version`.
   annotations (`readOnly`, `destructive`, `idempotent`), the command hooks, `baseDir`,
   and `formats`, scoped to the extension.
 - **Dropped:** `settings`, `version`, `updateCheck`, `topicSeparator`, `defaultLocale`,
-  `locales`, the `quiet`, `completion` and `schema` booleans, a `help` that is a boolean,
+  `locales` (from the mounted command; the extension's own runtime reads them, below), the `quiet`, `completion` and `schema` booleans, a `help` that is a boolean,
   `beforeParse` and `afterParse` (which fire from the schema of the run, so are the
   host's), and `alias`, `hidden` and `default`, which are the host's declaration's to say.
 
@@ -398,8 +435,21 @@ host's. A process-wide registry would be one two extensions could not both have 
 and the extension have two. They share what is the process's: one terminal, one
 `--quiet`, one exit code, and a `CLIError` an extension throws is reported as one by the
 host. They do not share an `Internal`, so an extension adds an option with
-`options.add(declaration)` and never one it built itself. Its strings stay English: its
-`__` has no catalog, and the host's catalog keys the host's sentences.
+`options.add(declaration)` and never one it built itself.
+
+**An extension's strings are translated by its own catalog**, picked by the host's locale.
+Declare `locales` on the extension's schema as an app does, and `sigil build` writes the
+call that loads the one the host asked for -- `SIGIL_LOCALE=de my-cli greeter` says
+it in German when the extension ships `de`, and `de_AT` reaches a `de` catalog as it does
+for the host. The host's catalog never translates the extension's sentences, nor the
+extension's the host's -- where the extension carries its own runtime, as `extension.mjs`
+does. A hand-written extension run from source that resolves the host's own copy of the
+package shares one runtime with it, and is translated by the host's catalog alone. The
+extension's own `defaultLocale` is ignored; the host's locale decides. An extension that exports a function (the built module does) is
+called with `{ copy, locale }`; one that writes its own module passes it to
+`loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`, and one that exports
+an object keeps its strings in English. The catalog is chosen each time the extension loads, so a
+locale an app sets after that does not reach it until the next parse.
 
 ## Packaged binaries
 

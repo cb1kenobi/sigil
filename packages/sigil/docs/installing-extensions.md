@@ -55,21 +55,86 @@ app declared that cannot be read.
 
 The text after `install` is read in this order, and the first match decides.
 
-| It looks like                                        | It is                                                  |
-| ---------------------------------------------------- | ------------------------------------------------------ |
-| `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x` | a path                                                 |
-| `file:///opt/x`, `file:///C:/x`                      | a path, through `fileURLToPath()`                      |
-| `x.tgz`                                              | a file                                                 |
-| `https://example.com/x.tgz`                          | a download                                             |
-| `deploy`, `@acme/deploy@^1.2`, `deploy@next`         | an npm package, with an optional version, tag or range |
+| It looks like                                                                | It is                                                  |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x`                         | a path                                                 |
+| `file:///opt/x`, `file:///C:/x`                                              | a path, through `fileURLToPath()`                      |
+| `x.tgz`                                                                      | a file                                                 |
+| `https://example.com/x.tgz`                                                  | a download                                             |
+| `github:acme/deploy#v1`, `acme/deploy`                                       | a GitHub repository, as a tarball, with no `git`       |
+| `git+https://host/a/b.git`, `git+ssh://git@host/a/b.git`, `git@host:a/b.git` | a git repository, fetched with `git`                   |
+| `deploy`, `@acme/deploy@^1.2`, `deploy@next`                                 | an npm package, with an optional version, tag or range |
 
 A path to a **directory** is _linked_: the record holds its absolute path and the
 mount reads it from there, with no copy and no symbolic link, so an edit is live.
 A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
-npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, git sources
-(`git+https://`, `github:user/repo`), `~user` (write `~/x` for your own home), and
-an alias such as `name@npm:other@1` are refused.
+npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, `~user` (write `~/x` for your
+own home), and an alias such as `name@npm:other@1` are refused.
+
+## Installing from git
+
+`github:owner/repo` and a bare `owner/repo` -- which is GitHub, as it is for npm;
+write `./owner/repo` for a directory -- are downloaded as GitHub's tarball and
+need no `git`. `git+https://`, `git+ssh://`, `git://`, `git+file:///path` and the
+scp form `git@host:owner/repo.git` are fetched with `git`, which has to be on the
+`PATH`. Each takes a `#ref` after it: a branch, a tag or a full commit hash.
+
+```
+mycli extensions install github:acme/deploy
+mycli extensions install git+ssh://git@git.example.com/acme/deploy.git#main
+mycli extensions install git@git.example.com:acme/deploy.git#3f2a...
+```
+
+The record's `version` is the **full commit** installed, and `source` keeps the
+address and the ref you typed.
+
+- **It is installed as committed.** Nothing is built or run, so the repository has
+  to commit the files the extension runs (for a sigil extension, the built
+  `dist/extension.mjs` its `package.json` names), or it is refused, saying so.
+  Its `dependencies` are installed as for any package ([Dependencies](#dependencies)).
+- **`git` never asks.** It has no terminal prompt and ssh runs in batch mode (after your
+  `core.sshCommand`, if you set one), so a
+  private repository works through a credential helper or an ssh agent that is set
+  up, and fails rather than waits when it is not. `github:` sends no token, and
+  its API allows 60 requests an hour without one.
+- **No credentials in the address** (a `user:password@`, a token before an `@`, a
+  password in an ssh address, a backslash). The `git@` of ssh is a name. A query is
+  used and shown as `?…`.
+- **A ref is a name:** `#main`, `#v1.2.0`, `#feature/x`. `#semver:^1`, `#HEAD~1` and,
+  for `git`, a short hash are not; pin a commit by its full hash. `--integrity` is
+  refused here for that reason.
+
+## Which registry an npm name is looked up in
+
+`https://registry.npmjs.org`, unless something says otherwise. In this order:
+
+| Where                                 | What it says                                                     |
+| ------------------------------------- | ---------------------------------------------------------------- |
+| `installExtension(..., { registry })` | One registry for every npm package the call installs             |
+| `npm_config_@acme:registry`           | The registry for packages in the `@acme` scope                   |
+| `npm_config_registry`                 | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
+
+So a company's private extensions can be installed by name with the scope's
+variable set. `@` and `:` are not legal in a shell's variable names, so in bash or zsh
+it is set with `env`:
+
+`env 'npm_config_@acme:registry=https://npm.acme.example' mycli extensions install @acme/deploy`
+
+`npm run` passes on the general `registry` of a `.npmrc` but never a scoped one, and
+`pnpm run` passes neither, so do not count on a `.npmrc` reaching an app this way.
+From code, the `registry` option needs no shell. An empty variable is the same as none.
+Whatever registry is in use is named in the errors about it, path included, so keep a
+token out of it.
+
+A registry is an `https://` URL, which may have a path
+(`https://acme.example/artifactory/api/npm/npm`) and may not have a user name, a
+password, a query or a fragment. An error about one names where it was set and never
+what it was.
+
+`.npmrc` files are **not** read, and neither is anything that authenticates: no auth
+token is sent, so a registry that wants one answers `401` and the install says so.
+Download the package and install the file instead.
 
 ## What is checked
 
@@ -91,10 +156,43 @@ symbolic link, a hard link, a device or a pipe, an absolute path, a `..`, a
 backslash, a `:` in a name, a control character, and a name Windows will not
 write (`con`, `nul`, a trailing dot). Install scripts are never run.
 
-A package whose `dependencies` are not already inside it is refused, with a
-message that says so: version 1 installs only what needs no install step.
+## Dependencies
+
+A package whose `dependencies` are not already inside it has them installed.
 `sigil build` bundles an app's dependencies in, which is why a built extension
-has none.
+has none and installs nothing; an ordinary npm package with a `bin` has some.
+
+The installer finds a package manager on `PATH` -- npm first, because it ships
+with Node, then pnpm, bun and yarn -- and runs it in the extension's own
+directory, asking for production dependencies only, with install scripts off and
+no lockfile written. Every extension keeps its own `node_modules`, so two
+extensions that need different versions of one package never meet. With none on
+`PATH` the install stops and says to install npm. If the manager fails, you see
+what it printed, and nothing is installed.
+
+Your `.npmrc` is the manager's to read, so a private registry or a token you
+already use for `npm install` works for an extension's dependencies. (The
+extension **itself**, installed by name, is fetched by sigil directly, which reads
+no `.npmrc`.)
+
+**Install scripts are never run.** A dependency that needs one -- a native
+addon, say -- is installed unbuilt, and the command prints a warning on stderr
+naming (up to eight of) the packages it installed that declare a `preinstall`, `install` or `postinstall`
+script or a `binding.gyp`:
+
+```
+warning: install scripts are never run, and this dependency declares one: sharp@0.33.5. The extension may not load.
+```
+
+The warning is a warning because a package often lists a script for a part the
+extension never loads. If it does not load, the extension has to bundle that
+dependency, or avoid it.
+
+A `.npmrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
+`pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,
+not yours. A link to a directory outside the package, in `node_modules` -- `file:../x`, or a
+workspace -- is refused, since the installed copy is moved and the link would not
+follow it.
 
 ## Where it goes
 

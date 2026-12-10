@@ -29,10 +29,12 @@ installing is `extensions/install`, whose decisions are in its own file.
   without a shell, and a shell reads the arguments again, which is the one thing
   a verbatim pass-through must not allow. A dependency on `@ttylabs/sigil` is not
   the signal, because a built sigil app has no dependencies.
-- **A bare word is not looked up.** `process.execPath` is a path and `node` is a
-  word, and the second is not searched for on `PATH`: where a program is is the
-  app's to say, and a mount that depended on whichever `node` came first would
-  be a different mount on every machine.
+- **A bare word is a package name, and never looked up on `PATH`.**
+  `process.execPath` is a path and `node` is a word, and the second is not searched
+  for on `PATH`: where a program is is the app's to say, and a mount that depended
+  on whichever `node` came first would be a different mount on every machine. What a
+  word is looked for in is `node_modules` -- see "A package name is a package name"
+  below.
 - **The key is the name, always -- and that is the opposite of `commands` on
   purpose.** `extensions` is a map and only a map: `Record<string,
   ExtensionDeclaration>`, as cli-kit's was. A list has no meaning of its own here
@@ -154,6 +156,78 @@ installing is `extensions/install`, whose decisions are in its own file.
   host describing its own mount and so beats the schema's. The manifest is the
   fallback only for a declaration that gave none.
 
+### A package name is a package name, found through `node_modules` (SIG-999)
+
+A declaration used to be a path whatever it said, so `extensions: { auth: '@acme/cli-auth' }`
+looked for `<baseDir>/@acme/cli-auth` and an app that ships first-party extensions as
+dependencies had no way to name them. `locate()` in `manifest.ts` is where a declared value
+becomes a directory or a file, for `readExtension()` and `inspectExtension()` alike.
+
+- **The classifier is the installer's, and it is called and not copied.** `locate()` asks
+  `parseSource()` from `install/source.ts`, so `extensions install <x>` and a hand-written
+  `extensions` read one value one way, and a change to that rule -- SIG-1006 is changing it --
+  moves both. `source.ts` imports `paths.ts`, `cli-error`, `escape-controls` and
+  `node:url` and nothing of the installer: it is the one file of `install/` the mount path may
+  import, and `install/index.ts`'s one-line `import()` wrappers are still what keep the tar
+  reader, zlib and the store off it. A `path` result is resolved against `baseDir` (the working
+  directory when there is none) exactly as before; `~` is now expanded and a `file:` URL is
+  read, which `resolve()` of either was never going to do.
+- **What the classifier refuses becomes an `ExtensionError`, with its own words.** `parseSource()`
+  throws a `CLIError` whose message is about installing, which is the wrong sentence to read
+  in `extensions list`. So a value that is neither a path nor a name (`extensions/shout.mjs`: a
+  slash in an unscoped name) is "neither a path nor a package name", saying a path is written
+  `./name`, the `CLIError` kept as the cause; a URL is refused, since a mount reads what is on
+  disk and installing is the installer's; and a name with a version (`pkg@1.0.0`) is refused,
+  since the version mounted is the one in `node_modules` and a second spelling of it would be
+  one that silently does nothing. All three are skipped and recorded like a path that is not
+  there, because they are the app's declaration of something it does not control.
+- **Found by looking, not by `require.resolve()`.** The walk is `node_modules/<name>` in
+  `baseDir` and every directory above it, skipping one that is itself a `node_modules`, taking
+  the first that is a directory. `require.resolve('<name>/package.json')` -- the ticket's
+  suggestion -- throws `ERR_PACKAGE_PATH_NOT_EXPORTED` for a package whose `exports` leaves
+  that out, and a mount needs the directory and not an export. The cost is that neither
+  `NODE_PATH` nor Yarn Plug'n'Play is read: both are `require()`'s and neither is what an app
+  that ships a dependency has.
+- **The answer is the real path.** A package manager that links (pnpm) puts the package in
+  `node_modules` as a link into its store, and the package's own dependencies are beside the
+  _store_ directory. The loader's default `baseDir` is `dirname(<module>)`, and a bare name
+  inside the extension is looked for from there, so the link's spelling would look in the
+  host's `node_modules` and find the wrong copy or none. `realpathSync()` is the same answer
+  `require.resolve()` gives. It also makes the mount-cycle guard see one package under two
+  names as one.
+- **The walk starts from the real path of `baseDir`, and an entry that is there and cannot be
+  read stops it.** `require()` realpaths the directory it walks from, so a `baseDir` that is
+  a symlink must not find the `node_modules` beside the link in preference to the one beside
+  its target. And only `ENOENT` and `ENOTDIR` mean "not here": an `EACCES` or an `ELOOP` on
+  `node_modules/<name>` is an `ExtensionError` naming it, where climbing on would have mounted
+  a different package from a parent directory and said nothing. The `node_modules` skip is
+  case-insensitive on Windows, where every name is. The classifier's own reason is carried in
+  the "neither a path nor a package name" message, since `extensions list` shows the
+  message and not the `cause`: it is what says `http://` and a git source are not read, and
+  that `file:./x` is not a path. A drive-relative or root-relative record path (`C:pkg`, `\pkg`)
+  in an `extension.json` is read as `resolve()` reads it, which is not where `join()` put it;
+  no installer writes one.
+- **Two limits, inherited from the classifier and left.** A value with whitespace at either
+  end is refused by `parseSource()` before it classifies, so a path written `'./x '` or an
+  absolute one that ends in a space is "neither a path nor a package name", where `resolve()`
+  took it before. And a name is matched by the file system as it is spelled, so `CLI-AUTH`
+  finds `cli-auth` on macOS and Windows and not on Linux, as `require()` does; the real path
+  is what `realpathSync()` says and keeps the declared case, so the cycle guard does not see
+  those two spellings as one package. Neither was worth a second classifier.
+- **`installedExtensions(dir)` resolves a relative `dir`.** It joined, and `join()` drops a
+  leading `./`, so `installedExtensions('./store')` handed back `store/x/1.0.0`: a path
+  before, and a refused one now. It is `resolve()`, so every record is absolute as the guide
+  says. `~` expansion in a declaration is the classifier's and is not pinned by a test here,
+  since `os.homedir()` is the platform's to answer.
+- **A bare word that used to be a relative path is now refused, and that is the change.**
+  `'greeter'` beside a `greeter/` directory mounted it and now looks in `node_modules`;
+  `'extensions/greeter'` is refused with the message above. Nothing in the repository wrote
+  either (they were written `./` or absolute), the old spelling was the one npm itself
+  refuses to read as a path, and the way out is the same two characters in both cases.
+- **Not done, and left for what asks.** A `sigil build` that bundles a literal sigil
+  extension is SIG-1012. A warning from `check` and `build` for a relative path is SIG-1015's,
+  and is deliberately silent on a bare word, which is now a package name and can be right.
+
 ### Two copies of the runtime
 
 An extension is built against a copy of `@ttylabs/sigil` of its own, so a host
@@ -189,11 +263,9 @@ never crosses over. What does is the process: one terminal, one `--quiet`, one
   lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
   `add()` and `replace()` and `OptionRegistry.add()`; an argument is a plain list
   and has no registry to ask.
-- **The extension's strings stay English in v1.** Its `__` is its own copy's and
-  has no catalog, and the host's catalog keys the host's sentences. Nothing here
-  translates a string an extension wrote, and an extension that wants a language
-  has to bring it, which is what `locales` on its own schema would have done and is
-  ignored (below).
+- **The extension's strings are translated by the extension's own catalog**, which
+  its copy of the runtime reads and the host's does not -- see "An extension's own
+  strings are translated by its own catalog" below. This used to be "English in v1".
 - **Everything else the copies share already did.** A `CLIError` is read off a
   `Symbol.for()` brand, so one an extension throws is a report and not a crash in the
   host; `main()`'s output guard and the run-output slot are `Symbol.for()` keys.
@@ -209,7 +281,8 @@ refused**: a working app must not become unmountable for carrying a `version`.
   (`afterRun`, `beforeError`, `subcommandLoaded`, and `help`, `init` and `parse`),
   `baseDir`, and `formats` -- scoped, below.
 - **Dropped, and documented:** `settings`, `version`, `updateCheck`,
-  `topicSeparator`, `defaultLocale`, `locales`, and the `quiet`, `completion` and
+  `topicSeparator`, `defaultLocale`, `locales` (dropped from the **command**; the extension's
+  own runtime has already read it, below), and the `quiet`, `completion` and
   `schema` booleans; `help` **when it is a boolean** (a command's own `help` is a
   renderer or a string, and is kept); `beforeParse` and `afterParse`, which fire
   from the schema of the run and so are the host's alone. `alias`, `hidden` and
@@ -228,6 +301,78 @@ refused**: a working app must not become unmountable for carrying a `version`.
   `state.contexts`. A process-wide registry would be one two extensions could not
   both have a `yaml` in, and would offer an extension's serializer to the host's own
   commands. The extension's `yaml` wins its name **under the extension only**.
+
+### An extension's own strings are translated by its own catalog (SIG-1009)
+
+A mounted extension's `__` is its own copy's, so it read a catalog nothing ever loaded
+there, and the host's catalog keys the host's sentences. Its strings stayed English
+whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
+`asCommand()` with the rest of the root's.
+
+- **The host's locale crosses as an argument, and nothing else does.** `formats` crosses
+  as data the host builds from and quiet as a `Symbol.for()` slot, and neither would do:
+  a catalog is state in the _extension's_ copy, which only that copy's own code can set,
+  and a second global both copies agree on is the thing this section refuses. The one
+  place the host already calls into the extension is the function its module exports, so
+  `loadSchema()` calls it with `mountContext()` -- `{ copy, locale }` -- and the function
+  does `loadMountedCatalog(context, locales)`, in its own copy. `sigil build` writes that
+  call into the module it generates, once the schema is composed, which is where
+  `main()` loads a catalog. A hand-written extension that exports a function makes it
+  itself; one that exports an **object** has no call to hang it on and its `locales` are
+  ignored, so it stays English. The argument is plain data and is ignored by a function
+  that does not read it, so an extension built before this existed, and a host from
+  before it, each cost nothing: English, as before.
+- **`locale` is the tag the host was asked for**, not the one its own catalog was found
+  under. `LANG=de_AT` served by the host's `de` is still `de-AT`, so an extension that
+  ships `de-AT` is reached by the same chain the host's own is. It is kept by
+  `loadCatalog()` and `setLocale()` as a _question_ (`asked` in `i18n/index.ts`), answered
+  only when an extension is mounted, so a host that mounts nothing resolves nothing it did
+  not before -- `loadCatalog()` still skips resolving a locale for an app with no
+  `locales`, and a host with none of its own still has one to hand on. `saveLocale()` keeps
+  it with the rest, for a nested `main()`. A locale set by `setLocale()` **after** the
+  extension loaded does not reach it: the extension's catalog is chosen once, when argv
+  named it, as the host's own is chosen once for a parse error.
+- **Each side translates only its own.** Each copy reads only its own state, so the
+  host's catalog never translates the extension's sentences and the extension's never
+  translates the host's: a sentence the extension's catalog lacks is English in the
+  extension even where the host's has it. That is the property, and the case that proves
+  it is a sentence both say, translated two ways.
+- **A runtime the two share loads nothing.** `MountContext.copy` is a symbol each copy
+  makes for itself, and `loadMountedCatalog()` does nothing where the host's equals its
+  own: that is one module state, and loading the extension's catalog would take the host's
+  out of effect for the whole process. An extension that shares the host's runtime is
+  translated by what the host's catalog holds. Not a case this repository has yet -- a
+  built extension carries its own copy, a bundled one too -- and written so that SIG-1013's
+  shared form cannot silently turn the host's strings English.
+- **A call with no context loads nothing, and an extension with no `locales` loads English.**
+  The first is the extension run as the program it also is, whose own `main()` loads its
+  catalog. The second puts English in effect in its own copy, which is **not** the host's
+  (that case returned above), so it clears only what an earlier extension that shares the
+  copy -- two unbuilt extensions resolving one `@ttylabs/sigil` -- left there. Without it the
+  second said the first's German. A shared runtime is also where "never translates"
+  above stops being true: a hand-written extension run from source beside a host that
+  resolves the same package has one module state, and is translated by the host's catalog.
+- **All three ways of mounting go through the one call.** From disk in a host run from
+  source, from disk in a built host, and bundled into a host (SIG-1012): `loadSchema()`
+  calls whatever the module exports, whichever way the module was reached.
+  `packages/cli/test/extension-locales.test.ts` builds an extension with a German catalog,
+  mounts it each of the three ways and spawns the host with `SIGIL_LOCALE` set, also for a
+  host that ships no catalog of its own; `test/extensions/locale.test.ts` holds the
+  module's half, with a second copy under `vi.resetModules()`.
+- **Not covered:** an extension whose `run()` calls its own copy's `main()` has nothing in
+  flight there to put the host's locale back, so what it loads is the environment's. Nothing
+  asks for it, and it is where a locale the host got from `main({ locale })` would not reach.
+  Nor is a nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
+  reach the extension's, which stays on what the nested call loaded until the next load. And
+  two unbuilt extensions that resolve one copy of the runtime that is not the host's share its
+  one catalog slot, so the later load wins for both until the next. Built extensions each carry
+  a copy and are neither.
+- **`asked` is the environment as `loadCatalog()` saw it**, four values copied, and not the live
+  object: a hook that changes `SIGIL_LOCALE` after the host's catalog was chosen must not hand
+  an extension a different locale from the one the host is speaking.
+- **Help, errors and plurals follow with no more mechanism.** Help asks a `desc` thunk
+  when it is rendered, an error is translated where it is built, and a plural reads the
+  same copy's `Intl.PluralRules`.
 
 ### A broken or colliding extension never breaks the app
 
@@ -415,7 +560,8 @@ nowhere.
   the mount's, so `extensions list` and this say one thing. Both halves go through
   `escapeControls()`: the name is a key the app wrote but the reason carries a path, and a
   path is whatever the file system holds. English and not `__`, with every other message
-  in this directory ("The extension's strings stay English in v1").
+  in this directory: it is the host's sentence about the host's own mount, and the
+  host's catalog does not key it.
 - **Pinned by** `test/extensions/missing.test.ts`, which also holds the two in-process
   cases that were unasserted: a program removed between the mount and the spawn (`ENOENT`
   is an `ExtensionError` naming it) and a module removed between the mount and the load.

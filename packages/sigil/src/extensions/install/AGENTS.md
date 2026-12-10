@@ -46,10 +46,13 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   2. An `https://` URL. `http://` is refused, because what verifies a download
      is read over the same channel as the download.
   3. A name ending in `.tgz` that has no scheme -- a file.
-  4. Anything with a scheme left (`git+https://`, `github:u/r`, `ssh://`) is
-     refused as a git source, which is a follow-up (SIG-996). `npm:` is not a
-     git source and is read below (SIG-1006).
-  5. Otherwise an npm name, with an optional `@version`, tag or range. `~user`
+  4. A git source (SIG-996, below): `github:u/r`, `git+https://`, `git+ssh://`,
+     `git+file://`, `git://` and `git@host:path`, each with an optional `#ref`. Any
+     other scheme (`ssh://`, `ftp://`) is refused, naming what is read. `npm:` is
+     not a scheme in that sense and is read below (SIG-1006).
+  5. A bare `owner/repo`, which is GitHub as npm reads it, after the `.tgz` rule so
+     `a/b.tgz` is still a file.
+  6. Otherwise an npm name, with an optional `@version`, tag or range. `~user`
      is refused first (SIG-1006, below).
 
   Bare `foo` is therefore always an npm name and never a relative directory:
@@ -143,13 +146,12 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   records `unknown` when the package has no version, because the field is always
   a string.
 
-- **v1 installs only what needs no install step.** A package whose
-  `dependencies` are not already inside it (`node_modules/<name>/package.json`)
-  is refused with a message saying why; a built extension has none, since
-  `sigil build` bundles them in. Install scripts are never run, because nothing
-  is. Git sources (SIG-996) and dependencies (SIG-997) are follow-ups. A **link**
-  is not checked: it is used where it is, and a workspace package's dependencies
-  legitimately live in a parent's `node_modules`.
+- **Dependencies are installed by a package manager, and only when they are not
+  already there** (SIG-997, below). It used to refuse a package whose
+  `dependencies` were not inside it; that refusal is gone and `dependencies.ts`
+  replaced it. Install scripts are still never run. Git sources (SIG-996) are
+  below. A **link** is not checked: it is used where it is, and a
+  workspace package's dependencies legitimately live in a parent's `node_modules`.
 
 - **The kind is the mount's answer, asked rather than decided again.**
   `package.ts`'s `kindOf()` calls `inspectExtension()` from
@@ -188,8 +190,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `^`, `~`, `x`, `*`, a leading `v`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
   range, with npm's pre-release rule (only where the range wrote one on the same
   `major.minor.patch`) and the update check's `isNewer()` for ordering. Anything
-  else is "no version matches", not a guess. The registry is `registry.npmjs.org`:
-  `npm_config_registry` and scoped registries are not read in v1.
+  else is "no version matches", not a guess. Which registry is asked is
+  "Which npm registry an install asks" below.
 
 - **What a review round found, and what is deliberate in it.** An archive's
   `._*` members -- the AppleDouble files bsdtar writes beside anything with an
@@ -335,6 +337,119 @@ the other's sweep).
   mount nothing is installed under, and again inside it, because the answer may
   have changed while it waited.
 
+### Installing an extension's dependencies (SIG-997)
+
+`dependencies.ts`'s `installDependencies(dir, manifest)` is the one step between
+"the package is extracted and its manifest read" and "it is moved into the store",
+for every source that extracts one: a tarball, a URL, an npm package. It is a
+no-op when every entry of `dependencies` is already in `node_modules` -- a built
+sigil extension has none, and `bundleDependencies` ships them -- and otherwise runs
+a package manager. It returns the warnings for the caller to show, which is
+`Promise<readonly string[]>` rather than `Promise<void>` because the install
+scripts it will not run are something a caller has to be told; they arrive as
+`InstalledExtension.warnings`, and `extensions install` prints each on stderr.
+
+- **The manager is found with `which()`, in the order npm, pnpm, bun, yarn.** npm
+  first because it ships with Node. None on `PATH` is a `CLIError` that names npm
+  as the thing to install. A packaged binary has no npm of its own and `PATH` is
+  still what answers. It is run in the **extension's own directory**, so each
+  extension has its own `node_modules` and A's C 1.x never meets B's C 2.x.
+- **What it is asked** is the same things in each manager's spelling:
+  production dependencies, no install script (`--ignore-scripts`), no lockfile
+  written back, no peer dependencies (`--legacy-peer-deps`, `auto-install-peers=false`: a
+  peer is the host's to provide, and npm would install a second `@ttylabs/sigil`
+  beside an extension that peers on it -- measured: `--omit=peer` does **not** do
+  this, npm 11 still resolves them), and for pnpm `--ignore-workspace`, because the
+  extensions directory may sit inside a workspace and the install would go to its
+  root, and `--ignore-pnpmfile` and `manage-package-manager-versions=false`, and for bun
+  `--omit=peer` (accepted by bun 1.4.4; that it omits peers was not measured offline), because
+  a `.pnpmfile.cjs` is code pnpm runs on install whatever `--ignore-scripts` says
+  (found in review, by running it) and a `packageManager` field would have pnpm
+  fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
+  shown as it came. The flags were each run against npm 11, pnpm 12 and bun 1.4
+  and nothing else.
+- **A `.npmrc`, `.pnpmfile.cjs` and `.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` and
+  `pnpm-workspace.yaml` the package carries is deleted before it runs.** They are the publisher's
+  repository's and not the user's: a `registry` that sends the dependencies
+  elsewhere, a `yarnPath` that is a script the manager will run. The user's own
+  `.npmrc`, in their home directory and in the environment, is untouched. The
+  manifest is the package's own and is left as it is, which is the limit: its
+  `overrides`, `resolutions` and `workspaces` are read by the manager, and a
+  `packageManager` is read by a corepack shim. The child's environment sets
+  `NoDefaultCurrentDirectoryInExePath`, so that on Windows a shim's bare `node` is not
+  looked for in the package's directory first (not verified on Windows).
+- **Private registries and `.npmrc` are the manager's to read, which is a reason
+  to use one.** An install that needs a token for a scoped registry works because
+  `npm install` would have worked in that directory. SIG-1005's direct registry
+  fetch -- of the **package itself**, before this step -- reads the environment
+  only (`npm_config_registry` and scoped registries) and no `.npmrc` and no token, so
+  a private package cannot be installed by name and its **dependencies** can; the
+  two are different code reading different things, and unifying them is a follow-up
+  with the credential question SIG-1004 raised.
+- **Install scripts are never run, and the extension is told.** After the install
+  `node_modules` is read for a `preinstall`, `install` or `postinstall` script and
+  for a `binding.gyp` (which npm would build with `node-gyp` when there is no
+  `install` script, unless `"gypfile": false`), and the packages are named in one
+  warning saying the extension may not load. Named, not refused, because a package
+  often lists a script for a part its extension never loads (`esbuild` has one that
+  only verifies its binary); and not run, which is the whole of the safety. It reads
+  `node_modules` itself rather than asking the manager, so the answer is the same
+  whichever one ran, and it walks nested `node_modules` and pnpm's `.pnpm` store and
+  never follows a symbolic link, so a package is read once. A package with no name is
+  named by its path inside the package, never the scratch directory. bun's isolated
+  linker store (`.bun`) is not walked: the default layout is. **The scan is of what the manager
+  installed**: a package that already carries every dependency it names runs
+  nothing, so nothing is scanned and nothing is warned about, and its configuration
+  files are kept (nothing reads them). A warning names up to eight packages and
+  counts the rest.
+- **A link to somewhere outside the package, anywhere in `node_modules`, is
+  refused.** `file:../x` is a symbolic link to a path relative to where it was
+  installed, and the install is then **moved** into the store: the link would
+  dangle, and `present()` would not notice, since it asks whether the package is
+  there and not where. A link that stays inside -- all of pnpm's layout -- is fine,
+  so what is asked is where it ends (`realpath`), and a link to nothing is the
+  same answer. The names `dependencies` lists are asked first, for the clearer
+  message; then the whole tree is read once, with no limit on its size, without following a link, because a
+  manager links more than that (found in review): an `optionalDependencies` entry
+  written `file:/x`, an `overrides` entry, and npm's own `workspaces` linking a
+  directory a `../*` pattern matches. A `file:` **tarball** is copied
+  and is allowed, which is what the real-npm test uses.
+- **It runs in the scratch directory, before the mount's lock is taken.** The
+  dependencies are installed into `.partial-*`, where nothing is shared, after the
+  manifest, the kind, the mount name and the version have been checked -- so a bad
+  `--name` is refused before minutes are spent -- and before `withMountLock()`,
+  because the lock is for a rename and a record write (SIG-1007), and a waiter must
+  not wait on somebody else's package manager.
+  `should not hold the mount's lock while the package manager runs` parks the stub
+  and uninstalls the same mount meanwhile, and was sabotaged by moving the call
+  inside the lock. A failed install leaves nothing but the scratch directory, which
+  the `finally` removes.
+- **What is shown when it fails** is the end of what the manager printed (16 KiB),
+  each line escaped -- it is text from a registry -- with the scratch directory's
+  name taken out like every other refusal about a package, and "Nothing was
+  installed". Its output is not shown when it succeeds. It has ten minutes; a
+  process that is slower is stopped (through a shell, on Windows, `taskkill /T`, since
+  the child is `cmd.exe` and the manager its child; not verified there), with what it
+  had printed, **and waited for** before the install says so,
+  because the scratch directory is removed next and must not be written to (it is
+  given up on 10 s after the stop if a grandchild holds its pipes, and then that
+  grandchild is left running: a process group would end it, and is not done; the
+  message still says "was stopped"). One that cannot
+  be started says why. The mount is also asked once, unlocked, before the manager runs, so
+  a name held by another extension is refused before the minutes, and again under the lock.
+  On Windows a `.cmd` is started through a shell, with the path quoted and the
+  arguments the fixed ones above, because node will not start one without.
+- **A dependency name that is a path is refused before anything is run**, as
+  `assertComplete()` did: the names are keys of `dependencies` and become
+  directories under `node_modules`.
+- **Not done, and not an oversight:** progress while the manager runs (the install
+  is silent until it ends); `optionalDependencies` and `bundledDependencies`
+  are the manager's and are not checked by the no-op test, which asks about
+  `dependencies` alone; pinning the manager's version; running an install script
+  the user opts into (`--allow-scripts`).
+- **Decisions to confirm:** the return type above; peers are not installed;
+  project configuration files in the package are deleted; the order of managers.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both
@@ -395,6 +510,86 @@ about; where it is, is the app's.
   `command()` and no `options` infers its `argv` wide, so `argv.mount` is
   `unknown`; spelling the empty options out is what narrows it.
 
+### Which npm registry an install asks: the environment and an option, and nothing that authenticates (SIG-1005)
+
+`registry.ts`'s `registryFor(name, registry?, env?)` is the one place that decides,
+and `resolvePackage()` is handed the answer rather than reading anything itself.
+
+- **The order is the option, the scope, the general variable, npm's.** The
+  `registry` an install was given (`InstallOptions.registry`); then
+  `npm_config_@scope:registry` for a scoped package; then `npm_config_registry`
+  (or `NPM_CONFIG_REGISTRY`); then `https://registry.npmjs.org`. The option is
+  first and applies to **every** npm package, scoped or not, because a caller who
+  said exactly where has said where. That differs from npm, where a scoped
+  setting outranks `--registry` whatever layer it came from; an app's own code
+  being overruled by a variable in somebody's shell is the worse surprise of the
+  two. (A decision to confirm.) There is no `--registry` flag on the commands,
+  since the ticket asked for the API; the environment is how a person says it.
+- **The variable is read the way npm reads it.** The prefix is matched in either
+  case, an empty value is **unset** (which is npm's rule and this file's rule for
+  every environment variable), and the name after the prefix is lower-cased with
+  an underscore past the first character read as a dash -- so
+  `npm_config_@my_scope:registry` is the setting `@my-scope:registry`. Only the
+  variable goes through that, as in npm; the package's scope is looked up as
+  written, so that variable applies to `@my-scope/x` and **not** to `@my_scope/x`
+  (which cannot be set from the environment at all, which is npm's limit too).
+  A scope is never a prefix of another (`@acme` and `@acme-corp`). When `npm_config_registry` and
+  `NPM_CONFIG_REGISTRY` are both set the lower-case one wins, which is the one
+  npm itself writes. (npm's own reader keeps whichever `Object.entries` yields
+  last; a rule that does not depend on insertion order was preferred, and both
+  spellings being set is a mistake either way.) What launches the app decides what it has, and
+  it was measured rather than assumed: `npm run` (npm 11) exports the general
+  `registry` from a `.npmrc` as `npm_config_registry` but **never a scoped one**
+  (`@npmcli/config` drops any key that starts with `@`), and `pnpm run` (pnpm 12)
+  exports no registry at all. So the scoped variable is one somebody sets on
+  purpose. `@` and `:` are not legal in a POSIX shell variable name, so it is
+  written `env 'npm_config_@acme:registry=https://...' mycli ...` there (a plain
+  `VAR=x cmd` and `export` both fail), or set by the parent process that spawns
+  the app; the `registry` option is the way that needs no shell. That is a real
+  limit and the reason `--registry` is the first follow-up.
+- **A value is https, with no credentials, no query and no fragment, and is
+  never printed.** `http://` is refused for the reason `parseSource()` gives an
+  `http://` URL: the registry says what a tarball hashes to, so one read in the
+  clear verifies nothing. Userinfo is refused by SIG-1004's rule -- credentials
+  do not belong in a URL -- and the message names **where the value came from**
+  (`npm_config_registry`, `the registry option`) and never what it was, because
+  what is wrong with it may be a password and an error is printed, logged and
+  pasted. A path is kept (`https://host/artifactory/api/npm/npm`) and trailing
+  slashes are dropped, since `pnpm` exports the default with one. A bad value is
+  refused when an npm package is installed and **not** for a path or a URL, which
+  no registry is asked about, so a stale variable cannot break `install ./x`.
+- **A scope's variable for another scope is not this install's to read.** Only
+  the setting that applies is looked at, so a broken `npm_config_@other:registry`
+  does not refuse an install of `@acme/x`.
+- **`.npmrc` files and auth tokens are not read. Not done, and not an oversight.**
+  A token is a credential, and where one ends up -- the request header, the
+  record, a message, a redirect to another host -- is the question SIG-1004 asks
+  of a URL; it wants an answer of its own rather than one made up here. So a
+  registry that answers `401` or `403` is told, in the message, that credentials
+  are not read and that a downloaded file can be installed instead, which is
+  the thing that works. Follow-ups: a `--registry` flag on the commands, `.npmrc` (user, project and global, and the
+  `${VAR}` expansion in it), `//host/:_authToken`, and whether the record should
+  remember the registry an upgrade has to go back to -- it does not today: a
+  record keeps the spec and the integrity, and an install reads the environment
+  afresh.
+- **The tarball URL is whatever the packument says.** npm's own
+  `replace-registry-host` rewrites a `registry.npmjs.org` tarball URL to the
+  configured registry's host, for a mirror that returns the upstream addresses
+  unchanged; that is not done, so such a mirror's tarballs are fetched from npm
+  directly. The integrity is the registry's either way. A follow-up.
+- **An accepted registry is printed.** The refused value is never echoed, but an
+  accepted one is named in the messages that need it (a 404, a 401, "could not
+  reach"). Userinfo is refused, so what is left to leak is a token written into
+  the **path**, which is uncommon and which the same rule cannot catch.
+- **`new URL()`'s normalisation is accepted.** `https:host.test`, `https://0x7f.1`
+  and `..` segments are read as the URL parser reads them; https and a host are
+  enforced on the parsed result, which is the claim that matters.
+- **Tests start from no `npm_config_*` at all** (`withoutNpmConfig()` in the
+  helpers): a variable set in a shell, or exported by `npm`, would otherwise be
+  asked by a test that asserts the address of the default registry. The message for a registry that is not npm
+  names it (`The registry https://acme.test/npm has no package called x.`); the
+  default's wording is unchanged.
+
 ### What a spec may say, and the four forms that were read wrongly (SIG-1006)
 
 `range.ts` is a written-down subset of semver and `source.ts` decides what is a
@@ -435,3 +630,166 @@ now either read as npm reads it or refused with a message that says why.
   guaranteed "No version matches" after a network round trip. An alias is not
   supported because the mount is the package's own name; `--name` is the way to
   another, and the message says so.
+
+### A git source: a tarball from GitHub, or an archive from `git` (SIG-996)
+
+`github:owner/repo[#ref]`, a bare `owner/repo[#ref]`, `git+https://`, `git+ssh://`,
+`git+file://`, `git://` and the scp form `git@host:owner/repo.git`, each with an
+optional `#ref`. Both halves end as the bytes of a tar archive and the full commit
+they are of, and go through the pipeline every other source does -- the tar reader,
+the manifest checks, the store -- so nothing about a clone is special once it is
+fetched. `git.ts` is the fetch, `source.ts` the reading.
+
+- **Bare `owner/repo` is GitHub, as npm reads it, and the order is what makes that
+  safe.** It is tried after the path rules and after the `.tgz` rule, and before the
+  npm name: a relative `a/b.tgz` is still a file, `./a/b` still a path, and a scoped
+  `@acme/ext` cannot be one because an owner cannot start with an `@`. Nothing is
+  ambiguous that was not already refused -- `a/b` was "not an npm package name" --
+  so no directory that used to install now installs from GitHub. What it costs is a
+  typo: `extensions/thing` meant as a directory asks GitHub for it, so the 404
+  says "A directory is written ./extensions/thing", and only for the bare spelling.
+- **`name@github:u/r` is still refused, and its message says what to write.** The
+  mount comes from the package's own name, and a source written after a name would
+  be a second place to say it. The scp form is told apart from it by its user being
+  `git` or its host having a dot and a letter in it, which is every real host and
+  no `name@spec`. SIG-1006's message now names `github:user/repo` as the way.
+- **GitHub: two requests, the second by the commit the first named.** The commits
+  endpoint with `Accept: application/vnd.github.sha` turns a branch, a tag, a short
+  hash or `HEAD` into one full hash, and the tarball is asked for **by that hash**,
+  so the record's version is the commit of the bytes it holds and a push between
+  the two cannot split them. The cheaper way is the tarball's own pax global
+  header, which carries the commit (`git get-tar-commit-id` reads it) and is one
+  request fewer; it rests on how GitHub builds an archive and this rests on a
+  documented API, and the tar reader skips a global header on purpose. The cost is
+  two of an unauthenticated 60 an hour. No token is sent: credentials are the
+  follow-up SIG-1004 and SIG-1005 name, and a **private** repository goes over
+  `git+https://` or `git+ssh://`, which is what the 404 and the rate-limit
+  message say.
+- **Everything else is `git init`, `git fetch --depth=1` and `git archive`, not
+  `git clone`.** `git` is found by `which()`, and no `git` is a `CLIError` that
+  says GitHub does not need it. Nothing is checked out, so nothing a repository
+  holds is ever written as a file, a link or a filter's output, and the tree
+  comes out as a tar that the tar reader refuses the usual things of: a symbolic
+  link, a `..`, a name Windows will not write. `export-ignore` is honoured, as
+  GitHub's own tarball does. A ref is passed to `fetch` as a refspec, so a branch,
+  a tag and a full commit hash work and a **short hash cannot** (the server is not
+  asked to expand one, and the message says so).
+- **What `git` is run with.** The address and the ref follow a `--`. The ref
+  is held to a branch-or-tag spelling before anything runs: components of letters,
+  digits and `._+-`, none starting with `.` or `-`, no `..`, `.lock` or trailing `.`,
+  and no `:`, `^`, `~`, `@{` or space -- narrower than git, so nothing that could be
+  an option or a revision expression gets through, and `#semver:^1` is refused by
+  name. An ssh address is refused if its host or user starts with `-` or
+  contains a `%`, which `ssh` would read as an option. `-c protocol.allow=never`
+  and the one transport the address named are set, so a redirect cannot move the
+  fetch to another. `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+  `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`,
+  `GIT_NAMESPACE` and `GIT_PREFIX` are removed from the environment, since a
+  program run from a git hook inherits them and `git init` would initialize that
+  repository instead; `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE` and
+  `GIT_CONFIG_PARAMETERS` go too. `git` runs with no shell, a 180-second deadline,
+  and its stdin closed, so a helper that reads it gets the end of it. A `git.cmd`
+  shim, which Windows will not run without a shell, is a `CLIError` saying so.
+  `which()` searches the working directory first on Windows, as the shell does, so a
+  `git.exe` in the directory the command is run from is the one run: that is
+  `which`'s documented rule and is left to it.
+- **It never asks.** `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`, and
+  `GIT_SSH_COMMAND` is `ssh -o BatchMode=yes` unless the caller set `GIT_SSH_COMMAND` or
+  `GIT_SSH`, which are left alone: a wrapper may not take `-o`, and it is the
+  caller's chosen transport. **`core.sshCommand` is the caller's choice too, and
+  `GIT_SSH_COMMAND` outranks it** -- so setting the default over it replaced
+  `core.sshCommand = ssh -i ~/.ssh/work_key`, the usual way to pick a key among several
+  accounts, with a plain `ssh` that offered the wrong one: `Permission denied
+  (publickey)` on exactly the private repository this path is for. So `fetchGit()`
+  asks the scratch repository for `git config --get core.sshCommand` after `git init`
+  (the one view that sees the system, global and `GIT_CONFIG_COUNT` layers the fetch
+  is run under) and keeps what it says: `-o BatchMode=yes` is appended when the
+  command is `ssh` or `ssh.exe` by its first word and ends in no `;`, `&`, `|`, `#`,
+  line break or backslash -- the string goes through a shell, where any of those
+  would read the option as another command or a comment -- and any other command is
+  passed on verbatim, as a wrapper may not take `-o`. Appending beats leaving it
+  alone, since an ssh that prompts is the hang this exists to stop; and beats
+  rewriting it, since git appends its own arguments after the string the same
+  way. What is not reached is passed on as written and may prompt, which is the
+  caller's own command: a first word that is not `ssh` (`FOO=1 ssh`, `env ssh`,
+  `exec ssh`), a `;`, `&`, `|` or `#` anywhere in it, quoted or not, and an
+  `ssh.variant` that says the program takes no `-o`, which is not read. An ssh that was already told `-o BatchMode=no` keeps it, as the first
+  value ssh reads wins. The lookup failing is "none configured". **The HTTPS side
+  has no such shape**: `GIT_TERMINAL_PROMPT=0` only ends the terminal prompt,
+  and a credential helper from `credential.helper` still answers; `GCM_INTERACTIVE` is
+  Git Credential Manager's own switch and overrides only its `credential.interactive`,
+  which is the never-ask rule rather than a choice of credentials. A credential helper or an ssh agent that is already
+  set up still answers, which is what a private repository needs and the one
+  thing a GitHub tarball cannot do. `GIT_ASKPASS` is not cleared: a program that
+  graphically asks is the user's own configuration, and clearing it would break the
+  caller who set it for this.
+- **An address holds no backslash, and `git+ssh://host:owner/repo` is refused.**
+  The parser that `hasCredentials()` follows ends an authority at a `\`, and git
+  and curl do not, so `git+https://x\:token@host/` is a login to them and no
+  credentials to that check -- reproduced against a local server that logged the
+  `Authorization` header. A git address is written with `/`, so a `\` is refused
+  without echoing the address. npm's documented `git+ssh://git@github.com:owner/repo.git`
+  is refused with a message naming the two spellings that work, since ssh reads
+  `github.com:owner` as the host. A host in brackets that starts with `-` and an
+  scp path that does are refused too, though git blocks both itself. The scheme
+  is written to git in lower case, which is all its transport list knows. A
+  `?` in an scp path is a query: used, and shown as `?…`. `name@spec` is told from the
+  scp form by the user being `git` or the host having a dot, so `git@github:u/r`
+  is an scp address to a host called `github`, which is what git would read it as.
+- **`git archive` runs the caller's own smudge and `eol` configuration, and nothing
+  can switch that off.** A machine with `git-lfs` installed globally runs it on a
+  repository that marks files `filter=lfs`. It is the caller's code and not the
+  repository's, so it is documented here rather than prevented; `core.autocrlf`
+  is set off for `archive` so the same commit is the same bytes on Windows, where
+  it is on by default. The tree is archived under a `repo/` directory, as GitHub's
+  tarball has its own, so a repository whose only top-level entry is a directory is
+  read the same way by both halves. A `url.<base>.insteadOf` in the caller's config
+  can rewrite an address to a transport that `protocol.allow=never` forbids, and
+  the failure says so and names `insteadOf`.
+- **A `git+file://` repository's own config is not run.** `uploadpack.packObjectsHook`
+  is a shell command that `upload-pack` runs instead of `pack-objects`, and a local
+  fetch is served by the source repository's `upload-pack`. Git reads it from
+  protected configuration only (the system, the user's and the command line, not
+  the repository's `.git/config`): measured with git 2.54, a hook in the source
+  repository did not fire. An older git is outside what this has tested.
+- **Known and left:** the size limit is checked after `git` has written the archive,
+  so a very large repository is bounded by the 180-second deadline and not by
+  `DOWNLOAD_MAX`; and `github:` resolves a short hash (GitHub's commits endpoint
+  does) where `git` cannot.
+- **The version is the full commit, and the package's own is not kept.** The
+  record's `version` and its directory are the 40 (or 64) hex digits, which is
+  what ticket SIG-996 asked for and what makes the same commit the same install.
+  `list` shows all of it. What is typed after the `#` is the record's
+  `source.ref`, so the record says both what was asked for and what it was. A
+  reinstall of the same commit is `<sha>.1`, as for any version.
+- **`--integrity` is refused for a git source.** A digest of an archive that `git`
+  or GitHub built says nothing about the commit, and the same commit is not the
+  same bytes across git versions. The pin is a full commit hash after the `#`, and
+  the message says so. There is no `(unverified)` and no stderr warning for it
+  either: a ref that is a branch is a moving target on purpose, and one that is a
+  hash is pinned.
+- **Credentials follow SIG-1004's rule, and one thing differs.** `git+https://` and
+  `git://` refuse userinfo with `hasCredentials()`, and a query is used and shown as
+  `?…`. An ssh address's **user** is kept, because `git@` is how every host is
+  reached and `…@` over it would hide which one -- that is `redactGitUrl()` in
+  `download.ts`, beside `redactUrl()` -- but a **password** in one is refused. What
+  `git` prints is scrubbed too: it quotes the address, and for a `file:` URL it
+  quotes the _path_, so the query is taken out of its output as text rather than
+  by matching the address, which a test found leaking before this was written.
+- **A repository that needs a build is refused, with a sentence that says why.**
+  A clone is unbuilt source, nothing in it is run, and there is no build step: a
+  package whose manifest names `./dist/extension.mjs` that the repository does not
+  commit fails `kindOf()`, and the refusal ends "This is a git source, installed as it
+  is committed: nothing in it is built or run, so the repository has to commit the
+  files the extension runs." (`UNBUILT`, said of that failure only.) A repository
+  whose `dependencies` are not in it has them installed by SIG-997's dependency
+  step, as any package does, with install scripts still off. Not decided here: whether `sigil build` should be told to commit
+  `dist/`.
+- **Tested with `fetch` stubbed and `git` for real.** `timedFetch()` is https
+  only, so a local HTTP server would have been a test of the stub rather than of
+  the fetch; the GitHub half stubs `fetch` as the npm tests do. The `git` half runs
+  the real thing against a repository made in the test's own directory and reached
+  as `git+file:///...`, gated on `git` being on the `PATH`, and the symbolic link
+  is written into the index with `update-index` so a platform that cannot make one
+  can still test refusing one. The environment, the `GIT_DIR` strip and the ssh
+  default are asserted on `gitEnvironment()` directly.

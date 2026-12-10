@@ -1,6 +1,5 @@
 /**
- * What an extension's directory says about it: its manifest, its kind, whether
- * it is complete.
+ * What an extension's directory says about it: its manifest and its kind.
  */
 
 import { isInside } from '../../paths.js';
@@ -8,7 +7,7 @@ import type { ExtensionKind } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { inspectExtension } from '../manifest.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The parts of a `package.json` the installer reads. */
@@ -83,37 +82,4 @@ export function kindOf(dir: string): ExtensionKind {
   }
 
   return found.kind;
-}
-
-/**
- * Refuses a package whose `dependencies` are not already inside it.
- *
- * v1 installs what needs no install step: an extension is one complete
- * directory, and a dependency that is not in it is one nothing here fetches.
- * `sigil build` bundles them in, which is why a built extension has none; an
- * unbundled one that carries its own `node_modules` -- as `npm pack` does for a
- * `bundleDependencies` -- passes. Install scripts are never run, so this is also
- * what makes that true of a package that would have wanted one.
- *
- * @param dir - The extracted package.
- * @param manifest - Its manifest.
- * @throws A `CLIError` naming the first dependency that is missing.
- */
-export function assertComplete(dir: string, manifest: Manifest): void {
-  const dependencies = manifest.dependencies;
-
-  if (dependencies === null || typeof dependencies !== 'object') {
-    return;
-  }
-
-  for (const name of Object.keys(dependencies)) {
-    if (
-      !/^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/.test(name) ||
-      !existsSync(join(dir, 'node_modules', name, 'package.json'))
-    ) {
-      throw new CLIError(
-        `The package depends on ${escapeControls(name)}, which is not inside it. Only an extension that needs no install step can be installed: bundle its dependencies in (\`sigil build\` does), or ship them in its node_modules.`
-      );
-    }
-  }
 }

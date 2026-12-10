@@ -12,8 +12,10 @@ import { expand, isInside } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord, ExtensionSource } from '../record.js';
+import { installDependencies } from './dependencies.js';
 import {
   digestOf,
+  DOWNLOAD_MAX,
   formatIntegrity,
   matches,
   parseIntegrity,
@@ -23,9 +25,11 @@ import {
   type Integrity,
 } from './download.js';
 import { extractTo } from './extract.js';
+import { fetchGit, fetchGitHub, UNBUILT } from './git.js';
 import { withMountLock } from './lock.js';
 import { resolvePackage, unreachable } from './npm.js';
-import { assertComplete, kindOf, readManifest, type Manifest } from './package.js';
+import { kindOf, readManifest, type Manifest } from './package.js';
+import { registryFor } from './registry.js';
 import { parseSource } from './source.js';
 import {
   assertMount,
@@ -43,14 +47,19 @@ import {
 } from './store.js';
 import { readTar } from './tar.js';
 import type { InstallOptions, InstalledExtension } from './types.js';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, type Stats } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  type Stats,
+} from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 /** How long a tarball has to arrive. Long, because the alternative to waiting is failing an install that was going to work. */
 const DOWNLOAD_TIMEOUT = 120_000;
-
-/** The most of a tarball that is accepted, as it comes over the wire. */
-const DOWNLOAD_MAX = 128 * 1024 * 1024;
 
 /** The `version` a link records when its package has none, so the field is always one. */
 const UNKNOWN = 'unknown';
@@ -61,11 +70,14 @@ const UNKNOWN = 'unknown';
  * What `source` is decides what happens, in the order `parseSource()` reads it:
  * a directory is **linked** in place and a file is extracted as a tarball; an
  * https URL is downloaded and extracted, verified when `integrity` is given;
+ * a git repository (`github:owner/repo`, `git+https://`, `git+ssh://`, `owner/repo`)
+ * is fetched at one commit and extracted, and the commit is its version;
  * anything else is an npm package name, resolved against the registry and
  * **always** verified against what the registry says it hashes to.
  *
- * Nothing in the package is run, and nothing is fetched beyond it: an extension
- * whose `dependencies` are not already inside it is refused.
+ * Nothing in the package is run. Its `dependencies`, when they are not already
+ * inside it, are installed by a package manager found on `PATH`, in the package's
+ * own directory and with install scripts off: see `installDependencies()`.
  *
  * @param source - What to install.
  * @param options - Where, and under what name.
@@ -116,7 +128,30 @@ export async function installExtension(
     );
   }
 
-  const resolved = await resolvePackage(parsed.name, parsed.spec);
+  if (parsed.kind === 'github' || parsed.kind === 'git') {
+    // a digest of an archive git or GitHub built says nothing about the commit,
+    // and the same commit is not the same bytes twice: the pin is a full hash
+    if (given) {
+      throw new CLIError(
+        '--integrity checks a download, and a git source is pinned by its commit instead: write the full commit hash after a #, as github:user/repo#<hash>.'
+      );
+    }
+
+    const fetched =
+      parsed.kind === 'github' ? await fetchGitHub(parsed) : await fetchGit(parsed, dir);
+
+    return fromTarball(
+      fetched.bytes,
+      { type: 'git', url: parsed.shown, ...(parsed.ref === undefined ? {} : { ref: parsed.ref }) },
+      { given: undefined, options: { ...options, dir }, version: fetched.commit }
+    );
+  }
+
+  const resolved = await resolvePackage(
+    parsed.name,
+    parsed.spec,
+    registryFor(parsed.name, options.registry)
+  );
 
   // a caller who passed an integrity and gets a package the registry says is
   // something else has been told something worth stopping for
@@ -265,6 +300,8 @@ interface Context {
   /** What the bytes have to hash to, when something said. */
   readonly given: Integrity | undefined;
   readonly options: InstallOptions & { readonly dir: string };
+  /** The version the record keeps, when it is not the package's own: a git source's commit. */
+  readonly version?: string;
 }
 
 /**
@@ -279,7 +316,7 @@ interface Context {
 async function fromTarball(
   bytes: Buffer,
   origin: Origin,
-  { given, options }: Context
+  { given, options, version: pinned }: Context
 ): Promise<InstalledExtension> {
   const { dir } = options;
 
@@ -301,26 +338,29 @@ async function fromTarball(
 
     // the staging directory is an implementation detail and a refusal about
     // the package is not the place to name it
-    const inArchive = <T>(read: () => T): T => {
+    const inArchive = <T>(read: () => T, hint = ''): T => {
       try {
         return read();
       } catch (error) {
-        if (error instanceof CLIError) {
-          error.message = error.message.split(escapeControls(staging)).join('the package');
+        const hidden = hideStaging(error, staging);
+
+        if (hidden instanceof CLIError) {
+          hidden.message += hint;
         }
 
-        throw error;
+        throw hidden;
       }
     };
 
     const manifest = inArchive(() => readManifest(staging));
-    const kind = inArchive(() => kindOf(staging));
+    // a repository that needs a build step has not got the file this finds missing
+    const kind = inArchive(() => kindOf(staging), origin.type === 'git' ? UNBUILT : '');
 
-    inArchive(() => assertComplete(staging, manifest));
-
+    // what is refused about the name comes before what takes minutes
     const name = packageName(manifest, options.name);
     const mount = assertMount(options.name ?? unscoped(name));
-    const version = versionOf(manifest, bytes);
+    const version = pinned ?? versionOf(manifest, bytes);
+
     const record: ExtensionRecord = {
       ...describe(manifest),
       format: 1,
@@ -331,6 +371,20 @@ async function fromTarball(
       source: sourceRecord(origin, given),
       version,
     };
+
+    // the mount is asked about once before the minutes are spent, and again under the
+    // lock, which is the answer that counts: a name held by another extension is refused
+    // here rather than after the package manager has run
+    await assertFree(dir, mount, record, options.force);
+
+    // the dependencies are installed here: in the package's own scratch directory,
+    // where nothing is shared, and **before** the mount's lock is taken, so that a
+    // waiter is never waiting on somebody else's package manager (SIG-1007's lock
+    // is for the rename and the record, which are bounded). A failure leaves
+    // nothing but the scratch directory, which the `finally` removes
+    const warnings = await installDependencies(staging, manifest).catch((error: unknown) => {
+      throw hideStaging(error, staging);
+    });
 
     // everything above is the package's own and shared with nobody; from here
     // on the mount's directory is read and written, so it is taken in turn
@@ -356,10 +410,37 @@ async function fromTarball(
 
       sweepMount(dir, mount, committed);
 
-      return { dir: recordDir(dir, mount, committed), mount, record: committed };
+      return {
+        dir: recordDir(dir, mount, committed),
+        mount,
+        record: committed,
+        ...(warnings.length > 0 && { warnings }),
+      };
     });
   } finally {
     rmSync(staging, { force: true, recursive: true });
+  }
+}
+
+/** An error about a package with the scratch directory it was unpacked in taken out of its message. */
+function hideStaging(error: unknown, staging: string): unknown {
+  if (error instanceof CLIError) {
+    // the real path is what a package manager prints (a store reached through a link, /var on
+    // a Mac), and it is asked first because the made one can be the end of it
+    for (const name of new Set([realpathOrSelf(staging), staging])) {
+      error.message = error.message.split(escapeControls(name)).join('the package');
+    }
+  }
+
+  return error;
+}
+
+/** A path with its links resolved, or as it was when it cannot be. */
+function realpathOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
   }
 }
 
@@ -367,6 +448,7 @@ async function fromTarball(
 type Origin =
   | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
   | { readonly path: string; readonly type: 'file' }
+  | { readonly ref?: string; readonly type: 'git'; readonly url: string }
   | { readonly type: 'url'; readonly url: string };
 
 /** The source a record keeps: the origin, and the digest the bytes were held to when one was. */

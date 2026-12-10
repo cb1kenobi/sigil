@@ -1,0 +1,272 @@
+import { inspectExtension, installedExtensions } from '../../src/extensions/index.js';
+import { ExtensionError, readExtension } from '../../src/extensions/manifest.js';
+import main from '../../src/index.js';
+import { recorded, sigilPackage, tree } from './fixtures.js';
+import { realpathSync, symlinkSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
+
+/** What reading a declaration threw, which a test then reads the message of. */
+function refusal(value: string, baseDir?: string): Error {
+  try {
+    readExtension('mount', { path: value }, baseDir);
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error(`expected ${value} to be refused`);
+}
+
+/** An app directory with one sigil extension installed as a dependency, under `name`. */
+function app(prefix: string, name: string, files: Record<string, string | object> = {}): string {
+  return tree(prefix, {
+    [`node_modules/${name}/extension.mjs`]:
+      "export default { name: 'program', commands: { hello: { run() {} } } };\n",
+    [`node_modules/${name}/package.json`]: {
+      description: 'From node_modules',
+      name,
+      sigil: { extension: './extension.mjs' },
+      version: '1.0.0',
+    },
+    ...files,
+  });
+}
+
+describe('a package name in extensions', () => {
+  it('should be found in the node_modules of the base directory', () => {
+    const dir = app('name', 'cli-auth');
+
+    expect(readExtension('auth', { path: 'cli-auth' }, dir)).toMatchObject({
+      desc: 'From node_modules',
+      kind: 'sigil',
+      name: 'auth',
+      path: realpathSync(join(dir, 'node_modules', 'cli-auth')),
+    });
+  });
+
+  it('should be found when it is scoped', () => {
+    const dir = app('scoped', '@acme/cli-auth');
+
+    expect(inspectExtension('@acme/cli-auth', dir)).toMatchObject({
+      kind: 'sigil',
+      name: 'cli-auth',
+      path: realpathSync(join(dir, 'node_modules', '@acme', 'cli-auth')),
+    });
+  });
+
+  it('should be found from a directory below the one that has node_modules', () => {
+    const dir = app('ancestor', 'cli-auth', { 'dist/chunks/.keep': '' });
+
+    expect(inspectExtension('cli-auth', join(dir, 'dist', 'chunks')).kind).toBe('sigil');
+  });
+
+  it('should prefer the nearest node_modules, as require() does', () => {
+    const dir = app('nearest', 'cli-auth', {
+      'inner/node_modules/cli-auth/bin.mjs': '',
+      'inner/node_modules/cli-auth/package.json': { bin: './bin.mjs', name: 'cli-auth' },
+    });
+
+    expect(inspectExtension('cli-auth', join(dir, 'inner')).kind).toBe('node');
+    expect(inspectExtension('cli-auth', dir).kind).toBe('sigil');
+  });
+
+  it('should be read from a package whose exports leave out its package.json', () => {
+    const dir = tree('exports', {
+      'node_modules/closed/bin.mjs': '',
+      'node_modules/closed/package.json': {
+        bin: './bin.mjs',
+        exports: { '.': './bin.mjs' },
+        name: 'closed',
+      },
+    });
+
+    expect(inspectExtension('closed', dir)).toMatchObject({ kind: 'node', name: 'closed' });
+  });
+
+  it('should be the real directory when node_modules links to it, the way a package manager does', () => {
+    const store = sigilPackage('linked', { name: 'linked' });
+    const dir = tree('link', { 'node_modules/.keep': '' });
+    symlinkSync(store, join(dir, 'node_modules', 'linked'), 'junction');
+
+    expect(inspectExtension('linked', dir).path).toBe(realpathSync(store));
+  });
+
+  it('should be refused, naming where it looked, when it is not installed', () => {
+    const dir = tree('missing', { 'node_modules/.keep': '' });
+    const err = refusal('not-installed', dir);
+
+    expect(err).toBeInstanceOf(ExtensionError);
+    expect(err.message).toContain('is a package name and is not in any node_modules from');
+    expect(err.message).toContain(dir);
+  });
+
+  it('should be refused when a file is called that, because node_modules holds packages', () => {
+    const dir = tree('file', { 'node_modules/cli-auth': '' });
+
+    expect(refusal('cli-auth', dir)).toBeInstanceOf(ExtensionError);
+  });
+
+  it('should be refused with a version, since the version mounted is the one installed', () => {
+    const dir = app('version', 'cli-auth');
+
+    expect(refusal('cli-auth@1.0.0', dir).message).toContain('has a version in it');
+  });
+
+  it('should be refused as a URL, which a mount does not fetch', () => {
+    expect(refusal('https://example.com/ext.tgz').message).toContain('is a URL');
+  });
+
+  it.each([
+    'https://user:hunter2@example.com/ext.tgz',
+    'https://example.com/ext.tgz?sig=hunter2',
+    'ext@https://user:hunter2@example.com/ext.tgz',
+  ])('should not echo a secret in a URL it refuses: %s', (value) => {
+    const err = refusal(value);
+
+    expect(err).toBeInstanceOf(ExtensionError);
+    expect(err.message).not.toContain('hunter2');
+  });
+
+  it('should show a path with a # or a ? in it whole, since only an address is redacted', () => {
+    const dir = tree('hash', {});
+
+    expect(refusal(join(dir, 'a#b?c')).message).toContain(`a#b?c`);
+  });
+
+  it('should be refused when it is neither a path nor a name, saying how to write each', () => {
+    // a slash in a name that is not scoped: what a relative path looks like with no ./ on it
+    const err = refusal('extensions/greeter');
+
+    expect(err).toBeInstanceOf(ExtensionError);
+    expect(err.message).toContain('neither a path nor a package name');
+    expect(err.message).toContain('./name');
+  });
+
+  it('should leave a path a path, which never looks in node_modules', () => {
+    const dir = sigilPackage('paths', { name: 'by-path' });
+    // beside it, a package of the same name as the directory: a path must not reach it
+    const decoy = tree('decoy', {
+      [`node_modules/${basename(dir)}/bin.mjs`]: '',
+      [`node_modules/${basename(dir)}/package.json`]: { bin: './bin.mjs', name: 'decoy' },
+    });
+
+    expect(inspectExtension(dir, decoy).path).toBe(dir);
+    expect(inspectExtension(`../${basename(dir)}`, join(dirname(dir), 'x')).path).toBe(dir);
+    expect(inspectExtension(basename(dir), decoy)).toMatchObject({ kind: 'node', name: 'decoy' });
+    expect(() => inspectExtension(`./${basename(dir)}`, decoy)).toThrow(ExtensionError);
+  });
+
+  it('should read a file: URL as the path it names', () => {
+    const dir = sigilPackage('file-url');
+
+    expect(inspectExtension(pathToFileURL(dir).href).path).toBe(dir);
+  });
+
+  it('should be mounted, listed from its manifest without importing it, and run when argv names it', async () => {
+    const imports = `sigilPackageNames${process.pid}`;
+    const dir = tree('end-to-end', {
+      'node_modules/@acme/cli-auth/extension.mjs': `(globalThis.${imports} ??= []).push('imported');
+        export default { commands: { hello: { run() { console.log('hello from the package'); } } } };`,
+      'node_modules/@acme/cli-auth/package.json': {
+        description: 'From node_modules',
+        name: '@acme/cli-auth',
+        sigil: { extension: './extension.mjs' },
+      },
+    });
+    const schema = { baseDir: dir, extensions: { auth: '@acme/cli-auth' }, name: 'host' };
+    const help: string[] = [];
+
+    await main({
+      argv: ['--help'],
+      schema,
+      settings: { errorHandler: false },
+      stdout: { write: (text) => help.push(text) },
+    });
+
+    expect(help.join('')).toMatch(/^ {2}auth +From node_modules$/mu);
+    expect(recorded(imports)).toStrictEqual([]);
+
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await main({ argv: ['auth', 'hello'], schema, settings: { errorHandler: false } });
+      expect(spy).toHaveBeenCalledWith('hello from the package');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(recorded(imports)).toStrictEqual(['imported']);
+  });
+});
+
+describe('a package name, in the places that read one', () => {
+  it('should not be looked for inside a directory that is itself a node_modules', () => {
+    const dir = app('nested', 'cli-auth', {
+      'node_modules/node_modules/cli-auth/bin.mjs': '',
+      'node_modules/node_modules/cli-auth/package.json': { bin: './bin.mjs', name: 'cli-auth' },
+    });
+
+    // from inside node_modules, the package beside it is the one found: never node_modules/node_modules
+    expect(inspectExtension('cli-auth', join(dir, 'node_modules')).kind).toBe('sigil');
+  });
+
+  it('should be an absolute path from installedExtensions() given a relative directory, which is a path and not a name', () => {
+    const dir = tree('installed-relative', {
+      'store/deploy/extension.json': { format: 1, path: 'pkg' },
+      'store/deploy/pkg/bin.mjs': '',
+      'store/deploy/pkg/package.json': { bin: './bin.mjs', name: 'pkg' },
+    });
+    // relative to the working directory, which a test cannot change from a worker
+    const store = join(relative(process.cwd(), dir), 'store');
+
+    const found = installedExtensions(store);
+    const deploy = found.deploy as { path: string };
+
+    expect(deploy.path).toBe(join(dir, 'store', 'deploy', 'pkg'));
+    expect(inspectExtension(deploy.path).kind).toBe('node');
+  });
+});
+
+describe('a package name, found the way require() finds one', () => {
+  it('should be looked for from the real path of a base directory that is a link', () => {
+    const real = tree('real-base', {
+      'app/.keep': '',
+      'node_modules/cli-auth/extension.mjs': 'export default {};',
+      'node_modules/cli-auth/package.json': {
+        name: 'cli-auth',
+        sigil: { extension: './extension.mjs' },
+      },
+    });
+    const links = tree('link-base', {
+      'node_modules/cli-auth/bin.mjs': '',
+      'node_modules/cli-auth/package.json': { bin: './bin.mjs', name: 'cli-auth' },
+    });
+    symlinkSync(join(real, 'app'), join(links, 'app'), 'junction');
+
+    // the link's own parent holds a different package of that name; the target's parent is the one
+    expect(inspectExtension('cli-auth', join(links, 'app')).kind).toBe('sigil');
+  });
+
+  // a file symlink needs a privilege on Windows that a junction does not
+  it.skipIf(process.platform === 'win32')(
+    'should refuse an entry that is there and cannot be read, and not use a parent copy',
+    () => {
+      const dir = tree('loop', {
+        'app/node_modules/.keep': '',
+        'node_modules/cli-auth/bin.mjs': '',
+        'node_modules/cli-auth/package.json': { bin: './bin.mjs', name: 'cli-auth' },
+      });
+      // a link that points at itself: stat() says ELOOP, and the copy above must not answer
+      const entry = join(dir, 'app', 'node_modules', 'cli-auth');
+      symlinkSync(entry, entry);
+
+      expect(refusal('cli-auth', join(dir, 'app')).message).toContain('which cannot be read');
+    }
+  );
+
+  it('should say why http:// and a git source are not read', () => {
+    expect(refusal('http://example.com/ext.tgz').message).toContain('only https URLs');
+    expect(refusal('git+https://github.com/acme/ext.git').message).toContain('git sources');
+    // `extensions install` reads these as a repository, and a mount still reads only what is on disk
+    expect(refusal('github:acme/ext').message).toContain('git sources');
+    expect(refusal('git@example.com:acme/ext.git').message).toContain('git sources');
+  });
+});

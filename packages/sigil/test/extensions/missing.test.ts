@@ -175,10 +175,12 @@ describe('naming an extension that is not there', () => {
 
     const { error } = await runCommand({
       argv: ['missing'],
-      schema: host({ missing: join(dir, 'gone\u001b]0;PWNED\u0007') }),
+      // inside the name: a control character at either end is refused before anything
+      // is looked for (SIG-1004), and this is about what the not-found message echoes
+      schema: host({ missing: join(dir, 'gone\u001b]0;PWNED\u0007.mjs') }),
     });
 
-    expect((error as Error).message).toMatch(/was not found at .*gone\\x1B\]0;PWNED\\x07/u);
+    expect((error as Error).message).toMatch(/was not found at .*gone\\x1B\]0;PWNED\\x07\.mjs/u);
     expect((error as Error).message).not.toMatch(/\p{Cc}/u);
   });
 
