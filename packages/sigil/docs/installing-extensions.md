@@ -67,8 +67,9 @@ A path to a **directory** is _linked_: the record holds its absolute path and th
 mount reads it from there, with no copy and no symbolic link, so an edit is live.
 A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
-npm's rule. `http://` and git sources (`git+https://`, `github:user/repo`) are
-refused.
+npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, git sources
+(`git+https://`, `github:user/repo`), `~user` (write `~/x` for your own home), and
+an alias such as `name@npm:other@1` are refused.
 
 ## Which registry an npm name is looked up in
 
@@ -110,6 +111,11 @@ An **https URL** is installed with nothing verified unless you pass
 `--integrity sha512-<base64>`, in which case the download has to match it before
 the archive is read. Without one, the command warns on stderr and the record has
 no `source.integrity`, which `list` shows as `(unverified)`.
+
+An https URL has no space or control character in it (write a space as `%20`). A URL may not carry credentials in it (`https://user:password@host/x.tgz`): it is
+refused, because the address is kept in the record and printed. A signed address
+may carry its token in the query string, which is used to download and is never
+printed or recorded -- `list` and the install line show `https://host/x.tgz?…`.
 
 The archive is read by a tar reader that refuses, before it writes anything, a
 symbolic link, a hard link, a device or a pipe, an absolute path, a `..`, a

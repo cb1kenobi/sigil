@@ -936,6 +936,43 @@ describe('sigil build', () => {
     expect(built('erase')).toStrictEqual(source('erase'));
   }, 60_000);
 
+  it("a placeholder's passthrough was dropped, so the built app parsed the rest of argv as its own (SIG-1003)", async () => {
+    // the parser asks the loaded command, and a module that says nothing gets the
+    // placeholder's -- which a built app has no other source for. From source
+    // `tool --verbose` hands `--verbose` to the command; built, it was the host's
+    // own option and the command was handed nothing
+    const app = join(fixtures, 'discover', 'placeholder-passthrough');
+    const { err } = await sigil('build', app, '--out', out, '--no-sourcemap');
+
+    expect(err).not.toContain('does not carry');
+    expect(process.exitCode).toBeFalsy();
+
+    const spawn = (file: string, argv: string[]) => {
+      const { status, stderr, stdout } = spawnSync(process.execPath, [file, ...argv], {
+        cwd: tmpdir(),
+        encoding: 'utf-8',
+      });
+      return { status, stderr, stdout };
+    };
+    const built = (...argv: string[]) => spawn(join(out, 'placeholder-passthrough.mjs'), argv);
+    const source = (...argv: string[]) => spawn(join(app, 'dev.ts'), argv);
+
+    for (const argv of [
+      ['tool', '--verbose', '--help', 'x'],
+      ['--verbose', 'tool', '-h'],
+      ['own', '--verbose', 'x'],
+      ['plain', '--verbose'],
+    ]) {
+      expect(built(...argv), argv.join(' ')).toStrictEqual(source(...argv));
+    }
+
+    expect(source('tool', '--verbose', '--help', 'x').stdout).toBe(
+      'tool got ["--verbose","--help","x"]\n'
+    );
+    expect(source('own', '--verbose').stdout).toBe('own got ["--verbose"]\n');
+    expect(source('plain', '--verbose').stdout).toBe('plain got true\n');
+  }, 60_000);
+
   it("a placeholder's name, path and load were read from their first spelling, so the built app routed by a name and ran a module the app does not", async () => {
     // SIG-433, SIG-434. The runtime registers the last spelling of a key, and
     // the build read the first: `{ name: 'first', name: 'second' }` answered to
