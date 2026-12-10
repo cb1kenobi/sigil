@@ -4389,6 +4389,34 @@ other is refused with numbers.
   dropped` in `test/build-command.test.ts`, which builds and runs
   `fixtures/discover/placeholder-passthrough` beside the source.
 
+  **The "computed" warnings say only what is certain (SIG-1032).** They were written as
+  "the built app will parse everything after its name as the host's own arguments", which is
+  false where the command's own module declares `passthrough`: the module is bundled and its
+  value applies after the load, so the build not reading the placeholder's is no claim about
+  the app. It says "if the command's own module does not declare it" now, in the one
+  `consequence` that the computed, replaced and spread-carried messages share (measured on a
+  built app both ways). The wording was the same for an inline command, which has no module,
+  where the condition is vacuously true -- harmless and odd to read, so SIG-1054 split it:
+  a command that **certainly** has no module (no `path` or `load` declared, and no spread or
+  computed key that may carry one -- `hasNoModule()`) is told "the built app will parse
+  everything after its name as the host's own arguments" and "the built app will not run it
+  when argv names no command", with nothing about a module. A command a spread may give a
+  `path` keeps the module wording, since it may have one. `default` is worded to match and is **not**
+  conditional, because the ticket's premise did not hold for it: a module whose own export
+  says `default: true` is not dispatched when argv names no command, since a command's
+  `default` is read when the placeholder is registered, before any load (pinned by
+  `should ignore a default declared inside a module that is only a path` in
+  `test/parser/default-command.test.ts`). So its message says the default is read from the
+  placeholder before the module loads, and does not claim that a module's can never route:
+  review found one case where it does. With `topicSeparator: ':'`, `app d:bogus` loads `d`
+  during the topic walk, `replace()` re-reads the module's `default`, and the claim outlives
+  the refused walk, so `d` is dispatched -- a leak in the runtime, left alone here and a
+  follow-up. A package a schema key points at is the other exception: its entry is imported when
+  it is registered, so its `default` does route -- which is why that case is refused by
+  `refusal` rather than given this warning, and the text of that refusal is untouched. Pinned by
+  the strings in `baked the passthrough a placeholder declared` and the `default` warning cases
+  in `test/build/discover.test.ts`.
+
 ### Writing the CLI in sigil
 
 - **The toolchain routes its own commands, and that is what the acceptance test
@@ -7112,6 +7140,12 @@ about what a valid app is would be the worse half of the feature.
   through a wrapped `renameSync`, so the test sees what existed beside the
   target at the moment of the move.
 
+  The first test of that file has a timeout of its own (SIG-1069): it is the one that
+  runs `tar` and `node --version` cold, and on Windows it took 10.7 s on one CI run where
+  the next test, doing the same three spawns, took 0.36 s. The reason is written beside
+  the number in the test. There is no shared work to remove, since every test after it is
+  already the warm case.
+
   The cross-target half (SIG-442) is `test/runtimes-target.test.ts` (the fetch,
   the cache and the record), `test/compile-embed.test.ts` (the refusal, the shape
   of the invocation through a stub `bun`, and a real `bun` embedding a marked
@@ -8535,6 +8569,48 @@ two packages is one definition in the package both depend on.
   enumerates them, and the tests that wanted only the app's own commands gained
   `schema: false` beside their `completion: false`, which is the existing shape.
 
+- **The page says an ancestor's option cannot be given after a passthrough command's name, and the
+  JSON Schema keeps it (SIG-1031).** `passthrough: true` hands every token after the name over
+  untouched (SIG-991), so an option of a command above it cannot be given **there**; help dropped
+  its inherited block for that reason (SIG-1003), and the markdown page went on printing
+  `mycli tool [options]` and "every option `mycli` declares resolves here too". It does neither
+  now: the usage line has no `[options]` (for the inherited ones; an own option would still count,
+  though `initCommand()` refuses one), the page says "Everything after `mycli tool` is passed to it
+  untouched", and where an ancestor declares options, "Every option `mycli` declares cannot be given after the
+  command name" -- "cannot be given after" and not "only before", because the environment, a
+  `default` and `input` still fill the destination (found by review); a required host option is
+  still validated, which is why the page says something rather than nothing.
+
+  **`inputSchemas()` is deliberately not changed, and the ticket was wrong to ask for it.** "After
+  the name" is a fact about argv position, and a schema is keyed by destination and delivered by an
+  MCP call as `main()`'s `input`, not as tokens. Measured: `main({ argv: ['tool'], input: { token: 'x' } })`
+  reaches a passthrough command with `argv.token` set, and `input: {}` throws `Missing required
+  options: --token` when the root declares `--token <t>`. Dropping the inherited options from the
+  schema made it refuse the one argument that makes the call work, which breaks its own promise that
+  whatever it accepts the parser accepts. `@ttylabs/mcp` therefore needed no change. Found by review.
+
+  `SurfaceCommand.passthrough` is a boolean on every command, like `default` and `runnable`.
+  **The snapshot writes `passthrough: true` only where it is true**, unlike those two: a key on
+  every command would fail every committed snapshot of every app once, on upgrade, for a fact none
+  of them has, while flipping the flag still adds or removes a key and fails `--check`. The
+  toolchain's own `command-surface.json` has no passthrough command and did not change. A
+  `default` passthrough command **is** told apart, by one sentence (SIG-1052): it was never named, so a
+  bare `mycli ns --url u` does reach the host's option, and a page that said the host's options "cannot
+  be given" there was false. The page keeps listing none, as help does, and adds "The options of the
+  commands above it still apply when it runs without being named." -- from `defaultPassthroughNote()`
+  in `@ttylabs/sigil/help`, the function help calls, so the words are one definition. The page
+  prints it through `inEnglish()` for the reason the rest of the page is English: it is a file somebody
+  commits, and the process's locale is not a thing it should vary by. Not a second options list, which
+  would be the one thing the ticket's "smallest true page" refused; and said unconditionally, because the
+  host always has `--help` to read there and the surface lists no built-in as an inherited option, so
+  asking "are there any" would be a question help and the page answer differently. A named-only command is unchanged. Whether to print it is asked by each side on its own: see
+  the limit in `packages/sigil/src/help/AGENTS.md`. Covered by
+  `should say a default passthrough command's host options still apply when it is not named` in
+  `reference.test.ts`, and for help by `helping` in `test/parser/passthrough.test.ts`; and by `should not say an inherited option resolves under a command that claims the rest
+  of argv` and the snapshot test in `reference.test.ts`, `should keep an ancestor's options under a
+  command that claims the rest of argv` in `reference-json-schema.test.ts`, and the surface test;
+  sabotaged by dropping each half of the page rule and the snapshot key.
+
 > Moved: _What the sabotage pass found, and the litter it left twice_, _What review round 1 found, and the two it was right about by the wrong reason_, _What review round 2 found, pointed at round 1's fixes and round 1's skipped list_, _What review round 3 found, pointed at round 2's fixes and round 2's skipped list_, _What review round 4 found, and the pattern across four of them_, _What CI found that four review rounds and five sabotage passes did not_, _What the PR review round found: the one string never cleaned_ — see [docs/history/a-markdown-command-reference-and-a-surface-snapshot.md](../../docs/history/a-markdown-command-reference-and-a-surface-snapshot.md).
 
 ### What the build tells an app's update check to look at
@@ -8867,8 +8943,11 @@ measurements are in
 
 ### A stub a test runs is written by a child process
 
-SIG-482. `test/executable.ts` has `writeExecutable()`, and every executable a
-test in this package writes for something to run -- a fake `bun`, a fake
+SIG-482. `writeExecutable()` is in `packages/sigil/test/executable.ts` -- it moved
+there from this package's `test/` in SIG-1046, so that `@ttylabs/sigil`'s own tests
+can use it and there is one definition; this package imports it by relative path,
+as it does `bun-pty.ts`, and names it in `turbo.json`'s `build.inputs` -- and every
+executable a test in this package writes for something to run -- a fake `bun`, a fake
 `node`, a package manager on a stub `PATH` -- is written with it. Seen once as
 `spawnSync /tmp/sigil-target-.../bun-1fe089fb... ETXTBSY` from
 `runtimes-target.test.ts`, on one of nine CI jobs.
@@ -8902,8 +8981,9 @@ test in this package writes for something to run -- a fake `bun`, a fake
 - **Only a file something runs needs it.** `which.test.ts` and
   `editor.test.ts` in `@ttylabs/sigil` write executables that are only
   looked up and never run, and the fake editor runs through `node`. That is why
-  the helper is this package's and not a published one: nothing outside it
-  needs it.
+  the helper is a test's and not a published one: nothing outside the tests
+  needs it. (It was this package's until SIG-1046, when `@ttylabs/sigil`'s installer
+  tests needed it and had a copy.)
 - **There is no regression test of the race itself, because it cannot be
   provoked on demand.** A temporary probe on CI's three Linux jobs wrote 32 MB
   stubs, a size that holds the write open long enough to be hit, and spawned

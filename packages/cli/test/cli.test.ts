@@ -23,6 +23,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1175,10 +1176,12 @@ describe('@ttylabs/cli', () => {
      * are: adding one is then an edit somebody makes on purpose.
      */
     const reads: Record<string, string[]> = {
-      // `../sigil/test/bun-pty.ts` is a file outside the package: the build's
-      // `tsc` compiles `test/`, and `hung-up-terminal.test.ts` imports it (SIG-865)
+      // `../sigil/test/bun-pty.ts` and `../sigil/test/executable.ts` are files outside the
+      // package: the build's `tsc` compiles `test/`, and `hung-up-terminal.test.ts`
+      // imports the first (SIG-865) and every test that writes a stub the second (SIG-1046)
       '@ttylabs/cli#build': [
         '../sigil/test/bun-pty.ts',
+        '../sigil/test/executable.ts',
         'package.json',
         'sigil.json',
         'tsconfig.json',
@@ -1232,20 +1235,22 @@ describe('@ttylabs/cli', () => {
       globalCacheInputs: { hashOfInternalDependencies?: string };
       tasks: {
         command: string;
+        directory: string;
         inputs: Record<string, string>;
         resolvedTaskDefinition: { inputs: string[]; outputs: string[] };
         taskId: string;
       }[];
     }
 
-    let answer: DryRun | Error | undefined;
+    const answers = new Map<string, DryRun | Error>();
 
     /**
      * Asked once and memoised, failure included, rather than at collection
      * time: turbo failing to run is then a handful of failed tests with the
      * reason in each instead of a whole file that would not load, and it is one
      * spawn either way. Every test below but the manifest one goes through here,
-     * so a broken turbo fails five of them.
+     * so a broken turbo fails most of them. It is asked once per command --
+     * `build` by default, `type-check` for the tests that read that task.
      *
      * The binary is run as `node <turbo/bin/turbo>` rather than through
      * `node_modules/.bin`, because that file is a plain Node script behind a
@@ -1253,18 +1258,20 @@ describe('@ttylabs/cli', () => {
      * rule the type check already follows for `bin/tsc`. Its stdout is the JSON
      * and nothing else; turbo's first-run telemetry notice goes to stderr.
      */
-    function dryRun(): DryRun {
+    function dryRun(command = 'build'): DryRun {
+      let answer = answers.get(command);
       if (!answer) {
         const repo = resolve(root, '../..');
         const result = spawnSync(
           process.execPath,
-          [resolve(repo, 'node_modules/turbo/bin/turbo'), 'run', 'build', '--dry-run=json'],
+          [resolve(repo, 'node_modules/turbo/bin/turbo'), 'run', command, '--dry-run=json'],
           { cwd: repo, encoding: 'utf-8' }
         );
         answer =
           result.status === 0
             ? (JSON.parse(result.stdout) as DryRun)
             : new Error(`turbo --dry-run failed: ${result.stderr || result.stdout}`);
+        answers.set(command, answer);
       }
       if (answer instanceof Error) {
         throw answer;
@@ -1272,8 +1279,8 @@ describe('@ttylabs/cli', () => {
       return answer;
     }
 
-    function task(taskId: string) {
-      const dry = dryRun();
+    function task(taskId: string, command = 'build') {
+      const dry = dryRun(command);
       const found = dry.tasks.find((entry) => entry.taskId === taskId);
       if (!found) {
         throw new Error(
@@ -1284,8 +1291,8 @@ describe('@ttylabs/cli', () => {
     }
 
     /** The files a task hashes, forward-slashed. */
-    function hashed(taskId: string): string[] {
-      return Object.keys(task(taskId).inputs).map((path) => path.replaceAll('\\', '/'));
+    function hashed(taskId: string, command = 'build'): string[] {
+      return Object.keys(task(taskId, command).inputs).map((path) => path.replaceAll('\\', '/'));
     }
 
     it('should report the tasks and the field this suite means to check', () => {
@@ -1377,16 +1384,17 @@ describe('@ttylabs/cli', () => {
       }
     });
 
-    it("should hash every TypeScript file outside the package that @ttylabs/cli's build compiles", () => {
-      // the build's `tsc` follows an import out of the package, so a file
-      // reached by `../../sigil/test/x.ts` is read by the build and has to be
-      // in its hash like any other (SIG-865). Found by reading the specifiers
-      // rather than listing them, so the next one cannot be added without this
-      // failing. A `.mjs` is not compiled and is not asked about. The limits are
-      // one hop -- what the outside file imports is not followed, and it imports
-      // nothing today -- and a directory named `fixtures`, which is skipped
-      // although `tsconfig.json` compiles some of them; none leaves the package
-      const inputs = hashed('@ttylabs/cli#build');
+    /**
+     * Every TypeScript file outside `packages/cli` that a file under its `src/`
+     * or `test/` imports by a relative specifier, as a path relative to the
+     * package and forward-slashed. Found by reading the specifiers rather than
+     * listing them, so the next one cannot be added without the two assertions
+     * below failing. A `.mjs` is not compiled and is not asked about. The limits
+     * are one hop -- what the outside file imports is not followed, and it
+     * imports nothing today -- and a directory named `fixtures`, which is skipped
+     * although `tsconfig.json` compiles some of them; none leaves the package.
+     */
+    function outsideImports(): string[] {
       const found: string[] = [];
       const walk = (dir: string): void => {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -1412,12 +1420,142 @@ describe('@ttylabs/cli', () => {
       };
       walk(resolve(root, 'src'));
       walk(resolve(root, 'test'));
+      return found;
+    }
+
+    it("should hash every TypeScript file outside the package that @ttylabs/cli's build compiles", () => {
+      // the build's `tsc` follows an import out of the package, so a file
+      // reached by `../../sigil/test/x.ts` is read by the build and has to be
+      // in its hash like any other (SIG-865)
+      const inputs = hashed('@ttylabs/cli#build');
+      const found = outsideImports();
 
       expect(found, 'no outside import found, so this checks nothing').not.toStrictEqual([]);
       for (const file of found) {
         expect(inputs, `@ttylabs/cli#build compiles ${file} and does not hash it`).toContain(file);
       }
     });
+
+    it("should hash every TypeScript file outside the package that @ttylabs/cli's type-check compiles", () => {
+      // the same files, asked of the other task whose `tsc` reads them
+      // (SIG-1062). `type-check` has its own `inputs` and the build's list is not
+      // its list -- so while only the build named `../sigil/test/executable.ts`,
+      // editing it moved `@ttylabs/cli#build` and left `@ttylabs/cli#type-check`
+      // a cache hit, and a type error the edit caused in a cli test was not
+      // reported
+      const inputs = hashed('@ttylabs/cli#type-check', 'type-check');
+      const found = outsideImports();
+
+      expect(found, 'no outside import found, so this checks nothing').not.toStrictEqual([]);
+      for (const file of found) {
+        expect(inputs, `@ttylabs/cli#type-check compiles ${file} and does not hash it`).toContain(
+          file
+        );
+      }
+    });
+
+    /**
+     * The `type-check` tasks that really run `tsc`: turbo lists a task for every
+     * workspace member and gives the ones with no `type-check` script a command of
+     * `<NONEXISTENT>`, which hashes nothing and compiles nothing -- `website`,
+     * `demos` and `examples/system-monitor` today.
+     */
+    function typeChecked(): { taskId: string; directory: string; command: string }[] {
+      return dryRun('type-check')
+        .tasks.filter((entry) => entry.taskId.endsWith('#type-check'))
+        .filter((entry) => entry.command.includes('tsc'))
+        .map((entry) => ({
+          taskId: entry.taskId,
+          directory: resolve(root, '../..', entry.directory),
+          command: entry.command,
+        }));
+    }
+
+    it('should let no type-check override drop a root type-check input', () => {
+      // `inputs` replaces rather than extends, so a package that overrides the
+      // task -- `packages/cli/turbo.json` to add the shared helpers (SIG-1062), an
+      // example's to add `scripts/**` (SIG-1064) -- repeats the root's list, and a
+      // root entry added later would be missing from every package that
+      // overrode it. That is the drift `should let no package override drop a
+      // root build input` guards for `build`, asked here of every task that runs
+      // `tsc` and of its resolved definition, so the next override is covered
+      // without anybody remembering to list it
+      const rootConfig = JSON.parse(readFileSync(resolve(root, '../../turbo.json'), 'utf-8')) as {
+        tasks: { 'type-check': { inputs: string[] } };
+      };
+      const tasks = typeChecked();
+
+      expect(rootConfig.tasks['type-check'].inputs.length).toBeGreaterThan(3);
+      expect(tasks.length, 'no type-check task to check').toBeGreaterThan(10);
+      for (const { taskId } of tasks) {
+        const resolved = task(taskId, 'type-check').resolvedTaskDefinition.inputs;
+        for (const pattern of rootConfig.tasks['type-check'].inputs) {
+          expect(resolved, `${taskId} drops the root input ${pattern}`).toContain(pattern);
+        }
+      }
+    });
+
+    it('should hash every file that a type-check task compiles', () => {
+      // read off the compiler rather than a list kept by hand (SIG-1064): the
+      // files `tsc --listFilesOnly` names for each tsconfig the task's command
+      // runs, less what is not source -- a dependency's declarations under
+      // `node_modules/` and a workspace package's own build under `dist/`, which
+      // reaches an example through the `exports` map and is what `dependsOn:
+      // ["^build"]` is for. `include` is what decides the files, so a directory
+      // an example's tsconfig names and its override does not (`scripts/` in
+      // `examples/editor` and `examples/log-browser`) is a type error that
+      // comes back as a cache hit
+      const tsc = join(
+        dirname(createRequire(join(root, 'package.json')).resolve('typescript/package.json')),
+        'bin',
+        'tsc'
+      );
+      const tasks = typeChecked();
+      expect(tasks.length, 'no type-check task to check').toBeGreaterThan(10);
+
+      for (const { taskId, directory, command } of tasks) {
+        const inputs = new Set(hashed(taskId, 'type-check'));
+        // `tsc --noEmit` reads `tsconfig.json`; `tsc -p <file>` (or `--project`) reads
+        // that one. Each command in a `&&`, `||` or `;` chain is read alone
+        const configs = command
+          .split(/&&|\|\||;/)
+          .filter((part) => /\btsc\b/.test(part))
+          .map((part) => /\s(?:-p|--project)(?:\s+|=)(\S+)/.exec(part)?.[1] ?? 'tsconfig.json');
+        expect(configs.length, `${taskId}: no tsc invocation in ${command}`).toBeGreaterThan(0);
+
+        for (const project of configs) {
+          const listed = spawnSync(process.execPath, [tsc, '--listFilesOnly', '-p', project], {
+            cwd: directory,
+            encoding: 'utf-8',
+            maxBuffer: 64 * 1024 * 1024,
+          });
+          expect(listed.status, `${taskId}: ${listed.stderr || listed.stdout}`).toBe(0);
+
+          const compiled = listed.stdout
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((file) => relative(directory, file).replaceAll('\\', '/'))
+            // relative to the package, so a checkout under a directory called
+            // `dist` decides nothing: a dependency's declarations are under
+            // `node_modules/`, and another workspace package's build is a `dist/`
+            // reached by climbing out of this one
+            .filter((file) => {
+              const parts = file.split('/');
+              return (
+                !parts.includes('node_modules') && !(parts[0] === '..' && parts.includes('dist'))
+              );
+            });
+
+          // a program with no source file of the package's own would pass the
+          // loop below for nothing
+          expect(compiled.length, `${taskId}: ${project} compiles nothing`).toBeGreaterThan(0);
+          for (const file of compiled) {
+            expect(inputs, `${taskId} compiles ${file} and does not hash it`).toContain(file);
+          }
+        }
+      }
+    }, 120_000);
 
     it('should let no package override drop a root build input', () => {
       // `inputs` replaces rather than extends -- the rule this whole block is

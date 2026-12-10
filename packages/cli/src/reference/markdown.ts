@@ -35,7 +35,13 @@
  */
 
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
-import { formatValue, listedSpellings } from '@ttylabs/sigil/help';
+import {
+  defaultPassthroughNote,
+  formatValue,
+  listedSpellings,
+  usageTakesOptions,
+} from '@ttylabs/sigil/help';
+import { inEnglish } from '@ttylabs/sigil/i18n';
 import {
   type CommandSurface,
   descriptionLine,
@@ -836,7 +842,16 @@ function page(
         program,
         cmd,
         children.length > 0,
-        options.length > 0 || inherited.length > 0,
+        // not an inherited option under a command that claims the rest of argv, which
+        // is the usage line help prints (SIG-1003): none can follow the name. The rule
+        // is help's own function, so the two cannot come to disagree (SIG-1054); a page
+        // has no `help` hook to ask
+        usageTakesOptions({
+          contributed: false,
+          inherited: inherited.length > 0,
+          own: options.length > 0,
+          passthrough: cmd.passthrough === true,
+        }),
         fallback !== undefined
       )
     )
@@ -957,13 +972,36 @@ function page(
   // inheritance is a fact about the parser, not about any one command -- and it
   // names **each** ancestor that declares one, because a reader looking for
   // `--conn` has to know which page to open
+  //
+  // a command that claims the rest of argv (SIG-1031) is the one exception: everything
+  // after its name is its own, so an ancestor's option does not "resolve here" -- it
+  // cannot be typed after the name, and a page that said otherwise would promise what
+  // the parser will not read. "Cannot be given after" rather than "only before": the
+  // environment, a default and `input` still fill the destination. A required option of
+  // the app's is still validated, so the page has to say where it can go
+  if (cmd.passthrough) {
+    lines.push('', `Everything after ${code(title)} is passed to it untouched.`);
+  }
   if (inherited.length > 0) {
     const names = inherited.map((it) => linked([program, ...it.path].join(' '), it.path, link));
+    const declares = inherited.length === 1 ? 'declares' : 'declare';
 
     lines.push(
       '',
-      `Every option ${list(names)} ${inherited.length === 1 ? 'declares' : 'declare'} resolves here too.`
+      cmd.passthrough
+        ? `Every option ${list(names)} ${declares} cannot be given after the command name.`
+        : `Every option ${list(names)} ${declares} resolves here too.`
     );
+  }
+
+  // a `default` command is dispatched when argv never named it, and then the host reads
+  // its options as it does for any command: the sentence help prints, from the same
+  // function. In English, because a page is a file someone commits and the rest of it
+  // is not translated either. Unconditional, as it is in help: the host always has
+  // `--help` to read there, which the surface does not list as an inherited option, so
+  // "when there are some" would be a question the two answer differently (SIG-1052)
+  if (cmd.passthrough && cmd.default) {
+    lines.push('', inEnglish(defaultPassthroughNote));
   }
 
   if (cmd.examples.length > 0) {

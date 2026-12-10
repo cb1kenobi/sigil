@@ -63,7 +63,7 @@
  */
 
 import { escapeUnseen, objectKey, quote } from '../template/emit.ts';
-import type { BundledExtension } from './bundled-extensions.ts';
+import type { BundledCommand, BundledExtension } from './bundled-extensions.ts';
 import { RUNTIME } from './discover.ts';
 import { TAG_EXPORT } from './i18n.ts';
 import type { ResolvedCommand, ResolvedTree } from './tree.ts';
@@ -117,9 +117,16 @@ const TAG = TAG_EXPORT;
  *
  * @param tree - The tree.
  * @param options - Where the module lands, and what to call the export.
+ * @param commandExtensions - The command modules that have sigil extensions bundled into them
+ *   (SIG-1033): their `load` is written over by `bundleCommand()`. Only the generated
+ *   executable defines that, so only it passes them, and a tree printed on its own has none.
  * @returns The module's source, newline-terminated.
  */
-export function generateCommands(tree: ResolvedTree, options: GenerateOptions): string {
+export function generateCommands(
+  tree: ResolvedTree,
+  options: GenerateOptions,
+  commandExtensions: readonly BundledCommand[] = []
+): string {
   const name = options.name ?? 'commands';
   const keyword = options.declare ?? 'export const';
 
@@ -132,7 +139,12 @@ export function generateCommands(tree: ResolvedTree, options: GenerateOptions): 
     ? `import { ${TAG} } from ${quote(`${options.runtime ?? RUNTIME}/i18n`)};\n`
     : '';
 
-  return `${tag}${keyword} ${name} = ${printCommands(tree.commands, options.from, 0)};\n`;
+  // the table each bundled module's `load` is written over with, by index
+  const wrapped = new Map(
+    commandExtensions.map((one, index) => [one.module, `bundledIn[${index}]`])
+  );
+
+  return `${tag}${keyword} ${name} = ${printCommands(tree.commands, options.from, 0, wrapped)};\n`;
 }
 
 /**
@@ -155,14 +167,22 @@ function translated(commands: readonly ResolvedCommand[]): boolean {
  * @param depth - How far in, for the indentation.
  * @returns The literal.
  */
-function printCommands(commands: readonly ResolvedCommand[], from: string, depth: number): string {
+function printCommands(
+  commands: readonly ResolvedCommand[],
+  from: string,
+  depth: number,
+  wrapped: ReadonlyMap<string, string>
+): string {
   if (!commands.length) {
     return '{}';
   }
 
   const pad = INDENT.repeat(depth + 1);
   const body = commands
-    .map((command) => `${pad}${quoteKey(command.name)}: ${printCommand(command, from, depth + 1)},`)
+    .map(
+      (command) =>
+        `${pad}${quoteKey(command.name)}: ${printCommand(command, from, depth + 1, wrapped)},`
+    )
     .join('\n');
 
   return `{\n${body}\n${INDENT.repeat(depth)}}`;
@@ -174,9 +194,15 @@ function printCommands(commands: readonly ResolvedCommand[], from: string, depth
  * @param command - The command.
  * @param from - The directory specifiers are relative to.
  * @param depth - How far in, for the indentation.
+ * @param wrapped - The expression naming what is bundled into a module, by module.
  * @returns The literal.
  */
-function printCommand(command: ResolvedCommand, from: string, depth: number): string {
+function printCommand(
+  command: ResolvedCommand,
+  from: string,
+  depth: number,
+  wrapped: ReadonlyMap<string, string>
+): string {
   const pad = INDENT.repeat(depth + 1);
   const fields: string[] = [];
 
@@ -215,11 +241,17 @@ function printCommand(command: ResolvedCommand, from: string, depth: number): st
   }
 
   if (command.module) {
-    fields.push(`${pad}load: () => import(${quote(specifier(from, command.module))}),`);
+    const load = `import(${quote(specifier(from, command.module))})`;
+    // what was bundled into the module is written over what it exports, as the schema's
+    // is over the schema's (SIG-1033)
+    const table = wrapped.get(command.module);
+    fields.push(
+      `${pad}load: () => ${table === undefined ? load : `${load}.then((mod) => bundleCommand(mod, ${table}))`},`
+    );
   }
 
   if (command.commands.length) {
-    fields.push(`${pad}commands: ${printCommands(command.commands, from, depth + 1)},`);
+    fields.push(`${pad}commands: ${printCommands(command.commands, from, depth + 1, wrapped)},`);
   }
 
   if (!fields.length) {
@@ -318,6 +350,21 @@ const exported = { ...app };
 const declared = exported.default ?? exported.schema;`;
 
 /**
+ * The baked tree as the local the generated module hands `main()`.
+ *
+ * @param options - What the build bakes in.
+ * @returns The `const commands = ...` statement.
+ */
+function printedTree(options: GenerateBinOptions): string {
+  const { commandExtensions, from, runtime = RUNTIME, tree } = options;
+  return generateCommands(
+    tree,
+    { declare: 'const', from, name: 'commands', runtime },
+    commandExtensions
+  );
+}
+
+/**
  * Prints the executable a built app runs, which the app does not write.
  *
  * The Next.js answer to "where is the app's entry": there is not one. Routes
@@ -349,15 +396,7 @@ const declared = exported.default ?? exported.schema;`;
  * @returns The module's source, newline-terminated.
  */
 export function generateBin(options: GenerateBinOptions): string {
-  const {
-    crashes = 'message',
-    extension,
-    from,
-    runtime = RUNTIME,
-    schemaModule,
-    tree,
-    wrap,
-  } = options;
+  const { crashes = 'message', extension, from, runtime = RUNTIME, schemaModule, wrap } = options;
 
   if (extension !== undefined) {
     return generateMountedBin(options, extension);
@@ -414,7 +453,7 @@ export function generateBin(options: GenerateBinOptions): string {
 import { CLIError, errorHandler, main } from ${quote(runtime)};
 import * as app from ${quote(specifier(from, schemaModule))};
 
-${generateCommands(tree, { declare: 'const', from, name: 'commands', runtime })}
+${printedTree(options)}
 ${DECLARED}
 
 // \`commands\` last, because the baked tree is the one property the build knows
@@ -460,14 +499,15 @@ ${dispatch}
  * @returns The module's source, newline-terminated.
  */
 export function generateExtension(options: GenerateBinOptions): string {
-  const { from, runtime = RUNTIME, schemaModule, tree } = options;
+  const { from, runtime = RUNTIME, schemaModule } = options;
   const { bakeSettings, compose } = bakedSchema(options);
 
   return `// Generated by sigil build. Do not edit.
 import { CLIError } from ${quote(runtime)};
+import { loadMountedCatalog } from ${quote(`${runtime}/i18n`)};
 import * as app from ${quote(specifier(from, schemaModule))};
 
-${generateCommands(tree, { declare: 'const', from, name: 'commands', runtime })}
+${printedTree(options)}
 ${DECLARED}
 
 ${compose}
@@ -475,8 +515,15 @@ ${compose}
 ${bakeSettings}
 
 // what a host mounts: the app's schema, resolved and composed with the baked
-// tree, and nothing run. Called once by the host when argv names this extension
-export default async () => compose(await (typeof declared === 'function' ? declared() : declared));
+// tree, and nothing run. Called once by the host when argv names this extension, with
+// what the host knows that this copy of the runtime cannot read: its locale. The catalog
+// is loaded at the point a built app loads its own, once the schema is known, so this copy's __
+// answers in the host's language and the host's own is not touched
+export default async (context) => {
+  const schema = compose(await (typeof declared === 'function' ? declared() : declared));
+  await loadMountedCatalog(context, schema.locales);
+  return schema;
+};
 `;
 }
 
@@ -652,37 +699,63 @@ function bakedSchema(options: GenerateBinOptions): { bakeSettings: string; compo
  * @returns The source, or an empty string.
  */
 function bundledExtensions(options: GenerateBinOptions): string {
-  const { extensions = [], from } = options;
-  if (!extensions.length) {
+  const { commandExtensions = [], extensions = [], from } = options;
+  if (!extensions.length && !commandExtensions.length) {
     return '';
   }
 
-  const entries = extensions
-    .map((extension) => {
-      const fields = [
-        `    declared: ${quote(extension.declared)},`,
-        ...(extension.desc === undefined ? [] : [`    desc: ${quote(extension.desc)},`]),
-        `    id: ${quote(extension.id)},`,
-        `    load: () => import(${quote(moduleSpecifier(from, extension.module))}),`,
-      ];
-      return `  ${quoteKey(extension.key)}: {\n${fields.join('\n')}\n  },`;
-    })
-    .join('\n');
+  const inCommands = commandExtensions.length
+    ? `
+// the same for what the commands declare (SIG-1033): one table for each command module that
+// has something bundled, written over what its \`load\` imports. \`site\` is the entries of the
+// module's own declaration and of the inline commands it holds, by name
+const bundledIn = [
+${commandExtensions.map((one) => `  ${printSite(siteOf(one), from, 1)},`).join('\n')}
+];
+
+function bundleCommand(mod, site) {
+  const def = mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
+  // what is not an object is the loader's to refuse, in its own words
+  return isCommand(def) ? { default: bundleSite(def, site) } : mod;
+}
+
+function bundleSite(def, site) {
+  const bundled = { ...def, ...(site.extensions && bundle(def.extensions, site.extensions)) };
+  if (site.commands && isObject(def.commands)) {
+    const commands = { ...def.commands };
+    for (const [name, inner] of Object.entries(site.commands)) {
+      if (isCommand(commands[name])) {
+        commands[name] = bundleSite(commands[name], inner);
+      }
+    }
+    bundled.commands = commands;
+  }
+  return bundled;
+}
+
+// what the loader accepts of a command module, which is any object and not a list
+function isCommand(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isObject(value) {
+  return Object.prototype.toString.call(value) === '[object Object]';
+}
+`
+    : '';
 
   return `// the sigil extensions the schema declares with a literal path, read when the app was
 // built and bundled into it: a built app has no directory to find them in
-const bundled = {
-${entries}
-};
+const bundled = ${printEntries(extensions, from, 0)};
 
-// \`bundled\` written over what the schema declares, where it still declares what was read
-function bundle(extensions) {
+// \`table\` written over what an \`extensions\` declares, where it still declares what was read
+function bundle(extensions, table = bundled) {
   // a plain object only, as the runtime asks, so a Map or a list is refused there in its own words
   if (Object.prototype.toString.call(extensions) !== '[object Object]') {
     return {};
   }
   const mounts = { ...extensions };
-  for (const [key, { declared, ...baked }] of Object.entries(bundled)) {
+  for (const [key, { declared, ...baked }] of Object.entries(table)) {
     const entry = mounts[key];
     if ((typeof entry === 'string' ? entry : entry?.path) === declared) {
       mounts[key] = {
@@ -693,8 +766,105 @@ function bundle(extensions) {
   }
   return { extensions: mounts };
 }
-
+${inCommands}
 `;
+}
+
+/** What is bundled into one command module, as the nest of its inline commands. */
+interface Site {
+  commands: Map<string, Site>;
+  extensions: readonly BundledExtension[];
+}
+
+/**
+ * The sites of one command module: its own, and each inline command's under its name.
+ *
+ * @param bundled - The module and where in it each map is.
+ * @returns The root site, whose \`commands\` hold the sites of the inline commands.
+ */
+function siteOf(bundled: BundledCommand): Site {
+  const root: Site = { commands: new Map(), extensions: [] };
+
+  for (const { at, bundled: extensions } of bundled.sites) {
+    let site: Site = root;
+    for (const name of at) {
+      let next = site.commands.get(name);
+      if (!next) {
+        next = { commands: new Map(), extensions: [] };
+        site.commands.set(name, next);
+      }
+      site = next;
+    }
+    site.extensions = extensions;
+  }
+
+  return root;
+}
+
+/**
+ * Prints a site as an object literal.
+ *
+ * @param site - The site.
+ * @param from - The directory the generated module sits in.
+ * @param depth - How far in, for the indentation.
+ * @returns The literal.
+ */
+function printSite(site: Site, from: string, depth: number): string {
+  const pad = INDENT.repeat(depth + 1);
+  const fields: string[] = [];
+
+  if (site.extensions.length) {
+    fields.push(`${pad}extensions: ${printEntries(site.extensions, from, depth + 1)},`);
+  }
+
+  if (site.commands.size) {
+    const inner = [...site.commands]
+      .map(
+        ([name, nested]) =>
+          `${pad}${INDENT}${quoteKey(name)}: ${printSite(nested, from, depth + 2)},`
+      )
+      .join('\n');
+    fields.push(`${pad}commands: {\n${inner}\n${pad}},`);
+  }
+
+  return `{\n${fields.join('\n')}\n${INDENT.repeat(depth)}}`;
+}
+
+/**
+ * Prints the bundled entries of one map as an object literal.
+ *
+ * Each is what the build read on the machine that built -- the description, where the
+ * module was -- beside a \`load\` the bundler follows.
+ *
+ * @param extensions - The entries.
+ * @param from - The directory the generated module sits in.
+ * @param depth - How far in, for the indentation.
+ * @returns The literal; \`{}\` for none.
+ */
+function printEntries(
+  extensions: readonly BundledExtension[],
+  from: string,
+  depth: number
+): string {
+  if (!extensions.length) {
+    return '{}';
+  }
+
+  const pad = INDENT.repeat(depth + 1);
+  const inner = `${pad}${INDENT}`;
+  const entries = extensions
+    .map((extension) => {
+      const fields = [
+        `${inner}declared: ${quote(extension.declared)},`,
+        ...(extension.desc === undefined ? [] : [`${inner}desc: ${quote(extension.desc)},`]),
+        `${inner}id: ${quote(extension.id)},`,
+        `${inner}load: () => import(${quote(moduleSpecifier(from, extension.module))}),`,
+      ];
+      return `${pad}${quoteKey(extension.key)}: {\n${fields.join('\n')}\n${pad}},`;
+    })
+    .join('\n');
+
+  return `{\n${entries}\n${INDENT.repeat(depth)}}`;
 }
 
 /**
@@ -718,6 +888,12 @@ export interface GenerateBinOptions {
    * (SIG-1012). Absent or empty leaves the generated module exactly as it was.
    */
   readonly extensions?: readonly BundledExtension[];
+  /**
+   * The command modules that have sigil extensions bundled into them (SIG-1033): the same
+   * entries as `extensions`, for the `extensions` a command declares, written over what its
+   * module exports when the tree's `load` imports it.
+   */
+  readonly commandExtensions?: readonly BundledCommand[];
   /**
    * What a crash prints in the app this writes, from `"crashes"` in `sigil.json`.
    *
