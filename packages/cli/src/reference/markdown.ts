@@ -35,7 +35,8 @@
  */
 
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
-import { formatValue, listedSpellings } from '@ttylabs/sigil/help';
+import { defaultPassthroughNote, formatValue, listedSpellings } from '@ttylabs/sigil/help';
+import { inEnglish } from '@ttylabs/sigil/i18n';
 import {
   type CommandSurface,
   descriptionLine,
@@ -979,6 +980,16 @@ function page(
         ? `Every option ${list(names)} ${declares} cannot be given after the command name.`
         : `Every option ${list(names)} ${declares} resolves here too.`
     );
+  }
+
+  // a `default` command is dispatched when argv never named it, and then the host reads
+  // its options as it does for any command: the sentence help prints, from the same
+  // function. In English, because a page is a file someone commits and the rest of it
+  // is not translated either. Unconditional, as it is in help: the host always has
+  // `--help` to read there, which the surface does not list as an inherited option, so
+  // "when there are some" would be a question the two answer differently (SIG-1052)
+  if (cmd.passthrough && cmd.default) {
+    lines.push('', inEnglish(defaultPassthroughNote));
   }
 
   if (cmd.examples.length > 0) {

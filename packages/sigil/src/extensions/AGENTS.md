@@ -761,10 +761,36 @@ build in three, and none of the decisions is the obvious one.
   drive-less rooted path is resolved like a relative one, against `baseDir` or not at all, and
   with no `baseDir` it is left a run-time mount **without a warning**: SIG-1015 pins that an
   absolute path is never warned about, and a Windows-only exception to it was tried and
-  failed that suite on Windows. A bare word is a package name under
-  SIG-999's rule and is left alone; it is not this change's to resolve. A computed entry,
+  failed that suite on Windows. A bare package name is bundled too, with a `baseDir` the
+  source states (the next entry, SIG-1042). A computed entry,
   and one a later spread may have replaced, is not literal and is not bundled. A `node` or
   `executable` entry is run from disk and is never bundled, whatever its path.
+- **A package name is found when the build runs, by the runtime's own rule, and a base the
+  source states is what it is looked for from (SIG-1042).** `'@acme/cli-auth'` is what SIG-999
+  looks for in `node_modules` from `baseDir` and up, and the build does that and decides nothing
+  of its own about it. Whether a value is a package name is `extensionPackageName()`, exported
+  from `@ttylabs/sigil/extensions` beside `inspectExtension()` and written over the same
+  `parseSource()` that `locate()` asks, so `extensions install` and a mount and the build read
+  one value one way; `package-names.test.ts` holds the two to each other by asking `locate()`'s
+  message for each of a list of values and comparing it with the answer. Where it is, and
+  whether it is a sigil extension, is `inspectExtension(name, baseDir)`: the lookup is not copied
+  into `resolution()`, which now answers `{ value, from? }` -- an absolute path, or the name and
+  the directory to look from -- instead of a path. The rest are as for a relative path. **No
+  `baseDir` the source states is a mount left to the app, without a warning:** the runtime looks
+  from the working directory, which is the person's and not the build's, and nothing in the
+  advice for a relative path applies (a package name is the same from source and built, which is
+  why it never warned). A package that is not installed here, or whose manifest cannot be read,
+  is the "not bundled, because it cannot be read here" warning a path gets, since an author who
+  wrote a `baseDir` has said where the build should look; one that is a Node program is run
+  from disk, silently. Every other spelling that is not a path the build can know -- `~/x`, a
+  `file:` URL, a `.tgz`, a URL, a git source, `name@1.0.0` -- is left as it was, and
+  `NODE_PATH` and Plug'n'Play are no more read at build time than at run time. A command's map
+  (SIG-1033) finds one from the directory of its module, or from the `baseDir` a `load`-imported
+  module sets. It is bundled as its built `extension.mjs`, like a path, so the app that ships an
+  extension as a dependency runs in a packaged binary with no `node_modules`. Sabotaged by
+  taking the `baseDir` test, then the classifier, out of `resolution()` (the no-base case and
+  the eight spellings the runtime does not read as a package) and by returning `undefined`
+  for a package (eleven cases, the end-to-end ones included).
 - **A relative path is resolved against the schema's `baseDir` when the build can read it,
   and the build does not guess otherwise.** `baseDir: import.meta.dirname` is the directory
   the schema's module is in, which is where the path pointed from source; an absolute
@@ -889,6 +915,16 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   `GenerateBinOptions` gained `commandExtensions`. `generateCommands()` takes them as a third
   argument and not as an option, since only the executable that defines `bundleCommand()` can
   print a tree that calls it.
+- **An extension declared on a command takes the shared form too (SIG-1076).** `planExtensions()`
+  chooses the form per entry with the schema's own `bundledIn()`, so a command's entry whose
+  extension names a shared form and a satisfied peer range is bundled as `extension.shared.mjs`,
+  and one that does not is the self-contained form, exactly as the schema's. What makes the shared
+  form resolve to the host's copy is `bundle()`'s `scopes`, which takes the command sites'
+  packages as well as the schema's: without them nothing redirects the shared form's
+  `@ttylabs/sigil` imports to the host's copy, and the build fails with an unresolved import
+  (measured, with the extension outside the host as an installed one is). Pinned by the "declared on a command's own
+  extensions" cases in `test/extension-shared.test.ts`, for a command module and for an inline
+  command in one.
 - **The warning says the command's own thing.** A relative path in a command module is resolved
   from source against the directory its module is in, and built against the working directory --
   or the `baseDir` the command sets, which is `dist/chunks/` for `import.meta.dirname`. What it
@@ -980,6 +1016,11 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   `BundledExtension.module` is the form imported, `.scope` is set only when it is the shared
   one, and `.id` is still the digest of the **self-contained** module, so a directory has one id
   whichever form is bundled and the cycle guard cannot tell them apart.
+- **An extension a command declares is bundled in the shared form too, and scoped the same way.**
+  `bundle()` adds the packages of `plan.commands`' sites to `scopes` beside `plan.bundled`'s
+  (SIG-1033 met this entry in `planExtensions()` and `bundle()`; SIG-1076 pinned it). Taking the
+  command sites out of `scopes` fails the one-runtime cases for a command and an inline command,
+  the mixed case and the link case, and leaves every schema case passing.
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.
