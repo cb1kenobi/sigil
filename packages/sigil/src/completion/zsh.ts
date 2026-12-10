@@ -234,6 +234,25 @@ function liveArgPatterns(spec: CompletionSpec): string {
 }
 
 /**
+ * The `case` arms for the paths of a mounted sigil extension, one pattern each: joining
+ * parenthesized patterns with `|` is a parse error under zsh's `sh_glob`.
+ */
+function extensionArms(spec: CompletionSpec): string {
+  return spec.commands
+    .filter((cmd) => cmd.extension === true)
+    .map((cmd) => arm(cmd.path, 'return 0'))
+    .join('');
+}
+
+/** The paths of a mounted sigil extension, which the app answers for whole (SIG-1026). */
+function extensionPatterns(spec: CompletionSpec): string {
+  return spec.commands
+    .filter((cmd) => cmd.extension === true)
+    .map((cmd) => pathPattern(cmd.path))
+    .join('|');
+}
+
+/**
  * The zsh completion script for a spec.
  *
  * @param spec - What to complete.
@@ -250,6 +269,7 @@ export function zshScript(spec: CompletionSpec): string {
   const takes = `${pre}_takes`;
   const live = `${pre}_live`;
   const asks = asksApp(spec);
+  const extensions = spec.commands.some((cmd) => cmd.extension === true);
 
   // only where something has a source, so a script for an app with none is what it was
   const askFunctions = asks
@@ -260,14 +280,29 @@ ${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  e
   return 1
 }
 
-${liveQuery(pre, q, '    # zsh runs a background job at a lower priority unless told not to\n    unsetopt bg_nice\n')}# asks the app what the word under the cursor takes, for a slot whose values come
-# from its own data (a \`complete\` source), and adds what it says. $1 is the word
-# as typed. The words go as typed and as one line, so the app reads it the way it
+${
+  extensionPatterns(spec)
+    ? `# whether this path is a mounted sigil extension, which the app answers for: every
+# word at it and below it, because the script holds nothing of what it declares
+${pre}_extension() {
+  case "$1" in
+${extensionArms(spec)}  esac
+  return 1
+}
+
+`
+    : ''
+}${liveQuery(pre, q, '    # zsh runs a background job at a lower priority unless told not to\n    unsetopt bg_nice\n')}# asks the app what the word under the cursor takes, for a slot whose values come
+# from its own data (a \`complete\` source) or for a mounted extension, and adds what
+# it says. $1 is the word
+# as typed, and $2 and $3 are the tag and its label, \`values\` and \`value\` unless given.
+# The words go as typed and as one line, so the app reads it the way it
 # reads a REPL's. The status says what the caller does next: 0 is values offered,
 # 1 is no answer -- the program not found, a source that threw or was slow, a
 # slot with no source at the cursor -- and the caller offers what was baked in
 # instead, and 2 is an answer that left nothing to offer, empty or matching nothing
-# typed, which is files, as it is for a baked-in list that matches nothing. Nothing
+# typed, which is files, as it is for a baked-in list that matches nothing. Inside a
+# mounted extension 1 is files too, since nothing baked in is right there. Nothing
 # the app writes to stderr reaches the prompt
 ${pre}_ask() {
   local out line val
@@ -284,8 +319,8 @@ ${pre}_ask() {
   (( mark )) || return 1
   vals=("\${(@)vals[mark+1,-1]}")
   vals=("\${(@)vals:#}")
-  # \`_describe\` and not \`compadd\`, so a value is a candidate of the \`values\` tag like
-  # a baked-in one and follows the user's group and tag styles. A line is the value,
+  # \`_describe\` and not \`compadd\`, so a value is a candidate of a tag like
+  # a baked-in one -- \`values\` unless the caller said otherwise -- and follows the user's group and tag styles. A line is the value,
   # then a tab and its description if it has one. The value is escaped the way
   # \`_describe\` reads a name, because a bare \`:\` would end it there
   pairs=()
@@ -299,7 +334,7 @@ ${pre}_ask() {
       pairs+=("$val")
     fi
   done
-  if (( \${#pairs} )) && _describe -t values value pairs; then return 0; fi
+  if (( \${#pairs} )) && _describe -t \${2:-values} \${3:-value} pairs; then return 0; fi
   return 2
 }
 
@@ -315,9 +350,9 @@ ${installComment('zsh', program)}
 ${
   asks
     ? `# Every candidate was baked in when this file was written, so a tab costs no
-# process at all -- except where a value comes from the app's own data, which
+# process at all -- except where a value comes from the app's own data${extensions ? ' and inside a mounted extension' : ''}, which
 # is the one place a tab runs \`${program}\`, to ask it. Where it cannot answer,
-# what was baked in is offered. Regenerate this file when the commands,
+# what was baked in is offered${extensions ? ' (inside an extension, files)' : ''}. Regenerate this file when the commands,
 # options or choices change.`
     : `# Nothing in here runs \`${program}\`: every candidate was baked in when this
 # file was written, so a tab costs no process at all. Regenerate it when the
@@ -414,6 +449,29 @@ ${asks ? `  local ${live}=0\n` : ''}  local ${next}=''
   prev=''
   (( CURRENT > 1 )) && prev=$words[CURRENT-1]
 
+${
+  asks && extensionPatterns(spec)
+    ? `  # inside a mounted sigil extension the app answers for everything -- its
+  # commands, its options, their values -- since nothing of it is in this file.
+  # Where it cannot, or has nothing, the answer is files, as for any slot nothing
+  # declared. The prefix of an \`--opt=value\` is taken off first, so what the app
+  # says is matched against the value
+  if ${pre}_extension "$${path}"; then
+    if [[ $cur == -*=* ]]; then
+      compset -p $(( \${#\${cur%%=*}} + 1 ))
+      ${pre}_ask "$cur" && return 0
+    elif [[ $cur == -* ]]; then
+      ${pre}_ask "$cur" options option && return 0
+    else
+      ${pre}_ask "$cur" && return 0
+    fi
+    _files
+    return
+  fi
+
+`
+    : ''
+}
   # \`--opt=<TAB>\`: zsh keeps that as one word, so the option is the part before
   # the \`=\` and \`compset\` is what takes the prefix off the match
   if [[ $cur == -*=* ]]; then

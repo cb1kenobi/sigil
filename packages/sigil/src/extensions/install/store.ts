@@ -23,6 +23,7 @@ import { renameWithRetrySync, writeAtomic } from '../../config/atomic.js';
 import type { ExtensionKind } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { isRootRelative } from '../installed.js';
 import type { ExtensionRecord } from '../record.js';
 import { RESERVED } from './names.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -103,6 +104,12 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
     if (typeof record[key] !== 'string' || !record[key]) {
       return `"${key}" is missing`;
     }
+  }
+
+  // `recordDir()` and the mount's reader (`installedExtensions()`) would put `C:pkg` and `\pkg`
+  // in two places, which is what makes them a record nobody wrote
+  if (isRootRelative(record.path as string)) {
+    return '"path" is relative to a drive or to a root, which a record never is';
   }
 
   if (!KINDS.includes(record.kind as ExtensionKind)) {

@@ -59,7 +59,7 @@ The text after `install` is read in this order, and the first match decides.
 | ---------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x`                         | a path                                                 |
 | `file:///opt/x`, `file:///C:/x`                                              | a path, through `fileURLToPath()`                      |
-| `x.tgz`                                                                      | a file                                                 |
+| `x.tgz`, not `@acme/x.tgz` (a scoped package)                                | a file                                                 |
 | `https://example.com/x.tgz`                                                  | a download                                             |
 | `github:acme/deploy#v1`, `acme/deploy`                                       | a GitHub repository, as a tarball, with no `git`       |
 | `git+https://host/a/b.git`, `git+ssh://git@host/a/b.git`, `git@host:a/b.git` | a git repository, fetched with `git`                   |
@@ -70,7 +70,9 @@ mount reads it from there, with no copy and no symbolic link, so an edit is live
 A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
 npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, `~user` (write `~/x` for your
-own home), and an alias such as `name@npm:other@1` are refused.
+own home, or `npm:~user --name word` for a package called that, since a mount cannot
+start with a `~`), an alias such as `name@npm:other@1`, and an unscoped name ending in
+`.tgz` that carries an `npm:` or a version (it is a file) are refused.
 
 ## Installing from git
 
@@ -91,13 +93,22 @@ address and the ref you typed.
 
 - **It is installed as committed.** Nothing is built or run, so the repository has
   to commit the files the extension runs (for a sigil extension, the built
-  `dist/extension.mjs` its `package.json` names), or it is refused, saying so.
-  Its `dependencies` are installed as for any package ([Dependencies](#dependencies)).
+  `dist/extension.mjs` its `package.json` names, and the `dist/chunks/` beside it),
+  or it is refused, saying so; the entry is what is checked, so a chunk left out of
+  the commit fails when it is first imported. A project that ignores `dist/`, as `sigil new` writes
+  it to, has to stop doing so for a repository meant to be installed this way, or
+  publish to npm instead. Its `dependencies` are installed as for any package
+  ([Dependencies](#dependencies)).
 - **`git` never asks.** It has no terminal prompt and ssh runs in batch mode (after your
   `core.sshCommand`, if you set one), so a
   private repository works through a credential helper or an ssh agent that is set
-  up, and fails rather than waits when it is not. `github:` sends no token, and
-  its API allows 60 requests an hour without one.
+  up, and fails rather than waits when it is not.
+- **`github:` sends a token if you have one.** `GITHUB_TOKEN`, or `GH_TOKEN` when that is
+  not set, goes to `api.github.com` -- never to another origin, the host a download is redirected to included,
+  and never over anything but https -- which is what reads a private repository and what
+  lifts the limit of 60 requests an hour. It is not recorded, printed or put in an error;
+  a message names the variable and not its value. The commit it installed is shown as
+  its first 12 digits by `extensions list`, and whole by `list --json`.
 - **No credentials in the address** (a `user:password@`, a token before an `@`, a
   password in an ssh address, a backslash). The `git@` of ssh is a name. A query is
   used and shown as `?…`.
@@ -180,7 +191,7 @@ A package whose `dependencies` are not already inside it has them installed.
 has none and installs nothing; an ordinary npm package with a `bin` has some.
 
 The installer finds a package manager on `PATH` -- npm first, because it ships
-with Node, then pnpm, bun and yarn -- and runs it in the extension's own
+with Node, then pnpm, bun and Yarn 1 (Yarn 2 and later is refused) -- and runs it in the extension's own
 directory, asking for production dependencies only, with install scripts off and
 no lockfile written. Every extension keeps its own `node_modules`, so two
 extensions that need different versions of one package never meet. With none on
