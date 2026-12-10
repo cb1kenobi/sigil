@@ -57,8 +57,16 @@ export function redactUrl(url: string): string {
   // anywhere in the text, not only at its start: what is refused may be quoted,
   // bracketed or pasted behind a word. And generous about what userinfo is --
   // a `?` or `#` in it included -- because over-redacting a line of text costs
-  // nothing and a parser's idea of the authority is `hasCredentials()`'s job
-  const text = strip(url).replace(/([a-z][a-z0-9+.-]*:[/\\]+)[^/\\]*@/gi, '$1…@');
+  // nothing and a parser's idea of the authority is `hasCredentials()`'s job.
+  // What may stand between the scheme's colon and the userinfo: any run of
+  // slashes, for any scheme with two letters or more (`C:\` is a drive, so a
+  // single letter needs two); and for the schemes the WHATWG parser treats as
+  // special, which read `https:user:pw@host` and `https:\user@host` as an
+  // authority too, none at all
+  const text = strip(url).replace(
+    /((?:https?|wss?|ftp):[/\\]*|[a-z][a-z0-9+.-]+:[/\\]+|[a-z]:[/\\]{2,})[^/\\]*@/gi,
+    '$1…@'
+  );
   const end = text.search(/[?#]/);
   const tail = end === -1 ? '' : text.slice(end);
 
@@ -101,10 +109,13 @@ function strip(url: string): string {
  * @returns `true` when the authority has userinfo.
  */
 export function hasCredentials(url: string): boolean {
-  // after `strip()`, which is what the parser does first; then the authority
-  // follows any run of slashes or backslashes after the scheme and ends at the
-  // next one or a `?` or `#`
-  return /^[a-z][a-z0-9+.-]*:[/\\]*[^/\\?#]*@/i.test(strip(url));
+  // after `strip()`, which is what the parser does first. For the special
+  // schemes the authority follows any run of slashes or backslashes, none
+  // included, and ends at the next one or a `?` or `#`. Any other scheme has one
+  // only after exactly `//`, and a backslash does not end it
+  return /^(?:(?:https?|wss?|ftp):[/\\]*[^/\\?#]*|(?!(?:https?|wss?|ftp):)[a-z][a-z0-9+.-]*:\/\/[^/?#]*)@/i.test(
+    strip(url)
+  );
 }
 
 /**

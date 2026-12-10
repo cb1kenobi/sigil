@@ -51,6 +51,76 @@ describe('redactUrl()', () => {
     expect(redactUrl('deploy@^1')).toBe('deploy@^1');
     expect(redactUrl('a?b')).toBe('a?…');
   });
+
+  // every way the WHATWG parser reads userinfo for a special scheme, checked
+  // against `new URL()` rather than assumed, because the scheme's colon may be
+  // followed by two slashes, one, none, backslashes or a mix
+  it.each([
+    ['https:user:pw@example.com/a', 'https:…@example.com/a'],
+    ['https:token@example.com/a', 'https:…@example.com/a'],
+    ['https:/user:pw@example.com/a', 'https:/…@example.com/a'],
+    ['https:\\user:pw@example.com/a', 'https:\\…@example.com/a'],
+    ['https:\\\\user:pw@example.com/a', 'https:\\\\…@example.com/a'],
+    ['https:/\\user:pw@example.com/a', 'https:/\\…@example.com/a'],
+    ['https:///user:pw@example.com/a', 'https:///…@example.com/a'],
+    ['HTTPS:user:pw@example.com/a', 'HTTPS:…@example.com/a'],
+    ['http:user:pw@example.com/a', 'http:…@example.com/a'],
+    ['ws:user:pw@example.com/a', 'ws:…@example.com/a'],
+    ['wss:user:pw@example.com/a', 'wss:…@example.com/a'],
+    ['ftp:user:pw@example.com/a', 'ftp:…@example.com/a'],
+    ['https:user:pw@example.com/a?k=v', 'https:…@example.com/a?…'],
+    ['https:user:pw@example.com', 'https:…@example.com'],
+  ])('should hide the credentials in %s, which the URL parser reads as userinfo', (url, shown) => {
+    expect(new URL(url).password || new URL(url).username).not.toBe('');
+    expect(redactUrl(url)).toBe(shown);
+    expect(hasCredentials(url)).toBe(true);
+  });
+
+  it.each([
+    ['https:example.com/a@b', 'https:example.com/a@b'],
+    ['https:example.com/a?x=y', 'https:example.com/a?…'],
+    ['https:example.com', 'https:example.com'],
+    ['https:', 'https:'],
+    ['C:\\Users\\a', 'C:\\Users\\a'],
+    ['C:\\@scope\\a', 'C:\\@scope\\a'],
+    ['C:/@scope/a', 'C:/@scope/a'],
+    ['C:foo@bar', 'C:foo@bar'],
+    ['C:foo', 'C:foo'],
+    ['mailto:a@example.com', 'mailto:a@example.com'],
+    ['git:a@example.com/r', 'git:a@example.com/r'],
+    ['file:a@example.com/r', 'file:a@example.com/r'],
+    ['npm:foo@1', 'npm:foo@1'],
+  ])('should leave %s readable, which is no userinfo', (url, shown) => {
+    expect(redactUrl(url)).toBe(shown);
+    expect(hasCredentials(url)).toBe(false);
+  });
+
+  it('should find a slashless address in the middle of a line', () => {
+    expect(redactUrl('see https:user:pw@example.com/a')).toBe('see https:…@example.com/a');
+  });
+
+  it('should hide credentials after a scheme that has slashes, whatever the scheme is', () => {
+    expect(redactUrl('git+https://user:pw@example.com/r.git')).toBe(
+      'git+https://…@example.com/r.git'
+    );
+    expect(redactUrl('a://user:pw@example.com/r')).toBe('a://…@example.com/r');
+    expect(redactUrl('file://user@example.com/r')).toBe('file://…@example.com/r');
+  });
+
+  it('should take the userinfo to its last @, as the URL parser does', () => {
+    expect(new URL('https:a@b@example.com/x').host).toBe('example.com');
+    expect(redactUrl('https:a@b@example.com/x')).toBe('https:…@example.com/x');
+  });
+
+  // generous on purpose: a password may hold a `?` or `#`, and a line of text
+  // costs little to over-redact. The price is the host of a URL with no path
+  // and an `@` in its query, which is not userinfo to a parser
+  it('should hide the host of an address with an @ in its query and no path, and nothing else', () => {
+    expect(hasCredentials('https://example.com?mail=a@b')).toBe(false);
+    expect(redactUrl('https://example.com?mail=a@b')).toBe('https://…@b');
+    expect(redactUrl('https://example.com/p?mail=a@b')).toBe('https://example.com/p?…');
+    expect(redactUrl('https:example.com/p?mail=a@b')).toBe('https:example.com/p?…');
+  });
 });
 
 describe('hasCredentials()', () => {
@@ -61,6 +131,41 @@ describe('hasCredentials()', () => {
     expect(hasCredentials('https://a@example.com')).toBe(true);
     expect(hasCredentials('https:\\\\a@example.com')).toBe(true);
     expect(new URL('https:\\\\a@example.com').username).toBe('a');
+  });
+
+  it.each([
+    'https:user@example.com',
+    'https:/user@example.com',
+    'https:\\user:pw@example.com',
+    'https:\\\\user@example.com',
+    'https:///user@example.com',
+    'HTTP:user@example.com',
+    'ws:user@example.com',
+    'wss:user@example.com',
+    'ftp:user@example.com',
+    'https:@example.com',
+    'git://user@example.com/r',
+    'git+https://user@example.com/r',
+    ' \thttps:user@example.com ',
+  ])('should find the userinfo in %j', (url) => {
+    expect(hasCredentials(url)).toBe(true);
+  });
+
+  it.each([
+    'https:example.com/a@b',
+    'https:example.com?a@b',
+    'https:example.com#a@b',
+    'https://example.com\\@b',
+    'https:user\\@example.com',
+    'C:foo@bar',
+    'C:\\x@y',
+    'git:user@example.com',
+    'git:\\\\user@example.com',
+    'git:///user@example.com',
+    'git+https:user@example.com',
+    'mailto:a@example.com',
+  ])('should find none in %j', (url) => {
+    expect(hasCredentials(url)).toBe(false);
   });
 });
 

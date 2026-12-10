@@ -254,6 +254,27 @@ rules, and they differ on purpose.
   `redactUrl()` over text looks for `scheme://…@` **anywhere** in it, so a quoted or
   pasted address is covered, and is generous about what userinfo is, where
   `hasCredentials()` is exact: the first only prints, the second decides.
+  **No slashes is an authority too (SIG-1061).** The parser reads `https:user:pw@host`,
+  `https:/user@host` and `https:\user@host` as `https://user:pw@host`, so a
+  password written that way was fetched with and printed in the clear: the
+  pattern needed a slash after the colon. It is checked against `new URL()` for
+  each spelling rather than assumed, and the rule is the parser's: for `http`,
+  `https`, `ws`, `wss` and `ftp` any run of slashes and backslashes, none
+  included, comes before the userinfo; for every other scheme there is one only
+  after a slash or two, and `git:u@host` or `git+https:u@host` is a path to the
+  parser and is left alone by `hasCredentials()`. `file:` is not in the list
+  because it has no userinfo at all (`file://u@h` does not parse) -- but a
+  `file://u@h` is still hidden, since the slashed pattern covers any scheme.
+  `hasCredentials()` and `redactUrl()` are written to the same spellings, and the
+  test table asserts both on each. Left readable on purpose: `C:\Users\x` and
+  `C:foo@bar`, where a one-letter scheme is a drive and needs two slashes to be
+  read as a scheme, and `mailto:a@b.c`. Left over-redacted on purpose: an `@`
+  in a query with no path before it, `https://host?mail=a@b`, prints as
+  `https://…@b` -- a password may hold a `?` or a `#` and what is printed errs
+  towards hiding it, at the price of that host. `https://host/p?mail=a@b` is
+  `https://host/p?…` as before. `manifest.ts`'s `shownValue()` decides whether a
+  declared value is an address with its own test that wants a slash, so a
+  slashless one there is shown whole, which is a follow-up.
 - **The record keeps the redacted form, because nothing re-fetches it.** The
   record's comment says an upgrade starts from `source`, but there is no upgrade
   command: `installExtension()` takes what it is given, and `list` only prints.
